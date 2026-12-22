@@ -226,9 +226,10 @@ def follow(
     timeout: float,
     grace: float,
     env: Mapping[str, str] | None = None,
+    pass_fds: Sequence[int] = (),
     error: type[RunError] = RunError,
 ) -> Followed:
-    """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), and the one that makes the fonts alone (`after-tables`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (engine/build-rs/src/run_build.rs, **Stops**), and is killed only when it is still there `grace` seconds later.
+    """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), and the one that makes the fonts alone (`after-tables`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (engine/build-rs/src/run_build.rs, **Stops**), and is killed only when it is still there `grace` seconds later. The binary inherits the descriptors `pass_fds` names.
 
     It is stopped when it has not ended within `timeout` seconds, which raises `error`; when `say` raises, whose exception is raised here; and when this process is told to stop, by a SIGINT, a SIGTERM or a SIGHUP, each of which raises `KeyboardInterrupt` in the main thread for the length of the call (`kernel_exec._stop_signals_interrupt`), so a stop that reaches this process alone leaves no build running.
     """
@@ -256,7 +257,7 @@ def follow(
     process: subprocess.Popen | None = None
     with kernel_exec._stop_signals_interrupt():
         try:
-            process = spawn(arguments, stdin=subprocess.DEVNULL, env=env)
+            process = spawn(arguments, stdin=subprocess.DEVNULL, pass_fds=pass_fds, env=env)
             deadline = time.monotonic() + timeout
             assert process.stdout is not None and process.stderr is not None
             for read, stream in ((read_stdout, process.stdout), (read_stderr, process.stderr)):

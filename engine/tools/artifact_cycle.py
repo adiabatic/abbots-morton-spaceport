@@ -47,7 +47,7 @@ Between the run_build skip and a full rebuild there is a third mode, the gates-o
 
 A fourth mode is the kern-only rebuild. When the diff against the run_build green is confined to runes' kern lines and the font's non-Quikscript data (`font_only_label`: a rune's `kern` block is in the run_build skip key through `fingerprint.kern_lines` and in no other key, and the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules, the glyph-name map and which glyphs of glyph_data/punctuation.yaml share a bitmap through `fingerprint.font_data_lines`), engine/out/build holds the build a gates-only rerun would read, and its Stage A record matches the sources on disk (`stage_a_current`), the cycle spawns `run_build --kern-only`. It runs the glyph chain alone over the tables on disk (`run_build.kern_only_run`): the kern stage, the defect gates at the kerned offsets, the GSUB and GPOS emission, the compile and read-back, and the kern inventory, kept unless an edit to the glyph-name map or a Manual page calls for another, with its position check. The string replay, the witness stage, the shipped-order walk and the Manual-pin gate read nothing a kern block or a Latin glyph feeds, so their summaries stand, and the pass records a green over the new inputs as a gates-only rerun does (`kern_only_rebuild`). The matching Stage A record is what shows those summaries are a passing run's over these inputs, so without it the cycle rebuilds. The child carries that record forward and publishes its files only once read-back and the inventory's position check pass, so a child that fails before then leaves the prior build, its summaries and the record in place, and the next pass plans a kern-only rebuild again. A kern edit the defect gates reject is published with its red, so whoever is kerning can look at the font, as a full build leaves the font its gates reject.
 
-A green vouches for the files on disk as well as for the inputs. A full build and a kern-only pass each mark the green record before they replace a file under engine/out/build (`green_record.mark_artifacts_replaced`), in a cycle's child as in a hand run, and only the next green lifts the mark, but for a full build that goes red over the green's own build-side inputs, whose files are the green build's again (`run_build.full_run`). The record also holds the digests of the two fonts, and fonts with other bytes, whatever wrote them, count as replaced (`green_record.artifacts_replaced`). No pass skips run_build or reruns its gates alone over a record whose files were replaced. After a rejected kern edit is reverted, nothing has moved since the last green build and the font is still the rejected one, so the pass is a kern-only rebuild, which puts the green build's font back.
+A green vouches for the files on disk as well as for the inputs. No two runs that write there overlap (engine/pipeline/build_lock.py). A full build and a kern-only pass each mark the green record before they replace a file under engine/out/build (`green_record.mark_artifacts_replaced`), in a cycle's child as in a hand run, and only the next green lifts the mark, but for a full build that goes red over the green's own build-side inputs, whose files are the green build's again (`run_build.full_run`). The record also holds the digests of the two fonts, and fonts with other bytes, whatever wrote them, count as replaced (`green_record.artifacts_replaced`). No pass skips run_build or reruns its gates alone over a record whose files were replaced. After a rejected kern edit is reverted, nothing has moved since the last green build and the font is still the rejected one, so the pass is a kern-only rebuild, which puts the green build's font back.
 
 The review server keeps running through every pass. Two things a cycle writes belong to the running app: the corpus it serves (a rebuild rewrites the shards a tab loads and restamps the manifest the tab's saves are keyed on) and the verdict store it saves into. So no pass writes the corpus in place. A corpus-changing pass builds the table-diff corpus at engine/out/review.next, which it empties first, and the land (`ams-sweep land`, whose command line `landing.land_argv` writes) then swaps the corpus in and, when the stamp moves, carries the store onto it by unit id in one short section under the store's lock: a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped, and the rest go to var/verdict-orphans/, which no pass refuses over. The store is small and the review server writes it whole on every save, so the land reads every save made before it takes the lock, and a save made while it holds the lock gets a retryable 503. The land runs as a child in its own session that a stop signal does not reach and the driver waits for (`_ChildRegistry`), spawned under the sweep binary's relink lock, the binary rebuilt first when what it is built from moved (`_do_land`). A land killed between its swap and its store write leaves a store on the old stamp, which the next save stamped for the served corpus, or the next pass's land, carries onto the new one. After the land the pass sends `ams:corpus/<generated_at>` through livereload's /forcereload, and the open tabs save, wait while the reader types, and reload onto the new corpus. Only the first run builds in place, since no server can serve a corpus that does not exist yet.
 
@@ -2855,17 +2855,20 @@ def _do_run_build(
     fingerprint: str | None = None,
     timings: CycleTimings | None = None,
 ) -> CheckResult | None:
-    """Run the build, or reuse it when `skip` is set, and evaluate its gate from the two summary JSONs. The skip path leaves engine/out/build untouched and re-evaluates the summaries on disk, which is sound because run_build's outputs are deterministic and carry no timestamps. A live green is recorded only if the fingerprint still matches after the run, because an input edited mid-run means the tested content is no longer on disk. A live red whose fingerprint matches the green record deletes the record while the inputs still give that fingerprint (`green_record.settle_build_red`).
+    """Run the build, or reuse it when `skip` is set, and evaluate its gate from the two summary JSONs. The skip path leaves engine/out/build untouched and re-evaluates the summaries on disk, which is sound because run_build's outputs are deterministic and carry no timestamps. A live green is recorded only if the fingerprint still matches after the run, because an input edited mid-run means the tested content is no longer on disk, and only while no other run has taken the build directory since the child let it go (`build_lock.after`, which holds it until the green is written): such a run has marked the record and may have replaced files, so the record is its own to settle. A live red whose fingerprint matches the green record deletes the record while the inputs still give that fingerprint (`green_record.settle_build_red`).
 
-    With `gates_only`, the child is `run_build --gates-only` over the tables and font on disk. It rewrites the defect fields of `pipeline_summary.json` in place and exits with an error when that file is missing, so it is the one summary not deleted before the spawn. Its green rests on a prior green build with only gate-side changes since (`gates_only_rerun`; a failed run never vouches for the artifacts it left) and tables stamped before and after the child runs (`tables_stamped`). Its stop is filed from the red it reported (`_reported_red`), never from that summary, which a refusal before the defect gate leaves as the build wrote it. The cycle alone records and clears a green for its children, and a nonzero exit overrides passing summaries; a child only marks the record before it replaces the files it vouches for (`green_record.mark_artifacts_replaced`). The child spawns as `BUILD_GATES_ONLY_STEP`, not `run_build`, because `make cycle-timings ARGS='--by-step'` groups rows by step name and host, and a gates-only run of a few seconds recorded as `run_build` would distort the figures for a full build.
+    With `gates_only`, the child is `run_build --gates-only` over the tables and font on disk. It rewrites the defect fields of `pipeline_summary.json` in place and exits with an error when that file is missing, so it is the one summary not deleted before the spawn. Its green rests on a prior green build with only gate-side changes since (`gates_only_rerun`; a failed run never vouches for the artifacts it left) and tables stamped before and after the child runs (`tables_stamped`), and the prior green is read again after the child, since a run the child waited for may have marked it. Its stop is filed from the red it reported (`_reported_red`), never from that summary, which a refusal before the defect gate leaves as the build wrote it. The cycle alone records and clears a green for its children, and a nonzero exit overrides passing summaries; a child only marks the record before it replaces the files it vouches for (`green_record.mark_artifacts_replaced`). The child spawns as `BUILD_GATES_ONLY_STEP`, not `run_build`, because `make cycle-timings ARGS='--by-step'` groups rows by step name and host, and a gates-only run of a few seconds recorded as `run_build` would distort the figures for a full build.
 
     With `kern_only`, the child is `run_build --kern-only`, which recompiles the font over the tables on disk after an edit that moved only runes' kern blocks. No summary is deleted before the spawn: the child runs its glyph chain beside engine/out/build and replaces the font, the kern files and `pipeline_summary.json` only once read-back and the kern inventory's position check have passed, deleting that summary first and writing it last (`run_build._publish_kern_only`), and it keeps the Manual-pin summary, whose inputs the edit did not move. So a child that fails before it publishes leaves the prior font beside the summaries that describe it, and its nonzero exit files a red whatever those summaries say, while the next pass can plan a kern-only rebuild again; a child whose edit the defect gates reject has published the rejected font beside a summary that says so, over a marked green, and the pass after a fix or a revert is a kern-only rebuild; a child overtaken before it publishes (`OVERTAKEN_STATUS`) is filed under the red it reported, not under what the summaries say of an earlier build, and leaves the green record as it was; a child killed while it publishes leaves no pipeline summary, which is filed as a missing summary and makes the next pass rebuild. Its green rests on a prior green build with only kern lines moved since (`kern_only_rebuild`), tables stamped before and after the child runs, as a gates-only rerun's does, and a Stage A record matching the sources before and after it (`stage_a_current`). It spawns as `BUILD_KERN_ONLY_STEP`.
 
     Every path, the skip included, records a check line in the timings journal, because a skip is an evaluation of this build's summaries. The child records none of its own, because it inherits CYCLE_RUN_ENV; it prints the result it would have recorded on a `console.CHECK` line instead. Any child that left a summary missing, or exited nonzero despite passing summaries, is recorded with the red it reported (`_reported_red`): for a full build whose run did not pass, that run's first red (`run_build_exec.Red.text`), whichever summaries it removed; for one stopped at the defect gate or the Manual-pin gate, that gate's failure; for one whose run gave no answer, what ended it; and for any child, a refusal before any gate. One that reported none, as a child killed outright does, is recorded with `_NO_SUMMARIES_REASONS` or its exit code. When every summary is present, one that does not parse to an object is recorded red naming the file (`_unreadable_summary_red`), on the skip path too. A run that left a summary missing is filed as above even when another summary does not parse, so a gates-only child killed while it rewrote pipeline_summary.json keeps `_NO_SUMMARIES_REASONS`. The cycle's failure list gets the same text in every case.
     """
+    from engine.pipeline import build_lock
+
     step = BUILD_GATES_ONLY_STEP if gates_only else BUILD_KERN_ONLY_STEP if kern_only else "build"
     result: _StepResult | None = None
     gates_only_eligible = False
+    current: dict[str, str] = {}
     if skip:
         emit.step_skipped("build", f"{skip_note}; evaluating the gate from the recorded summaries")
     else:
@@ -2944,26 +2947,38 @@ def _do_run_build(
         if not gate.ok:
             settle_build_red(cycle_paths.BUILD_GREEN, fingerprint, lambda: run_build_skip_fingerprint(ROOT))
         elif not skip:
-            if (gates_only or kern_only) and (
-                not gates_only_eligible or not tables_stamped() or (kern_only and not stage_a_current(ROOT))
-            ):
-                emit.note(
-                    "build",
-                    f"run_build {'gates-only' if gates_only else 'kern-only'} green, but the prior build or tables stamp does not permit reusing these artifacts — green not recorded",
-                )
-            elif not settle_green(
-                cycle_paths.BUILD_GREEN,
-                fingerprint,
-                True,
-                lambda: run_build_skip_fingerprint(ROOT),
-                files_of=lambda: run_build_skip_files(ROOT),
-                fonts=cycle_paths.BUILD_FONTS,
-            ):
-                if not gates_only:
-                    mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
-                emit.note(
-                    "build", "run_build green, but its inputs changed while it ran — green not recorded"
-                )
+            with build_lock.after(cycle_paths.BUILD_OUT, os.environ.get(CYCLE_RUN_ENV)) as own:
+                if not own:
+                    emit.note(
+                        "build",
+                        "run_build green, but another run has taken engine/out/build since — green not recorded",
+                    )
+                elif (gates_only or kern_only) and (
+                    not gates_only_eligible
+                    or not tables_stamped()
+                    or (
+                        gates_only
+                        and gates_only_rerun(read_green_record(cycle_paths.BUILD_GREEN), current) is None
+                    )
+                    or (kern_only and not stage_a_current(ROOT))
+                ):
+                    emit.note(
+                        "build",
+                        f"run_build {'gates-only' if gates_only else 'kern-only'} green, but the prior build or tables stamp does not permit reusing these artifacts — green not recorded",
+                    )
+                elif not settle_green(
+                    cycle_paths.BUILD_GREEN,
+                    fingerprint,
+                    True,
+                    lambda: run_build_skip_fingerprint(ROOT),
+                    files_of=lambda: run_build_skip_files(ROOT),
+                    fonts=cycle_paths.BUILD_FONTS,
+                ):
+                    if not gates_only:
+                        mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
+                    emit.note(
+                        "build", "run_build green, but its inputs changed while it ran — green not recorded"
+                    )
     return gate
 
 

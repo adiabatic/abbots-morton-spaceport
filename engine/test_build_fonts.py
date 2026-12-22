@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from engine.pipeline import build_family, fingerprint, glyph_facts, run_build, spec_exec
+from engine.pipeline import build_family, build_lock, fingerprint, glyph_facts, run_build, spec_exec
 from engine.tools import build_fonts, cycle_paths, suite_fonts
 from engine.tools.artifact_cycle import run_build_skip_files, run_build_skip_fingerprint
 from engine.tools.build_fonts import StaleSeniorError
@@ -146,13 +146,11 @@ class TestTheSenior:
             build_fonts.build(tmp_path / "fonts", root=root)
         assert list((tmp_path / "fonts").iterdir()) == []
 
-    def test_the_senior_is_checked_and_copied_under_the_lock_a_kern_only_pass_publishes_under(
-        self, monkeypatch, tmp_path
-    ):
+    def test_the_senior_is_checked_and_copied_under_the_build_directory_s_lock(self, monkeypatch, tmp_path):
         root = tmp_path / "root"
         _fake_build(root)
         build_out = root / build_fonts.BUILD_OUT
-        lock = build_out.with_name(build_out.name + "-kern-only") / "publish.lock"
+        lock = build_lock.lock_path(build_out)
 
         def held():
             if not lock.exists():

@@ -19,6 +19,7 @@ from typing import Callable, Iterator, Mapping, NoReturn, Sequence
 
 from engine.pipeline import (
     build_exec,
+    build_lock,
     conform,
     fingerprint,
     glyph_chain_exec,
@@ -286,7 +287,7 @@ def kern_inventory_check_failure(
 
 
 def run_gates_only(out_dir: Path = run_build.OUT_DIR) -> None:
-    """Re-run everything a full run does after the table build except the stages that produce artifacts: the defect gate, the Manual-pin replay and the kern inventory's position check (`kern_inventory_check_failure`), over the tables, the Senior-Regular.otf and the `kern-inventory.json` already on disk. It takes the run_build key and the Stage A values before it reads any input and deletes the Stage A record immediately before its first write (`_retract_stage_a`), the defect fields, so a refusal before then leaves the record and the build as it found them. It rewrites the defect fields of `pipeline_summary.json` and the Manual-pin summary, writes the record back only once its gates pass over a prior green it stands on (`_settle_stage_a`; a later paragraph says when), and compiles nothing. The rerun depends on the stamp the build left on its serialized enumerations. The stamp names the sources those tables came from, not the build that wrote the Senior-Regular.otf beside them. A stamp that matches the runes on disk is a necessary condition for the green this pass may record; that green also needs a prior green over the same build-side inputs (`artifact_cycle.gates_only_rerun`), because a failed run never vouches for the artifacts it left, and the build is deterministic, so the passing build need not be the one that stamped the tables. Even both together do not show that the tables or Senior-Regular.otf on disk are a passing build's (the next paragraph names the gaps). A mismatch stops with an error instead of sweeping a stale binary. That refusal and the others over the build on disk are `gates_only_base`, the same check the artifact cycle makes before it plans a gates-only rerun. Each refusal records a red check line and clears a green over the same content (`_exit_red`), as a red gate does, unless an input has moved since the pass took its key (`_settle_build_red`). Because the stamp names only what the build reads, every gate-side edit passes it and is re-checked here: the contact allow-list the defect gate reads, and the code `fingerprint.GATE_SIDE_CODE_MODULES` names (the pin gate and its checker, and the kern inventory's position check), which is outside the stamp's code half. That saves a build for a contact allow-list bless and for an edit to the pin gate's code or the position check's. The defect gate runs in the build crate's glyph chain (`run_build.crate_glyph_chain`), whose binary is built (`build_exec.ensure_built`) once the refusals have passed, and whose refusal of its input or of a stage (`glyph_chain_exec.GlyphChainError`), before the pass writes anything, is recorded red with its class and message (`run_build.failure_text`) and stops the pass without a traceback.
+    """Re-run everything a full run does after the table build except the stages that produce artifacts: the defect gate, the Manual-pin replay and the kern inventory's position check (`kern_inventory_check_failure`), over the tables, the Senior-Regular.otf and the `kern-inventory.json` already on disk. `main` holds the lock on the build directory for the whole pass (engine/pipeline/build_lock.py). It takes the run_build key and the Stage A values before it reads any input and deletes the Stage A record immediately before its first write (`_retract_stage_a`), the defect fields, so a refusal before then leaves the record and the build as it found them. It rewrites the defect fields of `pipeline_summary.json` and the Manual-pin summary, writes the record back only once its gates pass over a prior green it stands on (`_settle_stage_a`; a later paragraph says when), and compiles nothing. The rerun depends on the stamp the build left on its serialized enumerations. The stamp names the sources those tables came from, not the build that wrote the Senior-Regular.otf beside them. A stamp that matches the runes on disk is a necessary condition for the green this pass may record; that green also needs a prior green over the same build-side inputs (`artifact_cycle.gates_only_rerun`), because a failed run never vouches for the artifacts it left, and the build is deterministic, so the passing build need not be the one that stamped the tables. Even both together do not show that the tables or Senior-Regular.otf on disk are a passing build's (the next paragraph names the gaps). A mismatch stops with an error instead of sweeping a stale binary. That refusal and the others over the build on disk are `gates_only_base`, the same check the artifact cycle makes before it plans a gates-only rerun. Each refusal records a red check line and clears a green over the same content (`_exit_red`), as a red gate does, unless an input has moved since the pass took its key (`_settle_build_red`). Because the stamp names only what the build reads, every gate-side edit passes it and is re-checked here: the contact allow-list the defect gate reads, and the code `fingerprint.GATE_SIDE_CODE_MODULES` names (the pin gate and its checker, and the kern inventory's position check), which is outside the stamp's code half. That saves a build for a contact allow-list bless and for an edit to the pin gate's code or the position check's. The defect gate runs in the build crate's glyph chain (`run_build.crate_glyph_chain`), whose binary is built (`build_exec.ensure_built`) once the refusals have passed, and whose refusal of its input or of a stage (`glyph_chain_exec.GlyphChainError`), before the pass writes anything, is recorded red with its class and message (`run_build.failure_text`) and stops the pass without a traceback.
 
     It may record run_build's green under two conditions: a prior green record exists that no run has marked since as one whose files it replaced and whose fonts are the ones on disk (`green_record.artifacts_replaced`), and every input that changed since it is gate-side (`artifact_cycle.gates_only_rerun`). The prior green shows that a completed build over every build-side input its key names passed, the stamp check shows that each enumeration's head carries the stamp of the current sources and semantics tokens, and this pass re-checks the gates the changed inputs feed. With all three it records a green over the new inputs, so the next cycle skips run_build. A full build marks the green before its first write and a kern-only pass before it replaces a file, so one that is interrupted, killed or red leaves a marked record, and this pass records nothing over what it left. The two checks are still not sufficient. The stamp check reads only each enumeration's head, and the build crate packs each enumeration into a staged name that it renames over the enumeration only after the crate's clean exit, so a pack a killed build cut short after its head is left only in the staged file, which the check never reads. The green holds the digests of the two fonts, so a font some other program wrote into engine/out/build is refused a green (`green_record.artifacts_replaced`), but nothing covers the tables' bytes past their heads: a green this pass records over tables edited there vouches for artifacts no passing build wrote. Of the runs behind the pass, only the prior green vouches for the build it stands on: a failed run never vouches for the artifacts it left, even one that went red only at a gate over current tables (`artifact_cycle.gates_only_rerun` says why). Otherwise the pass still runs, still records its check line, and prints which input kept it from recording a green. A check line reports only how one invocation came out, while a green record lets a later pass skip work.
 
@@ -414,7 +415,7 @@ def _retract_stage_a(out_dir: Path) -> None:
 
 
 def _withdraw_overwritten_green() -> None:
-    """For a run that is going red after its first write under `out_dir`: when a Stage A record stands there, another run has passed since this one deleted it, and this one may have written over the files that run's records vouch for. Mark the green record as one whose artifacts are replaced (`green_record.mark_artifacts_replaced`) and delete the Stage A record, so the next pass builds. A run that has written nothing, or that no other has overlapped, changes neither."""
+    """For a run that is going red after its first write under `out_dir`: when a Stage A record stands there, another run has passed since this one deleted it, and this one may have written over the files that run's records vouch for. It can only have done so beside this one where the lock's file was deleted while this one held it (engine/pipeline/build_lock.py). Mark the green record as one whose artifacts are replaced (`green_record.mark_artifacts_replaced`) and delete the Stage A record, so the next pass builds. A run that has written nothing, or that no other has overlapped, changes neither."""
     if _writing_under is None or not (_writing_under / fingerprint.STAGE_A_FILENAME).exists():
         return
     from engine.tools import cycle_paths
@@ -460,7 +461,7 @@ def _settle_green(
 ) -> None:
     """Finalize a standalone green through `green_record.settle_green` and report publication or input drift. `CYCLE_RUN_ENV` gives the cycle ownership of recording and clearing a green, so here a child leaves its records untouched; the mark a build or a kern-only pass puts on run_build's record before it replaces the files (`green_record.mark_artifacts_replaced`) is about those files, not the outcome, so a child writes it too. `files_of` supplies the per-file digest lines behind the key, so a later skip miss can name the input that changed. A `key` of None is a run no key could be computed for, gate:conform's over a build whose behavior-class sidecar does not read (`artifact_cycle.conform_skip_fingerprint`), so its green is not recorded, and its red clears whatever green is there.
 
-    When run_build's green is declined because an input moved, its record is marked again unless the run wrote no font (`wrote_font`, false for a `--gates-only` pass). The record can stand unmarked by then: a second run that began after the edit was put back may have gone green and recorded it while this one, begun over the edit, was still writing the font. No lock keeps two hand builds apart, so what neither the marks nor the digests of the fonts in the record (`green_record.artifacts_replaced`) see is a run killed after another's green before it writes a font, and two runs whose writes interleave but whose keys both hold at their settles. An exclusive lock held from a full build's first write until its green is settled, which `run_build.kern_only_publication` is for a `--kern-only` pass, would close both.
+    When run_build's green is declined because an input moved, its record is marked again unless the run wrote no font (`wrote_font`, false for a `--gates-only` pass). The lock on the build directory keeps every other run out until this one has settled (engine/pipeline/build_lock.py), but its file can be deleted while a run holds it. A second run that began after the edit was put back may then have gone green and recorded it while this one, begun over the edit, was still writing the font.
     """
     if CYCLE_RUN_ENV in os.environ:
         return
@@ -611,14 +612,17 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--scratch-beside-default must be zero or more")
     stated = args.jobs if args.jobs is not None else conform_jobs
     jobs = max(1, stated)
-    started = time.perf_counter()
     run_build._build_phase_lines.clear()
     _writing_under = None
 
+    # Held around the failure handler as well, whose key is taken as it starts and whose red may take back a green. The run is timed from when it holds the lock.
     if args.gates_only:
-        with _recording_failure(_build_red(started)):
-            run_gates_only(out_dir=run_build.OUT_DIR)
+        with build_lock.writing(run_build.OUT_DIR, "a --gates-only pass"):
+            with _recording_failure(_build_red(time.perf_counter())):
+                run_gates_only(out_dir=run_build.OUT_DIR)
         return
+
+    started = time.perf_counter()
 
     if args.kern_only:
         with _recording_failure(_build_red(started)):
@@ -629,14 +633,17 @@ def main(argv: list[str] | None = None) -> None:
         run_conform_only(args.conform_max_length, jobs, started)
         return
 
-    with _recording_failure(_build_red(started)):
-        run_build.full_run(
-            started=started,
-            kernel_threads=args.kernel_threads,
-            replay_threads=args.replay_threads,
-            scratch_beside_default=args.scratch_beside_default,
-            fresh_tables=args.fresh_tables,
-        )
+    with build_lock.writing(run_build.OUT_DIR, "a full build") as lock:
+        started = time.perf_counter()
+        with _recording_failure(_build_red(started)):
+            run_build.full_run(
+                started=started,
+                lock=lock,
+                kernel_threads=args.kernel_threads,
+                replay_threads=args.replay_threads,
+                scratch_beside_default=args.scratch_beside_default,
+                fresh_tables=args.fresh_tables,
+            )
 
 
 def _hard_exit(status: int) -> NoReturn:

@@ -8,13 +8,16 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from engine.pipeline import (
+    build_lock,
     conform,
     fingerprint,
     fixtures,
@@ -27,6 +30,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.tools import artifact_cycle as ac
+from engine.tools import build_fonts
 from engine.tools import calibrate_budgets as cb
 from engine.tools import console
 from engine.tools import cycle_paths, green_record, sweep_binary, sweep_facts_exec, sweep_run_exec
@@ -209,7 +213,7 @@ def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in
     monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
     if answer is None:
         answer = _answered(summary={"defect_errors": list(defect_errors), "notes": []})
-    monkeypatch.setattr(run_build_exec, "run", lambda request: answer)
+    monkeypatch.setattr(run_build_exec, "run", lambda request, *, lock: answer)
     monkeypatch.setattr(
         run_build_gates,
         "run_manual_pin_gate",
@@ -231,7 +235,7 @@ def test_main_runs_the_build_then_the_gates_that_stay_its_own(monkeypatch, tmp_p
     _stub_full_run(monkeypatch, tmp_path)
     events = []
     monkeypatch.setattr(table_build_exec, "ensure_built", lambda: events.append("built"))
-    monkeypatch.setattr(run_build_exec, "run", lambda request: events.append("run") or _answered())
+    monkeypatch.setattr(run_build_exec, "run", lambda request, *, lock: events.append("run") or _answered())
     monkeypatch.setattr(
         run_build_gates,
         "run_manual_pin_gate",
@@ -268,7 +272,7 @@ def test_each_flag_reaches_its_own_field_of_the_request(monkeypatch, tmp_path, a
     request_of = run_build.run_request
     asked = []
 
-    def run(request):
+    def run(request, *, lock):
         asked.append(request)
         return _answered(summary={"defect_errors": [], "notes": []})
 
@@ -493,7 +497,7 @@ def test_a_font_edit_put_back_after_a_full_build_read_it_leaves_the_old_green_un
 def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on_its_font(
     monkeypatch, tmp_path, moved, pins, cycle
 ):
-    """Build A runs over an edit. The edit is put back while A runs, and a hand build B runs over the sources on disk and goes green. A then writes the edit's font last, and its key has moved. B's green, and B's Stage A record when the edit is one that record covers or A went red, describe a font no longer on disk, so neither may let a later pass skip, whether A passes or fails its pins, by hand or as a cycle's child."""
+    """Build A runs over an edit. The edit is put back while A runs, and a hand build B runs over the sources on disk and goes green. A then writes the edit's font last, and its key has moved. B would wait for A but for the lock's file, which is deleted while A holds it. B's green, and B's Stage A record when the edit is one that record covers or A went red, describe a font no longer on disk, so neither may let a later pass skip, whether A passes or fails its pins, by hand or as a cycle's child."""
     store, sources = _full_run_over(monkeypatch, tmp_path, {RUNE: "old", KERN: "old"})
     monkeypatch.setattr(
         run_build.fingerprint, "stage_a", lambda root: {"data": sources.lines[RUNE], "pipeline_code": "p"}
@@ -511,6 +515,7 @@ def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on
             other.delenv(ct.CYCLE_RUN_ENV, raising=False)
             other.setattr(run_build_exec, "run", build_b)
             other.setattr(run_build_gates, "run_manual_pin_gate", passing)
+            build_lock.lock_path(tmp_path).unlink()
             run_build_gates.main([])
         left = ac.read_green_record(store)
         assert left is not None and left["fingerprint"] == sources.key()
@@ -537,6 +542,154 @@ def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on
         assert left is not None and left["fingerprint"] != sources.key()
     if moved == RUNE or not pins:
         assert fingerprint.read_stage_a(tmp_path) is None
+
+
+class _Runs:
+    """Runs of `run_build` that overlap, each on a thread of its own, over the stubs of `_full_run_over`: the build crate's run writes the run's name into a table and then into the font, and does between the two what `between` holds for it. `log` is what each did, in order. The lock is held through an open file of each run's own, so threads exclude each other as processes do."""
+
+    FILES = ("settlement-default.tsv", "Senior-Regular.otf")
+
+    def __init__(self, monkeypatch, out_dir):
+        self.out_dir = out_dir
+        self.log: list[tuple[str, str]] = []
+        self.between: dict[str, Callable[[], object]] = {}
+        self.ended: dict[str, BaseException | None] = {}
+        self.said: list[str] = []
+        self.waits = threading.Event()
+        self.threads: list[threading.Thread] = []
+        monkeypatch.setattr(run_build_exec, "run", self._run)
+        warn = build_lock.console.warn
+
+        def warned(text):
+            warn(text)
+            if text.startswith("waiting for "):
+                self.said.append(text)
+                self.waits.set()
+
+        monkeypatch.setattr(build_lock.console, "warn", warned)
+
+    def _run(self, request, *, lock):
+        assert os.fstat(lock).st_ino == build_lock.lock_path(self.out_dir).stat().st_ino
+        name = threading.current_thread().name
+        for nth, file in enumerate(self.FILES):
+            if nth:
+                self.between.get(name, lambda: None)()
+            (self.out_dir / file).write_text(name)
+            self.log.append((name, file))
+        return _answered()
+
+    def start(self, name, run=lambda: run_build_gates.main([])):
+        def body():
+            try:
+                run()
+                self.ended[name] = None
+            except BaseException as error:
+                self.ended[name] = error
+
+        thread = threading.Thread(target=body, name=name, daemon=True)
+        self.threads.append(thread)
+        thread.start()
+        return thread
+
+    def join(self):
+        """Wait for every run, which a deadlock would leave running."""
+        for thread in self.threads:
+            thread.join(60)
+            assert not thread.is_alive(), f"{thread.name} did not end"
+
+    def waited_on(self):
+        """Wait until some run has said that it waits."""
+        assert self.waits.wait(60)
+        self.waits.clear()
+
+    def on_disk(self):
+        return [(self.out_dir / file).read_text() for file in self.FILES]
+
+
+class _Killed(BaseException):
+    """What ends a run here as a kill would: none of its handlers runs."""
+
+
+@pytest.mark.parametrize("first", ["the green one", "the killed one"])
+def test_a_build_killed_partway_beside_another_leaves_no_green_over_its_files(monkeypatch, tmp_path, first):
+    """Two builds of the same sources overlap, and one is killed once it has replaced a table and before it writes a font. The one that comes second waits. When that is the killed one, the green it found is marked before it writes; when it is the other, its build is whole and its green is over its own files."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {ALLOW: "a1"})
+    runs = _Runs(monkeypatch, tmp_path)
+    names = ["the green one", "the killed one"]
+    second = next(name for name in names if name != first)
+
+    def killed():
+        raise _Killed
+
+    def overlap(then):
+        runs.start(second)
+        runs.waited_on()
+        then()
+
+    acts = {"the green one": lambda: None, "the killed one": killed}
+    runs.between[second] = acts[second]
+    runs.between[first] = lambda: overlap(acts[first])
+    runs.start(first)
+    runs.join()
+    assert isinstance(runs.ended["the killed one"], _Killed) and runs.ended["the green one"] is None
+    record = ac.read_green_record(store)
+    assert record is not None
+    if first == "the green one":
+        assert runs.on_disk() == ["the killed one", "the green one"]
+        assert green_record.artifacts_replaced(record) and fingerprint.read_stage_a(tmp_path) is None
+    else:
+        assert runs.on_disk() == ["the green one", "the green one"]
+        assert record["fingerprint"] == sources.key() and fingerprint.read_stage_a(tmp_path) == STAGE_A
+
+
+def test_two_builds_whose_writes_would_interleave_run_one_after_the_other(monkeypatch, tmp_path):
+    """The second waits, says once for what, and takes its key once it holds the lock, so an edit saved while it waited is in its build and its green."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {RUNE: "r1"})
+    runs = _Runs(monkeypatch, tmp_path)
+
+    def between():
+        runs.start("second")
+        runs.waited_on()
+        sources.lines[RUNE] = "r2"
+
+    runs.between["first"] = between
+    runs.start("first")
+    runs.join()
+    assert runs.ended == {"first": None, "second": None}
+    assert runs.log == [(name, file) for name in ("first", "second") for file in runs.FILES]
+    record = ac.read_green_record(store)
+    assert record is not None and record["fingerprint"] == sources.key() and record["files"] == {RUNE: "r2"}
+    (said,) = runs.said
+    assert said.startswith(f"waiting for a full build (process {os.getpid()}, started at ")
+
+
+@pytest.mark.parametrize("flag", [None, "--gates-only"])
+def test_a_run_takes_the_lock_before_it_looks_at_the_sources_and_keeps_it_to_the_end(
+    monkeypatch, tmp_path, flag
+):
+    """Every key a run takes, the one its failure handler settles with among them, is taken under the lock, and so is its last record."""
+    _store, sources = _full_run_over(monkeypatch, tmp_path, {ALLOW: "a1"})
+    held = []
+
+    def look(what):
+        with build_lock.lock_path(tmp_path).open("a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append((what, False))
+            except BlockingIOError:
+                held.append((what, True))
+
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: look("key") or sources.key())
+    record = run_build_gates._record_cli_check
+    monkeypatch.setattr(run_build_gates, "_record_cli_check", lambda *args: look("check") or record(*args))
+    monkeypatch.setattr(run_build_exec, "run", lambda request, *, lock: _answered())
+    if flag is None:
+        run_build_gates.main([])
+    else:
+        monkeypatch.setattr(run_build_gates, "gates_only_base", lambda out_dir, inputs: "no build")
+        with pytest.raises(SystemExit, match="no build"):
+            run_build_gates.main([flag])
+    assert {what for what, _held in held} == {"key", "check"} and all(under for _what, under in held)
 
 
 def test_a_full_build_marks_the_green_before_its_first_write(monkeypatch, tmp_path):
@@ -730,7 +883,7 @@ def _vouched(monkeypatch, tmp_path, **stubs):
 
 
 def _raising(error):
-    def run(request):
+    def run(request, *, lock):
         raise error
 
     return run
@@ -957,7 +1110,7 @@ def test_the_stage_a_record_is_gone_before_the_run_starts(monkeypatch, tmp_path)
     _store, stage_a = _vouched(monkeypatch, tmp_path)
     during_run = []
 
-    def run(request):
+    def run(request, *, lock):
         during_run.append(stage_a.exists())
         raise KeyboardInterrupt
 
@@ -2484,8 +2637,7 @@ class TestKernOnly:
     ):
         out, _files, _store, _sources = self._edited(monkeypatch, tmp_path)
         self._chain(monkeypatch, [])
-        lock = run_build.kern_only_staging().parent / "publish.lock"
-        lock.parent.mkdir()
+        lock = build_lock.lock_path(run_build.OUT_DIR)
         flock = fcntl.flock
         with lock.open("a") as other:
             if contended:
@@ -2496,9 +2648,41 @@ class TestKernOnly:
                     flock(other, fcntl.LOCK_UN)
                 flock(held, operation)
 
-            monkeypatch.setattr(run_build.fcntl, "flock", released_once_it_waits)
+            monkeypatch.setattr(build_lock.fcntl, "flock", released_once_it_waits)
             run_build.kern_only_run(started=time.perf_counter())
         assert capsys.readouterr().out.count("waiting for another run") == int(contended)
+        assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
+
+    def test_a_pass_a_full_build_and_a_copy_that_overlap_all_end(self, monkeypatch, tmp_path):
+        """A full build begins while the pass runs its chain, the pass waits for it to publish, and a copy of the fonts waits beside the pass. The build passes over the same sources, so the pass publishes after it."""
+        out, _files, _store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        _stub_full_run(monkeypatch, out)
+        monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: dict(sources.lines))
+        monkeypatch.setattr(build_fonts, "BUILD_OUT", out.name)
+        monkeypatch.setattr(build_fonts, "require_current_senior", lambda root: None)
+        (out / run_build.BOLD_FONT).write_bytes(b"old bold")
+        runs = _Runs(monkeypatch, out)
+        chain = run_build._run_glyph_chain
+        building = threading.Event()
+
+        def overlapped(*args, **named):
+            runs.start("build")
+            assert building.wait(60)
+            return chain(*args, **named)
+
+        def between():
+            building.set()
+            runs.waited_on()
+            runs.start("copy", lambda: build_fonts._copy_senior(tmp_path / "site", tmp_path))
+            runs.waited_on()
+
+        monkeypatch.setattr(run_build, "_run_glyph_chain", overlapped)
+        runs.between["build"] = between
+        runs.start("pass", lambda: run_build_gates.main(["--kern-only"]))
+        runs.join()
+        assert runs.ended == {"build": None, "pass": None, "copy": None}
+        assert len(runs.said) == 2
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
 
     def test_two_passes_that_overlap_stage_apart(self, monkeypatch, tmp_path):
@@ -2530,10 +2714,10 @@ class TestKernOnly:
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
 
     def test_a_pass_looks_at_the_sources_and_publishes_under_one_lock(self, monkeypatch, tmp_path):
-        """From its last look at the key until its green is settled, a pass holds the lock every kern-only pass publishes under, so another cannot publish in between."""
+        """From its last look at the key until its green is settled, a pass holds the lock on the build directory, so no other run writes there in between."""
         _out, _files, _store, sources = self._edited(monkeypatch, tmp_path)
         self._chain(monkeypatch, [])
-        lock = run_build.kern_only_staging().parent / "publish.lock"
+        lock = build_lock.lock_path(run_build.OUT_DIR)
 
         def held():
             if not lock.exists():

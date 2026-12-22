@@ -20,6 +20,7 @@ from typing import Sequence
 from engine.pipeline import (
     build_exec,
     build_family,
+    build_lock,
     compile_exec,
     fingerprint,
     glyph_facts,
@@ -132,12 +133,10 @@ def _copy_if_changed(source: Path, path: Path) -> None:
 
 
 def _copy_senior(out_dir: Path, root: Path) -> list[Path]:
-    """Check the Senior's currency again, since a run may have replaced it while Mono and Junior were built, and copy it, Regular and Bold, into `out_dir` under the shipped file names, both under the lock a `--kern-only` pass publishes under (`run_build.kern_only_publication`), so no such pass replaces a font in between; raise `StaleSeniorError`, copying nothing, when it is not current. A full build takes no lock, but it marks the green record long before it writes a font. The copy leaves a file that already holds the same bytes alone, as the Mono and Junior builds do, so a server's watch on the fonts sees only a real change. Return the paths."""
-    from engine.pipeline import run_build
-
+    """Check the Senior's currency again, since a run may have replaced it while Mono and Junior were built, and copy it, Regular and Bold, into `out_dir` under the shipped file names, both under the lock every run that writes there holds (`build_lock.reading`), so none replaces a font in between; raise `StaleSeniorError`, copying nothing, when it is not current. The copy leaves a file that already holds the same bytes alone, as the Mono and Junior builds do, so a server's watch on the fonts sees only a real change. Return the paths."""
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
-    with run_build.kern_only_publication(root / BUILD_OUT):
+    with build_lock.reading(root / BUILD_OUT, "a copy of the Senior's fonts"):
         require_current_senior(root)
         for style, source in SENIOR_SOURCES.items():
             path = out_dir / build_family.font_file_name("senior", style)

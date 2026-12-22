@@ -17,7 +17,6 @@ Run as `uv run python -m engine.pipeline.run_build`. The entry (`cli`) refuses w
 
 from __future__ import annotations
 
-import fcntl
 import filecmp
 import gc
 import hashlib
@@ -26,15 +25,16 @@ import os
 import shutil
 import subprocess
 import time
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterator, Mapping, NoReturn, Sequence
+from typing import Mapping, NoReturn, Sequence
 
 
 from engine.pipeline import (
     after_tables_exec,
     build_exec,
+    build_lock,
     compile_exec,
     conform,
     defects,
@@ -420,17 +420,18 @@ def _settle_table_reuse(out_dir: Path, spec: ResolvedSpec, lines: Mapping[str, s
 def full_run(
     *,
     started: float,
+    lock: build_lock.Held,
     kernel_threads: int | None = None,
     replay_threads: int | None = None,
     scratch_beside_default: int | None = None,
     fresh_tables: bool = False,
 ) -> None:
-    """Run a bare `python -m engine.pipeline.run_build` once `run_build_gates.main` has parsed its command line. The build itself is one process of the build crate (`ams-build run`, through `run_build_exec.run`); what surrounds it is here, in this order:
+    """Run a bare `python -m engine.pipeline.run_build` once `run_build_gates.main` has parsed its command line. The build itself is one process of the build crate (`ams-build run`, through `run_build_exec.run`); what surrounds it is here, in this order, all of it while `main` holds the lock on `OUT_DIR` (`lock`; engine/pipeline/build_lock.py), so no other run writes there between the first look at the sources and the last record:
 
     1. The run_build key and the Stage A values, both taken before the run reads any of what they cover, so an edit saved while it reads moves the key by the time the green is settled.
     2. The spec, both binaries (`table_build_exec.ensure_built`, so a compile after an edit to a crate runs beside no process of the build and fails before anything is touched), and the request, whose table-reuse key and record are taken here. `fresh_tables` (`--fresh-tables`) asks for the kernel whatever the table-reuse record says.
     3. The mark on the green record and the deletion of the Stage A record (`_take_back`), before the binary starts, in a cycle's child too. A run may be killed outright once it has begun to replace files, and then nothing else says so.
-    4. The run. One that answers that it changed nothing, a red of the outgoing check, has both put back (`_put_back`). One that gives no answer, an exit other than 0, leaves both as they are, and its `RunBuildError` propagates with its traceback for `run_build_gates.main` to record, as does a stage that failed without finding anything. Any other red is recorded with its message and exits with it.
+    4. The run, which is handed the lock's descriptor, so that a run this process did not live to stop keeps every other away until it ends. One that answers that it changed nothing, a red of the outgoing check, has both put back (`_put_back`). One that gives no answer, an exit other than 0, leaves both as they are, and its `RunBuildError` propagates with its traceback for `run_build_gates.main` to record, as does a stage that failed without finding anything. Any other red is recorded with its message and exits with it.
     5. Over a run that passed, the gates that stay here: the defect gate over its summary, the Manual-pin gate and the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`), then the build gate (`artifact_cycle.evaluate_run_build_gate`).
     6. Once they pass, the Stage A record (`run_build_gates._settle_stage_a`), the table-reuse record (`_settle_table_reuse`), the green record and the check line, timed from `started`.
 
@@ -487,7 +488,7 @@ def full_run(
     taken = _take_back(OUT_DIR)
     console.phase("run_total")
     start = time.perf_counter()
-    answer = run_build_exec.run(request)
+    answer = run_build_exec.run(request, lock=lock.descriptor)
     console.timing("run_total", time.perf_counter() - start, rss_token(process_peak_rss_bytes()))
     _build_phase_lines.extend(answer.lines)
     if not answer.replaced:
@@ -585,24 +586,9 @@ def failure_text(error: BaseException) -> str:
     return str(error)
 
 
-def _kern_only_home(build_out: Path) -> Path:
-    """The directory beside the build directory `build_out` that holds every `--kern-only` pass's staging directory and the lock they publish under."""
-    return build_out.with_name(build_out.name + "-kern-only")
-
-
 def kern_only_staging() -> Path:
     """The directory this process's `--kern-only` pass runs the glyph chain into: one named by the process id, in a directory beside `OUT_DIR` that holds every such pass's (`kern_only_run` says why the chain runs apart from the build)."""
-    return _kern_only_home(OUT_DIR) / str(os.getpid())
-
-
-def _process_runs(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return OUT_DIR.with_name(OUT_DIR.name + "-kern-only") / str(os.getpid())
 
 
 def _empty_kern_only_staging() -> Path:
@@ -610,27 +596,11 @@ def _empty_kern_only_staging() -> Path:
     staging = kern_only_staging()
     staging.parent.mkdir(parents=True, exist_ok=True)
     for left in staging.parent.iterdir():
-        if left.name.isdigit() and not _process_runs(int(left.name)):
+        if left.name.isdigit() and not build_lock.process_runs(int(left.name)):
             shutil.rmtree(left, ignore_errors=True)
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir()
     return staging
-
-
-@contextmanager
-def kern_only_publication(build_out: Path | None = None) -> Iterator[None]:
-    """Hold the lock a `--kern-only` pass publishes under, an exclusive `flock` on a file beside the passes' staging directories, from its last look at the sources until it has settled its green. A second pass waits here, saying so in one line, then looks at the sources itself, so two passes never mix their files under `OUT_DIR`, and the green of one never stands over the files of the other. `build_fonts.build` holds it, for the build under `build_out`, while it checks the Senior's currency and copies it. A full build does not take it: it deletes the Stage A record before its first write, and a pass that finds the record gone publishes nothing."""
-    path = _kern_only_home(OUT_DIR if build_out is None else build_out) / "publish.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as held:
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            console.say(
-                f"waiting for another run to finish publishing or copying the Senior ({path} is held)"
-            )
-            fcntl.flock(held, fcntl.LOCK_EX)
-        yield
 
 
 def _readback_report_at_home(staging: Path) -> None:
@@ -677,7 +647,7 @@ def kern_only_run(*, started: float) -> None:
 
     It stands on the Stage A record, which it carries forward and never writes. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every run that rewrites the gate summaries deletes it first, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red rerun's, and only a full build can say. It also reads the build a `--gates-only` pass reads and refuses the same way (`run_build_gates.gates_only_base`), and refuses when the Manual-pin summary does not read. The chain compiles the font whole, its layout among it, as a build's does.
 
-    The glyph chain runs into `kern_only_staging()`, a directory of this pass's own, and its files replace the build's only once read-back and the kern inventory's position check have passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or any other refusal of the build crate's (`after_tables_exec.REFUSED`), or an inventory the position check refuses, is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. The run_build key is taken before the pass reads anything it covers and again under the lock the pass publishes under (`kern_only_publication`), and when it has moved, the staged font may be of neither state of the sources, so the pass publishes nothing and stops red, naming what moved; it does the same when the Stage A record no longer stands, as when a full build has begun meanwhile. Neither stop says anything against a green, so its red is recorded as `OVERTAKEN_STATUS` and leaves the record, the marked one the pass was restoring included: after a moved kern line the next pass is a kern-only rebuild again. An input edited and put back between the two looks is not seen.
+    The glyph chain runs into `kern_only_staging()`, a directory of this pass's own, and its files replace the build's only once read-back and the kern inventory's position check have passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or any other refusal of the build crate's (`after_tables_exec.REFUSED`), or an inventory the position check refuses, is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. The run_build key is taken before the pass reads anything it covers and again under the lock the pass publishes under (`build_lock.writing`, which it holds until its green is settled), and when it has moved, the staged font may be of neither state of the sources, so the pass publishes nothing and stops red, naming what moved; it does the same when the Stage A record no longer stands, as when a full build has begun meanwhile. Neither stop says anything against a green, so its red is recorded as `OVERTAKEN_STATUS` and leaves the record, the marked one the pass was restoring included: after a moved kern line the next pass is a kern-only rebuild again. An input edited and put back between the two looks is not seen.
 
     The defect gates' findings do not hold the publish back: a kern edit that makes two letters overlap or touch, or carries one's stroke past the other's, is published with its red, as a full build leaves the font its gates reject, so whoever is kerning can look at it. The publish marks the green record first, so no later pass takes the rejected font for the last green build's: with the edit reverted the next cycle plans a kern-only rebuild, which puts that build's font back. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green, or none did and the pass replaced files (`artifact_cycle.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
     """
@@ -763,7 +733,7 @@ def kern_only_run(*, started: float) -> None:
             status="FAILED",
             key=before,
         )
-    with kern_only_publication():
+    with build_lock.writing(OUT_DIR, "a --kern-only pass"):
         if run_build_key() != before:
             moved = moved_input_labels({"files": current}, run_build_skip_files(REPO_ROOT)) or []
             run_build_gates._exit_red(

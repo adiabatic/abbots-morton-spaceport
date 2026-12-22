@@ -291,8 +291,10 @@ def decode_answer(stdout: bytes) -> Answer:
     )
 
 
-def run(request: Mapping[str, Any], *, say: Callable[[str], None] = console.say) -> Answer:
-    """Run the build `request` asks for, handing `say` each line it prints, and return its answer, red or not. Raises `RunBuildError` for a run that gives none: one that exited 1, panicked, was stopped (128 and the signal's number) or was killed. Such a run may have changed anything a build changes under the directory, so whatever vouches for those files is to be taken back before this is called."""
+def run(
+    request: Mapping[str, Any], *, say: Callable[[str], None] = console.say, lock: int | None = None
+) -> Answer:
+    """Run the build `request` asks for, handing `say` each line it prints, and return its answer, red or not. The process and its kernels inherit the descriptor `lock`, which holds the lock on the build directory (engine/pipeline/build_lock.py), so the lock outlives a caller that is killed for as long as they run. Raises `RunBuildError` for a run that gives none: one that exited 1, panicked, was stopped (128 and the signal's number) or was killed. Such a run may have changed anything a build changes under the directory, so whatever vouches for those files is to be taken back before this is called."""
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request))
@@ -302,5 +304,6 @@ def run(request: Mapping[str, Any], *, say: Callable[[str], None] = console.say)
             timeout=_seconds(request),
             grace=STOP_SECONDS,
             env=kernel_exec._allocator_environment(),
+            pass_fds=() if lock is None else (lock,),
         )
     return decode_answer(table_build_exec.ended_well(ran, "run", RunBuildError))

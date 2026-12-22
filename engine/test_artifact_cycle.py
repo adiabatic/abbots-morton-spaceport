@@ -1,5 +1,6 @@
 import argparse
 import ast
+import contextlib
 import fcntl
 import functools
 import hashlib
@@ -22,6 +23,7 @@ from typing import Any
 import pytest
 
 from engine.conftest import is_live_artifact_path
+from engine.pipeline import build_lock
 from engine.review import landing
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
@@ -5547,7 +5549,7 @@ def test_do_run_build_gates_only_records_only_an_eligible_stable_rerun(
 def test_a_cycles_build_whose_inputs_moved_withdraws_a_green_another_build_recorded_meanwhile(
     monkeypatch, tmp_path
 ):
-    """The cycle's child builds an edit that is put back while it runs, and a hand build over the sources on disk records a green before the child writes its font. The child's green is declined, and the hand build's must not stand over the child's font."""
+    """The cycle's child builds an edit that is put back while it runs, and a hand build over the sources on disk records a green before the child writes its font, as one can only when the lock's file has been deleted while the child held it (engine/pipeline/build_lock.py). The child's green is declined, and the hand build's must not stand over the child's font."""
     files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
@@ -5570,6 +5572,72 @@ def test_a_cycles_build_whose_inputs_moved_withdraws_a_green_another_build_recor
     )
     assert gate is not None and gate.ok
     assert ac.artifacts_replaced(ac.read_green_record(green))
+
+
+@pytest.mark.parametrize("gates_only", [False, True])
+@pytest.mark.parametrize(
+    "since", ["nothing", "a copy", "a build running", "a build killed", "a build before"]
+)
+def test_do_run_build_settles_a_green_only_while_the_build_directory_is_its_childs(
+    monkeypatch, tmp_path, capsys, gates_only, since
+):
+    """A build that takes the lock after the child let it go marks the record before it replaces a file. Whether it still runs or was killed, the cycle ends, writes no green over the mark, and says so. A build the child waited for has marked the record too: a full build's child has replaced every file since, and a gates-only child has checked files the prior green says nothing of."""
+    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
+    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
+    green = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
+    prior = {"engine/contact-allow.yaml": "d1"}
+    current = {"engine/contact-allow.yaml": "d2"}
+    ac.record_green(green, "fp-prior", files=prior)
+    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: dict(current))
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(ac, "tables_stamped", lambda: True)
+    monkeypatch.setenv(ct.CYCLE_RUN_ENV, "ours")
+    _write_pass_summaries(files)
+    build_out = cycle_paths.BUILD_OUT
+
+    with contextlib.ExitStack() as running:
+
+        def another_build():
+            with monkeypatch.context() as by_hand:
+                by_hand.delenv(ct.CYCLE_RUN_ENV)
+                running.enter_context(build_lock.writing(build_out, "a full build"))
+            green_record.mark_artifacts_replaced(green)
+
+        def child(name, argv, **kwargs):
+            if since == "a build before":
+                another_build()
+                running.close()
+            with build_lock.writing(build_out, "the child"):
+                _write_pass_summaries(files)
+            if since == "a copy":
+                with build_lock.reading(build_out, "a copy"):
+                    pass
+            elif since in ("a build running", "a build killed"):
+                another_build()
+                if since == "a build killed":
+                    running.close()
+            return _step(name)
+
+        gate = ac._do_run_build(
+            ac.CycleReport(),
+            spawn=child,
+            emit=ac._Emitter(),
+            registry=ac._ChildRegistry(),
+            gates_only=gates_only,
+            record=True,
+            fingerprint="fp-live",
+        )
+
+    assert gate is not None and gate.ok
+    record = ac.read_green_record(green)
+    assert record is not None
+    if since in ("nothing", "a copy") or (since == "a build before" and not gates_only):
+        assert record["fingerprint"] == "fp-live"
+        assert "green not recorded" not in capsys.readouterr().out
+    else:
+        assert green_record.artifacts_replaced(record)
+        assert "green not recorded" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("gates_only", [False, True])
@@ -6445,7 +6513,7 @@ def test_the_gate_summaries_a_pass_clears_are_never_the_live_ones(tmp_path, live
     ]
     assert [path.parent for path in redirected] == [tmp_path] * len(redirected)
     assert [path.name for path in redirected] == [path.name for path in live_deletion_targets]
-    assert all(path.parent == cycle_paths.BUILD_OUT for path in live_deletion_targets)
+    assert all(path.parent == ac.ROOT / "engine" / "out" / "build" for path in live_deletion_targets)
 
 
 def test_finish_runs_retention_on_a_real_green_finish(monkeypatch):
