@@ -650,7 +650,7 @@ class KernRoutes:
         return live
 
     def live_font(self, source: Path, prepare: Callable[[bytes], bytes] = lambda body: body) -> LiveFont:
-        """Return the font at `source`, the corpus's After font, as the preview box draws it: with its rune kern lookup rebuilt from the live values (`with_live_kern`), or as it is, with why, when the live values do not resolve or cannot go into it; either way passed through `prepare` (the server's namer-dot stand-in). An answer that follows from the inputs, a preview that compiled or one the inputs refuse (the kern text does not compile, the crate refuses the font's shape), is kept until `source`'s inode, mtime or size or the live values' key moves, so it is rebuilt once a kern edit or a land; one the binary or its run failed (`build_exec.RunError`: missing, relinking, killed, no answer within `compile_exec.KERN_TIMEOUT_S`), or a refusal from a binary older than its sources (`build_exec.binary_stale`), is answered and not kept, so the next request tries again. A request made while the font is built waits for it, at most the kern request's bound."""
+        """Return the font at `source`, the corpus's After font, as the preview box draws it: with its rune kern lookup rebuilt from the live values (`with_live_kern`), or as it is, with why, when the live values do not resolve or cannot go into it; either way passed through `prepare` (the server's namer-dot stand-in). An answer that follows from the inputs, a preview that compiled or one the inputs refuse (the kern text does not compile, the crate refuses the font's shape), is kept until `source`'s inode, mtime or size or the live values' key moves, so it is rebuilt once a kern edit or a land; one the binary or its run failed (`build_exec.RunError`: missing, not the one its sources build, relinking, killed, no answer within `compile_exec.KERN_TIMEOUT_S`) is answered and not kept, so the next request tries again. A request made while the font is built waits for it, at most the kern request's bound."""
         with self._font_lock:
             stat = source.stat()
             with self._lock:
@@ -675,7 +675,6 @@ class KernRoutes:
                     keep = False
                 except Exception as error:
                     reason = f"the live kern values cannot go into the After font ({type(error).__name__}: {error})"
-                    keep = not build_exec.binary_stale()
             body = prepare(body)
             font = LiveFont(
                 hashlib.sha256(body).hexdigest()[:32], body, "built" if reason else "live", reason

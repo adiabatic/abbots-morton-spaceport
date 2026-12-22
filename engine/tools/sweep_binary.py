@@ -159,7 +159,7 @@ def cargo_build(*, capture: bool = True) -> None:
                 capture=capture,
                 timeout=TIMEOUT,
             )
-    except (crate_build.SourcesMovedError, crate_build.NoBinaryError) as error:
+    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
         raise SweepBuildError(f"the sweep binary did not build: {error}") from None
     except FileNotFoundError:
         raise SweepBuildError(
@@ -239,7 +239,10 @@ def run(arguments: Sequence[str], stdin: bytes | None = None, *, timeout: float 
 
 
 def main() -> None:
-    cargo_build(capture=False)
+    try:
+        cargo_build(capture=False)
+    except (SweepBuildError, SweepRunError) as error:
+        raise SystemExit(str(error)) from None
 
 
 if __name__ == "__main__":

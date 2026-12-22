@@ -2,7 +2,7 @@
 
 The semantics defaults live here beside the flags that pass them to the kernel. `SIMULATED_PROSPECT_DEFAULT` and `FOLLOWER_PREFER_SLOTS_DEFAULT` control settlement, and `DEEP_CLASSES_DEFAULT` controls enumeration. Each is a module attribute read at call time, so a process sets them through the environment and a test can monkeypatch them. A caller that wants a different mode set builds a `SettlementModes` and passes it to `settle_cases` or `settle_sequences`.
 
-The build is `cargo build --release` against the crate's manifest. Release is the only profile anything in the repository runs: the pipeline and the spec-echo test in `engine/test_kernel_io.py` both run `target/release/ams-kernel`, and a debug binary is too slow to substitute for it. A machine without `cargo` gets a `KernelBuildError` that says how to install it. `ensure_built` builds once per process, and every caller in the process shares that build. `make kernel-build` runs the same build by hand through `main`. `binary_sha256` hashes the binary that build left, for the table-reuse record's key (`run_build.table_reuse_lines`).
+The build is `cargo build --release` against the crate's manifest, through `crate_build.build`, which never takes a source's modification time for its content. Release is the only profile anything in the repository runs: the pipeline and the spec-echo test in `engine/test_kernel_io.py` both run `target/release/ams-kernel`, and a debug binary is too slow to substitute for it. A machine without `cargo` gets a `KernelBuildError` that says how to install it. `ensure_built` builds once per process, and every caller in the process shares that build. `make kernel-build` runs the same build by hand through `main`. `binary_sha256` hashes the binary that build left, for the table-reuse record's key (`run_build.table_reuse_lines`).
 
 `build_table_files` runs `build-tables` for this module's `build_tables` and the tests; a build's own is the build crate's (`engine/build-rs/src/table_build/kernel_run.rs`). It hands the crate the spec dump (`kernel_io.spec_bytes`) through a pipe the crate inherits (`_InheritedPipes`), which the crate reads once, front to back, before it opens any payload, so the dump never reaches the disk. One `build-tables` process enumerates every settlement configuration and folds each in place. It writes each configuration's settlement TSV, join TSV and plain window payload, and returns the table digest of each configuration's pair of tables with the crate's `[t]` lines and the process's own resident peak and peak footprint (`TableBuild`). The configurations after `default` are deltas over it. `default` enumerates first and keeps its trace memo, and each other configuration reads that memo for every window whose key names none of its own unlocking runes and whose settlement read none of them, and traces only the rest; `engine/kernel-rs/src/memo.rs` gives the argument. Where memory has room, the heaviest of them enumerate from scratch beside `default` instead, from the start (`deltas_from_scratch`); when every delta does, `default` keeps no memo. The memo lives only inside the process: every build enumerates cold, and none reads or writes a memo file. Each fourth-slot prospect probe that runs whole groups its sweep: an ask whose token answers every question an earlier ask of the probe recorded alike takes that ask's result instead of settling its own window again, which writes the same tables (`engine/kernel-rs/src/liveness.rs`). Before any table is written, the configurations exchange windows (`engine/kernel-rs/src/crossconfig.rs`): each configuration's table takes in the windows another configuration keeps live where its own rules would answer them wrongly ahead of every right answer in the order the font ships, so a configuration's tables depend on the whole set it was built with. The windows head lists what each table took in (`table.DecisionTable.imports`), and a guard rule that only such a window reaches carries a certificate the witness stage settles under the configuration the window is live in (`witness.GUARD_MARKER`).
 
@@ -58,12 +58,16 @@ from engine.pipeline.model import (
     kern_glyph_cell,
 )
 from engine.pipeline.table import DecisionTable, JoinTable
-from engine.tools import memory_budget
+from engine.tools import crate_build, memory_budget
 from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BINARY = REPO_ROOT / "engine" / "kernel-rs" / "target" / "release" / "ams-kernel"
 MANIFEST = REPO_ROOT / "engine" / "kernel-rs" / "Cargo.toml"
+# The crate, which links none of the repository's others, and what the binary is built from, as paths under the repository root (`crate_build.build`).
+PACKAGES = ("ams-kernel",)
+SOURCE_FILES = ("engine/kernel-rs/Cargo.toml", "engine/kernel-rs/Cargo.lock")
+SOURCE_TREES = ("engine/kernel-rs/src",)
 # What `build_table_files` and `replay_strings` add to the environment of the `build-tables` and `replay-strings` processes they spawn on macOS (`_allocator_environment`), the pipeline's two kernel verbs whose memos grow through doublings into tables of gigabytes. The string replay and each deep replay unit (`engine/tools/deep_replay.py`) run through `replay_strings`. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the fixpoint's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables and a walk's counts are the same either way. Every table-build term below, DELTA_SLOT_BYTES through TABLE_BUILD_PEAK_BYTES, is measured with it set (SCRATCH_PEAK_BYTES's comment has the readings without it), and so are REPLAY_PEAK_BYTES and `deep_replay.DEEP_REPLAY_PEAK_BYTES`.
 KERNEL_ALLOCATOR_ENVIRONMENT = {"MallocLargeCache": "0"}
 # What one delta in flight adds to the table build's peak beyond its own parked product (PARKED_FOLD_BYTES), when it runs over default's memo: the per-slot term of `table_build_booking_bytes`, and the divisor of `kernel_threads_default` below the configuration count. A delta holds its whole product from its enumeration until it parks it compact at the end of its preparation, inside its slot (`fold::Prepared::park`), so the slot counts that whole product beyond the compact one it parks. A delta traces only the windows default's memo cannot answer, so it costs less than a configuration enumerated from scratch (SCRATCH_PEAK_BYTES). Its `--cache-stats` lines show how much: `shared_memo_hits` counts the windows it takes from that memo, and its trace_cache length counts the windows its own memo holds of those it traces beyond it. A delta's trace memo is held to `fixpoint::TABLE_TRACE_CEILING`, so that length leaves out the windows with a concrete third slot and a known fourth, which the memo does not store, and those a shard forgot to make room, which its `memo_clears` line's `trace=` counts the evictions of; it is the count the delta traces only in a build with `--no-trace-memo-skip` at a `--trace-memo-buckets=` no shard reaches. In the wave readings below no delta's trace memo clears a shard, and its length reads 15.66M for `ss03`, 15.43M for `ss03+ss05`, 4.39M for `ss05`, 3.80M for `ss04` and 2.51M for `ss07`, each taking 33.10M to 37.83M windows from default's memo, which holds 65.70M. What a slot costs depends on what runs beside it, so the term is set against the whole wave, not against one configuration built alone. The readings are the memory series' line for one bare `build-tables` over every settlement configuration at 56 runes (`make memory-series ARGS='--idle-seconds 5 --after-seconds 5 --interval 0.2 --kernel-threads <W> --scratch-beside-default <S>'`), its outputs through pipes and to the null device, with `--cache-stats` and `--timings` and KERNEL_ALLOCATOR_ENVIRONMENT set, sampled every 0.2 s, on the 18-core M5 Pro 48 GiB MacBook Pro, one line at a time with the desktop open as usual and Low Power Mode on, three runs each: each width from one to six with every delta over default's memo, and six wide with two and five deltas from scratch, the counts whole tiers reach (SCRATCH_PEAK_BYTES), in `var/keep/ram-inventory/v5/r56-c6-packed-readings/` (the `readings/wave-w<W>-r<n>.txt` and `readings/scratch-s<S>-r<n>.txt` lines; its `summarize.py` prints the figures here). Each run's whole-build peak is the higher of its resident and footprint lines, because the resident line under-reads a build by whatever the memory compressor has taken from the process and the footprint leaves out the pages the allocator retains; the compressor held 10.2 to 11.3 GB of the machine's other pages as each line started, the resident line is the higher in every run, and no run swapped. It reads 4.16 GB one wide, 4.38 GB two wide, 5.61 to 5.62 GB three wide, 6.62 to 6.64 GB four wide, 8.16 to 8.20 GB five wide and 8.16 to 8.18 GB six wide, and six wide 6.00 to 6.01 GB with two from scratch and 9.14 to 9.26 GB with five, which is every delta. At 56 runes no run peaks at the rendezvous: from there on, through the exchange and the finishes, which read the parked products in place, the build's resident line reads at most 2.01 to 3.21 GB and its footprint 0.44 to 0.54 GB, which RENDEZVOUS_FOLD_BYTES books. With every delta over default's memo the peak one wide is default's own start, taken while it enumerates alone holding the uncapped memo the deltas read, with the footprint peaking at 174.2 to 174.9 s, before its enumeration ends at 180.1 to 180.6 s; it lies 0.21 GB above default's `resident_before_release` line and 0.16 GB above the UNCAPPED_SCRATCH_PEAK_BYTES the start books, so the wave's own terms book it. From two wide up the peak lies in the wave: two wide it reads 0.04 GB above a delta's `resident_after_sort` line, above a footprint that still peaks at default's start, three wide it is, within 0.01 GB, a delta's `resident_before_release` line, and from three wide up the footprint's peak falls 29 to 77 s before the rendezvous, while the last deltas enumerate. With deltas from scratch the footprint peaks at the start instead, 94.5 to 94.8 s in with two and 100.9 to 101.8 s in with five, while every engine started there still enumerates, which SCRATCH_PEAK_BYTES books. The highest resident line any configuration records before it parks reads 3.95 GB one wide, where it is default's `resident_before_release`, 4.34 GB two wide, 5.61 to 5.62 GB three wide, 6.59 to 6.61 GB four wide, 7.92 to 7.96 GB five wide and 7.03 to 7.05 GB six wide, a delta's `resident_before_release` or `resident_after_sort` from two wide up, and six wide 5.80 to 5.81 GB with two from scratch and 7.55 to 8.88 GB with five; the `[c] <config> resident_parked` line, once every configuration has parked, reads 1.83 to 2.94 GB. From two wide up the whole-build peak is the wave's own, and one wide default's start reads above what the start books, so the readings bound this term: `table_build_booking_bytes` covers every whole-build peak above with it at 1.3 GB or more, the bound one wide sets, where the wave's own terms must reach 4.16 GB. The value is what a slot from scratch books, SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES, 1.4 GB, above that bound: a delta over default's memo holds no more than the same configuration enumerated from scratch, so it is never booked above one. The recorded resident lines before parking check it. From two wide to five the wave's own terms cover each width's highest such line with this term at 0.72 to 1.01 GB or more, and six wide they book 11.1 GB against 7.05. One wide that line is default's own `resident_before_release`, which no delta's slot holds: the wave's own terms book 4.3 GB there against 3.95, and the start, which no width that leaves a delta over default's memo is booked below, 4.0 GB. The value is at least FOLD_PREPARATION_BYTES, because a width at or below the delta count books the preparation's slot as a delta's, which covers the preparation only while that term is at most this one (`engine/test_memory_budget.py` checks it). At 1.4 GB the booking covers every reading: by 0.14 GB one wide, where the wave's 4.3 GB binds over the start's 4.0 GB, by 1.32 GB two wide, and by 1.48 GB or more from three wide up, at the wave's 7.1 GB three wide, 8.5 GB four wide, 9.9 GB five wide and 11.1 GB six wide, with or without deltas from scratch. It errs high on purpose: a per-unit estimate that is too low puts the machine into swap, while one that is too high only narrows the wave. With the other terms as they stand, a value of 4.13 GB or more costs the 32 GiB machine (at the 32.70 GB it prints) its whole wave, and 7.89 GB or more costs the 48 GiB machines theirs; `engine/test_memory_budget.py` and `engine/test_artifact_cycle.py` check the 48 GiB machines' width. In Low Power Mode the same build takes 313.1 to 313.7 s six wide, 326.7 to 329.0 s five wide, 355.3 to 356.8 s four wide, 381.3 to 382.9 s three wide, 460.4 to 461.3 s two wide and 678.3 to 682.4 s one wide. On every fleet machine every run_build starts every delta from scratch beside default, which SCRATCH_PEAK_BYTES books, so no build step peak in `engine/out/cycle-timings.ndjson` measures this term. Re-measure this constant, FOLD_PREPARATION_BYTES, SCRATCH_PEAK_BYTES, UNCAPPED_SCRATCH_PEAK_BYTES, DEFAULT_MEMO_BYTES, PARKED_FOLD_BYTES and RENDEZVOUS_FOLD_BYTES together, and TABLE_BUILD_PEAK_BYTES from them, whenever the alphabet grows or a per-configuration working set changes, on a 48 GiB machine with no other build running, one series line at a time with KERNEL_ALLOCATOR_ENVIRONMENT set, at least three runs each, as `var/keep/ram-inventory/v5/r56-c6-packed-readings/`'s `run.zsh` takes them and its `uncapped.py` the last: the whole-wave build the readings above describe, at one wide through the configuration count with every delta over default's memo and at the configuration count with each count of deltas from scratch that whole tiers reach (`--scratch-beside-default <S>`, `fanout::scratch_tiers`), whose `parked_heap` lines give PARKED_FOLD_BYTES, whose `rendezvous` fields give RENDEZVOUS_FOLD_BYTES, whose `default` lines before its release, in the builds with no delta from scratch, read UNCAPPED_SCRATCH_PEAK_BYTES, whose count that starts every delta reads SCRATCH_PEAK_BYTES and whose counts below it check UNCAPPED_SCRATCH_PEAK_BYTES net of a SCRATCH_PEAK_BYTES for each delta from scratch; then each settlement configuration alone at one wide (`--configs <config> --kernel-threads 1`), since the highest reading is not always the same configuration's (SCRATCH_PEAK_BYTES), `default`'s resident lines through its fold and its `parked` line's counts among them (FOLD_PREPARATION_BYTES); and `default` alone again with `--no-trace-memo-skip` at a `--trace-memo-buckets=` no shard reaches (UNCAPPED_SCRATCH_PEAK_BYTES). This term and FOLD_PREPARATION_BYTES are each the smallest value, rounded up to the tenth, at which `table_build_booking_bytes` covers every run's whole-build peak; that rule bounds this term from below, at 1.3 GB at 56 runes, and leaves FOLD_PREPARATION_BYTES unbounded, since only the widest wave books it and this term covers that wave without it. This term is then SCRATCH_PEAK_BYTES less PARKED_FOLD_BYTES, at or above that bound and checked against the floors the recorded resident lines before parking set from two wide up, and FOLD_PREPARATION_BYTES is `default`'s whole product by its `parked` line's counts, rounded up to the tenth, at or above the floor its `resident_after_sort` line sets and at most this term: at 56 runes this term at 1.4 GB over a bound of 1.3 GB and floors of 0.72 to 1.01 GB, and FOLD_PREPARATION_BYTES at 1.2 GB over its 1.1 GB floor.
@@ -274,21 +278,50 @@ class KernelRunError(RuntimeError):
     """The binary refused the invocation, exited nonzero, reported an error on a clean exit, or left a stream unwritten."""
 
 
+def _source_paths() -> list[Path]:
+    return crate_build.source_paths(REPO_ROOT, SOURCE_FILES, SOURCE_TREES)
+
+
+def sources_digest() -> str:
+    """The digest of what the binary is built from: the crate's manifest, lock and sources."""
+    return crate_build.digest(REPO_ROOT, _source_paths())
+
+
+def code_digest() -> str:
+    """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
+    return crate_build.digest(REPO_ROOT, _source_paths(), code=True)
+
+
+def runs_other_code() -> bool:
+    """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`crate_build.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds no binary."""
+    return not crate_build.same_code(BINARY, crate_build.record_path(BINARY), code_digest())
+
+
 def cargo_build(*, capture: bool = True) -> None:
-    """Build the kernel in release mode, holding the binary relink lock exclusively through the build and the new binary's first run. Checking that the binary exists is not enough, because a stale binary sits at the same path as a fresh one; building makes sure the sources on disk are what runs. A warm build takes a fraction of a second; `ensure_built` runs it once per process. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it."""
-    arguments = ["cargo", "build", "--release", "--manifest-path", str(MANIFEST)]
+    """Build the kernel in release mode (`crate_build.build`), holding the binary relink lock exclusively through the build and the new binary's first run. Checking that the binary exists is not enough, because a stale binary sits at the same path as a fresh one; building makes sure the sources on disk are what runs. A warm build takes a fraction of a second; `ensure_built` runs it once per process. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it."""
     try:
         with _relink_lock(fcntl.LOCK_EX):
-            finished = subprocess.run(arguments, capture_output=capture, timeout=TIMEOUT)
-            if finished.returncode == 0:
-                _finish_first_exec_scan()
+            finished = crate_build.build(
+                manifest=MANIFEST,
+                binary=BINARY,
+                record=crate_build.record_path(BINARY),
+                packages=PACKAGES,
+                sources=sources_digest,
+                paths=_source_paths,
+                first_run=_finish_first_exec_scan,
+                capture=capture,
+                timeout=TIMEOUT,
+                code=code_digest,
+            )
+    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
+        raise KernelBuildError(f"the kernel did not build: {error}") from None
     except FileNotFoundError:
         raise KernelBuildError(
             "no cargo on PATH — install the Rust toolchain (https://rustup.rs) to build the kernel"
         ) from None
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
         raise KernelBuildError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(arguments)}"
+            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
@@ -1417,15 +1450,17 @@ class KernBreaks:
     merged: dict[CellPair, tuple[str, ...]] = field(default_factory=dict)
 
 
-def _prebuilt_binary_exists() -> bool:
-    """Whether a binary is at `BINARY`, read with the relink lock held shared, so a `cargo build` elsewhere that is replacing the file is waited for and its moment without the file is not read as no binary. A caller that never runs cargo (`_kern_output` with `cargo` false) asks this before it spawns."""
+def _require_prebuilt_binary() -> None:
+    """Return when the binary at `BINARY` is the one its sources build, comments aside (`runs_other_code`), and raise `KernelRunError` when there is none or it is another, read with the relink lock held shared, so a `cargo build` elsewhere that is replacing the file is waited for and its moment without the file is not read as no binary. A caller that never runs cargo (`_kern_output` with `cargo` false) asks this before it spawns."""
     with _relink_lock(fcntl.LOCK_SH):
-        return BINARY.is_file()
-
-
-def _no_prebuilt_binary() -> KernelRunError:
-    return KernelRunError(
-        f"no kernel binary at {BINARY}; this caller runs the binary a build left and never cargo, so run `make kernel-build` or a build"
+        if not BINARY.is_file():
+            found = f"no kernel binary at {BINARY}"
+        elif runs_other_code():
+            found = f"the kernel binary at {BINARY} is not the one its sources build"
+        else:
+            return
+    raise KernelRunError(
+        f"{found}; this caller runs the binary a build left and never cargo, so run `make kernel-build` or a build"
     )
 
 
@@ -1456,8 +1491,8 @@ def _kern_output(
     """Run `verb` over one kern request as `resolve_kern` says, with the inventory section `inventory` (`kernel_io.inventory_section`), the canned-answer document `answers` on a pipe of its own named by `--settle-answers=`, and `flags` after the two positionals, and return its standard output beside the process's peaks (`_run_kernel_reaped`). A failure the CLI contract distinguishes raises `KernelRunError`."""
     if cargo:
         ensure_built()
-    elif not _prebuilt_binary_exists():
-        raise _no_prebuilt_binary()
+    else:
+        _require_prebuilt_binary()
     request: list[bytes] = []
 
     def write_request(descriptor: int) -> None:

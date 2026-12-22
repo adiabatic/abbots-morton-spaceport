@@ -1,6 +1,6 @@
 """Build and run `ams-build` (`engine/build-rs`), the Rust binary of the build crate, which links the kernel crate by path and settles in process. Its `main.rs` lists the subcommands and what each reads and writes.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, building through `crate_build.build`, which never takes a source's modification time for its content, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`), or when the binary is not the one its sources build (`StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
 
 The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the binary's after-tables run through it.
 """
@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import IO
 
 from engine.pipeline import kernel_exec
+from engine.tools import crate_build
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +30,15 @@ LOCK_PATH = MANIFEST.parent / "target" / ".ams-build-relink.lock"
 # How long a build, the first run after it, or a run is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
+# The crate and the repository's crates it links, and what the binary is built from, as paths under the repository root (`crate_build.build`).
+PACKAGES = ("ams-build", "ams-kernel", "ams-spec")
+SOURCE_FILES = (
+    "engine/build-rs/Cargo.toml",
+    "engine/build-rs/Cargo.lock",
+    "engine/kernel-rs/Cargo.toml",
+    "engine/spec-rs/Cargo.toml",
+)
+SOURCE_TREES = ("engine/build-rs/src", "engine/kernel-rs/src", "engine/spec-rs/src")
 
 _BUILT = False
 
@@ -43,6 +53,10 @@ class RunError(RuntimeError):
 
 class RelinkingError(RunError):
     """A build of the binary holds the relink lock, and the caller asked not to wait for it."""
+
+
+class StaleError(RunError):
+    """The binary is not the one its sources build, and the caller builds nothing (`spawn` without `wait_for_relink`)."""
 
 
 class _RelinkLock:
@@ -85,22 +99,32 @@ def _finish_first_exec_scan() -> None:
         raise RunError(f"the build binary exited {finished.returncode} on its first run: {errors}")
 
 
+def _source_paths() -> list[Path]:
+    return crate_build.source_paths(REPO_ROOT, SOURCE_FILES, SOURCE_TREES)
+
+
+def sources_digest() -> str:
+    """The digest of what the binary is built from: the manifest, lock and sources of the crate, and the manifests and sources of the kernel and spec crates it links."""
+    return crate_build.digest(REPO_ROOT, _source_paths())
+
+
 def binary_stale() -> bool:
-    """Whether the binary is missing or older than a file it is built from: a manifest, a lock or a source of this crate or of the kernel crate it links. Cargo decides what it compiles; this only says whether a build is likely to take more than a moment, or whether a run that builds nothing may be answering from older code."""
-    try:
-        built = BINARY.stat().st_mtime
-    except FileNotFoundError:
-        return True
-    for crate in (MANIFEST.parent, MANIFEST.parent.parent / "kernel-rs"):
-        inputs = [crate / "Cargo.toml", crate / "Cargo.lock", *(crate / "src").rglob("*.rs")]
-        if any(path.is_file() and path.stat().st_mtime > built for path in inputs):
-            return True
-    return False
+    """Whether the binary is missing, or is not the one its sources build, as the record a build left beside it says (`crate_build.current`)."""
+    return not crate_build.current(BINARY, crate_build.record_path(BINARY), sources_digest())
+
+
+def code_digest() -> str:
+    """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
+    return crate_build.digest(REPO_ROOT, _source_paths(), code=True)
+
+
+def runs_other_code() -> bool:
+    """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`crate_build.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds no binary."""
+    return not crate_build.same_code(BINARY, crate_build.record_path(BINARY), code_digest())
 
 
 def cargo_build(*, capture: bool = True) -> None:
-    """Build the binary in release mode, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, cargo's output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
-    arguments = ["cargo", "build", "--release", "--manifest-path", str(MANIFEST)]
+    """Build the binary in release mode (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, cargo's output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
     try:
         with _RelinkLock(fcntl.LOCK_EX):
             if capture and binary_stale():
@@ -108,16 +132,27 @@ def cargo_build(*, capture: bool = True) -> None:
                     f"ams-build: compiling {MANIFEST.parent.relative_to(REPO_ROOT)} in release mode\n"
                 )
                 sys.stderr.flush()
-            finished = subprocess.run(arguments, capture_output=capture, timeout=TIMEOUT)
-            if finished.returncode == 0:
-                _finish_first_exec_scan()
+            finished = crate_build.build(
+                manifest=MANIFEST,
+                binary=BINARY,
+                record=crate_build.record_path(BINARY),
+                packages=PACKAGES,
+                sources=sources_digest,
+                paths=_source_paths,
+                first_run=_finish_first_exec_scan,
+                capture=capture,
+                timeout=TIMEOUT,
+                code=code_digest,
+            )
+    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
+        raise CompileError(f"the build binary did not build: {error}") from None
     except FileNotFoundError:
         raise CompileError(
             "no cargo on PATH — install the Rust toolchain (https://rustup.rs) to build the build binary"
         ) from None
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
         raise CompileError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(arguments)}"
+            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
@@ -144,9 +179,13 @@ def spawn(
     wait_for_relink: bool = True,
     env: Mapping[str, str] | None = None,
 ) -> subprocess.Popen:
-    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers, and runs in the environment `env`, or in this process's own when it is None. Raises `RunError` for a missing binary, and, without `wait_for_relink`, `RelinkingError` at once while a build holds the lock."""
+    """Spawn the binary with `arguments`, holding the relink lock shared for the spawn only, so a caller waits on the process without the lock. The binary inherits the descriptors `pass_fds` names at their own numbers, and runs in the environment `env`, or in this process's own when it is None. Raises `RunError` for a missing binary, and, without `wait_for_relink`, which is for a caller that builds nothing, `RelinkingError` at once while a build holds the lock and `StaleError` for a binary that is not the one its sources build, comments aside (`runs_other_code`)."""
     try:
         with _RelinkLock(fcntl.LOCK_SH if wait_for_relink else fcntl.LOCK_SH | fcntl.LOCK_NB):
+            if not wait_for_relink and BINARY.is_file() and runs_other_code():
+                raise StaleError(
+                    f"the build binary at {BINARY} is not the one its sources build; run `make build-build` or a build"
+                )
             return subprocess.Popen(
                 [str(BINARY), *arguments],
                 stdin=stdin,

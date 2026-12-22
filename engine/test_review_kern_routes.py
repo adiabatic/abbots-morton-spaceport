@@ -1396,12 +1396,9 @@ class TestTheLiveKernFont:
         assert (recovered.body, recovered.values, recovered.reason) == (b"font|live", "live", None)
         assert tree.routes.live_font(source) is recovered and len(calls) == 2
 
-    @pytest.mark.parametrize(("stale", "runs"), [(False, 1), (True, 2)])
-    def test_a_refusal_the_inputs_give_is_kept_unless_the_binary_is_older_than_its_sources(
-        self, tmp_path, no_kernel, minted, monkeypatch, stale, runs
-    ):
-        """The crate's refusal of the kern text or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move; from a binary older than its sources it may follow from the binary instead, so it is answered and not kept."""
-        from engine.pipeline import build_exec, compile_exec
+    def test_a_refusal_the_inputs_give_is_kept(self, tmp_path, no_kernel, minted, monkeypatch):
+        """The crate's refusal of the kern text or of the font's shape (`compile_exec.FontCompileError`) follows from the inputs, so it is kept until they move."""
+        from engine.pipeline import compile_exec
 
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
         source = tmp_path / "after.otf"
@@ -1413,12 +1410,23 @@ class TestTheLiveKernFont:
             raise compile_exec.FontCompileError("the source font's GPOS has no `curs` feature")
 
         monkeypatch.setattr(kern_routes, "with_live_kern", refuse)
-        monkeypatch.setattr(build_exec, "binary_stale", lambda: stale)
         for _ in range(2):
             font = tree.routes.live_font(source)
             assert (font.body, font.values) == (b"font", "built")
             assert font.reason is not None and "FontCompileError" in font.reason
-        assert len(calls) == runs
+        assert len(calls) == 1
+
+    def test_the_kern_request_is_refused_by_a_binary_its_sources_do_not_build(self, tmp_path, monkeypatch):
+        """The preview builds nothing, so a binary that no build recorded as built from the sources on disk is refused, naming the recipe that builds it, and is not run."""
+        from engine.pipeline import build_exec, compile_exec
+
+        binary = tmp_path / "ams-build"
+        binary.write_bytes(b"built from other sources")
+        monkeypatch.setattr(build_exec, "BINARY", binary)
+        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(build_exec.subprocess, "Popen", lambda *_a, **_k: pytest.fail("the binary ran"))
+        with pytest.raises(build_exec.StaleError, match="make build-build"):
+            compile_exec.with_kern(b"font", "")
 
     def test_the_kern_request_does_not_wait_for_a_relink(self, tmp_path, monkeypatch):
         """While a build of the binary holds the relink lock, the preview's kern request is refused at once (`build_exec.RelinkingError`) instead of waiting out the build."""
@@ -1445,6 +1453,7 @@ class TestTheLiveKernFont:
         binary.chmod(0o755)
         monkeypatch.setattr(build_exec, "BINARY", binary)
         monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(build_exec, "runs_other_code", lambda: False)
         monkeypatch.setattr(compile_exec, "KERN_TIMEOUT_S", 0.3)
         start = time.monotonic()
         with pytest.raises(build_exec.RunError, match="gave no answer within"):

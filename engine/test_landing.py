@@ -616,6 +616,7 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/artifact_cycle.py": "imported inside run_build's and run_build_gates' build and gate functions, which the routes never call",
     "engine/tools/check_inventory_exec.py": "the kern inventory's position check, which run_build_gates' gates run and the routes never call",
     "engine/tools/console.py": "the build's terminal lines",
+    "engine/tools/crate_build.py": "the check that a binary is the one its sources build, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions the routes never call",
     "engine/tools/cycle_timings.py": "the timings journal",
     "engine/tools/green_record.py": "the cycle's green records, read by build and gate functions the routes never call",

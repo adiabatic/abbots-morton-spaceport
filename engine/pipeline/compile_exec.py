@@ -190,7 +190,7 @@ def run(
     timeout: float = build_exec.TIMEOUT,
     wait_for_relink: bool = True,
 ) -> Compiled:
-    """Run `ams-build compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer with the feature compiler's warnings, which the binary writes on stderr. With `build` the binary is built first (`build_exec.ensure_built`); without it the binary a build left runs, as the review server's routes run it. `timeout` bounds the run, and without `wait_for_relink` a build relinking the binary refuses the run at once (`build_exec.RelinkingError`). Raises as the module docstring says."""
+    """Run `ams-build compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer with the feature compiler's warnings, which the binary writes on stderr. With `build` the binary is built first (`build_exec.ensure_built`); without it the binary a build left runs, as the review server's routes run it. `timeout` bounds the run, and without `wait_for_relink` a build relinking the binary refuses the run at once (`build_exec.RelinkingError`), as does a binary that is not the one its sources build (`build_exec.StaleError`). Raises as the module docstring says."""
     if build:
         build_exec.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
@@ -248,7 +248,7 @@ def build_font(
 
 
 def with_kern(source: bytes, kern: str) -> bytes:
-    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from the rune kern text `kern` (empty for no kerned pair) and every other table as it stands (kern_compile.rs), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font or text the crate refuses, and `build_exec.RunError` for a binary that is missing, relinking (`build_exec.RelinkingError`), killed, or gives no answer in time."""
+    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from the rune kern text `kern` (empty for no kerned pair) and every other table as it stands (kern_compile.rs), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font or text the crate refuses, and `build_exec.RunError` for a binary that is missing, not the one its sources build (`build_exec.StaleError`), relinking (`build_exec.RelinkingError`), killed, or gives no answer in time."""
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         font, output = directory / "source.otf", directory / "kerned.otf"

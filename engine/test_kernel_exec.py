@@ -53,6 +53,7 @@ from engine.pipeline.settle import (
     RightToken,
     SettleError,
 )
+from engine.tools import crate_build
 from engine.tools import cycle_timings as ct
 from engine.tools import memory_budget
 
@@ -444,10 +445,11 @@ class TestTheInvocationInterface:
             kernel_exec._guard_verdicts(SPEC, tmp_path / "spec.json")
         assert "make kernel-build" in str(raised.value)
 
-    def test_a_machine_without_cargo_names_the_remedy(self, monkeypatch):
+    def test_a_machine_without_cargo_names_the_remedy(self, monkeypatch, tmp_path):
         def absent(*arguments, **rest):
             raise FileNotFoundError("cargo")
 
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "target" / "release" / "ams-kernel")
         monkeypatch.setattr(kernel_exec.subprocess, "run", absent)
         with pytest.raises(kernel_exec.KernelBuildError) as raised:
             kernel_exec.cargo_build()
@@ -456,19 +458,22 @@ class TestTheInvocationInterface:
     def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(self, monkeypatch, tmp_path):
         """macOS kills a new binary's first run if the file disappears during its scan, so `cargo_build` runs the binary to its exit before another build may replace it, and a first run that ends in anything but the usage exit fails the build."""
         monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
         ran = []
         first_run_exit = 2
 
         def run(arguments, **rest):
             with kernel_exec.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
                 fcntl.flock(second_open, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            ran.append(arguments[0])
+            ran.append(" ".join(arguments[:2]))
+            if arguments[1:2] == ["build"]:
+                kernel_exec.BINARY.write_bytes(b"built")
             returncode = 0 if arguments[0] == "cargo" else first_run_exit
             return subprocess.CompletedProcess(arguments, returncode, b"", b"")
 
         monkeypatch.setattr(kernel_exec.subprocess, "run", run)
         kernel_exec.cargo_build()
-        assert ran == ["cargo", str(kernel_exec.BINARY)]
+        assert ran == ["cargo clean", "cargo build", str(kernel_exec.BINARY)]
 
         first_run_exit = -9
         with pytest.raises(kernel_exec.KernelRunError, match="exited -9 on its first run"):
@@ -477,21 +482,29 @@ class TestTheInvocationInterface:
     def test_a_caller_that_never_runs_cargo_waits_for_a_relink_before_it_looks_for_the_binary(
         self, monkeypatch, tmp_path
     ):
-        """A build holds the relink lock exclusively while cargo replaces the binary, and the check a no-cargo caller makes for the binary takes the lock shared, so it answers once the build has let go and finds the binary the build left."""
+        """A build holds the relink lock exclusively while cargo replaces the binary, and the check a no-cargo caller makes for the binary takes the lock shared, so it answers once the build has let go and finds the binary the build left. A binary that no build recorded as built from the sources on disk is refused as a missing one is, naming the recipe that builds it."""
         monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
         binary = tmp_path / "ams-kernel"
         monkeypatch.setattr(kernel_exec, "BINARY", binary)
-        answers: list[bool] = []
+        answers: list[None] = []
         with kernel_exec._relink_lock(fcntl.LOCK_EX):
-            checker = threading.Thread(target=lambda: answers.append(kernel_exec._prebuilt_binary_exists()))
+            checker = threading.Thread(target=lambda: answers.append(kernel_exec._require_prebuilt_binary()))
             checker.start()
             checker.join(0.2)
             assert checker.is_alive() and answers == []
-            binary.write_bytes(b"")
+            binary.write_bytes(b"built")
+            record = crate_build.record_path(binary)
+            record.write_text(
+                crate_build.record_text(binary, kernel_exec.sources_digest(), kernel_exec.code_digest())
+            )
         checker.join(10)
-        assert answers == [True]
+        assert answers == [None]
+        binary.write_bytes(b"built from other sources")
+        with pytest.raises(kernel_exec.KernelRunError, match="not the one its sources build.*kernel-build"):
+            kernel_exec._require_prebuilt_binary()
         binary.unlink()
-        assert kernel_exec._prebuilt_binary_exists() is False
+        with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at"):
+            kernel_exec._require_prebuilt_binary()
 
     def test_make_kernel_build_takes_the_relink_lock_and_leaves_cargo_on_the_terminal(
         self, monkeypatch, tmp_path
@@ -506,11 +519,14 @@ class TestTheInvocationInterface:
         )
         assert "python -m engine.pipeline.kernel_exec" in recipe.stdout
         monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
         captured = {}
         cargo_exit = 0
 
         def run(arguments, **rest):
             captured[arguments[0]] = rest["capture_output"]
+            if arguments[1:2] == ["build"]:
+                kernel_exec.BINARY.write_bytes(b"built")
             returncode = cargo_exit if arguments[0] == "cargo" else 2
             return subprocess.CompletedProcess(arguments, returncode, None, None)
 

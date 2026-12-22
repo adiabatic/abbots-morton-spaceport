@@ -8,13 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from engine.pipeline import build_exec, fingerprint, kernel_exec, spec_exec
 from engine.tools import crate_build, harfbuzz_source, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # A modification time before any build here, as a file put back with its own time has.
 LONG_AGO = 1_600_000_000
 # The modules that build a crate through `crate_build`.
-CRATE_MODULES = (sweep_binary,)
+CRATE_MODULES = (kernel_exec, spec_exec, build_exec, sweep_binary)
 
 
 class Checkout:
@@ -268,6 +269,72 @@ def test_each_crates_module_forgets_what_cargo_holds_unless_the_binary_is_curren
     os.utime(source, (LONG_AGO, LONG_AGO))
     module.cargo_build()
     assert verbs == ["clean", "build", "build", "clean", "build"]
+
+
+@pytest.mark.parametrize("module", [kernel_exec, build_exec], ids=lambda module: module.BINARY.name)
+def test_an_edit_the_build_keys_leave_out_leaves_the_binary_usable_where_nothing_builds(
+    module, monkeypatch, tmp_path
+):
+    """The build key and the tables' stamp leave a Rust source's whole-line comments out, so a pass over an edit to comments alone skips the build and compiles nothing. A caller that builds nothing, the kerning view, goes on running the binary, whose code is the sources'; a build compiles the edit. An edit to code, or a binary no build recorded, is refused."""
+    crate = module.MANIFEST.parent.relative_to(module.REPO_ROOT)
+    source = tmp_path / crate / "src" / "walk.rs"
+    source.parent.mkdir(parents=True)
+    source.write_text("// A comment.\nfn walk() {}\n", encoding="utf-8")
+    for name in ("MANIFEST", "BINARY", "LOCK_PATH"):
+        monkeypatch.setattr(module, name, tmp_path / getattr(module, name).relative_to(module.REPO_ROOT))
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+
+    def run(arguments, **_options):
+        if arguments[:2] == ["cargo", "build"]:
+            module.BINARY.parent.mkdir(parents=True, exist_ok=True)
+            module.BINARY.write_text("the binary", encoding="utf-8")
+        return subprocess.CompletedProcess(arguments, 0 if arguments[0] == "cargo" else 2, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert module.runs_other_code()
+    module.cargo_build()
+    assert not module.runs_other_code()
+    record = crate_build.record_path(module.BINARY)
+    for text, same in (
+        ("// Another comment.\n    /// And one more.\nfn walk() {}\n", True),
+        ("// A comment.\nfn walk() { step() }\n", False),
+    ):
+        key = fingerprint.code_file_digest(source)
+        source.write_text(text, encoding="utf-8")
+        assert (fingerprint.code_file_digest(source) == key) is same
+        assert module.runs_other_code() is not same
+        assert not crate_build.current(module.BINARY, record, module.sources_digest())
+    source.write_text("// A comment.\nfn walk() {}\n", encoding="utf-8")
+    assert not module.runs_other_code()
+    module.BINARY.write_text("another binary", encoding="utf-8")
+    assert module.runs_other_code()
+
+
+def test_the_code_of_a_source_is_what_the_build_keys_read_of_it():
+    """`crate_build` imports nothing of the pipeline's, so it reads a source's code by itself; over every source of the crates it reads what `fingerprint.code_file_digest` does."""
+    sources = [
+        path
+        for module in CRATE_MODULES
+        for path in crate_build.source_paths(REPO_ROOT, module.SOURCE_FILES, module.SOURCE_TREES)
+    ]
+    assert any(path.suffix == ".rs" for path in sources)
+    assert [
+        path for path in sources if crate_build._code_digest(path) != fingerprint.code_file_digest(path)
+    ] == []
+
+
+@pytest.mark.parametrize("module", CRATE_MODULES, ids=lambda module: module.BINARY.name)
+def test_a_target_that_cannot_be_written_fails_the_build_in_one_line(module, monkeypatch, tmp_path):
+    """The folder's own message, as the build's error, which the callers print; no traceback of an `OSError` none of them expects."""
+    target = tmp_path / "target"
+    target.mkdir()
+    monkeypatch.setattr(module, "LOCK_PATH", target / "relink.lock")
+    target.chmod(0o500)
+    try:
+        with pytest.raises(RuntimeError, match="did not build: .*Permission denied.*relink.lock"):
+            module.cargo_build()
+    finally:
+        target.chmod(0o700)
 
 
 @pytest.mark.parametrize("module", CRATE_MODULES, ids=lambda module: module.BINARY.name)

@@ -1,4 +1,4 @@
-"""Build and run `ams-spec` (`engine/spec-rs`), the spec loader every build and tool loads the rune store through (`spec_load.load_spec`), whose `main.rs` lists the subcommands. The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `run` holds it shared for the spawn only. `ensure_built` builds once a process, so a process that loads the spec many times, a test worker or the review server, pays for one warm `cargo build`; several processes that start at once each build in turn under the lock, and none spawns the binary while another replaces it.
+"""Build and run `ams-spec` (`engine/spec-rs`), the spec loader every build and tool loads the rune store through (`spec_load.load_spec`), whose `main.rs` lists the subcommands. The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, building through `crate_build.build`, which never takes a source's modification time for its content, and `run` holds it shared for the spawn only. `ensure_built` builds once a process, so a process that loads the spec many times, a test worker or the review server, pays for one warm `cargo build`; several processes that start at once each build in turn under the lock, and none spawns the binary while another replaces it.
 
 The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build loads its spec through it. `spec_load` turns the loader's inputs into the binary's command line and reads its answers.
 """
@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from engine.tools import crate_build
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "spec-rs" / "Cargo.toml"
 BINARY = MANIFEST.parent / "target" / "release" / "ams-spec"
@@ -19,6 +21,10 @@ LOCK_PATH = MANIFEST.parent / "target" / ".ams-spec-relink.lock"
 # How long a build, the first run after it, or a load is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
+# The crate, which links none of the repository's others, and what the binary is built from, as paths under the repository root (`crate_build.build`).
+PACKAGES = ("ams-spec",)
+SOURCE_FILES = ("engine/spec-rs/Cargo.toml", "engine/spec-rs/Cargo.lock")
+SOURCE_TREES = ("engine/spec-rs/src",)
 
 _BUILT = False
 _BUILT_LOCK = threading.Lock()
@@ -78,21 +84,39 @@ def _finish_first_exec_scan() -> None:
         raise SpecRunError(f"the spec binary exited {finished.returncode} on its first run: {errors}")
 
 
+def _source_paths() -> list[Path]:
+    return crate_build.source_paths(REPO_ROOT, SOURCE_FILES, SOURCE_TREES)
+
+
+def sources_digest() -> str:
+    """The digest of what the binary is built from: the crate's manifest, lock and sources."""
+    return crate_build.digest(REPO_ROOT, _source_paths())
+
+
 def cargo_build(*, capture: bool = True) -> None:
-    """Build the binary in release mode, holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs."""
-    arguments = ["cargo", "build", "--release", "--manifest-path", str(MANIFEST)]
+    """Build the binary in release mode (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs."""
     try:
         with _RelinkLock(fcntl.LOCK_EX):
-            finished = subprocess.run(arguments, capture_output=capture, timeout=TIMEOUT)
-            if finished.returncode == 0:
-                _finish_first_exec_scan()
+            finished = crate_build.build(
+                manifest=MANIFEST,
+                binary=BINARY,
+                record=crate_build.record_path(BINARY),
+                packages=PACKAGES,
+                sources=sources_digest,
+                paths=_source_paths,
+                first_run=_finish_first_exec_scan,
+                capture=capture,
+                timeout=TIMEOUT,
+            )
+    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
+        raise SpecBuildError(f"the spec binary did not build: {error}") from None
     except FileNotFoundError:
         raise SpecBuildError(
             "no cargo on PATH — install the Rust toolchain (https://rustup.rs) to build the spec binary"
         ) from None
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
         raise SpecBuildError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(arguments)}"
+            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
