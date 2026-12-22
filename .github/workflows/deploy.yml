@@ -20,11 +20,8 @@ on:
     tags:
       - 'release/*'
 
-# `contents: write` lets the build job see the draft release, which the API lists only to a token with push access, and lets the release job attach the zip and publish it. `pages` and `id-token` let the deploy job publish to GitHub Pages.
-permissions:
-  contents: write
-  pages: write
-  id-token: write
+# Each job names what its own token may do.
+permissions: {}
 
 # Allow only one concurrent deployment. A rehearsal deploys nothing and takes a group of its own, so that it neither waits on a deployment nor displaces one pending in the pages group.
 concurrency:
@@ -34,6 +31,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The API lists a draft release only to a token with push access.
+    permissions:
+      contents: write
     env:
       # "true" in a rehearsal, which takes the tag push's branches of the steps below; "false" on a tag push and a redeploy.
       REHEARSE: ${{ inputs.rehearse == true }}
@@ -208,6 +208,9 @@ jobs:
     # A rehearsal never deploys the site.
     if: inputs.rehearse != true
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -224,6 +227,9 @@ jobs:
       ((github.event_name == 'push' && needs.deploy.result == 'success') ||
       (inputs.rehearse == true && startsWith(inputs.tag, 'rehearsal/') && needs.deploy.result == 'skipped'))
     runs-on: ubuntu-latest
+    # To attach the zip and publish the release.
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.build.outputs.version }}
       RELEASE_ID: ${{ needs.build.outputs.release_id }}

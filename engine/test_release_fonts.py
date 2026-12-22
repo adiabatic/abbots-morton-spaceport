@@ -742,6 +742,17 @@ def _step(job: str, name: str) -> dict:
     return next(step for step in _workflow()["jobs"][job]["steps"] if step.get("name") == name)
 
 
+def test_each_job_of_the_workflow_may_do_only_its_own_part():
+    """Only the deploy job may publish to GitHub Pages, and it may not touch the repository or its releases."""
+    workflow = _workflow()
+    assert workflow["permissions"] == {}
+    assert {name: job["permissions"] for name, job in workflow["jobs"].items()} == {
+        "build": {"contents": "write"},
+        "deploy": {"pages": "write", "id-token": "write"},
+        "release": {"contents": "write"},
+    }
+
+
 class TestTheReleaseZip:
     def test_the_zip_holds_the_fonts_the_notes_and_both_licenses_side_by_side(self, tmp_path):
         """Runs the workflow's zip step over the files its upload step names, laid out as the download step leaves them. The Open Font License asks that each copy of the fonts carry its text, and Mono bundles Departure Mono, whose copyright notice is its own."""
