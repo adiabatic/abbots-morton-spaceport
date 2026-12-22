@@ -336,6 +336,11 @@ pub fn run_configs_tables(
         .filter(|_| configs.len() > 1);
     let Some(default_position) = default_position else {
         let ended: Vec<(usize, Result<TableAnswer, Stop>)> = std::thread::scope(|scope| {
+            // Armed while the threads are spawned: one the system refuses panics here, and the ones running would wait for it.
+            let mut watch = Watch {
+                board: run.board,
+                armed: true,
+            };
             let handles: Vec<_> = configs
                 .iter()
                 .enumerate()
@@ -349,6 +354,7 @@ pub fn run_configs_tables(
                     })
                 })
                 .collect();
+            watch.armed = false;
             joined(handles)
         });
         return settle_ends(ended, configs.len());
@@ -362,6 +368,10 @@ pub fn run_configs_tables(
     let (from_scratch, deltas) = rest.split_at(scratch);
     let (run, sharing) = (&run, &sharing);
     let ended = std::thread::scope(move |scope| {
+        let mut watch = Watch {
+            board: run.board,
+            armed: true,
+        };
         let mut handles: Vec<_> = from_scratch
             .iter()
             .enumerate()
@@ -376,10 +386,6 @@ pub fn run_configs_tables(
                 })
             })
             .collect();
-        let mut watch = Watch {
-            board: run.board,
-            armed: true,
-        };
         let pending = enumerate_config_tables(
             index,
             default,
@@ -766,7 +772,7 @@ impl Board {
     }
 }
 
-/// Halts the board when a configuration's thread ends without disarming it, by an error or by a panic, so no other thread waits on it for ever.
+/// Halts the board when the thread that holds it ends without disarming it, by an error or by a panic, so no other thread waits on it for ever: a configuration's own, or the one that spawns them, whose panic is a thread the system refuses.
 struct Watch<'b> {
     board: &'b Board,
     armed: bool,

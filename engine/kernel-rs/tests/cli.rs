@@ -3357,3 +3357,52 @@ fn a_ligature_outgoing_check_refuses_a_malformed_command_line_and_fails_on_malfo
         "absent.json",
     );
 }
+
+/// A table build whose next thread the system refuses fails with the system's error, and the threads already running end with it, on both schedules that start several threads at once: every configuration from scratch, and two of them beside `default`. Each thread asks for a stack that fits the address space once and not twice, so the second is the one refused. That is how macOS answers such a request, so the test runs there alone.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_table_build_whose_next_thread_is_refused_ends_instead_of_waiting() {
+    let root = scratch("cli-refused-thread");
+    let spec = root.join("spec.json");
+    let plain = fixtures::mini_dump();
+    let dump = plain.replacen(
+        r#""features":{}"#,
+        r#""features":{"ss05":{"kind":"stylistic","description":"","overlay":null}}"#,
+        1,
+    );
+    assert_ne!(dump, plain, "the fixture's registry lists no feature");
+    std::fs::write(&spec, dump).expect("the scratch directory takes a spec");
+    for schedule in ["--no-default-memo-sharing", "--scratch-beside-default=2"] {
+        let mut child = Command::new(KERNEL)
+            .args([
+                "build-tables",
+                word(&spec),
+                word(&root.join("out")),
+                "--configs=default,ss03,ss05",
+                "--inputs=cli-stamp",
+                "--threads=3",
+                schedule,
+            ])
+            .env("RUST_MIN_STACK", (70_000_u64 << 30).to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("the binary this crate just built runs");
+        let started = std::time::Instant::now();
+        while child.try_wait().expect("the child is ours").is_none() {
+            if started.elapsed() > std::time::Duration::from_secs(30) {
+                child.kill().expect("the child is killable");
+                child.wait().expect("the child ends");
+                panic!("{schedule}: the build waits for a thread that never started");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let output = child.wait_with_output().expect("the child has ended");
+        assert!(!output.status.success(), "{schedule}");
+        assert!(
+            stderr_of(&output).contains("failed to spawn thread"),
+            "{schedule}: {}",
+            stderr_of(&output)
+        );
+    }
+}
