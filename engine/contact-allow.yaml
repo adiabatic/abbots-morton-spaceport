@@ -1,4 +1,4 @@
-# Reviewed signatures of defect-gate findings that are accepted as correct. `run_build` loads the `signature` of every entry, and the defect gates (engine/build-rs/src/defects.rs, whose module doc specifies every signature, and engine/pipeline/defects.py) report a finding whose signature is listed here as blessed instead of as an error. Each signature has the form its gate builds: `contact:<left glyph>:<right glyph>:y<row>` or `contact:<left glyph>:<right glyph>:overlap:px<shared pixels>`, with `:kern<±pixels>` after it for a kerned break, or, for what a kern does to ink the two do not share, `contact:<left glyph>:<right glyph>:touch:edges<pixel edges>:kern<±pixels>` where it makes them touch and `contact:<left glyph>:<right glyph>:past:px<pixels>:kern<±pixels>` where it carries the right glyph's ink past the left's (E-CONTACT); `dangle:<glyph>:exit:<height>:reach<pixels>`, with `:apart<pixels>` after it when the reaching pixels stand clear of the rest of the letter (E-DANGLE); `unrealized:<left glyph>:<right glyph>:<height>:gap<±pixels>`, or `:unread:gap<±pixels>`, the smallest gap of any row, when a side has no ink on the junction row (E-UNREALIZED); `anchor:<glyph>:<entry|exit>:off<±pixels>`, or `:no-ink` for a row with none, with `:coverage-only` before the size for a row no cell enters at (E-ANCHOR); or `band:<left cell>:<right cell>:<height>:<extension>` (E-EXTENSION-BAND). A signature that ends in a size accepts the fault at that size alone: an edit that makes the fault larger or smaller is reported as a new finding. An `:overlap` or `dangle:` signature with no size matches no finding: its fault is in neither the full alphabet's build nor the test alphabet's (`engine/test_glyph_chain_exec.py`), so no size was measured for it.
+# Reviewed signatures of defect-gate findings that are accepted as correct. `run_build` loads the `signature` of every entry, and the defect gates (engine/build-rs/src/defects.rs, whose module doc specifies every signature, and engine/pipeline/defects.py) report a finding whose signature is listed here as blessed instead of as an error. Each signature has the form its gate builds: `contact:<left glyph>:<right glyph>:y<row>` or `contact:<left glyph>:<right glyph>:overlap:px<shared pixels>`, with `:kern<±pixels>` after it for a kerned break, or, for what a kern does to ink the two do not share, `contact:<left glyph>:<right glyph>:touch:edges<pixel edges>:kern<±pixels>` where it makes them touch and `contact:<left glyph>:<right glyph>:past:px<pixels>:kern<±pixels>` where it carries the right glyph's ink past the left's (E-CONTACT); `dangle:<glyph>:exit:<height>:reach<pixels>`, with `:apart<pixels>` after it when the reaching pixels stand clear of the rest of the letter (E-DANGLE); `unrealized:<left glyph>:<right glyph>:<height>:gap<±pixels>`, or `:unread:gap<±pixels>`, the smallest gap of any row, when a side has no ink on the junction row (E-UNREALIZED); `anchor:<glyph>:<entry|exit>:off<±pixels>`, or `:no-ink` for a row with none, with `:coverage-only` before the size for a row no cell enters at (E-ANCHOR); or `band:<left cell>:<right cell>:<height>:<extension>` (E-EXTENSION-BAND). A signature that ends in a size accepts the fault at that size alone: an edit that makes the fault larger or smaller is reported as a new finding.
 # Most entries are E-CONTACT off-anchor contacts that the old font also draws on a join it also makes. The old font is the Senior that `glyph_data/quikscript.yaml` built before the rune files replaced it, and an entry's `baseline row` or `baseline rows` names, by its code points (`E679:E670`), a window of the baseline tables, the record of what that font shaped for every text of up to four letters, where it showed that join. The font, its YAML, the baseline extractor (`rebuild/baseline/`) and the tables' format are in git history at commit `d23c0a87`. The gate reports every off-junction row where a pair's ink sits side by side as its own `contact:…:y<row>` finding, whether or not the pair also overlaps, so a pair that touches at several rows needs one signature for each. The file is human-reviewed, and no pipeline step writes it. A build lists the signatures that match no finding under `unmatched_allows` in `pipeline_summary.json`, and never fails on one.
 # Agents write the `why:` fields in this file; the rule that only the user writes `why:` covers glyph_data/runes/qs*.yaml alone. Match the wording of the neighboring entries. The user reviews whether a signature belongs, not who wrote its `why:`.
 
@@ -403,8 +403,6 @@
   why: ·Awe's baseline tail terminal, drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsAwe.sole.en-y5:exit:baseline:reach2
   why: ·Awe entered at the x-height keeps the same tail terminal on a declined exit.
-- signature: dangle:qsAwe.sole.en-y5.en-ext-1:exit:baseline
-  why: The entry-extended-by-one variant (after ·Tea or ·He) keeps the same tail terminal; the extension touches the entry bar only.
 - signature: dangle:qsAwe.sole.locked:exit:baseline:reach2
   why: The ZWNJ-locked copy of ·Awe's tail terminal; identical drawing.
 
@@ -413,8 +411,6 @@
   why: ·Eight's diagonal tail terminal, drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsEight.normal-sized-loop.en-y5:exit:baseline:reach1
   why: ·Eight entered at the x-height keeps the same tail terminal on a declined exit.
-- signature: dangle:qsEight.normal-sized-loop.en-y5.en-ext-1:exit:baseline
-  why: The entry-extended-by-one variant (after ·Pea, ·Tea, or ·He) keeps the same tail terminal; the extension touches the entry bar only.
 - signature: dangle:qsEight.normal-sized-loop.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·Eight's tail terminal; identical drawing.
 
@@ -423,8 +419,6 @@
   why: ·-ing's right-leg terminal on the baseline, drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsIng.sole.en-y0:exit:baseline:reach1
   why: ·-ing entered at the baseline keeps the same right-leg terminal on a declined exit.
-- signature: dangle:qsIng.sole.en-y0.en-ext-1:exit:baseline
-  why: The entry-extended-by-one variant (after the ·Tea+Oy ligature) keeps the same right-leg terminal; the extension touches the left leg only.
 - signature: dangle:qsIng.sole.en-y0.en-ext-2:exit:baseline:reach1
   why: The entry-extended-by-two variant (after ·Thaw) keeps the same right-leg terminal; the extension touches the left leg only.
 - signature: dangle:qsIng.sole.locked:exit:baseline:reach1
@@ -597,12 +591,8 @@
   why: ·No's loop x-height terminal (top-right nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsNo.loop.en-y5:exit:x-height:reach1
   why: ·No entered at the x-height keeps the same loop x-height terminal on a declined exit.
-- signature: dangle:qsNo.loop.en-y5.en-ext-1:exit:x-height
-  why: The extended-entry variant of ·No's loop x-height terminal; the entry extension does not move the exit nub.
 - signature: dangle:qsNo.loop.locked:exit:x-height:reach1
   why: The ZWNJ-locked copy of ·No's loop x-height terminal; identical drawing.
-- signature: dangle:qsNo.flipped:exit:baseline
-  why: ·No's flipped baseline terminal (bottom-right nub at y0), drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsNo.flipped.en-y0:exit:baseline:reach1
   why: ·No flipped entered at the baseline keeps the same baseline terminal on a declined exit.
 
@@ -610,8 +600,6 @@
   why: ·Day's full foot-hook terminal (kick-up nub at y0), drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsDay.full.en-y5:exit:baseline:reach1
   why: ·Day full entered at the x-height keeps the same foot-hook terminal on a declined exit.
-- signature: dangle:qsDay.full.en-y5.en-ext-1:exit:baseline
-  why: The extended-entry variant of ·Day's full foot-hook terminal; the entry extension does not move the exit nub.
 - signature: dangle:qsDay.full.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·Day's full foot-hook terminal; identical drawing.
 - signature: dangle:qsDay.half.en-y0:exit:baseline:reach1
@@ -623,8 +611,6 @@
   why: The ·Day·Utter ligature's full x-height terminal (rising-stroke nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsDay_qsUtter.full.en-y5:exit:x-height:reach2
   why: ·Day·Utter full entered at the x-height keeps the same x-height terminal on a declined exit.
-- signature: dangle:qsDay_qsUtter.full.en-y5.en-ext-1:exit:x-height
-  why: The extended-entry variant of ·Day·Utter's full x-height terminal; the entry extension does not move the exit nub.
 - signature: dangle:qsDay_qsUtter.full.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of ·Day·Utter's full x-height terminal; identical drawing.
 - signature: dangle:qsDay_qsUtter.half.en-y0:exit:x-height:reach3
@@ -642,8 +628,6 @@
   why: The extended-entry variant of ·May's loop x-height terminal entered at the baseline; the entry extension does not move the exit nub.
 - signature: dangle:qsMay.loop.en-y5:exit:x-height:reach1
   why: ·May entered at the x-height, drawn with the `pulled-back-stubless` bitmap, keeps the same loop x-height terminal on a declined exit.
-- signature: dangle:qsMay.loop.en-y5.en-ext-1:exit:x-height
-  why: The extended-entry variant of ·May's loop x-height terminal entered at the x-height; the entry extension does not move the exit nub.
 - signature: dangle:qsMay.loop.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of ·May's loop x-height terminal; identical drawing.
 
@@ -1694,15 +1678,11 @@
 
 - signature: dangle:qsShe.sole:exit:baseline:reach3
   why: ·She's curved foot is the old font's isolated drawing (baseline row E65C). Its rightmost baseline pixel continues diagonally into the upturned tip at y1, not vertically, so `geometry.verify_unjoined_safe` does not accept it; the declined exit keeps this ink as part of the letter.
-- signature: dangle:qsShe.sole.locked:exit:baseline
-  why: The ZWNJ-locked copy retains ·She's curved foot, as in baseline row 200C:E65C; the diagonal upturned tip is the same intentional letterform ink.
 
 - signature: dangle:qsCheer.sole:exit:baseline:reach3
   why: ·Cheer's horizontal baseline foot is part of its isolated drawing in the old font, as in baseline row E65E. A declined exit keeps that foot intact.
 - signature: dangle:qsCheer.sole.en-y5:exit:baseline:reach3
   why: The entered ·Cheer retains the same baseline foot as the isolated drawing, as in baseline row E665:E65E; its x-height entry changes no baseline ink.
-- signature: dangle:qsCheer.sole.en-y5.en-ext-1:exit:baseline
-  why: The x-height entry extension shifts ·Cheer's drawing and exit anchor together and leaves its baseline foot intact. The same foot follows the old font's `·Day+Utter.half` ligature in baseline row E650:E653:E67A:E65E.
 - signature: dangle:qsCheer.sole.locked:exit:baseline:reach3
   why: The ZWNJ-locked copy keeps ·Cheer's baseline foot from the old font, as in baseline row 200C:E65E.
 
@@ -1713,8 +1693,6 @@
   why: ·Jay entered at the crown keeps the same tick terminal on a declined exit (baseline row E665:E65F).
 - signature: dangle:qsJay.sole.en-y5.en-con-1:exit:baseline:reach2
   why: The entry-contracted-by-one variant keeps the same tick terminal; the contraction touches the crown only (baseline row E650:E65F).
-- signature: dangle:qsJay.sole.en-y5.en-ext-1:exit:baseline
-  why: The entry-extended-by-one variant keeps the same tick terminal; the extension touches the crown only (baseline row E670:E65F).
 - signature: dangle:qsJay.sole.locked:exit:baseline:reach2
   why: The ZWNJ-locked copy of ·Jay's tick terminal; identical drawing (baseline row 200C:E65F).
 - signature: dangle:qsJay_qsUtter.sole:exit:x-height:reach2
@@ -1723,204 +1701,178 @@
   why: The ligature entered at the crown keeps the same terminal on a declined exit (baseline row E665:E65F:E67A).
 - signature: dangle:qsJay_qsUtter.sole.en-y5.en-con-1:exit:x-height:reach2
   why: The entry-contracted-by-one ligature keeps the same crown terminal (baseline row E650:E65F:E67A).
-- signature: dangle:qsJay_qsUtter.sole.en-y5.en-ext-1:exit:x-height
-  why: The entry-extended-by-one ligature keeps the same crown terminal (baseline row E670:E65F:E67A).
 - signature: dangle:qsJay_qsUtter.sole.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of the ligature's crown terminal; identical drawing.
 
-# ·Gay's x-height exit places ·Jay's crown one column past ·Gay's stroke, and the two Deep descenders then share a pixel two rows below the baseline, where the right wall of ·Gay's loop meets ·Jay's (or the ligature's) descender. Above and below that pixel the two descenders stand side by side at y0, y-1, and y-3. Before ·Jay with no ligature they also do at y-2, because ·Jay's descender has ink in the column right of the shared pixel there. The old font places the same anchors with no adjustment (baseline rows E655:E65F and E655:E65F:E67A), so the shared pixel and the side-by-side rows are the old drawing. There is one signature per ·Gay entry, contraction, and lock variant, per ·Jay exit variant, and per finding; the junction is identical in all of them.
-- signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5:overlap
+# ·Gay's x-height exit places ·Jay's crown one column past ·Gay's stroke, and the two Deep descenders then share a pixel two rows below the baseline, where the right wall of ·Gay's loop meets ·Jay's (or the ligature's) descender. Above and below that pixel the two descenders stand side by side at y0, y-1, and y-3. Before ·Jay with no ligature they also do at y-2, because ·Jay's descender has ink in the column right of the shared pixel there. The old font places the same anchors with no adjustment (baseline rows E655:E65F and E655:E65F:E67A), so the shared pixel and the side-by-side rows are the old drawing. There is one signature per ·Gay entry, contraction, and lock variant, per ·Jay exit variant, and per side-by-side row; the junction is identical in all of them. The engine extends ·Gay's x-height exit by two before ·Jay, which holds the descenders apart, so these entries match no current finding, and the shared pixel has no entry.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay.sole.en-y5.ex-y0.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.en-y0.ex-y5.en-con-1:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay.sole.en-y5.ex-y0.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-2
-  why: The pair in the `:overlap` signature above also touches at y-2, off the junction row.
+  why: The two descenders stand side by side at y-2, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay.sole.en-y5.ex-y0.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
-- signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:overlap
+  why: The two descenders stand side by side at y0, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-3
-  why: The pair in the `:overlap` signature above also touches at y-3, off the junction row.
+  why: The two descenders stand side by side at y-3, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y-1
-  why: The pair in the `:overlap` signature above also touches at y-1, off the junction row.
+  why: The two descenders stand side by side at y-1, off the junction row.
 - signature: contact:qsGay.sole.ex-y5.locked:qsJay_qsUtter.sole.en-y5.ex-y5.ex-ext-1:y0
-  why: The pair in the `:overlap` signature above also touches at y0, off the junction row.
+  why: The two descenders stand side by side at y0, off the junction row.
 
 # ·It entered and exiting at the baseline under ss04, after ·Jay: ·It enters at the baseline off ·Jay's tick, and its bar stands beside ·Jay's slanted right side over several rows. The bar touches it at y3 and y4 on every form, and each form has a signature at both rows. Under ss04 the engine joins ·Jay·It only through the `ex-ext-1` ·Jay forms, whose connector leaves a blank column before the bar, so these entries match no current finding. The old font draws the same join under ss04 (baseline rows E65F:E670:E653 and E65F:E670:E67A). At default the pair breaks and no contact arises.
 - signature: contact:qsJay.sole.en-y5.ex-y0:qsIt.sole.en-y0.ex-y0:y3
@@ -2052,8 +2004,6 @@
   why: The ·They·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsThey_qsUtter.sole.en-y5:exit:x-height:reach2
   why: The ligature entered at the top keeps the same crown terminal on a declined exit.
-- signature: dangle:qsThey_qsUtter.sole.en-y5.en-ext-1:exit:x-height
-  why: The entry-extended ligature keeps the same crown terminal; the extension touches the top only.
 - signature: dangle:qsThey_qsUtter.sole.locked:exit:x-height:reach2
   why: The ZWNJ-locked copy of the ligature's crown terminal; identical drawing.
 
