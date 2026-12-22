@@ -742,11 +742,12 @@ def test_a_binary_that_does_not_start_leaves_the_walks_no_order(stand_in, monkey
         raise build_exec.RunError("no build binary")
 
     monkeypatch.setattr(build_exec, "spawn", missing)
+    # A descriptor an earlier test left to be closed late can go during this one, so the count may fall; a leak raises it.
     before = len(os.listdir("/dev/fd"))
     with pytest.raises(build_exec.RunError, match="no build binary"):
         stand_in.run("")
     assert stand_in.shipped == [None]
-    assert len(os.listdir("/dev/fd")) == before
+    assert len(os.listdir("/dev/fd")) <= before
 
 
 class _Interrupting:
@@ -771,6 +772,7 @@ class _Interrupting:
 
 def test_an_interrupt_between_any_two_lines_leaves_no_process_and_no_descriptor(stand_in):
     """An interrupt at each line the caller runs between the spawn and the reap ends the run with the process reaped, the pipes closed and `ship` called once."""
+    # A descriptor an earlier test left to be closed late can go during this one, so the count may fall; a leak raises it.
     before = len(os.listdir("/dev/fd"))
     interrupted = 0
     while True:
@@ -785,7 +787,7 @@ def test_an_interrupt_between_any_two_lines_leaves_no_process_and_no_descriptor(
         finally:
             sys.settrace(outer)
         stand_in.reaped()
-        assert len(os.listdir("/dev/fd")) == before
+        assert len(os.listdir("/dev/fd")) <= before
         assert stand_in.shipped in ([None], [HANDED])
         if not interrupting.raised_before_the_reap:
             break
