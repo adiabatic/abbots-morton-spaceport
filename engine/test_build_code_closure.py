@@ -8,6 +8,8 @@ The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its
 
 `artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules, comments and literals, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them. `fault_kit.READBACK_CRATE_FILES` is read-back's half, which holds the compiled font to that plan, and the fault kit's read-back gate covers it too; a check holds it to the closure of `engine/build-rs/src/readback.rs` the same way.
 
+`ams-build after-tables` (`engine/build-rs/src/after_tables.rs`) runs the glyph chain's stages, writes the fonts they compile and reads them back in one process. Its module is in the conformance and deep-sweep keys beside the binary's entry (`artifact_cycle.AFTER_TABLES_CRATE_FILE`), a check holds every module of the crate that calls the compile's writer to those keys, and another holds read-back inside that process as apart from the compile as it is in a process of its own: the run's read-back module reaches read-back's closure alone, and the run names no module of read-back's but through it. A last check holds the crate's unsafe code to its peak-memory module, by every line of every source that holds the keyword or names the lint, test modules included.
+
 `TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
 """
 
@@ -23,6 +25,7 @@ import pytest
 
 from engine.pipeline import fingerprint, run_build
 from engine.tools.artifact_cycle import (
+    AFTER_TABLES_CRATE_FILE,
     BUILD_CRATE_ENTRY,
     COMPILE_CODE_FILES,
     GLYPH_CHAIN_CRATE_FILES,
@@ -872,6 +875,124 @@ def test_the_binary_s_entry_writes_the_compile_s_files_and_is_in_the_compile_key
     assert "glyph_chain::run(" in code and "compile::write_files(" in code
     assert BUILD_CRATE_ENTRY not in GLYPH_CHAIN_CRATE_FILES
     assert {BUILD_CRATE_ENTRY, *GLYPH_CHAIN_CRATE_FILES, *SPEC_CRATE_COMPILE_FILES} <= set(COMPILE_CODE_FILES)
+
+
+def test_the_after_tables_run_writes_the_compile_s_files_and_is_in_the_compile_key():
+    """`ams-build after-tables` runs the glyph chain's stages and writes the files they compile itself, as the binary's entry does for `glyph-chain`, so the conformance and deep-sweep keys hash its module beside the roster; the glyph chain does not reach it, so the chain's roster does not grow by it."""
+    code = _code_of(REPO_ROOT / AFTER_TABLES_CRATE_FILE)
+    assert "glyph_chain::stages(" in code and "compile::write_files(" in code
+    assert AFTER_TABLES_CRATE_FILE in COMPILE_CODE_FILES
+    assert AFTER_TABLES_CRATE_FILE not in GLYPH_CHAIN_CRATE_FILES
+    assert AFTER_TABLES_CRATE_FILE not in _crate_closure("glyph_chain")
+    assert len(COMPILE_CODE_FILES) == len(set(COMPILE_CODE_FILES))
+
+
+def _names_the_font_writer(code: str) -> bool:
+    """Whether `code`, a source's code as `_code_text` gives it, names the compile's writer (`compile::write_files`): in a call, an import under its own name or another, or as a value. Fails on an import that gives it another name, since a module that takes it by that name holds none of this one's."""
+    alias = re.search(r"\bwrite_files\s+as\b[^,;}]*", code)
+    assert alias is None, f"`{alias.group()}` names the compile's writer another way"
+    return re.search(r"\bwrite_files\b", code) is not None
+
+
+def test_every_module_that_writes_a_font_is_in_the_compile_key():
+    """Every source of the build crate whose code names the compile's writer (`compile::write_files`, the one function that puts a font the crate compiled on disk) outside its tests is in the conformance and deep-sweep keys, so no module writes a font while an edit to it leaves gate:conform's green standing."""
+    writers = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in BUILD_CRATE_SOURCES.rglob("*.rs")
+        if _names_the_font_writer(_code_of(path))
+    }
+    assert {
+        BUILD_CRATE_ENTRY,
+        AFTER_TABLES_CRATE_FILE,
+        "engine/build-rs/src/compile.rs",
+        "engine/build-rs/src/kern_compile.rs",
+    } == writers
+    assert writers <= set(COMPILE_CODE_FILES)
+
+
+def test_the_font_writer_is_found_however_a_module_names_it():
+    """What the check above reads finds the writer called through its module or an alias of it, imported on its own, in a group or by a glob, and passed as a value; it refuses the writer under another name; and it passes over a comment, a literal, a test module and a longer name."""
+    for source in (
+        "fn at() { crate::compile::write_files(&files) }",
+        "use crate::compile as fonts;\nfn at() { fonts::write_files (&files) }",
+        "use crate::compile::{self, write_files};",
+        "use crate::compile::*;\nfn at() { write_files(&files) }",
+        "fn at() { let publish = crate::compile::write_files; publish(&files) }",
+    ):
+        assert _names_the_font_writer(_code_text(source)), source
+    for source in (
+        "use crate::compile::write_files as publish;\nfn at() { publish(&files) }",
+        "pub use crate::compile::{Font, write_files\n    as publish};",
+    ):
+        with pytest.raises(AssertionError, match="names the compile's writer another way"):
+            _names_the_font_writer(_code_text(source))
+    unnamed = '/// [`crate::compile::write_files`]\nconst HELD: &str = "write_files(";\nfn overwrite_files() {}\n#[cfg(test)]\nmod tests {\n    use crate::compile::write_files;\n}\n'
+    assert not _names_the_font_writer(_code_text(unnamed))
+
+
+# The module of the after-tables run that runs read-back: the boundary between it and the compile that ran before it in the same process.
+AFTER_TABLES_READ_BACK = "after_tables/read_back"
+
+
+def test_read_back_inside_the_after_tables_run_runs_none_of_the_compile_s_modules():
+    """`ams-build after-tables` compiles the fonts and reads them back in one process, and read-back stays apart from that compile as it is in a process of its own: the run's read-back module (`after_tables/read_back.rs`) reaches read-back's closure and nothing else of the crate, shares the JSON writer alone with the glyph chain, and names nothing of the run around it, so its inputs are no type of the compile's or the chain's; and the run's own module names no module of read-back's but through it, so no record or font the compile holds reaches read-back but as the paths, texts and numbers that module takes."""
+    boundary = f"engine/build-rs/src/{AFTER_TABLES_READ_BACK}.rs"
+    closure = _crate_closure(AFTER_TABLES_READ_BACK)
+    readback = _crate_closure("readback")
+    assert closure == readback | {boundary}
+    assert closure & _crate_closure("glyph_chain") == SHARED_WITH_THE_COMPILE
+    assert closure & set(COMPILE_CODE_FILES) == SHARED_WITH_THE_COMPILE
+    source = REPO_ROOT / boundary
+    assert (
+        _super_references(AFTER_TABLES_READ_BACK, _code_of(source), BUILD_CRATE_ROOT, lambda _: True) == set()
+    )
+    assert _crate_submodules(REPO_ROOT / AFTER_TABLES_CRATE_FILE) == {"read_back"}
+    named = {
+        f"engine/build-rs/src/{module}.rs"
+        for module in _paths_named(_code_of(REPO_ROOT / AFTER_TABLES_CRATE_FILE), "crate")
+    }
+    assert (
+        named & readback == SHARED_WITH_THE_COMPILE
+    ), f"the after-tables run names read-back's modules outside its read-back module: {sorted(named & readback - SHARED_WITH_THE_COMPILE)}"
+    assert "engine/build-rs/src/glyph_chain.rs" in named and "engine/build-rs/src/compile.rs" in named
+
+
+def _unsafe_mentions(text: str) -> list[str]:
+    """The lines of a Rust source's text that hold the `unsafe` keyword or name the `unsafe_code` lint, each stripped: every line but a whole-line comment, whose prose may say what a shaper flags unsafe to break. A test module's lines, a trailing comment and a string count, so a line that only mentions either is found too, which errs toward finding."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if not line.lstrip().startswith("//") and re.search(r"\bunsafe\b|unsafe_code", line)
+    ]
+
+
+def test_the_build_crate_allows_unsafe_code_in_its_peak_module_alone():
+    """The build crate denies unsafe code at its root and allows it in one module, the one that reads this process's peak memory from the C library: no other source of the crate, its test modules included, holds the `unsafe` keyword or names the lint, but for the root's one `deny` line, so neither an `unsafe impl` under an `allow` or an `expect` of the lint nor a block in a test module passes."""
+    root = "#![deny(unsafe_code)]"
+    found = {
+        path.relative_to(BUILD_CRATE_SOURCES).as_posix(): _unsafe_mentions(path.read_text(encoding="utf-8"))
+        for path in BUILD_CRATE_SOURCES.rglob("*.rs")
+    }
+    assert found.pop("main.rs") == [root]
+    assert "#![allow(unsafe_code)]" in found["peak.rs"] and any(
+        "unsafe {" in line for line in found.pop("peak.rs")
+    )
+    assert {name: lines for name, lines in found.items() if lines} == {}
+
+
+def test_an_unsafe_item_under_any_attribute_or_in_a_test_module_is_found():
+    """What the check above reads finds each way unsafe code could enter another module: an `unsafe impl` under `#[allow(unsafe_code, reason = …)]` or `#[expect(unsafe_code)]`, a block inside a `#[cfg(test)]` module, and an `unsafe fn`; and it passes over prose in a whole-line comment."""
+    allowed = '#[allow(unsafe_code, reason = "a marker")]\nunsafe impl Send for Held {}\n'
+    assert _unsafe_mentions(allowed) == [
+        '#[allow(unsafe_code, reason = "a marker")]',
+        "unsafe impl Send for Held {}",
+    ]
+    expected = "#[expect(unsafe_code)]\nunsafe impl Sync for Held {}\n"
+    assert _unsafe_mentions(expected) == ["#[expect(unsafe_code)]", "unsafe impl Sync for Held {}"]
+    tested = "#[cfg(test)]\nmod tests {\n    fn read() -> u8 {\n        unsafe { held() }\n    }\n}\n"
+    assert _unsafe_mentions(tested) == ["unsafe { held() }"]
+    assert _unsafe_mentions("pub unsafe fn held() {}\n") == ["pub unsafe fn held() {}"]
+    assert _unsafe_mentions("//! HarfBuzz flags the input unsafe to break.\nfn safe() {}\n") == []
 
 
 def test_read_back_s_crate_roster_is_its_module_closure():

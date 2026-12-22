@@ -10,10 +10,11 @@
 //!
 //! The metadata's `pixel_size`, an integer, is the one field of it the intent reads.
 //!
-//! # Where it departs from the Python and from the compile
+//! # Where it departs from the Python
 //!
 //! - **A null or empty `metadata`.** `font_intent.load_sources` takes the last `metadata` key of any document for the font's, a null or empty one among them, and `font_intent.senior` then fails for want of a `pixel_size`. The compile keeps the earlier metadata and writes the font, so this module follows the compile.
-//! - **A document that is a list or a scalar.** The compile passes over one without a word, so glyphs written under a stray `- ` are lost from the font, which it still writes. This module refuses the document, as `font_intent` does, so a build whose glyph file holds one stops at read-back, on a font the compile wrote.
+//!
+//! A document that is a list or a scalar is refused here as `font_intent` refuses it, and the compile refuses it in the same words ([`crate::font_data`]), so a build whose glyph file holds one stops before it compiles a font.
 //!
 //! # The glyph-name map
 //!
@@ -163,6 +164,32 @@ pub struct IntentSources {
     pub glyph_files: Option<Vec<String>>,
     pub glyph_names: String,
     pub root: String,
+}
+
+impl IntentSources {
+    /// The sources of a caller that holds the minted records: each record's name, its bitmap's rows, top first, and its `advance_width`, in the order a request's `glyphs` lists them, with the request's other fields as given.
+    pub fn of_records<'r>(
+        records: impl IntoIterator<Item = (&'r str, &'r [String], Option<i64>)>,
+        rune_codepoints: HashMap<String, Option<i64>>,
+        glyph_files: Option<Vec<String>>,
+        glyph_names: String,
+        root: String,
+    ) -> Self {
+        IntentSources {
+            glyphs: records
+                .into_iter()
+                .map(|(name, rows, advance)| Minted {
+                    name: name.to_owned(),
+                    bitmap: Bitmap::of(rows, None),
+                    advance: advance.map_or(Advance::Absent, Advance::Whole),
+                })
+                .collect(),
+            rune_codepoints,
+            glyph_files,
+            glyph_names,
+            root,
+        }
+    }
 }
 
 /// Python's `repr` of a JSON scalar, or `None` for a list or an object.

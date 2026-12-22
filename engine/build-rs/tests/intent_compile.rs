@@ -1,6 +1,6 @@
 //! The build's intent as read-back computes it ([`readback_intent`'s modules](../src/readback_intent/senior.rs)) held to the fonts this crate's compile writes, through the two command lines: a store is compiled (`ams-build compile`), and the font it wrote is read back (`ams-build readback`) against the intent computed from the same store (`intent_sources`), with no divergence of the intent's: no glyph the font holds or lacks, no advance, no cmap entry and no GDEF class that differs. The intent restates the compile's rules and reads none of its structures, so this is the one place the two statements meet, and what holds the intent to the compile whatever else states the rules: `tests/intent.rs` holds it to goldens the fixture writer captures from `engine/pipeline/font_intent.py`.
 //!
-//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back, the cases on which the intent follows the compile where the Python does otherwise among them (`departs-…`). [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: the hand-made sources of `engine/test_font_intent.py`'s advance and cmap rule tests, whose glyph names reach no code point, and of its GDEF rule test with no mark, whose composite then lacks its accent. A document that is a list, which the intent refuses, is compiled too, to hold that the compile writes a font there.
+//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back, the cases on which the intent follows the compile where the Python does otherwise among them (`departs-…`). [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: the hand-made sources of `engine/test_font_intent.py`'s advance and cmap rule tests, whose glyph names reach no code point, and of its GDEF rule test with no mark, whose composite then lacks its accent. A document that is a list, which the intent refuses, is handed to the compile too, to hold that the compile refuses it in the same words.
 //! - [`STORES`] stores from a seeded generator ([`store`]), each a few glyph files of letters, accents, combining marks, composites, Quikscript glyphs and rune records, with proportional keys, aliased bitmaps, mark anchors and adjustments, and, in about one document in twelve, a null or empty `metadata`, in whichever of the store's files the document is: one that sorts after the fixtures' `metadata.yaml` (`store.yaml`, `zzz.yaml`), where the compile keeps that file's metadata and the intent follows it, or the one that sorts before it (`aaa.yaml`), where there is no earlier metadata to keep. A store the compile refuses is passed over, and one the intent refuses is one of two proportional keys of one name, of which the compile keeps the later and the intent refuses both. [`FLOORS`] holds the generator to reaching the rules: how many stores at least compile and hold, class a glyph in GDEF, compose a glyph, and name a rune record's glyph by its proportional name.
 //!
 //! Each binary runs with its output in files and is killed past [`PROCESS_SECONDS`].
@@ -214,9 +214,9 @@ fn the_intent_holds_the_font_the_compile_writes_from_every_case() {
     }
 }
 
-/// A glyph file's document that is a list is where the intent departs from the compile on purpose: the compile passes over the document and writes the font, and read-back refuses the sources, naming the file.
+/// A glyph file's document that is a list is refused by the compile and by the intent alike, each naming the file in the same words, so a build whose glyph file holds one stops before it compiles a font: the compile writes none, and read-back refuses the sources before it reads a font.
 #[test]
-fn a_document_that_is_a_list_is_refused_where_the_compile_passes_over_it() {
+fn a_document_that_is_a_list_is_refused_by_the_compile_and_the_intent_alike() {
     let fixtures = intent_fixtures();
     let case = fixtures["cases"]
         .as_array()
@@ -226,7 +226,9 @@ fn a_document_that_is_a_list_is_refused_where_the_compile_passes_over_it() {
         .expect("the case");
     let root = scratch("intent-compile", "refused-document-list");
     let sources = intent_checkout(&fixtures, case, &root);
-    let font = compile(&root, &sources).expect("the compile passes over the document");
+    let refused = compile(&root, &sources).expect_err("the compile refuses the document");
+    let font = root.join("Senior-Regular.otf");
+    assert!(!font.exists(), "the compile wrote a font");
     let errors = read_back(&root, &font, &sources).expect_err("read-back refuses the document");
     assert!(
         errors.ends_with(
@@ -234,6 +236,7 @@ fn a_document_that_is_a_list_is_refused_where_the_compile_passes_over_it() {
         ),
         "{errors}"
     );
+    assert_eq!(refused, errors);
 }
 
 /// SplitMix64: a small generator whose sequence the seed fixes.

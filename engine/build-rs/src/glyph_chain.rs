@@ -1,4 +1,4 @@
-//! `ams-build glyph-chain`: the build's glyph chain (`run_build._run_glyph_chain`), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]), and, when the request asks for them, the emission after them ([`crate::emit`]) and the compile of Senior Regular and Bold from what the chain minted and the emission wrote ([`crate::compile`]). Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, `engine/pipeline/emit_exec.py` the emission's part of both and `engine/pipeline/compile_exec.py` the compile's: a build and a `--kern-only` pass run it with the emission and the compile, and a `--gates-only` pass without them, for the defect gates (`run_build_gates.run_gates_only`).
+//! `ams-build glyph-chain`: the build's glyph chain (`run_build._run_glyph_chain`), over a build directory's tables: glyph minting ([`crate::mint`]), the kern stage ([`crate::kern_stage`]), the defect gates ([`crate::defects`]) and the glyph-facts sidecar ([`crate::glyph_facts`]), and, when the request asks for them, the emission after them ([`crate::emit`]) and the compile of Senior Regular and Bold from what the chain minted and the emission wrote ([`crate::compile`]). Each module's docs specify its stage. `engine/pipeline/glyph_chain_exec.py` writes its request and decodes its answer for `run_build`, `engine/pipeline/emit_exec.py` the emission's part of both and `engine/pipeline/compile_exec.py` the compile's: a build and a `--kern-only` pass run it with the emission and the compile, and a `--gates-only` pass without them, for the defect gates (`run_build_gates.run_gates_only`). [`stages`] runs every stage over a parsed request and writes nothing, and [`run`] writes and answers what they came to; `ams-build after-tables` runs the same stages and goes on to read-back and the kern inventory in the same process ([`crate::after_tables`]), which this module does not reach.
 //!
 //! # The request
 //!
@@ -565,13 +565,40 @@ pub struct Outcome {
 }
 
 /// What the compile a request asks for came to.
-enum ChainCompiled {
+pub enum ChainCompiled {
     /// The emission refused, so nothing was compiled.
     Skipped,
     /// The compile's one-line refusal.
     Refused(String),
     /// The fonts written, as a compile's answer lists them, and the feature compiler's warnings.
     Written { fonts: Value, warnings: Vec<String> },
+}
+
+/// What the chain's stages come to over one request, before anything is written or answered: the kern stage's refusal, or every stage's result ([`Ran`]).
+pub enum Chained {
+    /// The kern stage's authoring errors, `(code, message)` (`kern.KernError`).
+    KernIssues(Vec<(String, String)>),
+    /// The message of an invariant the kern stage rests on that fails (`kern.KernInternalError`).
+    KernInternal(String),
+    Ran(Box<Ran>),
+}
+
+/// Every stage's result: the minted glyphs, the kern stage's resolution, the defect gates' report, the glyph-facts sidecar's text, the `summary` object, the emission and the compile the request asked for with the compile's files, each its path and bytes, and, for a caller that asked [`stages`] to keep them, each configuration's tables and join tables in table order (`None` otherwise).
+pub struct Ran {
+    pub minted: Minted,
+    pub resolved: Box<kern_stage::Resolved>,
+    pub report: Report,
+    pub facts: String,
+    pub summary: Json,
+    pub emission: Option<Emission>,
+    pub compiled: Option<ChainCompiled>,
+    pub compiled_files: Vec<(String, Vec<u8>)>,
+    pub tables: Option<(Vec<Table>, Vec<JoinTable>)>,
+}
+
+/// `held` when `keep` asks for it, and otherwise nothing, `held` dropped before this returns: the value is moved in, so a caller cannot go on holding what it did not ask to keep.
+fn kept_if<T>(keep: bool, held: T) -> Option<T> {
+    keep.then_some(held)
 }
 
 /// The stage timings `--timings` reports.
@@ -583,6 +610,11 @@ pub struct Timings {
 impl Timings {
     fn record(&mut self, label: &'static str, since: Instant) {
         self.lines.push((label, since.elapsed().as_secs_f64()));
+    }
+
+    /// Records `glyph_chain_total`, the time since the run `started`.
+    pub fn total(&mut self, started: Instant) {
+        self.record("glyph_chain_total", started);
     }
 
     /// The `[t] <stage> <secs>s` lines.
@@ -746,23 +778,64 @@ fn refusal(key: &str, value: &Json) -> String {
     answer
 }
 
-/// Runs the chain over the spec at `spec` and the request at `request`, as the module docstring says, returning the answer and the files to write, and recording each stage's time in `timings`.
-pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, String> {
-    let started = Instant::now();
-    let reading = Instant::now();
+/// Reads and indexes the spec dump at `spec`.
+pub fn read_spec(spec: &str) -> Result<SpecIndex, String> {
     let dump = std::fs::read_to_string(spec).map_err(|error| format!("{spec}: {error}"))?;
     let parsed =
         ams_kernel::parse::parse_spec(&dump).map_err(|error| format!("{spec}: {error}"))?;
     drop(dump);
-    let index = SpecIndex::new(parsed);
-    let view = View::new(&index);
+    Ok(SpecIndex::new(parsed))
+}
+
+/// Runs the chain over the spec at `spec` and the request at `request`, as the module docstring says, returning the answer and the files to write, and recording each stage's time in `timings`.
+pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, String> {
+    let started = Instant::now();
+    let index = read_spec(spec)?;
     let text = std::fs::read_to_string(request).map_err(|error| format!("{request}: {error}"))?;
     let request_value = parse_request(&text).map_err(|error| format!("{request}: {error}"))?;
     drop(text);
+    let ran = match stages(&index, request, &request_value, false, timings, started)? {
+        Chained::KernIssues(issues) => {
+            let value = Json::List(
+                issues
+                    .iter()
+                    .map(|(code, message)| Json::strs([code.as_str(), message.as_str()]))
+                    .collect(),
+            );
+            return Ok(Outcome {
+                answer: refusal("kern_issues", &value),
+                files: Vec::new(),
+                compiled: Vec::new(),
+            });
+        }
+        Chained::KernInternal(message) => {
+            return Ok(Outcome {
+                answer: refusal("kern_internal", &Json::Str(message)),
+                files: Vec::new(),
+                compiled: Vec::new(),
+            });
+        }
+        Chained::Ran(ran) => ran,
+    };
+    let outcome = outcome(&request_value, *ran);
+    timings.total(started);
+    Ok(outcome)
+}
+
+/// Runs every stage of the chain over the spec `index` holds and `request`, the request read from `request_name`, which names it in an error, and writes nothing: the glyph files the compile names and the tables are read, then the minting, the kern stage, the defect gates, the glyph-facts sidecar, the emission and the compile the request asks for, each stage's time recorded in `timings`, `glyph_chain_read` from `reading`, when the caller began reading the spec. With `keep_tables` the tables and join tables are returned with the rest; without, they are dropped before the compile, which then runs without them.
+pub fn stages(
+    index: &SpecIndex,
+    request_name: &str,
+    request_value: &Request,
+    keep_tables: bool,
+    timings: &mut Timings,
+    reading: Instant,
+) -> Result<Chained, String> {
+    let view = View::new(index);
     for (rune, _) in &request_value.extras.cosmetic {
         if view.rune(rune).is_none() {
             return Err(format!(
-                "{request}: cosmetic.{rune} names a rune the spec does not model"
+                "{request_name}: cosmetic.{rune} names a rune the spec does not model"
             ));
         }
     }
@@ -815,7 +888,7 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
     let kerning = Instant::now();
     let stage = kern_stage::run(
         view,
-        &index,
+        index,
         &request_value.kern,
         &minted,
         &request_value.tables,
@@ -823,26 +896,8 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
         &joins,
     )?;
     let resolved = match stage {
-        Stage::Issues(issues) => {
-            let value = Json::List(
-                issues
-                    .iter()
-                    .map(|(code, message)| Json::strs([code.as_str(), message.as_str()]))
-                    .collect(),
-            );
-            return Ok(Outcome {
-                answer: refusal("kern_issues", &value),
-                files: Vec::new(),
-                compiled: Vec::new(),
-            });
-        }
-        Stage::Internal(message) => {
-            return Ok(Outcome {
-                answer: refusal("kern_internal", &Json::Str(message)),
-                files: Vec::new(),
-                compiled: Vec::new(),
-            });
-        }
+        Stage::Issues(issues) => return Ok(Chained::KernIssues(issues)),
+        Stage::Internal(message) => return Ok(Chained::KernInternal(message)),
         Stage::Resolved(resolved) => resolved,
     };
     timings.record("kern", kerning);
@@ -881,7 +936,7 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
             let emitting = Instant::now();
             let emitted = emit::run(
                 view,
-                &index,
+                index,
                 labels,
                 request,
                 &emit::Inputs {
@@ -901,8 +956,8 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
     drop(labels);
 
     let summary = summary_json(&tables, &minted, resolved.facing_pairs, &report);
-    drop(tables);
-    drop(joins);
+    // The tables and join tables are moved here, so a run that does not keep them holds neither through the compile.
+    let tables = kept_if(keep_tables, (tables, joins));
     let mut emission = emission;
     let mut compiled_files = Vec::new();
     let compiled = match (&request_value.compile, emission.as_mut()) {
@@ -948,6 +1003,32 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
         (Some(_), _) => Some(ChainCompiled::Skipped),
     };
     drop(font_data);
+    Ok(Chained::Ran(Box::new(Ran {
+        minted,
+        resolved,
+        report,
+        facts,
+        summary,
+        emission,
+        compiled,
+        compiled_files,
+        tables,
+    })))
+}
+
+/// What a run over `request_value` whose stages came to `ran` writes and answers.
+fn outcome(request_value: &Request, ran: Ran) -> Outcome {
+    let Ran {
+        minted,
+        resolved,
+        report,
+        facts,
+        summary,
+        mut emission,
+        compiled,
+        compiled_files,
+        ..
+    } = ran;
     let mut files = Vec::new();
     let outputs = &request_value.outputs;
     for (path, contents) in [
@@ -984,14 +1065,11 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
         emission.as_ref(),
         compiled.as_ref(),
     );
-    timings
-        .lines
-        .push(("glyph_chain_total", started.elapsed().as_secs_f64()));
-    Ok(Outcome {
+    Outcome {
         answer,
         files,
         compiled: compiled_files,
-    })
+    }
 }
 
 /// The compile request the chain's `compile` stands for: Senior, from the minted glyphs (the groups but `realized`, a later group's glyph replacing an earlier one's under the same cell in that cell's place) and the minted variation sequences, its layout compiled from the rune feature text the emission hands over in memory.
@@ -1228,6 +1306,28 @@ mod tests {
         assert!(read.allow.contains("b"));
         assert_eq!(read.outputs.kern_tsv.as_deref(), Some("k"));
         assert_eq!(read.outputs.summary, None);
+    }
+
+    /// A value a run does not keep is dropped by the time `kept_if` returns, and one it keeps is handed back: the tables and join tables of a `glyph-chain` run are gone before its compile starts.
+    #[test]
+    fn what_a_run_does_not_keep_is_dropped_at_once() {
+        use std::cell::Cell as Flag;
+        use std::rc::Rc;
+
+        struct Held(Rc<Flag<bool>>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        let dropped = Rc::new(Flag::new(false));
+        let gone = kept_if(false, (Held(Rc::clone(&dropped)), vec![1u8; 8]));
+        assert!(gone.is_none() && dropped.get());
+        let dropped = Rc::new(Flag::new(false));
+        let held = kept_if(true, Held(Rc::clone(&dropped)));
+        assert!(held.is_some() && !dropped.get());
+        drop(held);
+        assert!(dropped.get());
     }
 
     /// Each departure from the request's shape is refused by name.

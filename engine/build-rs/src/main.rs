@@ -10,6 +10,7 @@
 //! - `ams-build compile <request> [--timings]` compiles a font from the runes' glyph records its request carries and the glyph files it names, its layout tables from the font's feature file, the Latin features those files give and the Quikscript feature code the request names ([`layout`], with the settlement lookup dispatched by [`pack_gsub`]), writes Regular and Bold and the feature file, and answers on stdout ([`compile`], whose docs give the request, the files, the answer and its errors); Mono takes Departure Mono's glyphs and layout tables ([`departure`]), and a kern request recompiles the rune kern lookups of fonts it wrote ([`kern_compile`]). `engine/pipeline/compile_exec.py` writes its requests for the fonts a build does not compile in its glyph chain: Mono and Junior, the scratch build's, the tests' and the review app's live kern preview.
 //! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, and, when the request asks for it, the emission of the rune feature text and its read-back plan ([`emit`]), writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles no text, and the late-formation guard the emission asks fixes its own modes, so it takes no mode flag.
 //! - `ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]` builds the kern inventory, `kern-inventory.json`, over the tables the request names, keeping one already stamped for them and the Manual pages, and answers on stdout ([`kern_inventory`], whose docs give the request, the run, the answer and its errors). Every build runs it after read-back (`kern_inventory.write_inventory` in `engine/pipeline/kern_inventory.py`).
+//! - `ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` runs in one process what a build runs once its tables are written: the glyph chain with its emission and compile, the files the chain's caller writes, read-back of the fonts from their files, and the kern inventory over the cells the chain minted, and answers on stdout ([`after_tables`], whose docs give the request, the run, the lines, the answer and its errors). `engine/tools/after_tables_parity.py` holds it to `run_build._run_glyph_chain`, which runs the same steps through `glyph-chain`, `readback` and `kern-inventory`.
 //!
 //! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
 //!
@@ -26,8 +27,10 @@
 //!
 //! Every text of a run settles before anything is written, so a run writes its answer whole or not at all, and fails on its first error in the order [`settle`] gives. `glyph-chain`'s own errors are its module's ([`glyph_chain`]).
 
-#![forbid(unsafe_code)]
+// Unsafe code is denied in every module but [`peak`], which calls the C library for this process's peak memory and allows it there.
+#![deny(unsafe_code)]
 
+mod after_tables;
 mod assembly;
 mod cff;
 mod cff_write;
@@ -60,6 +63,7 @@ mod mint;
 mod otf;
 mod outline;
 mod pack_gsub;
+mod peak;
 mod probe;
 mod pyjson;
 mod readback;
@@ -84,7 +88,7 @@ use ams_kernel::index::SpecIndex;
 
 use crate::settle::{Modes, Request, Settler};
 
-const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]";
+const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]";
 
 /// How a run ends: an answer on stdout, a usage mistake with the line that names it if any, or an error with its message.
 enum Failure {
@@ -122,6 +126,7 @@ fn main() -> ExitCode {
             };
         }
         "kern-inventory" => return kern_inventory::main(rest),
+        "after-tables" => return after_tables::main(rest),
         "sweep-facts" => return sweep_facts::main(rest),
         "glyph-chain" => {
             return match plan_glyph_chain(rest).and_then(|plan| run_glyph_chain(&plan)) {

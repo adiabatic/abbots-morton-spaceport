@@ -1,4 +1,4 @@
-//! `ams-build readback`: read-back, the check that the font a build compiled holds exactly what its emission planned. Every build and `--kern-only` pass runs it after the compile (`run_build._run_glyph_chain`, through `engine/pipeline/readback_exec.py`), and so does a scratch build (`engine/tools/scratch_build.py`). It re-parses the compiled Regular ([`crate::otf`] reads the table directory, the layout tables, GDEF, the cmap and the metrics through read-fonts, and [`crate::cff`] the glyph order and the outlines), compares every planned stage with the emission's plan (`ams-emit-plan/1`, which [`crate::emit`] specifies), checks the lookups the plan does not own and the variation sequences, holds the font's glyphs, advances, cmap and GDEF to the build's intent ([`crate::readback_intent`]), checks Bold against Regular, and answers with the report the build writes to `readback_summary.json`. It also holds the glyph-facts sidecar to the compiled font's glyph order ([`crate::readback_bold`]).
+//! `ams-build readback`: read-back, the check that the font a build compiled holds exactly what its emission planned. Every build and `--kern-only` pass runs it after the compile (`run_build._run_glyph_chain`, through `engine/pipeline/readback_exec.py`), and so does a scratch build (`engine/tools/scratch_build.py`). It re-parses the compiled Regular ([`crate::otf`] reads the table directory, the layout tables, GDEF, the cmap and the metrics through read-fonts, and [`crate::cff`] the glyph order and the outlines), compares every planned stage with the emission's plan (`ams-emit-plan/1`, which [`crate::emit`] specifies), checks the lookups the plan does not own and the variation sequences, holds the font's glyphs, advances, cmap and GDEF to the build's intent ([`crate::readback_intent`]), checks Bold against Regular, and answers with the report the build writes to `readback_summary.json`. It also holds the glyph-facts sidecar to the compiled font's glyph order ([`crate::readback_bold`]). [`verify`] is the check itself, over fonts it reads from their files and a plan it reads from a file or takes as the text the emission serialized ([`PlanSource`]); `ams-build after-tables` calls it with that text after it has compiled the fonts in the same process ([`crate::after_tables`]'s read-back module, which keeps the two apart).
 //!
 //! # What it checks
 //!
@@ -816,29 +816,7 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         None
     } else {
         let held = fields(coverage, "coverage", &["facts", "runes"])?;
-        let facts: Value = serde_json::from_str(text(&held["facts"], "coverage.facts")?)
-            .map_err(|error| format!("the glyph-facts sidecar is not JSON: {error}"))?;
-        let named: Vec<String> = match facts.get("glyphs") {
-            Some(Value::Object(map)) => map.keys().cloned().collect(),
-            Some(Value::Array(items)) => items
-                .iter()
-                .map(|item| text(item, "a glyph-facts sidecar's glyph").map(str::to_owned))
-                .collect::<Result<_, _>>()?,
-            _ => {
-                return Err(
-                    "the glyph-facts sidecar's glyphs are neither a mapping nor a list of names"
-                        .to_owned(),
-                );
-            }
-        };
-        if let Some(name) = named
-            .iter()
-            .find(|name| name.chars().any(|character| character > '\u{ff}'))
-        {
-            return Err(format!(
-                "the glyph-facts sidecar names {name:?}, which holds a character past U+00FF, which no rune file spells and whose repr read-back does not write"
-            ));
-        }
+        let named = sidecar_glyphs(text(&held["facts"], "coverage.facts")?)?;
         let runes = list(&held["runes"], "coverage.runes")?
             .iter()
             .map(|rune| text(rune, "coverage.runes").map(str::to_owned))
@@ -864,6 +842,34 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
             .map(IntentSources::parse)
             .transpose()?,
     })
+}
+
+/// The glyphs a glyph-facts sidecar's text names, as the coverage check reads them: its `glyphs`, a mapping's keys or a list of names. A text that is not JSON, glyphs of another shape and a name past U+00FF are refused.
+pub fn sidecar_glyphs(facts: &str) -> Result<Vec<String>, String> {
+    let facts: Value = serde_json::from_str(facts)
+        .map_err(|error| format!("the glyph-facts sidecar is not JSON: {error}"))?;
+    let named: Vec<String> = match facts.get("glyphs") {
+        Some(Value::Object(map)) => map.keys().cloned().collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| text(item, "a glyph-facts sidecar's glyph").map(str::to_owned))
+            .collect::<Result<_, _>>()?,
+        _ => {
+            return Err(
+                "the glyph-facts sidecar's glyphs are neither a mapping nor a list of names"
+                    .to_owned(),
+            );
+        }
+    };
+    if let Some(name) = named
+        .iter()
+        .find(|name| name.chars().any(|character| character > '\u{ff}'))
+    {
+        return Err(format!(
+            "the glyph-facts sidecar names {name:?}, which holds a character past U+00FF, which no rune file spells and whose repr read-back does not write"
+        ));
+    }
+    Ok(named)
 }
 
 /// A compiled font as read-back reads it.
@@ -919,6 +925,29 @@ fn read_file(path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{path}: {error}"))
 }
 
+/// Where a read-back takes the plan from: the file at a path, read once the font is, or the text a caller holds, the serialized plan as the emission wrote it, with the name an error of the plan carries.
+#[derive(Clone, Copy)]
+pub enum PlanSource<'a> {
+    File(&'a str),
+    Text { text: &'a str, name: &'a str },
+}
+
+/// What one read-back reads: the compiled Regular's path, which the report names as given, and Bold's, if any, both read from their files; the plan; the variation sequences in the chain's order; for the coverage check, the glyphs the sidecar names ([`sidecar_glyphs`]) and the spec's runes; and the intent, if any.
+pub struct Subject<'a> {
+    pub font: &'a str,
+    pub bold: Option<&'a str>,
+    pub plan: PlanSource<'a>,
+    pub variation_sequences: &'a [(i64, Vec<(i64, String)>)],
+    pub coverage: Option<(&'a [String], &'a [String])>,
+    pub intent: Option<&'a RawIntent>,
+}
+
+/// What one read-back answers: the report, and the coverage check's message, `None` when the sidecar covers the font or no check was asked for.
+pub struct Verdict {
+    pub report: Json,
+    pub coverage: Option<String>,
+}
+
 /// Runs read-back over the request at `request_path` and returns the answer line.
 pub fn run(request_path: &str) -> Result<String, String> {
     let request = parse_request(
@@ -930,17 +959,51 @@ pub fn run(request_path: &str) -> Result<String, String> {
         .as_ref()
         .map(IntentSources::intent)
         .transpose()?;
-    let data = read_file(&request.font)?;
+    let verdict = verify(&Subject {
+        font: &request.font,
+        bold: request.bold.as_deref(),
+        plan: PlanSource::File(&request.plan),
+        variation_sequences: &request.variation_sequences,
+        coverage: request
+            .coverage
+            .as_ref()
+            .map(|(named, runes)| (named.as_slice(), runes.as_slice())),
+        intent: request.intent.as_ref().or(computed.as_ref()),
+    })?;
+    let mut out = String::new();
+    out.push_str("{\"format\":");
+    push_string(&mut out, ANSWER_FORMAT);
+    out.push_str(",\"summary\":");
+    push_string(&mut out, &format!("{}\n", indented(&verdict.report, 2)));
+    out.push_str(",\"coverage\":");
+    push_compact(&mut out, &verdict.coverage.map_or(Json::Null, Json::Str));
+    if let Some(computed) = &computed {
+        out.push_str(",\"intent\":");
+        push_compact(&mut out, &computed.document());
+    }
+    out.push_str("}\n");
+    Ok(out)
+}
+
+/// Reads `subject`'s fonts from their files and holds Regular to the plan, the intent and Bold, and the sidecar to its glyph order, as the module docs say. An error is a refusal of the font, the plan or the intent, as the module docs' **Errors** list them.
+pub fn verify(subject: &Subject<'_>) -> Result<Verdict, String> {
+    let data = read_file(subject.font)?;
     let mut glyphs = Glyphs::default();
     let font =
-        read_font(&data, &mut glyphs).map_err(|error| format!("{}: {error}", request.font))?;
+        read_font(&data, &mut glyphs).map_err(|error| format!("{}: {error}", subject.font))?;
     let mut sets = Sets::default();
-    let plan_text = std::fs::read_to_string(&request.plan)
-        .map_err(|error| format!("{}: {error}", request.plan))?;
-    let plan = decode_plan(&plan_text, &mut glyphs, &mut sets)
-        .map_err(|error| format!("{}: {error}", request.plan))?;
+    let read;
+    let (plan_text, plan_name) = match subject.plan {
+        PlanSource::File(path) => {
+            read = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+            (read.as_str(), path)
+        }
+        PlanSource::Text { text, name } => (text, name),
+    };
+    let plan = decode_plan(plan_text, &mut glyphs, &mut sets)
+        .map_err(|error| format!("{plan_name}: {error}"))?;
     let mut variation: Vec<(i64, Vec<(i64, Sym)>)> = Vec::new();
-    for (selector, sequences) in &request.variation_sequences {
+    for (selector, sequences) in subject.variation_sequences {
         let mut found = Vec::new();
         for (base, name) in sequences {
             found.push((
@@ -954,14 +1017,12 @@ pub fn run(request_path: &str) -> Result<String, String> {
         }
         variation.push((*selector, found));
     }
-    let intent = request
+    let intent = subject
         .intent
-        .as_ref()
-        .or(computed.as_ref())
         .map(|raw| raw.intern(&mut glyphs))
         .transpose()?;
-    let bold_data = request.bold.as_deref().map(read_file).transpose()?;
-    let bold = match (&request.bold, &bold_data) {
+    let bold_data = subject.bold.map(read_file).transpose()?;
+    let bold = match (&subject.bold, &bold_data) {
         (Some(path), Some(data)) => {
             Some(Bold::read(data).map_err(|error| format!("{path}: {error}"))?)
         }
@@ -974,39 +1035,27 @@ pub fn run(request_path: &str) -> Result<String, String> {
         .as_ref()
         .map(|_| Bold::read(&data))
         .transpose()
-        .map_err(|error| format!("{}: {error}", request.font))?;
+        .map_err(|error| format!("{}: {error}", subject.font))?;
     let report = verify_font(
         &mut ctx,
-        &request,
+        subject.font,
         &font,
         &plan,
         &variation,
         intent.as_ref(),
         regular.as_ref().zip(bold.as_ref()),
     )
-    .map_err(|error| format!("{}: {error}", request.font))?;
-    let coverage = request.coverage.as_ref().and_then(|(named, runes)| {
+    .map_err(|error| format!("{}: {error}", subject.font))?;
+    let coverage = subject.coverage.and_then(|(named, runes)| {
         readback_bold::check_coverage(font.cff.glyph_order(), named, runes)
     });
-    let mut out = String::new();
-    out.push_str("{\"format\":");
-    push_string(&mut out, ANSWER_FORMAT);
-    out.push_str(",\"summary\":");
-    push_string(&mut out, &format!("{}\n", indented(&report, 2)));
-    out.push_str(",\"coverage\":");
-    push_compact(&mut out, &coverage.map_or(Json::Null, Json::Str));
-    if let Some(computed) = &computed {
-        out.push_str(",\"intent\":");
-        push_compact(&mut out, &computed.document());
-    }
-    out.push_str("}\n");
-    Ok(out)
+    Ok(Verdict { report, coverage })
 }
 
 /// Every check, in the order the module docs give, and the report.
 fn verify_font(
     ctx: &mut Ctx,
-    request: &Request,
+    named: &str,
     font: &Font<'_>,
     plan: &Plan,
     variation: &[(i64, Vec<(i64, Sym)>)],
@@ -1078,7 +1127,7 @@ fn verify_font(
     }
     Ok(Json::Object(vec![
         ("pass".into(), Json::Bool(count == 0)),
-        ("font".into(), Json::str(&request.font)),
+        ("font".into(), Json::str(named)),
         ("checked".into(), Json::Object(checked)),
         ("divergences".into(), Json::List(reported)),
         ("divergence_count".into(), Json::count(count)),

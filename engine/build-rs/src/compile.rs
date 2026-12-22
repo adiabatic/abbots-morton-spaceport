@@ -764,7 +764,7 @@ pub fn compile_from(
 }
 
 /// The temporary file an output is written to before it is renamed over its path: beside the path, named for it, this process and the output's place among the run's outputs (`index`), so no two outputs of one run share one.
-fn staging_path(path: &str, index: usize) -> std::path::PathBuf {
+pub(crate) fn staging_path(path: &str, index: usize) -> std::path::PathBuf {
     let path = std::path::Path::new(path);
     let name = path
         .file_name()
@@ -784,6 +784,11 @@ fn staged_pid(name: &str) -> Option<u32> {
         return None;
     }
     pid.parse().ok()
+}
+
+/// Whether a file name is of the form [`staging_path`] gives a temporary, of this process or another: [`write_files`] writes and renames its own beside the paths it writes, and removes a stopped run's.
+pub(crate) fn is_staged_name(name: &str) -> bool {
+    staged_pid(name).is_some()
 }
 
 /// How long a staged temporary of another process stays untouched before [`remove_abandoned`] may take it for abandoned: a run creates and locks its temporaries within microseconds of each other and renames them within the second, so an older one that no process holds locked is a stopped run's.

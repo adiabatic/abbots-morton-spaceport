@@ -2,7 +2,7 @@
 //!
 //! # The glyph files
 //!
-//! A glyph file holds `---`-separated YAML documents, each a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. A document that is empty, or is no mapping, is passed over: a list or a scalar written as a document is lost without a word. Within a file the last document that holds a `metadata` key decides the file's metadata, and one whose `metadata` is null or empty leaves the file with none, so the file does not replace an earlier file's. The files merge in the order given: the last file's metadata wins, and `glyphs` and the Latin `kerning` rules merge by name across documents and files, a later record replacing an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks (`engine/spec-rs/src/kern.rs`) and no font assembly reads, so they are passed over here.
+//! A glyph file holds `---`-separated YAML documents, each a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. A document that is empty or null, and an empty mapping, hold nothing and are passed over; a document that is a list or any other scalar is refused, since the glyphs written under a stray `- ` would otherwise be lost from the font without a word. Within a file the last document that holds a `metadata` key decides the file's metadata, and one whose `metadata` is null or empty leaves the file with none, so the file does not replace an earlier file's. The files merge in the order given: the last file's metadata wins, and `glyphs` and the Latin `kerning` rules merge by name across documents and files, a later record replacing an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks (`engine/spec-rs/src/kern.rs`) and no font assembly reads, so they are passed over here.
 //!
 //! - `metadata`: [`Metadata`]'s fields, each a string or an integer as typed there, `version` a float written in `engine/tools/bump_version.py`'s X.YYY form (`17.009`), and `copyright_year` an integer.
 //! - `glyphs`: a glyph name to its record ([`GlyphDef`]), a mapping of `bitmap` (a list of strings, rows top first), `y_offset`, `advance_width`, `top_mark_y`, `bottom_mark_y`, `top_mark_x` and `bottom_mark_x` (integers), `base`, `top` and `bottom` (glyph names, a composite's parts), `is_mark` (a boolean), `base_x_adjust` and `base_y_adjust` (a base glyph name to an integer number of pixels), `mark_base_x_adjust` and `mark_base_y_adjust` (a base glyph name to a number), `kerning` (a list of Latin kern rule names) and `kern`.
@@ -12,7 +12,7 @@
 //!
 //! # What it refuses
 //!
-//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
+//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses a document that is a list or a scalar other than null, in the words the build's intent refuses one (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`, `font_intent.load_sources`, [`crate::readback_intent`]), and, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
 //!
 //! # The glyph-name map
 //!
@@ -260,13 +260,25 @@ pub struct GlyphFile {
     pub kerning: OrderedMap<KernRule>,
 }
 
-/// Decodes one glyph file's text, the `index`-th file read, merging its documents as the module docs say; an error is `<line>: <message>`.
+/// Decodes one glyph file's text, the `index`-th file read, merging its documents as the module docs say; an error is `<line>: <message>`, or a space and the message for one that names no line, so a caller writes either after the file's path and a colon.
 pub fn parse_glyph_file(text: &str, index: usize) -> Result<GlyphFile, String> {
     let mut file = GlyphFile::default();
     for root in compose_all(text).map_err(yaml_error)?.into_iter().flatten() {
-        // A document that is empty or no mapping is passed over, as `load_glyph_data` passes it over.
-        if !matches!(&root.data, NodeData::Mapping(entries) if !entries.is_empty()) {
-            continue;
+        match &root.data {
+            // A null document and an empty mapping hold nothing.
+            NodeData::Scalar {
+                value: Value::None, ..
+            } => continue,
+            NodeData::Mapping(entries) if entries.is_empty() => continue,
+            NodeData::Mapping(_) => {}
+            _ => {
+                let mut listed = GLYPH_FILE_KEYS;
+                listed.sort_unstable();
+                return Err(format!(
+                    " a document is not a mapping of {}",
+                    listed.join(", ")
+                ));
+            }
         }
         let pairs = pairs(&root, "a glyph file's document")?;
         let mut unknown: Vec<&str> = pairs
@@ -790,12 +802,12 @@ mod tests {
         );
     }
 
-    /// The documents of one file merge in order: records by name across documents, the last document holding `metadata` deciding it, a null or empty `metadata` leaving the file with none, and a document that is empty or no mapping passed over, as Python passes over even a list of glyphs.
+    /// The documents of one file merge in order: records by name across documents, the last document holding `metadata` deciding it, a null or empty `metadata` leaving the file with none, and a document that is empty, null or an empty mapping passed over.
     #[test]
     fn a_file_s_documents_merge_in_order() {
         let metadata = "metadata:\n  font_name: F\n  version: 2.000\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n";
         let text = format!(
-            "glyphs:\n  a:\n    y_offset: 1\n  b:\n    y_offset: 2\n---\n---\n- not a mapping\n---\nlost\n---\n{metadata}glyphs:\n  a:\n    y_offset: 3\n  c:\n    bottom_mark_x: -1\nkerning:\n  k:\n    right: [a]\n    value: -1\n"
+            "glyphs:\n  a:\n    y_offset: 1\n  b:\n    y_offset: 2\n---\n---\n~\n---\n{{}}\n---\n{metadata}glyphs:\n  a:\n    y_offset: 3\n  c:\n    bottom_mark_x: -1\nkerning:\n  k:\n    right: [a]\n    value: -1\n"
         );
         let file = parse_glyph_file(&text, 0).unwrap();
         let order: Vec<(&str, Option<i64>)> = file
@@ -811,8 +823,34 @@ mod tests {
             let file = parse_glyph_file(&format!("{metadata}---\n{cleared}"), 0).unwrap();
             assert!(file.metadata.is_none(), "{cleared:?}");
         }
-        assert!(parse_glyph_file("- a\n", 0).unwrap().glyphs.is_empty());
         assert!(parse_glyph_file("", 0).unwrap().metadata.is_none());
+    }
+
+    /// A document that is a list or a scalar other than null is refused in the words the build's intent refuses one, so glyphs written under a stray `- ` stop the compile, and a caller names the file before the message as the intent does.
+    #[test]
+    fn a_document_that_is_a_list_or_a_scalar_is_refused() {
+        let message = " a document is not a mapping of glyphs, kern_groups, kerning, metadata";
+        for text in [
+            "- a\n",
+            "glyphs:\n  a:\n    y_offset: 1\n---\n- glyphs:\n    b:\n      y_offset: 2\n",
+            "lost\n",
+            "---\n3\n",
+            "glyphs: {}\n---\ntrue\n",
+        ] {
+            assert_eq!(parse_glyph_file(text, 0).unwrap_err(), message, "{text:?}");
+        }
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-scratch/font-data");
+        std::fs::create_dir_all(&directory).expect("makeable");
+        let path = directory.join("stray-list.yaml");
+        std::fs::write(&path, "- glyphs:\n    a:\n      y_offset: 1\n").expect("writable");
+        let path = path.to_str().expect("Unicode").to_owned();
+        assert_eq!(
+            read_sources(std::slice::from_ref(&path), &GlyphNames::new()).unwrap_err(),
+            format!(
+                "{path}: a document is not a mapping of glyphs, kern_groups, kerning, metadata"
+            )
+        );
     }
 
     /// The version is a float written in `bump_version`'s X.YYY form, read as its value: `17.010` is 17.01 and `18.000` is 18.0, and `17.01` or `18.0` is refused, naming the form.

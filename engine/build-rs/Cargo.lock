@@ -24,6 +24,7 @@ dependencies = [
  "ams-kernel",
  "ams-spec",
  "fea-rs",
+ "libc",
  "miniz_oxide",
  "read-fonts",
  "serde",

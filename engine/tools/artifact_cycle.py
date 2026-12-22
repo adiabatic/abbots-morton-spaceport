@@ -201,12 +201,15 @@ SPEC_CRATE_COMPILE_FILES = tuple(
 )
 # The binary's entry, which runs the glyph chain and writes the files it compiles (`compile::write_files`), outside any crate module's closure; engine/test_build_code_closure.py holds that it does.
 BUILD_CRATE_ENTRY = "engine/build-rs/src/main.rs"
-# The code that turns a build's plan into the font's bytes (`deep_sweep_skip_lines`): the build crate's glyph chain, whose emission writes the rune feature text and whose compile writes the fonts from it, the binary's entry, which writes them, the spec crate's modules the compile reads the glyph files through, the build crate's manifest and lock, which pin the feature compiler, the serializer and the YAML reader, and the boundary that names the compile's glyph files and outputs (`compile_exec`).
+# The module of `ams-build after-tables`, which runs the glyph chain's stages and writes the files they compile itself (`compile::write_files`), outside the glyph chain's closure as the entry is; engine/test_build_code_closure.py holds that it does, and that every module of the crate that writes a font is in the key below.
+AFTER_TABLES_CRATE_FILE = "engine/build-rs/src/after_tables.rs"
+# The code that turns a build's plan into the font's bytes (`deep_sweep_skip_lines`): the build crate's glyph chain, whose emission writes the rune feature text and whose compile writes the fonts from it, the binary's entry and the after-tables run, which write them, the spec crate's modules the compile reads the glyph files through, the build crate's manifest and lock, which pin the feature compiler, the serializer and the YAML reader, and the boundary that names the compile's glyph files and outputs (`compile_exec`).
 COMPILE_CODE_FILES = (
     "engine/pipeline/compile_exec.py",
     "engine/build-rs/Cargo.toml",
     "engine/build-rs/Cargo.lock",
     BUILD_CRATE_ENTRY,
+    AFTER_TABLES_CRATE_FILE,
     *GLYPH_CHAIN_CRATE_FILES,
     *SPEC_CRATE_COMPILE_FILES,
 )

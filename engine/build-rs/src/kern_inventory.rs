@@ -1,4 +1,4 @@
-//! `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, the witness texts the review app's kerning view draws, built in this process over a build directory's tables. Every build runs it after read-back (`kern_inventory.write_inventory`, which writes the request and reads the answer). It mints the settled cells and the letters' ss10 copies as the glyph chain does ([`crate::mint`]), builds the kern request in memory with the kern stage's builder ([`crate::kern_stage::kern_request`]) and the inventory section beside it, collects the breaks and resolves the records ([`ams_kernel::kern_breaks`], [`ams_kernel::kern_pairs`]), finds every facing pair's and joined group's witness text ([`ams_kernel::kern_ladder`]), lays out the document ([`ams_kernel::kern_document`]), whose module docs specify the search and the document, and holds the document to its shape ([`inventory_shape`], the authority on it). [`build`] does that over in-memory inputs, for a caller that holds the chain's records.
+//! `ams-build kern-inventory`: the kern inventory, `kern-inventory.json`, the witness texts the review app's kerning view draws, built in this process over a build directory's tables. Every build runs it after read-back (`kern_inventory.write_inventory`, which writes the request and reads the answer). It mints the settled cells and the letters' ss10 copies as the glyph chain does ([`crate::mint`]), builds the kern request in memory with the kern stage's builder ([`crate::kern_stage::kern_request`]) and the inventory section beside it, collects the breaks and resolves the records ([`ams_kernel::kern_breaks`], [`ams_kernel::kern_pairs`]), finds every facing pair's and joined group's witness text ([`ams_kernel::kern_ladder`]), lays out the document ([`ams_kernel::kern_document`]), whose module docs specify the search and the document, and holds the document to its shape ([`inventory_shape`], the authority on it). [`build`] does that over in-memory inputs, and [`write`] puts the document it builds in place, for a caller that holds the chain's records: `ams-build after-tables` builds the inventory over the cells its glyph chain minted, after the same keep check and with the same sources ([`Sources`], [`crate::after_tables`]).
 //!
 //! # The request
 //!
@@ -223,7 +223,15 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
                 .to_owned(),
         );
     }
-    let section = object(&section, "inventory", INVENTORY_FIELDS)?;
+    Ok(Request {
+        chain,
+        inventory: parse_section(&section)?,
+    })
+}
+
+/// Reads a request's `inventory` section, as the module docstring says: exactly `{"pages", "glyph_names", "target"}`, each page named once.
+pub fn parse_section(section: &Value) -> Result<InventoryRequest, String> {
+    let section = object(section, "inventory", INVENTORY_FIELDS)?;
     let mut pages: Vec<(String, String)> = Vec::new();
     for (at, item) in list(&section["pages"], "inventory.pages")?
         .iter()
@@ -238,13 +246,10 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         pages.push((page_name, name(&page["path"], &format!("{what}.path"))?));
     }
     let target = name(&section["target"], "inventory.target")?;
-    Ok(Request {
-        chain,
-        inventory: InventoryRequest {
-            pages,
-            glyph_names: name(&section["glyph_names"], "inventory.glyph_names")?,
-            target,
-        },
+    Ok(InventoryRequest {
+        pages,
+        glyph_names: name(&section["glyph_names"], "inventory.glyph_names")?,
+        target,
     })
 }
 
@@ -604,7 +609,7 @@ impl FileOutcome {
 }
 
 /// Appends `<outcome>\t<bytes>` and a newline to the counts file [`OUTPUT_COUNTS_ENV`] names, when it names one, in one write opened for appending; it never creates the file, and a line that cannot be written is lost rather than failing the write it counts (`output_sink._count`).
-fn count(outcome: FileOutcome, bytes: usize) {
+pub(crate) fn count(outcome: FileOutcome, bytes: usize) {
     let Some(path) = std::env::var_os(OUTPUT_COUNTS_ENV).filter(|path| !path.is_empty()) else {
         return;
     };
@@ -613,8 +618,55 @@ fn count(outcome: FileOutcome, bytes: usize) {
     }
 }
 
-/// Puts `bytes` at `target` as `output_sink.replace_output(target, bytes, keep_if_equal=True)` does: a regular file already holding them is left in place; otherwise a staging file beside it is filled and renamed over it, and removed if anything fails. A missing target or another regular file is `Changed`, anything else at the path (which is never opened) `Written`.
-pub fn replace_output(target: &str, bytes: &[u8]) -> Result<FileOutcome, String> {
+/// How bytes are put at a target through its staging file, the target's name and [`STAGING_SUFFIX`]: [`put_over`] or [`put_fresh`].
+pub type Put = fn(&str, &[u8]) -> Result<(), String>;
+
+/// Fills the staging file as `output_sink.replace_output` does, whatever stands at its path, renames it over `target`, and removes it if either fails.
+pub fn put_over(target: &str, bytes: &[u8]) -> Result<(), String> {
+    let staging = format!("{target}{STAGING_SUFFIX}");
+    let written = std::fs::write(&staging, bytes)
+        .and_then(|()| std::fs::rename(&staging, target))
+        .map_err(|error| format!("{target}: {error}"));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    written
+}
+
+/// Fills a staging file of its own making and renames it over `target` ([`stage_fresh`]).
+pub fn put_fresh(target: &str, bytes: &[u8]) -> Result<(), String> {
+    stage_fresh(target, |file| file.write_all(bytes))
+}
+
+/// Makes the staging file of `target`, has `fill` write it and renames it over `target`, so the path holds what it held or the whole new file. What stands at the staging path, a file a stopped run left or a link, is unlinked, never written through, and the file is created exclusively, so the bytes go to no file but this one. A `fill` or a rename that fails removes the staging file and leaves `target` as it was.
+pub fn stage_fresh(
+    target: &str,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let staging = format!("{target}{STAGING_SUFFIX}");
+    let at_staging = |error: std::io::Error| format!("{staging}: {error}");
+    match std::fs::remove_file(&staging) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(at_staging(error));
+        }
+        _ => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staging)
+        .map_err(at_staging)?;
+    let written = fill(&mut file)
+        .and_then(|()| std::fs::rename(&staging, target))
+        .map_err(|error| format!("{target}: {error}"));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    written
+}
+
+/// Puts `bytes` at `target` as `output_sink.replace_output(target, bytes, keep_if_equal=True)` does: a regular file already holding them is left in place; otherwise a staging file beside it is filled and renamed over it, and removed if anything fails, by `put` ([`put_over`], or [`put_fresh`] for a run that holds the staging path to be its own). A missing target or another regular file is `Changed`, anything else at the path (which is never opened) `Written`.
+pub fn replace_output(target: &str, bytes: &[u8], put: Put) -> Result<FileOutcome, String> {
     let outcome = match std::fs::metadata(target) {
         Err(_) => FileOutcome::Changed,
         Ok(found) if !found.is_file() => FileOutcome::Written,
@@ -636,14 +688,7 @@ pub fn replace_output(target: &str, bytes: &[u8]) -> Result<FileOutcome, String>
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("{}: {error}", parent.display()))?;
     }
-    let staging = format!("{target}{STAGING_SUFFIX}");
-    let written = std::fs::write(&staging, bytes)
-        .and_then(|()| std::fs::rename(&staging, target))
-        .map_err(|error| format!("{target}: {error}"));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&staging);
-    }
-    written?;
+    put(target, bytes)?;
     count(outcome, bytes.len());
     Ok(outcome)
 }
@@ -681,11 +726,11 @@ fn built_answer(summary: &Summary, written: FileOutcome) -> String {
     ])
 }
 
-/// The answer a run that writes nothing gives for `built`: a refusal of the kern stage or of the inventory.
-fn refusal_answer(built: &Built) -> Option<String> {
-    Some(match built {
-        Built::Document(..) => return None,
-        Built::Issues(configs, issues) => answer(vec![
+/// The answer a run gives for what [`write`] did: the built document's, or a refusal's of the kern stage or of the inventory.
+fn written_answer(written: &Written) -> String {
+    match written {
+        Written::Built(summary, file) => built_answer(summary, *file),
+        Written::Issues(configs, issues) => answer(vec![
             (
                 "issues",
                 Json::List(
@@ -697,9 +742,9 @@ fn refusal_answer(built: &Built) -> Option<String> {
             ),
             ("configs", Json::strs(configs.iter().map(String::as_str))),
         ]),
-        Built::Internal(message) => answer(vec![("internal", Json::str(message))]),
-        Built::Refused(message) => answer(vec![("inventory_error", Json::str(message))]),
-    })
+        Written::Internal(message) => answer(vec![("internal", Json::str(message))]),
+        Written::Refused(message) => answer(vec![("inventory_error", Json::str(message))]),
+    }
 }
 
 fn write_stdout(text: &str) -> Result<(), String> {
@@ -736,6 +781,96 @@ pub fn run(plan: &Plan<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// The inventory's sources besides the tables, read once: the Manual pages, the glyph-name map's bytes, `None` for a map that does not exist, and the stamp a document built from them over tables stamped `inputs` carries.
+pub struct Sources {
+    pub pages: Vec<Page>,
+    pub glyph_names: Option<Vec<u8>>,
+    pub stamp: Stamp,
+}
+
+impl Sources {
+    /// Reads the pages and the glyph-name map `section` names.
+    pub fn read(section: &InventoryRequest, inputs: &str) -> Result<Self, String> {
+        let pages: Vec<Page> = manual_words::read_pages(&section.pages)?;
+        let glyph_names = read_if_present(&section.glyph_names)?;
+        let stamp = Stamp {
+            tables: inputs.to_owned(),
+            manual: sources_digest(&pages, glyph_names.as_deref()),
+        };
+        Ok(Self {
+            pages,
+            glyph_names,
+            stamp,
+        })
+    }
+
+    /// The keep check: whether the file at `target` is an inventory of the format with exactly these sources' stamp.
+    pub fn kept(&self, target: &str) -> bool {
+        holds_stamp(target, &self.stamp)
+    }
+
+    /// The inventory section of the kern request over these sources: each kern glyph's code point, the Manual's words over the alphabet's code points and those, and the stamp. `Ok(Err(refusal))` is what `kern_inventory.KernInventoryError` carries for a kern glyph no code point types; an error is a glyph-name map or a page the run refuses.
+    pub fn section(
+        self,
+        view: View<'_>,
+        payload: &KernPayload,
+        glyph_names_path: &str,
+    ) -> Result<Result<InventoryInput, String>, String> {
+        let marks = match glyph_codepoints(payload, glyph_names_path, self.glyph_names.as_deref()) {
+            Ok(marks) => marks,
+            Err(Ok(refusal)) => return Ok(Err(refusal)),
+            Err(Err(error)) => return Err(error),
+        };
+        let letters: std::collections::HashSet<u32> = view
+            .runes()
+            .filter_map(|(_, rune)| rune.codepoint)
+            .filter_map(|codepoint| u32::try_from(codepoint).ok())
+            .collect();
+        let mark_points: Vec<u32> = marks.iter().map(|(_, point)| *point).collect();
+        let words = manual_words::words(&self.pages, &letters, &mark_points)?;
+        Ok(Ok(InventoryInput {
+            words,
+            marks,
+            stamp: self.stamp,
+        }))
+    }
+}
+
+/// What [`write`] did: the document's counts and what putting it at the target did, or the refusal that wrote nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Written {
+    Built(Summary, FileOutcome),
+    /// The kern stage's authoring errors, with the collection's configurations.
+    Issues(Vec<String>, Vec<(String, String)>),
+    /// The message of an invariant the kern stage rests on that fails.
+    Internal(String),
+    /// What `kern_inventory.KernInventoryError` carries.
+    Refused(String),
+}
+
+/// Builds the inventory over `inputs` ([`build`]) and puts the document at `target`'s path as [`replace_output`] does, through its [`Put`], recording the `inventory_write` stage; a refusal writes nothing.
+pub fn write(
+    index: &SpecIndex,
+    spec: &str,
+    request_name: &str,
+    inputs: Inputs<'_>,
+    settlement: Settlement,
+    target: (&str, Put),
+    timings: &mut Timings,
+) -> Result<Written, String> {
+    match build(index, spec, request_name, inputs, settlement, timings)? {
+        Built::Issues(configs, issues) => Ok(Written::Issues(configs, issues)),
+        Built::Internal(message) => Ok(Written::Internal(message)),
+        Built::Refused(message) => Ok(Written::Refused(message)),
+        Built::Document(document, summary) => {
+            let writing = Instant::now();
+            let written = replace_output(target.0, document.as_bytes(), target.1)?;
+            timings.record("inventory_write", writing);
+            Ok(Written::Built(summary, written))
+        }
+    }
+}
+
 fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
     let reading = Instant::now();
     let text = std::fs::read_to_string(plan.request)
@@ -743,13 +878,8 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
     let request = parse_request(&text).map_err(|error| format!("{}: {error}", plan.request))?;
     drop(text);
     let section = &request.inventory;
-    let pages: Vec<Page> = manual_words::read_pages(&section.pages)?;
-    let glyph_names = read_if_present(&section.glyph_names)?;
-    let stamp = Stamp {
-        tables: request.chain.inputs.clone(),
-        manual: sources_digest(&pages, glyph_names.as_deref()),
-    };
-    if !plan.echo && holds_stamp(&section.target, &stamp) {
+    let sources = Sources::read(section, &request.chain.inputs)?;
+    if !plan.echo && sources.kept(&section.target) {
         timings.record("kern_inventory_read", reading);
         return Ok(answer(vec![("state", Json::str("kept"))]));
     }
@@ -761,23 +891,10 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
     timings.record("kern_inventory_spec", parsing);
 
     let wording = Instant::now();
-    let marks = match glyph_codepoints(
-        &request.chain.kern,
-        &section.glyph_names,
-        glyph_names.as_deref(),
-    ) {
-        Ok(marks) => marks,
-        Err(Ok(refusal)) => return Ok(answer(vec![("inventory_error", Json::str(&refusal))])),
-        Err(Err(error)) => return Err(error),
+    let inventory = match sources.section(view, &request.chain.kern, &section.glyph_names)? {
+        Ok(inventory) => inventory,
+        Err(refusal) => return Ok(answer(vec![("inventory_error", Json::str(&refusal))])),
     };
-    let letters: std::collections::HashSet<u32> = view
-        .runes()
-        .filter_map(|(_, rune)| rune.codepoint)
-        .filter_map(|codepoint| u32::try_from(codepoint).ok())
-        .collect();
-    let mark_points: Vec<u32> = marks.iter().map(|(_, point)| *point).collect();
-    let words = manual_words::words(&pages, &letters, &mark_points)?;
-    drop(pages);
     timings.record("manual_words", wording);
 
     let answers = match plan.answers {
@@ -816,11 +933,7 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
         paths: &chain.tables,
         tables: &tables,
         joins: &joins,
-        inventory: InventoryInput {
-            words,
-            marks,
-            stamp,
-        },
+        inventory,
     };
     if plan.echo {
         let inventory = inputs.inventory.clone();
@@ -838,17 +951,16 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
             ..EngineModes::default()
         }),
     };
-    let built = build(&index, plan.spec, plan.request, inputs, settlement, timings)?;
-    if let Some(refused) = refusal_answer(&built) {
-        return Ok(refused);
-    }
-    let Built::Document(document, summary) = built else {
-        unreachable!("every other outcome is a refusal");
-    };
-    let writing = Instant::now();
-    let written = replace_output(&section.target, document.as_bytes())?;
-    timings.record("inventory_write", writing);
-    Ok(built_answer(&summary, written))
+    let written = write(
+        &index,
+        plan.spec,
+        plan.request,
+        inputs,
+        settlement,
+        (&section.target, put_over),
+        timings,
+    )?;
+    Ok(written_answer(&written))
 }
 
 #[cfg(test)]
@@ -1482,29 +1594,66 @@ mod tests {
     /// The write keeps a file already holding the bytes, with its modification time, replaces another by a rename, so a reader never sees it torn, and leaves no staging file.
     #[test]
     fn the_write_keeps_equal_bytes_and_renames_new_ones_into_place() {
-        let directory = scratch("write");
-        let target = directory.join("deeper/kern-inventory.json");
-        let target_text = target.to_str().expect("Unicode");
-        assert_eq!(
-            replace_output(target_text, b"one\n"),
-            Ok(FileOutcome::Changed)
-        );
-        let before = std::fs::metadata(&target).expect("written");
-        assert_eq!(replace_output(target_text, b"one\n"), Ok(FileOutcome::Kept));
-        let after = std::fs::metadata(&target).expect("kept");
-        assert_eq!(before.modified().ok(), after.modified().ok());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
+        for (name, put) in [("over", put_over as Put), ("fresh", put_fresh)] {
+            let directory = scratch(&format!("write-{name}"));
+            let target = directory.join("deeper/kern-inventory.json");
+            let target_text = target.to_str().expect("Unicode");
             assert_eq!(
-                replace_output(target_text, b"two\n"),
+                replace_output(target_text, b"one\n", put),
                 Ok(FileOutcome::Changed)
             );
-            let renamed = std::fs::metadata(&target).expect("renamed");
-            assert_ne!(before.ino(), renamed.ino());
+            let before = std::fs::metadata(&target).expect("written");
+            assert_eq!(
+                replace_output(target_text, b"one\n", put),
+                Ok(FileOutcome::Kept)
+            );
+            let after = std::fs::metadata(&target).expect("kept");
+            assert_eq!(before.modified().ok(), after.modified().ok());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                assert_eq!(
+                    replace_output(target_text, b"two\n", put),
+                    Ok(FileOutcome::Changed)
+                );
+                let renamed = std::fs::metadata(&target).expect("renamed");
+                assert_ne!(before.ino(), renamed.ino());
+            }
+            assert_eq!(std::fs::read(&target).expect("reads"), b"two\n");
+            assert!(!Path::new(&format!("{target_text}{STAGING_SUFFIX}")).exists());
         }
+    }
+
+    /// A fresh staging file is one of the run's own: a link at the staging path is unlinked and the file it reaches keeps its bytes, and so is a file a stopped run left; a fill that fails, or a staging path that cannot be cleared, leaves the target as it was.
+    #[test]
+    fn a_fresh_staging_file_is_never_written_through_what_stands_there() {
+        let directory = scratch("fresh");
+        let at = |name: &str| directory.join(name).to_str().expect("Unicode").to_owned();
+        let (target, staging, input) = (at("k.json"), at("k.json.partial"), at("input.txt"));
+        std::fs::write(&input, "held\n").expect("writable");
+        std::os::unix::fs::symlink(&input, &staging).expect("linkable");
+        put_fresh(&target, b"one\n").expect("written");
+        assert_eq!(std::fs::read(&input).expect("reads"), b"held\n");
+        assert_eq!(std::fs::read(&target).expect("reads"), b"one\n");
+        assert!(std::fs::symlink_metadata(&staging).is_err());
+        std::fs::hard_link(&input, &staging).expect("linkable");
+        put_fresh(&target, b"two\n").expect("written");
+        assert_eq!(std::fs::read(&input).expect("reads"), b"held\n");
         assert_eq!(std::fs::read(&target).expect("reads"), b"two\n");
-        assert!(!Path::new(&format!("{target_text}{STAGING_SUFFIX}")).exists());
+        let refused = stage_fresh(&target, |file| {
+            file.write_all(b"short")?;
+            Err(std::io::Error::other("no room"))
+        });
+        assert_eq!(refused, Err(format!("{target}: no room")));
+        assert_eq!(std::fs::read(&target).expect("reads"), b"two\n");
+        assert!(std::fs::symlink_metadata(&staging).is_err());
+        std::fs::create_dir(&staging).expect("makeable");
+        assert!(
+            put_fresh(&target, b"three\n")
+                .expect_err("no place to stage")
+                .starts_with(&staging)
+        );
+        assert_eq!(std::fs::read(&target).expect("reads"), b"two\n");
     }
 
     /// The answers' lines: a kept target, a built document with its counts, and each refusal, as one JSON line after the format.
@@ -1521,28 +1670,26 @@ mod tests {
             sources: vec![("letters".to_owned(), 2), ("zwnj".to_owned(), 1)],
         };
         assert_eq!(
-            built_answer(&summary, FileOutcome::Changed),
+            written_answer(&Written::Built(summary, FileOutcome::Changed)),
             "{\"format\":\"ams-kern-inventory-answer/1\",\"state\":\"built\",\"texts\":4,\"pairs\":3,\"settled\":9,\"sources\":{\"letters\":2,\"zwnj\":1},\"file\":\"changed\"}\n"
         );
         assert_eq!(
-            refusal_answer(&Built::Issues(
+            written_answer(&Written::Issues(
                 vec!["default".to_owned(), "ss10".to_owned()],
-                vec![("E-KERN-UNMATCHED".to_owned(), "a record matches nothing".to_owned())]
+                vec![(
+                    "E-KERN-UNMATCHED".to_owned(),
+                    "a record matches nothing".to_owned()
+                )]
             )),
-            Some("{\"format\":\"ams-kern-inventory-answer/1\",\"issues\":[[\"E-KERN-UNMATCHED\",\"a record matches nothing\"]],\"configs\":[\"default\",\"ss10\"]}\n".to_owned())
+            "{\"format\":\"ams-kern-inventory-answer/1\",\"issues\":[[\"E-KERN-UNMATCHED\",\"a record matches nothing\"]],\"configs\":[\"default\",\"ss10\"]}\n"
         );
         assert_eq!(
-            refusal_answer(&Built::Internal("broken".to_owned())),
-            Some(
-                "{\"format\":\"ams-kern-inventory-answer/1\",\"internal\":\"broken\"}\n".to_owned()
-            )
+            written_answer(&Written::Internal("broken".to_owned())),
+            "{\"format\":\"ams-kern-inventory-answer/1\",\"internal\":\"broken\"}\n"
         );
         assert_eq!(
-            refusal_answer(&Built::Refused("·Tea".to_owned())),
-            Some(
-                "{\"format\":\"ams-kern-inventory-answer/1\",\"inventory_error\":\"\\u00b7Tea\"}\n"
-                    .to_owned()
-            )
+            written_answer(&Written::Refused("·Tea".to_owned())),
+            "{\"format\":\"ams-kern-inventory-answer/1\",\"inventory_error\":\"\\u00b7Tea\"}\n"
         );
     }
 }
