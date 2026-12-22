@@ -1226,7 +1226,7 @@ pub struct Engine<'i> {
     candidates_ceiling: usize,
     prospect_clears: u64,
     candidates_clears: u64,
-    exit_sources_cache: HashMap<StanceId, (Vec<ExitSource<'i>>, Vec<Pointer>)>,
+    exit_sources_cache: HashMap<StanceId, Vec<ExitSource<'i>>>,
     pairing_sets: HashMap<StanceId, PairingSets>,
     /// Each prefer record's match set as the ranking has expanded it, keyed by the record's address in the spec and its owner. A match set is a pure function of the two, and the spec outlives the engine, so the table holds at most one set per authored prefer record.
     match_sets: HashMap<(usize, Sym), specificity::MatchSet>,
@@ -2327,26 +2327,17 @@ impl<'i> Engine<'i> {
         Ok(false)
     }
 
-    /// Every exit this stance can offer: the declared rows in declaration order at their own indexes, then the heights an active unlock grants that no declared row already declares, at indexes past the declared ones. Whether an unlock admits a given right neighbor is decided per window (`exit_unlocked`). The unlocks fire on every call, cache hit included, because an enumeration that hits the cache depends on them as much as the one that filled it.
+    /// Every exit this stance can offer: the declared rows in declaration order at their own indexes, then the heights an active unlock grants that no declared row already declares, at indexes past the declared ones. Whether an unlock admits a given right neighbor is decided per window (`exit_unlocked`), and the unlock that does fires there.
     fn exit_sources(&mut self, id: StanceId) -> Vec<ExitSource<'i>> {
-        if let Some((sources, fired)) = self.exit_sources_cache.get(&id) {
-            let sources = sources.clone();
-            let fired = fired.clone();
-            for pointer in fired {
-                self.record_pointer(pointer);
-            }
-            return sources;
+        if let Some(sources) = self.exit_sources_cache.get(&id) {
+            return sources.clone();
         }
-        let (sources, fired) = self.exit_sources_uncached(id);
-        self.exit_sources_cache
-            .insert(id, (sources.clone(), fired.clone()));
-        for pointer in fired {
-            self.record_pointer(pointer);
-        }
+        let sources = self.exit_sources_uncached(id);
+        self.exit_sources_cache.insert(id, sources.clone());
         sources
     }
 
-    fn exit_sources_uncached(&self, id: StanceId) -> (Vec<ExitSource<'i>>, Vec<Pointer>) {
+    fn exit_sources_uncached(&self, id: StanceId) -> Vec<ExitSource<'i>> {
         let index = self.index();
         let stance = index.stance(id);
         let mut sources: Vec<ExitSource<'i>> = stance
@@ -2360,16 +2351,12 @@ impl<'i> Engine<'i> {
                 index: position,
             })
             .collect();
-        let mut fired: Vec<Pointer> = Vec::new();
         let mut offset = sources.len();
         for unlock in &stance.surface.unlocks {
             if let Some(exit) = unlock.exit
                 && !index.declares_exit(id, exit)
                 && self.features.contains(&unlock.feature)
             {
-                if let Some(provenance) = unlock.provenance.as_ref() {
-                    fired.push(Pointer::of(provenance));
-                }
                 sources.push(ExitSource {
                     height: exit,
                     row: None,
@@ -2378,7 +2365,7 @@ impl<'i> Engine<'i> {
                 offset += 1;
             }
         }
-        (sources, fired)
+        sources
     }
 
     /// The (entry-state, exit-state) pairs an active unlock admits in this window. An unlock with no `when:` is unconditional, and one whose `when:` is unknown still counts, as on the entry side.
@@ -5827,6 +5814,29 @@ mod tests {
     }
 
     #[test]
+    fn an_exit_unlock_at_an_undeclared_height_fires_only_where_it_admits_a_letter() {
+        let index = exit_unlock_spec(true);
+        let fires_before = |follower: &str| {
+            let mut engine = Engine::new(&index, vec![fixtures::sym(&index, "ss03")]);
+            engine
+                .candidates(
+                    &LeftContext::boundary(TokenKind::Edge),
+                    fixtures::sym(&index, "qsPea"),
+                    letter_token(&index, follower),
+                    EDGE,
+                    None,
+                )
+                .expect("the fixture raises nothing");
+            engine.fired().contains(&Pointer {
+                file: fixtures::sym(&index, "qsPea.yaml"),
+                path: fixtures::sym(&index, "stances.half.unlocks[0]"),
+            })
+        };
+        assert!(fires_before("qsIt"));
+        assert!(!fires_before("qsTea"));
+    }
+
+    #[test]
     fn an_unlock_exit_is_placed_past_the_declared_rows_and_never_shadows_one() {
         let index = spec_of(&[
             letter(
@@ -6841,10 +6851,10 @@ mod tests {
             [
                 "qsPea.yaml:stances.half.entries.baseline",
                 "qsPea.yaml:stances.half.unlocks[0]",
-                "qsPea.yaml:stances.half.unlocks[1]",
                 "qsPea.yaml:stances.half.exits.baseline",
+                "qsPea.yaml:stances.half.unlocks[1]",
             ],
-            "the entry's from-scope, the pairing unlock, the exit unlock, and the exit's toward-scope, in the order the enumeration consults them"
+            "the entry's from-scope, the pairing unlock, the exit's toward-scope, and the exit unlock, in the order the enumeration consults them"
         );
     }
 
@@ -10160,8 +10170,8 @@ mod tests {
             [
                 "qsPea.yaml:stances.half.entries.baseline",
                 "qsPea.yaml:stances.half.unlocks[0]",
-                "qsPea.yaml:stances.half.unlocks[1]",
                 "qsPea.yaml:stances.half.exits.baseline",
+                "qsPea.yaml:stances.half.unlocks[1]",
             ]
         );
 
