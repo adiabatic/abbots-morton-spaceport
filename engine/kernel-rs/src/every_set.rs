@@ -1292,6 +1292,57 @@ mod tests {
         refused(&never_alone);
     }
 
+    /// The letters of a rune's own `groups:` and of an unlock's `when:` are named by every copy, as a record's are.
+    #[test]
+    fn a_runes_groups_and_an_unlocks_conditions_name_every_copy() {
+        let index = index_of(&letters());
+        let mut spec = index.spec().clone();
+        let [tea, may, near] = ["qsTea", "qsMay", "near"].map(|name| spec.symbols.intern(name));
+        let naming = Condition {
+            family: vec![tea],
+            klass: Vec::new(),
+            stance: Vec::new(),
+            joined_at: None,
+            stroke: None,
+            is_token: None,
+            except_: Vec::new(),
+            then: None,
+        };
+        spec.root.runes = mapped(&spec.root.runes, |rune| {
+            let mut rune = rune.clone();
+            if rune.name == may {
+                rune.policy.groups.push(near, vec![tea]);
+            }
+            rune.stances = mapped(&rune.stances, |stance| {
+                let mut stance = stance.clone();
+                for unlock in &mut stance.surface.unlocks {
+                    unlock.when = Some(When {
+                        left: None,
+                        right: Some(naming.clone()),
+                        self_entry: None,
+                        self_exit: None,
+                        word: None,
+                        feature: None,
+                    });
+                }
+                stance
+            });
+            rune
+        });
+        let derived = derive(&SpecIndex::new(spec)).expect("the spec derives");
+        let (_, group) = &rune(&derived, "qsMay").policy.groups.iter().as_slice()[0];
+        assert_eq!(texts(&derived, group), TEAS);
+        let (_, stance) = &rune(&derived, "qsIt@ss04").stances.iter().as_slice()[0];
+        let when = stance.surface.unlocks[0]
+            .when
+            .as_ref()
+            .expect("a condition");
+        assert_eq!(
+            texts(&derived, &when.right.as_ref().expect("a right").family),
+            TEAS
+        );
+    }
+
     /// A set that renames two letters, and a record that names one of them.
     #[test]
     fn the_advice_names_only_the_letters_the_record_names() {

@@ -500,13 +500,7 @@ pub fn run_tables(
         spare: Some(&spare),
     };
     let stop = Arc::new(AtomicBool::new(false));
-    let access = MemoAccess {
-        memo_ceilings: sharing.memo_ceilings,
-        trace_ceiling: sharing.trace_ceiling,
-        grouped_sweeps: sharing.grouped_sweeps,
-        stop: Some(Arc::clone(&stop)),
-        ..MemoAccess::default()
-    };
+    let access = every_set_access(&sharing, Arc::clone(&stop));
     let (run, every_set, spare) = (&run, &every_set, &spare);
     let (configs, answer) = std::thread::scope(|scope| {
         let alone = scope.spawn(move || {
@@ -541,6 +535,17 @@ pub fn run_tables(
         configs,
         every_set: answer,
     })
+}
+
+/// The memo access the table `every-set` enumerates under: no shared memo, none kept, `sharing`'s ceilings and sweeps, and the flag that stops it.
+fn every_set_access(sharing: &MemoSharing, stop: Arc<AtomicBool>) -> MemoAccess {
+    MemoAccess {
+        memo_ceilings: sharing.memo_ceilings,
+        trace_ceiling: sharing.trace_ceiling,
+        grouped_sweeps: sharing.grouped_sweeps,
+        stop: Some(stop),
+        ..MemoAccess::default()
+    }
 }
 
 /// Stops the table `every-set` when dropped, its enumeration by the flag and its later steps by the board, unless [`StopEverySet::disarm`] was called first. The configurations' build holds one, so its failure and its panic both stop the table, whose thread the build joins before it reports either.
@@ -2154,6 +2159,65 @@ mod tests {
         }));
         assert!(panicked.is_err(), "the panic is the build's");
         assert!(!root.join("settlement-every-set.tsv").exists());
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// A failure a configuration returns, late in its own build, stops the table `every-set` as a panic does.
+    #[test]
+    fn a_configuration_that_fails_stops_the_table_every_set() {
+        let index = every_set::fixture::index_of(&every_set::fixture::busy_letters());
+        let root = scratch("fan-out-tables-every-set-stops");
+        block_settlement(&root, "default");
+        let asked = Some(EverySetRequest::default());
+        let error = beside_every_set(&index, &["default"], &root, 1, asked)
+            .expect_err("its table's path is blocked");
+        assert!(error.starts_with("default: "), "{error}");
+        assert!(!root.join("settlement-every-set.tsv").exists());
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// The table `every-set` enumerates under the ceilings the build was given.
+    #[test]
+    fn the_table_every_set_holds_its_memos_to_the_builds_ceilings() {
+        let sharing = MemoSharing {
+            memo_ceilings: MemoCeilings::new(1 << 9, 1 << 8).expect("the shards take it"),
+            trace_ceiling: TraceCeiling::new(1 << 10, false).expect("the shards take it"),
+            ..MemoSharing::default()
+        };
+        assert_ne!(sharing.trace_ceiling, MemoAccess::default().trace_ceiling);
+        assert_ne!(sharing.memo_ceilings, MemoAccess::default().memo_ceilings);
+        let access = every_set_access(&sharing, Arc::default());
+        assert_eq!(access.trace_ceiling, sharing.trace_ceiling);
+        assert_eq!(access.memo_ceilings, sharing.memo_ceilings);
+        assert!(access.stop.is_some());
+    }
+
+    /// Previous rows for the table `every-set` leave its window file the rows that differ from them.
+    #[test]
+    fn the_table_every_set_files_only_the_rows_that_differ_from_its_previous_ones() {
+        let index = every_set::fixture::index_of(&every_set::fixture::letters());
+        let root = scratch("fan-out-tables-every-set-previous");
+        let build = |outdir: &Path, previous: Vec<row_merge::PriorPart>| {
+            let asked = EverySetRequest {
+                previous,
+                windows: None,
+            };
+            beside_every_set(&index, &["default"], outdir, 1, Some(asked)).expect("it builds");
+            std::fs::read_to_string(outdir.join("windows-every-set.tsv")).expect("the rows")
+        };
+        let whole = build(&root.join("whole"), Vec::new());
+        let lines: Vec<&str> = whole.lines().collect();
+        let kept: String = lines[3..].iter().map(|row| format!("{row}\n")).collect();
+        let path = root.join("previous.tsv");
+        std::fs::write(&path, kept).expect("the previous rows are writable");
+        let part = row_merge::PriorPart {
+            path: path.to_str().expect("a scratch path is text").to_owned(),
+            rows: (lines.len() - 3) as u64,
+        };
+        assert_eq!(
+            build(&root.join("merged"), vec![part]),
+            format!("{}\n+\t{}\n", lines[0], lines[2])
+        );
         std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
     }
 

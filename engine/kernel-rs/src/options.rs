@@ -1092,6 +1092,62 @@ mod tests {
         assert!(WindowOptions::new(&spec(vec![("refuse", vec![refuse])])).is_ok());
     }
 
+    /// ·Tea·It yields before ·Pea in the middle of a word, so an unformed ·Tea stands before the ligature ·It·Pea, whichever sets ·Tea has on.
+    #[test]
+    fn a_lead_before_a_ligature_stands_unformed_under_every_copy() {
+        use crate::every_set::fixture::{Letter, index_of, letters, rule};
+        let mut letters = letters();
+        let ending = fixtures::condition(&[("is_token", "\"boundary\"")]);
+        let right =
+            fixtures::condition(&[("family", &fixtures::names(&["qsPea"])), ("then", &ending)]);
+        letters[3].policy = vec![(
+            "refuse",
+            vec![rule(
+                "refuse",
+                &[("right", &right)],
+                &[("exit", "\"baseline\"")],
+            )],
+        )];
+        for (name, sequence) in [
+            ("qsTea_qsIt", &["qsTea", "qsIt"]),
+            ("qsIt_qsPea", &["qsIt", "qsPea"]),
+        ] {
+            let mut ligature = Letter::new(name, &["baseline"], &[]);
+            ligature.sequence = Some(sequence);
+            letters.push(ligature);
+        }
+        let every = index_of(&letters).every_set().expect("the spec derives");
+        let options = WindowOptions::new(&every).expect("the static structures build");
+        let name = |text: &str| fixtures::sym(&every, text);
+        let bare = &options.unformed[&(name("qsTea"), name("qsIt_qsPea"))];
+        assert!(!bare.is_empty());
+        for copy in every.copies(name("qsTea")) {
+            assert_eq!(
+                options.unformed.get(&(copy, name("qsIt_qsPea"))),
+                Some(bare)
+            );
+        }
+    }
+
+    /// A ligature of three letters forms over the copies of its letters as over the letters.
+    #[test]
+    fn a_three_letter_ligature_forms_over_copies() {
+        use crate::every_set::fixture::{Letter, index_of, letters};
+        let mut letters = letters();
+        let mut ligature =
+            Letter::new("qsTea_qsIt_qsMay", &["baseline"], &["x-height", "baseline"]);
+        ligature.sequence = Some(&["qsTea", "qsIt", "qsMay"]);
+        letters.push(ligature);
+        let every = index_of(&letters).every_set().expect("the spec derives");
+        let options = WindowOptions::new(&every).expect("the static structures build");
+        let token = |name: &str| letter(&every, name);
+        for tea in ["qsTea", "qsTea@ss03_ss05"] {
+            for it in ["qsIt", "qsIt@ss04"] {
+                assert!(options.forms_longer(&[token(tea), token(it), token("qsMay")]));
+            }
+        }
+    }
+
     #[test]
     fn a_pair_and_its_unformed_windows_stand_under_every_copy_of_its_letters() {
         use crate::every_set::fixture::{busy_letters, index_of};
