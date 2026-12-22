@@ -786,7 +786,7 @@ REAL_SERVER_CHILD = """
 import sys
 from pathlib import Path
 from typing import Any
-from engine.pipeline import run_build
+from engine.pipeline import minting
 from engine.review import kern_routes, serve
 from engine import test_review_kern_routes as tests
 from engine.test_kern import tables

@@ -493,16 +493,11 @@ HEAD_NAME_READERS = {
         "build_tables",
     ): "the plain payload of a build into its own scratch directory",
     ("engine/tools/artifact_cycle.py", "table_head_names"): "the head file whose existence it checks",
+    (
+        "engine/review/kern_routes.py",
+        "KernRoutes._table_paths",
+    ): "the head file whose signature says whether to read the tables again",
     ("engine/tools/memory_series.py", "counts"): "the head line of a payload read through its pipe",
-    (
-        "engine/tools/table_build_parity.py",
-        "printed_sizes",
-    ): "the head file whose size it holds a printed one to",
-    ("engine/tools/table_build_parity.py", "spoiled"): "the head file it tears, so the next build is a miss",
-    (
-        "engine/tools/table_gates_parity.py",
-        "rewrite_head",
-    ): "the head file it doctors and commits to its head again, so both sides read one table",
     (
         "engine/pipeline/glyph_chain_exec.py",
         "request_document",

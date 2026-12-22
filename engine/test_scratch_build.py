@@ -1,6 +1,7 @@
 """Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the build and what the JSON line reports, the two errors raised before the spec is loaded, and one build of the mini fixture whole and one narrowed, into the files a build leaves. `engine/test_kernel_exec.py` tests a narrowed table build against the crate."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -102,6 +103,7 @@ def test_a_scratch_build_leaves_what_a_build_leaves(tmp_path, configs):
         assert (out / name).stat().st_size > 0
     assert json.loads((out / after_tables_exec.READBACK_SUMMARY).read_text())["pass"] is True
     assert not (out / run_build.TABLE_REUSE_FILENAME).exists()
-    assert len(run_build.tables_inputs()) == 64
+    assert re.match(r"[0-9a-f]{64}\b", run_build.tables_inputs())
+    assert not re.match(r"[0-9a-f]{64}", table_build_exec.UNNAMED_INPUTS)
     assert run_build.serialized_tables(out, run_build.tables_inputs()) is None
     assert snapshot.tables_stamp(out, configs) is None

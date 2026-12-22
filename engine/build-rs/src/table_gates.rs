@@ -1,4 +1,4 @@
-//! `ams-build table-gates`: the checks a build makes of its tables alone, beside the glyph chain, as `run_build._run_table_gates` makes them: the string replay (`ams-kernel replay-strings`), then the rule witnesses (`ams-kernel witness-rules`), and beside both the walks of the shipped settlement order (`ams-kernel replay-emitted`, one process a configuration). Each stage writes its summary beside the tables. `engine/tools/table_gates_parity.py` holds it to the Python.
+//! `ams-build table-gates`: the checks a build makes of its tables alone, beside the glyph chain: the string replay (`ams-kernel replay-strings`), then the rule witnesses (`ams-kernel witness-rules`), and beside both the walks of the shipped settlement order (`ams-kernel replay-emitted`, one process a configuration). Each stage writes its summary beside the tables. A whole build makes them inside its own process ([`crate::run_build`]).
 //!
 //! # The request
 //!

@@ -1,4 +1,4 @@
-"""Checks that the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names and the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`) and `run_build.TABLE_BUILD_CODE_MODULES` match the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes.
+"""Checks that the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names and the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`) and `run_build.TABLE_DRIVER_CRATE_FILES` match the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes.
 
 `GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`), beside the pin checker's files in the sweep crate, which are left out with them. Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that builds and spawns the sweep binary (`BINARY_LEAF`), through which alone Python reaches the crate. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run`, or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
 
@@ -10,7 +10,7 @@ The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its
 
 `ams-build after-tables` (`engine/build-rs/src/after_tables.rs`) runs the glyph chain's stages, writes the fonts they compile and reads them back in one process. Its module is in the conformance and deep-sweep keys beside the binary's entry (`artifact_cycle.AFTER_TABLES_CRATE_FILE`), a check holds every module of the crate that calls the compile's writer to those keys, and another holds read-back inside that process as apart from the compile as it is in a process of its own: the run's read-back module reaches read-back's closure alone, and the run names no module of read-back's but through it. Another check holds the crate's unsafe code to its peak-memory module and its table build's process calls, by every line of every source that holds the keyword or names the lint, test modules included. A last pair holds the table build's driver (`engine/build-rs/src/table_build.rs`) apart from the glyph chain, the compile and read-back, so an edit to those is none to it, and holds its copies of the sweep crate's process calls to the sweep crate's text. The ligature outgoing check (`engine/build-rs/src/outgoing.rs`) is held apart from them the same way, and every kernel the crate starts to the one function that starts it under the relink lock, with its limits and its stops. `ams-build run` (`engine/build-rs/src/run_build.rs`) does a whole build in one process through those modules: its own two are in the conformance and deep-sweep keys (`artifact_cycle.RUN_CRATE_FILES`), and a check holds that they are all of it, that it copies none of what it runs, and that no step it runs reaches back to it.
 
-`TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
+`run_build.TABLE_DRIVER_CRATE_FILES` is the build crate's half of the code that makes the tables, which the table-reuse key hashes beside the kernel crate (`run_build.table_reuse_lines` states the rule). A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/table_build.rs`, so an edit to a module the table build runs builds the tables again, and an edit anywhere else in the crate does not; and another holds the whole run (`engine/build-rs/src/run_build.rs`) to reaching the window rows' writer through the table build alone.
 """
 
 from __future__ import annotations
@@ -37,7 +37,6 @@ from engine.tools.artifact_cycle import (
 )
 from engine.tools.fault_kit import READBACK_CRATE_FILES
 from engine.test_review_code_closure import BUILD_ENTRY_MODULES as CORPUS_ENTRY_MODULES
-from engine.test_review_code_closure import WIDTH_AND_TELEMETRY_MODULES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PIPELINE = REPO_ROOT / "engine" / "pipeline"
@@ -45,7 +44,6 @@ BUILD_DRIVER = PIPELINE / "run_build.py"
 BUILD_ENTRY = "run"
 TOOLS = REPO_ROOT / "tools"
 TEST_DIR = REPO_ROOT / "test"
-TABLE_BUILD_ENTRY_MODULES = ("engine.pipeline.kernel_exec", "engine.pipeline.kernel_io")
 
 
 def _module_path(module: str) -> Path | None:
@@ -387,78 +385,6 @@ def test_the_gate_side_crate_files_are_the_pin_checkers_closure():
     assert all(path.is_file() for path in fingerprint.pin_checker_paths(REPO_ROOT))
     assert "review_scan" not in checker_module_closure()
     assert REPO_ROOT / EMBEDDED_MAP[1] in fingerprint.font_data_paths(REPO_ROOT)
-
-
-def _table_build_reach() -> tuple[set[Path], set[str]]:
-    """Return the files `TABLE_BUILD_ENTRY_MODULES` import transitively, without packages' empty `__init__.py`, and the members of `WIDTH_AND_TELEMETRY_MODULES` the walk reached and stopped at."""
-    seen: dict[str, Path] = {}
-    stopped: set[str] = set()
-    queue: list[str] = list(TABLE_BUILD_ENTRY_MODULES)
-    while queue:
-        module = queue.pop()
-        if module in WIDTH_AND_TELEMETRY_MODULES:
-            stopped.add(module)
-            continue
-        if module in seen:
-            continue
-        path = _module_path(module)
-        if path is None:
-            continue
-        seen[module] = path
-        queue.extend(_imports(path))
-    return {path for path in seen.values() if path.name != "__init__.py"}, stopped
-
-
-def test_the_table_build_roster_is_the_import_closure_of_the_crate_driver_and_the_dump_writer():
-    """The modules `run_build.TABLE_BUILD_CODE_MODULES` names are exactly the ones the crate driver and the spec dump's writer reach, outside the stop-set, and every module the walk stops at imports only other members of it."""
-    reached, stopped = _table_build_reach()
-    assert (
-        PIPELINE / "kernel_io.py" in reached
-    ), "the walk found nothing; the crate driver or the dump writer moved"
-    named = {REPO_ROOT / relative for relative in run_build.TABLE_BUILD_CODE_MODULES}
-    missing = sorted(path.relative_to(REPO_ROOT).as_posix() for path in reached - named)
-    assert missing == [], (
-        f"the crate driver or the spec dump's writer reaches modules TABLE_BUILD_CODE_MODULES does not name: {', '.join(missing)}. "
-        "An edit to one could change what the crate reads while the structure stamp and `code` hold, so two builds of "
-        "different inputs would pair as the same. Add each to TABLE_BUILD_CODE_MODULES in engine/pipeline/run_build.py, or move the code out of reach."
-    )
-    strays = sorted(
-        relative for relative in run_build.TABLE_BUILD_CODE_MODULES if REPO_ROOT / relative not in reached
-    )
-    assert strays == [], (
-        f"named in TABLE_BUILD_CODE_MODULES but unreachable from {', '.join(TABLE_BUILD_ENTRY_MODULES)}, so an edit to "
-        f"one moves the structure stamp and `code` although the crate cannot see it: {', '.join(strays)}"
-    )
-    queue = sorted(stopped)
-    checked: set[str] = set()
-    while queue:
-        module = queue.pop()
-        if module in checked:
-            continue
-        checked.add(module)
-        path = _module_path(module)
-        assert path is not None, f"{module} is in WIDTH_AND_TELEMETRY_MODULES but is not on disk"
-        onward = {name for name in _imports(path) if _module_path(name) is not None}
-        outside = sorted(onward - WIDTH_AND_TELEMETRY_MODULES)
-        assert outside == [], (
-            f"the walk from {', '.join(TABLE_BUILD_ENTRY_MODULES)} stops at {module}, which imports {', '.join(outside)} "
-            "outside WIDTH_AND_TELEMETRY_MODULES, so neither the structure stamp nor `code` hashes that code although the table build runs it."
-        )
-        queue.extend(onward)
-
-
-def test_the_table_build_code_is_the_whole_crate_and_the_roster_on_disk():
-    """`run_build.table_build_code_paths` is the crate's manifest, lock and every Rust source, plus the modules the roster names, and every one of them is on disk, because `fingerprint.hash_paths` skips a missing file and a renamed module would drop out of the structure stamp and the record's `code` without a failure."""
-    kernel = REPO_ROOT / "engine" / "kernel-rs"
-    paths = run_build.table_build_code_paths(REPO_ROOT)
-    assert set(paths) == {
-        kernel / "Cargo.toml",
-        kernel / "Cargo.lock",
-        *(kernel / "src").rglob("*.rs"),
-        *(REPO_ROOT / relative for relative in run_build.TABLE_BUILD_CODE_MODULES),
-    }
-    missing = sorted(path.relative_to(REPO_ROOT).as_posix() for path in paths if not path.is_file())
-    assert missing == [], f"the table build's code names files that are not there: {', '.join(missing)}"
 
 
 BUILD_CRATE_SOURCES = REPO_ROOT / "engine" / "build-rs" / "src"
@@ -1028,16 +954,44 @@ def test_the_build_crate_allows_unsafe_code_in_its_two_modules_over_the_c_librar
     assert {name: lines for name, lines in found.items() if lines} == {}
 
 
-def test_the_table_build_s_driver_reaches_none_of_the_glyph_chain():
-    """The table build's driver reaches its own modules, the windows writer, the tables' reader and what those read and write by, and neither the glyph chain, the compile, read-back nor the kern inventory: its closure is what decides what a table build writes, so a module of another step in it would run the kernel again for that step's edits."""
-    root = "engine/build-rs/src"
+def test_the_table_build_s_crate_roster_is_its_module_closure():
+    """`run_build.TABLE_DRIVER_CRATE_FILES` is exactly what the build crate's table build reaches, and none of it is a step that makes the font or checks the tables, whose edits are to cost no table build."""
+    root = f"{fingerprint.BUILD_CRATE}/src"
     closure = _crate_closure("table_build")
-    own = {f"{root}/table_build/{name}.rs" for name in ("files", "kernel_run", "request", "watch")}
-    assert own | {
-        f"{root}/{name}.rs" for name in ("kernel_proc", "table_build", "tables", "windows_parts")
-    } <= (closure)
-    for step in ("glyph_chain", "after_tables", "compile", "emit", "readback", "kern_inventory", "mint"):
+    named = set(run_build.TABLE_DRIVER_CRATE_FILES)
+    missing = sorted(closure - named)
+    assert missing == [], (
+        f"the table build reaches modules TABLE_DRIVER_CRATE_FILES does not name: {', '.join(missing)}. An edit to one "
+        "could change what a build writes while the next build reuses the tables on disk. Add each to "
+        "TABLE_DRIVER_CRATE_FILES in engine/pipeline/run_build.py, or move the code out of reach."
+    )
+    strays = sorted(named - closure)
+    assert (
+        strays == []
+    ), f"TABLE_DRIVER_CRATE_FILES names modules the table build does not reach, so an edit to one builds the tables for nothing: {', '.join(strays)}"
+    for step in ("run_build", "glyph_chain", "table_gates", "emit", "compile", "readback", "outgoing"):
         assert f"{root}/{step}.rs" not in closure, step
+
+
+def test_the_whole_run_reaches_the_window_rows_through_the_table_build_alone():
+    """`run_build.rs` is outside the table-reuse key, so it may start a table build and not write one: of the window rows' writer it names the counts of the files written and nothing else."""
+    code = _code_of(BUILD_CRATE_SOURCES / "run_build.rs")
+    assert set(re.findall(r"\bwindows_parts::(\w+)", code)) == {"Counts"}
+    assert not re.search(r"\bwindows_parts\s*(?:::\s*\{|;|\bas\b)", code)
+
+
+def test_the_table_build_s_code_is_the_kernel_crate_and_the_driver_and_is_on_disk():
+    """`run_build.table_build_code_paths` is the kernel crate's manifest, lock and every Rust source, and the build crate's manifest, lock and table driver, and every one of them is on disk, because `fingerprint.hash_paths` skips a missing file and a renamed module would drop out of the key without a failure. All of it is in the tables' stamp."""
+    kernel = REPO_ROOT / "engine" / "kernel-rs"
+    crate = REPO_ROOT / fingerprint.BUILD_CRATE
+    paths = run_build.table_build_code_paths(REPO_ROOT)
+    assert set(paths) == {
+        *(home / name for home in (kernel, crate) for name in ("Cargo.toml", "Cargo.lock")),
+        *(kernel / "src").rglob("*.rs"),
+        *(REPO_ROOT / relative for relative in run_build.TABLE_DRIVER_CRATE_FILES),
+    }
+    assert [path for path in paths if not path.is_file()] == []
+    assert set(paths) <= set(fingerprint.table_code_paths(REPO_ROOT))
 
 
 def test_the_outgoing_check_s_driver_reaches_none_of_the_glyph_chain():

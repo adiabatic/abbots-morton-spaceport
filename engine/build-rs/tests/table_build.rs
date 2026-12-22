@@ -1,4 +1,4 @@
-//! `ams-build build-tables` through its command line ([its module docs](../src/table_build.rs) specify the requests, the run, the lines, the answers and the errors), over a stand-in for the kernel (`tests/fixtures/table-build/kernel.sh`), which writes what the test gives it and goes wrong where the test says. `engine/tools/table_build_parity.py` runs the real kernel through this driver and through `run_build.build_tables`. No stand-in ends by a signal that makes macOS write a crash report.
+//! `ams-build build-tables` through its command line ([its module docs](../src/table_build.rs) specify the requests, the run, the lines, the answers and the errors), over a stand-in for the kernel (`tests/fixtures/table-build/kernel.sh`), which writes what the test gives it and goes wrong where the test says. `engine/test_run_build_exec.py` runs the real kernel through this driver. No stand-in ends by a signal that makes macOS write a crash report.
 
 mod support;
 #[allow(dead_code)]

@@ -48,7 +48,7 @@ pub const COLUMN_LINE: &[u8] =
 
 /// `table.INPUTS_STAMP`, `table.TABLE_DIGEST_STAMP` and `table.HEAD_FILE_STAMP`.
 pub const INPUTS_STAMP: &str = "inputs";
-/// `table.UNNAMED_INPUTS`: the inputs stamp of tables built from sources no fingerprint names, which no build's own stamp, a SHA-256, ever is.
+/// `table.UNNAMED_INPUTS`: the inputs stamp of tables built from sources no fingerprint names, which no build's own stamp, which starts with a SHA-256, ever is.
 pub const UNNAMED_INPUTS: &str = "unnamed-sources";
 pub const TABLE_DIGEST_STAMP: &str = "table_digest";
 pub const HEAD_FILE_STAMP: &str = "head_file";

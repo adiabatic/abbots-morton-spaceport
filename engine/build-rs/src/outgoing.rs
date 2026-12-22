@@ -1,4 +1,4 @@
-//! `ams-build ligature-outgoing`: the check that each ligature stance keeps the outgoing joins of the trailing component's stance it maps to, as `run_build.run_ligature_outgoing` runs it before a build's tables. The settling is the kernel's (`ams-kernel ligature-outgoing`, `engine/kernel-rs/src/ligature_outgoing.rs`); this module reads the mappings from the rune files, picks the configurations, and turns the kernel's answer into a count or a refusal, as `engine/pipeline/ligature_outgoing_check.py` does. `engine/tools/table_gates_parity.py` holds it to that module.
+//! `ams-build ligature-outgoing`: the check that each ligature stance keeps the outgoing joins of the trailing component's stance it maps to, which a whole build makes before its tables ([`crate::run_build`]). The settling is the kernel's (`ams-kernel ligature-outgoing`, `engine/kernel-rs/src/ligature_outgoing.rs`); this module reads the mappings from the rune files, picks the configurations, and turns the kernel's answer into a count or a refusal.
 //!
 //! # The request
 //!

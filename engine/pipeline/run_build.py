@@ -82,11 +82,11 @@ CONTACT_ALLOW_YAML = REPO_ROOT / "engine" / "contact-allow.yaml"
 
 
 def memo_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
-    """Return the table build's structure stamp, the `structure` its `TableBuildRecord` carries: what the crate reads apart from each rune's content and each predicate class's membership. The crate reads nothing but the spec dump and its command line (`kernel_exec.build_table_files`). The lines are the code `table_build_code_paths` names (the crate, and the module-grain import closure of `kernel_exec` and `kernel_io` outside engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, so the width and telemetry helpers that closure stops at are not hashed), the dumped registry with each class reduced to its name (`_registry_digest`), the rune order, the semantics tokens, the alphabet with its ligature sequences and the resolved rune-local groups, and the capability features. The rest of `fingerprint.table_code_paths` and the data files reach the crate, if at all, only through the dump, or through command-line values that change no table: the width, which the crate's unit test `a_table_fan_out_files_the_same_bytes_at_every_width` (engine/kernel-rs/src/fanout.rs) shows changes no table; the schedule flags, which the identity tests in engine/kernel-rs/tests/cli.rs and engine/test_kernel_exec.py show change no table; and `--inputs` and `--timings`, which only label or time what the crate writes. So an edit to the spec loader, to an emitter, to read-back or to run_build.py moves none of these code lines, and it moves the stamp only where it changes the dump or what the stamp's own code in run_build.py and `spec_load.capability_features` compute from it; `replay_structure_stamp` hashes that code instead. The table-reuse record's key holds it beside the dump's own digest and the driver's (`table_reuse_lines`)."""
+    """Return the table build's structure stamp, the `structure` its `TableBuildRecord` carries: what the crate reads apart from each rune's content and each predicate class's membership. The crate reads nothing but the spec dump and its command line (`engine/build-rs/src/table_build/kernel_run.rs` starts it). The lines are the kernel crate's code (`kernel_code_paths`), the dumped registry with each class reduced to its name (`_registry_digest`), the rune order, the semantics tokens, the alphabet with its ligature sequences and the resolved rune-local groups, and the capability features. Every other file of the build reaches the crate, if at all, only through the dump, or through command-line values that change no table: the width, which the crate's unit test `a_table_fan_out_files_the_same_bytes_at_every_width` (engine/kernel-rs/src/fanout.rs) shows changes no table; the schedule flags, which the identity tests in engine/kernel-rs/tests/cli.rs and engine/test_kernel_exec.py show change no table; and `--inputs` and `--timings`, which only label or time what the crate writes. So an edit to the spec loader, to an emitter, to read-back or to run_build.py moves none of these code lines, and it moves the stamp only where it changes the dump or what the stamp's own code in run_build.py and `spec_load.capability_features` compute from it; `replay_structure_stamp` hashes that code instead. The table-reuse record's key holds it beside the dump's own digest and the driver's (`table_reuse_lines`)."""
     from engine.pipeline import spec_load
 
     lines = [
-        *fingerprint.path_lines(root, table_build_code_paths(root)),
+        *fingerprint.path_lines(root, kernel_code_paths(root)),
         f"registry\t{_registry_digest(spec)}",
         "rune_order\t" + ",".join(spec.runes),
         "semantics\t" + "+".join(kernel_exec.enumeration_tokens()),
@@ -116,30 +116,51 @@ def _classless_structure_digest(spec: ResolvedSpec) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-TABLE_BUILD_CODE_MODULES = frozenset(
-    {
-        "engine/pipeline/kernel_exec.py",
-        "engine/pipeline/kernel_io.py",
-        "engine/pipeline/labels.py",
-        "engine/pipeline/model.py",
-        "engine/pipeline/output_sink.py",
-        "engine/pipeline/row_delta.py",
-        "engine/pipeline/settle.py",
-        "engine/pipeline/table.py",
-    }
+# The build crate's sources that decide what a table build writes, as repo-relative paths: `engine/build-rs/src/table_build.rs` and every module it reaches through a `crate::` path outside its tests, transitively. They run the kernel, read what it writes, pack the window rows and commit the heads, re-stamp the tables on disk, and write the reuse record. engine/test_build_code_closure.py holds the roster to that closure in both directions, so a module the table build comes to reach is hashed and an edit to the glyph chain, the gates or the run around them (`run_build.rs`) is not.
+TABLE_DRIVER_CRATE_FILES = tuple(
+    f"{fingerprint.BUILD_CRATE}/src/{module}.rs"
+    for module in (
+        "gzip",
+        "kernel_proc",
+        "peak",
+        "pyjson",
+        "table_build",
+        "table_build/ask",
+        "table_build/files",
+        "table_build/kernel_run",
+        "table_build/request",
+        "table_build/watch",
+        "tables",
+        "windows_parts",
+        "windows_parts/gz",
+    )
 )
 
 
-def table_build_code_paths(root: Path = REPO_ROOT) -> list[Path]:
-    """Return the code that `memo_structure_stamp` and a `TableBuildRecord`'s `code` digest both hash: the crate's manifest, lock and sources, and the modules `TABLE_BUILD_CODE_MODULES` names, as repo-relative paths. That roster is the module-grain import closure of the crate driver (`kernel_exec`, whose `build_table_files` runs the crate and is the whole timed `kernel_build_tables` span) and of the spec dump's writer (`kernel_io`), outside engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`. Being an import closure, it also holds modules the two import for work other than running the crate and writing the dump, and hashing those only moves the stamp and `code` more often. engine/test_build_code_closure.py checks the roster against that closure in both directions. The rest of `fingerprint.table_code_paths` reaches the crate, if at all, only through the dump, or through command-line values that change no table (`memo_structure_stamp` names them). So an edit there moves the structure stamp only where it changes the dump or the code that computes the stamp: the stamp's own code in run_build.py, `spec_load.capability_features`, and the file digests `fingerprint.path_lines` takes. An `alphabet.ALPHABET` edit and a gate edit such as one to `conform` keep `code`, so a build before an alphabet change can be paired with the first build after it."""
+def kernel_code_paths(root: Path = REPO_ROOT) -> list[Path]:
+    """Return the kernel crate's manifest, lock and sources, which `memo_structure_stamp` hashes."""
     kernel = root / "engine" / "kernel-rs"
-    named = {root / relative for relative in TABLE_BUILD_CODE_MODULES}
-    return [path for path in fingerprint.table_code_paths(root) if kernel in path.parents or path in named]
+    return [path for path in fingerprint.table_code_paths(root) if kernel in path.parents]
+
+
+def table_driver_paths(root: Path = REPO_ROOT) -> list[Path]:
+    """Return the code of the table build's driver: the sources `TABLE_DRIVER_CRATE_FILES` names and the build crate's manifest and lock, which name the libraries they are built with. An edit to those two for a library another part of the crate uses builds the tables once more."""
+    crate = root / fingerprint.BUILD_CRATE
+    return [
+        crate / "Cargo.toml",
+        crate / "Cargo.lock",
+        *(root / relative for relative in TABLE_DRIVER_CRATE_FILES),
+    ]
+
+
+def table_build_code_paths(root: Path = REPO_ROOT) -> list[Path]:
+    """Return the code that makes the tables, which a `TableBuildRecord`'s `code` hashes: the kernel crate (`kernel_code_paths`) and the build crate's driver of it (`table_driver_paths`). No Python is among it. What Python decides of a table build is in its request, and `table_reuse_lines` says how each part of that is keyed."""
+    return [*kernel_code_paths(root), *table_driver_paths(root)]
 
 
 @dataclass(frozen=True)
 class TableBuildRecord:
-    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the code `code` covers beside the dumped registry, the rune order, the semantics tokens, the alphabet and the capability features, so under one `code` it moves with the spec, with the mode set, or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_paths`, through `fingerprint.code_file_digest`, which drops its Python files' docstrings and its Rust files' whole-line comments and hashes the crate's manifest and lock as raw bytes), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A pass that reuses the tables runs no build and carries no record (`build_tables`)."""
+    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the kernel crate's code, which `code` covers too, beside the dumped registry, the rune order, the semantics tokens, the alphabet and the capability features, so under one `code` it moves with the spec, with the mode set, or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_paths`, through `fingerprint.code_file_digest`, which drops whole-line comments and hashes each crate's manifest and lock as raw bytes), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A pass that reuses the tables runs no build and carries no record (`build_tables`)."""
 
     structure: str
     code: str
@@ -570,8 +591,6 @@ def _restamp_config(
 
 TABLE_REUSE_FILENAME = "table-reuse.json"
 TABLE_REUSE_FORMAT = "ams-table-reuse/1"
-# The definitions in this file whose code the table-reuse key hashes beside the roster (`table_driver_digest`), with every definition here they name: the table build, which runs the crate, packs and commits its tables or re-stamps the ones on disk, and the write of the record.
-TABLE_DRIVER_ENTRIES = ("build_tables", "settle_table_reuse")
 
 
 @dataclass
@@ -585,56 +604,26 @@ class TableReuse:
     reused: bool = False
 
 
-def _without_docstrings(node: ast.AST) -> ast.AST:
-    """A copy of `node` with the docstring of every function, class and method in it removed, so a prose edit moves no key."""
-    stripped = copy.deepcopy(node)
-    for inner in ast.walk(stripped):
-        if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and inner.body:
-            first = inner.body[0]
-            if (
-                isinstance(first, ast.Expr)
-                and isinstance(first.value, ast.Constant)
-                and isinstance(first.value.value, str)
-            ):
-                inner.body = inner.body[1:] or [ast.Pass()]
-    return stripped
-
-
-def table_driver_digest(root: Path = REPO_ROOT) -> str:
-    """The digest of the table build's driver in this file at function grain: every module-level definition `TABLE_DRIVER_ENTRIES` names, and every one those name, transitively (functions, classes and assignments, a class with its methods), each as `ast.unparse` writes it without docstrings, so comments, docstrings, layout and the order of the definitions move nothing and any edit to the code does. The driver sits outside the roster `memo_structure_stamp` hashes, and hashing the whole file would move the key on every edit to the glyph chain or the gates here, so this hashes what the build runs here and nothing else. The modules the driver calls are hashed elsewhere or change no table file: the roster's, beside the crate, by `memo_structure_stamp`; `conform`'s configuration set as the key's `configs`; the widths, which change no table; and the console and the timings journal."""
-    tree = ast.parse((root / "engine" / "pipeline" / "run_build.py").read_text(encoding="utf-8"))
-    defined: dict[str, list[ast.stmt]] = {}
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            defined.setdefault(node.name, []).append(node)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for name in (inner for target in targets for inner in ast.walk(target)):
-                if isinstance(name, ast.Name):
-                    defined.setdefault(name.id, []).append(node)
-    reached: set[str] = set()
-    queue: list[str] = list(TABLE_DRIVER_ENTRIES)
-    while queue:
-        name = queue.pop()
-        if name in reached or name not in defined:
-            continue
-        reached.add(name)
-        for node in defined[name]:
-            queue.extend(inner.id for inner in ast.walk(node) if isinstance(inner, ast.Name))
-    sources = sorted({ast.unparse(_without_docstrings(node)) for name in reached for node in defined[name]})
-    return hashlib.sha256("\n\n".join(sources).encode()).hexdigest()
-
-
 def table_reuse_lines(
     spec_digest: str, configs: Sequence[str], structure: str, root: Path = REPO_ROOT
 ) -> dict[str, str]:
-    """The table-reuse record's key, one line a component, over everything the crate reads and everything that decides what a build writes under its `out_dir`: the record's format; the sha256 of the spec dump's bytes (`kernel_io.spec_bytes`), which the crate reads beside its command line and nothing else (`memo_structure_stamp`); the built binary (`kernel_exec.binary_sha256`), since the repository pins no toolchain; the structure stamp (`memo_structure_stamp`), which hashes the crate's sources, manifest and lock and the roster `table_build_code_paths` names, so a width, a `*_BYTES` constant or a roster edit runs the crate; the table build's driver in this file (`table_driver_digest`), so an edit to `build_tables`, `_pack_config` or anything they call here runs the crate before any pass reuses what it writes; the configurations; and the mode flags. It leaves out the width, the schedule flags and `--inputs`, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the crate merges against, which change only how the rows that differ are written, never the materialized table."""
+    """The table-reuse record's key, one line a component. The rule, stated here alone: the key hashes everything that decides what a table build leaves in its directory, and nothing that does not, so a build whose key is the last green build's may re-stamp the tables on disk, and an edit elsewhere costs no table build. What decides it is the kernel, the build crate's driver of it, and what the request tells them:
+
+    - `format`, the record's form.
+    - `spec`, the SHA-256 of the spec dump (`kernel_io.spec_bytes`), which is all the kernel reads beside its command line. An edit to the dump's writer or the spec loader counts by what it changes there.
+    - `binary`, the kernel's built binary (`kernel_exec.binary_sha256`), since the repository pins no toolchain.
+    - `structure`, the structure stamp (`memo_structure_stamp`), which hashes the kernel crate's sources, manifest and lock.
+    - `driver`, the build crate's table driver (`table_driver_paths`), by its sources, since the binary they are in moves with every other part of that crate.
+    - `configs`, the names of the tables built, in order. A table that is no settlement configuration is named here with them.
+    - `modes`, the mode flags the kernel runs under (`kernel_exec.mode_flags`).
+
+    It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams-build build-tables` compares the lines with the record's, and `--settle` takes them again once the run is green (engine/build-rs/src/table_build.rs)."""
     return {
         "format": TABLE_REUSE_FORMAT,
         "spec": spec_digest,
         "binary": kernel_exec.binary_sha256(),
         "structure": structure,
-        "driver": table_driver_digest(root),
+        "driver": fingerprint.hash_paths(root, table_driver_paths(root)),
         "configs": ",".join(configs),
         "modes": ",".join(kernel_exec.mode_flags()),
     }
@@ -1297,7 +1286,7 @@ RUNE_LABEL_PREFIX = "glyph_data/runes/"
 
 
 def locality_lines(spec: ResolvedSpec, root: Path = REPO_ROOT) -> list[str]:
-    """Return the whole-store half of the window-locality key as lines: the non-rune data the tables' stamp covers (the script registry, the schemas, the punctuation), the build side of the pipeline code and the crate, the engine's semantics tokens, the cross-rune structure `spec_load.spec_structure_digest` covers (the alphabet and its ligature sequences, the predicate classes' membership, the resolved rune-local groups), and the capability features. While these are unchanged, a window's result depends only on the runes it names. The string replay's stamp is built from these lines. The memo stamp hashes its own key: the crate and the import closure of its driver and of the dump's writer outside engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, beside what reaches the crate through the dump and the mode set (`memo_structure_stamp`)."""
+    """Return the whole-store half of the window-locality key as lines: the non-rune data the tables' stamp covers (the script registry, the schemas, the punctuation), the build side of the pipeline code and the crate, the engine's semantics tokens, the cross-rune structure `spec_load.spec_structure_digest` covers (the alphabet and its ligature sequences, the predicate classes' membership, the resolved rune-local groups), and the capability features. While these are unchanged, a window's result depends only on the runes it names. The string replay's stamp is built from these lines. The table build's structure stamp hashes less: the kernel crate, beside what reaches it through the dump and the mode set (`memo_structure_stamp`)."""
     from engine.pipeline import spec_load
 
     lines = [line for line in fingerprint.data_lines(root) if not line.startswith(RUNE_LABEL_PREFIX)]
