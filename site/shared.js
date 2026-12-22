@@ -162,13 +162,20 @@ export function initToggles(opts = {}) {
   return { applyState, getState: () => ({ isSans, isSenior, dmFirst, weightIndex }) };
 }
 
-export function initHighlights(opts = {}) {
-  const storageKey = opts.storageKey || 'ams-highlights';
-  const tables = document.querySelectorAll(opts.tableSelector || '.pairings');
-  const wordLists = opts.wordListSelector ? document.querySelectorAll(opts.wordListSelector) : [];
-  const passages = opts.passageSelector ? document.querySelectorAll(opts.passageSelector) : [];
+// Every localStorage key the site uses. `openHighlights` is the only code that writes to localStorage, and it takes only a key named here, so `wipeSettings` clears all the site keeps and nothing else: every project page of the same GitHub account shares this origin's localStorage.
+export const STORAGE_KEYS = {
+  manualHighlights: 'ams-highlights',
+  tablesHighlights: 'ams-joins-highlights',
+};
 
-  function loadHighlights() {
+export function wipeSettings() {
+  for (const key of Object.values(STORAGE_KEYS)) localStorage.removeItem(key);
+}
+
+export function openHighlights(storageKey) {
+  if (!Object.values(STORAGE_KEYS).includes(storageKey)) throw new Error(`${storageKey} is not in STORAGE_KEYS`);
+
+  function load() {
     try {
       return new Set(JSON.parse(localStorage.getItem(storageKey)) || []);
     } catch {
@@ -176,11 +183,32 @@ export function initHighlights(opts = {}) {
     }
   }
 
-  function saveHighlights(set) {
-    localStorage.setItem(storageKey, JSON.stringify([...set]));
+  const highlighted = load();
+
+  function save() {
+    localStorage.setItem(storageKey, JSON.stringify([...highlighted]));
   }
 
-  const highlighted = loadHighlights();
+  return {
+    highlighted,
+    set(path, on) {
+      if (on) highlighted.add(path);
+      else highlighted.delete(path);
+      save();
+    },
+    clear() {
+      highlighted.clear();
+      save();
+    },
+  };
+}
+
+export function initHighlights(opts = {}) {
+  const store = openHighlights(opts.storageKey);
+  const { highlighted } = store;
+  const tables = document.querySelectorAll(opts.tableSelector || '.pairings');
+  const wordLists = opts.wordListSelector ? document.querySelectorAll(opts.wordListSelector) : [];
+  const passages = opts.passageSelector ? document.querySelectorAll(opts.passageSelector) : [];
 
   function defaultCellPath(td) {
     const table = td.closest(opts.tableSelector || '.pairings');
@@ -190,7 +218,6 @@ export function initHighlights(opts = {}) {
     const cellIndex = [...row.cells].indexOf(td);
     return `${tableIndex}-${rowIndex}-${cellIndex}`;
   }
-
 
   for (const path of highlighted) {
     if (path.startsWith('dt-')) continue;
@@ -205,12 +232,7 @@ export function initHighlights(opts = {}) {
       if (!td || td.isContentEditable) return;
       td.classList.toggle('highlighted');
       const path = defaultCellPath(td);
-      if (td.classList.contains('highlighted')) {
-        highlighted.add(path);
-      } else {
-        highlighted.delete(path);
-      }
-      saveHighlights(highlighted);
+      store.set(path, td.classList.contains('highlighted'));
     });
   }
 
@@ -235,12 +257,7 @@ export function initHighlights(opts = {}) {
         if (!dt) return;
         dt.classList.toggle('highlighted');
         const path = dtPath(dt);
-        if (dt.classList.contains('highlighted')) {
-          highlighted.add(path);
-        } else {
-          highlighted.delete(path);
-        }
-        saveHighlights(highlighted);
+        store.set(path, dt.classList.contains('highlighted'));
       });
     }
   }
@@ -266,12 +283,7 @@ export function initHighlights(opts = {}) {
         if (!span) return;
         span.classList.toggle('highlighted');
         const path = spanPath(span);
-        if (span.classList.contains('highlighted')) {
-          highlighted.add(path);
-        } else {
-          highlighted.delete(path);
-        }
-        saveHighlights(highlighted);
+        store.set(path, span.classList.contains('highlighted'));
       });
     }
   }
@@ -280,12 +292,10 @@ export function initHighlights(opts = {}) {
     for (const el of document.querySelectorAll('.highlighted')) {
       el.classList.remove('highlighted');
     }
-    highlighted.clear();
-    saveHighlights(highlighted);
+    store.clear();
   }
 
-
-  return { clearAllHighlights, highlighted, loadHighlights, saveHighlights };
+  return { clearAllHighlights };
 }
 
 export function initEscapeToClear(clearFn) {

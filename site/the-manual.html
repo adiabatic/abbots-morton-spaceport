@@ -4267,7 +4267,7 @@
     </div>
 
     <script type="module">
-      import { initHighlights, initEscapeToClear } from "./shared.js";
+      import { STORAGE_KEYS, initHighlights, initEscapeToClear, wipeSettings } from "./shared.js";
 
       const tables = document.querySelectorAll(".pairings");
       for (const table of tables) {
@@ -4286,7 +4286,7 @@
       }
 
       const { clearAllHighlights } = initHighlights({
-        storageKey: "ams-highlights",
+        storageKey: STORAGE_KEYS.manualHighlights,
         tableSelector: ".pairings",
         wordListSelector: ".word-list",
         passageSelector: ".passage",
@@ -4295,7 +4295,7 @@
       initEscapeToClear(clearAllHighlights);
 
       document.getElementById("wipe-settings").addEventListener("click", () => {
-        localStorage.clear();
+        wipeSettings();
         location.reload();
       });
     </script>

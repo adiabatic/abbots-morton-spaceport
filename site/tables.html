@@ -243,9 +243,7 @@
     </footer>
 
     <script type="module">
-      import { LETTERS, initToggles, initEscapeToClear } from './shared.js';
-
-      const STORAGE_KEY = 'ams-joins-highlights';
+      import { LETTERS, STORAGE_KEYS, initToggles, initEscapeToClear, openHighlights } from './shared.js';
 
       const select = document.getElementById('letter-select');
       const table = document.getElementById('matrix-table');
@@ -265,19 +263,8 @@
         select.appendChild(option);
       }
 
-      function loadHighlights() {
-        try {
-          return new Set(JSON.parse(localStorage.getItem(STORAGE_KEY)) || []);
-        } catch {
-          return new Set();
-        }
-      }
-
-      function saveHighlights(set) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify([...set]));
-      }
-
-      const highlighted = loadHighlights();
+      const store = openHighlights(STORAGE_KEYS.tablesHighlights);
+      const { highlighted } = store;
 
       function cellKey(letterName, row, col) {
         return `${letterName}-${row}-${col}`;
@@ -402,12 +389,7 @@
             const key = cellKey(selected.name, span.dataset.row, span.dataset.col);
             span.classList.toggle('highlighted');
             td.classList.toggle('highlighted');
-            if (span.classList.contains('highlighted')) {
-              highlighted.add(key);
-            } else {
-              highlighted.delete(key);
-            }
-            saveHighlights(highlighted);
+            store.set(key, span.classList.contains('highlighted'));
           });
           strip.appendChild(span);
         }
@@ -487,8 +469,7 @@
         const onAnimationEnd = () => {
           td.classList.remove('flashing');
           td.classList.add('highlighted');
-          highlighted.add(key);
-          saveHighlights(highlighted);
+          store.set(key, true);
         };
         td.addEventListener('animationend', onAnimationEnd, { once: true });
       }
@@ -552,12 +533,7 @@
         td.classList.toggle('highlighted');
         const idx = Number(select.value);
         const key = cellKey(LETTERS[idx].name, td.dataset.row, td.dataset.col);
-        if (td.classList.contains('highlighted')) {
-          highlighted.add(key);
-        } else {
-          highlighted.delete(key);
-        }
-        saveHighlights(highlighted);
+        store.set(key, td.classList.contains('highlighted'));
         if (!strip.hidden) {
           const span = strip.querySelector(`span[data-row="${td.dataset.row}"][data-col="${td.dataset.col}"]`);
           if (span) span.classList.toggle('highlighted', td.classList.contains('highlighted'));
@@ -601,8 +577,7 @@
         for (const el of document.querySelectorAll('.highlighted')) {
           el.classList.remove('highlighted');
         }
-        highlighted.clear();
-        saveHighlights(highlighted);
+        store.clear();
         const current = parseHash();
         if (current.mode) {
           writeHash({ letterIndex: current.letterIndex, mode: null, headerIndex: -1 });
