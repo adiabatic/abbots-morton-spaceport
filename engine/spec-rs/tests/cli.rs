@@ -184,7 +184,7 @@ fn read_yaml_answers_each_text_in_one_document() {
     assert_eq!(texts[2]["documents"], serde_json::json!([]));
 }
 
-/// `read-glyph-files` answers each text in order: its documents with every float as it is written, and a refusal by its line.
+/// `read-glyph-files` answers each text in order: its documents with every float as it is written, the glyph records that share a bitmap, and a refusal by its line.
 #[test]
 fn read_glyph_files_answers_each_text_in_one_document() {
     let texts = serde_json::json!([
@@ -203,12 +203,14 @@ fn read_glyph_files_answers_each_text_in_one_document() {
         texts[0],
         serde_json::json!({
             "documents": [{"glyphs": {"acute": {"bitmap": ["#"]}, "uni0301": {"bitmap": ["#"]}}}],
+            "shared_bitmaps": [[["acute", "uni0301"]]],
         })
     );
     assert_eq!(
         texts[1],
         serde_json::json!({
             "documents": [{"metadata": {"version": [17.1, "17.100"]}}],
+            "shared_bitmaps": [[]],
         })
     );
     assert_eq!(texts[2]["line"], 2);

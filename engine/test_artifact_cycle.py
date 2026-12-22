@@ -3584,7 +3584,10 @@ def test_every_run_build_label_is_stamped_the_toolchain_kern_or_gate_side(tmp_pa
     assert stamped & set(labels)
     assert [label for label in labels if ac.gate_side_label(label)]
     assert [label for label in labels if ac.kern_side_label(label)]
-    assert [label for label in labels if ac.font_data_label(label)] == ["glyph_data/latin_letters.yaml#font"]
+    assert [label for label in labels if ac.font_data_label(label)] == [
+        "glyph_data/latin_letters.yaml#font",
+        "glyph_data/punctuation.yaml#font",
+    ]
     assert not stamped & {label for label in labels if ac.font_only_label(label)}
     assert "uv.lock" in labels
 

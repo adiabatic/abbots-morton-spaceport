@@ -10,7 +10,7 @@ The human-reviewed contact allow-list has a prose-insensitive digest, like the r
 
 `rune_file_digest` hashes a rune's parsed document instead of its bytes, with the prose removed: YAML comments and formatting, the ductus text, `notes`, and every `why`, refuse records' included. No build step reads any of these, so editing them should not make the corpus stale or re-run a cycle. It also drops the `kern` block whole. The digest keeps every geometric and policy field, the ductus keys (motion names, which the lints check), and the presence of every prose field, because the schema requires `why` on some records.
 
-The full font compile reads the non-Quikscript part of the font beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. Of the build's keys they reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to it, the angle parentheses and `space` among its records, rebuilds the tables. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
+The full font compile reads the non-Quikscript part of the font beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. Of the build's keys they reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to what it says, the angle parentheses and `space` among its records, rebuilds the tables. Its font-data line covers the one thing its data line cannot see and no table reads, which of its glyph records share a bitmap through an alias (`shared_bitmaps_digest`), so writing an alias out recompiles the font and nothing else. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
 
 A rune's `kern` block reaches no table, no settlement and nothing the review corpus shows, so it is in no key built from `rune_file_digest`: not the `data` component, the tables' stamp, or the string replay's and deep replay's narrowing (`rune_digests`). It reaches the run_build skip key alone, through one line per rune (`kern_lines`, `rune_kern_digest`: the records less their `why`), so a kern edit rebuilds the font and nothing else (`artifact_cycle.kern_only_rebuild`). The engine suite's input closure hashes rune files whole, kern block included (`rune_document_digest`), because a test can read any part of a file.
 
@@ -76,12 +76,16 @@ FONT_LINE_SUFFIX = "#font"  # the suffix of a font-data line in the run_build sk
 
 
 def font_data_lines(repo_root: Path) -> list[str]:
-    """Return one `<label>#font\\t<digest>` line per font-compile input outside `data_paths`, sorted, each file read as the font compile reads it (`spec_load.read_glyph_files`, `font_file_digest`). glyph_data/punctuation.yaml is in `data_paths` already, because the namer dot's glyphs come from it, so its line stays there. These lines are the run_build skip key's font-data lines (`artifact_cycle.run_build_skip_lines`). They are in no Stage A component and not in the tables' stamp, because no table depends on a Latin or Shavian glyph: a moved font-data line alone makes the cycle recompile the font over the tables on disk, as a moved kern line does (`artifact_cycle.kern_only_rebuild`)."""
+    """Return one `<label>#font\\t<digest>` line per file of `font_data_paths`, sorted, each file read as the font compile reads it (`spec_load.read_glyph_files`): what the file says and which of its glyph records share a bitmap (`font_file_digest`). glyph_data/punctuation.yaml is in `data_paths`, because the namer dot's glyphs come from it, so its data line covers what it says and its line here only which records share a bitmap (`shared_bitmaps_digest`), which no table reads. These lines are the run_build skip key's font-data lines (`artifact_cycle.run_build_skip_lines`). They are in no Stage A component and not in the tables' stamp, because no table depends on a Latin or Shavian glyph: a moved font-data line alone makes the cycle recompile the font over the tables on disk, as a moved kern line does (`artifact_cycle.kern_only_rebuild`)."""
     root = Path(repo_root)
     table_side = set(data_paths(root))
-    paths = [path for path in font_data_paths(root) if path not in table_side and path.is_file()]
+    paths = [path for path in font_data_paths(root) if path.is_file()]
     spec_load.read_glyph_files(_decoded(paths))
-    return sorted(f"{_label(root, path)}{FONT_LINE_SUFFIX}\t{font_file_digest(path)}" for path in paths)
+    lines = []
+    for path in paths:
+        digest = shared_bitmaps_digest(path) if path in table_side else font_file_digest(path)
+        lines.append(f"{_label(root, path)}{FONT_LINE_SUFFIX}\t{digest}")
+    return sorted(lines)
 
 
 # The code of `pipeline_code_paths` that the table build and the font compile never run, as repo-relative paths: the gates that check the tables and font a build has written. These are the pin gate (manual_pins.py), the module that runs and decodes the pin checker for it (engine/tools/pins_exec.py), the one that runs and decodes the kern inventory's position check (engine/tools/check_inventory_exec.py), run_build's gate half (run_build_gates.py), and the modules that write the conformance sweep's facts and run its driver for it (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py); `PIN_CHECKER_FILES` names the files of the crate the two checks themselves run in, and `SWEEP_FACTS_FILES` the build crate's facts modules, which are gate-side too (`gate_side_paths`). They stay in `pipeline_code_paths`, and `table_code_paths` leaves them out, so an edit to one re-runs the gates over the tables on disk instead of forcing a full build. A module of this kind that is missing from the set is hashed into the tables' stamp, so every edit to it forces a full build. engine/test_build_code_closure.py fails if the build reaches any module listed here.
@@ -446,12 +450,23 @@ def _loader_document(text: str) -> object:
     return documents[0] if documents else None
 
 
-def _glyph_file(text: str) -> list[object]:
+def _glyph_file(text: str) -> spec_load.GlyphFileRead:
     """A glyph file or the glyph-name map as the font compile reads it (`spec_load.read_glyph_files`). Raises `spec_load.YamlRefused`, a ValueError, for a text the reader refuses."""
     (read,) = spec_load.read_glyph_files([text])
     if isinstance(read, spec_load.YamlRefused):
         raise read
     return read
+
+
+def _font_file(text: str) -> object:
+    """What a glyph file says and which of its glyph records share a bitmap, for `font_file_digest`."""
+    read = _glyph_file(text)
+    return [read.documents, read.shared_bitmaps]
+
+
+def _shared_bitmaps(text: str) -> object:
+    """Which glyph records of each document of a glyph file share a bitmap, for `shared_bitmaps_digest`."""
+    return _glyph_file(text).shared_bitmaps
 
 
 def _decoded(paths: Iterable[Path]) -> list[str]:
@@ -647,8 +662,13 @@ def loader_data_digest(path: Path) -> str:
 
 
 def font_file_digest(path: Path) -> str:
-    """Return the digest of a glyph file or the glyph-name map as the font compile reads it (`_glyph_file`): its documents in order, key order kept. Only comments and formatting leave it. A file the compile's YAML reader refuses, one that holds a key twice among them, digests to its raw bytes, as every file here that fails to parse does."""
-    return _projected_digest(path, lambda documents: documents, _glyph_file)
+    """Return the digest of a glyph file or the glyph-name map as the font compile reads it (`_font_file`): its documents in order, key order kept, and the glyph records that share a bitmap. Only comments, formatting and the names of anchors leave it. A file the compile's YAML reader refuses, one that holds a key twice among them, digests to its raw bytes, as every file here that fails to parse does."""
+    return _projected_digest(path, lambda read: read, _font_file)
+
+
+def shared_bitmaps_digest(path: Path) -> str:
+    """Return the digest of which glyph records of a glyph file share a bitmap (`spec_load.GlyphFileRead.shared_bitmaps`), whatever else the file holds. An accented letter takes its accent's adjustments from the combining mark whose bitmap the accent shares through an alias (engine/build-rs/src/assembly.rs), so writing an alias out changes the font, and no digest of the document's values can tell the two apart. A file the compile's YAML reader refuses digests to its raw bytes."""
+    return _projected_digest(path, lambda shared: shared, _shared_bitmaps)
 
 
 def _data_digest(root: Path, path: Path, runes: set[Path]) -> str:

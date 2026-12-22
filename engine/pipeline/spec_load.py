@@ -330,13 +330,21 @@ def read_yaml(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
     )
 
 
-def read_glyph_files(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
-    """Read each text as the font compile reads a glyph file or the glyph-name map, and return, in order, its documents, each float as `[<its value>, <its text>]` (`engine/spec-rs/src/values.rs` specifies them), or its refusal (`YamlRefused`). The texts not read before in this process are read in one `ams-spec read-glyph-files` process, and the answers are shared as `read_yaml`'s are."""
+@dataclass(frozen=True)
+class GlyphFileRead:
+    """A glyph file or the glyph-name map as the font compile reads it: `documents`, every document's value with each float as `[<its value>, <its text>]`, and `shared_bitmaps`, a list for each document of the names of the glyph records that reach one `bitmap` through an alias, a list for each such bitmap. `engine/spec-rs/src/values.rs` specifies both."""
+
+    documents: list[Any]
+    shared_bitmaps: list[list[list[str]]]
+
+
+def read_glyph_files(texts: Sequence[str]) -> list[GlyphFileRead | YamlRefused]:
+    """Read each text as the font compile reads a glyph file or the glyph-name map, and return, in order, what it reads to or its refusal (`YamlRefused`). The texts not read before in this process are read in one `ams-spec read-glyph-files` process, and the answers are shared as `read_yaml`'s are."""
     return _read_texts(
         "read-glyph-files",
         GLYPH_FILES_FORMAT,
         texts,
-        lambda entry: entry["documents"],
+        lambda entry: GlyphFileRead(entry["documents"], entry["shared_bitmaps"]),
     )
 
 

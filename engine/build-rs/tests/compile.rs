@@ -1155,6 +1155,66 @@ fn compiled(request: &Value, directory: &str) {
     );
 }
 
+/// What a glyph file says and which of its records share a bitmap, as the build's keys read them (`ams-spec read-glyph-files`, [`ams_spec::values::read_glyph_files`]).
+fn as_the_keys_read(text: &str) -> (Value, Value) {
+    let answer: Value =
+        serde_json::from_str(&ams_spec::values::read_glyph_files(&[text.to_owned()]))
+            .expect("JSON");
+    let read = &answer["texts"][0];
+    assert!(read.get("error").is_none(), "{read}");
+    (read["documents"].clone(), read["shared_bitmaps"].clone())
+}
+
+/// An accented letter takes its accent's place from the combining mark that shares the accent's bitmap through an alias, so the compile tells an alias from the same rows written out, and the build's keys must tell the two apart where the compile does. With the fixture's `*ACUTE` written out, the fonts differ and so do the shared bitmaps, while what the file says does not; with the anchor renamed, the fonts, the shared bitmaps and what the file says are the same. Of two documents with the same records the later one's take the place of the earlier one's, so the fonts differ by which of the two shares the bitmap, and so do the shared bitmaps.
+#[test]
+fn a_font_and_its_keys_tell_an_aliased_bitmap_from_one_written_out() {
+    let letters = read(&manifest("tests/fixtures/compile/glyph_data/letters.yaml"));
+    let font = |text: &str, directory: &str| -> Vec<u8> {
+        let file = scratch("compile", &format!("{directory}-files")).join("letters.yaml");
+        std::fs::write(&file, text).expect("writable");
+        let regular = scratch("compile", &format!("{directory}-out")).join("R.otf");
+        let mut request = cases()["junior"].clone();
+        let held = request["glyph_files"]
+            .as_array_mut()
+            .expect("a list")
+            .iter_mut()
+            .find(|path| {
+                path.as_str()
+                    .is_some_and(|path| path.ends_with("letters.yaml"))
+            })
+            .expect("the letters");
+        *held = json!(file.to_str().expect("UTF-8"));
+        request["outputs"] = json!({"regular": regular.to_str().expect("UTF-8"), "bold": null});
+        compiled(&request, directory);
+        std::fs::read(&regular).expect("written")
+    };
+    let written_out = letters.replace(
+        "bitmap: *ACUTE\n",
+        "bitmap:\n      - \" #\"\n      - \"# \"\n",
+    );
+    let renamed = letters
+        .replace("&ACUTE\n", "&ACCENT\n")
+        .replace("*ACUTE\n", "*ACCENT\n");
+    assert!(written_out != letters && renamed != letters);
+    let aliased = font(&letters, "bitmap-aliased");
+    let (says, shares) = as_the_keys_read(&letters);
+    assert_eq!(shares, json!([[["acute.prop", "uni0301.prop"]]]));
+
+    assert!(font(&written_out, "bitmap-written-out") != aliased);
+    assert_eq!(as_the_keys_read(&written_out), (says.clone(), json!([[]])));
+
+    assert!(font(&renamed, "bitmap-anchor-renamed") == aliased);
+    assert_eq!(as_the_keys_read(&renamed), (says, shares));
+
+    let first = format!("{letters}---\n{written_out}");
+    let second = format!("{written_out}---\n{letters}");
+    assert!(font(&first, "bitmap-first-document") != font(&second, "bitmap-second-document"));
+    let (says, shares) = as_the_keys_read(&first);
+    let (also_says, also_shares) = as_the_keys_read(&second);
+    assert_eq!(says, also_says);
+    assert_ne!(shares, also_shares);
+}
+
 /// A plain record at a code point where Mono has a Departure Mono glyph of another name is refused, saying whose the other glyph is; keyed as the message says, it is no glyph of Mono and Mono compiles.
 #[test]
 fn a_glyph_at_a_code_point_departure_mono_draws_is_refused_in_mono() {

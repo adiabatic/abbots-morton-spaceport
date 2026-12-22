@@ -6,9 +6,10 @@
 //!
 //! # The font compile's files
 //!
-//! `ams-spec read-glyph-files` ([`read_glyph_files`]) reads each text as the font compile reads a glyph file or the glyph-name map (`engine/build-rs/src/font_data.rs`), through [`compose_all`], so a caller can tell whether a file still says what a font was compiled from. The answer is one `ams-spec-glyph-files/1` document, `{"format": …, "texts": [...]}`, one entry a text in the order given: `{"documents": [...]}`, or the `error` entry above for a text refused.
+//! `ams-spec read-glyph-files` ([`read_glyph_files`]) reads each text as the font compile reads a glyph file or the glyph-name map (`engine/build-rs/src/font_data.rs`), through [`compose_all`], so a caller can tell whether a file still says what a font was compiled from. The answer is one `ams-spec-glyph-files/1` document, `{"format": …, "texts": [...]}`, one entry a text in the order given: `{"documents": [...], "shared_bitmaps": [...]}`, or the `error` entry above for a text refused.
 //!
 //! - `documents` holds every document of the text, null for an empty one, as `read-yaml` writes a value but for a float, which is the list `[<its value>, <its text>]`, since the compile holds the metadata's `version` to the digits it is written with. A list of the text's never reads as one, because no other list holds a bare JSON float.
+//! - `shared_bitmaps` holds a list for every document of the text, in order, empty for one that shares nothing: for each `bitmap` more than one glyph record of the document reaches, those records' names in the document's order, the lists in the order of their first names. They stay apart by document because a later document's record takes the place of an earlier one's of its name, so the font depends on which document shares. A record reaches another's bitmap through an alias, of the bitmap or of anything that holds it. The compile tells one bitmap from a copy of it by its node and not by its rows (`BitmapId` there): an accented letter takes its accent's adjustments from the combining mark that shares the accent's bitmap, so writing out an alias can move the accent though `documents` stays the same.
 //!
 //! Beside what [`compose_all`] refuses, this refuses a key that is not a string and a key a mapping holds twice, as the compile does, and a document that expands past [`crate::yaml::MAX_NODES`] nodes. What a record's fields may hold is the compile's to check: `documents` differs wherever such a value does.
 
@@ -45,6 +46,20 @@ pub fn read_glyph_files(texts: &[String]) -> String {
         let json = nodes_json(&documents)?;
         w.key("documents");
         w.raw(&json);
+        w.key("shared_bitmaps");
+        w.begin_array();
+        for root in &documents {
+            w.begin_array();
+            for names in root.as_deref().map(shared_bitmaps).unwrap_or_default() {
+                w.begin_array();
+                for name in names {
+                    w.str(name);
+                }
+                w.end_array();
+            }
+            w.end_array();
+        }
+        w.end_array();
         Ok(())
     })
 }
@@ -158,6 +173,37 @@ fn string_of(node: &Node) -> Option<&str> {
         } => Some(text),
         _ => None,
     }
+}
+
+/// The value a mapping gives the key `name`, or None for a node that is no mapping or holds no such key.
+fn member<'n>(node: &'n Node, name: &str) -> Option<&'n Rc<Node>> {
+    match &node.data {
+        NodeData::Mapping(pairs) => pairs
+            .iter()
+            .find(|(key, _)| string_of(key) == Some(name))
+            .map(|(_, value)| value),
+        _ => None,
+    }
+}
+
+/// The glyph names of a document that reach one `bitmap` node, for each such node more than one reaches, as the module docs order them.
+fn shared_bitmaps(root: &Node) -> Vec<Vec<&str>> {
+    let Some(NodeData::Mapping(records)) = member(root, "glyphs").map(|glyphs| &glyphs.data) else {
+        return Vec::new();
+    };
+    let mut at: HashMap<*const Node, usize> = HashMap::new();
+    let mut names: Vec<Vec<&str>> = Vec::new();
+    for (key, record) in records {
+        if let (Some(name), Some(bitmap)) = (string_of(key), member(record, "bitmap")) {
+            let position = *at.entry(Rc::as_ptr(bitmap)).or_insert_with(|| {
+                names.push(Vec::new());
+                names.len() - 1
+            });
+            names[position].push(name);
+        }
+    }
+    names.retain(|names| names.len() > 1);
+    names
 }
 
 /// One text's documents as a JSON array, or why it has none JSON can carry.
@@ -349,9 +395,55 @@ mod tests {
                     null,
                     {"glyphs": {"5": {"bitmap": ["#"]}}},
                 ],
+                "shared_bitmaps": [[], [], []],
             })
         );
-        assert_eq!(glyph_file(""), serde_json::json!({"documents": []}));
+        assert_eq!(
+            glyph_file(""),
+            serde_json::json!({"documents": [], "shared_bitmaps": []})
+        );
+    }
+
+    /// The names follow the node, through an alias of the bitmap, of the whole record or of one inside another anchor, and never the rows: a copy shares nothing. An anchor's name and an alias of anything but a bitmap say nothing here.
+    #[test]
+    fn the_records_that_reach_one_bitmap_are_named_together() {
+        let shared = |text: &str| glyph_file(text)["shared_bitmaps"].take();
+        let marks = |acute: &str, anchor: &str| {
+            format!(
+                "glyphs:\n  grave: {{bitmap: &{anchor} ['# ', ' #']}}\n  acute: &R {{bitmap: [' #']}}\n  uni0300: {{bitmap: *{anchor}, is_mark: true}}\n  uni0301: {acute}\n"
+            )
+        };
+        assert_eq!(
+            shared(&marks("*R", "GRAVE")),
+            serde_json::json!([[["grave", "uni0300"], ["acute", "uni0301"]]])
+        );
+        assert_eq!(shared(&marks("*R", "OTHER")), shared(&marks("*R", "GRAVE")));
+        assert_eq!(
+            shared(&marks("{bitmap: [' #']}", "GRAVE")),
+            serde_json::json!([[["grave", "uni0300"]]])
+        );
+        assert_eq!(
+            shared(
+                "glyphs:\n  a: {bitmap: ['#'], kerning: &K [x]}\n  b: {bitmap: ['#'], kerning: *K}\n"
+            ),
+            serde_json::json!([[]])
+        );
+        // An anchor holds within its document, so two documents share nothing with each other, and each keeps its own list, an empty document among them.
+        assert_eq!(
+            shared(
+                "glyphs: {a: {bitmap: &A ['#']}, b: {bitmap: *A}}\n---\n---\nglyphs: {c: {bitmap: &A ['#']}, d: {bitmap: *A}}\n"
+            ),
+            serde_json::json!([[["a", "b"]], [], [["c", "d"]]])
+        );
+        for text in [
+            "[1]\n",
+            "glyphs:\n",
+            "glyphs: [a]\n",
+            "glyphs: {a: }\n",
+            "a: 97\n",
+        ] {
+            assert_eq!(shared(text), serde_json::json!([[]]), "{text:?}");
+        }
     }
 
     /// A float's form is no other value's: not the mapping's or the list's that spells the same parts, whose own float is written as one again.

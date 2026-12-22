@@ -698,8 +698,8 @@ def test_read_yaml_reads_as_the_loader_reads():
 
 
 def test_read_glyph_files_reads_as_the_font_compile_reads():
-    """`read_glyph_files` gives each text's documents, every float as it is written, or the reader's refusal with its line."""
-    aliased, version, twice, padded = spec_load.read_glyph_files(
+    """`read_glyph_files` gives each text's documents, every float as it is written, and the glyph records that share a bitmap, or the reader's refusal with its line."""
+    shared, version, twice, padded = spec_load.read_glyph_files(
         [
             "glyphs:\n  acute: {bitmap: &A ['#']}\n  grave: {bitmap: ['#']}\n  uni0301: {bitmap: *A}\n",
             "metadata: {version: 17.100}\n---\nmetadata: {}\n",
@@ -708,8 +708,12 @@ def test_read_glyph_files_reads_as_the_font_compile_reads():
         ]
     )
     rows = {"bitmap": ["#"]}
-    assert aliased == [{"glyphs": {"acute": rows, "grave": rows, "uni0301": rows}}]
-    assert version == [{"metadata": {"version": [17.1, "17.100"]}}, {"metadata": {}}]
+    assert shared == spec_load.GlyphFileRead(
+        [{"glyphs": {"acute": rows, "grave": rows, "uni0301": rows}}], [[["acute", "uni0301"]]]
+    )
+    assert version == spec_load.GlyphFileRead(
+        [{"metadata": {"version": [17.1, "17.100"]}}, {"metadata": {}}], [[], []]
+    )
     assert isinstance(twice, spec_load.YamlRefused) and twice.line == 2
     assert isinstance(padded, spec_load.YamlRefused) and "leading zero" in str(padded)
 

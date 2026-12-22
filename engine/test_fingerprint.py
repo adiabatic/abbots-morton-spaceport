@@ -496,7 +496,7 @@ def test_a_file_is_parsed_once_for_each_content_and_no_projection_changes_the_pa
 
 
 def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
-    """The full font compile reads the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules and the glyph-name map beside the runes (`font_data_paths`). No table depends on them, so an edit to one moves neither the tables' stamp nor any Stage A component, only its own font-data line in the run_build skip key, which the cycle reads as a kern-only rebuild. glyph_data/punctuation.yaml, which holds the angle parentheses, keeps its table-side data line, because the namer dot's glyphs come from it. The registry, glyph_data/script.yaml, which the fake repo holds beside them, is no glyph file and is not in the list."""
+    """The full font compile reads the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules and the glyph-name map beside the runes (`font_data_paths`). No table depends on them, so an edit to one moves neither the tables' stamp nor any Stage A component, only its own font-data line in the run_build skip key, which the cycle reads as a kern-only rebuild. glyph_data/punctuation.yaml, which holds the angle parentheses, keeps its table-side data line, because the namer dot's glyphs come from it, and has a font-data line for the bitmaps its records share. The registry, glyph_data/script.yaml, which the fake repo holds beside them, is no glyph file and is not in the list."""
     root = _fake_repo(tmp_path)
     latin = root / "glyph_data" / "latin_letters.yaml"
     latin.write_text("glyphs:\n  a: {bitmap: ['#']}\n")
@@ -513,6 +513,7 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
     labels = [label for label in before[2] if label.endswith(fingerprint.FONT_LINE_SUFFIX)]
     assert labels == [
         "glyph_data/latin_letters.yaml#font",
+        "glyph_data/punctuation.yaml#font",
         "postscript_glyph_names.yaml#font",
     ]
     assert fingerprint.registry_path(root).is_file()
@@ -527,6 +528,66 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
     moved = artifact_cycle.moved_input_labels({"files": before[2]}, edited[2])
     assert moved == ["glyph_data/latin_letters.yaml#font"]
     assert artifact_cycle.kern_only_rebuild({"files": before[2]}, edited[2]) == moved
+
+
+ALIASED_ACCENT = """glyphs:
+  grave.prop:
+    bitmap: &GRAVE
+      - "#"
+  uni0300.prop:
+    is_mark: true
+    bitmap: *GRAVE
+    base_y_adjust: {U: -1}
+"""
+
+
+@pytest.mark.parametrize("name", ["punctuation.yaml", "latin_letters.yaml"])
+def test_writing_an_aliased_bitmap_out_moves_only_its_font_line(tmp_path, name):
+    """The font compile places an accented letter's accent by the combining mark whose bitmap the accent shares through an alias, so writing the alias out changes the font though the file says the same. In whichever glyph file the alias stands, and in glyph_data/punctuation.yaml though its data line cannot see it, the edit moves the file's font-data line and nothing else: no Stage A component, not the tables' stamp, and the cycle plans a recompile of the font over the tables on disk. The corpus's `font_inputs` moves with it. Renaming the anchor, a comment and another spelling of the same rows move nothing."""
+    root = _fake_repo(tmp_path)
+    path = root / "glyph_data" / name
+
+    def keys(text):
+        path.write_text(text)
+        return (
+            fingerprint.tables_value(root),
+            fingerprint.stage_a(root),
+            artifact_cycle.run_build_skip_files(root),
+            fingerprint.font_inputs_value(root),
+        )
+
+    before = keys(ALIASED_ACCENT)
+    written_out = keys(ALIASED_ACCENT.replace("*GRAVE", "['#']"))
+    assert written_out[:2] == before[:2]
+    assert written_out[3] != before[3]
+    moved = artifact_cycle.moved_input_labels({"files": before[2]}, written_out[2])
+    assert moved == [f"glyph_data/{name}#font"]
+    assert artifact_cycle.kern_only_rebuild({"files": before[2]}, written_out[2]) == moved
+    assert keys(ALIASED_ACCENT.replace("GRAVE", "ACCENT")) == before
+    assert keys("# A comment.\n" + ALIASED_ACCENT.replace('\n      - "#"', " ['#']")) == before
+
+
+def test_a_font_line_tells_which_document_shares_a_bitmap(tmp_path):
+    """A record of a glyph file's later document takes the place of an earlier one's of its name, so of two documents that hold the same records, the font follows the later one's sharing. Two files that say the same, one sharing the bitmap in the first document and the other in the second, have different font-data lines, and nothing else moves between them."""
+    root = _fake_repo(tmp_path)
+    path = root / "glyph_data" / "numbers.yaml"
+    written_out = ALIASED_ACCENT.replace("*GRAVE", "['#']")
+    path.write_text(f"{ALIASED_ACCENT}---\n{written_out}")
+    before = artifact_cycle.run_build_skip_files(root)
+    path.write_text(f"{written_out}---\n{ALIASED_ACCENT}")
+    after = artifact_cycle.run_build_skip_files(root)
+    assert artifact_cycle.moved_input_labels({"files": before}, after) == ["glyph_data/numbers.yaml#font"]
+
+
+def test_punctuations_font_line_holds_only_the_shared_bitmaps(tmp_path):
+    """What glyph_data/punctuation.yaml says is in its data line, so an edit to it that shares no more and no fewer bitmaps leaves its font-data line where it was."""
+    root = _fake_repo(tmp_path)
+    path = root / "glyph_data" / "punctuation.yaml"
+    path.write_text(ALIASED_ACCENT)
+    before = artifact_cycle.run_build_skip_files(root)
+    path.write_text(ALIASED_ACCENT.replace("U: -1", "U: -2"))
+    after = artifact_cycle.run_build_skip_files(root)
+    assert artifact_cycle.moved_input_labels({"files": before}, after) == ["glyph_data/punctuation.yaml"]
 
 
 @pytest.mark.parametrize(
