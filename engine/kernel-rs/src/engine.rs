@@ -752,6 +752,13 @@ impl<'i> Applicable<'i> {
             at: self.at,
         }
     }
+
+    /// Whether the record favors some candidate of `cells`.
+    fn meets(&self, cells: &[Candidate]) -> bool {
+        self.favored
+            .iter()
+            .any(|candidate| cells.contains(candidate))
+    }
 }
 
 /// The index of one distinct fired delta in the engine's delta pool, stored in a memoized window, enumeration, prospect or closure entry in place of the delta. A configuration's memoized windows far outnumber the distinct deltas they journal (issue #165), so four bytes per entry replace a boxed slice that many other entries repeat. [`DeltaId::at`] and [`DeltaId::index`] are the only conversions.
@@ -3666,7 +3673,9 @@ impl<'i> Engine<'i> {
 
     /// One prefer stage, absolute or yielding, over the records of both junction positions, most specific first, narrowing `survivors` in place.
     ///
-    /// Records are gathered in declaration order, our own rune's at the current position before the follower's at its position, then sorted by how many other applicable records outrank them, so the narrowest applies first. At a doubled letter the follower is our own rune, and its records are gathered a second time at the follower's position, where [`Engine::prefer_favors`] evaluates them one position over as it does any follower's. When a record's favored set no longer overlaps the survivors, the stage looks for an already applied record of equal or incomparable specificity. Gathered at the same position, that raises E-AMBIGUOUS. When there is none, a conflict within one position resolves by set membership without an error, but an applied record of the other position that excludes the held record's favorites ([`Engine::other_position_causes`]) still collides with it, because specificity never settles a conflict between two positions: their records compare their conditions in different frames, the follower's one position over. Across two positions, a `resolve:` naming the collision settles it, and without one it raises E-INCOMPARABLE.
+    /// Records are gathered in declaration order, our own rune's at the current position before the follower's at its position, then sorted by how many other applicable records outrank them, so the narrowest applies first. At a doubled letter the follower is our own rune, and its records are gathered a second time at the follower's position, where [`Engine::prefer_favors`] evaluates them one position over as it does any follower's. A record whose favored set does not overlap the survivors is kept out, by the applied records that share no favorite with it or, where it shares one with each, by several together. Two records of one position that keep each other out are settled by specificity, and raise E-AMBIGUOUS where it leaves their order open, unless a record of that position that outranks the one kept out keeps it out too. Specificity never settles a conflict between two positions, because their records compare their conditions in different frames, the follower's one position over: such a pair needs a `resolve:` that names it, and without one it raises E-INCOMPARABLE. Records that keep one out only together ([`Engine::joint_causes`]) need one resolve between them.
+    ///
+    /// A resolve's pick narrows the stage's whole survivor set, and overrides every record that applied before it. A record that shares no favorite with an overridden record collides with it all the same, so the order the records are written in does not decide which collisions are found. Resolves whose picks share no candidate raise E-INCOMPARABLE.
     #[allow(clippy::too_many_arguments)]
     fn apply_prefers(
         &mut self,
@@ -3780,69 +3789,154 @@ impl<'i> Engine<'i> {
 
         let mut current = self.take_cells();
         current.extend_from_slice(survivors);
-        let mut applied: Vec<usize> = Vec::new();
-        for position in ordered {
-            let Applicable {
-                owner,
-                record,
-                at,
-                favored,
-            } = &applicable[position];
-            let (owner, record, at) = (*owner, *record, *at);
-            let held = OwnedRecord { owner, record, at };
-            if current.iter().any(|candidate| favored.contains(candidate)) {
-                current.retain(|candidate| favored.contains(candidate));
-                applied.push(position);
-                self.record_fired(record.provenance.as_ref());
-                notes.push(|| format!("prefer applied: {}", gathered_text(index, rune_name, held)));
-                continue;
-            }
-            let mut partners: Vec<OwnedRecord<'i>> = Vec::new();
-            for &previous_position in &applied {
-                let previous = applicable[previous_position].owned();
-                let rank = specificity::outranks(
-                    index,
-                    previous.record,
-                    record,
-                    Some(previous.owner),
-                    Some(owner),
-                )?;
-                if rank != specificity::Ordering::Equal
-                    && rank != specificity::Ordering::Incomparable
-                {
+        // The records still to read, the next one last.
+        let mut pending = ordered;
+        pending.reverse();
+        // Every record that has taken part: the ones that applied and the ones a resolve overrode.
+        let mut read: Vec<usize> = Vec::new();
+        // The ones among them that narrow `current`.
+        let mut standing: Vec<usize> = Vec::new();
+        let mut resolves: Vec<&'i PolicyRecord> = Vec::new();
+        let mut picked: Option<Vec<Candidate>> = None;
+        while let Some(position) = pending.pop() {
+            let entry = &applicable[position];
+            let held = entry.owned();
+            let applies = entry.meets(&current);
+            // While no resolve has overridden anything, a record that applies meets every record that has.
+            let disjoint: Vec<usize> = if applies && picked.is_none() {
+                Vec::new()
+            } else {
+                read.iter()
+                    .copied()
+                    .filter(|&other| !applicable[other].meets(&entry.favored))
+                    .collect()
+            };
+            let mut ambiguous = None;
+            let mut outranked = false;
+            for &other in &disjoint {
+                let stands = standing.contains(&other);
+                let other = applicable[other].owned();
+                if other.at != held.at {
                     continue;
                 }
-                if previous.at == at {
-                    return Err(SettleError::Ambiguous(format!(
-                        "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: {} vs {}",
-                        gathered_text(index, rune_name, previous),
-                        gathered_text(index, rune_name, held)
-                    )));
+                match Self::rank(index, other, held)? {
+                    specificity::Ordering::AOutranks => outranked |= stands,
+                    specificity::Ordering::BOutranks => {}
+                    specificity::Ordering::Equal | specificity::Ordering::Incomparable => {
+                        ambiguous = ambiguous.or(Some(other));
+                    }
                 }
-                partners.push(previous);
-                break;
             }
-            if partners.is_empty() {
-                partners = Self::other_position_causes(&applicable, &applied, position, survivors);
+            if let Some(other) = ambiguous
+                && !outranked
+            {
+                return Err(Self::ambiguous(index, rune_name, other, held));
             }
+            let crossing: Vec<usize> = disjoint
+                .iter()
+                .copied()
+                .filter(|&other| applicable[other].at != held.at)
+                .collect();
+            if applies && crossing.is_empty() {
+                current.retain(|candidate| entry.favored.contains(candidate));
+                standing.push(position);
+                if !read.contains(&position) {
+                    read.push(position);
+                    self.record_fired(held.record.provenance.as_ref());
+                    notes.push(|| {
+                        format!("prefer applied: {}", gathered_text(index, rune_name, held))
+                    });
+                }
+                continue;
+            }
+            // Each record that shares no favorite with the held one needs its own resolve. Records that keep it out only together need one between them.
+            let each = !crossing.is_empty();
+            let partners = if each {
+                crossing
+            } else if !disjoint.is_empty()
+                || picked.as_ref().is_some_and(|picked| !entry.meets(picked))
+            {
+                continue;
+            } else {
+                let mut unranked = None;
+                for &other in &standing {
+                    let previous = applicable[other].owned();
+                    if Self::unranked(index, previous, held)? {
+                        if previous.at == held.at {
+                            return Err(Self::ambiguous(index, rune_name, previous, held));
+                        }
+                        unranked = Some(other);
+                        break;
+                    }
+                }
+                match unranked {
+                    Some(other) => vec![other],
+                    None => Self::joint_causes(
+                        &applicable,
+                        &standing,
+                        position,
+                        picked.as_deref().unwrap_or(survivors),
+                    ),
+                }
+            };
             let Some(&first) = partners.first() else {
                 continue;
             };
-            let mut resolved = None;
+            let mut overridden: Vec<usize> = Vec::new();
+            let mut unresolved = None;
             for &partner in &partners {
-                resolved = self.apply_resolution(partner, held, survivors, left, slots, notes)?;
-                if resolved.is_some() {
+                let Some((resolve, admitted)) = self.apply_resolution(
+                    applicable[partner].owned(),
+                    held,
+                    survivors,
+                    left,
+                    slots,
+                )?
+                else {
+                    unresolved = unresolved.or(Some(partner));
+                    continue;
+                };
+                overridden.push(partner);
+                if !resolves.iter().any(|&known| std::ptr::eq(known, resolve)) {
+                    resolves.push(resolve);
+                    self.record_fired(resolve.provenance.as_ref());
+                    notes.push(|| {
+                        format!(
+                            "resolve applied: {}",
+                            provenance_text(index, resolve.provenance.as_ref())
+                        )
+                    });
+                }
+                let narrowed: Vec<Candidate> = match &picked {
+                    Some(earlier) => admitted
+                        .into_iter()
+                        .filter(|candidate| earlier.contains(candidate))
+                        .collect(),
+                    None => admitted,
+                };
+                if narrowed.is_empty() {
+                    return Err(Self::conflicting_resolves(index, &resolves));
+                }
+                picked = Some(narrowed);
+                if !each {
                     break;
                 }
             }
-            let Some(resolved) = resolved else {
+            if overridden.is_empty() || (each && unresolved.is_some()) {
                 return Err(SettleError::Incomparable(self.incomparable_message(
-                    first, held, rune_name, survivors, left, slots,
+                    applicable[unresolved.unwrap_or(first)].owned(),
+                    held,
+                    rune_name,
+                    survivors,
+                    left,
+                    slots,
                 )));
-            };
+            }
+            read.push(position);
+            let admitted = picked.as_deref().expect("a resolve picked");
             current.clear();
-            current.extend_from_slice(&resolved);
-            applied.push(position);
+            current.extend_from_slice(admitted);
+            standing.clear();
         }
         std::mem::swap(survivors, &mut current);
         self.give_cells(current);
@@ -3852,44 +3946,75 @@ impl<'i> Engine<'i> {
         Ok(())
     }
 
-    /// The applied records gathered at the other junction position that keep the held record at `held` from narrowing the survivors, once every applied record outranks it or is outranked by it. An applied record at either position whose favored set shares no candidate with the held record's causes the skip, and then a record that favors some of what the held record does is no cause. When no applied record does on its own, the applied records cause it together, provided some candidate they all favor exists and the candidates they all favor miss the held record's. A skip that only a resolve's pick causes has no cause here. The causes are gathered at both positions and only then narrowed to the other position's, so a skip whose causes all sit at the held record's own position returns none. A cause from the other position makes the skip a conflict between the two positions, which needs a `resolve:` whatever the two records' specificity, a doubled letter's records at the two positions included.
-    fn other_position_causes(
+    fn rank(
+        index: &SpecIndex,
+        a: OwnedRecord<'i>,
+        b: OwnedRecord<'i>,
+    ) -> Result<specificity::Ordering, SettleError> {
+        specificity::outranks(index, a.record, b.record, Some(a.owner), Some(b.owner))
+    }
+
+    /// Whether specificity leaves two records' order open: their conditions are equal, or overlap without nesting.
+    fn unranked(
+        index: &SpecIndex,
+        a: OwnedRecord<'i>,
+        b: OwnedRecord<'i>,
+    ) -> Result<bool, SettleError> {
+        Ok(matches!(
+            Self::rank(index, a, b)?,
+            specificity::Ordering::Equal | specificity::Ordering::Incomparable
+        ))
+    }
+
+    /// The E-AMBIGUOUS error for two records gathered at one junction position.
+    fn ambiguous(
+        index: &SpecIndex,
+        rune_name: Sym,
+        previous: OwnedRecord<'i>,
+        held: OwnedRecord<'i>,
+    ) -> SettleError {
+        SettleError::Ambiguous(format!(
+            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: {} vs {}",
+            gathered_text(index, rune_name, previous),
+            gathered_text(index, rune_name, held)
+        ))
+    }
+
+    /// The error for resolves whose picks leave no candidate between them.
+    fn conflicting_resolves(index: &SpecIndex, resolves: &[&PolicyRecord]) -> SettleError {
+        let described: Vec<String> = resolves
+            .iter()
+            .map(|resolve| provenance_text(index, resolve.provenance.as_ref()))
+            .collect();
+        SettleError::Incomparable(format!(
+            "E-INCOMPARABLE: conflicting resolve records match one window: {}",
+            described.join("; ")
+        ))
+    }
+
+    /// The records gathered at the other junction position that keep the record at `held` from narrowing the survivors only together with others: each of `standing` shares a favorite with it, and the candidates among `admitted` they all favor, of which there is at least one, miss its favorites. Such a skip is a conflict between the two positions, which needs a `resolve:` whatever the records' specificity, a doubled letter's records at the two positions included.
+    fn joint_causes(
         applicable: &[Applicable<'i>],
-        applied: &[usize],
+        standing: &[usize],
         held: usize,
-        survivors: &[Candidate],
-    ) -> Vec<OwnedRecord<'i>> {
+        admitted: &[Candidate],
+    ) -> Vec<usize> {
         let favored = &applicable[held].favored;
-        let disjoint: Vec<usize> = applied
+        let mut common = admitted
+            .iter()
+            .filter(|candidate| {
+                standing
+                    .iter()
+                    .all(|&other| applicable[other].favored.contains(*candidate))
+            })
+            .peekable();
+        if common.peek().is_none() || common.any(|candidate| favored.contains(candidate)) {
+            return Vec::new();
+        }
+        standing
             .iter()
             .copied()
-            .filter(|&previous| {
-                !applicable[previous]
-                    .favored
-                    .iter()
-                    .any(|candidate| favored.contains(candidate))
-            })
-            .collect();
-        let causes = if disjoint.is_empty() {
-            let common: Vec<&Candidate> = survivors
-                .iter()
-                .filter(|candidate| {
-                    applied
-                        .iter()
-                        .all(|&previous| applicable[previous].favored.contains(*candidate))
-                })
-                .collect();
-            if common.is_empty() || common.iter().any(|candidate| favored.contains(*candidate)) {
-                return Vec::new();
-            }
-            applied.to_vec()
-        } else {
-            disjoint
-        };
-        causes
-            .into_iter()
-            .filter(|&previous| applicable[previous].at != applicable[held].at)
-            .map(|previous| applicable[previous].owned())
+            .filter(|&other| applicable[other].at != applicable[held].at)
             .collect()
     }
 
@@ -3897,7 +4022,7 @@ impl<'i> Engine<'i> {
     ///
     /// At a doubled letter both records are one rune's, or, over the every-set spec, those of two copies of one letter, which its rune file writes as one rune's. Only the current position's holds the resolve then: its `against:` names its own letter and the record the follower's position gathered, so it never matches a record at its own position.
     ///
-    /// The `pick:` pattern filters the stage's whole survivor set, not the narrowed list, because the resolve overrides both colliding records. Its provenance is added to the fired set and the notes, so explain output and the dead-policy check both see it. `None` means no resolve covers this conflict, which makes the collision E-INCOMPARABLE. Two matching resolves with different picks, and a pick that admits no survivor, raise E-INCOMPARABLE themselves.
+    /// The `pick:` pattern filters the stage's whole survivor set, not the narrowed list, because the resolve overrides both colliding records; [`Engine::apply_prefers`] adds the resolve returned here to the fired set and the notes, so explain output and the dead-policy check both see it. `None` means no resolve covers this conflict, which makes the collision E-INCOMPARABLE. Two matching resolves with different picks, and a pick that admits no survivor, raise E-INCOMPARABLE themselves.
     fn apply_resolution(
         &mut self,
         a: OwnedRecord<'i>,
@@ -3905,8 +4030,7 @@ impl<'i> Engine<'i> {
         survivors: &[Candidate],
         left: &LeftContext,
         slots: Slots,
-        notes: &mut NoteSink<'_>,
-    ) -> Result<Option<Vec<Candidate>>, SettleError> {
+    ) -> Result<Option<(&'i PolicyRecord, Vec<Candidate>)>, SettleError> {
         let index = self.index();
         let vocab = index.vocab();
         let mut matches: Vec<OwnedRecord<'i>> = Vec::new();
@@ -3958,14 +4082,8 @@ impl<'i> Engine<'i> {
             .map(|pick| sorted_pick_items(index, pick))
             .collect();
         if picks.len() > 1 {
-            let described: Vec<String> = matches
-                .iter()
-                .map(|entry| provenance_text(index, entry.record.provenance.as_ref()))
-                .collect();
-            return Err(SettleError::Incomparable(format!(
-                "E-INCOMPARABLE: conflicting resolve records match one window: {}",
-                described.join("; ")
-            )));
+            let resolves: Vec<&PolicyRecord> = matches.iter().map(|entry| entry.record).collect();
+            return Err(Self::conflicting_resolves(index, &resolves));
         }
         let chosen = matches[0].record;
         let pick = chosen
@@ -3983,14 +4101,7 @@ impl<'i> Engine<'i> {
                 provenance_text(index, chosen.provenance.as_ref())
             )));
         }
-        self.record_fired(chosen.provenance.as_ref());
-        notes.push(|| {
-            format!(
-                "resolve applied: {}",
-                provenance_text(index, chosen.provenance.as_ref())
-            )
-        });
-        Ok(Some(picked))
+        Ok(Some((chosen, picked)))
     }
 
     /// The E-INCOMPARABLE message: the two records as [`gathered_text`] writes them, an example window written in rune names, over the every-set spec the letters' own names with the sets that are on after them ([`every_set::sets_note`]), the candidates they conflicted over, and a paste-ready `resolve:` record for the rune that owns the window, whose `against:` names the record the follower's position gathered (at a doubled letter, one of the window rune's own), whichever of the two applied first. Where the two records' pointers can name one file, the header marks that record with its position. All of it, the stub included, must stay as it is, because the author copies the stub into the rune's YAML. A record with no `id:` prints the instruction to give it one instead of an empty field.
@@ -5696,6 +5807,29 @@ mod tests {
     }
 
     #[test]
+    fn an_exit_unlock_at_an_undeclared_height_fires_only_where_it_admits_a_letter() {
+        let index = exit_unlock_spec(true);
+        let fires_before = |follower: &str| {
+            let mut engine = Engine::new(&index, vec![fixtures::sym(&index, "ss03")]);
+            engine
+                .candidates(
+                    &LeftContext::boundary(TokenKind::Edge),
+                    fixtures::sym(&index, "qsPea"),
+                    letter_token(&index, follower),
+                    EDGE,
+                    None,
+                )
+                .expect("the fixture raises nothing");
+            engine.fired().contains(&Pointer {
+                file: fixtures::sym(&index, "qsPea.yaml"),
+                path: fixtures::sym(&index, "stances.half.unlocks[0]"),
+            })
+        };
+        assert!(fires_before("qsIt"));
+        assert!(!fires_before("qsTea"));
+    }
+
+    #[test]
     fn a_toward_scope_admits_only_the_followers_it_names() {
         let index = row_scope_spec();
         let pea = fixtures::sym(&index, "qsPea");
@@ -5811,29 +5945,6 @@ mod tests {
             ["qsPea.half: requires a live entry"]
         );
         assert_eq!(eliminations[0].stage, EliminationStage::Require);
-    }
-
-    #[test]
-    fn an_exit_unlock_at_an_undeclared_height_fires_only_where_it_admits_a_letter() {
-        let index = exit_unlock_spec(true);
-        let fires_before = |follower: &str| {
-            let mut engine = Engine::new(&index, vec![fixtures::sym(&index, "ss03")]);
-            engine
-                .candidates(
-                    &LeftContext::boundary(TokenKind::Edge),
-                    fixtures::sym(&index, "qsPea"),
-                    letter_token(&index, follower),
-                    EDGE,
-                    None,
-                )
-                .expect("the fixture raises nothing");
-            engine.fired().contains(&Pointer {
-                file: fixtures::sym(&index, "qsPea.yaml"),
-                path: fixtures::sym(&index, "stances.half.unlocks[0]"),
-            })
-        };
-        assert!(fires_before("qsIt"));
-        assert!(!fires_before("qsTea"));
     }
 
     #[test]
@@ -9077,6 +9188,224 @@ mod tests {
         assert_eq!(trace.settled.junction, None);
     }
 
+    /// `qsPea` with the given stances, each exiting at the given heights, under `order`, `prefers` and `resolves`, beside a `qsTea` that enters at both heights and carries `tea_prefers`, and a plain `qsMay`.
+    fn stances_spec(
+        stances: &[(&str, &[&str])],
+        order: &str,
+        [prefers, tea_prefers, resolves]: [&[&str]; 3],
+    ) -> SpecIndex {
+        let stances: Vec<(String, String)> = stances
+            .iter()
+            .map(|(name, heights)| {
+                let exits: Vec<(String, String)> =
+                    heights.iter().map(|height| row(height, &[])).collect();
+                stance(name, &surface("{}", &object(&exits), &[]))
+            })
+            .collect();
+        let pea = letter(
+            "qsPea",
+            &stances,
+            &fixtures::policy(&[
+                ("order", &fixtures::names(&[order])),
+                ("prefer", &fixtures::seq(prefers)),
+                ("resolve", &fixtures::seq(resolves)),
+            ]),
+        );
+        let both = object(&[row("baseline", &[]), row("x-height", &[])]);
+        let tea = letter(
+            "qsTea",
+            &[stance("hook", &surface(&both, "{}", &[]))],
+            &fixtures::policy(&[("prefer", &fixtures::seq(tea_prefers))]),
+        );
+        let may = letter(
+            "qsMay",
+            &[stance("base", &surface(&both, "{}", &[]))],
+            &plain_policy(),
+        );
+        spec_of(&[pea, tea, may])
+    }
+
+    /// Settles `qsPea` before `qsTea` under every order of `prefers`, and returns the outcome they all give: the stance and the exit, or the error's kind.
+    fn settled_in_any_order(
+        prefers: &[&str],
+        spec: &dyn Fn(&[&str]) -> SpecIndex,
+    ) -> Result<(String, Option<String>), SettleErrorKind> {
+        let mut outcomes = Vec::new();
+        for turn in 0..prefers.len() {
+            let mut turned = prefers.to_vec();
+            turned.rotate_left(turn);
+            for _ in 0..2 {
+                turned.reverse();
+                let index = spec(&turned);
+                let mut engine = Engine::new(&index, no_features());
+                let slots = Slots::pair(letter_token(&index, "qsTea"), EDGE);
+                outcomes.push(match settle_pea(&mut engine, slots) {
+                    Ok(trace) => Ok((
+                        index.resolve(trace.settled.cell.stance).to_owned(),
+                        trace
+                            .settled
+                            .junction
+                            .map(|height| index.resolve(height).to_owned()),
+                    )),
+                    Err(error) => Err(error.kind()),
+                });
+            }
+        }
+        assert!(
+            outcomes.windows(2).all(|pair| pair[0] == pair[1]),
+            "the order of the records decides: {outcomes:?}"
+        );
+        outcomes.swap_remove(0)
+    }
+
+    fn before(families: &[&str]) -> String {
+        fixtures::when(&[(
+            "right",
+            &fixtures::condition(&[("family", &fixtures::names(families))]),
+        )])
+    }
+
+    /// A record keeps out only a record it disagrees with. `a` outranks `b`, and the record for the x-height exit agrees with both, so it is no party to their conflict, whether it is `qsPea`'s own or `qsTea`'s.
+    #[test]
+    fn a_record_that_agrees_with_a_skipped_one_does_not_collide_with_it() {
+        let wide = before(&["qsTea", "qsMay"]);
+        let narrow = before(&["qsTea"]);
+        let a = absolute_prefer("qsPea", 0, &[("stance", "\"a\""), ("when", &narrow)]);
+        let b = absolute_prefer("qsPea", 1, &[("stance", "\"b\""), ("when", &wide)]);
+        let high = fixtures::map(&[("exit", "\"x-height\"")]);
+        let own = absolute_prefer("qsPea", 2, &[("cell", &high), ("when", &wide)]);
+        let entered = fixtures::map(&[("entry", "\"x-height\"")]);
+        let theirs = absolute_prefer("qsTea", 0, &[("cell", &entered)]);
+        let stances: [(&str, &[&str]); 3] =
+            [("c", &[]), ("a", &["x-height"]), ("b", &["x-height"])];
+        let expected = Ok(("a".to_owned(), Some("x-height".to_owned())));
+        assert_eq!(
+            settled_in_any_order(&[&own, &a, &b], &|prefers| stances_spec(
+                &stances,
+                "c",
+                [prefers, &[], &[]]
+            )),
+            expected
+        );
+        assert_eq!(
+            settled_in_any_order(&[&a, &b], &|prefers| stances_spec(
+                &stances,
+                "c",
+                [prefers, &[&theirs], &[]]
+            )),
+            expected
+        );
+    }
+
+    /// A record that a narrower one keeps out loses to it, and collides with no broad record that agrees with the narrower one.
+    #[test]
+    fn a_record_a_narrower_one_keeps_out_is_not_ambiguous_with_a_broad_one() {
+        let wide = before(&["qsTea", "qsMay"]);
+        let narrow = before(&["qsTea"]);
+        let record = |at: usize, name: &str, when: &str| {
+            absolute_prefer("qsPea", at, &[("stance", &quoted(name)), ("when", when)])
+        };
+        assert_eq!(
+            settled_in_any_order(
+                &[
+                    &record(0, "a", &narrow),
+                    &record(1, "a", &wide),
+                    &record(2, "b", &wide)
+                ],
+                &|prefers| stances_spec(&[("b", &[]), ("a", &[])], "b", [prefers, &[], &[]])
+            ),
+            Ok(("a".to_owned(), None))
+        );
+    }
+
+    /// `qsTea`'s record for the baseline and the resolve that lets it win over `qsPea`'s for the x-height, with the pick given.
+    fn baseline_wins(pick: &str) -> [String; 2] {
+        let theirs = absolute_prefer(
+            "qsTea",
+            0,
+            &[("cell", &fixtures::map(&[("entry", "\"baseline\"")]))],
+        );
+        let resolve = pointed_record(
+            "resolve",
+            "qsPea",
+            0,
+            &[
+                ("against", &fixtures::seq(&["\"qsTea\"", "null"])),
+                ("pick", pick),
+            ],
+        );
+        [theirs, resolve]
+    }
+
+    /// Where each of two agreeing records of `qsPea` collides with each of two of `qsTea`, every resolve overrides its pair for good, so the stage ends, on the pick the resolves share.
+    #[test]
+    fn a_resolve_for_each_of_several_agreeing_records_settles_once() {
+        let when = before(&["qsTea"]);
+        let own = |at: usize| {
+            let high = fixtures::map(&[("exit", "\"x-height\"")]);
+            absolute_prefer("qsPea", at, &[("cell", &high), ("when", &when)])
+        };
+        let theirs = |at: usize, id: &str| {
+            let low = fixtures::map(&[("entry", "\"baseline\"")]);
+            absolute_prefer("qsTea", at, &[("id", &quoted(id)), ("cell", &low)])
+        };
+        let resolve = |at: usize, id: &str, stance: &str| {
+            let against = fixtures::seq(&["\"qsTea\"", &quoted(id)]);
+            let pick = fixtures::map(&[("stance", &quoted(stance))]);
+            let fields = [("against", against.as_str()), ("pick", pick.as_str())];
+            pointed_record("resolve", "qsPea", at, &fields)
+        };
+        let both: &[&str] = &["baseline", "x-height"];
+        let settled = |second: &str| {
+            settled_in_any_order(&[&own(0), &own(1)], &|prefers| {
+                stances_spec(
+                    &[("full", both), ("half", both)],
+                    "full",
+                    [
+                        prefers,
+                        &[&theirs(0, "one"), &theirs(1, "two")],
+                        &[&resolve(0, "one", "half"), &resolve(1, "two", second)],
+                    ],
+                )
+            })
+        };
+        assert_eq!(
+            settled("half"),
+            Ok(("half".to_owned(), Some("baseline".to_owned())))
+        );
+        assert_eq!(settled("full"), Err(SettleErrorKind::Incomparable));
+    }
+
+    /// Two records of `qsPea` that demand different stances are ambiguous even where a resolve overrode one of them for `qsTea`'s record and its pick admits what the other favors. `first` outranks `bare`, so `bare` is read last, after the resolve.
+    #[test]
+    fn a_resolve_does_not_hide_an_ambiguity_between_one_letter_s_records() {
+        let boundary = fixtures::condition(&[("is_token", "\"boundary\"")]);
+        let families = fixtures::condition(&[("family", &fixtures::names(&["qsTea", "qsMay"]))]);
+        let none = fixtures::map(&[("exit", "\"none\"")]);
+        let record = |at: usize, fields: &[(&str, &str)]| absolute_prefer("qsPea", at, fields);
+        let low = record(0, &[("stance", "\"low\""), ("when", &before(&["qsTea"]))]);
+        let bare_when = fixtures::when(&[("left", &boundary)]);
+        let bare = record(1, &[("stance", "\"bare\""), ("when", &bare_when)]);
+        let first_when = fixtures::when(&[("left", &boundary), ("right", &families)]);
+        let first = record(2, &[("cell", &none), ("when", &first_when)]);
+        let entered = fixtures::map(&[("entry", "\"baseline\"")]);
+        let theirs = absolute_prefer("qsTea", 0, &[("cell", &entered), ("when", &pea_on("left"))]);
+        let [_, resolve] = baseline_wins(&none);
+        let stances: [(&str, &[&str]); 3] = [
+            ("low", &["x-height"]),
+            ("bare", &[]),
+            ("third", &["baseline"]),
+        ];
+        assert_eq!(
+            settled_in_any_order(&[&low, &bare, &first], &|prefers| stances_spec(
+                &stances,
+                "low",
+                [prefers, &[&theirs], &[&resolve]]
+            )),
+            Err(SettleErrorKind::Ambiguous)
+        );
+    }
+
     /// The doubled-letter spec: `qsPea`, with a `stroke` stance that enters at the baseline and may exit there and a `flourish` stance with no surface, carrying `prefers` and `resolves`, beside a plain `qsMay`. In [`doubled_slots`]'s window the first `qsPea` joins the second only through `stroke`'s baseline exit, and the second can be `flourish` only when the first declines it.
     fn doubled_pea_index(prefers: &[&str], resolves: &[&str]) -> SpecIndex {
         let pea = letter(
@@ -9241,6 +9570,91 @@ mod tests {
                     "resolve applied: qsPea.yaml:policy.resolve[1]"
                 ]
             );
+        }
+    }
+
+    /// Over the every-set spec a letter can stand before another copy of itself, and its resolve against itself settles that pair as it settles the doubled letter: the resolve that names the current position's record matches nothing there, so it is no second pick.
+    #[test]
+    fn a_doubled_letter_s_resolve_settles_two_copies_of_the_letter() {
+        let pea_beside = |side: &str| {
+            fixtures::when(&[(
+                side,
+                &fixtures::condition(&[("family", &fixtures::names(&["qsPea"]))]),
+            )])
+        };
+        let prefers = [
+            absolute_prefer(
+                "qsPea",
+                0,
+                &[
+                    ("id", "\"after-pea\""),
+                    ("stance", "\"flourish\""),
+                    ("when", &pea_beside("left")),
+                ],
+            ),
+            absolute_prefer(
+                "qsPea",
+                1,
+                &[
+                    ("id", "\"baseline-exit\""),
+                    ("cell", &fixtures::map(&[("exit", "\"baseline\"")])),
+                    ("when", &pea_beside("right")),
+                ],
+            ),
+        ];
+        let resolve = |position: usize, against: &str, stance: &str| {
+            pointed_record(
+                "resolve",
+                "qsPea",
+                position,
+                &[
+                    ("against", &fixtures::seq(&["\"qsPea\"", &quoted(against)])),
+                    ("when", &pea_beside("right")),
+                    ("pick", &fixtures::map(&[("stance", &quoted(stance))])),
+                ],
+            )
+        };
+        let resolves = [
+            resolve(0, "baseline-exit", "stroke"),
+            resolve(1, "after-pea", "flourish"),
+        ];
+        let unlock = r#"{"feature":"ss03","entry":"x-height","exit":null,"pairing":null,"when":null,"why":null,"provenance":["qsPea.yaml","stances.flourish.unlocks[0]"]}"#;
+        let baseline = object(&[row("baseline", &[])]);
+        let pea = letter(
+            "qsPea",
+            &[
+                stance("stroke", &surface(&baseline, &baseline, &[])),
+                stance(
+                    "flourish",
+                    &surface("{}", "{}", &[("unlocks", &fixtures::seq(&[unlock]))]),
+                ),
+            ],
+            &fixtures::policy(&[
+                (
+                    "prefer",
+                    &fixtures::seq(&prefers.each_ref().map(String::as_str)),
+                ),
+                (
+                    "resolve",
+                    &fixtures::seq(&resolves.each_ref().map(String::as_str)),
+                ),
+            ]),
+        );
+        let written = spec_of(&[pea]);
+        let index = written.every_set().expect("the spec derives");
+        for (first, second) in [
+            ("qsPea", "qsPea"),
+            ("qsPea", "qsPea@ss03"),
+            ("qsPea@ss03", "qsPea"),
+        ] {
+            let trace = Engine::new(&index, no_features())
+                .transition_trace(
+                    &LeftContext::boundary(TokenKind::Edge),
+                    letter_token(&index, first),
+                    Slots::pair(letter_token(&index, second), EDGE),
+                )
+                .unwrap_or_else(|error| panic!("{first} {second}: {error}"));
+            assert_eq!(index.resolve(trace.settled.cell.stance), "flourish");
         }
     }
 
@@ -9641,91 +10055,6 @@ mod tests {
             entering("qsMay", "base"),
             entering("qsIt", "base"),
         ])
-    }
-
-    /// Over the every-set spec a letter can stand before another copy of itself, and its resolve against itself settles that pair as it settles the doubled letter: the resolve that names the current position's record matches nothing there, so it is no second pick.
-    #[test]
-    fn a_doubled_letter_s_resolve_settles_two_copies_of_the_letter() {
-        let pea_beside = |side: &str| {
-            fixtures::when(&[(
-                side,
-                &fixtures::condition(&[("family", &fixtures::names(&["qsPea"]))]),
-            )])
-        };
-        let prefers = [
-            absolute_prefer(
-                "qsPea",
-                0,
-                &[
-                    ("id", "\"after-pea\""),
-                    ("stance", "\"flourish\""),
-                    ("when", &pea_beside("left")),
-                ],
-            ),
-            absolute_prefer(
-                "qsPea",
-                1,
-                &[
-                    ("id", "\"baseline-exit\""),
-                    ("cell", &fixtures::map(&[("exit", "\"baseline\"")])),
-                    ("when", &pea_beside("right")),
-                ],
-            ),
-        ];
-        let resolve = |position: usize, against: &str, stance: &str| {
-            pointed_record(
-                "resolve",
-                "qsPea",
-                position,
-                &[
-                    ("against", &fixtures::seq(&["\"qsPea\"", &quoted(against)])),
-                    ("when", &pea_beside("right")),
-                    ("pick", &fixtures::map(&[("stance", &quoted(stance))])),
-                ],
-            )
-        };
-        let resolves = [
-            resolve(0, "baseline-exit", "stroke"),
-            resolve(1, "after-pea", "flourish"),
-        ];
-        let unlock = r#"{"feature":"ss03","entry":"x-height","exit":null,"pairing":null,"when":null,"why":null,"provenance":["qsPea.yaml","stances.flourish.unlocks[0]"]}"#;
-        let baseline = object(&[row("baseline", &[])]);
-        let pea = letter(
-            "qsPea",
-            &[
-                stance("stroke", &surface(&baseline, &baseline, &[])),
-                stance(
-                    "flourish",
-                    &surface("{}", "{}", &[("unlocks", &fixtures::seq(&[unlock]))]),
-                ),
-            ],
-            &fixtures::policy(&[
-                (
-                    "prefer",
-                    &fixtures::seq(&prefers.each_ref().map(String::as_str)),
-                ),
-                (
-                    "resolve",
-                    &fixtures::seq(&resolves.each_ref().map(String::as_str)),
-                ),
-            ]),
-        );
-        let written = spec_of(&[pea]);
-        let index = written.every_set().expect("the spec derives");
-        for (first, second) in [
-            ("qsPea", "qsPea"),
-            ("qsPea", "qsPea@ss03"),
-            ("qsPea@ss03", "qsPea"),
-        ] {
-            let trace = Engine::new(&index, no_features())
-                .transition_trace(
-                    &LeftContext::boundary(TokenKind::Edge),
-                    letter_token(&index, first),
-                    Slots::pair(letter_token(&index, second), EDGE),
-                )
-                .unwrap_or_else(|error| panic!("{first} {second}: {error}"));
-            assert_eq!(index.resolve(trace.settled.cell.stance), "flourish");
-        }
     }
 
     #[test]
