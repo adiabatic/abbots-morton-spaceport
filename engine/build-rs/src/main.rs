@@ -73,6 +73,9 @@ mod sweep_facts;
 mod tables;
 mod text;
 mod view;
+// The windows writer has no caller in the binary, so a build of the binary alone finds it unused: it is the library of a table build's driver, which this crate does not hold, and its tests are its callers.
+#[cfg_attr(not(test), allow(dead_code))]
+mod windows_parts;
 
 use std::io::Write;
 use std::process::ExitCode;

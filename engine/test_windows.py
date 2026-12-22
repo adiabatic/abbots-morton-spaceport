@@ -502,6 +502,10 @@ HEAD_NAME_READERS = {
         "engine/tools/sweep_facts_exec.py",
         "tables_field",
     ): "the head file it names to the build crate's sweep facts, which reads it as the glyph chain does, checked against its head's stamps as `_head_file_bytes` checks it",
+    (
+        "engine/build-rs/tests/fixtures/make_windows_parts_fixtures.py",
+        "refusals",
+    ): "the head file's name and its staging name, which it records for the build crate's windows writer to name the same way",
 }
 
 
