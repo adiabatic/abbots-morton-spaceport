@@ -1933,6 +1933,69 @@ pub(crate) mod tests {
         ])
     }
 
+    /// A spec whose records put a `then:` behind a condition that a boundary meets, at each slot a chain can cross one. Before anything but `qsMay` with `qsIt` after it, `qsTea` prefers no entry, which `qsPea` reads as its follower's record; before anything but `qsTea` with `qsIt` after it, `qsMay` lengthens its entry; and `qsPea` prefers no exit where the same two letters come one or two letters further on. Read past the boundary, each would tell a boundary with `qsIt` after it from the end of the text.
+    pub(crate) fn boundary_hop_spec() -> SpecIndex {
+        let hop = |excepted: &str| {
+            let except = fixtures::seq(&[&chain(&[excepted])]);
+            fixtures::condition(&[("except_", &except), ("then", &chain(&["qsIt"]))])
+        };
+        let after = |family: &str, then: &str| {
+            fixtures::condition(&[("family", &fixtures::names(&[family])), ("then", then)])
+        };
+        let lone = |rune: &str, position: usize, side: &str, right: &str| {
+            prefer(
+                rune,
+                position,
+                &[
+                    ("mode", "\"absolute\""),
+                    ("cell", &fixtures::map(&[(side, "\"none\"")])),
+                    ("when", &fixtures::when(&[("right", right)])),
+                ],
+            )
+        };
+        let second = after("qsMay", &hop("qsMay"));
+        let third = after("qsMay", &after("qsMay", &hop("qsMay")));
+        let longer = fixtures::record(&[
+            ("kind", "\"extend\""),
+            ("entry", "\"x-height\""),
+            ("by", "1"),
+            ("when", &fixtures::when(&[("right", &hop("qsTea"))])),
+            ("provenance", r#"["qsMay.yaml","policy.extend[0]"]"#),
+        ]);
+        let high = object(&[safe("x-height")]);
+        let entered = surface(&high, "{}", &[]);
+        let policy =
+            |kind: &str, records: &[&str]| fixtures::policy(&[(kind, &fixtures::seq(records))]);
+        spec_of(&[
+            letter(
+                "qsPea",
+                &[stance("stroke", &surface("{}", &high, &[]))],
+                &policy(
+                    "prefer",
+                    &[
+                        &lone("qsPea", 0, "exit", &second),
+                        &lone("qsPea", 1, "exit", &third),
+                    ],
+                ),
+            ),
+            letter(
+                "qsTea",
+                &[stance("hook", &entered)],
+                &policy("prefer", &[&lone("qsTea", 0, "entry", &hop("qsMay"))]),
+            ),
+            letter(
+                "qsMay",
+                &[stance("plain", &entered)],
+                &policy("extend", &[&longer]),
+            ),
+            letter(
+                "qsIt",
+                &[stance("solo", &surface("{}", "{}", &[]))],
+                &plain_policy(),
+            ),
+        ])
+    }
+
     /// A window outside every chain's deep-slot rune set, opened by the prospect branch alone: `qsPea`'s two exits tie where the third token makes `qsTea` give up its onward join, and the input letter's prefer then decides differently.
     #[test]
     fn a_chain_dead_context_opens_on_the_prospect_branch() {

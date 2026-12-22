@@ -2,7 +2,7 @@
 //!
 //! Ligatures form first, greedy and longest-first over the modeled sequences, and a match is skipped when the late-formation guard blocks it over the two raw tokens after it. This restates `settle.form_ligatures` over [`GuardState`], so the walk settles the token stream the emitted formation lookup produces.
 //!
-//! A window is keyed as the conformance sweep reads one. The right slots are the raw labels of the formed token stream, out to the fourth slot. The first slot past the end is `#EDGE`, and every slot after a boundary, the edge, or `#NA` is `#NA`, because no record reads past a boundary. The engine receives the raw tokens themselves, padded with the edge. The left slot is the settled cell's label ([`cell_label`]), or the boundary's own label where the reach stops. The fixpoint's partition premise is that each such label names one left state, and `fixpoint`'s `partition_error` fails the build when it does not, so a window keyed this way settles the same however it was reached, and the memo is a pure cache. The labels are raw: the marker renaming a configuration applies is a bijection on the runes it renames, so keying on raw labels merges exactly the windows the renamed labels merge.
+//! A window is keyed as the conformance sweep reads one. The right slots are the raw labels of the formed token stream, out to the fourth slot. The first slot past the end is `#EDGE`, and every slot after a boundary, the edge, or `#NA` is `#NA`, because no record reads past a boundary: the engine receives the raw tokens, padded with the edge, and puts the edge in every slot past a boundary ([`Slots`]). The left slot is the settled cell's label ([`cell_label`]), or the boundary's own label where the reach stops. The fixpoint's partition premise is that each such label names one left state, and `fixpoint`'s `partition_error` fails the build when it does not. The walk holds the records it settles itself to the same premise ([`Walk::intern`]), so a window keyed this way settles the same however it was reached, and the memo is a pure cache. The labels are raw: the marker renaming a configuration applies is a bijection on the runes it renames, so keying on raw labels merges exactly the windows the renamed labels merge.
 //!
 //! Each window the memos miss costs one engine call in this process, with the engine's own trace memo on, so the windows settled beneath it (a follower's prospect, its candidates) are cached across windows too. A caller sees each such settle through a hook ([`Walk::walk_text_with`]), which is where the replay checks the rules. After a text, [`Walk::stream`] holds the settled record of each formed token, and nothing for a boundary.
 //!
@@ -429,7 +429,7 @@ impl<'i> Walk<'i> {
                             spell_text(self.index, raw)
                         )
                     })?;
-                    let outcome = self.intern(&settled);
+                    let outcome = self.intern(&settled)?;
                     self.settles += 1;
                     let input = if at > 0 && formed[at - 1] == ZWNJ {
                         self.locked_label(rune)
@@ -580,19 +580,37 @@ impl<'i> Walk<'i> {
         rights
     }
 
-    /// The id and label of one settled record, its cell on its bare rune ([`SpecIndex::collapsed`]). The label is interned with the record, the first time the record is seen.
-    fn intern(&mut self, settled: &Settled) -> Outcome {
+    /// The id and label of one settled record, its cell on its bare rune ([`SpecIndex::collapsed`]). The label is interned with the record, the first time the record is seen, and a record whose label another record already has is an error: the memo keys a window on its left's label, so it would answer for both with what the first settled.
+    fn intern(&mut self, settled: &Settled) -> Result<Outcome, String> {
         let settled = &*self.index.collapsed(settled);
         let id = self.pool.intern(settled);
         if id.index() == self.id_labels.len() {
             let label = self.labels.intern(&cell_label(self.index, &settled.cell));
+            if let Some(other) = self.id_labels.iter().position(|held| *held == label) {
+                let other = self.pool.get(SettledId::at(other));
+                return Err(format!(
+                    "two settled records share the label {}, which a window's memo key names its left by: {}, {} and {}, {}",
+                    self.labels.text(label),
+                    junction_text(self.index, other),
+                    other.extension,
+                    junction_text(self.index, settled),
+                    settled.extension
+                ));
+            }
             self.id_labels.push(label);
         }
-        Outcome {
+        Ok(Outcome {
             id,
             label: self.id_labels[id.index()],
-        }
+        })
     }
+}
+
+/// The junction a settled record commits toward the next letter, as the label error writes it.
+fn junction_text<'i>(index: &'i SpecIndex, settled: &Settled) -> &'i str {
+    settled
+        .junction
+        .map_or("no junction", |junction| index.resolve(junction))
 }
 
 /// One window as error messages write it: the input rune, then the left's and the four rights' labels.
@@ -722,33 +740,59 @@ mod tests {
         assert!(error.contains("past the walk's horizon"), "{error}");
     }
 
-    /// A walk whose memos are released before every text settles every text as one that never releases, though it settles windows again, and a release leaves its memos empty. A walk whose engine alone is released before every text settles every text alike too, and settles no window again, because its own memo keeps every window. The texts run to length 5, an input and four rights, so the walk that never releases serves a window from its memo where the released walk settles every raw window that shares its key, the tokens past a boundary included, and the two agree on each.
+    /// A walk whose memos are released before every text settles every text as one that never releases, though it settles windows again, and a release leaves its memos empty. A walk whose engine alone is released before every text settles every text alike too, and settles no window again, because its own memo keeps every window. The texts run to length 5, an input and four rights, so the walk that never releases serves a window from its memo where the released walk settles every raw window that shares its key, the tokens past a boundary included, and the two agree on each, also where a record's `then:` stands behind a condition a boundary meets (`liveness::tests::boundary_hop_spec`).
     #[test]
     fn a_released_walk_settles_every_text_alike() {
-        let index = fixtures::mini();
-        let tokens = alphabet(&index).expect("the fixture has an alphabet");
-        let mut kept = walk(&index);
-        let mut released = walk(&index);
-        let mut engine_released = walk(&index);
-        let mut formed = Vec::new();
-        for raw in texts(&tokens, 5) {
-            kept.walk_text(&raw, &mut formed)
-                .expect("the fixture's texts settle");
-            released.release();
-            assert_eq!(released.memo_windows(), 0);
-            released
-                .walk_text(&raw, &mut formed)
-                .expect("the fixture's texts settle");
-            assert_eq!(settled_stream(&released), settled_stream(&kept));
-            engine_released.release_engine();
-            engine_released
-                .walk_text(&raw, &mut formed)
-                .expect("the fixture's texts settle");
-            assert_eq!(settled_stream(&engine_released), settled_stream(&kept));
-            assert_eq!(engine_released.memo_windows(), kept.memo_windows());
+        for index in [
+            fixtures::mini(),
+            crate::liveness::tests::boundary_hop_spec(),
+        ] {
+            let tokens = alphabet(&index).expect("the fixture has an alphabet");
+            let mut kept = walk(&index);
+            let mut released = walk(&index);
+            let mut engine_released = walk(&index);
+            let mut formed = Vec::new();
+            for raw in texts(&tokens, 5) {
+                kept.walk_text(&raw, &mut formed)
+                    .expect("the fixture's texts settle");
+                released.release();
+                assert_eq!(released.memo_windows(), 0);
+                released
+                    .walk_text(&raw, &mut formed)
+                    .expect("the fixture's texts settle");
+                assert_eq!(settled_stream(&released), settled_stream(&kept));
+                engine_released.release_engine();
+                engine_released
+                    .walk_text(&raw, &mut formed)
+                    .expect("the fixture's texts settle");
+                assert_eq!(settled_stream(&engine_released), settled_stream(&kept));
+                assert_eq!(engine_released.memo_windows(), kept.memo_windows());
+            }
+            assert!(released.settles() > kept.settles());
+            assert_eq!(engine_released.settles(), kept.settles());
         }
-        assert!(released.settles() > kept.settles());
-        assert_eq!(engine_released.settles(), kept.settles());
+    }
+
+    /// Two settled records under one label, here of one cell with and without connector pixels, are an error, and a record met again is not.
+    #[test]
+    fn a_label_two_settled_records_share_is_refused() {
+        let index = fixtures::mini();
+        let mut walk = walk(&index);
+        let pea = fixtures::letter(&index, "qsPea");
+        let mut formed = Vec::new();
+        walk.walk_text(&[pea, pea], &mut formed)
+            .expect("the fixture's texts settle");
+        let settled = settled_stream(&walk).remove(0);
+        assert!(walk.intern(&settled).is_ok());
+        let extended = Settled {
+            extension: settled.extension + 1,
+            ..settled
+        };
+        let error = walk.intern(&extended).expect_err("the label is taken");
+        assert!(
+            error.contains("two settled records share the label"),
+            "{error}"
+        );
     }
 
     /// [`Walk::window_rights`]: a boundary at the first slot makes every deeper one `#NA`, the edge does the same, and a letter run reads all four.

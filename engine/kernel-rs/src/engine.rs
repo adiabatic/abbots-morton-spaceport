@@ -27,7 +27,7 @@ use crate::specificity;
 use crate::token::{Lead, Question, Recorded, Role};
 use crate::trace_table::TraceTable;
 use crate::types::{
-    AdjustmentToken, Candidate, CandidateOrdinals, CellId, DecidedStage, Elimination,
+    AdjustmentToken, Candidate, CandidateOrdinals, CellId, DecidedStage, EDGE, Elimination,
     EliminationStage, LeftContext, NotesId, NotesPool, PackedKinds, RankedCandidate, RightToken,
     Settled, SettledId, SettledPool, Side, TokenKind, TraceRanking, TransitionTrace, UNKNOWN,
     Vocab, boundary_settled, cell_label, provenance_pointer, word_position,
@@ -194,6 +194,8 @@ impl CacheSize {
 }
 
 /// The four raw lookahead slots one window is read against. A caller that knows only two slots uses [`Slots::pair`], which sets the other two to `UNKNOWN` explicitly.
+///
+/// Every slot past a boundary holds the edge, whatever the text has there: a space, a ZWNJ and a namer dot each end what a record can read, as the end of the text does. [`Slots::new`] writes it, and every window the engine settles comes from there, so no `then:` hop reads a letter past a boundary, and two texts alike up to a boundary settle alike before it. A window's key can therefore leave those slots out, as the settled-window walk's ([`crate::walk`]) and the tables' do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slots {
     pub right1: RightToken,
@@ -203,19 +205,27 @@ pub struct Slots {
 }
 
 impl Slots {
-    /// All four slots given explicitly.
+    /// The four slots given, each one past a boundary replaced by the edge.
     pub fn new(
         right1: RightToken,
         right2: RightToken,
         right3: RightToken,
         right4: RightToken,
     ) -> Self {
-        Self {
+        let mut slots = Self {
             right1,
             right2,
             right3,
             right4,
+        };
+        if right1.kind().is_boundary() {
+            (slots.right2, slots.right3, slots.right4) = (EDGE, EDGE, EDGE);
+        } else if right2.kind().is_boundary() {
+            (slots.right3, slots.right4) = (EDGE, EDGE);
+        } else if right3.kind().is_boundary() {
+            slots.right4 = EDGE;
         }
+        slots
     }
 
     /// These slots with each swept letter replaced by `with` ([`RightToken::sweep_to`]).
@@ -2112,7 +2122,7 @@ impl<'i> Engine<'i> {
         Ok(true)
     }
 
-    /// Whether a condition matches the raw slots to the right. `tokens[0]` is the slot this condition tests. A `then:` hop recurses on the tail, and an `except:` entry tests the same slot with its own hops walking the same tail, so a chain reads one raw token per hop and reads `UNKNOWN` past the supplied window. `None` means the verdict depends on a slot outside the evaluated window. Refusals, unlocks and the closure all resolve `None` in the permissive direction, so none of them rules out a candidate because of a slot outside the window.
+    /// Whether a condition matches the raw slots to the right. `tokens[0]` is the slot this condition tests. A `then:` hop recurses on the tail, and an `except:` entry tests the same slot with its own hops walking the same tail, so a chain reads one raw token per hop, the edge at every hop past a boundary ([`Slots`]), and `UNKNOWN` past the supplied window. `None` means the verdict depends on a slot outside the evaluated window. Refusals, unlocks and the closure all resolve `None` in the permissive direction, so none of them rules out a candidate because of a slot outside the window.
     pub fn cond_matches_right(
         &self,
         owner: Option<Sym>,
@@ -2763,7 +2773,7 @@ impl<'i> Engine<'i> {
                                 verdicts.push(self.cond_matches_right(
                                     Some(rune_name),
                                     cond,
-                                    &[right1, right2],
+                                    &Slots::pair(right1, right2).as_array(),
                                 )?);
                             }
                             if verdicts.contains(&Some(true)) {
@@ -5151,7 +5161,7 @@ mod tests {
     use super::*;
     use crate::error::SettleErrorKind;
     use crate::index::fixtures;
-    use crate::types::{EDGE, NO_EXIT_INDEX, SPACE};
+    use crate::types::{NO_EXIT_INDEX, SPACE};
 
     /// A JSON object over already-built pieces, for mappings whose keys the fixtures build.
     fn object(entries: &[(String, String)]) -> String {
@@ -7860,10 +7870,10 @@ mod tests {
         }
     }
 
-    /// A trace ceiling forgets windows without moving one. A trace-memo engine over the mini spec whose trace memo is held to 2^11 buckets, 112 entries a shard, and one whose memo keeps every window settle the same windows in the same order: first every left, input and first slot of [`ceiling_windows`] with the other three slots unknown, then those windows themselves. Both give every window the same trace, the capped engine's fired delta and read set are the other's wherever its memo still holds the window, and both end with the same fired set. The capped engine makes room and its tables never pass the entries the ceiling holds; it holds none of the windows with a concrete third slot and a known fourth, and still holds every window whose first slot alone is known, a tier that fills less than half of each shard here.
+    /// A trace ceiling forgets windows without moving one. A trace-memo engine over the mini spec whose trace memo is held to 2^10 buckets, 56 entries a shard, and one whose memo keeps every window settle the same windows in the same order: first every left, input and first slot of [`ceiling_windows`] with the other three slots unknown, then those windows themselves. Both give every window the same trace, the capped engine's fired delta and read set are the other's wherever its memo still holds the window, and both end with the same fired set. The capped engine makes room and its tables never pass the entries the ceiling holds; it holds none of the windows with a concrete third slot and a known fourth, and still holds every window whose first slot alone is known, a tier that fills less than half of each shard here.
     #[test]
     fn a_trace_ceiling_forgets_windows_and_moves_none() {
-        const TRACE_BUCKETS: usize = 1 << 11;
+        const TRACE_BUCKETS: usize = 1 << 10;
         let index = fixtures::mini();
         let ss03 = fixtures::sym(&index, "ss03");
         let mut windows: Vec<(LeftContext, RightToken, Slots)> = Vec::new();
