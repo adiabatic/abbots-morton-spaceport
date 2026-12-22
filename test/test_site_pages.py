@@ -260,3 +260,27 @@ def test_the_overview_names_monos_stylistic_sets_as_the_font_does():
         await shown(tab);
         assert.deepEqual(tab.all('#type-preview-sets .undescribed').map((row) => row.textContent), {json.dumps(rows)});
     """)
+
+
+def test_the_manuals_open_control_panel_has_no_fixed_height():
+    """The height the panel opens to is a limit only while it opens, so larger text or more buttons are never cut off, and a second click on the gear of a panel that hovering opened leaves it that way. Closed, it is hidden from the Tab key as from the eye."""
+    css = (SITE / "the-manual.html").read_text()
+    collapsed = re.search(r"\.toggle-buttons__panel\.collapsed \{([^}]*)\}", css)
+    assert collapsed is not None and "visibility: hidden;" in collapsed[1]
+    run_in_node("""
+        const { $ } = openTab('the-manual.html');
+        const [gear, panel] = [$('.toggle-buttons__gear'), $('.toggle-buttons__panel')];
+        const opened = () => panel.fire('transitionend', { propertyName: 'max-height' });
+        gear.click();
+        assert.equal(panel.style.maxHeight, '100px');
+        opened();
+        assert.equal(panel.style.maxHeight, 'none');
+        gear.click();
+        opened();
+        assert.ok(panel.classList.contains('collapsed') && panel.style.maxHeight === '');
+        $('.toggle-buttons').fire('mouseenter');
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        opened();
+        gear.click();
+        assert.ok(!panel.classList.contains('collapsed') && panel.style.maxHeight === 'none');
+    """)

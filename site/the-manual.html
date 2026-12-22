@@ -210,14 +210,16 @@
         overflow: hidden;
         transition:
           max-height 0.3s ease,
-          opacity 0.3s ease;
+          opacity 0.3s ease,
+          visibility 0.3s;
         opacity: 1;
       }
 
       .toggle-buttons__panel.collapsed {
         max-height: 0;
         opacity: 0;
-        pointer-events: none;
+        /* Keeps its buttons from the Tab key too. */
+        visibility: hidden;
       }
     </style>
     <script type="module">
