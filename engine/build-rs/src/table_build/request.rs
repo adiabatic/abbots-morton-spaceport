@@ -480,6 +480,7 @@ pub fn parse_build(input: &[u8]) -> Result<Build, String> {
             "configs names {stray}, which settlement_configs does not, so the next build would delete its tables"
         ));
     }
+    let tables = tables_of(&configs_named, asks_every_set(&top)?);
     let inputs = match &top["inputs"] {
         Value::Null => None,
         stamp => Some(word(stamp, "inputs")?),
@@ -541,7 +542,7 @@ pub fn parse_build(input: &[u8]) -> Result<Build, String> {
         };
         for (name, held) in [
             ("structure", record.structure.clone()),
-            ("configs", configs_named.join(",")),
+            ("configs", tables.join(",")),
             ("modes", modes.join(",")),
         ] {
             if reuse.line(name) != held {
@@ -558,7 +559,7 @@ pub fn parse_build(input: &[u8]) -> Result<Build, String> {
         spec: path(&top["spec"], "spec")?,
         directory: path(&top["directory"], "directory")?,
         claims: path(&top["claims"], "claims")?,
-        tables: tables_of(&configs_named, asks_every_set(&top)?),
+        tables,
         configs: configs_named,
         settlement_configs,
         inputs,
@@ -605,8 +606,7 @@ pub fn parse_settle(input: &[u8]) -> Result<Settle, String> {
         .iter()
         .map(|(config, _)| config.as_str())
         .collect();
-    let own = digested.strip_suffix(&[EVERY_SET]).unwrap_or(&digested);
-    if configs != own || !configs.iter().all(|config| is_config(config)) {
+    if configs != digested || !configs.iter().all(|config| is_config(config)) {
         return Err(format!(
             "pending.digests holds {digested:?}, where pending.lines.configs names {configs:?}"
         ));

@@ -752,8 +752,13 @@ fn the_table_every_set_is_made_with_the_configurations() {
         .as_object_mut()
         .expect("an object")
         .remove("every_set");
+    request["reuse"]["lines"]["configs"] = json!("default,ss03");
     let (answer, errors) = built(&stand, &request);
     assert_eq!(answer["reused"], false, "{errors}");
+    assert!(
+        errors.contains("the key moved since the last green build: configs"),
+        "{errors}"
+    );
     assert!(!errors.contains("check_sets"), "{errors}");
     let files = stand.files();
     let left: Vec<&String> = files
@@ -762,7 +767,7 @@ fn the_table_every_set_is_made_with_the_configurations() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
     assert!(!read("arguments").contains("--every-set"));
-    settle(&stand, &answer["pending"], &stand.lines());
+    settle(&stand, &answer["pending"], &request["reuse"]["lines"]);
     let (answer, errors) = built(&stand, &stand.request("stamp-3"));
     assert_eq!(answer["reused"], false, "{errors}");
 }

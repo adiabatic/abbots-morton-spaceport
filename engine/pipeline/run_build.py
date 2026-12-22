@@ -106,14 +106,16 @@ def _classless_structure_digest(spec: ResolvedSpec) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-# The build crate's sources that decide what a table build writes, as repo-relative paths: `engine/build-rs/src/table_build.rs` and every module it reaches through a `crate::` path outside its tests, transitively. They run the kernel, read what it writes, pack the window rows and commit the heads, re-stamp the tables on disk, and write the reuse record. engine/test_build_code_closure.py holds the roster to that closure in both directions, so a module the table build comes to reach is hashed and an edit to the glyph chain, the gates or the run around them (`run_build.rs`) is not. Each keeps its tests in `<module>/tests.rs`, which the roster leaves out, so an edit to a test builds no tables.
+# The build crate's sources that decide what a table build writes, as repo-relative paths: `engine/build-rs/src/table_build.rs` and every module it reaches through a `crate::` path outside its tests, transitively. They hold the spec of the table `every-set` to the dump, run the kernel, read what it writes, pack the window rows and commit the heads, re-stamp the tables on disk, and write the reuse record. engine/test_build_code_closure.py holds the roster to that closure in both directions, so a module the table build comes to reach is hashed and an edit to the glyph chain, the gates or the run around them (`run_build.rs`) is not. Each keeps its tests in `<module>/tests.rs`, which the roster leaves out, so an edit to a test builds no tables.
 TABLE_DRIVER_CRATE_FILES = tuple(
     f"{fingerprint.BUILD_CRATE}/src/{module}.rs"
     for module in (
         "gzip",
         "kernel_proc",
+        "markers",
         "peak",
         "pyjson",
+        "set_projection",
         "table_build",
         "table_build/ask",
         "table_build/files",
@@ -121,6 +123,7 @@ TABLE_DRIVER_CRATE_FILES = tuple(
         "table_build/request",
         "table_build/watch",
         "tables",
+        "view",
         "windows_parts",
         "windows_parts/gz",
     )

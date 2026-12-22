@@ -121,7 +121,7 @@ impl Stand {
             "binary": sha256(&std::fs::read(self.root.join("kernel.sh")).expect("there")),
             "structure": "5".repeat(64),
             "driver": "d".repeat(64),
-            "configs": self.asked().0.join(","),
+            "configs": self.configs.join(","),
             "modes": "",
         })
     }

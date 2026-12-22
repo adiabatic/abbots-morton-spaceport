@@ -1466,7 +1466,12 @@ fn the_table_every_set_is_asked_for_everywhere_or_nowhere() {
         tables.as_array_mut().expect("a list").push(entry);
     };
     type Ask<'a> = &'a dyn Fn(&mut Value);
-    let builds: Ask = &|request| request["tables"]["every_set"] = json!(true);
+    let builds: Ask = &|request| {
+        let tables = &mut request["tables"];
+        tables["every_set"] = json!(true);
+        let named = &mut tables["reuse"]["lines"]["configs"];
+        *named = json!(format!("{},every-set", named.as_str().expect("text")));
+    };
     let checks: Ask = &|request| request["gates"]["every_set"] = json!(true);
     let ships: Ask = &|request| {
         lists(request);

@@ -172,6 +172,7 @@ GLYPH_CHAIN_CRATE_FILES = tuple(
     for module in (
         "assembly",
         "cff_write",
+        "combinations",
         "compile",
         "defects",
         "departure",
