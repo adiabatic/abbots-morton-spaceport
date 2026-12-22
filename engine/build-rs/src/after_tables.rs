@@ -387,18 +387,18 @@ impl Request {
 }
 
 /// A directory entry: the device and inode of the directory and the entry's name in lower case, so two names of one directory that differ only in case are one place on any volume.
-type Place = (u64, u64, String);
+pub type Place = (u64, u64, String);
 
 /// What a path reaches, for telling two paths to one file: the device and inode of what is there, `None` for a path nothing is at, and the places that name it, as the path is spelled and, for what is there, with every link followed.
 #[derive(Debug)]
-struct Reached {
-    inode: Option<(u64, u64)>,
-    places: Vec<Place>,
+pub struct Reached {
+    pub inode: Option<(u64, u64)>,
+    pub places: Vec<Place>,
 }
 
 impl Reached {
     /// Whether the two are one file, as the module docstring's **The request** says.
-    fn is(&self, other: &Self) -> bool {
+    pub fn is(&self, other: &Self) -> bool {
         (self.inode.is_some() && self.inode == other.inode)
             || self.places.iter().any(|place| other.places.contains(place))
     }
@@ -406,7 +406,7 @@ impl Reached {
 
 /// Why a path cannot be told from another: a symbolic link to no file, or an error of the file system's.
 #[derive(Debug)]
-enum Untold {
+pub enum Untold {
     Dangling,
     Error(String),
 }
@@ -453,7 +453,7 @@ fn inode_of(path: &Path, meta: &std::fs::Metadata, real: Option<&Path>) -> (u64,
 }
 
 /// What `path` reaches: `Ok(None)` for a path in a directory that does not exist.
-fn reached(path: &Path) -> Result<Option<Reached>, Untold> {
+pub fn reached(path: &Path) -> Result<Option<Reached>, Untold> {
     let told = |error: std::io::Error| Untold::Error(format!("{}: {error}", path.display()));
     match std::fs::metadata(path) {
         Ok(meta) => {
@@ -480,7 +480,7 @@ fn reached(path: &Path) -> Result<Option<Reached>, Untold> {
 }
 
 /// This process's stdout and stderr, each with the device and inode of what is open on it.
-fn own_streams() -> Vec<(&'static str, (u64, u64))> {
+pub fn own_streams() -> Vec<(&'static str, (u64, u64))> {
     use std::os::fd::AsFd as _;
     use std::os::unix::fs::MetadataExt as _;
     let (stdout, stderr) = (std::io::stdout(), std::io::stderr());
@@ -656,7 +656,7 @@ fn is_free_to_fill(path: &Path) -> std::io::Result<bool> {
 }
 
 /// What stands at a staging path, a symbolic link taken for itself, since the run unlinks what is there and makes a file of its own.
-fn staging_entry(path: &Path) -> std::io::Result<Reached> {
+pub fn staging_entry(path: &Path) -> std::io::Result<Reached> {
     use std::os::unix::fs::MetadataExt as _;
     let inode = match std::fs::symlink_metadata(path) {
         Ok(meta) => Some((meta.dev(), meta.ino())),

@@ -1,10 +1,11 @@
-"""What a harness that holds a crate's command to the Python beside it needs around the runs it compares: a watchdog over the binaries (`Watchdog`), a count of the writes made (`counting`), a module's name replaced for a while (`replaced`), a printed line with its seconds and peaks masked (`masked`), and the refusal of an output directory that overlaps the input (`refuse_overlap`). `engine/tools/table_build_parity.py` uses it."""
+"""What a harness that holds a crate's command to the Python beside it needs around the runs it compares: a watchdog over the binaries (`Watchdog`), a count of the writes made (`counting`), a module's name replaced for a while (`replaced`), a printed line with its seconds and peaks masked (`masked`), the refusal of an output directory that overlaps the input (`refuse_overlap`), and a directory of the harness's own, emptied without reaching into the input (`emptied`). `engine/tools/table_build_parity.py` and `engine/tools/table_gates_parity.py` use it."""
 
 from __future__ import annotations
 
 import contextlib
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -123,3 +124,17 @@ def refuse_overlap(read: Path, written: Path) -> None:
             raise ValueError(
                 f"{written} is written into and emptied and {read} is only read, and {inner} lies in {outer}"
             )
+
+
+def emptied(directory: Path, *read: Path) -> Path:
+    """Make `directory` anew with nothing in it, so everything a comparison then finds there it put there, and return it. Raise `ValueError`, with nothing removed, when it overlaps one of `read`, the directories the comparison only reads (`refuse_overlap`), or is a symbolic link: the name of a directory under `--out` may be a link into one of them, which a check of `--out` alone does not see."""
+    for held in read:
+        refuse_overlap(held, directory)
+    if directory.is_symlink():
+        raise ValueError(
+            f"{directory} is a symbolic link, where the comparison empties a directory of its own"
+        )
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+    return directory

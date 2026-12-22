@@ -6,13 +6,17 @@
 //! - [`Stage::Running`], from then until the check before the last commit: the stop is recorded and the live child is killed, both under the lock that check takes, and whatever the run waits for is woken. The run reaps the child, commits nothing more, gives up every route it has not committed, and ends. The check comes before each commit ([`Watch::proceed`]), so a stop between two commits leaves each configuration not yet committed its previous head and each one committed its new head.
 //! - [`Stage::Decided`], from the check before the last commit on: the stop is too late. The last head goes into place, the run writes its answer, and it exits as a run no signal reached. A stop and the check take one lock, so a stop that arrives as the last commit begins falls on one side or the other and never between.
 //!
+//! A run that has several children at once gives each a watch of its own ([`Watch::branch`]), which a stop of the run's reaches in the same hold of the lock. The stop the run ends by ([`Watch::verdict`]) and the children still to be reaped are the whole run's, whichever branch asks.
+//!
+//! **The locks.** Each watch has a lock over its own state, and the run has one over the list of its live children. A stop takes the first of the run's watch and then of each branch's; a start's registration and a reap take the first of their own watch and then the second; [`Watch::abandon`] takes the second alone. Each is held for steps that wait for nothing, a kill, a reap of a child that has exited, a word to the caller, and never while a child is being started. So a child is registered, and looks for a stop or an abandoned run, in one hold: either whoever kills the run's children finds it in the list, or it finds what they left and is killed there and then. A child is reaped, and its pid leaves the list, in one hold too, so no signal goes to a pid that may be another process's.
+//!
 //! A stopped run exits with 128 and the signal's number. In the second and the third stage the process also ends that way once the run's grace has passed since the stop, whatever it is still waiting for (a reader that does not take its answer, a file system that does not return), so a stop is never waited out; what it leaves is what a kill at that point leaves ([`crate::windows_parts`]). Later stops change nothing.
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use crate::kernel_proc::{self, Ready, Reaped, Stops};
@@ -54,12 +58,25 @@ struct State {
     stop: Option<i32>,
     child: Option<u32>,
     listener: Option<Listener>,
+    branches: Vec<Weak<Watch>>,
 }
 
 /// A run's stop signals and its live child, as the module docstring says.
 pub struct Watch {
     state: Mutex<State>,
     grace: Mutex<Duration>,
+    /// The stop the run ends by, once one is recorded, whichever branch asks.
+    stopped: Arc<OnceLock<i32>>,
+    live: Arc<Mutex<Live>>,
+}
+
+/// The whole run's children, whichever branch each is of.
+#[derive(Default)]
+struct Live {
+    /// Every child a signal may still go to.
+    pids: Vec<u32>,
+    /// Whether the run is abandoned ([`Watch::abandon`]), so a child that joins the list is killed as it does.
+    abandoned: bool,
 }
 
 /// How long a stop waits for a run that has not yet read its request's own grace.
@@ -73,20 +90,41 @@ impl Watch {
                 stop: None,
                 child: None,
                 listener: None,
+                branches: Vec::new(),
             }),
             grace: Mutex::new(FIRST_GRACE),
+            stopped: Arc::default(),
+            live: Arc::default(),
         }
+    }
+
+    /// A watch for one more child beside this one's: a stop recorded here, before now or later, is recorded there too and kills that child.
+    pub fn branch(&self) -> Arc<Self> {
+        let branch = Self {
+            stopped: Arc::clone(&self.stopped),
+            live: Arc::clone(&self.live),
+            ..Self::new()
+        };
+        let mut state = self.state();
+        {
+            let mut made = branch.state();
+            (made.stage, made.stop) = (state.stage, state.stop);
+        }
+        let branch = Arc::new(branch);
+        state.branches.retain(|held| held.strong_count() > 0);
+        state.branches.push(Arc::downgrade(&branch));
+        branch
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// How a run that failed with `failure` ends, its message and its exit status: as stopped when a stop is recorded, whatever the failure, since a stop is what fails most of what a run does after it.
+    /// How a run that failed with `failure` ends, its message and its exit status: as stopped when the run has a stop recorded, whatever the failure and whichever branch asks, since a stop is what fails most of what a run does after it.
     pub fn verdict(&self, failure: &Failure) -> (String, i32) {
         let stopped = match failure {
             Failure::Stopped(signal) => Some(*signal),
-            Failure::Error(_) => self.state().stop,
+            Failure::Error(_) => self.stopped.get().copied(),
         };
         match (stopped, failure) {
             (None, Failure::Error(message)) => (message.clone(), 1),
@@ -97,11 +135,21 @@ impl Watch {
         }
     }
 
-    /// Ends the process with `message` where a thread of it waits for something no kill and no wake has ended, so that no other way out returns; a run with a stop recorded ends as stopped, whichever of this and the thread [`Watch::listen`] starts is first.
+    /// Ends the process with `message`, every child of the run killed and none started from then on, where a thread of it waits for something no kill and no wake has ended, so that no other way out returns; a run with a stop recorded ends as stopped, whichever of this and the thread [`Watch::listen`] starts is first. It does not wait for a child that is being started: one whose start returns before the process ends is killed then, and one whose start does not is sent no signal. The pipes it was given break with the process, so it reads the end of its inputs and nothing takes what it writes.
     pub fn abandon(&self, message: &str) -> ! {
+        self.kill_for_good();
         let (message, status) = self.verdict(&Failure::Error(message.to_owned()));
         report(&message);
         kernel_proc::exit_now(status)
+    }
+
+    /// Kills every child of the run, and has each one that is being started killed as it joins them.
+    fn kill_for_good(&self) {
+        let mut live = self.live();
+        live.abandoned = true;
+        for pid in &live.pids {
+            kernel_proc::kill(*pid);
+        }
     }
 
     /// Starts the thread that waits for the signals `stops` holds, which the calling thread has blocked, and handles each as the module docstring says.
@@ -109,9 +157,10 @@ impl Watch {
         let watch = Arc::clone(self);
         std::thread::spawn(move || {
             let signal = kernel_proc::wait_stop(&stops);
+            let stopped = Instant::now();
             if watch.stop(signal) != Stage::Idle {
                 let grace = *watch.grace.lock().unwrap_or_else(PoisonError::into_inner);
-                std::thread::sleep(grace);
+                std::thread::sleep(grace.saturating_sub(stopped.elapsed()));
             }
             report(&stopped_message(signal));
             kernel_proc::exit_now(128 + signal);
@@ -123,11 +172,15 @@ impl Watch {
         let mut state = self.state();
         if state.stage != Stage::Decided && state.stop.is_none() {
             state.stop = Some(signal);
+            let _ = self.stopped.set(signal);
             if let Some(pid) = state.child {
                 kernel_proc::kill(pid);
             }
             if let Some(tell) = &state.listener {
                 tell(signal);
+            }
+            for branch in state.branches.iter().filter_map(Weak::upgrade) {
+                branch.stop(signal);
             }
         }
         state.stage
@@ -166,20 +219,33 @@ impl Watch {
         Ok(())
     }
 
-    /// Starts a child through `start`, which returns its pid beside what the caller keeps of it, with stops held off until the child is the one they kill, and `tell` as what they are told to; it is told of nothing that came before, which refuses the start.
+    /// Starts a child through `start`, which returns its pid beside what the caller keeps of it, and registers it as the one a stop kills, with `tell` as what the stop is told to, which must take no lock of the watch. A stop that came before refuses the start. One that comes while `start` runs does not wait for it: the child is killed and `tell` called as it is registered, and it is returned as any other, for the caller to reap.
     pub fn start_child<T>(
         &self,
         tell: impl Fn(i32) + Send + 'static,
         start: impl FnOnce() -> Result<(u32, T), Failure>,
     ) -> Result<(u32, T), Failure> {
-        let mut state = self.state();
-        if let Some(signal) = state.stop {
-            return Err(Failure::Stopped(signal));
+        self.check()?;
+        if self.live().abandoned {
+            return Err(Failure::Error("the run is abandoned".to_owned()));
         }
         let (pid, kept) = start()?;
+        let mut state = self.state();
+        let mut live = self.live();
+        live.pids.push(pid);
         state.child = Some(pid);
+        if state.stop.is_some() || live.abandoned {
+            kernel_proc::kill(pid);
+        }
+        if let Some(signal) = state.stop {
+            tell(signal);
+        }
         state.listener = Some(Box::new(tell));
         Ok((pid, kept))
+    }
+
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Kills the live child, if there is one.
@@ -191,7 +257,10 @@ impl Watch {
 
     /// Waits for the live child `pid` to exit ([`kernel_proc::wait_exit`]). A wait that fails finds no child of this process at that pid, which may be another process's by then, so the child is forgotten and nothing signals it.
     pub fn wait_child(&self, pid: u32) -> Result<(), String> {
-        kernel_proc::wait_exit(pid).inspect_err(|_| self.state().child = None)
+        kernel_proc::wait_exit(pid).inspect_err(|_| {
+            self.state().child = None;
+            self.live().pids.retain(|held| *held != pid);
+        })
     }
 
     /// Reads the peak footprint of the live child, which [`Watch::wait_child`] has seen exit, reaps it and forgets it, all in one hold of the lock its kills are made under. A reap that fails forgets it too, as that wait does; a child that has not exited after all stays the live one.
@@ -201,10 +270,14 @@ impl Watch {
             return Err("there is no child to reap".to_owned());
         };
         let footprint = kernel_proc::peak_footprint(pid);
-        let reaped = kernel_proc::reap(pid)
-            .inspect_err(|_| state.child = None)?
+        let mut live = self.live();
+        let reaped = kernel_proc::reap(pid);
+        if !matches!(reaped, Ok(None)) {
+            state.child = None;
+            live.pids.retain(|held| *held != pid);
+        }
+        let reaped = reaped?
             .ok_or_else(|| format!("process {pid} was seen to exit and is still running"))?;
-        state.child = None;
         Ok((reaped, footprint))
     }
 
@@ -316,6 +389,394 @@ pub fn read_input(
 mod tests {
     use super::*;
 
+    /// An input that always has more to read is given up at its limit, as one that has nothing is, and so are bytes for a stream whose reader takes them as they come but not all of them in time.
+    #[test]
+    fn a_stream_that_is_always_ready_has_its_limit() {
+        let (read, write) = kernel_proc::pipe().expect("a pipe");
+        std::thread::spawn(move || {
+            let mut endless = std::fs::File::from(write);
+            // It ends well past the limit, so a read that has none ends too.
+            let ends = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < ends && endless.write_all(&[b'x'; 64]).is_ok() {}
+        });
+        let path = format!("/dev/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&read));
+        let refused = read_input("the endless input", &path, Duration::from_millis(100));
+        assert_eq!(
+            refused.err(),
+            Some(format!(
+                "{path}: the endless input did not end within 0.1 seconds"
+            ))
+        );
+        // A file is ready at every look, where a pipe's writer may leave a gap. This one holds nothing on the disk, and takes many times the limit to read.
+        let path = std::env::temp_dir().join(format!("ams-build-long-{}", std::process::id()));
+        let long = std::fs::File::create(&path).and_then(|file| file.set_len(1 << 28));
+        long.expect("makeable");
+        let path = path.to_str().expect("Unicode");
+        let refused = read_input("the long input", path, Duration::from_millis(2));
+        let _ = std::fs::remove_file(path);
+        assert_eq!(
+            refused.err(),
+            Some(format!(
+                "{path}: the long input did not end within 0.002 seconds"
+            ))
+        );
+        let (read, write) = kernel_proc::pipe().expect("a pipe");
+        let taken = std::thread::spawn(move || {
+            std::io::copy(&mut std::fs::File::from(read), &mut std::io::sink())
+        });
+        // Tens of thousands of pieces, which take many times the limit.
+        let bytes = vec![b'x'; 1 << 25];
+        let refused = write_bounded(write.as_fd(), &bytes, Duration::from_millis(10));
+        drop(write);
+        assert_eq!(
+            refused.err(),
+            Some("the reader did not take it all within 0.01 seconds".to_owned())
+        );
+        let taken = taken.join().expect("no panic").expect("read");
+        assert!(taken < bytes.len() as u64);
+    }
+
+    /// Starts `sleep` for `seconds` as `branch`'s child, and returns its pid.
+    fn asleep(branch: &Watch, seconds: &str) -> u32 {
+        let mut command = std::process::Command::new("sleep");
+        command.arg(seconds);
+        // Without this process's own streams, whose reader would wait for the sleep to end.
+        for stream in [std::process::Command::stdout, std::process::Command::stderr] {
+            stream(&mut command, std::process::Stdio::null());
+        }
+        let started = branch.start_child(
+            |_| {},
+            || {
+                #[allow(clippy::zombie_processes)] // reaped by its pid
+                let child = kernel_proc::spawn(&mut command, &[]).expect("sleep starts");
+                Ok((child.id(), ()))
+            },
+        );
+        started.expect("starts").0
+    }
+
+    /// The children an abandoned run kills are every branch's: one that is reaped is none of them, nor is one whose wait or reap failed, whose pid may be another process's; one seen to exit that has not after all still is.
+    #[test]
+    fn the_live_children_are_the_ones_a_signal_may_go_to() {
+        let watch = Watch::new();
+        let branches = [(); 5].map(|()| watch.branch());
+        let reaped = asleep(&branches[0], "0");
+        branches[0].wait_child(reaped).expect("exits");
+        assert_eq!(watch.live().pids, [reaped], "a zombie is still a child");
+        assert_eq!(branches[0].reap_child().expect("reaped").0.returncode, 0);
+        // Reaped behind the watch's back, as nothing in the driver does.
+        let gone = |branch: &Watch| {
+            let pid = asleep(branch, "0");
+            kernel_proc::wait_exit(pid).expect("exits");
+            kernel_proc::reap(pid).expect("no error").expect("exited");
+            assert_eq!(watch.live().pids, [pid]);
+            pid
+        };
+        let pid = gone(&branches[1]);
+        assert!(branches[1].wait_child(pid).is_err());
+        assert!(watch.live().pids.is_empty() && !branches[1].has_child());
+        gone(&branches[2]);
+        assert!(branches[2].reap_child().is_err());
+        assert!(watch.live().pids.is_empty() && !branches[2].has_child());
+
+        let sleeping = [asleep(&branches[3], "60"), asleep(&branches[4], "60")];
+        let early = branches[3].reap_child().expect_err("it has not exited");
+        assert!(early.contains("is still running"), "{early}");
+        assert!(branches[3].has_child());
+        assert_eq!(watch.live().pids, sleeping);
+        watch.kill_for_good();
+        for (branch, pid) in branches[3..].iter().zip(sleeping) {
+            branch.wait_child(pid).expect("exits");
+            assert_eq!(branch.reap_child().expect("reaped").0.returncode, -9);
+        }
+        assert!(watch.live().pids.is_empty());
+    }
+
+    /// A stop recorded on the run's own watch is what a branch's run ends by from that moment, before the stop has reached the branch itself.
+    #[test]
+    fn a_branch_ends_by_the_stop_of_the_run() {
+        let watch = Watch::new();
+        let branch = watch.branch();
+        let failure = Failure::Error("stderr: it is full".to_owned());
+        assert_eq!(branch.verdict(&failure).1, 1);
+        let (told, asked) = std::sync::mpsc::channel();
+        let (asking, failed) = (Arc::clone(&branch), failure.clone());
+        // The run's own child is told of the stop before any branch is.
+        let started = watch.start_child(
+            move |_| {
+                let reached = asking.state().stop;
+                told.send((reached, asking.verdict(&failed))).expect("held");
+            },
+            || {
+                #[allow(clippy::zombie_processes)] // the watch reaps it
+                let child = kernel_proc::spawn(&mut std::process::Command::new("true"), &[])
+                    .expect("true starts");
+                Ok((child.id(), ()))
+            },
+        );
+        let (pid, ()) = started.expect("starts");
+        watch.stop(2);
+        let stopped = ("stopped by SIGINT".to_owned(), 130);
+        assert_eq!(asked.recv(), Ok((None, stopped.clone())));
+        assert_eq!(branch.verdict(&failure), stopped);
+        assert_eq!(watch.branch().branch().verdict(&failure), stopped);
+        watch.wait_child(pid).expect("exits");
+        watch.reap_child().expect("reaped");
+    }
+
+    /// Runs `watched` over a branch whose child is being started, a child that is there already on the branch after it, and `finish`, which ends the slow start. The child is a process by then with `spawned`, and is made only once the start goes on without. The start is ended whatever `watched` finds, and what it returns comes back with how the child it started ended and what it was told.
+    fn over_a_slow_start<T>(
+        watch: &Watch,
+        spawned: bool,
+        watched: impl FnOnce(&Arc<Watch>, u32) -> T,
+    ) -> (T, i32, Vec<i32>) {
+        let (slow, later) = (watch.branch(), watch.branch());
+        let other = asleep(&later, "60");
+        let (told, heard) = std::sync::mpsc::channel();
+        let (began, starting) = std::sync::mpsc::channel();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let starting_one = Arc::clone(&slow);
+            let starts = scope.spawn(move || {
+                let started = starting_one.start_child(
+                    move |signal| told.send(signal).expect("heard"),
+                    || {
+                        let mut command = std::process::Command::new("sleep");
+                        command.arg("60");
+                        #[allow(clippy::zombie_processes)] // the watch reaps it
+                        let mut spawn =
+                            || kernel_proc::spawn(&mut command, &[]).expect("sleep starts");
+                        let early = spawned.then(&mut spawn);
+                        began.send(()).expect("waited for");
+                        waits.recv().expect("the test goes on");
+                        Ok((early.unwrap_or_else(spawn).id(), ()))
+                    },
+                );
+                started.expect("it had begun").0
+            });
+            starting.recv().expect("it begins");
+            let found = watched(&later, other);
+            go_on.send(()).expect("it waits");
+            let pid = starts.join().expect("starts");
+            slow.wait_child(pid).expect("exits");
+            let ended = slow.reap_child().expect("reaped").0.returncode;
+            (found, ended, heard.try_iter().collect())
+        })
+    }
+
+    /// What `call` returns when it does within ten seconds, more than anything here takes that waits for no start. It is left to end by itself when it does not.
+    fn soon<T: Send + 'static>(
+        watch: &Arc<Watch>,
+        call: impl FnOnce(&Watch) -> T + Send + 'static,
+    ) -> Option<T> {
+        let (done, ended) = std::sync::mpsc::channel();
+        let watch = Arc::clone(watch);
+        std::thread::spawn(move || {
+            let _ = done.send(call(&watch));
+        });
+        ended.recv_timeout(Duration::from_secs(10)).ok()
+    }
+
+    /// Waits for `branch`'s child `pid` to exit, reaps it and returns its status.
+    fn reaped(branch: &Watch, pid: u32) -> Result<i32, String> {
+        branch.wait_child(pid)?;
+        branch.reap_child().map(|(reaped, _)| reaped.returncode)
+    }
+
+    /// A stop that comes while one branch's child is being started kills the others' at once, which are reaped at once too, and the one being started as soon as its start returns, whether or not it was a process when the stop came. No other starts, and nothing is committed.
+    #[test]
+    fn a_stop_does_not_wait_for_a_start() {
+        for spawned in [false, true] {
+            let watch = Arc::new(Watch::new());
+            watch.begin().expect("no stop yet");
+            let (found, ended, told) = over_a_slow_start(&watch, spawned, |later, other| {
+                let stage = soon(&watch, |watch| watch.stop(2));
+                (stage, soon(later, move |later| reaped(later, other)))
+            });
+            assert_eq!(found, (Some(Stage::Running), Some(Ok(-9))), "{spawned}");
+            assert_eq!((ended, told), (-9, vec![2]), "{spawned}");
+            let stopped = Err(Failure::Stopped(2));
+            assert_eq!(watch.proceed(true), stopped);
+            let refused = none_starts(&watch);
+            assert_eq!(refused.err(), stopped.err());
+            assert!(watch.live().pids.is_empty());
+        }
+    }
+
+    /// What a branch of `watch` answers a start that must not be made.
+    fn none_starts(watch: &Watch) -> Result<(u32, ()), Failure> {
+        watch
+            .branch()
+            .start_child(|_| {}, || panic!("a start that is refused is not made"))
+    }
+
+    /// A stop that is too late leaves a child that is being started alone, and tells its caller nothing.
+    #[test]
+    fn a_stop_too_late_kills_no_child_that_is_being_started() {
+        let watch = Arc::new(Watch::new());
+        watch.proceed(true).expect("no stop yet");
+        let (told, heard) = std::sync::mpsc::channel();
+        let started = watch.branch().start_child(
+            move |signal| told.send(signal).expect("heard"),
+            || {
+                assert_eq!(soon(&watch, |watch| watch.stop(2)), Some(Stage::Decided));
+                let mut command = std::process::Command::new("sh");
+                command.args(["-c", "sleep 0.2; exit 7"]);
+                #[allow(clippy::zombie_processes)] // reaped by its pid
+                let child = kernel_proc::spawn(&mut command, &[]).expect("sh starts");
+                Ok((child.id(), ()))
+            },
+        );
+        let (pid, ()) = started.expect("starts");
+        kernel_proc::wait_exit(pid).expect("exits");
+        let ended = kernel_proc::reap(pid).expect("no error").expect("exited");
+        assert_eq!(ended.returncode, 7);
+        assert!(heard.try_iter().next().is_none());
+    }
+
+    /// What ends an abandoned run does not wait for a start either: the child that was being started is killed as its start returns, and no other starts.
+    #[test]
+    fn abandoning_a_run_does_not_wait_for_a_start() {
+        for spawned in [false, true] {
+            let watch = Watch::new();
+            let (found, ended, told) = over_a_slow_start(&watch, spawned, |later, other| {
+                let killed = soon(later, Watch::kill_for_good);
+                (killed, soon(later, move |later| reaped(later, other)))
+            });
+            assert_eq!(found, (Some(()), Some(Ok(-9))), "{spawned}");
+            assert_eq!((ended, told), (-9, Vec::new()), "{spawned}");
+            let refused = none_starts(&watch);
+            assert!(matches!(refused, Err(Failure::Error(_))));
+        }
+    }
+
+    /// Says to a test that it is the process it runs itself as, and what it is asked there.
+    const ASKED: &str = "AMS_TEST_WATCH";
+
+    /// Runs the test `name` of this module as a process of its own that is asked `asked`, and returns its status, its stderr and how long it ran.
+    fn alone(name: &str, asked: &str) -> (Option<i32>, String, Duration) {
+        let began = Instant::now();
+        let output = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", "--test-threads=1"])
+            .arg(format!("table_build::watch::tests::{name}"))
+            .env(ASKED, asked)
+            .output()
+            .expect("runs");
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors, began.elapsed())
+    }
+
+    fn asked() -> Option<String> {
+        std::env::var_os(ASKED).map(|asked| asked.into_string().expect("Unicode"))
+    }
+
+    /// A run abandoned from one branch kills every other's child and ends with the message and exit 1, or as stopped when the run's own watch has a stop recorded. It does not wait for a child that is being started, whose pipes break with the process.
+    #[test]
+    fn an_abandoned_run_kills_every_child() {
+        if let Some(asked) = asked() {
+            let (signal, path) = asked.split_once(' ').expect("two words");
+            let watch = Watch::new();
+            let branches = [(); 4].map(|()| watch.branch());
+            let mut pids = vec![asleep(&branches[1], "60"), asleep(&branches[2], "60")];
+            let (began, starting) = std::sync::mpsc::channel();
+            let slow = Arc::clone(&branches[3]);
+            std::thread::spawn(move || {
+                // It reads its input to the end, as the kernel does.
+                let mut command = std::process::Command::new("cat");
+                command
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                slow.start_child(
+                    |_| {},
+                    || {
+                        #[allow(clippy::zombie_processes)] // it outlives this process
+                        let child = kernel_proc::spawn(&mut command, &[]).expect("cat starts");
+                        began.send(child.id()).expect("waited for");
+                        std::thread::sleep(Duration::from_secs(30));
+                        Ok((child.id(), child))
+                    },
+                )
+            });
+            pids.push(starting.recv().expect("it starts"));
+            let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+            std::fs::write(path, pids.join(" ")).expect("writable");
+            match signal.parse().expect("a number") {
+                0 => {}
+                signal => {
+                    // As a stop is that no branch has been told of.
+                    watch.stopped.set(signal).expect("the first");
+                }
+            }
+            branches[0].abandon("a thread of the run does not end");
+        }
+        for (signal, status, message) in [
+            (0, 1, "ams-build: a thread of the run does not end\n"),
+            (15, 143, "ams-build: stopped by SIGTERM\n"),
+        ] {
+            let name = format!("ams-build-abandons-{}-{signal}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let asked = format!("{signal} {}", path.display());
+            let (code, errors, took) = alone("an_abandoned_run_kills_every_child", &asked);
+            assert_eq!(code, Some(status), "{errors}");
+            assert!(errors.ends_with(message), "{errors}");
+            assert!(took < Duration::from_secs(20), "it waited for the start");
+            let pids = std::fs::read_to_string(&path).expect("written");
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(pids.split(' ').count(), 3);
+            for pid in pids.split(' ') {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let alive = || {
+                    let mut probe = std::process::Command::new("kill");
+                    let probe = probe.args(["-0", pid]).stderr(std::process::Stdio::null());
+                    probe.status().expect("kill runs").success()
+                };
+                while alive() {
+                    assert!(Instant::now() < deadline, "{pid} is alive");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    }
+
+    /// A run that a stop cannot bring to its end ends once its grace has passed since the stop, as stopped.
+    #[test]
+    fn a_stop_is_never_waited_out() {
+        if asked().is_some() {
+            let stops = kernel_proc::block_stops().expect("blocked").expect("some");
+            let watch = Arc::new(Watch::new());
+            watch.set_grace(Duration::from_secs(1));
+            watch.listen(stops);
+            watch.begin().expect("no stop yet");
+            let own = std::process::id().to_string();
+            let sent = std::process::Command::new("kill")
+                .args(["-TERM", &own])
+                .status();
+            assert!(sent.expect("kill runs").success());
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
+        // A test run that ignores the signal hands that on.
+        let ignores = std::process::Command::new("sh")
+            .args(["-c", "kill -TERM $$; exit 0"])
+            .status();
+        if ignores.expect("runs").success() {
+            return;
+        }
+        // Every thread of the process starts with the signals blocked, as the thread that starts it has them, so the one that waits for them gets them.
+        let ran = std::thread::spawn(|| {
+            kernel_proc::block_stops().expect("blocked");
+            alone("a_stop_is_never_waited_out", "1")
+        });
+        let (code, errors, took) = ran.join().expect("runs");
+        assert_eq!(code, Some(143), "{errors}");
+        assert!(
+            errors.ends_with("ams-build: stopped by SIGTERM\n"),
+            "{errors}"
+        );
+        assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(30));
+    }
+
     /// A stop is recorded, and refuses every step after it, until the check before the last commit, and not from then on.
     #[test]
     fn a_stop_counts_until_the_last_commit_is_decided() {
@@ -377,5 +838,24 @@ mod tests {
             watch.reap_child().err().as_deref(),
             Some("there is no child to reap")
         );
+    }
+
+    /// A stop reaches every branch, the ones made after it too, and a branch that is gone is no obstacle; one that comes too late reaches none.
+    #[test]
+    fn a_stop_reaches_the_branches() {
+        let stopped = Err(Failure::Stopped(2));
+        let watch = Watch::new();
+        assert_eq!(watch.begin(), Ok(()));
+        let (before, gone) = (watch.branch(), watch.branch());
+        drop(gone);
+        assert_eq!(before.check(), Ok(()));
+        assert_eq!(watch.stop(2), Stage::Running);
+        assert_eq!(before.check(), stopped);
+        assert_eq!(watch.branch().check(), stopped);
+        let watch = Watch::new();
+        let branch = watch.branch();
+        assert_eq!(watch.proceed(true), Ok(()));
+        assert_eq!(watch.stop(2), Stage::Decided);
+        assert_eq!(branch.check(), Ok(()));
     }
 }

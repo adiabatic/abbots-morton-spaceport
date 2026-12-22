@@ -40,6 +40,7 @@
 //! A request, a spec, a page, a glyph-name map, a canned-answer document or a table that is not what these docs describe, a file that cannot be read or written, a page reference the Manual words refuse (`<page>:<line>: ` and what to write instead, [`manual_words`]), a formation question the guard cannot answer (`<spec>: <engine message>`, as `ams-kernel guard-sweep` refuses it), a kern request the kernel's collection refuses, a configuration token that is not its features' canonical form or names a feature the spec never mentions, a settlement that fails, and a text the canned answers lack when they say a missing one is an error, exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout. A usage mistake exits 2 with nothing on stdout and, on stderr, `ams-build: ` and the line naming it, if any, then [`USAGE`]: a missing or extra positional, `--settle-answers=` with no path or given twice, and a flag the subcommand does not spell. The binary's entry hands this module every argument after `kern-inventory` ([`main`]), and its own usage lists the subcommand's line.
 
 use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -657,7 +658,11 @@ pub(crate) fn count(outcome: FileOutcome, bytes: usize) {
     let Some(path) = std::env::var_os(OUTPUT_COUNTS_ENV).filter(|path| !path.is_empty()) else {
         return;
     };
-    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .append(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
         let _ = file.write_all(format!("{}\t{bytes}\n", outcome.name()).as_bytes());
     }
 }

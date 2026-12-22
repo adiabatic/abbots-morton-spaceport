@@ -500,6 +500,10 @@ HEAD_NAME_READERS = {
     ): "the head file whose size it holds a printed one to",
     ("engine/tools/table_build_parity.py", "spoiled"): "the head file it tears, so the next build is a miss",
     (
+        "engine/tools/table_gates_parity.py",
+        "rewrite_head",
+    ): "the head file it doctors and commits to its head again, so both sides read one table",
+    (
         "engine/pipeline/glyph_chain_exec.py",
         "request_document",
     ): "the head file it names to the build crate's glyph chain, which checks it against its head's stamps as `_head_file_bytes` does",

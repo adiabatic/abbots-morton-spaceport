@@ -50,10 +50,11 @@
 //!
 //! A usage mistake exits 2 with the usage. Everything else exits 1 with `ams-build: ` and a message on stderr and nothing on stdout, but for a stop, which exits with 128 and the signal's number and `ams-build: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it ([`Watch::verdict`]).
 
+pub mod ask;
 mod files;
 mod kernel_run;
-mod request;
-mod watch;
+pub mod request;
+pub mod watch;
 
 use std::fs::Metadata;
 use std::os::fd::AsFd as _;
@@ -82,7 +83,7 @@ pub const SETTLE_ANSWER_FORMAT: &str = "ams-table-settle/1";
 /// `kernel_exec.UNSTAMPED_WINDOWS`: the stamp the kernel is given for a build with none.
 pub const UNSTAMPED: &str = "unstamped";
 /// How long the request may take to arrive, which is before its own limits are known.
-const REQUEST_LIMIT: Duration = Duration::from_secs(60);
+pub const REQUEST_LIMIT: Duration = Duration::from_secs(60);
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -113,6 +114,14 @@ fn plan(rest: &[String]) -> Result<Plan<'_>, Option<String>> {
 /// Runs the command line and returns the exit status, or, for a usage mistake, the line that names it, if one does, before anything runs. The stop signals are blocked before anything else, so none ends the process but through the [`Watch`].
 pub fn main(rest: &[String]) -> Result<ExitCode, Option<String>> {
     let plan = plan(rest)?;
+    Ok(watched(|watch| match plan {
+        Plan::Build { request, timings } => run_build(request, timings, watch),
+        Plan::Settle { request } => run_settle(request, watch),
+    }))
+}
+
+/// Does `work` with the stop signals blocked and handled by a [`Watch`], and returns the exit status it ends with, its error or its stop told on stderr. It blocks them before anything else, so none ends the process but through the watch.
+pub fn watched(work: impl FnOnce(&Arc<Watch>) -> Result<(), Failure>) -> ExitCode {
     let watch = Arc::new(Watch::new());
     let ended = kernel_proc::block_stops()
         .map_err(Failure::Error)
@@ -121,19 +130,16 @@ pub fn main(rest: &[String]) -> Result<ExitCode, Option<String>> {
             if let Some(stops) = stops {
                 watch.listen(stops);
             }
-            match plan {
-                Plan::Build { request, timings } => run_build(request, timings, &watch),
-                Plan::Settle { request } => run_settle(request, &watch),
-            }
+            work(&watch)
         });
-    Ok(match ended {
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             let (message, status) = watch.verdict(&failure);
             watch::report(&message);
             ExitCode::from(u8::try_from(status).unwrap_or(1))
         }
-    })
+    }
 }
 
 /// The run's lines on stderr, in `engine/tools/console.py`'s format, each given up after `limit` with no reader.
@@ -143,7 +149,7 @@ pub struct Lines {
 }
 
 impl Lines {
-    fn write(&self, line: &str) -> Result<(), String> {
+    pub fn write(&self, line: &str) -> Result<(), String> {
         let line = format!("{line}\n");
         watch::write_bounded(std::io::stderr().as_fd(), line.as_bytes(), self.limit)
             .map_err(|error| format!("stderr: {error}"))
@@ -154,7 +160,7 @@ impl Lines {
     }
 
     /// Writes a `[t]` line when they are asked for, and returns it.
-    fn timing(&self, label: &str, took: Duration, tail: &str) -> Result<String, String> {
+    pub fn timing(&self, label: &str, took: Duration, tail: &str) -> Result<String, String> {
         let gap = if tail.is_empty() { "" } else { " " };
         let line = format!("[t] {label} {:.1}s{gap}{tail}", took.as_secs_f64());
         if self.timings {
@@ -179,8 +185,16 @@ pub struct Peaks {
 }
 
 impl Peaks {
+    /// This process's own.
+    pub fn own() -> Self {
+        Self {
+            resident: peak::resident_peak_bytes(),
+            footprint: peak::footprint_peak_bytes(),
+        }
+    }
+
     /// The peaks' tokens on a `[t]` line (`peak_rss.rss_token`, `peak_rss.footprint_token`).
-    fn tokens(self) -> Vec<String> {
+    pub fn tokens(self) -> Vec<String> {
         #[allow(clippy::cast_precision_loss)] // a memory size in two decimals of a gigabyte
         let gigabytes = |bytes: u64| bytes as f64 / 1e9;
         let resident = self
@@ -192,7 +206,7 @@ impl Peaks {
         resident.into_iter().chain(footprint).collect()
     }
 
-    fn json(self) -> Json {
+    pub fn json(self) -> Json {
         let count = |bytes: Option<u64>| {
             bytes
                 .and_then(|bytes| usize::try_from(bytes).ok())
@@ -250,10 +264,6 @@ impl Built {
                 ])
             })
             .collect();
-        let driver = Peaks {
-            resident: peak::resident_peak_bytes(),
-            footprint: peak::footprint_peak_bytes(),
-        };
         Json::Object(vec![
             ("format".to_owned(), Json::str(ANSWER_FORMAT)),
             ("reused".to_owned(), Json::Bool(self.reused)),
@@ -267,7 +277,7 @@ impl Built {
                 "kernel".to_owned(),
                 self.kernel.map_or(Json::Null, Peaks::json),
             ),
-            ("driver".to_owned(), driver.json()),
+            ("driver".to_owned(), Peaks::own().json()),
             (
                 "pending".to_owned(),
                 self.pending.as_ref().map_or(Json::Null, Pending::json),
@@ -297,7 +307,7 @@ fn counts_file() -> Option<(String, Option<Metadata>)> {
     Some((path, meta))
 }
 
-fn write_answer(answer: &Json, limit: Duration) -> Result<(), Failure> {
+pub fn write_answer(answer: &Json, limit: Duration) -> Result<(), Failure> {
     let mut text = String::new();
     pyjson::push_compact(&mut text, answer);
     text.push('\n');
@@ -489,7 +499,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Runs `work` over every item at once, a thread each, and returns their results in order, or the first failure in that order.
-fn each<I: Send, T: Send>(
+pub fn each<I: Send, T: Send>(
     items: impl IntoIterator<Item = I>,
     work: impl Fn(I) -> Result<T, String> + Sync,
 ) -> Result<Vec<T>, String> {
@@ -542,7 +552,7 @@ fn check_tables(
 ) -> Result<[(String, String); 2], String> {
     let rules = tables::head_line_rules(line, &format!("{config}'s payload"), config, stamp)?;
     let read = |path: &Path| {
-        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+        tables::read_regular_text(path).map_err(|error| format!("{}: {error}", path.display()))
     };
     let path = files::settlement_path(directory, config);
     let at = |error: String| format!("{}: {error}", path.display());
@@ -1108,6 +1118,37 @@ mod tests {
         assert!(message.contains("joins-ss99.tsv"), "{message}");
         assert!(!stand.tables.join(files::REUSE_FILENAME).exists());
         assert!(!partial.exists());
+        let _ = std::fs::remove_dir_all(&stand.root);
+    }
+
+    /// A pipe in a table file's place, put there once the directory was listed, is no file to reuse, and the check does not wait for its writer.
+    #[test]
+    fn a_pipe_in_a_table_file_s_place_is_not_waited_on() {
+        let stand = stand("reuse-pipe");
+        let configs = CONFIGS.map(str::to_owned);
+        let request = parse_build(stand.request("stamp-2").to_string().as_bytes()).expect("one");
+        let path = stand.tables.join("joins-ss03.tsv");
+        let (done, ended) = std::sync::mpsc::channel();
+        let tables = stand.tables.clone();
+        std::thread::spawn(move || {
+            let lines = &request.reuse.as_ref().expect("a key").lines;
+            let listed = std::sync::Once::new();
+            let found = files::reusable_tables(&tables, lines, &configs, &|| {
+                // Before the first file is hashed.
+                listed.call_once(|| {
+                    std::fs::remove_file(&path).expect("there");
+                    let made = std::process::Command::new("mkfifo").arg(&path).status();
+                    assert!(made.expect("mkfifo runs").success());
+                });
+                Ok(())
+            });
+            let _ = done.send(found.expect("no stop").err());
+        });
+        let why = ended.recv_timeout(Duration::from_secs(20));
+        assert_eq!(
+            why.expect("it does not wait").as_deref(),
+            Some("joins-ss03.tsv does not read")
+        );
         let _ = std::fs::remove_dir_all(&stand.root);
     }
 

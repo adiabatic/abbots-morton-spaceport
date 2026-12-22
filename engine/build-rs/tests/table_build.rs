@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use table_build::{SPEC, Stand, sha256};
+use table_build::{SPEC, Stand, ignored, sha256};
 
 const BUILD: &str = env!("CARGO_BIN_EXE_ams-build");
 const CONFIGS: [&str; 2] = ["default", "ss03"];
@@ -1012,9 +1012,9 @@ fn a_kernel_that_goes_wrong_leaves_the_previous_heads() {
     }
 }
 
-/// A kernel that exits 0 without reading the dump did not build what it was asked to, whatever it answers.
+/// A kernel that exits 0 with some of the dump still to go into its pipe did not build what it was asked to, whatever it answers. The dump is many times what a pipe holds; one that fits is in the pipe whole, read or not, and breaks none.
 #[test]
-fn a_kernel_that_leaves_an_input_unread_fails_the_run() {
+fn a_kernel_that_exits_before_an_input_is_through_its_pipe_fails_the_run() {
     let stand = stand("unread");
     stand.write("spec.json", &SPEC.repeat(10_000));
     // It takes the first bytes of the dump alone.
@@ -1155,6 +1155,9 @@ fn a_held_relink_lock_is_waited_for_within_its_limit() {
         "{errors}"
     );
     assert!(stand.files().is_empty());
+    if ignored("TERM") {
+        return;
+    }
     let mut request = stand.request("stamp-1");
     let dump = "x".repeat(1 << 20);
     request["spec"] = json!("/dev/fd/0");
@@ -1175,15 +1178,6 @@ fn a_held_relink_lock_is_waited_for_within_its_limit() {
     assert_eq!(output.status.code(), Some(143), "{}", text(&output.stderr));
     drop(lock);
     built(&stand, &stand.request("stamp-1"));
-}
-
-/// Whether this process was started ignoring the signal, as `nohup` and a shell's background job start one, which every process it starts then does.
-fn ignored(name: &str) -> bool {
-    Command::new("sh")
-        .args(["-c", &format!("kill -{name} $$; exit 0")])
-        .status()
-        .expect("runs")
-        .success()
 }
 
 /// A signal the run was started ignoring stays ignored: under `nohup`, a terminal that closes ends nothing.
@@ -1264,6 +1258,9 @@ fn a_stop_mid_crate_leaves_the_previous_heads_and_no_child() {
 /// A terminal's interrupt reaches the kernel too, which may end of it by itself: the run still says it was stopped. The kernel's end is a second after the signal, more than the driver takes to see it; `kernel_run`'s own tests hold what the driver does with an exit that comes first.
 #[test]
 fn a_kernel_that_dies_of_the_same_stop_is_no_failure_of_its_own() {
+    if ignored("TERM") {
+        return;
+    }
     let stand = stand("group");
     stand.at("payloads", "kill -TERM $PPID; sleep 1; exit 7");
     let output = run(&stand, &stand.request("stamp-1"), &[]);
@@ -1275,6 +1272,9 @@ fn a_kernel_that_dies_of_the_same_stop_is_no_failure_of_its_own() {
 /// A stop while the request is still to come ends the run at once with nothing written, and so does a request that never ends once its limit passes for the dump.
 #[test]
 fn a_stop_while_the_request_is_read_ends_the_run() {
+    if ignored("TERM") {
+        return;
+    }
     let stand = stand("startup");
     let mut held = Command::new(BUILD)
         .args(["build-tables", "/dev/fd/0"])
@@ -1354,6 +1354,9 @@ impl Full {
 /// A stop is what the run says it ended by, though what fails first is a line no reader takes.
 #[test]
 fn a_stop_while_a_line_waits_for_its_reader_is_told_as_the_stop() {
+    if ignored("TERM") {
+        return;
+    }
     let stand = stand("full-stderr");
     let mut request = stand.request("stamp-1");
     // With no key the first line is the plan's, which comes once the directory is made.
@@ -1406,43 +1409,37 @@ fn two_stops_at_once_end_the_run_as_one() {
     }
 }
 
-/// A run that a stop cannot bring to its end, one that waits on a file that never opens, ends once its grace has passed since the stop, as stopped, with the previous heads.
+/// A pipe where a file the run reads must be, which nobody writes, is refused and not waited on: a table the kernel leaves, with the previous heads kept, and the relink lock.
 #[test]
-fn a_stop_is_never_waited_out() {
-    let stand = stand("stuck");
+fn a_pipe_in_place_of_a_file_is_refused() {
+    let stand = stand("pipes");
     green(&stand, "stamp-1");
     let before = heads(&stand);
     stand.serve("stamp-2", &[ONE_ROW], &[ONE_ROW]);
-    // The settlement table is a pipe nobody writes, which the check of the tables opens.
-    stand.at(
-        "end",
-        "rm \"$out/settlement-ss03.tsv\"; mkfifo \"$out/settlement-ss03.tsv\"",
-    );
     let mut request = stand.request("stamp-2");
     request["reuse"]["force"] = json!(true);
-    request["seconds"]["grace"] = json!(1.0);
-    let mut child = command(&stand, &request, &["--timings"])
-        .spawn()
-        .expect("starts");
-    // The kernel's line comes once it has ended, just before the check.
-    let mut errors = std::io::BufReader::new(child.stderr.take().expect("piped"));
-    let mut line = String::new();
-    while !line.starts_with("[t] kernel_build_tables ") {
-        line.clear();
-        let read = std::io::BufRead::read_line(&mut errors, &mut line).expect("read");
-        assert!(read > 0, "the run ended before its kernel did");
+    let refused = |request: &Value| {
+        let child = command(&stand, request, &[]).spawn().expect("starts");
+        let output = ended(child);
+        let errors = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{errors}");
+        assert!(errors.contains(": not a regular file"), "{errors}");
+        errors
+    };
+    let mut other = request.clone();
+    other["relink_lock"] = json!(stand.path("lock-pipe"));
+    let made = Command::new("mkfifo").arg(stand.path("lock-pipe")).status();
+    assert!(made.expect("mkfifo runs").success());
+    assert!(refused(&other).contains("lock-pipe"));
+    for name in ["settlement-ss03.tsv", "joins-ss03.tsv"] {
+        stand.at(
+            "end",
+            &format!("rm \"$out/{name}\"; mkfifo \"$out/{name}\""),
+        );
+        assert!(refused(&request).contains(name));
+        std::fs::remove_file(stand.tables.join(name)).expect("the pipe");
+        assert_eq!(heads(&stand), before);
     }
-    signal(&child, "TERM");
-    let output = ended(child);
-    let mut rest = String::new();
-    errors.read_to_string(&mut rest).expect("read");
-    assert_eq!(output.status.code(), Some(143), "{rest}");
-    assert!(rest.ends_with("ams-build: stopped by SIGTERM\n"), "{rest}");
-    std::fs::remove_file(stand.tables.join("settlement-ss03.tsv")).expect("the pipe");
-    let mut left = heads(&stand);
-    // The segments it had written stay for the next build to delete, as a kill leaves them, and the heads do not list them.
-    left.retain(|name, _| before.contains_key(name));
-    assert_eq!(left, before);
     std::fs::remove_file(stand.root.join("at.end")).expect("there");
     built(&stand, &stand.request("stamp-2"));
 }

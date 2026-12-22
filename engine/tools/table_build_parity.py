@@ -925,8 +925,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"no such alphabet: {unknown[0]} (of {', '.join(known)})")
     build_exec.ensure_built()
     failed = False
+
+    def own(name: str) -> Path:
+        try:
+            return harness.emptied(out / name, *([] if options.build is None else [options.build]))
+        except ValueError as error:
+            parser.error(str(error))
+
     for place, name in enumerate(names):
-        spec, work = alphabet_spec(name), out / f"alphabet-{place}"
+        spec, work = alphabet_spec(name), own(f"alphabet-{place}")
         for compared in run_sequence(name, spec, work):
             failed |= _report(name, compared)
         for run in (stopped, unwritable):
@@ -939,7 +946,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for line in wrong:
                 print(f"  {line}")
     if options.build is not None:
-        failed |= _report("live", reused(options.build.resolve(), out / "live"))
+        failed |= _report("live", reused(options.build.resolve(), own("live")))
     return 1 if failed else 0
 
 

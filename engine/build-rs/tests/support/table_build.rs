@@ -71,7 +71,7 @@ impl Stand {
 
     pub fn head_line(&self, config: &str, stamp: &str) -> String {
         let line = json!({
-            "config": config, "inputs": stamp, "cells": [], "rules": [["qsPea", null, null, null, null, null, "qsPea", [], false]],
+            "config": config, "inputs": stamp, "cells": [], "certificates": [["qsPea"]], "rules": [["qsPea", null, null, null, null, null, "qsPea", [], false]],
             "identity_guard_rules": 0, "cited_provenance": [], "deep_classes": [],
         });
         format!("# ams-windows/3\t{line}\n")
@@ -203,4 +203,13 @@ impl Stand {
             .expect("kill runs")
             .success()
     }
+}
+
+/// Whether this process was started ignoring the signal, as `nohup` and a shell's background job start one, which every process it starts then does.
+pub fn ignored(name: &str) -> bool {
+    std::process::Command::new("sh")
+        .args(["-c", &format!("kill -{name} $$; exit 0")])
+        .status()
+        .expect("runs")
+        .success()
 }

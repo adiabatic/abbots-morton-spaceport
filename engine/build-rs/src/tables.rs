@@ -11,10 +11,14 @@
 //!
 //! When the emission reads the tables too ([`crate::emit`]), the reader also keeps what the settlement lookup is emitted from ([`Shipping`]): every rule whole, its labels interned in one [`Labels`] pool shared by every configuration, `fold_order` (a list of configuration names) and `buckets` (a list of counts), each empty where the line lacks it, as `table._windows_of` reads them with a default, and `deep_classes`, each `[token, [member, …]]`. A label must be printable ASCII with no space, quotation mark or backslash, since it is written into the feature text as a glyph name and into the emitter's messages as Python's `repr`, and a slot that is a list is never empty, since `artifacts::write_windows` writes an empty slot as null; the reader refuses either.
 //!
+//! For the table gates ([`crate::table_gates`]) the reader keeps two other keys instead ([`read_gate_table`]), each empty where the line lacks it, as `table._windows_of` reads them: `certificates`, a list a rule of the tokens that spell its certificate, and `imports`, each the eight strings `artifacts::write_windows` writes of an imported window. Of the rules it keeps the SHA-256 of the settlement table that holds them ([`GateTable::settlement`]), each label and slot held to what the emission holds one to, since a table's row separates them by spaces and tabs.
+//!
 //! The values of every other key are skipped unread.
 //!
 //! **The join table** (`joins-<config>.tsv`) is read by the kernel's reader (`ams_kernel::artifacts::read_join_tsv`), which the kern stage's own collection reads it with, and must name the configuration.
 
+use std::io::Read as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use ams_kernel::fold::JoinTable;
@@ -24,6 +28,35 @@ use serde_json::{Map, Value};
 use sha2::Digest as _;
 
 use crate::gzip;
+
+/// Opens the regular file at `path` to read it, and refuses anything else there, a pipe or a device whose opening or reading could wait for another process: it is opened without waiting and then looked at.
+pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if file.metadata()?.is_file() {
+        return Ok(file);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "not a regular file",
+    ))
+}
+
+/// The bytes of the regular file at `path` ([`open_regular`]).
+pub fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_regular(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The text of the regular file at `path` ([`open_regular`]).
+pub fn read_regular_text(path: &Path) -> std::io::Result<String> {
+    let mut text = String::new();
+    open_regular(path)?.read_to_string(&mut text)?;
+    Ok(text)
+}
 
 /// `row_delta.HEAD_FORMAT`.
 const HEAD_FORMAT: &str = "ams-row-delta-head/1";
@@ -160,6 +193,20 @@ pub struct Shipping {
     pub deep_classes: Vec<(String, Vec<String>)>,
 }
 
+/// What the table gates read of a configuration's head line, as the module docstring says.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GateTable {
+    /// How many rules the line holds.
+    pub rules: usize,
+    /// The SHA-256 of the settlement table (`settlement-<config>.tsv`) that holds those rules, as the kernel writes it beside the head line (`artifacts::settlement_tsv`).
+    pub settlement: String,
+    pub certificates: Vec<Vec<String>>,
+    pub imports: Vec<Import>,
+}
+
+/// One imported window (`table.DecisionTable.imports`).
+pub type Import = [String; 8];
+
 fn shape(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
@@ -228,7 +275,7 @@ fn check_part(value: &Value, what: &str, name: &str) -> Result<(), String> {
 fn head_line(paths: &TablePaths, inputs: &str) -> Result<String, String> {
     let head_path = paths.head.as_str();
     let text =
-        std::fs::read_to_string(head_path).map_err(|error| format!("{head_path}: {error}"))?;
+        read_regular_text(Path::new(head_path)).map_err(|error| format!("{head_path}: {error}"))?;
     let value: Value =
         serde_json::from_str(&text).map_err(|error| format!("{head_path}: not JSON: {error}"))?;
     let at = |error: String| format!("{head_path}: {error}");
@@ -296,7 +343,8 @@ fn head_line(paths: &TablePaths, inputs: &str) -> Result<String, String> {
             file_name(head_file)
         )));
     }
-    let raw = std::fs::read(head_file).map_err(|error| format!("{head_file}: {error}"))?;
+    let raw =
+        read_regular(Path::new(head_file)).map_err(|error| format!("{head_file}: {error}"))?;
     let digest: String = sha2::Sha256::digest(&raw)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -315,13 +363,14 @@ fn head_line(paths: &TablePaths, inputs: &str) -> Result<String, String> {
     Ok(line)
 }
 
-/// What one head line holds, `line` with its newline: read as it streams and held to the module docstring's form, `config` and the stamp `inputs`, a refusal naming it `name`. `labels` is [`read_table`]'s.
+/// What one head line holds, `line` with its newline: read as it streams and held to the module docstring's form, `config` and the stamp `inputs`, a refusal naming it `name`. `labels` is [`read_table`]'s, and with `gates` what a [`GateTable`] holds is kept.
 fn read_line(
     line: &str,
     name: &str,
     config: &str,
     inputs: &str,
     labels: Option<&mut Labels>,
+    gates: bool,
 ) -> Result<head_line::Line, String> {
     let Some(body) = line.strip_suffix('\n').filter(|body| !body.contains('\n')) else {
         return Err(format!("{name} is not one line"));
@@ -335,6 +384,7 @@ fn read_line(
         &mut reader,
         head_line::LineVisitor {
             labels,
+            gates: gates.then_some(config),
             line: head_line::Line::default(),
         },
     )
@@ -368,8 +418,21 @@ pub fn head_line_rules(
 ) -> Result<usize, String> {
     let line = std::str::from_utf8(line)
         .map_err(|error| format!("{name}: the head line is not UTF-8: {error}"))?;
-    let read = read_line(line, name, config, inputs, None)?;
+    let read = read_line(line, name, config, inputs, None, false)?;
     Ok(read.rules.map_or(0, |rules| rules.count))
+}
+
+/// Reads what the table gates need of one configuration's tables, its head and its head file checked as [`read_table`] checks them. Its join table is not read.
+pub fn read_gate_table(paths: &TablePaths, inputs: &str) -> Result<GateTable, String> {
+    let line = head_line(paths, inputs)?;
+    let read = read_line(&line, &paths.head_file, &paths.config, inputs, None, true)?;
+    let rules = read.rules.unwrap_or_default();
+    Ok(GateTable {
+        rules: rules.count,
+        settlement: rules.settlement,
+        certificates: read.certificates,
+        imports: read.imports,
+    })
 }
 
 /// Reads one configuration's tables, as the module docstring says: what its head line holds, and its join table. `inputs` is the stamp the build's heads must carry. With `labels`, it also keeps what the emission reads ([`Shipping`]), its labels interned there.
@@ -380,7 +443,7 @@ pub fn read_table(
 ) -> Result<(Table, JoinTable, Option<Shipping>), String> {
     let line = head_line(paths, inputs)?;
     let head_file = paths.head_file.as_str();
-    let mut read = read_line(&line, head_file, &paths.config, inputs, labels)?;
+    let mut read = read_line(&line, head_file, &paths.config, inputs, labels, false)?;
     drop(line);
     let shipping = read.shipping.take();
     let (Some(cells), Some(rules), Some(cited)) = (read.cells, read.rules, read.cited) else {
@@ -400,7 +463,7 @@ pub fn read_table(
             labels
         })
     });
-    let text = std::fs::read_to_string(&paths.joins)
+    let text = read_regular_text(Path::new(&paths.joins))
         .map_err(|error| format!("{}: {error}", paths.joins))?;
     let joins = ams_kernel::artifacts::read_join_tsv(&text)
         .map_err(|error| format!("{}: {error}", paths.joins))?;
@@ -434,8 +497,9 @@ mod head_line {
     use serde::de::{
         self, Deserialize, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
     };
+    use sha2::Digest as _;
 
-    use super::{Labels, Rule, Shipping, beside_position};
+    use super::{Import, Labels, Rule, Shipping, admissible_label, beside_position};
 
     /// The keys the line held, in order, and the values its reader reads.
     #[derive(Default)]
@@ -449,11 +513,16 @@ mod head_line {
         pub beside: [Option<Vec<String>>; 6],
         /// What the emission reads, when the reader was handed a label pool.
         pub shipping: Option<Shipping>,
+        /// What the table gates read, when the reader was asked for it.
+        pub certificates: Vec<Vec<String>>,
+        pub imports: Vec<Import>,
     }
 
     /// Reads the line's object, refusing a key it holds twice and skipping the values of the keys its reader does not read. With `labels`, it keeps the rules whole and the keys only the emission reads.
     pub struct LineVisitor<'l> {
         pub labels: Option<&'l mut Labels>,
+        /// The configuration whose settlement table the rules are hashed as, when the table gates read the line.
+        pub gates: Option<&'l str>,
         pub line: Line,
     }
 
@@ -467,6 +536,7 @@ mod head_line {
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Line, A::Error> {
             let LineVisitor {
                 mut labels,
+                gates,
                 mut line,
             } = self;
             if labels.is_some() {
@@ -496,11 +566,21 @@ mod head_line {
                                 .into_iter()
                                 .map(|id| pool.name(id).to_owned())
                                 .collect(),
+                            settlement: String::new(),
                         });
                         shipping.rules = kept;
                     }
-                    ("rules", None) => line.rules = Some(map.next_value()?),
+                    ("rules", None) => {
+                        line.rules = Some(match gates {
+                            Some(config) => map.next_value_seed(SettlementRules { config })?,
+                            None => map.next_value()?,
+                        });
+                    }
                     ("cited_provenance", _) => line.cited = Some(map.next_value()?),
+                    ("certificates", _) if gates.is_some() => {
+                        line.certificates = map.next_value()?
+                    }
+                    ("imports", _) if gates.is_some() => line.imports = map.next_value()?,
                     ("fold_order", Some(shipping)) => shipping.fold_order = map.next_value()?,
                     ("buckets", Some(shipping)) => shipping.buckets = map.next_value()?,
                     ("deep_classes", Some(shipping)) => {
@@ -543,6 +623,8 @@ mod head_line {
     pub struct Rules {
         pub count: usize,
         pub provenance: Vec<String>,
+        /// [`super::GateTable::settlement`], when the table gates read the line, which leaves the provenance out.
+        pub settlement: String,
     }
 
     impl<'de> Deserialize<'de> for Rules {
@@ -566,6 +648,105 @@ mod head_line {
             }
             deserializer.deserialize_seq(RulesVisitor)
         }
+    }
+
+    /// The rules hashed as `config`'s settlement table: the comment that names the configuration, the column line, and each rule's row (`artifacts::settlement_tsv`).
+    struct SettlementRules<'c> {
+        config: &'c str,
+    }
+
+    impl<'de> DeserializeSeed<'de> for SettlementRules<'_> {
+        type Value = Rules;
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Rules, D::Error> {
+            deserializer.deserialize_seq(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for SettlementRules<'_> {
+        type Value = Rules;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a list of rules")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Rules, A::Error> {
+            let mut hash = sha2::Sha256::new();
+            hash.update(format!("# settlement table, config {}\n", self.config));
+            hash.update("input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n");
+            let mut count = 0;
+            while let Some(rule) = seq.next_element::<RuleFields>()? {
+                hash.update(settlement_row(&rule).map_err(de::Error::custom)?);
+                count += 1;
+            }
+            Ok(Rules {
+                count,
+                provenance: Vec::new(),
+                settlement: hash
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            })
+        }
+    }
+
+    type RuleSlot = Option<Vec<String>>;
+    /// A rule's nine fields, as [`Rules`] lists them.
+    type RuleFields = (
+        String,
+        RuleSlot,
+        RuleSlot,
+        RuleSlot,
+        RuleSlot,
+        RuleSlot,
+        String,
+        Vec<String>,
+        bool,
+    );
+
+    /// A rule's row of the settlement table: the input, the slots, the outcome, whether it is joint, and its provenance with each pointer once and none that is empty.
+    fn settlement_row(rule: &RuleFields) -> Result<String, String> {
+        let (input, back, one, two, three, four, outcome, provenance, joint) = rule;
+        let mut row = String::new();
+        let mut put = |label: &str, end: char| {
+            if !admissible_label(label) {
+                return Err(format!(
+                    "names the label {label:?}, which is not printable ASCII free of spaces, quotation marks and backslashes, as every glyph name is"
+                ));
+            }
+            row.push_str(label);
+            row.push(end);
+            Ok(())
+        };
+        put(input, '\t')?;
+        for slot in [back, one, two, three, four] {
+            let Some(members) = slot else {
+                put("-", '\t')?;
+                continue;
+            };
+            let Some((last, rest)) = members.split_last() else {
+                return Err(
+                    "holds a rule whose slot is an empty list, which the kernel writes as null"
+                        .to_owned(),
+                );
+            };
+            for member in rest {
+                put(member, ' ')?;
+            }
+            put(last, '\t')?;
+        }
+        put(outcome, '\t')?;
+        put(if *joint { "joint" } else { "-" }, '\t')?;
+        let mut pointers: Vec<&str> = Vec::new();
+        for pointer in provenance {
+            if !pointer.is_empty() && !pointers.contains(&pointer.as_str()) {
+                pointers.push(pointer);
+            }
+        }
+        row.push_str(&pointers.join("; "));
+        row.push('\n');
+        Ok(row)
     }
 
     /// One rule's provenance.
@@ -955,6 +1136,96 @@ mod tests {
                     "is not the head file its head records: the build that wrote it never committed"
                 )
         );
+    }
+
+    /// The gates' reading keeps the certificates and the imports, each empty where the line lacks it, and refuses an import of another length, a certificate that is no list of strings and either key held twice; the join table is not read.
+    #[test]
+    fn a_head_read_for_the_gates_keeps_its_certificates_and_its_imports() {
+        let imported = r#"["a","b","c","d","e","f","g","default"]"#;
+        let line = LINE.replace(
+            "\"certificates\":[[]]",
+            &format!("\"certificates\":[[\"qsIt\",\"space\"]],\"imports\":[{imported}]"),
+        );
+        let paths = written("gates", &line, "stamp");
+        std::fs::remove_file(&paths.joins).expect("there");
+        let table = read_gate_table(&paths, "stamp").expect("reads");
+        assert_eq!(table.rules, 1);
+        assert_eq!(table.certificates, [["qsIt", "space"]]);
+        assert_eq!(
+            table.imports,
+            [["a", "b", "c", "d", "e", "f", "g", "default"]]
+        );
+        let plain = LINE.replace("\"certificates\":[[]],", "");
+        let table =
+            read_gate_table(&written("gates-bare", &plain, "stamp"), "stamp").expect("reads");
+        assert_eq!(
+            (table.rules, table.certificates.len(), table.imports.len()),
+            (1, 0, 0)
+        );
+        for (name, from, to, said) in [
+            (
+                "seven",
+                imported,
+                r#"["a","b","c","d","e","f","g"]"#,
+                "does not read",
+            ),
+            (
+                "nine",
+                imported,
+                r#"["a","b","c","d","e","f","g","h","i"]"#,
+                "does not read",
+            ),
+            ("number", r#"["qsIt","space"]"#, "[1]", "does not read"),
+            (
+                "certificates-twice",
+                "\"imports\"",
+                "\"certificates\":[],\"imports\"",
+                "holds \"certificates\" twice",
+            ),
+            (
+                "imports-twice",
+                "\"imports\"",
+                "\"imports\":[],\"imports\"",
+                "holds \"imports\" twice",
+            ),
+        ] {
+            let paths = written(&format!("gates-{name}"), &line.replace(from, to), "stamp");
+            let refused = read_gate_table(&paths, "stamp").expect_err(name);
+            assert!(refused.contains(said), "{refused}");
+        }
+    }
+
+    /// The gates' reading hashes the rules as the settlement table that holds them, a joint rule and a repeated or empty provenance pointer included, and refuses a rule no row of one could hold.
+    #[test]
+    fn a_head_read_for_the_gates_names_the_settlement_table_it_goes_with() {
+        let sha256 = |text: &str| -> String {
+            let digest = sha2::Sha256::digest(text.as_bytes());
+            digest.iter().map(|byte| format!("{byte:02x}")).collect()
+        };
+        let rule = r#"["qsIt",null,["a","b"],null,null,null,"out",["p","q"],false]"#;
+        let two = LINE.replace(
+            rule,
+            &format!(
+                r#"{rule},["b",["a"],null,null,null,["a","b","out"],"b",["q","","q","p"],true]"#
+            ),
+        );
+        let table = read_gate_table(&written("gates-rows", &two, "stamp"), "stamp").expect("reads");
+        assert_eq!(table.rules, 2);
+        assert_eq!(
+            table.settlement,
+            sha256(
+                "# settlement table, config default\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsIt\t-\ta b\t-\t-\t-\tout\t-\tp; q\nb\ta\t-\t-\t-\ta b out\tb\tjoint\tq; p\n"
+            )
+        );
+        for (name, slot, said) in [
+            ("spaced", r#"["a b"]"#, "names the label \"a b\""),
+            ("empty", "[]", "whose slot is an empty list"),
+        ] {
+            let line = LINE.replace(r#"["a","b"],null"#, &format!("{slot},null"));
+            let paths = written(&format!("gates-{name}"), &line, "stamp");
+            let refused = read_gate_table(&paths, "stamp").expect_err(name);
+            assert!(refused.contains(said), "{refused}");
+        }
     }
 
     /// With a label pool, each rule is kept whole with its labels interned once across tables, the fold order, the buckets and the deep classes beside them, each empty where the head lacks it; the glyph chain's own reading is the same.

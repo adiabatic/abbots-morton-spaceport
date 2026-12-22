@@ -127,7 +127,7 @@ pub enum Ready {
     Late,
 }
 
-/// Waits until `end` can be read, or with `writing` written (a pipe then takes 512 bytes at least without blocking), until `wake` is woken, or until `limit` passes, whichever is first; the wake is looked at first.
+/// Waits until `end` can be read, or with `writing` written (a pipe then takes 512 bytes at least without blocking), until `wake` is woken, or until `limit` passes. A woken wake is told before a limit that has passed, and that before an end that is ready, so a caller that waits again and again within one deadline, each time for what is left of it, reads and writes nothing past it, however much there is to read or room to write.
 pub fn wait_ready(
     end: BorrowedFd<'_>,
     writing: bool,
@@ -162,11 +162,12 @@ pub fn wait_ready(
             }
         } else if wake.is_some() && asked[1].revents != 0 {
             return Ok(Ready::Woken);
-        } else if asked[0].revents != 0 {
-            return Ok(Ready::Now);
         }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(Ready::Late);
+        }
+        if ready > 0 && asked[0].revents != 0 {
+            return Ok(Ready::Now);
         }
     }
 }
@@ -515,6 +516,12 @@ mod tests {
     #[test]
     #[allow(clippy::zombie_processes)] // reaped by its pid
     fn a_child_inherits_the_named_descriptors_alone() {
+        // A test run that ignores the signal hands that on.
+        let mut ignores = Command::new("sh");
+        ignores.args(["-c", "kill -TERM $$; exit 0"]);
+        if ignores.status().expect("runs").success() {
+            return;
+        }
         let (named, named_write) = pipe().expect("a pipe");
         let (other, _other_write) = pipe().expect("a pipe");
         let blocked = std::thread::spawn(move || {
@@ -537,7 +544,7 @@ mod tests {
         drop(named_write);
     }
 
-    /// A wait on a pipe ends when the pipe is ready, when its limit passes and when its wake is woken; a source and a sink whose wake is woken refuse, and a woken wake stays so.
+    /// A wait on a pipe ends when the pipe is ready, when its limit passes, whether or not the pipe is ready by then, and when its wake is woken; a source and a sink whose wake is woken refuse, and a woken wake stays so.
     #[test]
     fn a_wait_on_a_pipe_ends_at_its_limit_or_when_woken() {
         let wake = Wake::new().expect("a pipe");
@@ -549,9 +556,14 @@ mod tests {
             Ready::Late
         );
         assert!(began.elapsed() >= Duration::from_millis(30));
+        let ample = Some(Duration::from_secs(60));
         assert_eq!(
-            wait_ready(write.as_fd(), true, Some(&wake), short).expect("polled"),
+            wait_ready(write.as_fd(), true, Some(&wake), ample).expect("polled"),
             Ready::Now
+        );
+        assert_eq!(
+            wait_ready(write.as_fd(), true, Some(&wake), Some(Duration::ZERO)).expect("polled"),
+            Ready::Late
         );
         let mut sink = PipeSink::new(write, &wake).expect("a sink");
         sink.write_all(b"held").expect("written");

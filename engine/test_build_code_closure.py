@@ -8,7 +8,7 @@ The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its
 
 `artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules, comments and literals, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them. `fault_kit.READBACK_CRATE_FILES` is read-back's half, which holds the compiled font to that plan, and the fault kit's read-back gate covers it too; a check holds it to the closure of `engine/build-rs/src/readback.rs` the same way.
 
-`ams-build after-tables` (`engine/build-rs/src/after_tables.rs`) runs the glyph chain's stages, writes the fonts they compile and reads them back in one process. Its module is in the conformance and deep-sweep keys beside the binary's entry (`artifact_cycle.AFTER_TABLES_CRATE_FILE`), a check holds every module of the crate that calls the compile's writer to those keys, and another holds read-back inside that process as apart from the compile as it is in a process of its own: the run's read-back module reaches read-back's closure alone, and the run names no module of read-back's but through it. Another check holds the crate's unsafe code to its peak-memory module and its table build's process calls, by every line of every source that holds the keyword or names the lint, test modules included. A last pair holds the table build's driver (`engine/build-rs/src/table_build.rs`) apart from the glyph chain, the compile and read-back, so an edit to those is none to it, and holds its copies of the sweep crate's process calls to the sweep crate's text.
+`ams-build after-tables` (`engine/build-rs/src/after_tables.rs`) runs the glyph chain's stages, writes the fonts they compile and reads them back in one process. Its module is in the conformance and deep-sweep keys beside the binary's entry (`artifact_cycle.AFTER_TABLES_CRATE_FILE`), a check holds every module of the crate that calls the compile's writer to those keys, and another holds read-back inside that process as apart from the compile as it is in a process of its own: the run's read-back module reaches read-back's closure alone, and the run names no module of read-back's but through it. Another check holds the crate's unsafe code to its peak-memory module and its table build's process calls, by every line of every source that holds the keyword or names the lint, test modules included. A last pair holds the table build's driver (`engine/build-rs/src/table_build.rs`) apart from the glyph chain, the compile and read-back, so an edit to those is none to it, and holds its copies of the sweep crate's process calls to the sweep crate's text. The ligature outgoing check (`engine/build-rs/src/outgoing.rs`) is held apart from them the same way, and every kernel the crate starts to the one function that starts it under the relink lock, with its limits and its stops.
 
 `TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
 """
@@ -1018,6 +1018,40 @@ def test_the_table_build_s_driver_reaches_none_of_the_glyph_chain():
     } <= (closure)
     for step in ("glyph_chain", "after_tables", "compile", "emit", "readback", "kern_inventory", "mint"):
         assert f"{root}/{step}.rs" not in closure, step
+
+
+def test_the_outgoing_check_s_driver_reaches_none_of_the_glyph_chain():
+    """The ligature outgoing check's driver reaches the table build's modules, which start and watch its kernel, and no step that makes the font, which a build makes only once the check has passed."""
+    root = "engine/build-rs/src"
+    closure = _crate_closure("outgoing")
+    assert {
+        f"{root}/{name}.rs" for name in ("kernel_proc", "outgoing", "table_build", "table_build/ask")
+    } <= (closure)
+    for step in (
+        "glyph_chain",
+        "after_tables",
+        "compile",
+        "emit",
+        "readback",
+        "kern_inventory",
+        "table_gates",
+    ):
+        assert f"{root}/{step}.rs" not in closure, step
+
+
+def test_every_kernel_is_started_in_one_place():
+    """Outside its test modules the build crate names `std::process::Command` in two modules: `kernel_proc`, whose `spawn` hands a child its descriptors, and `table_build/kernel_run`, the one caller of it, so no command starts a kernel without the relink lock, the limits and the stops that module holds a child to."""
+    root = "engine/build-rs/src"
+    naming, spawning = set(), set()
+    for path in BUILD_CRATE_SOURCES.rglob("*.rs"):
+        code = _code_text(path.read_text(encoding="utf-8"))
+        name = path.relative_to(REPO_ROOT).as_posix()
+        if re.search(r"\bCommand\b", code):
+            naming.add(name)
+        if re.search(r"\bkernel_proc::spawn\b", code):
+            spawning.add(name)
+    assert naming == {f"{root}/kernel_proc.rs", f"{root}/table_build/kernel_run.rs"}
+    assert spawning == {f"{root}/table_build/kernel_run.rs"}
 
 
 # The process calls the two crates each hold a copy of.

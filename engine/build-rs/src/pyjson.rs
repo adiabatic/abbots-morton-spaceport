@@ -103,7 +103,6 @@ pub fn push_compact(out: &mut String, value: &Json) {
 }
 
 /// `value` in the compact form.
-#[cfg(test)]
 pub fn compact(value: &Json) -> String {
     let mut out = String::new();
     push_compact(&mut out, value);

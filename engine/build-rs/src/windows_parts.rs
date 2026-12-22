@@ -46,7 +46,7 @@ mod gz;
 use std::collections::BTreeMap;
 use std::fs::{File, Metadata};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -54,6 +54,7 @@ use serde_json::{Map, Value};
 use sha2::Digest as _;
 
 use crate::pyjson::{self, Json};
+use crate::tables;
 
 pub use gz::{GzReader, GzWriter};
 
@@ -157,7 +158,7 @@ impl FileId {
     }
 
     /// The file a reader of `path` opens, or `None` when there is none.
-    fn at(path: &Path) -> Result<Option<Self>, Error> {
+    pub fn at(path: &Path) -> Result<Option<Self>, Error> {
         match std::fs::metadata(path) {
             Ok(found) => Ok(Some(Self::of(&found))),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -606,7 +607,7 @@ pub fn parse_head(raw: &[u8], output: &str) -> Result<Head, Error> {
 /// `row_delta.read_head`: the head of `output` under `directory`, or `None` when there is none.
 pub fn read_head(directory: &Path, output: &str) -> Result<Option<Head>, Error> {
     let path = head_path(directory, output);
-    match std::fs::read(&path) {
+    match tables::read_regular(&path) {
         Ok(raw) => parse_head(&raw, output).map(Some),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Error::io(&path, error)),
@@ -629,7 +630,7 @@ fn sha256_of(source: &mut impl Read) -> std::io::Result<String> {
 
 /// `row_delta.file_sha256`.
 pub fn file_sha256(path: &Path) -> Result<String, Error> {
-    File::open(path)
+    tables::open_regular(path)
         .and_then(|mut file| sha256_of(&mut file))
         .map_err(|error| Error::io(path, error))
 }
@@ -647,7 +648,7 @@ pub fn open_parts(directory: &Path, head: &Head, sha256: bool) -> Result<OpenPar
     let (mut handles, mut files) = (Vec::new(), Vec::new());
     for part in head.parts() {
         let path = directory.join(&part.name);
-        let mut handle = match File::open(&path) {
+        let mut handle = match tables::open_regular(&path) {
             Ok(handle) => handle,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(Error::Head(format!("{} is missing", part.name)));
@@ -684,7 +685,7 @@ pub fn open_parts(directory: &Path, head: &Head, sha256: bool) -> Result<OpenPar
 
 /// The SHA-256 of the file at `path`, and which file it was as its read began, so that a write during or after the read shows as another.
 pub fn hashed_file(path: &Path) -> Result<(String, FileId), Error> {
-    let mut file = File::open(path).map_err(|error| Error::io(path, error))?;
+    let mut file = tables::open_regular(path).map_err(|error| Error::io(path, error))?;
     let found = file.metadata().map_err(|error| Error::io(path, error))?;
     let digest = sha256_of(&mut file).map_err(|error| Error::io(path, error))?;
     Ok((digest, FileId::of(&found)))
@@ -738,7 +739,11 @@ impl Counts {
         let Some(path) = &self.path else {
             return;
         };
-        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .append(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        {
             let _ = file.write_all(line.as_bytes());
         }
     }
@@ -953,7 +958,7 @@ fn claim_text(run: &str, output: &str) -> String {
 
 /// The output a claim file holds for `run`: `None` when the file is missing, does not parse or holds another run's claim, which each count as no claim, and otherwise the holder, itself `None` when the claim names no output.
 fn read_claim(path: &Path, run: &str) -> Result<Option<Option<String>>, Error> {
-    let raw = match std::fs::read(path) {
+    let raw = match tables::read_regular(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(Error::io(path, error)),
@@ -1330,7 +1335,7 @@ fn head_file_bytes(directory: &Path, config: &str, head: &Head) -> Result<Vec<u8
         )));
     };
     let path = directory.join(&name);
-    let raw = std::fs::read(&path).map_err(|error| Error::io(&path, error))?;
+    let raw = tables::read_regular(&path).map_err(|error| Error::io(&path, error))?;
     if recorded.get("size").and_then(Value::as_u64) != Some(raw.len() as u64)
         || recorded.get("sha256").and_then(Value::as_str)
             != Some(hex(&sha2::Sha256::digest(&raw)).as_str())

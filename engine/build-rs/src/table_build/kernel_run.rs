@@ -1,15 +1,15 @@
-//! One `ams-kernel build-tables` process ([`run`]), as `kernel_exec.build_table_files` runs it under `kernel_exec.stream_payloads`: spawned under its relink lock, the spec dump and every prior part fed to it through pipes it inherits, each configuration's window payload taken from a pipe as it writes it ([`Taker`]), its stdout and stderr drained, its exit waited for, its peaks read and its answer held to what was asked.
+//! One process of the kernel ([`execute`]), and the one a table build runs, `ams-kernel build-tables` ([`run`]), as `kernel_exec.build_table_files` runs it under `kernel_exec.stream_payloads`: spawned under its relink lock, the spec dump and every prior part fed to it through pipes it inherits, each configuration's window payload taken from a pipe as it writes it ([`Taker`]), its stdout and stderr drained, its exit waited for, its peaks read and its answer held to what was asked.
 //!
-//! **The pipes.** Each input is a pipe whose read end the kernel opens as `/dev/fd/<number>`, with a thread of this process writing it; each payload is a pipe whose write end the kernel opens so, with a thread reading it. Nothing goes through the disk. This process closes its copies of the kernel's ends right after the spawn, so a feeder meets a broken pipe when the kernel exits early and a payload ends when it exits. A feeder whose pipe breaks ends quietly, since the kernel's exit says why; a kernel that exits 0 all the same did not read what it was given, which fails the run.
+//! **The pipes.** Each input is a pipe whose read end the kernel opens as `/dev/fd/<number>`, with a thread of this process writing it; each payload is a pipe whose write end the kernel opens so, with a thread reading it. Nothing goes through the disk. This process closes its copies of the kernel's ends right after the spawn, so a feeder meets a broken pipe when the kernel exits early and a payload ends when it exits. A feeder whose pipe breaks ends quietly, since the kernel's exit says why; after an exit of 0 a broken pipe fails the run, since some of that input had not gone into the pipe when the kernel closed it. That is all a feeder can tell: an input that fits in what the pipe holds is written whole whether or not the kernel reads it, so what the kernel did with its inputs is for its answer to show.
 //!
-//! **The waits.** The calling thread waits for all of it at once, by the events the other threads send, and every wait has a limit ([`Limits`]). The kernel has [`Limits::kernel`] to exit, and [`Limits::grace`] once it has closed its stdout and its stderr, so one that closes its pipes and stays alive does not hold the run. Past either it is killed. Once it has exited its pipes have the grace to end, since another process may hold them open, and then every thread still waiting on one is woken and gives up ([`Wake`]). A killed kernel that does not exit within the grace, or a thread that does not end once woken, ends this process with a message ([`Watch::abandon`]): nothing else would return.
+//! **The waits.** The calling thread waits for all of it at once, by the events the other threads send, and every wait for the kernel, for its pipes and for the relink lock has a limit ([`Limits`]). What the system does for the run itself has none: a read of a regular file, which every table file and the relink lock must be ([`crate::tables::open_regular`], [`relink_shared`]), and the start of the kernel's process, which holds up no stop ([`Watch::start_child`]). The kernel has [`Limits::kernel`] to exit, and [`Limits::grace`] once it has closed its stdout and its stderr, so one that closes its pipes and stays alive does not hold the run. Past either it is killed. Once it has exited its pipes have the grace to end, since another process may hold them open, and then every thread still waiting on one is woken and gives up ([`Wake`]). A killed kernel that does not exit within the grace, or a thread that does not end once woken, ends this process with a message ([`Watch::abandon`]): nothing else would return.
 //!
 //! **What ends it early.** A stop signal kills the kernel and wakes every thread ([`Watch`]). A payload's reader or a feeder that fails (a full disk, a payload that is not one) kills the kernel, where `kernel_exec` leaves it to meet its broken pipe: the build is lost either way, and the kernel holds gigabytes. The kill waits a moment ([`SETTLES`]), since a kernel that is ending by itself fails its readers too, and its own exit says more.
 //!
-//! **Which failure is told.** A stop, before anything else. Then a wait for the kernel or a reap of it that failed, by its cause, after which no signal is sent to its pid. Then an exit of the kernel's own that is not 0, with its stderr, and beside it the first reader or feeder that failed, which may be its cause (a pipe the kernel found closed) or its effect (a payload it cut short). Then what the kernel was killed for, with what it had written on stderr. After a clean exit: a feeder that failed, an input left unread, a reader that failed, a line on stderr that is no `[t]` line, and an answer that is not what was asked ([`parse_answer`]).
+//! **Which failure is told.** A stop, before anything else. Then a wait for the kernel or a reap of it that failed, by its cause, after which no signal is sent to its pid. Then an exit of the kernel's own that is not 0, with its stderr, and beside it the first reader or feeder that failed, which may be its cause (a pipe the kernel found closed) or its effect (a payload it cut short). Then what the kernel was killed for, with what it had written on stderr. After a clean exit: a feeder that failed, an input whose pipe broke, a reader that failed, a line on stderr that is no `[t]` line, and an answer that is not what was asked ([`parse_answer`]). A verb may name phrases of a finding, an answer the kernel gives by an exit that is not 0 ([`Child::findings`]): such an exit is no failure, unless the run killed the kernel or a feeder failed, since what the kernel found is then of an input cut short. A phrase that stands in an argument, a directory's name say, is no finding where the kernel's message repeats that argument ([`finds`]).
 
 use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufReader, Read as _, Write as _};
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -84,13 +84,16 @@ enum Event {
     Stderr(std::io::Result<Vec<u8>>),
     /// The payload of the configuration at this place.
     Taken(usize, Result<Taken, String>),
-    /// The input this names, and whether the kernel took it all.
+    /// The input this names, and whether all of it went into the pipe.
     Fed(String, Result<bool, String>),
 }
 
 /// An input the kernel reads through a pipe.
-enum Input<'a> {
-    Spec(&'a [u8]),
+pub enum Input<'a> {
+    Bytes(&'a [u8]),
+    /// What a gzip file unpacks to, all of it.
+    Whole(std::fs::File),
+    /// The rows of one part of a windows head, the lines before them checked and left out.
     Part {
         head: Box<Head>,
         number: usize,
@@ -98,10 +101,13 @@ enum Input<'a> {
     },
 }
 
-/// Waits for the relink lock at `path`, shared, as long as `limit` allows.
+/// Waits for the relink lock at `path`, shared, as long as `limit` allows. Anything there but a regular file is refused before each try, since opening a pipe to write it waits for a reader.
 pub fn relink_shared(path: &Path, limit: Duration, watch: &Watch) -> Result<Shared, Failure> {
     let deadline = Instant::now() + limit;
     loop {
+        if std::fs::metadata(path).is_ok_and(|found| !found.is_file()) {
+            return Err(format!("{}: not a regular file", path.display()).into());
+        }
         if let Some(held) = kernel_proc::try_shared(path)? {
             return Ok(held);
         }
@@ -146,7 +152,7 @@ pub fn check_binary(kernel: &Path, binary: Option<&str>) -> Result<(), Failure> 
     )))
 }
 
-/// Feeds one input to the kernel, and returns whether the kernel took all of it: a broken pipe is an answer and any other refusal an error.
+/// Feeds one input to the kernel's pipe, and returns whether all of it went in, read there or not: a broken pipe is an answer and any other refusal an error.
 fn feed(input: Input<'_>, sink: &mut PipeSink<'_>) -> Result<bool, String> {
     let taken = |written: std::io::Result<()>| match written {
         Ok(()) => Ok(true),
@@ -154,7 +160,11 @@ fn feed(input: Input<'_>, sink: &mut PipeSink<'_>) -> Result<bool, String> {
         Err(error) => Err(error.to_string()),
     };
     match input {
-        Input::Spec(bytes) => taken(sink.write_all(bytes)),
+        Input::Bytes(bytes) => taken(sink.write_all(bytes)),
+        Input::Whole(handle) => {
+            let mut stream = BufReader::with_capacity(CHUNK, GzReader::new(handle));
+            feed_rest(&mut stream, |held| taken(sink.write_all(held)))
+        }
         Input::Part {
             head,
             number,
@@ -167,22 +177,30 @@ fn feed(input: Input<'_>, sink: &mut PipeSink<'_>) -> Result<bool, String> {
             let mut stream = BufReader::with_capacity(CHUNK, GzReader::new(handle));
             windows_parts::strip_header(&mut stream, &head, number, &name)
                 .map_err(|error| error.to_string())?;
-            loop {
-                let held = match stream.fill_buf() {
-                    Ok(held) => held,
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(error.to_string()),
-                };
-                if held.is_empty() {
-                    return Ok(true);
-                }
-                if !taken(sink.write_all(held))? {
-                    return Ok(false);
-                }
-                let count = held.len();
-                stream.consume(count);
-            }
+            feed_rest(&mut stream, |held| taken(sink.write_all(held)))
         }
+    }
+}
+
+/// Hands everything `stream` still holds to `give`, until it is refused.
+fn feed_rest(
+    stream: &mut impl std::io::BufRead,
+    mut give: impl FnMut(&[u8]) -> Result<bool, String>,
+) -> Result<bool, String> {
+    loop {
+        let held = match stream.fill_buf() {
+            Ok(held) => held,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        if held.is_empty() {
+            return Ok(true);
+        }
+        if !give(held)? {
+            return Ok(false);
+        }
+        let count = held.len();
+        stream.consume(count);
     }
 }
 
@@ -236,6 +254,49 @@ impl Gathered {
     }
 }
 
+/// A process of the kernel, ready to start.
+pub struct Child<'a, 'w> {
+    pub verb: &'a str,
+    pub kernel: &'a Path,
+    pub relink_lock: &'a Path,
+    /// The SHA-256 the binary must have, when something names one.
+    pub binary: Option<&'a str>,
+    pub arguments: Vec<OsString>,
+    /// Whether it runs under [`ALLOCATOR`].
+    pub allocator: bool,
+    /// Its standard input, which is empty without one.
+    pub stdin: Option<OwnedFd>,
+    /// Its ends of the pipes its arguments name.
+    pub theirs: Vec<OwnedFd>,
+    /// What is written into each pipe it reads, its standard input among them.
+    pub feeds: Vec<(String, Input<'a>, PipeSink<'w>)>,
+    pub wake: &'w Wake,
+    pub limits: Limits,
+    /// Phrases of the stderr of an exit that is not 0 which make it an answer ([`Ended::finding`]).
+    pub findings: &'a [&'a str],
+}
+
+/// The payloads a child writes into pipes: each one's configuration, its pipe and what takes it.
+pub struct Payloads<'a, 'r, 'w> {
+    pub configs: &'a [String],
+    pub sources: Vec<PipeSource<'w>>,
+    pub takers: Vec<Taker<'r>>,
+    pub counts: &'a Counts,
+}
+
+/// How a child ended that nothing went wrong with.
+pub struct Ended {
+    /// What it found, its stderr, when it exited with a status that is not 0 and one of [`Child::findings`].
+    pub finding: Option<String>,
+    pub stdout: Vec<u8>,
+    /// Its stderr, trimmed.
+    pub errors: String,
+    /// Each payload that was taken; every one is after a clean exit.
+    taken: Vec<Option<Taken>>,
+    pub resident: u64,
+    pub footprint: Option<u64>,
+}
+
 /// Runs the kernel over `call`, each payload taken by its place in `takers`, and returns what it answered once everything it was given and wrote is accounted for. The routes among `takers` are left for the caller to commit or give up.
 pub fn run(
     call: &Call<'_>,
@@ -245,7 +306,7 @@ pub fn run(
 ) -> Result<Ran, Failure> {
     let failed = |error: std::io::Error| Failure::Error(format!("the kernel's pipes: {error}"));
     let wake = Wake::new().map_err(failed)?;
-    let mut inputs = vec![("spec".to_owned(), None, Input::Spec(call.spec))];
+    let mut inputs = vec![("spec".to_owned(), None, Input::Bytes(call.spec))];
     let mut takers = takers;
     for (taker, config) in takers.iter_mut().zip(call.configs) {
         let Taker::Route(route) = taker else {
@@ -304,21 +365,89 @@ pub fn run(
         arguments.push(format!("--scratch-beside-default={count}").into());
     }
     arguments.push("--timings".into());
+    let child = Child {
+        verb: "build-tables",
+        kernel: call.kernel,
+        relink_lock: call.relink_lock,
+        binary: call.binary,
+        arguments,
+        allocator: true,
+        stdin: None,
+        theirs,
+        feeds,
+        wake: &wake,
+        limits: call.limits,
+        findings: &[],
+    };
+    let payloads = Payloads {
+        configs: call.configs,
+        sources,
+        takers,
+        counts,
+    };
+    let ended = execute(child, payloads, watch)?;
+    let timings = timing_lines("build-tables", &ended.errors)?;
+    let answers = parse_answer(&ended.stdout, call.configs)?;
+    let taken: Option<Vec<Taken>> = ended.taken.into_iter().collect();
+    let taken =
+        taken.ok_or_else(|| Failure::Error("a payload's reader told nothing".to_owned()))?;
+    for ((config, answer), taken) in call.configs.iter().zip(&answers).zip(&taken) {
+        if taken.received != answer.windows_bytes {
+            return Err(Failure::Error(format!(
+                "{config}: the window payload's reader received {} bytes where the crate wrote {}",
+                taken.received, answer.windows_bytes
+            )));
+        }
+    }
+    Ok(Ran {
+        answers,
+        taken,
+        timings,
+        resident: ended.resident,
+        footprint: ended.footprint,
+    })
+}
 
+/// Starts `child` under its relink lock, waits for it with everything it is given and writes, as the module docstring says, and returns how it ended once all of it is accounted for.
+pub fn execute(
+    child: Child<'_, '_>,
+    payloads: Payloads<'_, '_, '_>,
+    watch: &Watch,
+) -> Result<Ended, Failure> {
+    let Child {
+        verb,
+        kernel,
+        relink_lock,
+        binary,
+        arguments,
+        allocator,
+        stdin,
+        theirs,
+        feeds,
+        wake,
+        limits,
+        findings,
+    } = child;
+    let Payloads {
+        configs,
+        sources,
+        takers,
+        counts,
+    } = payloads;
     let (events, arrived) = channel();
-    let mut command = Command::new(call.kernel);
+    let mut command = Command::new(kernel);
     command
         .args(&arguments)
-        .stdin(Stdio::null())
+        .stdin(stdin.map_or_else(Stdio::null, Stdio::from))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if cfg!(target_os = "macos") {
+    if allocator && cfg!(target_os = "macos") {
         command.env(ALLOCATOR.0, ALLOCATOR.1);
     }
     #[cfg(test)]
     hook::reached(hook::Moment::Locking);
-    let relink = relink_shared(call.relink_lock, call.limits.relink, watch)?;
-    check_binary(call.kernel, call.binary)?;
+    let relink = relink_shared(relink_lock, limits.relink, watch)?;
+    check_binary(kernel, binary)?;
     let stopped = events.clone();
     let (pid, (stdout, stderr)) = watch.start_child(
         move |_| {
@@ -332,9 +461,9 @@ pub fn run(
             // the child is reaped by its pid, once its exit is seen
             let mut child = kernel_proc::spawn(&mut command, &ends).map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {
-                    no_binary(call.kernel)
+                    no_binary(kernel)
                 } else {
-                    Failure::Error(format!("{}: {error}", call.kernel.display()))
+                    Failure::Error(format!("{}: {error}", kernel.display()))
                 }
             })?;
             let streams = (child.stdout.take(), child.stderr.take());
@@ -343,6 +472,8 @@ pub fn run(
     )?;
     drop(relink);
     drop(theirs);
+    // It holds the read end of the child's standard input, which would keep a feeder from the broken pipe of a child that has exited.
+    drop(command);
     let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
         unreachable!("both streams are piped")
     };
@@ -358,7 +489,7 @@ pub fn run(
                 (OwnedFd::from(stderr), Event::Stderr),
             ] {
                 let events = events.clone();
-                let mut source = PipeSource::new(end, &wake);
+                let mut source = PipeSource::new(end, wake);
                 scope.spawn(move || {
                     let mut bytes = Vec::new();
                     let read = source.read_to_end(&mut bytes).map(|_| bytes);
@@ -393,14 +524,7 @@ pub fn run(
                     send(&events, Event::Fed(label, fed));
                 });
             }
-            gather(
-                &arrived,
-                waited_for,
-                call.configs,
-                &call.limits,
-                &wake,
-                watch,
-            )
+            gather(&arrived, waited_for, configs, &limits, wake, watch)
         });
         catch_unwind(started).inspect_err(|_| {
             // A thread that did not start, say: the ones that did end with the kernel and the pipes.
@@ -410,26 +534,52 @@ pub fn run(
     });
     watch.quiet();
     watch.check()?;
-    let arguments: Vec<String> = std::iter::once(call.kernel.display().to_string())
+    let arguments: Vec<String> = std::iter::once(kernel.display().to_string())
         .chain(
             arguments
                 .iter()
                 .map(|argument| argument.to_string_lossy().into_owned()),
         )
         .collect();
-    let arguments = arguments.join(" ");
     let gathered =
         gathered.map_err(|_| Failure::Error("the wait for the kernel panicked".to_owned()))?;
-    came_to(gathered, call.configs, &arguments, watch)
+    came_to(gathered, verb, findings, &arguments, watch)
 }
 
-/// What a run whose wait is over came to, or the failure the module docstring's **Which failure is told** picks. `arguments` is the kernel's command line.
+/// Whether `errors`, a kernel's stderr, holds one of `findings` outside what it repeats of `arguments`: a word of the command line, or the value after a flag's `=`, as it stands or as Rust quotes it.
+fn finds(errors: &str, findings: &[&str], arguments: &[String]) -> bool {
+    let says = |text: &str| findings.iter().any(|phrase| text.contains(phrase));
+    let values = arguments
+        .iter()
+        .filter_map(|word| word.split_once('=').map(|(_, value)| value));
+    let mut repeated: Vec<String> = arguments
+        .iter()
+        .map(String::as_str)
+        .chain(values)
+        .filter(|word| says(word))
+        .flat_map(|word| {
+            let quoted = format!("{word:?}");
+            [word.to_owned(), quoted[1..quoted.len() - 1].to_owned()]
+        })
+        .collect();
+    // A longer one may hold a shorter one.
+    repeated.sort_by_key(|word| std::cmp::Reverse(word.len()));
+    let mut left = errors.to_owned();
+    for word in repeated {
+        // A line's end, which no phrase holds, so what stood on either side makes none.
+        left = left.replace(&word, "\n");
+    }
+    says(&left)
+}
+
+/// What a run whose wait is over came to, or the failure the module docstring's **Which failure is told** picks. `arguments` are the words of the kernel's command line, and `findings` the phrases [`Child::findings`] gives.
 fn came_to(
     mut gathered: Gathered,
-    configs: &[String],
-    arguments: &str,
+    verb: &str,
+    findings: &[&str],
+    arguments: &[String],
     watch: &Watch,
-) -> Result<Ran, Failure> {
+) -> Result<Ended, Failure> {
     let Some((returncode, resident, footprint)) = gathered.exited else {
         let cause = gathered.failures.iter_mut().find_map(Option::take);
         return Err(Failure::Error(
@@ -444,8 +594,20 @@ fn came_to(
     let errors = String::from_utf8_lossy(&errors).trim().to_owned();
     if returncode == 2 {
         return Err(Failure::Error(format!(
-            "kernel does not support build-tables yet, or rejected the invocation as a usage error: {errors} ({arguments})"
+            "kernel does not support {verb} yet, or rejected the invocation as a usage error: {errors} ({})",
+            arguments.join(" ")
         )));
+    }
+    let whole = gathered.killed.is_none() && gathered.failures.iter().all(Option::is_none);
+    if returncode > 0 && whole && finds(&errors, findings, arguments) {
+        return Ok(Ended {
+            finding: Some(errors.clone()),
+            stdout: gathered.stdout.take().unwrap_or_default(),
+            errors,
+            taken: gathered.taken,
+            resident,
+            footprint,
+        });
     }
     if returncode > 0 || (returncode < 0 && gathered.killed.is_none()) {
         let beside = gathered
@@ -454,7 +616,7 @@ fn came_to(
             .find_map(Option::take)
             .map_or_else(String::new, |failure| format!(" (and {failure})"));
         return Err(Failure::Error(format!(
-            "the kernel exited {returncode} on build-tables: {errors}{beside}"
+            "the kernel exited {returncode} on {verb}: {errors}{beside}"
         )));
     }
     let wrote = if errors.is_empty() {
@@ -465,7 +627,8 @@ fn came_to(
     match gathered.killed.take() {
         Some(Killed::Late(waited)) => {
             return Err(Failure::Error(format!(
-                "{waited} on build-tables ({arguments}){wrote}"
+                "{waited} on {verb} ({}){wrote}",
+                arguments.join(" ")
             )));
         }
         Some(Killed::For(message)) => return Err(Failure::Error(message + &wrote)),
@@ -478,30 +641,18 @@ fn came_to(
     if !gathered.broken.is_empty() {
         gathered.broken.sort();
         return Err(Failure::Error(format!(
-            "the kernel exited 0 on build-tables without reading all of {}",
+            "the kernel exited 0 on {verb} without reading all of {}",
             gathered.broken.join(", ")
         )));
     }
     if let Some(message) = taken.take() {
         return Err(Failure::Error(message));
     }
-    let timings = timing_lines(&errors)?;
-    let answers = parse_answer(&gathered.stdout.take().unwrap_or_default(), configs)?;
-    let taken: Option<Vec<Taken>> = gathered.taken.into_iter().collect();
-    let taken =
-        taken.ok_or_else(|| Failure::Error("a payload's reader told nothing".to_owned()))?;
-    for ((config, answer), taken) in configs.iter().zip(&answers).zip(&taken) {
-        if taken.received != answer.windows_bytes {
-            return Err(Failure::Error(format!(
-                "{config}: the window payload's reader received {} bytes where the crate wrote {}",
-                taken.received, answer.windows_bytes
-            )));
-        }
-    }
-    Ok(Ran {
-        answers,
-        taken,
-        timings,
+    Ok(Ended {
+        finding: None,
+        stdout: gathered.stdout.take().unwrap_or_default(),
+        errors,
+        taken: gathered.taken,
         resident,
         footprint,
     })
@@ -550,7 +701,7 @@ fn gather(
                     woken = true;
                 } else {
                     watch.abandon(if exited {
-                        "a thread of the table build does not end"
+                        "a thread of the run does not end"
                     } else {
                         "the kernel does not end though it was killed"
                     });
@@ -628,7 +779,7 @@ fn gather(
 }
 
 /// `kernel_exec._stderr_lines` for a run with `--timings`: the kernel's lines on a clean exit, each of which must be a `[t]` line.
-fn timing_lines(errors: &str) -> Result<Vec<String>, String> {
+pub fn timing_lines(verb: &str, errors: &str) -> Result<Vec<String>, String> {
     if errors.is_empty() {
         return Ok(Vec::new());
     }
@@ -640,7 +791,7 @@ fn timing_lines(errors: &str) -> Result<Vec<String>, String> {
     match stray.first() {
         None => Ok(lines),
         Some(first) => Err(format!(
-            "the kernel wrote {} non-timing lines to stderr on a clean build-tables exit: {first}",
+            "the kernel wrote {} non-timing lines to stderr on a clean {verb} exit: {first}",
             stray.len()
         )),
     }
@@ -794,14 +945,93 @@ mod tests {
         }
     }
 
-    /// The judgment of a run over one configuration, whose ends are `gathered`.
-    fn judged(gathered: Gathered, watch: &Watch) -> Result<Ran, Failure> {
+    /// The judgment of a run of `build-tables` whose ends are `gathered`, and for which an exit that says `disagreement` is a finding.
+    fn judged(gathered: Gathered, watch: &Watch) -> Result<Ended, Failure> {
         came_to(
             gathered,
-            &["default".to_owned()],
-            "ams-kernel build-tables",
+            "build-tables",
+            &["disagreement"],
+            &["ams-kernel".to_owned(), "build-tables".to_owned()],
             watch,
         )
+    }
+
+    /// A phrase counts where the kernel says it and not where it repeats an argument that holds it, whole, after its flag, or quoted.
+    #[test]
+    fn a_phrase_of_an_argument_is_no_finding() {
+        let arguments = [
+            "/k/ams-kernel",
+            "replay-emitted",
+            "/a disagreement/tables",
+            "--table=/a disagreement/tables/settlement-ss03.tsv",
+            "--order=/b \"disagreement\"/order",
+            "/c disagreement",
+            "--context=/c disagreement disagreement",
+        ]
+        .map(str::to_owned);
+        let found = |errors: &str| finds(errors, &["disagreement"], &arguments);
+        for errors in [
+            "",
+            "ams-kernel: /a disagreement/tables: no such directory",
+            "ams-kernel: /a disagreement/tables/joins-ss03.tsv: too short",
+            "ams-kernel: /a disagreement/tables/settlement-ss03.tsv: too short",
+            "ams-kernel: --table=/a disagreement/tables/settlement-ss03.tsv: too short",
+            "ams-kernel: \"/b \\\"disagreement\\\"/order\": too short",
+            "ams-kernel: \"/b \\\"disagreement\\\"/order.part\": too short",
+            // The longer of two arguments that begin alike.
+            "ams-kernel: /c disagreement disagreement: too short",
+            // What stood on either side of an argument makes no phrase.
+            "disagree/a disagreement/tablesment",
+        ] {
+            assert!(!found(errors), "{errors}");
+        }
+        for errors in [
+            "1 disagreement(s)",
+            "ams-kernel: /a disagreement/tables: default: 1 disagreement(s)",
+            "ams-kernel: /another disagreement/tables: too short",
+        ] {
+            assert!(found(errors), "{errors}");
+        }
+    }
+
+    /// A finding is the kernel's own exit over everything it was given: one the run killed, one whose feeder or output failed and one whose wait failed found nothing.
+    #[test]
+    fn a_finding_is_none_of_a_run_that_went_wrong() {
+        let found = || Gathered {
+            exited: Some((1, 1, None)),
+            stderr: Some(b"a disagreement\n".to_vec()),
+            ..Gathered::default()
+        };
+        let finding = |gathered| judged(gathered, &Watch::new()).map(|ended| ended.finding);
+        assert_eq!(finding(found()), Ok(Some("a disagreement".to_owned())));
+        for kind in 0..3 {
+            let mut gathered = found();
+            gathered.fail(kind, "no space".to_owned());
+            assert_eq!(
+                finding(gathered),
+                Err(Failure::Error(
+                    "the kernel exited 1 on build-tables: a disagreement (and no space)".to_owned()
+                ))
+            );
+        }
+        for killed in [
+            Killed::For("no space".to_owned()),
+            Killed::Late("it is late".to_owned()),
+        ] {
+            let mut gathered = found();
+            gathered.killed = Some(killed);
+            assert!(finding(gathered).is_err());
+        }
+        let mut gathered = found();
+        gathered.exited = None;
+        gathered.fail(0, "waiting for process 7: gone".to_owned());
+        assert_eq!(
+            finding(gathered),
+            Err(Failure::Error("waiting for process 7: gone".to_owned()))
+        );
+        let watch = Watch::new();
+        watch.stop(2);
+        assert_eq!(judged(found(), &watch).err(), Some(Failure::Stopped(2)));
     }
 
     /// A wait for the kernel that fails is told by its cause, and the pid it was made on is signaled no more.

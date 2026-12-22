@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::request::{Lines, Pending, REUSE_FORMAT, is_sha256, line_of, unique_json};
 use super::watch::Failure;
 use crate::pyjson::{self, Json};
+use crate::tables;
 use crate::windows_parts::{
     self, Error, FileId, HEAD_FILE_STAGING_SUFFIX, Head, INPUTS_STAMP, STAGING_SUFFIX,
     TABLE_DIGEST_STAMP,
@@ -357,7 +358,7 @@ pub fn reusable_tables(
     configs: &[String],
     check: &dyn Fn() -> Result<(), Failure>,
 ) -> Result<Result<Reusable, String>, Failure> {
-    let raw = match std::fs::read(directory.join(REUSE_FILENAME)) {
+    let raw = match tables::read_regular(&directory.join(REUSE_FILENAME)) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Err("no green build recorded the tables on disk".to_owned()));

@@ -1,4 +1,4 @@
-//! The two requests of `ams-build build-tables`, parsed and held to their form ([`crate::table_build`] gives each field): a build's ([`parse_build`]) and a settle's ([`parse_settle`]). Every object holds exactly its fields and none twice, every count is an integer that is checked before it is used, and what a request says twice (the configurations, the modes, the structure stamp, the dump's digest) must agree, so that no record is ever written under a key that describes another build.
+//! The two requests of `ams-build build-tables`, parsed and held to their form, by functions the requests of the table gates and the ligature outgoing check are held to theirs by too ([`crate::table_build`] gives each field): a build's ([`parse_build`]) and a settle's ([`parse_settle`]). Every object holds exactly its fields and none twice, every count is an integer that is checked before it is used, and what a request says twice (the configurations, the modes, the structure stamp, the dump's digest) must agree, so that no record is ever written under a key that describes another build.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -50,10 +50,12 @@ const MODE_FLAGS: &[&str] = &[
     "--follower-prefer-slots-off",
     "--deep-classes-off",
 ];
+/// The mode flags that pick how the engine settles (`kernel_exec.SettlementModes.flags`).
+const SETTLEMENT_FLAGS: &[&str] = &["--candidacy-prospect", "--follower-prefer-slots-off"];
 /// The most seconds a limit names, about four months: any is a [`Duration`] the clock can add.
 const MOST_SECONDS: f64 = 1e7;
 /// The widest table build: far past the configurations any caller names, which cap the width.
-const MOST_THREADS: u64 = 1024;
+pub const MOST_THREADS: u64 = 1024;
 
 /// A key's lines, or a record's digests or files: names with their values, in the document's order.
 pub type Lines = Vec<(String, String)>;
@@ -227,7 +229,7 @@ pub fn unique_json(text: &[u8]) -> Result<Value, String> {
         .map_err(|error| error.to_string())
 }
 
-fn document(text: &[u8], format: &str, fields: &[&str]) -> Result<Map<String, Value>, String> {
+pub fn document(text: &[u8], format: &str, fields: &[&str]) -> Result<Map<String, Value>, String> {
     let value = unique_json(text).map_err(|error| format!("not an {format} request: {error}"))?;
     if value.get("format").and_then(Value::as_str) != Some(format) {
         return Err(format!(
@@ -241,7 +243,7 @@ fn document(text: &[u8], format: &str, fields: &[&str]) -> Result<Map<String, Va
 }
 
 /// `value` as an object holding exactly `fields`.
-fn object(value: &Value, what: &str, fields: &[&str]) -> Result<Map<String, Value>, String> {
+pub fn object(value: &Value, what: &str, fields: &[&str]) -> Result<Map<String, Value>, String> {
     let Value::Object(members) = value else {
         return Err(format!("{what} is not an object"));
     };
@@ -256,7 +258,7 @@ fn object(value: &Value, what: &str, fields: &[&str]) -> Result<Map<String, Valu
     Ok(members.clone())
 }
 
-fn text(value: &Value, what: &str) -> Result<String, String> {
+pub fn text(value: &Value, what: &str) -> Result<String, String> {
     match value {
         Value::String(text) if !text.is_empty() => Ok(text.clone()),
         _ => Err(format!("{what} is not a string that holds something")),
@@ -264,7 +266,7 @@ fn text(value: &Value, what: &str) -> Result<String, String> {
 }
 
 /// A path: a string with no NUL, which no file system takes.
-fn path(value: &Value, what: &str) -> Result<String, String> {
+pub fn path(value: &Value, what: &str) -> Result<String, String> {
     let path = text(value, what)?;
     if path.contains('\0') {
         return Err(format!("{what} holds a NUL"));
@@ -272,8 +274,19 @@ fn path(value: &Value, what: &str) -> Result<String, String> {
     Ok(path)
 }
 
+/// The kernel's path, which has a slash in it, since a bare name is run from `PATH`.
+pub fn kernel_path(value: &Value) -> Result<String, String> {
+    let kernel = path(value, "kernel")?;
+    if !kernel.contains('/') {
+        return Err(format!(
+            "kernel is {kernel:?}, a bare name, which is hashed in this directory and run from PATH; give its path"
+        ));
+    }
+    Ok(kernel)
+}
+
 /// A word of a command line's flag, a head's stamp or a `[t]` line's token: printable ASCII with no space, quotation mark or backslash, which JSON writes as it is.
-fn word(value: &Value, what: &str) -> Result<String, String> {
+pub fn word(value: &Value, what: &str) -> Result<String, String> {
     let word = text(value, what)?;
     if word
         .bytes()
@@ -287,7 +300,7 @@ fn word(value: &Value, what: &str) -> Result<String, String> {
     }
 }
 
-fn sha256(value: &Value, what: &str) -> Result<String, String> {
+pub fn sha256(value: &Value, what: &str) -> Result<String, String> {
     let digest = text(value, what)?;
     if is_sha256(&digest) {
         Ok(digest)
@@ -304,14 +317,14 @@ pub fn is_sha256(text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn count(value: &Value, what: &str, least: u64, most: u64) -> Result<u64, String> {
+pub fn count(value: &Value, what: &str, least: u64, most: u64) -> Result<u64, String> {
     value
         .as_u64()
         .filter(|count| (least..=most).contains(count))
         .ok_or_else(|| format!("{what} is {value}, not an integer from {least} to {most}"))
 }
 
-fn seconds(value: &Value, what: &str) -> Result<Duration, String> {
+pub fn seconds(value: &Value, what: &str) -> Result<Duration, String> {
     value
         .as_f64()
         .filter(|seconds| *seconds > 0.0 && *seconds <= MOST_SECONDS)
@@ -330,7 +343,7 @@ pub fn is_config(name: &str) -> bool {
 }
 
 /// A list of configurations, none twice in any case, since a volume may take two names that differ only in case for one file.
-fn configs(value: &Value, what: &str) -> Result<Vec<String>, String> {
+pub fn configs(value: &Value, what: &str) -> Result<Vec<String>, String> {
     let Value::Array(items) = value else {
         return Err(format!("{what} is not a list"));
     };
@@ -371,6 +384,30 @@ fn key(value: &Value, what: &str) -> Result<Lines, String> {
     Ok(lines)
 }
 
+/// The flags `value`, a request's `modes`, lists: each one of `known`, and none twice.
+fn flags(value: &Value, known: &[&str]) -> Result<Vec<String>, String> {
+    let Value::Array(items) = value else {
+        return Err("modes is not a list".to_owned());
+    };
+    let mut flags: Vec<String> = Vec::new();
+    for item in items {
+        let flag = text(item, "an item of modes")?;
+        if !known.contains(&flag.as_str()) {
+            return Err(format!("modes holds {flag:?}, which is no mode flag"));
+        }
+        if flags.contains(&flag) {
+            return Err(format!("modes holds {flag} twice"));
+        }
+        flags.push(flag);
+    }
+    Ok(flags)
+}
+
+/// The settlement flags a request's `modes` lists, all a kernel that builds no table takes.
+pub fn settlement_flags(value: &Value) -> Result<Vec<String>, String> {
+    flags(value, SETTLEMENT_FLAGS)
+}
+
 /// Parses a build's request.
 pub fn parse_build(input: &[u8]) -> Result<Build, String> {
     let top = document(input, BUILD_FORMAT, BUILD_FIELDS)?;
@@ -394,20 +431,7 @@ pub fn parse_build(input: &[u8]) -> Result<Build, String> {
             super::UNSTAMPED
         ));
     }
-    let Value::Array(flags) = &top["modes"] else {
-        return Err("modes is not a list".to_owned());
-    };
-    let mut modes: Vec<String> = Vec::new();
-    for flag in flags {
-        let flag = text(flag, "an item of modes")?;
-        if !MODE_FLAGS.contains(&flag.as_str()) {
-            return Err(format!("modes holds {flag:?}, which is no mode flag"));
-        }
-        if modes.contains(&flag) {
-            return Err(format!("modes holds {flag} twice"));
-        }
-        modes.push(flag);
-    }
+    let modes = flags(&top["modes"], MODE_FLAGS)?;
     let limits = object(&top["seconds"], "seconds", SECONDS_FIELDS)?;
     let limits = Limits {
         kernel: seconds(&limits["kernel"], "seconds.kernel")?,
@@ -469,14 +493,8 @@ pub fn parse_build(input: &[u8]) -> Result<Build, String> {
             }
         }
     }
-    let kernel = path(&top["kernel"], "kernel")?;
-    if !kernel.contains('/') {
-        return Err(format!(
-            "kernel is {kernel:?}, a bare name, which is hashed in this directory and run from PATH; give its path"
-        ));
-    }
     Ok(Build {
-        kernel,
+        kernel: kernel_path(&top["kernel"])?,
         relink_lock: path(&top["relink_lock"], "relink_lock")?,
         spec: path(&top["spec"], "spec")?,
         directory: path(&top["directory"], "directory")?,
@@ -499,7 +517,7 @@ pub fn parse_build(input: &[u8]) -> Result<Build, String> {
 }
 
 /// A record's mapping of names to SHA-256s.
-fn digests(value: &Value, what: &str) -> Result<Lines, String> {
+pub fn digests(value: &Value, what: &str) -> Result<Lines, String> {
     let Value::Object(members) = value else {
         return Err(format!("{what} is not an object"));
     };
