@@ -525,7 +525,7 @@
       "properties": {
         "family": {"$ref": "#/$defs/familyOrList"},
         "glyph": {"$ref": "#/$defs/glyphOrList", "description": "The punctuation mark after this letter or mark: one of the registry's `kern_glyphs`, or a list of them.\n\nIt takes no other key beside it, since a mark has one shape. A record with no `glyph` never matches a mark, however broad it is.\n\nExample: `{glyph: period}`, `{glyph: [quoteright, quotedblright]}`."},
-        "class": {"$ref": "#/$defs/motionName", "description": "A named set of letters: a group from this rune's `policy.groups`, or a script-wide predicate class. Matches if the follower is a member."},
+        "class": {"$ref": "#/$defs/motionName", "description": "A named set of letters: a group from this rune's `policy.groups`, or a script-wide predicate class. Matches if the follower is a member.\n\nBeside a `family`, every family you name must be in the class; one that isn't is refused, since nothing could match it."},
         "stance": {"$ref": "#/$defs/motionName", "description": "The stance the follower settled into.\n\nOnly a kern record can name it, because kerning runs after both letters have settled.\n\nExample: ·Tea's `half`."},
         "exit": {"$ref": "#/$defs/heightOrNone", "description": "How the follower leaves toward the letter after it: the height it joins at, or `none`.\n\nFor a follower whose left-hand side changes with its exit.\n\nExample: `exit: none`."},
         "bitmap": {"$ref": "#/$defs/motionName", "description": "The bound bitmap the follower is drawn with: one a `bind:` names, or the `padded-left-N` copy a `pad_left` record makes.\n\nExample: ·Tea's `padded-left-1`."},

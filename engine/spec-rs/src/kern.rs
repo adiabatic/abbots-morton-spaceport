@@ -182,7 +182,12 @@ pub fn check_follower(
     if let Some(klass) = &follower.klass {
         let members = classes.get(klass).or_else(|| rune.policy.groups.get(klass));
         let members = match members {
-            Some(members) => members.clone(),
+            Some(members) => {
+                refuse_families_outside_a_class(
+                    &followers, follower, klass, members, path, context,
+                );
+                members.clone()
+            }
             None => {
                 context.error(
                     &format!("{path}.class"),
@@ -251,6 +256,29 @@ pub fn check_follower(
             &followers,
             &BTreeSet::new(),
         );
+    }
+}
+
+/// Refuses each family a follower names beside a `class` that does not hold it: a follower must be in both, so the family adds nothing and the record or exception does not say what it seems to. `followers` is the loaded families the follower names; one with no rune file has its own error.
+fn refuse_families_outside_a_class(
+    followers: &BTreeSet<String>,
+    follower: &KernFollower,
+    klass: &str,
+    members: &BTreeSet<String>,
+    path: &str,
+    context: &FileContext,
+) {
+    for family in &follower.family {
+        if followers.contains(family) && !members.contains(family) {
+            context.error(
+                &format!("{path}.family"),
+                format!(
+                    "kern follower {} is not in the class {} beside it, and a follower must be in both: take it out, or name it in a record of its own",
+                    str_repr(family),
+                    str_repr(klass)
+                ),
+            );
+        }
     }
 }
 

@@ -598,6 +598,24 @@ fn kern_is_the_last_key_and_names_what_the_runes_hold() {
         it(&follower).issue("has no rune file").path,
         "kern[0].right.family"
     );
+    let outside = format!(
+        "{}kern:\n- {{right: {{family: qsIt, class: others}}, by: -1}}\n- {{right: {{class: can-enter-at-baseline, except: [{{family: qsIt, class: others}}]}}, by: -2}}\n- {{right: {{family: qsIt, class: can-enter-at-baseline}}, by: -3}}\n",
+        with_policy("  groups:\n    others: {union: [{family: qsMay}]}\n")
+    );
+    let paths: Vec<String> = it(&outside)
+        .issues()
+        .into_iter()
+        .filter(|issue| {
+            issue
+                .message
+                .contains("kern follower 'qsIt' is not in the class 'others' beside it")
+        })
+        .map(|issue| issue.path)
+        .collect();
+    assert_eq!(
+        paths,
+        ["kern[0].right.family", "kern[1].right.except[0].family"]
+    );
     let kerned =
         format!("{MINIMAL_RUNE}kern:\n- {{right: {{family: qsIt}}, by: -1, why: tight.}}\n");
     let payload = dump::kern_payload_json(&it(&kerned).spec()).unwrap();

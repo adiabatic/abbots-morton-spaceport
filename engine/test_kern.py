@@ -508,22 +508,32 @@ class TestUnmatched:
         assert [code for code, _message in caught.value.issues] == ["E-KERN-INCOMPARABLE", "E-KERN-UNMATCHED"]
         assert "qsIt.yaml:kern[2]" in caught.value.issues[1][1]
 
-    def test_a_record_whose_class_holds_none_of_its_families_is_not_unmatched_on_the_whole_alphabet(
-        self, tmp_path
-    ):
-        """On a spec holding the whole store, every family a record names is a rune of the spec, so a record whose `right` names no rune of the spec is one whose `class` has no member among its families. Such a record matches no break and is not reported unmatched (`_Matcher.nameable`)."""
-        registry = REGISTRY.replace(
-            "  can-enter-at-baseline: {can_enter_at: baseline}\n",
-            "  can-enter-at-baseline: {can_enter_at: baseline}\n  can-enter-at-x-height: {can_enter_at: x-height}\n",
-        )
+    # No stance of the alphabet enters at the x-height, so this class of the registry has no member.
+    REGISTRY_WITH_AN_EMPTY_CLASS = REGISTRY.replace(
+        "  can-enter-at-baseline: {can_enter_at: baseline}\n",
+        "  can-enter-at-baseline: {can_enter_at: baseline}\n  can-enter-at-x-height: {can_enter_at: x-height}\n",
+    )
+
+    def test_a_family_outside_the_class_beside_it_is_refused_at_load(self, tmp_path):
+        with pytest.raises(spec_load.SpecError) as caught:
+            load(
+                tmp_path,
+                {"qsIt": [{"right": {"family": "qsTea", "class": "can-enter-at-x-height"}, "by": -1}]},
+                registry_text=self.REGISTRY_WITH_AN_EMPTY_CLASS,
+            )
+        (issue,) = caught.value.issues
+        assert issue.path == "kern[0].right.family"
+        assert "'qsTea' is not in the class 'can-enter-at-x-height' beside it" in issue.message
+
+    def test_a_record_whose_class_has_no_member_is_unmatched_on_the_whole_alphabet(self, tmp_path):
         spec = load(
             tmp_path,
-            {"qsIt": [{"right": {"family": "qsTea", "class": "can-enter-at-x-height"}, "by": -1}]},
-            registry_text=registry,
+            {"qsIt": [{"right": {"class": "can-enter-at-x-height"}, "by": -1}]},
+            registry_text=self.REGISTRY_WITH_AN_EMPTY_CLASS,
         )
         assert not spec.narrowed
-        assert "qsTea" not in spec.registry.predicate_classes["can-enter-at-x-height"]
-        assert values(resolve(spec, breaks((IT, TEA_FULL)))) == {("qsIt", "qsTea"): 0}
+        (message,) = unmatched(spec, breaks((IT, TEA_FULL)))
+        assert "qsIt.yaml:kern[0]" in message
 
 
 class TestNarrowedSides:

@@ -229,8 +229,6 @@ pub struct Records<'a> {
     glyphs: HashMap<&'a str, Range<usize>>,
     /// The positions of each group that holds a kern glyph, from the narrowest group out.
     tiers: HashMap<&'a str, Vec<Range<usize>>>,
-    /// The runes the spec models.
-    modeled: HashSet<&'a str>,
 }
 
 impl<'a> Records<'a> {
@@ -281,11 +279,6 @@ impl<'a> Records<'a> {
             last[class] = position;
             class_of.push(class);
         }
-        let modeled = index
-            .runes()
-            .iter()
-            .map(|(name, _)| index.resolve(*name))
-            .collect();
         let mut records = Self {
             index,
             payload,
@@ -297,7 +290,6 @@ impl<'a> Records<'a> {
             runes,
             glyphs,
             tiers,
-            modeled,
         };
         records.matching = records
             .first
@@ -442,33 +434,6 @@ impl<'a> Records<'a> {
             }
         }
         found
-    }
-
-    /// Whether some rune or kern glyph the spec has is one the class's `right` can name: the glyphs a `glyph` entry names, or its families or every rune, held to its class's members.
-    fn names_something(&self, class: usize) -> bool {
-        let matching = &self.matching[class];
-        let right = &matching.record.right;
-        if !right.glyph.is_empty() {
-            return right.glyph.iter().any(|name| {
-                self.modeled.contains(name.as_str()) || self.glyphs.contains_key(name.as_str())
-            });
-        }
-        let held = |name: &str| {
-            matching
-                .right
-                .members
-                .as_ref()
-                .is_none_or(|members| members.contains(name))
-        };
-        if right.family.is_empty() {
-            self.modeled.iter().any(|name| held(name))
-        } else {
-            right.family.iter().any(|name| {
-                held(name)
-                    && (self.modeled.contains(name.as_str())
-                        || self.glyphs.contains_key(name.as_str()))
-            })
-        }
     }
 
     /// Whether `narrow`'s match set lies strictly inside `broad`'s by the two records' keys alone, as the module docstring's **Matching and precedence.** says: their own-side keys nest, and over a following cell for each combination of the values their `right` and `except` entries name (each family their entries list or their classes hold, each stance, exit state and bound drawing, with [`UNNAMED`], no exit and no bound drawing for what they leave unnamed, and each kern glyph they name beside an unnamed one), every cell `narrow`'s `right` fits, `broad`'s does, and the two differ in some cell or in their own-side keys.
@@ -678,7 +643,7 @@ impl<'a> Records<'a> {
         }
 
         for (class, found) in matches.iter().enumerate() {
-            if narrowed || !found.is_empty() || !self.names_something(class) {
+            if narrowed || !found.is_empty() {
                 continue;
             }
             let record = self.record(class);
@@ -1135,11 +1100,24 @@ mod tests {
         let world = World::of(false, &records, &[]);
         let issues = world.resolve(&[(IT, NO_LOOP)]).issues;
         assert_eq!(
-            issues,
-            [(
+            issues[0],
+            (
                 UNMATCHED.to_owned(),
                 "glyph_data/runes/qsIt.yaml:kern[0] {right: {family: qsTea}, by: -1} matches no break in any configuration: every pair it names joins, or the two never meet; remove it or correct what it names".to_owned()
-            )]
+            )
+        );
+        let named: Vec<&str> = issues
+            .iter()
+            .filter_map(|(_, message)| message.split(' ').next())
+            .collect();
+        assert_eq!(
+            named,
+            [
+                "glyph_data/runes/qsIt.yaml:kern[0]",
+                "glyph_data/runes/qsIt.yaml:kern[1]",
+                "glyph_data/runes/qsIt.yaml:kern[3]"
+            ],
+            "a record that names nothing the spec holds matches no break either"
         );
         let narrowed = World::of(true, &records, &[]);
         assert!(narrowed.resolve(&[(IT, NO_LOOP)]).issues.is_empty());
