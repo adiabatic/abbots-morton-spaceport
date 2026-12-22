@@ -19,6 +19,7 @@ use read_fonts::ps::cff::CffFontRef;
 use read_fonts::ps::cff::dict::{self, Entry};
 use read_fonts::ps::charstring::{CharstringContext, CharstringKind, CommandSink, evaluate};
 use read_fonts::tables::cmap::{CmapSubtable, MapVariant};
+use read_fonts::tables::layout::FeatureParams;
 use read_fonts::types::{Fixed, GlyphId, Tag};
 use read_fonts::{FontRef, TableProvider};
 use serde_json::{Value, json};
@@ -627,6 +628,71 @@ fn layout(font: &FontRef, order: &[String]) -> Value {
         Some(json!(named))
     });
     json!({"GSUB": gsub, "GPOS": gpos, "GDEF": gdef})
+}
+
+/// Every name ID a stylistic set's parameters refer to in a golden font has a name under both platforms, the label an app shows for the set: Departure Mono's for Mono's `ss01` and `ss02`, and no other case's features are labeled.
+#[test]
+fn every_labeled_feature_has_its_name() {
+    for case in cases().keys() {
+        for style in STYLES {
+            let data = std::fs::read(manifest(&format!(
+                "tests/golden/compile/{case}-{style}.otf"
+            )))
+            .expect("a golden font");
+            let font = FontRef::new(&data).expect("a font");
+            let mut labels = BTreeSet::new();
+            let lists = [
+                font.gsub().ok().and_then(|table| table.feature_list().ok()),
+                font.gpos().ok().and_then(|table| table.feature_list().ok()),
+            ];
+            for features in lists.into_iter().flatten() {
+                for record in features.feature_records() {
+                    let feature = record.feature(features.offset_data()).expect("a feature");
+                    match feature.feature_params() {
+                        None => {}
+                        Some(Ok(FeatureParams::StylisticSet(params))) => {
+                            labels.insert(params.ui_name_id().to_u16());
+                        }
+                        Some(_) => panic!("{case} {style}: other parameters"),
+                    }
+                }
+            }
+            let table = font.name().expect("name");
+            let named: BTreeMap<(u16, u16), String> = table
+                .name_record()
+                .iter()
+                .map(|record| {
+                    let text = record.string(table.string_data()).expect("a string");
+                    (
+                        (record.platform_id(), record.name_id().to_u16()),
+                        text.chars().collect(),
+                    )
+                })
+                .collect();
+            let shown: Vec<Vec<&str>> = [1, 3]
+                .iter()
+                .map(|platform| {
+                    labels
+                        .iter()
+                        .map(|label| {
+                            named
+                                .get(&(*platform, *label))
+                                .unwrap_or_else(|| {
+                                    panic!("{case} {style}: no name {label} on platform {platform}")
+                                })
+                                .as_str()
+                        })
+                        .collect()
+                })
+                .collect();
+            let held: &[&str] = if case == "mono" {
+                &["Classic ampersand", "Centered asterisk"]
+            } else {
+                &[]
+            };
+            assert_eq!(shown, [held, held], "{case} {style}");
+        }
+    }
 }
 
 /// With `--timings`, each stage is a `[t] <stage> <secs>s` line on stderr, to the millisecond, and the dispatch's stage ends with what it wrote, the counts `pack_gsub.pack_font` answers for the same lookup; a case with no layout to compile names no layout stage. A warning of the feature compiler is a `[warn]` line there, with or without `--timings`.

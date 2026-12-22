@@ -7,7 +7,7 @@
 //! - `hmtx`: each glyph's advance and left side bearing, the trailing run of glyphs whose advance is the last glyph's left to bearings alone, as fontTools trims it.
 //! - `maxp`: version 0.5 and the glyph count.
 //! - `OS/2`: **version 4 with `fsSelection` bit 7 (`USE_TYPO_METRICS`) set**, where fontTools writes version 3 with the bit clear, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font (the ascender, the descender and a 0 line gap), so line spacing does not change. Then `xAvgCharWidth` the mean advance of the glyphs that advance, rounded half up; weight 400 and width 5 (Bold too, as fontTools leaves them); `fsType` 0; the subscript, superscript and strikeout fields, the family class and the PANOSE bytes 0; `ulUnicodeRange1`–`4` the bits of the OS/2 specification v1.7's blocks (as fontTools' OS/2 module transcribes them) that hold a code point the cmap maps, and bit 57 for one past U+FFFF; the vendor `????`; `fsSelection` bit 5 (bold) in Bold and bit 6 (regular) otherwise; the first and last code point the cmap maps, each capped at U+FFFF; the metadata's ascender, descender, x-height and cap height; code page ranges 0; default character 0; break character U+0020; and `usMaxContext` from the layout ([`Layout::max_context`]).
-//! - `name`: one Windows record (platform 3, encoding 1, language 0x409) for each name, and one Macintosh record (1, 0, 0) for each name Mac Roman can encode: the family (the metadata's `font_name` and the variant's suffix), the style, `FontBuilder:<family>.<style>` as the unique name, the full name, `Version <version>` with the version to three decimals (`Version 17.010`, the X.YYY form `engine/tools/bump_version.py` writes), the PostScript name (the family without spaces, `-`, the style), and the metadata's copyright, manufacturer, designer, description, vendor URL, license, license URL and sample text where given. The copyright takes the metadata's `copyright_year` after its first `© `. A name Mac Roman cannot encode, the sample text of Quikscript letters, has its Windows record alone: fontTools adds a Unicode record (0, 4) under an `ltag` table's language tag for it, which this leaves out with the `ltag` table, the libraries' default.
+//! - `name`: one Windows record (platform 3, encoding 1, language 0x409) for each name, and one Macintosh record (1, 0, 0) for each name Mac Roman can encode: the family (the metadata's `font_name` and the variant's suffix), the style, `FontBuilder:<family>.<style>` as the unique name, the full name, `Version <version>` with the version to three decimals (`Version 17.010`, the X.YYY form `engine/tools/bump_version.py` writes), the PostScript name (the family without spaces, `-`, the style), and the metadata's copyright, manufacturer, designer, description, vendor URL, license, license URL and sample text where given. The copyright takes the metadata's `copyright_year` after its first `© `. The names the layout's features refer to by ID ([`Layout::names`], in Mono the stylistic sets' labels Departure Mono gives) follow under their IDs, and one under an ID below 256 or of another name is refused. A name Mac Roman cannot encode, the sample text of Quikscript letters, has its Windows record alone: fontTools adds a Unicode record (0, 4) under an `ltag` table's language tag for it, which this leaves out with the `ltag` table, the libraries' default.
 //! - `post`: version 3.0, italic angle, underline position and thickness 0, and fixed pitch in Mono alone.
 //! - `cmap`: write-fonts' default records for the mappings: format 4 at (0, 3) and (3, 1), and format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, where fontTools writes no (0, 4); and with any variation sequence, format 14 at (0, 5), each selector's sequences non-default, selectors and base code points ascending.
 //! - `gasp`: version 0 and one range to 65535 ppem that grid-fits and does not smooth.
@@ -35,11 +35,12 @@ use write_fonts::types::{
 use crate::assembly::{Assembled, Glyph, Variant};
 use crate::cff_write::{self, CffFont};
 
-/// The layout tables a font takes as they are, with the `usMaxContext` they give.
+/// The layout tables a font takes as they are, with the `usMaxContext` they give and the names their features' parameters refer to, by name ID ([`crate::departure::Departure::layout`] gives them; a copied or compiled layout gives none).
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub tables: Vec<(Tag, Vec<u8>)>,
     pub max_context: u16,
+    pub names: Vec<(u16, String)>,
 }
 
 /// The layout tables' tags, the only tables [`Layout`] may hold.
@@ -334,8 +335,8 @@ pub fn font_names(spec: &FontSpec<'_>) -> (String, &'static str, String) {
     (family, style, postscript)
 }
 
-/// The name records' strings by name ID, in ID order.
-pub fn name_strings(spec: &FontSpec<'_>) -> Vec<(u16, String)> {
+/// The name records' strings by name ID, in ID order, or an error for a name of the layout's under an ID the font writes itself or OpenType reserves (one below 256).
+pub fn name_strings(spec: &FontSpec<'_>) -> Result<Vec<(u16, String)>, String> {
     let metadata = &spec.assembled.metadata;
     let (family, style, postscript) = font_names(spec);
     let mut names: BTreeMap<u16, String> = BTreeMap::new();
@@ -365,7 +366,15 @@ pub fn name_strings(spec: &FontSpec<'_>) -> Vec<(u16, String)> {
             names.insert(id, value.clone());
         }
     }
-    names.into_iter().collect()
+    for (id, value) in &spec.layout.names {
+        if *id < 256 || names.contains_key(id) {
+            return Err(format!(
+                "a feature of the layout is labeled by the name ID {id} (\"{value}\"), which is one of the font's own names or reserved for one"
+            ));
+        }
+        names.insert(*id, value.clone());
+    }
+    Ok(names.into_iter().collect())
 }
 
 fn field<T: TryFrom<i64>>(value: i64, what: &str) -> Result<T, String> {
@@ -447,9 +456,9 @@ fn os2(spec: &FontSpec<'_>) -> Result<Os2, String> {
     })
 }
 
-fn name(spec: &FontSpec<'_>) -> Name {
+fn name(spec: &FontSpec<'_>) -> Result<Name, String> {
     let mut records: Vec<NameRecord> = Vec::new();
-    for (id, text) in name_strings(spec) {
+    for (id, text) in name_strings(spec)? {
         let mut platforms = vec![WINDOWS];
         if text.chars().all(|ch| MacRomanMapping.encode(ch).is_some()) {
             platforms.push(MACINTOSH);
@@ -472,7 +481,7 @@ fn name(spec: &FontSpec<'_>) -> Name {
             record.name_id,
         )
     });
-    Name::new(records)
+    Ok(Name::new(records))
 }
 
 fn cmap(spec: &FontSpec<'_>) -> Result<Cmap, String> {
@@ -587,7 +596,7 @@ pub fn write_font(spec: &FontSpec<'_>) -> Result<Written, String> {
     builder.add_table(&maxp).map_err(error)?;
     builder.add_table(&os2(spec)?).map_err(error)?;
     builder.add_table(&hmtx).map_err(error)?;
-    builder.add_table(&name(spec)).map_err(error)?;
+    builder.add_table(&name(spec)?).map_err(error)?;
     builder.add_table(&cmap(spec)?).map_err(error)?;
     builder.add_table(&post).map_err(error)?;
     builder.add_table(&gasp).map_err(error)?;
@@ -676,13 +685,67 @@ mod tests {
                 variation_sequences: &[],
                 layout: &layout,
             };
-            let names = name_strings(&spec);
+            let names = name_strings(&spec).unwrap();
             assert_eq!(
                 names
                     .iter()
                     .find(|(id, _)| *id == 5)
                     .map(|(_, text)| text.as_str()),
                 Some(written)
+            );
+        }
+    }
+
+    /// The layout's names are written beside the font's own, each under both platforms, and one under an ID the font writes or that OpenType reserves is refused.
+    #[test]
+    fn the_layout_s_names_take_no_id_of_the_font_s() {
+        let assembled = Assembled {
+            metadata: crate::font_data::Metadata::senior_default(),
+            glyphs: Vec::new(),
+            cmap: BTreeMap::new(),
+        };
+        let written = |id: u16| {
+            let layout = Layout {
+                names: vec![(256, "One".to_owned()), (id, "Two".to_owned())],
+                ..Layout::default()
+            };
+            let spec = FontSpec {
+                variant: Variant::Mono,
+                bold: false,
+                assembled: &assembled,
+                variation_sequences: &[],
+                layout: &layout,
+            };
+            name(&spec).map(|table| {
+                table
+                    .name_record
+                    .iter()
+                    .filter(|record| record.name_id.to_u16() > 255)
+                    .map(|record| {
+                        (
+                            record.platform_id,
+                            record.name_id.to_u16(),
+                            record.string.to_string(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            written(300).unwrap(),
+            [
+                (1, 256, "One".to_owned()),
+                (1, 300, "Two".to_owned()),
+                (3, 256, "One".to_owned()),
+                (3, 300, "Two".to_owned())
+            ]
+        );
+        for id in [1, 16, 255, 256] {
+            assert_eq!(
+                written(id).unwrap_err(),
+                format!(
+                    "a feature of the layout is labeled by the name ID {id} (\"Two\"), which is one of the font's own names or reserved for one"
+                )
             );
         }
     }

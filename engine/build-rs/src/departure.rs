@@ -1,4 +1,4 @@
-//! Departure Mono (`reference/DepartureMono-Regular.otf`) as Mono takes it: its glyphs, sampled onto the pixel grid ([`sample`]), its code points, and its GDEF, GSUB and GPOS with every glyph id remapped from Departure Mono's glyph order to Mono's, glyph name by glyph name. [`crate::assembly`] draws the glyphs and [`crate::compile`] writes the tables.
+//! Departure Mono (`reference/DepartureMono-Regular.otf`) as Mono takes it: its glyphs, sampled onto the pixel grid ([`sample`]), its code points, and its GDEF, GSUB and GPOS with every glyph id remapped from Departure Mono's glyph order to Mono's, glyph name by glyph name, with the names their features are labeled by. [`crate::assembly`] draws the glyphs and [`crate::compile`] writes the tables.
 //!
 //! # The glyphs
 //!
@@ -8,13 +8,15 @@
 //!
 //! read-fonts reads the three tables and write-fonts holds them as owned tables, in which each glyph id is replaced by the id of the glyph of the same name in Mono's glyph order (`.notdef` 0), and each Coverage is written over its glyphs in ascending order, the arrays it indexes (substitutes, alternate and ligature sets, rule sets, mark and base records) taken into the same order, in the format fontTools writes ([`crate::pack_gsub::coverage`]); a ClassDef is written over its glyphs' classes the same way ([`crate::pack_gsub::class_def`]), and a single substitution in format 1 when one delta maps every glyph, as fontTools picks. Everything else is kept as Departure Mono holds it: the script, language-system and feature records, every lookup's type, flag and mark filtering set in order, each subtable's place, the order of the ligatures in a set and of the rules in a rule set, the mark classes and every anchor. Each Coverage is in Mono's glyph order, as the OpenType Sanitizer requires. `usMaxContext` is what the remapped tables give ([`crate::layout::max_context`]).
 //!
+//! A stylistic set's parameters name a name ID, the label an app shows for the set, which is a record of the font's `name` table and not of the layout. The remap reads the IDs from the parameters it keeps and gives each one's US English Windows string from Departure Mono's `name` table with the layout ([`Layout::names`]), which [`crate::font_tables`] writes into Mono's `name` table under the same ID. An ID Departure Mono has no such name for is refused here, and one that Mono's own names take or that OpenType reserves is refused there.
+//!
 //! # Holding the remap to its source
 //!
 //! write-fonts' conversion of a read table into owned tables reads an offset that does not read as an empty table, so the remap does not rest on it. Each of the three tables the font's directory holds is first read on its own, glyph by glyph, through read-fonts' readers ([`normal`]): its script, language-system and feature records (a feature's parameters a stylistic set's alone), and every lookup's type, flag, mark filtering set and subtables, each subtable as the glyph names its Coverage covers in coverage order, each with what it maps to (substitutes, alternates, ligatures, rules and their lookup records, mark classes and anchors, base and mark-2 anchors), and GDEF's glyph classes and mark glyph sets. A table that does not read whole is refused by the part that does not, as Departure Mono's: a table the directory names at bytes past the file's end or that does not read, a version other than 1.0 or 1.1 or one with feature variations, an offset past the table's end, a lookup type or subtable format the remap does not handle, a Coverage past format 2 or whose ranges do not number its glyphs in order, a record count other than its Coverage's, a glyph covered twice, a ligature of no component, a mark whose class is not below its subtable's mark class count, a chained rule of no input glyph or with a lookup record past its input, a feature index (a required feature's among them) not below the table's feature count, a lookup index (a feature's or a lookup record's) not below its lookup count, and any other GDEF part. Then what the remap wrote is read back the same way under Mono's glyph names and refused unless it holds exactly what the source holds, by glyph name, with one line naming the table and the first lookup or subtable that differs; a written table that does not read back is refused as the remap's, a defect in the remap or in a part of the source this reading does not check. The reading holds the source to what the remap needs, not to every rule of the format: a ligature's component count raised by one, say, reads as a ligature of the glyph after it, and is taken as written.
 //!
 //! It handles exactly what Departure Mono holds, and refuses anything else by the table, the lookup and what it holds, so a release of Departure Mono with a lookup of another kind fails loudly: GSUB lookups of single substitution (formats 1 and 2), alternate substitution, ligature substitution and chained-context substitution (formats 1 and 3), all format 1 but where given; GPOS lookups of mark-to-base and mark-to-mark attachment, format 1; GDEF's glyph class definitions and mark glyph sets. It refuses a Coverage past format 2, one whose ranges do not number its glyphs in order, a Coverage that holds a glyph twice, an array that is not as long as the Coverage it follows, a ClassDef past format 2, any other GDEF part (attachment points, ligature carets, mark attachment classes, a variation store) and a glyph Mono's glyph order lacks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use read_fonts::ps::cff::CffFontRef;
 use read_fonts::ps::charstring::CommandSink;
@@ -828,8 +830,43 @@ fn first_difference(written: &normal::Layout, held: &normal::Layout) -> String {
     "nothing".to_owned()
 }
 
+/// Departure Mono's names under the IDs `labeled`, which its features' parameters refer to, each as its Windows Unicode record in US English gives it, or an error for an ID with no such record.
+fn labels(font: &FontRef<'_>, labeled: &BTreeSet<u16>) -> Result<Vec<(u16, String)>, String> {
+    if labeled.is_empty() {
+        return Ok(Vec::new());
+    }
+    let table = font
+        .name()
+        .map_err(|error| format!("Departure Mono: name: {error}"))?;
+    labeled
+        .iter()
+        .map(|id| {
+            let record = table
+                .name_record()
+                .iter()
+                .find(|record| {
+                    (
+                        record.platform_id(),
+                        record.encoding_id(),
+                        record.language_id(),
+                        record.name_id().to_u16(),
+                    ) == (3, 1, 0x409, *id)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "a feature of Departure Mono is labeled by the name ID {id}, and its name table has no US English Windows name under it"
+                    )
+                })?;
+            let text = record
+                .string(table.string_data())
+                .map_err(|error| format!("Departure Mono: name ID {id}: {error}"))?;
+            Ok((*id, text.chars().collect()))
+        })
+        .collect()
+}
+
 impl Departure {
-    /// Departure Mono's GDEF, GSUB and GPOS remapped to Mono's glyph order `order` (the module docs' second section), with the `usMaxContext` they give ([`crate::layout::max_context`]). Each table the font's directory holds is read glyph by glyph first ([`normal`]), and refused when it does not read whole; what the remap writes is read back the same way and refused unless it holds what the source does.
+    /// Departure Mono's GDEF, GSUB and GPOS remapped to Mono's glyph order `order` (the module docs' second section), with the `usMaxContext` they give ([`crate::layout::max_context`]) and the names their stylistic sets' parameters refer to ([`labels`]). Each table the font's directory holds is read glyph by glyph first ([`normal`]), and refused when it does not read whole; what the remap writes is read back the same way and refused unless it holds what the source does.
     pub fn layout(&self, order: &[&str]) -> Result<Layout, String> {
         let remap = Remap::new(&self.names, order)?;
         let mono: Vec<String> = order.iter().map(|name| (*name).to_owned()).collect();
@@ -850,6 +887,7 @@ impl Departure {
             )
         };
         let mut tables = Vec::new();
+        let mut labeled = BTreeSet::new();
         if let Some(bytes) = source(b"GDEF")? {
             let held = normal::definitions(bytes, &self.names).map_err(departure)?;
             let gdef = read_fonts::tables::gdef::Gdef::read(read_fonts::FontData::new(bytes))
@@ -884,6 +922,7 @@ impl Departure {
                 ));
             }
             tables.push((Tag::new(b"GSUB"), written));
+            labeled.extend(held.labels());
             gsub = Some(table);
         }
         let mut gpos = None;
@@ -903,11 +942,13 @@ impl Departure {
                 ));
             }
             tables.push((Tag::new(b"GPOS"), written));
+            labeled.extend(held.labels());
             gpos = Some(table);
         }
         Ok(Layout {
             tables,
             max_context: crate::layout::max_context(gsub.as_ref(), gpos.as_ref())?,
+            names: labels(&font, &labeled)?,
         })
     }
 }
@@ -976,6 +1017,15 @@ mod normal {
         pub scripts: Vec<Script>,
         pub features: Vec<Feature>,
         pub lookups: Vec<LookupForm>,
+    }
+
+    impl Layout {
+        /// The name IDs the features' parameters refer to, each feature's label.
+        pub fn labels(&self) -> impl Iterator<Item = u16> + '_ {
+            self.features
+                .iter()
+                .filter_map(|(_, _, params)| params.map(|(_, label)| label))
+        }
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -2194,6 +2244,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every label a remapped feature refers to comes with the layout, as Departure Mono's name table gives it, and a feature labeled by an ID with no name is refused.
+    #[test]
+    fn the_layout_brings_its_features_labels() {
+        let read_bytes = |bytes: &[u8]| {
+            let path = std::env::temp_dir().join(format!(
+                "ams-build-departure-{}-labels.otf",
+                std::process::id()
+            ));
+            std::fs::write(&path, bytes).unwrap();
+            let departure = read(path.to_str().unwrap(), PIXEL);
+            std::fs::remove_file(&path).unwrap();
+            let departure = departure?;
+            let order: Vec<&str> = departure.names.iter().map(String::as_str).collect();
+            departure.layout(&order).map(|layout| layout.names)
+        };
+        let mut bytes = std::fs::read(REFERENCE).unwrap();
+        assert_eq!(
+            read_bytes(&bytes).unwrap(),
+            [
+                (256, "Classic ampersand".to_owned()),
+                (257, "Centered asterisk".to_owned())
+            ]
+        );
+        // Moves the record of name ID 257 to 258.
+        let record = (12..)
+            .step_by(16)
+            .find(|at| &bytes[*at..at + 4] == b"name")
+            .unwrap();
+        let table = u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap()) as usize;
+        let id = (table + 12..)
+            .step_by(12)
+            .find(|at| bytes[*at..at + 2] == 257u16.to_be_bytes())
+            .unwrap();
+        bytes[id + 1] = 2;
+        assert_eq!(
+            read_bytes(&bytes).unwrap_err(),
+            "a feature of Departure Mono is labeled by the name ID 257, and its name table has no US English Windows name under it"
+        );
     }
 
     /// The sampling: a filled cell is one whose center lies inside the contours, the bottom row's pixel row is the `y_offset`, and a cell whose inset points disagree with its center is refused, as is a point outside the seven cells.

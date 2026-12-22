@@ -528,6 +528,7 @@ pub fn copy_layout(path: &str) -> Result<Layout, String> {
     Ok(Layout {
         tables,
         max_context,
+        names: Vec::new(),
     })
 }
 

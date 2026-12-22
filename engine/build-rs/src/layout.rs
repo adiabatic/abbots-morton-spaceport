@@ -278,6 +278,7 @@ pub fn compile(glyph_names: &[&str], fea: &str) -> Result<Compiled, String> {
         layout: Layout {
             tables,
             max_context,
+            names: Vec::new(),
         },
         dispatched,
         warnings,

@@ -3479,6 +3479,20 @@
     "https://example.org/license"
    ],
    [
+    1,
+    0,
+    0,
+    256,
+    "Classic ampersand"
+   ],
+   [
+    1,
+    0,
+    0,
+    257,
+    "Centered asterisk"
+   ],
+   [
     3,
     1,
     1033,
@@ -3575,6 +3589,20 @@
     1033,
     19,
     " A"
+   ],
+   [
+    3,
+    1,
+    1033,
+    256,
+    "Classic ampersand"
+   ],
+   [
+    3,
+    1,
+    1033,
+    257,
+    "Centered asterisk"
    ]
   ],
   "head": {
@@ -7761,6 +7789,20 @@
     "https://example.org/license"
    ],
    [
+    1,
+    0,
+    0,
+    256,
+    "Classic ampersand"
+   ],
+   [
+    1,
+    0,
+    0,
+    257,
+    "Centered asterisk"
+   ],
+   [
     3,
     1,
     1033,
@@ -7857,6 +7899,20 @@
     1033,
     19,
     " A"
+   ],
+   [
+    3,
+    1,
+    1033,
+    256,
+    "Classic ampersand"
+   ],
+   [
+    3,
+    1,
+    1033,
+    257,
+    "Centered asterisk"
    ]
   ],
   "head": {
