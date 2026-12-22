@@ -1363,3 +1363,39 @@ fn every_place_a_left_condition_stands_has_its_stance_checked() {
     // A family the store holds no rune of is passed over, as in a store of a few runes.
     it(&unlock.replace("family: qsIt", "family: qsDay")).spec();
 }
+
+#[test]
+fn an_except_on_the_right_names_letters_and_no_stance() {
+    let refuse = |atom: &str| {
+        with_policy(&format!(
+            "  refuse:\n  - when:\n      right:\n        family: qsDay\n        except:\n        - {atom}\n"
+        ))
+    };
+    let toward = |atom: &str| {
+        MINIMAL_RUNE.replace(
+            "unjoined: safe}",
+            &format!("unjoined: safe, toward: [{{family: qsDay, except: [{atom}]}}]}}"),
+        )
+    };
+    it(&refuse("{family: qsDay}")).spec();
+    it(&toward("{class: can-enter-at-baseline}")).spec();
+    for (text, path) in [
+        (
+            refuse("{family: qsDay, stance: half}"),
+            "policy.refuse[0].when.right.except[0].stance",
+        ),
+        (
+            toward("{family: qsDay, stance: half}"),
+            "stances.sole.surface.exits.baseline.toward[0].except[0].stance",
+        ),
+    ] {
+        let issues = it(&text).issues();
+        assert_eq!(issues.len(), 1, "{issues:#?}");
+        assert_eq!(issues[0].path, path);
+        assert_eq!(
+            issues[0].message,
+            "unknown key 'stance' (closed vocabulary; expected one of ['class', 'family'])"
+        );
+        assert!(issues[0].line.is_some());
+    }
+}

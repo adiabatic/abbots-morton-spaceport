@@ -404,6 +404,16 @@
         "trait": {"enum": ["half", "alt"]}
       }
     },
+    "rightStaticCondition": {
+      "description": "Letters to leave out on the right, by `family` or by `class`. The next letter isn't settled yet, so its `stance` can't be named here.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "family": {"$ref": "#/$defs/familyOrList"},
+        "class": {"$ref": "#/$defs/motionName", "description": "A named set of letters — either a group from this rune's `policy.groups`, or a script-wide predicate class. Matches if the letter is a member."}
+      }
+    },
     "when": {
       "description": "The surroundings a record needs before it fires. List any of `left`, `right`, `self`, `word`, `feature`. The record fires only if all of them match.\n\n`left` reads the already-settled left neighbor, so it can name the `stance` it chose and the height it `joined_at`. `right` reads the raw, not-yet-settled right neighbor, so it matches only static identity (`family`, `class`, `stroke`, boundary) — never a stance or a junction height.\n\n`self` is this letter's own entry/exit state. `word` is its position in the run (initial, medial, final, isolated). `feature` is the active stylistic set (`ssNN`).\n\nExample: ·Pea's baseline-exit refuse uses `{left: {joined_at: y6}, right: {class: can-enter-at-x-height, except: […]}}`: a settled-left height beside a raw-right class.",
       "type": "object",
@@ -468,7 +478,7 @@
         "class": {"$ref": "#/$defs/motionName", "description": "A named set of letters — either a group from this rune's `policy.groups`, or a script-wide predicate class. Matches if the letter is a member."},
         "stroke": {"$ref": "#/$defs/strokeOrientation"},
         "is": {"$ref": "#/$defs/boundaryValue"},
-        "except": {"description": "Drops neighbors from the match. A neighbor listed here is skipped even when the condition's other keys fit. On its own it's a plain negation — `left: {except: [family: qsIt]}` matches any left neighbor but ·It.", "type": "array", "items": {"$ref": "#/$defs/staticCondition"}, "minItems": 1}
+        "except": {"description": "Drops neighbors from the match. A neighbor listed here is skipped even when the condition's other keys fit. On its own it's a plain negation — `left: {except: [family: qsIt]}` matches any left neighbor but ·It.", "type": "array", "items": {"$ref": "#/$defs/rightStaticCondition"}, "minItems": 1}
       }
     },
     "selfCondition": {
