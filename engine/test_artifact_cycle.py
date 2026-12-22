@@ -1,4 +1,5 @@
 import argparse
+import ast
 import fcntl
 import functools
 import hashlib
@@ -2784,6 +2785,36 @@ def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports()
     assert ac.make_test_exempt("engine/pipeline/settle.py")
 
 
+def _files_named_from_root(module: Path) -> set[str]:
+    """The repo-relative paths `module` spells as `ROOT / "a" / "b"`, or from a module-level name that is one."""
+    tree = ast.parse(module.read_text())
+    names = {"ROOT": ""}
+
+    def spelled(node: ast.expr) -> str | None:
+        if isinstance(node, ast.Name):
+            return names.get(node.id)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and isinstance(node.right, ast.Constant):
+            base = spelled(node.left)
+            return None if base is None else f"{base}/{node.right.value}".lstrip("/")
+        return None
+
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and isinstance(statement.targets[0], ast.Name):
+            path = spelled(statement.value)
+            if path is not None:
+                names[statement.targets[0].id] = path
+    paths = {spelled(node) for node in ast.walk(tree) if isinstance(node, ast.BinOp)}
+    return {path for path in paths if path and (REPO_ROOT / path).is_file()}
+
+
+def test_make_test_runs_for_an_edit_to_any_file_its_tests_read():
+    """A test under test/ that compares a page with a file of an exempt tree, as test/test_shared.py does with the review app's preview module and README.md, needs that file in gate:make-test's key, or an edit to it alone leaves the gate skipping over a test that fails."""
+    modules = [*(REPO_ROOT / "test").glob("test_*.py"), REPO_ROOT / "conftest.py"]
+    read = set().union(*(_files_named_from_root(module) for module in modules))
+    assert set(ac.MAKE_TEST_COMPARED_FILES) <= read
+    assert sorted(path for path in read if ac.make_test_exempt(path)) == []
+
+
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
     """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the spec loader's crate it loads the rune files through, the build crate that compiles them and the spec's data. An edit to a module outside that closure moves no line, and one inside it, or in either crate, moves a family line."""
     from engine.pipeline import glyph_facts
@@ -2890,6 +2921,7 @@ def _git_repo(tmp_path):
 def test_closure_files_apply_the_exemptions(tmp_path):
     root = _git_repo(tmp_path)
     assert ac.make_test_closure_files(root) == [
+        "README.md",
         "reference/DepartureMono-Regular.otf",
         "site/shared.js",
         "tools/reflow_yaml.py",
@@ -2918,7 +2950,7 @@ def test_closure_fingerprint_moves_only_with_closure_content(tmp_path):
     assert first is not None
 
     (root / "engine" / "notes.py").write_text("x = 2\n")
-    (root / "README.md").write_text("changed\n")
+    (root / "NOTES.md").write_text("changed\n")
     assert ac.make_test_closure_fingerprint(root) == first
 
     (root / "tools" / "reflow_yaml.py").write_text("print(2)\n")
