@@ -1,4 +1,4 @@
-"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-rs`, whose own tests pin its rules case by case under `tests/cases/` and in its modules' unit tests): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, and the loader's YAML reader (`read_yaml`). The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
+"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-rs`, whose own tests pin its rules case by case under `tests/cases/` and in its modules' unit tests): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, and the loader's YAML reader (`read_yaml`, and `read_glyph_files` for the files the font compile reads). The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
 
 import itertools
 import json
@@ -697,8 +697,25 @@ def test_read_yaml_reads_as_the_loader_reads():
         spec_load.yaml_values(["a: 1\n", "a: !!str 1\n"])
 
 
+def test_read_glyph_files_reads_as_the_font_compile_reads():
+    """`read_glyph_files` gives each text's documents, every float as it is written, or the reader's refusal with its line."""
+    aliased, version, twice, padded = spec_load.read_glyph_files(
+        [
+            "glyphs:\n  acute: {bitmap: &A ['#']}\n  grave: {bitmap: ['#']}\n  uni0301: {bitmap: *A}\n",
+            "metadata: {version: 17.100}\n---\nmetadata: {}\n",
+            "a: 1\na: 2\n",
+            "a: 011\n",
+        ]
+    )
+    rows = {"bitmap": ["#"]}
+    assert aliased == [{"glyphs": {"acute": rows, "grave": rows, "uni0301": rows}}]
+    assert version == [{"metadata": {"version": [17.1, "17.100"]}}, {"metadata": {}}]
+    assert isinstance(twice, spec_load.YamlRefused) and twice.line == 2
+    assert isinstance(padded, spec_load.YamlRefused) and "leading zero" in str(padded)
+
+
 def test_read_yaml_reads_the_texts_it_has_not_read_in_one_process(monkeypatch):
-    """The texts a process has not read before are read in one run of the binary, and a text read before costs none."""
+    """The texts a process has not read before are read in one run of the binary, and a text read before costs none; a text one reader has read is unread to the other."""
     runs: list[list[str]] = []
     run = spec_exec.run
 
@@ -712,3 +729,6 @@ def test_read_yaml_reads_the_texts_it_has_not_read_in_one_process(monkeypatch):
     assert runs == [["read-yaml"]]
     spec_load.read_yaml(fresh[1:])
     assert runs == [["read-yaml"]]
+    spec_load.read_glyph_files(fresh)
+    spec_load.read_glyph_files(fresh[:2])
+    assert runs == [["read-yaml"], ["read-glyph-files"]]

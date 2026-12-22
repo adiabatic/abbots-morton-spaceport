@@ -14,6 +14,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 from engine.pipeline import fingerprint, row_delta, spec_exec, spec_load
 from engine.tools import artifact_cycle
@@ -526,6 +527,34 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
     moved = artifact_cycle.moved_input_labels({"files": before[2]}, edited[2])
     assert moved == ["glyph_data/latin_letters.yaml#font"]
     assert artifact_cycle.kern_only_rebuild({"files": before[2]}, edited[2]) == moved
+
+
+@pytest.mark.parametrize(
+    ("name", "built", "edited", "refused"),
+    [
+        ("glyph_data/latin_letters.yaml", "a: 1\n", "a: 2\na: 1\n", True),
+        ("glyph_data/latin_letters.yaml", "top_mark_y: 9\n", "top_mark_y: 011\n", True),
+        ("glyph_data/latin_letters.yaml", "top_mark_y: 9\n", "top_mark_y: 0b1001\n", False),
+        ("glyph_data/latin_letters.yaml", "y: 60\n", "y: 1:0\n", False),
+        ("glyph_data/metadata.yaml", "version: 17.100\n", "version: 17.1\n", False),
+        ("postscript_glyph_names.yaml", "qsTea: 58962\n", "qsTea: 0xE653\nqsTea: 58962\n", True),
+        ("postscript_glyph_names.yaml", "qsTea: 58962\n", "qsTea: 58_962\n", False),
+    ],
+)
+def test_font_data_is_read_as_the_font_compile_reads_it(tmp_path, name, built, edited, refused):
+    """A font-data line is taken from what the font compile's YAML reader reads, so a file the compile refuses, or reads as another value, never has the line of the file the font was built from. In each pair here PyYAML reads one value from both spellings. A refused file's line is its raw bytes' digest."""
+    root = _fake_repo(tmp_path)
+    path = root / name
+
+    def line(text):
+        path.write_text(text)
+        return artifact_cycle.run_build_skip_files(root)[f"{name}#font"]
+
+    assert yaml.safe_load(built) == yaml.safe_load(edited)
+    held = line(built)
+    assert line(edited) != held
+    assert (line(edited) == hashlib.sha256(edited.encode()).hexdigest()) is refused
+    assert line(f"# A comment.\n{built}") == held
 
 
 def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):

@@ -11,9 +11,9 @@
 //!
 //! `--glyphs=` is the glyph file the registry's kern glyphs are drawn in (`glyphs_path`), which a registry that lists no kern glyph never opens. `--omissions=` is the ligature-omission ledger the store is held to (`omissions_path`), and `--no-omissions` runs no ledger check, as `spec_load.load_arguments` asks for a store other than the checkout's own when it is given none. `--root=` is the directory file labels are relative to (`spec_load.REPO_ROOT`); a file outside it is labeled by its path. `--runes=` narrows the loaded spec to the named runes as the alphabet switch asks (`spec_load.switch_runes`): blanks around a name are dropped, and an empty list names no runes. The issues quote the paths as the command line gives them. The binary reads no environment variable: the alphabet switch, `AMS_RUNES`, narrows a load only through `--runes=`.
 //!
-//! `read-yaml` takes no argument and reads a JSON array of texts on stdin, each read by the loader's YAML reader as a file is, and writes one `ams-spec-yaml/1` document with each text's documents as JSON values or the reader's refusal ([`ams_spec::values`]).
+//! `read-yaml` takes no argument and reads a JSON array of texts on stdin, each read by the loader's YAML reader as a file is, and writes one `ams-spec-yaml/1` document with each text's documents as JSON values or the reader's refusal ([`ams_spec::values`]). `read-glyph-files` takes the same input, each text read as the font compile reads a glyph file, and writes one `ams-spec-glyph-files/1` document with each text's documents.
 //!
-//! stdout carries the answer and nothing else. For `dump`, `kern` and `extras`, each warning the load gives goes to stderr as a `warning: <message>` line, in the order the load gives them, and a store that does not load exits 1 with the loader's message on stderr: a `SpecError`'s issues one per line, or a file error's text. `load` writes its document whether or not the store loads, writes nothing to stderr, and exits 1 for a store that does not load. `read-yaml` exits 0 whatever the texts hold. A usage mistake exits 2.
+//! stdout carries the answer and nothing else. For `dump`, `kern` and `extras`, each warning the load gives goes to stderr as a `warning: <message>` line, in the order the load gives them, and a store that does not load exits 1 with the loader's message on stderr: a `SpecError`'s issues one per line, or a file error's text. `load` writes its document whether or not the store loads, writes nothing to stderr, and exits 1 for a store that does not load. `read-yaml` and `read-glyph-files` exit 0 whatever the texts hold. A usage mistake exits 2.
 
 #![forbid(unsafe_code)]
 
@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use ams_spec::load::{Inputs, load_spec, narrowed, switch_runes};
 use ams_spec::{dump, values};
 
-const USAGE: &str = "usage: ams-spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]\n       ams-spec read-yaml < <JSON array of texts>";
+const USAGE: &str = "usage: ams-spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]\n       ams-spec read-yaml|read-glyph-files < <JSON array of texts>";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = match std::env::args_os()
@@ -39,26 +39,29 @@ fn main() -> ExitCode {
     };
     match command.as_str() {
         "dump" | "kern" | "extras" | "load" => run(command, rest),
-        "read-yaml" => read_yaml(rest),
+        "read-yaml" => read_stdin(command, rest, values::read_texts),
+        "read-glyph-files" => read_stdin(command, rest, values::read_glyph_files),
         other => usage(&format!("unknown subcommand {other:?}")),
     }
 }
 
-/// `read-yaml`: the texts on stdin, a JSON array of strings, each read by the loader's YAML reader ([`values::read_texts`]).
-fn read_yaml(arguments: &[String]) -> ExitCode {
+/// `read-yaml` and `read-glyph-files`: the texts on stdin, a JSON array of strings, answered by `read` ([`values::read_texts`], [`values::read_glyph_files`]).
+fn read_stdin(command: &str, arguments: &[String], read: fn(&[String]) -> String) -> ExitCode {
     if !arguments.is_empty() {
-        return usage("read-yaml takes no arguments");
+        return usage(&format!("{command} takes no arguments"));
     }
     let mut input = String::new();
     if std::io::stdin().read_to_string(&mut input).is_err() {
-        return usage("read-yaml reads UTF-8 text on its standard input");
+        return usage(&format!("{command} reads UTF-8 text on its standard input"));
     }
     let Ok(texts) = serde_json::from_str::<Vec<String>>(&input) else {
-        return usage("read-yaml reads a JSON array of strings on its standard input");
+        return usage(&format!(
+            "{command} reads a JSON array of strings on its standard input"
+        ));
     };
     if std::io::stdout()
         .lock()
-        .write_all(values::read_texts(&texts).as_bytes())
+        .write_all(read(&texts).as_bytes())
         .is_err()
     {
         return ExitCode::from(1);

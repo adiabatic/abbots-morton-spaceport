@@ -1,4 +1,4 @@
-//! The binary as a process: every input named on the command line, usage mistakes exiting 2, the `ams-spec-load/1` document for a store that loads and for one that does not, and `read-yaml` over texts on its standard input.
+//! The binary as a process: every input named on the command line, usage mistakes exiting 2, the `ams-spec-load/1` document for a store that loads and for one that does not, and `read-yaml` and `read-glyph-files` over texts on its standard input.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -155,9 +155,9 @@ fn a_store_without_rune_files_is_refused() {
     );
 }
 
-fn read_yaml(arguments: &[&str], stdin: &str) -> Output {
+fn read_texts(command: &str, arguments: &[&str], stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ams-spec"))
-        .arg("read-yaml")
+        .arg(command)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -171,7 +171,7 @@ fn read_yaml(arguments: &[&str], stdin: &str) -> Output {
 
 #[test]
 fn read_yaml_answers_each_text_in_one_document() {
-    let output = read_yaml(&[], r#"["a: 1\n", "a: 1\na: 2\n", ""]"#);
+    let output = read_texts("read-yaml", &[], r#"["a: 1\n", "a: 1\na: 2\n", ""]"#);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let document: J = serde_json::from_slice(&output.stdout).unwrap();
@@ -184,16 +184,53 @@ fn read_yaml_answers_each_text_in_one_document() {
     assert_eq!(texts[2]["documents"], serde_json::json!([]));
 }
 
+/// `read-glyph-files` answers each text in order: its documents with every float as it is written, and a refusal by its line.
 #[test]
-fn read_yaml_refuses_arguments_and_input_that_is_not_an_array_of_texts() {
+fn read_glyph_files_answers_each_text_in_one_document() {
+    let texts = serde_json::json!([
+        "glyphs:\n  acute: {bitmap: &A ['#']}\n  uni0301: {bitmap: *A}\n",
+        "metadata: {version: 17.100}\n",
+        "a: 1\na: 2\n",
+    ]);
+    let output = read_texts("read-glyph-files", &[], &texts.to_string());
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let document: J = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["format"], "ams-spec-glyph-files/1");
+    let texts = document["texts"].as_array().unwrap();
+    assert_eq!(texts.len(), 3);
+    assert_eq!(
+        texts[0],
+        serde_json::json!({
+            "documents": [{"glyphs": {"acute": {"bitmap": ["#"]}, "uni0301": {"bitmap": ["#"]}}}],
+        })
+    );
+    assert_eq!(
+        texts[1],
+        serde_json::json!({
+            "documents": [{"metadata": {"version": [17.1, "17.100"]}}],
+        })
+    );
+    assert_eq!(texts[2]["line"], 2);
+    assert!(texts[2]["error"].is_string());
+}
+
+#[test]
+fn the_readers_refuse_arguments_and_input_that_is_not_an_array_of_texts() {
     for (arguments, stdin) in [
         (vec!["extra"], "[]"),
         (vec![], "{}"),
         (vec![], "[1]"),
         (vec![], "not json"),
     ] {
-        let output = read_yaml(&arguments, stdin);
-        assert_eq!(output.status.code(), Some(2), "{arguments:?} {stdin}");
-        assert!(output.stdout.is_empty());
+        for command in ["read-yaml", "read-glyph-files"] {
+            let output = read_texts(command, &arguments, stdin);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{command} {arguments:?} {stdin}"
+            );
+            assert!(output.stdout.is_empty());
+        }
     }
 }

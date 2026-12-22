@@ -10,11 +10,11 @@ The human-reviewed contact allow-list has a prose-insensitive digest, like the r
 
 `rune_file_digest` hashes a rune's parsed document instead of its bytes, with the prose removed: YAML comments and formatting, the ductus text, `notes`, and every `why`, refuse records' included. No build step reads any of these, so editing them should not make the corpus stale or re-run a cycle. It also drops the `kern` block whole. The digest keeps every geometric and policy field, the ductus keys (motion names, which the lints check), and the presence of every prose field, because the schema requires `why` on some records.
 
-The full font compile reads the non-Quikscript part of the font beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. They reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to it, the angle parentheses and `space` among its records, rebuilds the tables. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
+The full font compile reads the non-Quikscript part of the font beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. Of the build's keys they reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to it, the angle parentheses and `space` among its records, rebuilds the tables. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
 
 A rune's `kern` block reaches no table, no settlement and nothing the review corpus shows, so it is in no key built from `rune_file_digest`: not the `data` component, the tables' stamp, or the string replay's and deep replay's narrowing (`rune_digests`). It reaches the run_build skip key alone, through one line per rune (`kern_lines`, `rune_kern_digest`: the records less their `why`), so a kern edit rebuilds the font and nothing else (`artifact_cycle.kern_only_rebuild`). The engine suite's input closure hashes rune files whole, kern block included (`rune_document_digest`), because a test can read any part of a file.
 
-The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. The spec loader's schema check (`engine/spec-rs/src/schema.rs`) lists both among the keywords it reads past without evaluating them (`IGNORED`). A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, is hashed by `loader_data_digest`, its parsed document with key order kept, which drops comments and formatting and nothing else; glyph_data/punctuation.yaml is hashed the same way less its kern lists (`glyph_file_digest`). Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. The files the spec loader reads, the rune files, the registry and glyph_data/punctuation.yaml, are parsed by the loader's own YAML reader (`spec_load.read_yaml`), which reads every one of them a key hashes in one process (`_read_loader_files`), so a digest is of what the loader reads; the other YAML inputs, the font data and the contact allow-list, are parsed by PyYAML, which their readers use (`yaml_data_digest`). A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`. Rewording a schema hover or a comment in one of these files therefore moves none of them.
+The other data inputs have prose-insensitive digests too, chosen by `_data_digest`. A schema under engine/schema/ is hashed by `schema_file_digest`: its parsed JSON with key order kept and every `title` and `description` annotation removed from the positions where a schema sits. The spec loader's schema check (`engine/spec-rs/src/schema.rs`) lists both among the keywords it reads past without evaluating them (`IGNORED`). A property named `description` stays, because the projection removes keywords from schemas and never names from `properties`; engine/schema/script.schema.json declares one. The `$schema` and `$id` metadata stay too, because they identify the dialect and reference scope. The registry, glyph_data/script.yaml, is hashed by `loader_data_digest`, its parsed document with key order kept, which drops comments and formatting and nothing else; glyph_data/punctuation.yaml is hashed the same way less its kern lists (`glyph_file_digest`). Key order stays because no reader of these files has been shown not to depend on it, so a pure reorder still moves the digest. The files the spec loader reads, the rune files, the registry and glyph_data/punctuation.yaml, are parsed by the loader's own YAML reader (`spec_load.read_yaml`), which reads every one of them a key hashes in one process (`_read_loader_files`), so a digest is of what the loader reads. The font data is parsed as the font compile parses it (`spec_load.read_glyph_files`, `font_file_digest`), through the same crate, so a file the compile's YAML reader refuses never reads as the one a font was built from. The contact allow-list is parsed by PyYAML, which its reader uses. A file that fails to parse is hashed raw. `data_path_lines` hashes every data input this way wherever one reaches a key: the `data` component and the run_build skip key, `tables_value` and `run_build.locality_lines`. Rewording a schema hover or a comment in one of these files therefore moves none of them.
 
 `code_file_digest` projects code files the same way. A `.py` file is hashed as its syntax tree with every docstring's text set to None, and a `.rs` file with its whole-line `//` comments removed, so rewording either moves no key built by `path_lines` or `hash_paths`. Everything the interpreter or compiler sees stays in: every identifier, every non-docstring string constant (matchers compare against error text), every annotation, default, and decorator, and every Rust code line including its trailing comment. The presence of each docstring stays too. A file that fails to parse or decode is hashed as raw bytes, as `_projected_digest` does, so the failure stays visible. Every other file type that reaches `path_lines`, such as the app's static files and the crate's manifest and lock, is hashed raw by `file_sha256`.
 
@@ -76,16 +76,12 @@ FONT_LINE_SUFFIX = "#font"  # the suffix of a font-data line in the run_build sk
 
 
 def font_data_lines(repo_root: Path) -> list[str]:
-    """Return one `<label>#font\\t<digest>` line per font-compile input outside `data_paths`, sorted: each `font_data_paths` file by `_data_digest`. glyph_data/punctuation.yaml is in `data_paths` already, because the namer dot's glyphs come from it, so its line stays there. These lines are the run_build skip key's font-data lines (`artifact_cycle.run_build_skip_lines`). They are in no Stage A component and not in the tables' stamp, because no table depends on a Latin or Shavian glyph: a moved font-data line alone makes the cycle recompile the font over the tables on disk, as a moved kern line does (`artifact_cycle.kern_only_rebuild`)."""
+    """Return one `<label>#font\\t<digest>` line per font-compile input outside `data_paths`, sorted, each file read as the font compile reads it (`spec_load.read_glyph_files`, `font_file_digest`). glyph_data/punctuation.yaml is in `data_paths` already, because the namer dot's glyphs come from it, so its line stays there. These lines are the run_build skip key's font-data lines (`artifact_cycle.run_build_skip_lines`). They are in no Stage A component and not in the tables' stamp, because no table depends on a Latin or Shavian glyph: a moved font-data line alone makes the cycle recompile the font over the tables on disk, as a moved kern line does (`artifact_cycle.kern_only_rebuild`)."""
     root = Path(repo_root)
-    runes = set(rune_paths(root))
     table_side = set(data_paths(root))
-    lines = [
-        f"{_label(root, path)}{FONT_LINE_SUFFIX}\t{_data_digest(root, path, runes)}"
-        for path in font_data_paths(root)
-        if path not in table_side and path.is_file()
-    ]
-    return sorted(lines)
+    paths = [path for path in font_data_paths(root) if path not in table_side and path.is_file()]
+    spec_load.read_glyph_files(_decoded(paths))
+    return sorted(f"{_label(root, path)}{FONT_LINE_SUFFIX}\t{font_file_digest(path)}" for path in paths)
 
 
 # The code of `pipeline_code_paths` that the table build and the font compile never run, as repo-relative paths: the gates that check the tables and font a build has written. These are the pin gate (manual_pins.py), the module that runs and decodes the pin checker for it (engine/tools/pins_exec.py), the one that runs and decodes the kern inventory's position check (engine/tools/check_inventory_exec.py), run_build's gate half (run_build_gates.py), and the modules that write the conformance sweep's facts and run its driver for it (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py); `PIN_CHECKER_FILES` names the files of the crate the two checks themselves run in, and `SWEEP_FACTS_FILES` the build crate's facts modules, which are gate-side too (`gate_side_paths`). They stay in `pipeline_code_paths`, and `table_code_paths` leaves them out, so an edit to one re-runs the gates over the tables on disk instead of forcing a full build. A module of this kind that is missing from the set is hashed into the tables' stamp, so every edit to it forces a full build. engine/test_build_code_closure.py fails if the build reaches any module listed here.
@@ -436,10 +432,6 @@ def _load_yaml(text: str) -> object:
     return yaml.load(text, Loader=_SAFE_LOADER)
 
 
-def _load_yaml_stream(text: str) -> object:
-    return list(yaml.load_all(text, Loader=_SAFE_LOADER))
-
-
 def _loader_documents(text: str) -> list[object]:
     """The documents of a file the spec loader reads, as its YAML reader reads them (`spec_load.read_yaml`): none, or one. Raises `spec_load.YamlRefused`, a ValueError, for a text the reader refuses."""
     (read,) = spec_load.read_yaml([text])
@@ -454,15 +446,28 @@ def _loader_document(text: str) -> object:
     return documents[0] if documents else None
 
 
-def _read_loader_files(paths: Iterable[Path]) -> None:
-    """Read every file of `paths` that exists and decodes with the spec loader's YAML reader in one process (`spec_load.read_yaml`, which keeps each text's reading for the process), so the digests taken after it read none of them again. A file that does not read here is left to the digest, which hashes it raw."""
+def _glyph_file(text: str) -> list[object]:
+    """A glyph file or the glyph-name map as the font compile reads it (`spec_load.read_glyph_files`). Raises `spec_load.YamlRefused`, a ValueError, for a text the reader refuses."""
+    (read,) = spec_load.read_glyph_files([text])
+    if isinstance(read, spec_load.YamlRefused):
+        raise read
+    return read
+
+
+def _decoded(paths: Iterable[Path]) -> list[str]:
+    """The text of every file of `paths` that exists and decodes."""
     texts = []
     for path in paths:
         try:
             texts.append(path.read_bytes().decode())
         except OSError, UnicodeDecodeError:
             continue
-    spec_load.read_yaml(texts)
+    return texts
+
+
+def _read_loader_files(paths: Iterable[Path]) -> None:
+    """Read every file of `paths` that exists and decodes with the spec loader's YAML reader in one process (`spec_load.read_yaml`, which keeps each text's reading for the process), so the digests taken after it read none of them again. A file that does not read here is left to the digest, which hashes it raw."""
+    spec_load.read_yaml(_decoded(paths))
 
 
 @functools.lru_cache(maxsize=1024)
@@ -641,13 +646,13 @@ def loader_data_digest(path: Path) -> str:
     return _projected_digest(path, lambda documents: documents, _loader_documents)
 
 
-def yaml_data_digest(path: Path) -> str:
-    """Return the digest of a YAML file's parsed documents in order as PyYAML reads them, key order kept, so only comments and formatting leave it: the font data's lines, whose files the compile and the build's intent read through the spec crate's YAML reader. Each file is parsed as a stream, so a file of several documents hashes each in order."""
-    return _projected_digest(path, lambda documents: documents, _load_yaml_stream)
+def font_file_digest(path: Path) -> str:
+    """Return the digest of a glyph file or the glyph-name map as the font compile reads it (`_glyph_file`): its documents in order, key order kept. Only comments and formatting leave it. A file the compile's YAML reader refuses, one that holds a key twice among them, digests to its raw bytes, as every file here that fails to parse does."""
+    return _projected_digest(path, lambda documents: documents, _glyph_file)
 
 
 def _data_digest(root: Path, path: Path, runes: set[Path]) -> str:
-    """Return one data input's digest for `data_path_lines`: the prose-insensitive, kern-blind digest for rune files (`rune_file_digest`), the kern-blind `glyph_file_digest` for the glyph file the kern glyphs are drawn in (`GLYPH_KERN_PATH`), `loader_data_digest` for the registry, `schema_file_digest` for a schema, and `yaml_data_digest` for the other YAML inputs."""
+    """Return one data input's digest for `data_path_lines`: the prose-insensitive, kern-blind digest for rune files (`rune_file_digest`), the kern-blind `glyph_file_digest` for the glyph file the kern glyphs are drawn in (`GLYPH_KERN_PATH`), `loader_data_digest` for the registry, and `schema_file_digest` for a schema."""
     if path in runes:
         return rune_file_digest(path)
     if path == root / GLYPH_KERN_PATH:
@@ -656,8 +661,6 @@ def _data_digest(root: Path, path: Path, runes: set[Path]) -> str:
         return loader_data_digest(path)
     if path.suffix == ".json":
         return schema_file_digest(path)
-    if path.suffix == ".yaml":
-        return yaml_data_digest(path)
     return file_sha256(path)
 
 

@@ -4,7 +4,7 @@ A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the ke
 
 The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows `load_default_spec` to a small alphabet for the fault kit: the whole store loads and resolves first, and the crate narrows it to the runes the switch names (`--runes=`, the crate's `narrowed`, which `narrowed` here restates for a spec already in memory). Everything that reads the alphabet reads it from the spec, `alphabet.ALPHABET` included, every stamp over a build carries the switch's token while it is set (`alphabet_token`), and the entry points that write the live tree refuse it outside the kit (`small_alphabet_refusal`). A spec the switch narrows to fewer runes than the store holds carries `model.ResolvedSpec.narrowed`, which the kern stage reads and no dump or stamp does, so the kern stage leaves stale records to the whole alphabet's build (`engine/kernel-rs/src/kern_pairs.rs`'s **Errors.** paragraph).
 
-`read_yaml` reads texts with the loader's own YAML reader (`ams-spec read-yaml`), so a caller that hashes or checks a file the loader reads, a rune file, the registry or the kern glyph file, reads it as the loader does: `fingerprint`, `run_build.run_ligature_outgoing`, and the review server's kern block writer and routes (`engine/review/kern_writer.py`, `engine/review/kern_routes.py`).
+`read_yaml` reads texts with the loader's own YAML reader (`ams-spec read-yaml`), so a caller that hashes or checks a file the loader reads, a rune file, the registry or the kern glyph file, reads it as the loader does: `fingerprint`, `run_build.run_ligature_outgoing`, and the review server's kern block writer and routes (`engine/review/kern_writer.py`, `engine/review/kern_routes.py`). `read_glyph_files` reads texts as the font compile reads a glyph file (`ams-spec read-glyph-files`), for the keys that say whether a font is the build of the files on disk (`fingerprint.font_data_lines`).
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import json
 import os
 import threading
 import warnings
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -43,9 +43,10 @@ RUNES_ENV = "AMS_RUNES"
 CYCLE_RUN_ENV = "AMS_CYCLE_RUN"
 FAULT_KIT_RUN = "fault-kit"
 ALPHABET_LABEL = "alphabet"
-# The formats of the documents `ams-spec load` and `ams-spec read-yaml` write.
+# The formats of the documents `ams-spec load`, `ams-spec read-yaml` and `ams-spec read-glyph-files` write.
 LOAD_FORMAT = "ams-spec-load/1"
 YAML_FORMAT = "ams-spec-yaml/1"
+GLYPH_FILES_FORMAT = "ams-spec-glyph-files/1"
 
 
 @dataclass(frozen=True)
@@ -269,55 +270,74 @@ def small_alphabet_refusal(what: str) -> str | None:
 
 
 class YamlRefused(ValueError):
-    """The loader's YAML reader refuses a text (`read_yaml`): a syntax error, or a construct it refuses, such as a key a mapping holds twice, a plain integer with a leading zero, a tag or a second document; or the text's value has a mapping key JSON cannot carry as it is. `line` is the line the reader names, or None."""
+    """The loader's YAML reader refuses a text (`read_yaml`, `read_glyph_files`): a syntax error, or a construct it refuses, such as a key a mapping holds twice, a plain integer with a leading zero, a tag or a second document; or the text's value has a mapping key JSON cannot carry as it is. `line` is the line the reader names, or None."""
 
     def __init__(self, message: str, line: int | None = None) -> None:
         super().__init__(message if line is None else f"line {line}: {message}")
         self.line = line
 
 
-# Each text `read_yaml` has read, by its text with `\r\n` and a lone `\r` made `\n`, as the reader reads it: its documents or its refusal. The fingerprints read every rune file again and again in one process, and the review server's kern routes read every block on every `GET /kern`, so a text already read costs no process. It is emptied when it would pass `_YAML_READ_CAP` texts.
-_YAML_READ: dict[str, list[Any] | YamlRefused] = {}
-_YAML_READ_CAP = 4096
-_YAML_READ_LOCK = threading.Lock()
+# What `read_yaml` and `read_glyph_files` have read, by the `ams-spec` subcommand that read it and its text: what the text reads to, or its refusal. The fingerprints read every rune file and glyph file again and again in one process, and the review server's kern routes read every block on every `GET /kern`, so a text already read costs no process. It is emptied when it would pass `_TEXTS_READ_CAP` texts.
+_TEXTS_READ: dict[tuple[str, str], Any] = {}
+_TEXTS_READ_CAP = 4096
+_TEXTS_READ_LOCK = threading.Lock()
 
 
 def _universal_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def read_yaml(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
-    """Read each text with the loader's YAML reader, as the loader reads a file, and return, in order, its documents as JSON values (none for a text that holds no document, one otherwise) or the reader's refusal (`YamlRefused`). The texts not read before in this process are read in one `ams-spec read-yaml` process. A mapping key reads as Python's `json.dumps` writes it: an integer key as its decimal digits, a boolean as `true` or `false`, null as `null`. The values are shared with every later caller that reads the same text, so a caller builds new containers instead of changing the ones it is given."""
-    keys = [_universal_newlines(text) for text in texts]
-    with _YAML_READ_LOCK:
-        known = {key: _YAML_READ[key] for key in keys if key in _YAML_READ}
-    unread = list(dict.fromkeys(key for key in keys if key not in known))
+def _read_texts(
+    command: str, answer_format: str, texts: Sequence[str], value: Callable[[dict[str, Any]], Any]
+) -> list[Any]:
+    """Return, for each of `texts` in order, `value` of the entry `ams-spec <command>` answers for it in its document of the format `answer_format`, or a `YamlRefused` for a text it refuses. The texts not read before in this process (`_TEXTS_READ`) are read in one process of the binary."""
+    with _TEXTS_READ_LOCK:
+        known = {text: _TEXTS_READ[command, text] for text in texts if (command, text) in _TEXTS_READ}
+    unread = list(dict.fromkeys(text for text in texts if text not in known))
     if unread:
         spec_exec.ensure_built()
-        answer = spec_exec.run(["read-yaml"], stdin=json.dumps(unread).encode("utf-8"))
+        answer = spec_exec.run([command], stdin=json.dumps(unread).encode("utf-8"))
         if answer.returncode != 0:
             raise spec_exec.SpecRunError(
-                f"ams-spec read-yaml exited {answer.returncode}: {answer.stderr.strip()}"
+                f"ams-spec {command} exited {answer.returncode}: {answer.stderr.strip()}"
             )
         document = json.loads(answer.stdout)
-        if not isinstance(document, dict) or document.get("format") != YAML_FORMAT:
+        if not isinstance(document, dict) or document.get("format") != answer_format:
             raise spec_exec.SpecRunError(
-                f"ams-spec read-yaml answered something other than an {YAML_FORMAT} document"
+                f"ams-spec {command} answered something other than an {answer_format} document"
             )
         read = document["texts"]
         if not isinstance(read, list) or len(read) != len(unread):
             raise spec_exec.SpecRunError(
-                f"ams-spec read-yaml answered for other texts than the {len(unread)} it was given"
+                f"ams-spec {command} answered for other texts than the {len(unread)} it was given"
             )
-        for key, entry in zip(unread, read):
-            known[key] = (
-                entry["documents"] if "documents" in entry else YamlRefused(entry["error"], entry["line"])
-            )
-        with _YAML_READ_LOCK:
-            if len(_YAML_READ) + len(unread) > _YAML_READ_CAP:
-                _YAML_READ.clear()
-            _YAML_READ.update((key, known[key]) for key in unread)
-    return [known[key] for key in keys]
+        for text, entry in zip(unread, read):
+            known[text] = YamlRefused(entry["error"], entry["line"]) if "error" in entry else value(entry)
+        with _TEXTS_READ_LOCK:
+            if len(_TEXTS_READ) + len(unread) > _TEXTS_READ_CAP:
+                _TEXTS_READ.clear()
+            _TEXTS_READ.update(((command, text), known[text]) for text in unread)
+    return [known[text] for text in texts]
+
+
+def read_yaml(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
+    """Read each text with the loader's YAML reader, as the loader reads a file, and return, in order, its documents as JSON values (none for a text that holds no document, one otherwise) or the reader's refusal (`YamlRefused`). The texts not read before in this process are read in one `ams-spec read-yaml` process. A mapping key reads as Python's `json.dumps` writes it: an integer key as its decimal digits, a boolean as `true` or `false`, null as `null`. The values are shared with every later caller that reads the same text, so a caller builds new containers instead of changing the ones it is given."""
+    return _read_texts(
+        "read-yaml",
+        YAML_FORMAT,
+        [_universal_newlines(text) for text in texts],
+        lambda entry: entry["documents"],
+    )
+
+
+def read_glyph_files(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
+    """Read each text as the font compile reads a glyph file or the glyph-name map, and return, in order, its documents, each float as `[<its value>, <its text>]` (`engine/spec-rs/src/values.rs` specifies them), or its refusal (`YamlRefused`). The texts not read before in this process are read in one `ams-spec read-glyph-files` process, and the answers are shared as `read_yaml`'s are."""
+    return _read_texts(
+        "read-glyph-files",
+        GLYPH_FILES_FORMAT,
+        texts,
+        lambda entry: entry["documents"],
+    )
 
 
 def yaml_values(texts: Sequence[str]) -> list[Any]:

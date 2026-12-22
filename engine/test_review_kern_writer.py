@@ -248,7 +248,7 @@ def _in_a_glyph_file(block: str) -> str:
 
 
 def test_what_the_writer_writes_reads_back_alike_in_both_readers():
-    """Every why the writer writes, in a new record and in an edited one, reads back as written through the spec loader's YAML reader and through PyYAML, which still reads glyph_data/punctuation.yaml for the font compile, in a block and in a kern glyph's indented list: the writer quotes whatever is not plain text to both (`kern_writer._scalar`), and a block that would not read back is refused with the message the routes answer 422 with."""
+    """Every why the writer writes, in a new record and in an edited one, reads back as written through the spec loader's YAML reader and through PyYAML, which reads glyph_data/punctuation.yaml for the namer dot (`glyph_chain_exec.namer_dot_glyphs`), in a block and in a kern glyph's indented list: the writer quotes whatever is not plain text to both (`kern_writer._scalar`), and a block that would not read back is refused with the message the routes answer 422 with."""
     scope = kern_writer.letters_scope("qsNo", "qsTea")
     existing = kern_writer.parse_block("kern:\n- {right: {family: qsTea}, by: -1}\n", "f")[0]
     records = [
