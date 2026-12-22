@@ -1,12 +1,12 @@
 //! The accept's writes and what it says of them, `ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]`: the section of the accept (`make review-accept`) that holds the verdict store's lock, which reads the store against the corpus, takes the snapshot, writes the tracked pointer and keeps and empties the store, and the dry run's reading of the same store and its plan of those writes. `engine/review/accept.py`'s `run` runs both (`accept.accept_apply`, `accept.accept_plan`); its docstring says what the accept is for and the order of its refusals, and this module is the specification of the section, step for step, and of its request and answers. The refusals before it, the readiness check, the corpus's match with the build, `current`, the pass lock and the accept's sweep, and the open tabs' reload and the two lines after it, are the caller's.
 //!
-//! **The request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `mode`, `plan` for the dry run or `apply`; `store`, `corpus`, `tables`, `home` and `pointer`, the verdict store, the served corpus's directory, the build, the snapshots' home and the tracked pointer, each as Python's `str(Path)` writes it; `retake`, whether the accept is a retake; `git`, `{commit, digest}`, what git says of the tracked pointer, as the readiness request carries it ([`crate::review_status`]); `sweep`, the accept's sweep as the caller found it, `{path, record}` with the record or null, or null when none was found; and `take`, for `apply`, the take's `spec`, `configs`, `source` and `python` as a take request carries them ([`crate::snapshot`]), and null for `plan`.
+//! **The request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `mode`, `plan` for the dry run or `apply`; `store`, `corpus`, `tables`, `home` and `pointer`, the verdict store, the served corpus's directory, the build, the snapshots' home and the tracked pointer, each as Python's `str(Path)` writes it; `retake`, whether the accept is a retake; `checked`, for a retake's `apply`, the build as the caller found it before checking it against the sources on disk, `{font, tables}`, the font's SHA-256 and the stamp its tables carry, each null where there is none, and null for anything else; `git`, `{commit, digest}`, what git says of the tracked pointer, as the readiness request carries it ([`crate::review_status`]); `sweep`, the accept's sweep as the caller found it, `{path, record}` with the record or null, or null when none was found; and `take`, for `apply`, the take's `spec`, `configs`, `source` and `python` as a take request carries them ([`crate::snapshot`]), and null for `plan`.
 //!
 //! **Reading the corpus and the store.** The corpus's manifest is read as `accept.read_corpus` reads it: its human units are the strings of its `human_unit_ids`, none when that is not a list, its stamp its `generated_at`, and what a retake prints its `totals.units` and its `baseline`. The store is read whole ([`crate::verdict_store::parse_store`], naming it `the store <path>`): each human unit's verdict, or none for a blank, and the store's bytes. A store holding a record `verdict_store.well_formed` refuses refuses the accept with the message the review server gives it (`verdict_store.MalformedStore`); one this crate does not read at all refuses it too ([`crate::verdict_store::Refusal::Unread`]), retake or not, so the accept never empties a store it cannot keep as found. The review server takes some such stores for no store and reads others as verdict stores it may be serving; each refusal says which, and what mends it, in the words the readiness check's store row uses ([`crate::verdict_store::Refused`]).
 //!
 //! **The plan**, `mode: plan`, reads the corpus and the store without the lock and answers [`PLAN_FORMAT`]: `{"format", "refusal", "span", "lines"}`. `refusal` is the store's refusal, or, but for a retake, the verdicts' while a human unit is blank, skipped, rejected or neither, or null; `span` is the line a retake says first, what it accepts unreviewed (every change since the commit the old snapshot stands for, and the corpus's counts), null for any other accept; `lines` are what `--apply` writes, in its order, the sweep's line first; a store that is there and does not read is planned as no store, with the line saying so beside the refusal that names it.
 //!
-//! **The apply**, `mode: apply`, takes the store's lock, waiting and saying so first ([`crate::store_lock::announce_wait`]); reads the corpus and the store; for a retake says the span line, and otherwise refuses while a human unit is blank, skipped, rejected or neither; says the plan's lines; takes the snapshot of the build into the home in this process ([`crate::snapshot::take`]); writes the pointer, `{format, snapshot_format, digest, taken_at, python}` as `json.dumps(record, indent=2)` and a newline, through `.<name>.partial`; keeps the store's bytes as found, gzipped at level 6 with a zero time, at `var/keep/review-accept/store.json.gz` beside the store, through `store.json.gz.tmp`, replacing what the last accept kept; and writes an empty store stamped for the corpus ([`crate::verdict_store::write_store`]). Each line goes to stderr as it is said, for the caller to print. A refusal exits 1 with its message, and nothing is written; the answer is one JSON line, [`APPLY_FORMAT`]: `{"format", "state": "accepted", "digest", "message": null}` once everything is written, or `{"format", "state": "partly-written", "digest": null, "message"}` when a step failed after the take installed the snapshot, the message saying what is installed and what to run. The kept store's deflate stream is `miniz_oxide`'s ([`crate::gzip::pack`]), so its packed bytes are not the ones Python's zlib writes; its header and its unpacked bytes are.
+//! **The apply**, `mode: apply`, takes the store's lock, waiting and saying so first ([`crate::store_lock::announce_wait`]); reads the corpus and the store; for a retake says the span line, and otherwise refuses while a human unit is blank, skipped, rejected or neither; says the plan's lines; takes the snapshot of the build into the home in this process ([`crate::snapshot::take_checked`]), refused before it is installed while it is not of the build the corpus shows, its font not the corpus's after font or its tables' stamp not the corpus's `tables` component, or for a retake while it is not of the build `checked` names ([`is_the_build`]), so a build that changed after the caller's own check is never accepted; writes the pointer, `{format, snapshot_format, digest, taken_at, python}` as `json.dumps(record, indent=2)` and a newline, through `.<name>.partial`; keeps the store's bytes as found, gzipped at level 6 with a zero time, at `var/keep/review-accept/store.json.gz` beside the store, through `store.json.gz.tmp`, replacing what the last accept kept; and writes an empty store stamped for the corpus ([`crate::verdict_store::write_store`]). Each line goes to stderr as it is said, for the caller to print. A refusal exits 1 with its message, and nothing is written; the answer is one JSON line, [`APPLY_FORMAT`]: `{"format", "state": "accepted", "digest", "message": null}` once everything is written, or `{"format", "state": "partly-written", "digest": null, "message"}` when a step failed after the take installed the snapshot, the message saying what is installed and what to run. The kept store's deflate stream is `miniz_oxide`'s ([`crate::gzip::pack`]), so its packed bytes are not the ones Python's zlib writes; its header and its unpacked bytes are.
 //!
 //! **Its caller's end.** With `--lifeline`, the caller's end or SIGINT, SIGTERM or SIGHUP before the take installs the snapshot stops the accept at once, exit 3, with nothing written but what a take killed outright leaves, as the take's own lifeline does ([`crate::lifeline`]). One after the install ends nothing ([`crate::lifeline::finish_after_commit`]): the accept writes the pointer and the store and its answer and exits as it would have, 0, a line on stderr saying it was stopped; so a stop never leaves the snapshot current with the pointer or the store unwritten, and the exit status says which happened, 3 for nothing written and 0 with the answer for everything. Only SIGKILL leaves part of an accept, and a caller that meets an exit other than 0 or 1 reads the state from disk (`accept.accept_written`).
 
@@ -40,9 +40,16 @@ const KEPT_STORE: &str = "var/keep/review-accept/store.json.gz";
 const OPEN_VERDICTS: [&str; 3] = ["skip", "reject", "neither"];
 
 const REQUEST_FIELDS: &[&str] = &[
-    "format", "mode", "store", "corpus", "tables", "home", "pointer", "retake", "git", "sweep",
-    "take",
+    "format", "mode", "store", "corpus", "tables", "home", "pointer", "retake", "checked", "git",
+    "sweep", "take",
 ];
+
+/// A build by what tells it from another: its font's SHA-256 and the stamp its tables carry, each `None` where there is none.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Build {
+    pub font: Option<String>,
+    pub tables: Option<String>,
+}
 
 /// One parsed request, as the module docstring says.
 #[derive(Debug, PartialEq)]
@@ -54,6 +61,7 @@ pub struct Request {
     pub home: PathBuf,
     pub pointer: PathBuf,
     pub retake: bool,
+    pub checked: Option<Build>,
     pub git: Git,
     pub sweep: Option<(String, Option<serde_json::Map<String, Raw>>)>,
     pub take: Option<TakeRequest>,
@@ -103,6 +111,17 @@ pub fn parse_request(text_in: &str) -> Result<Request, String> {
     let Some(Raw::Bool(retake)) = object.get("retake") else {
         return Err("`retake` is not a boolean".to_owned());
     };
+    let checked = match object.get("checked") {
+        Some(Raw::Null) => None,
+        Some(Raw::Object(checked)) if checked.len() == 2 => Some(Build {
+            font: optional_text(checked.get("font"), "checked.font")?,
+            tables: optional_text(checked.get("tables"), "checked.tables")?,
+        }),
+        _ => return Err("`checked` is not `{font, tables}` or null".to_owned()),
+    };
+    if checked.is_some() != (apply && *retake) {
+        return Err("`checked` is given for a retake's `apply` and for nothing else".to_owned());
+    }
     let Some(Raw::Object(git)) = object.get("git") else {
         return Err("`git` is not a mapping".to_owned());
     };
@@ -153,6 +172,7 @@ pub fn parse_request(text_in: &str) -> Result<Request, String> {
         home: PathBuf::from(text(object, "home")?),
         pointer: PathBuf::from(text(object, "pointer")?),
         retake: *retake,
+        checked,
         git: Git {
             commit: optional_text(git.get("commit"), "git.commit")?,
             digest: optional_text(git.get("digest"), "git.digest")?,
@@ -465,6 +485,49 @@ fn recovery(request: &Request, before: Option<&Current>, now: &str) -> String {
     )
 }
 
+/// The build the corpus shows, as `accept.match_refusal` reads it: its after font's digest and its `tables` component.
+fn shown_build(manifest: &Json) -> Build {
+    let shown = |keys: &[&str]| {
+        keys.iter()
+            .try_fold(manifest, |value, key| value.get(key))
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+    };
+    Build {
+        font: shown(&["fonts", "after", "sha256"]),
+        tables: shown(&["inputs_fingerprint", "tables"]),
+    }
+}
+
+/// Refuses a staged snapshot that is not of `build`, the one a retake's caller checked or the one the corpus shows, by its font's digest and the stamp its tables carry.
+fn is_the_build(build: &Build, staged: &snapshot::Snapshot, retake: bool) -> Result<(), String> {
+    let font = staged
+        .record
+        .get("files")
+        .and_then(|files| files.get(snapshot::FONT_NAME))
+        .and_then(|file| file.get("sha256"))
+        .and_then(Raw::as_str);
+    let tables = staged.record.get("tables_stamp").and_then(Raw::as_str);
+    let moved = match (
+        font.is_some() && font == build.font.as_deref(),
+        tables.is_some() && tables == build.tables.as_deref(),
+    ) {
+        (true, true) => return Ok(()),
+        (false, true) => "its font is",
+        (true, false) => "its tables are",
+        (false, false) => "its font and its tables are",
+    };
+    Err(if retake {
+        format!(
+            "the build changed while the retake ran: {moved} not what was checked against the sources on disk, so the snapshot may not be of this tree's build; the accepted snapshot and the store are as they were; once the build is over, run `make review-accept ARGS='--apply --retake'` again"
+        )
+    } else {
+        format!(
+            "the build changed while the accept ran: {moved} not what the corpus shows, so the verdicts are not on it; the accepted snapshot and the store are as they were; run `make artifact-cycle`, which builds the corpus over the build as it is and keeps every verdict whose unit is still in it, and verdict what is new"
+        )
+    })
+}
+
 /// What the accept answers after a take that refused: a partial write when `current` names another snapshot than before, which the take installed, and otherwise the take's refusal.
 fn take_failure(request: &Request, before: Option<&Current>, error: &str) -> Outcome {
     let now = snapshot::current(&request.home).ok();
@@ -566,10 +629,13 @@ fn apply(request: &Request, now: Option<&str>, say: &mut dyn FnMut(&str)) -> Out
         .as_ref()
         .expect("an apply's request holds its take");
     crate::lifeline::finish_after_commit();
-    let taken = match snapshot::take(take) {
-        Ok(taken) => taken,
-        Err(error) => return take_failure(request, Some(&named), &error),
-    };
+    let shown = shown_build(&corpus.manifest);
+    let build = request.checked.as_ref().unwrap_or(&shown);
+    let taken =
+        match snapshot::take_checked(take, &|staged| is_the_build(build, staged, request.retake)) {
+            Ok(taken) => taken,
+            Err(error) => return take_failure(request, Some(&named), &error),
+        };
     let name = file_name(&taken.directory);
     let written = crate::atomic::write(
         &request.pointer,

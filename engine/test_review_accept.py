@@ -4,6 +4,7 @@ The build is a real table build of the pipeline's mini fixture spec with the fro
 """
 
 import fcntl
+import functools
 import gzip
 import json
 import os
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fontTools.ttLib import TTFont
 
 from engine.pipeline import fingerprint, fixtures, run_build
 from engine.review import accept, accept_sweep, snapshot, status
@@ -212,6 +214,129 @@ def test_the_dry_run_waits_on_a_build_of_the_sweep_binary_only_briefly(
         "wait for the sweep binary's build to end; a dry run builds nothing."
     ) in out
     _untouched(repo, before)
+
+
+def _swap_font(tables: Path) -> None:
+    """Puts another font in the build, as a build run beside the accept does."""
+    font = TTFont(tables / "Senior-Regular.otf")
+    font["head"].fontRevision = 9.5  # pyright: ignore[reportAttributeAccessIssue]
+    font.save(tables / "Senior-Regular.otf")
+
+
+def _swap_tables(tables: Path) -> None:
+    """Puts the tables of a build stamped from other sources in the build's place."""
+    run_build.build_tables(SPEC, tables, inputs="fp-landed")
+
+
+@pytest.mark.parametrize("swap", [_swap_font, _swap_tables])
+@pytest.mark.parametrize("moment", ["sweep", "section"])
+def test_the_accept_refuses_a_build_that_changed_while_it_ran(
+    repo, built, tmp_path, capsys, monkeypatch, moment, swap
+):
+    """The pass lock keeps no bare build out, so the corpus is matched with the build again once the sweep, which takes minutes, is done, and the snapshot is compared with the corpus before it is installed. A build that changes in the sweep or after it is refused, with the accepted snapshot, the pointer and the store as they were, and the refusal says what to run; the same accept over a build that stays is taken."""
+    tables = tmp_path / "moving-build"
+    shutil.copytree(built, tables)
+    home = repo / "home"
+    accepted = snapshot.take(built, home, spec=SPEC)
+    before = (repo / AUTOSAVE_NAME).read_bytes()
+    unswept = accept_sweep.Outcome(repo / "var" / "review" / "accept-sweep.json", None, swept=False)
+    real = accept.accept_apply
+
+    def sweep(run=True):
+        if moment == "sweep":
+            swap(tables)
+        return unswept
+
+    def section(**arguments):
+        if moment == "section":
+            swap(tables)
+        return real(**arguments)
+
+    monkeypatch.setattr(accept, "accept_apply", section)
+    assert _run(repo, tables, apply=True, sweep=sweep) == 1
+    out = capsys.readouterr().out
+    assert "Nothing was written." in out and "make artifact-cycle" in out
+    expected = {
+        ("sweep", _swap_font): "the corpus's after font is not",
+        ("sweep", _swap_tables): "the corpus was built over other tables",
+        (
+            "section",
+            _swap_font,
+        ): "the build changed while the accept ran: its font is not what the corpus shows",
+        (
+            "section",
+            _swap_tables,
+        ): "the build changed while the accept ran: its tables are not what the corpus shows",
+    }[moment, swap]
+    assert expected in out
+    assert (repo / AUTOSAVE_NAME).read_bytes() == before
+    assert not (repo / snapshot.POINTER_RELATIVE).exists()
+    assert snapshot.current(home) == accepted.directory
+    assert sorted(path.name for path in home.iterdir()) == sorted(["current", accepted.directory.name])
+    assert not (repo / "var" / "keep").exists()
+    monkeypatch.setattr(accept, "accept_apply", real)
+    assert _run(repo, built, apply=True, sweep=lambda run=True: unswept) == 0
+
+
+@pytest.mark.parametrize("swap", [_swap_font, _swap_tables])
+def test_a_retake_refuses_a_build_that_changed_after_its_check(
+    repo, built, tmp_path, capsys, monkeypatch, swap
+):
+    """A retake accepts what no corpus shows, so it holds the snapshot to the build it checked against the sources: one that changes in the check or after it is refused with nothing written, and the same retake over a build that stays is taken."""
+    before = (repo / AUTOSAVE_NAME).read_bytes()
+    real = accept.accept_apply
+    for moment in ("check", "section"):
+        tables = tmp_path / f"moving-build-{moment}"
+        shutil.copytree(built, tables)
+
+        def move(when, tables=tables, moment=moment):
+            if when == moment:
+                swap(tables)
+            return True
+
+        def section(move=move, **arguments):
+            move("section")
+            return real(**arguments)
+
+        monkeypatch.setattr(accept, "accept_apply", section)
+        stamped = functools.partial(lambda move, _tables: move("check"), move)
+        assert _run(repo, tables, apply=True, retake=True, stamped=stamped) == 1
+        out = capsys.readouterr().out
+        what = "font" if swap is _swap_font else "tables"
+        assert f"the build changed while the retake ran: its {what} " in out and "Nothing was written." in out
+        assert (repo / AUTOSAVE_NAME).read_bytes() == before
+        assert not (repo / snapshot.POINTER_RELATIVE).exists() and snapshot.current(repo / "home") is None
+    monkeypatch.setattr(accept, "accept_apply", real)
+    assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True) == 0
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("moved", ["font", "tables", "corpus"])
+def test_the_corpus_and_the_build_are_matched_again_after_the_sweep(
+    repo, built, tmp_path, capsys, apply, moved
+):
+    """The sweep takes minutes, in which a bare build can change the build or a pass land another corpus, so the dry run, whose answer is what `--apply` would do, and `--apply` both read the corpus and match it with the build once it is done."""
+    tables = tmp_path / "moving-build"
+    shutil.copytree(built, tables)
+    path = repo / "engine" / "out" / "review" / "manifest.json"
+    unswept = accept_sweep.Outcome(repo / "var" / "review" / "accept-sweep.json", None, swept=False)
+    snapshot.take(built, repo / "home", spec=SPEC)
+
+    def sweep(run=True):
+        if moved == "corpus":
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["fonts"]["after"]["sha256"] = "0" * 64
+            _write_json(path, manifest)
+        else:
+            {"font": _swap_font, "tables": _swap_tables}[moved](tables)
+        return unswept
+
+    assert _run(repo, tables, apply=apply, sweep=sweep) == 1
+    out = capsys.readouterr().out
+    refusal = {"tables": "the corpus was built over other tables"}.get(
+        moved, "the corpus's after font is not"
+    )
+    assert f"ERROR: {'' if apply else '--apply would refuse: '}{refusal}" in out
 
 
 @pytest.mark.parametrize("verdict", [None, "skip", "reject", "neither"])
@@ -978,13 +1103,21 @@ ACCEPT_STORE = (
 OLDER = [f"0000000000{index:02x}" for index in range(1, 16)]
 
 
+def _shown(tables: Path) -> dict:
+    """The manifest of a corpus that shows the build in `tables` and names two human units."""
+    return {
+        "generated_at": "S",
+        "human_unit_ids": ["u-1", "u-2"],
+        "totals": {"units": 2},
+        "fonts": {"after": {"sha256": fingerprint.file_sha256(tables / "Senior-Regular.otf")}},
+        "inputs_fingerprint": {"tables": snapshot.tables_stamp(tables)},
+    }
+
+
 def _accept_places(root: Path, *, older_files: int = 0, accepted: bool = False) -> dict:
-    """A checkout the accept writes into: a copy of the sweep crate's fixture build, a corpus manifest naming two human units and a store approving both. With `accepted`, the ordinary case: an accept already ran, so a snapshot is current and the pointer names it, and the build has moved on since (its `kern.tsv` edited), so the next take installs another snapshot. With `older_files`, fifteen older snapshot directories of that many files each, which the take's install prunes after its commit, beside a current one (the accepted snapshot, or with none accepted a stand-in)."""
+    """A checkout the accept writes into: a copy of the sweep crate's fixture build, a corpus manifest that shows it and names two human units, and a store approving both. With `accepted`, the ordinary case: an accept already ran, so a snapshot is current and the pointer names it, and the build has moved on since (its `kern.tsv` edited), so the next take installs another snapshot. With `older_files`, fifteen older snapshot directories of that many files each, which the take's install prunes after its commit, beside a current one (the accepted snapshot, or with none accepted a stand-in)."""
     shutil.copytree(ACCEPT_BUILD, root / "build")
-    (root / "engine" / "out" / "review").mkdir(parents=True)
-    (root / "engine" / "out" / "review" / "manifest.json").write_text(
-        '{"generated_at": "S", "human_unit_ids": ["u-1", "u-2"], "totals": {"units": 2}}', encoding="utf-8"
-    )
+    _write_json(root / "engine" / "out" / "review" / "manifest.json", _shown(root / "build"))
     (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
     places = dict(
         store=root / AUTOSAVE_NAME,
@@ -1257,11 +1390,16 @@ def sweep(run=True):
     if stop_at == "sweep":
         at("sweep")
         time.sleep(120)
+    return accept_sweep.Outcome(root / "var" / "review" / "accept-sweep.json", None, swept=False)
+
+def section(real=accept.accept_apply, **arguments):
     if stop_at == "build-read":
         head = tables / "windows-default.tsv.gz.head"
         head.unlink()
         os.mkfifo(head)
-    return accept_sweep.Outcome(root / "var" / "review" / "accept-sweep.json", None, swept=False)
+    return real(**arguments)
+
+accept.accept_apply = section
 
 def tell(_store, _digest):
     if stop_at == "tell":
@@ -1290,16 +1428,7 @@ def _stopped_checkout(root: Path, *, older: int) -> dict:
     """A checkout that already has an accepted snapshot: a copy of the sweep crate's fixture build, a corpus manifest that shows it naming two human units, and a store approving both, accepted once in this process, after which the store is approved again and the build's kern table edited, so the next accept takes another snapshot. Beside the accepted one, `older` files in each of fifteen older snapshot directories give the take's prune, after its commit, time to be stopped in."""
     tables = root / "build"
     shutil.copytree(ACCEPT_BUILD, tables)
-    _write_json(
-        root / "engine" / "out" / "review" / "manifest.json",
-        {
-            "generated_at": "S",
-            "human_unit_ids": ["u-1", "u-2"],
-            "totals": {"units": 2},
-            "fonts": {"after": {"sha256": fingerprint.file_sha256(tables / "Senior-Regular.otf")}},
-            "inputs_fingerprint": {"tables": snapshot.tables_stamp(tables)},
-        },
-    )
+    _write_json(root / "engine" / "out" / "review" / "manifest.json", _shown(tables))
     (root / AUTOSAVE_NAME).write_bytes(ACCEPT_STORE)
     places = dict(
         store=root / AUTOSAVE_NAME,

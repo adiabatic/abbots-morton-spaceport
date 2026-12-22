@@ -6,12 +6,13 @@ The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make 
 - `make verdict-ready`'s blocking checks fail (`store_guards.readiness_refusal`), among them the snapshot row and the freshness of the corpus against the sources;
 - the corpus does not show engine/out/build: its after font is not Senior-Regular.otf byte for byte, or its `tables` component is not the stamp of that build's windows heads (`snapshot.tables_stamp`);
 - a pass holds the artifact cycle's pass lock (taken without waiting and held to the end, `store_guards.pass_lock`);
+- the corpus on disk once the sweep is done does not show engine/out/build as it is then, asked again as above, since a build can run while the sweep does;
 - the accept sweep's record for the current inputs holds changes the corpus was not built with (`accept_sweep.refusal`), which the next `make artifact-cycle` adds to the corpus;
 - a human unit of the corpus is blank, skipped, rejected or neither.
 
-Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs, in one process of the sweep binary: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/sweep-rs/src/window_diff.rs`), then the shaping of those witnesses beside the corpus build's candidates, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. `--retake` skips the sweep with the verdict checks.
+Once the refusals before it are clear, the accept, dry run and `--apply` alike, holds the pass lock and runs the accept's sweep (`engine/review/accept_sweep.py`) when no record answers for the current inputs, in one process of the sweep binary: the window diff, which compares the snapshot's windows rows with the build's and makes witness texts for every cell change, whatever context it needs (`engine/sweep-rs/src/window_diff.rs`), then the shaping of those witnesses beside the corpus build's candidates, which writes what it finds that no candidate of the corpus build shows to var/review/accept-sweep.json (`engine/review/sweep_record.py`), and prints each cell change no text shows. A record that already answers is read instead, so a second accept over the same inputs sweeps nothing. While a refusal before it stands, the dry run only reads the record. The sweep takes minutes, so once it is done both read the corpus again and match it with the build again (`match_refusal`). `--retake` skips the sweep with the verdict checks.
 
-`--apply`, holding the pass lock, runs the section that holds the store's lock in the sweep binary (`ams-sweep accept-apply`, which the module doc of `engine/sweep-rs/src/accept_apply.rs` specifies, through `accept_apply`), with a lifeline. It takes the store's lock, waiting for it, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503; it checks the verdicts again, then:
+`--apply`, holding the pass lock, runs the section that holds the store's lock in the sweep binary (`ams-sweep accept-apply`, which the module doc of `engine/sweep-rs/src/accept_apply.rs` specifies, through `accept_apply`), with a lifeline. It takes the store's lock, waiting for it, the path every writer of the store but the review server's saves takes, so it runs while the review server listens, which answers a save made meanwhile with a retryable 503; it checks the verdicts again, and before it installs the snapshot it compares the staged copy's font and tables' stamp with the corpus's, and for `--retake` with the build it checked, so a build that changes after every check above is refused with the snapshot, the pointer and the store as they were; then it:
 
 1. takes a snapshot of engine/out/build into a staging directory under var/keep/review-snapshot renamed into place, keeping the snapshot it replaces as the previous one;
 2. writes the tracked pointer, engine/review-snapshot.json, naming it, which goes into the commit with the edit it accepts, so the commit that last changed the pointer is the one the snapshot stands for (`snapshot.pointer_commit`);
@@ -20,7 +21,7 @@ Once the refusals before it are clear, the accept, dry run and `--apply` alike, 
 
 The dry run reads the store and plans those writes in the binary too (`accept_plan`). A store the binary does not read is refused, dry run, `--apply` and `--retake` alike, so the accept never empties a store it cannot keep as found; the refusal says whether the review server takes it for no store or may be serving its verdicts, and what mends it, as the readiness check's store row does (`verdict_store::Refused` in `engine/sweep-rs/src/verdict_store.rs`). A stop before the binary's take installs the snapshot writes nothing, and one after it lets the binary write the pointer and the store before it ends. A binary that ends without its answer is judged by what is on disk (`accept_written`): nothing written, all of it, or part of it, for which the accept names what to run. A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written.
 
-`--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them.
+`--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them. The snapshot it installs is of the build that check read, by its font and its tables' stamp (`build_marks`).
 
 The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET` inside this checkout's kernel crate target, with the `target` of every crate in the tree linked to it (`link_crate_targets`), so each crate's binary is where the tree's own modules look for it whatever revision the tree is, the crates' dependencies compile once across remakes, and the tree's crates never replace this checkout's own binaries, each at its crate's `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
 
@@ -91,21 +92,27 @@ def read_corpus(corpus: Path) -> dict:
     return manifest
 
 
+def build_marks(tables: Path) -> dict[str, str | None]:
+    """What tells the build in `tables` from another: its Senior-Regular.otf's SHA-256 (`font`) and the stamp its windows heads record (`tables`, `snapshot.tables_stamp`), each None where there is none."""
+    try:
+        font = fingerprint.file_sha256(Path(tables) / snapshot.FONT_NAME)
+    except OSError:
+        font = None
+    return {"font": font, "tables": snapshot.tables_stamp(tables)}
+
+
 def match_refusal(manifest: Mapping, tables: Path) -> str | None:
     """Why the corpus does not show the build in `tables`, or None when it does: its after font is that build's Senior-Regular.otf byte for byte, and its `tables` component is the stamp that build's windows heads record (`snapshot.tables_stamp`)."""
     fonts = manifest.get("fonts")
     after = fonts.get("after") if isinstance(fonts, dict) else None
     recorded = after.get("sha256") if isinstance(after, dict) else None
-    try:
-        built = fingerprint.file_sha256(Path(tables) / snapshot.FONT_NAME)
-    except OSError:
-        built = None
-    if built is None or recorded != built:
+    built = build_marks(tables)
+    if built["font"] is None or recorded != built["font"]:
         return (
             f"the corpus's after font is not {Path(tables) / snapshot.FONT_NAME}; run `make artifact-cycle`"
         )
     fp = manifest.get("inputs_fingerprint")
-    stamp = snapshot.tables_stamp(tables)
+    stamp = built["tables"]
     if stamp is None or not isinstance(fp, dict) or fp.get("tables") != stamp:
         return f"the corpus was built over other tables than {tables} holds; run `make artifact-cycle`"
     return None
@@ -153,9 +160,10 @@ def accept_request(
     pointer: Path,
     retake: bool,
     swept: Outcome | None,
+    checked: Mapping[str, str | None] | None = None,
     take: dict | None = None,
 ) -> dict:
-    """The sweep binary's request for the accept's section (`mode` `apply`) or the dry run's reading of the store (`plan`), `ACCEPT_REQUEST_FORMAT`, which the module doc of `engine/sweep-rs/src/accept_apply.rs` specifies; `swept` is the accept's sweep's `accept_sweep.Outcome`, or None. Git is asked only for a retake, whose span line names the commit the old snapshot stands for."""
+    """The sweep binary's request for the accept's section (`mode` `apply`) or the dry run's reading of the store (`plan`), `ACCEPT_REQUEST_FORMAT`, which the module doc of `engine/sweep-rs/src/accept_apply.rs` specifies; `swept` is the accept's sweep's `accept_sweep.Outcome`, or None, and `checked` the build a retake's caller checked (`build_marks`), None for anything but its `apply`. Git is asked only for a retake, whose span line names the commit the old snapshot stands for."""
     return {
         "format": ACCEPT_REQUEST_FORMAT,
         "mode": mode,
@@ -165,6 +173,7 @@ def accept_request(
         "home": str(home),
         "pointer": str(pointer),
         "retake": retake,
+        "checked": None if checked is None else dict(checked),
         "git": snapshot.git_facts(Path(store).parent) if retake else {"commit": None, "digest": None},
         "sweep": None if swept is None else {"path": str(swept.path), "record": swept.record},
         "take": take,
@@ -414,6 +423,7 @@ def accept_apply(
     pointer: Path,
     retake: bool,
     swept: Outcome | None,
+    checked: Mapping[str, str | None] | None = None,
 ) -> Written:
     """Run the accept's section in the sweep binary (`ams-sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it, and `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
     places = dict(store=store, home=home, pointer=pointer)
@@ -437,6 +447,7 @@ def accept_apply(
             pointer=pointer,
             retake=retake,
             swept=swept,
+            checked=checked,
             take=take,
         )
         try:
@@ -527,7 +538,10 @@ def run(
         print(f"ERROR: {refused}. Nothing was written.")
         return 1
     stamp = manifest.get("generated_at")
+    checked = None
     if retake:
+        # Read before the check, so a build that starts in it is not taken for the one it checked.
+        checked = build_marks(tables)
         if not stamped(tables):
             refusals.append(
                 f"{tables}'s tables do not carry the stamp the sources on disk give, so a snapshot of them is not of this tree's build; run `uv run python -m engine.pipeline.run_build` or `make artifact-cycle`"
@@ -564,7 +578,7 @@ def run(
         if holder(store_guards.pass_lock_path_for(store)) is not None:
             refusals.append(store_guards.pass_refusal(store))
         if not retake and named is not None and unbuilt is None:
-            swept, refusal = _dry_sweep(sweep, store, manifest, blocked=bool(refusals))
+            swept, refusal = _dry_sweep(sweep, store, corpus, tables, manifest, blocked=bool(refusals))
             if refusal is not None:
                 refusals.append(refusal)
         planned = {"refusal": None, "span": None, "lines": []}
@@ -623,7 +637,9 @@ def run(
                     swept = sweep()
                 except accept_sweep.SweepError as error:
                     raise Refused(str(error)) from None
-                refusal = accept_sweep.refusal(manifest, swept)
+                # The pass lock keeps a pass out, not a build run by itself, and the sweep takes minutes; a pass may also have landed a corpus before the lock was taken.
+                manifest = read_corpus(corpus)
+                refusal = match_refusal(manifest, tables) or accept_sweep.refusal(manifest, swept)
                 if refusal is not None:
                     raise Refused(refusal)
             written = accept_apply(
@@ -635,6 +651,7 @@ def run(
                 pointer=pointer,
                 retake=retake,
                 swept=swept,
+                checked=checked,
             )
     except LockBusy:
         message = store_guards.pass_refusal(store)
@@ -699,25 +716,36 @@ def _record_clause(swept: Outcome | None) -> str:
 
 
 def _dry_sweep(
-    sweep: Callable[..., Outcome], store: Path, manifest: Mapping, *, blocked: bool
+    sweep: Callable[..., Outcome],
+    store: Path,
+    corpus: Path,
+    tables: Path,
+    manifest: Mapping,
+    *,
+    blocked: bool,
 ) -> tuple[Outcome | None, str | None]:
-    """The dry run's sweep: with the refusals so far `blocked`, only the record that answers for the current inputs, else the sweep itself, holding the pass lock, so no pass starts while it runs; then the refusal the record makes, if any (`accept_sweep.refusal`). Returns the sweep's outcome, None when no record answers, and the refusal."""
+    """The dry run's sweep: with the refusals so far `blocked`, only the record that answers for the current inputs, else the sweep itself, holding the pass lock, so no pass starts while it runs, after which the corpus is read and matched with the build again, as `--apply` does; then the refusal the match or the record makes, if any (`match_refusal`, `accept_sweep.refusal`). Returns the sweep's outcome, None when no record answers, and the refusal."""
     from engine.review import accept_sweep
 
     swept: Outcome | None = None
+    moved: str | None = None
     try:
         if blocked:
             swept = sweep(run=False)
         else:
             with store_guards.pass_lock(store):
                 swept = sweep()
+                manifest = read_corpus(corpus)
+                moved = match_refusal(manifest, tables)
+    except Refused as refused:
+        return None, str(refused)
     except LockBusy:
         return None, store_guards.pass_refusal(store)
     except accept_sweep.SweepError as error:
         return None, str(error)
     if swept is not None and swept.record is None:
         swept = None
-    return swept, accept_sweep.refusal(manifest, swept)
+    return swept, moved or accept_sweep.refusal(manifest, swept)
 
 
 # --- the remake ------------------------------------------------------------------------

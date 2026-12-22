@@ -486,7 +486,16 @@ fn same_directory(left: &Path, right: &Path) -> bool {
 
 /// Moves the snapshot in `directory`, which must read ([`load`]), into `home` under the first [`DIGEST_NAME_LENGTH`] hex digits of its digest and makes it current, as the module docstring says. `directory` must be on the file system that holds `home`; it may be that directory itself, which `snapshot.make_current` asks for, and is then only made current. Everything that reads or checks runs first, so the commit is the rename, `current` and the prune alone, which run under the lifeline's commit lock ([`crate::lifeline::hold`]), and the answer is the record read before it. A refusal comes before the rename, or from the write of `current` just after it, which leaves the snapshot in the home and the one current before still current; what the prune cannot delete is said on stderr and left for the next prune, so nothing after `current` is written fails the install.
 pub fn install(directory: &Path, home: &Path) -> Result<Snapshot, String> {
+    install_checked(directory, home, &|_| Ok(()))
+}
+
+/// What a caller of [`take_checked`] requires of the staged snapshot: nothing, or the refusal of it.
+pub type Check<'a> = &'a dyn Fn(&Snapshot) -> Result<(), String>;
+
+/// [`install`], with `check` asked of the snapshot in `directory` once it reads, before anything under `home` is read or moved.
+fn install_checked(directory: &Path, home: &Path, check: Check<'_>) -> Result<Snapshot, String> {
     let staged = load(directory)?;
+    check(&staged)?;
     fs::create_dir_all(home).map_err(|error| format!("{}: {error}", display(home)))?;
     let previous = current(home)?;
     let name = staged.digest()[..DIGEST_NAME_LENGTH].to_owned();
@@ -854,6 +863,11 @@ fn remove_stale_staging(home: &Path) -> Vec<String> {
 
 /// Takes a snapshot of the build the request names into its home and makes it current, as the module docstring says. Two takes into one home at once are kept apart by their staging directories, but two of one build can still refuse one of them, its rename meeting the other's directory under the same name: the accept's pass and store locks, not the take, rule that out.
 pub fn take(request: &TakeRequest) -> Result<Snapshot, String> {
+    take_checked(request, &|_| Ok(()))
+}
+
+/// [`take`], with `check` asked of the staged snapshot before it is installed, so what the check passes is what the home gets, whatever happens to the build meanwhile. A refusal leaves the home's snapshots and its `current` as they were.
+pub fn take_checked(request: &TakeRequest, check: Check<'_>) -> Result<Snapshot, String> {
     let tables = request.tables.as_path();
     let mut sources: Vec<(String, PathBuf)> = vec![
         (FONT_NAME.to_owned(), tables.join(FONT_NAME)),
@@ -892,7 +906,7 @@ pub fn take(request: &TakeRequest) -> Result<Snapshot, String> {
     remove_stale_staging(home);
     let Staging { directory, lock } = staging_directory(home)?;
     crate::lifeline::stage(Some(directory.clone()));
-    let taken = stage_and_install(request, &spelling, &directory);
+    let taken = stage_and_install(request, &spelling, &directory, check);
     {
         let mut held = crate::lifeline::hold();
         if directory.exists() {
@@ -910,6 +924,7 @@ fn stage_and_install(
     request: &TakeRequest,
     spelling: &Spelling,
     staging: &Path,
+    check: Check<'_>,
 ) -> Result<Snapshot, String> {
     let tables = request.tables.as_path();
     let mut stamps: Vec<String> = Vec::new();
@@ -1033,7 +1048,7 @@ fn stage_and_install(
     document.indented(&mut text, 0);
     text.push('\n');
     write_file(&staging.join(RECORD_NAME), text.as_bytes())?;
-    install(staging, &request.home)
+    install_checked(staging, &request.home, check)
 }
 
 // ---------------------------------------------------------------- the command lines

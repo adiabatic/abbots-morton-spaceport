@@ -576,7 +576,7 @@ fn a_stop_signal_inside_the_section_waits_for_it() {
     assert!(!root.join("run/land-report.json").exists());
 }
 
-/// A checkout the accept's section writes into: a copy of the snapshot side's fixture build, a corpus manifest naming two human units, a store approving both, and the request of an apply over them, written to `request.json`, whose take reads the mini fixture spec's dump.
+/// A checkout the accept's section writes into: a copy of the snapshot side's fixture build, a corpus manifest that shows the build and names two human units, a store approving both, and the request of an apply over them, written to `request.json`, whose take reads the mini fixture spec's dump.
 fn accept_checkout(root: &Path) -> PathBuf {
     copy_tree(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/snapshot/after"),
@@ -587,9 +587,21 @@ fn accept_checkout(root: &Path) -> PathBuf {
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
         std::fs::write(path, data).expect("a file");
     };
+    let font = std::fs::read(root.join("build/Senior-Regular.otf")).expect("the build's font");
+    let digest: String = <sha2::Sha256 as sha2::Digest>::digest(&font)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let shown = serde_json::json!({
+        "generated_at": "S",
+        "human_unit_ids": ["u-1", "u-2"],
+        "totals": {"units": 2},
+        "fonts": {"after": {"sha256": digest}},
+        "inputs_fingerprint": {"tables": "fp-fixture"},
+    });
     write(
         "engine/out/review/manifest.json",
-        br#"{"generated_at": "S", "human_unit_ids": ["u-1", "u-2"], "totals": {"units": 2}}"#,
+        shown.to_string().as_bytes(),
     );
     write("verdicts-autosave.json", b"{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"S\", \"exported_at\": \"S\", \"verdicts\": [\n{\"unit\": \"u-1\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"1\"},\n{\"unit\": \"u-2\", \"verdict\": \"approve\", \"note\": \"\", \"at\": \"1\"}\n]}\n");
     let path = |name: &str| root.join(name).to_string_lossy().into_owned();
@@ -602,6 +614,7 @@ fn accept_checkout(root: &Path) -> PathBuf {
         "home": path("home"),
         "pointer": path("engine/review-snapshot.json"),
         "retake": false,
+        "checked": null,
         "git": {"commit": null, "digest": null},
         "sweep": null,
         "take": {
