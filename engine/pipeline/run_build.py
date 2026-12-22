@@ -516,7 +516,12 @@ def full_run(
     console.timing("run_total", time.perf_counter() - start, rss_token(process_peak_rss_bytes()))
     _build_phase_lines.extend(answer.lines)
     if not answer.replaced:
-        _put_back(OUT_DIR, taken)
+        try:
+            _put_back(OUT_DIR, taken)
+        except OSError as error:
+            console.warn(
+                f"the records of the build under {OUT_DIR} could not be put back, so the next pass builds: {error}"
+            )
     _record_pools(answer)
     red = answer.red
     if red is not None:
@@ -646,7 +651,7 @@ def _readback_report_at_home(staging: Path) -> None:
 
 
 def _publish_kern_only(staging: Path, summary: dict) -> dict:
-    """Move what a kern-only glyph chain wrote under `staging` into `OUT_DIR`, and return the summary as published. The published summary and read-back report name the fonts at their places there. When any file's bytes change, or the summary's do, the green record is marked first (`green_record.mark_artifacts_replaced`), under a cycle too, so the green of the files being replaced vouches for none of the new ones, whatever the pass or the cycle then makes of its gate. When a file other than the summary changes, pipeline_summary.json is deleted next and written last, so a pass killed partway leaves no summary beside a font it does not describe, and the next cycle refuses the build as a gates-only rerun's base (`run_build_gates.gates_only_base`) and rebuilds. A file whose bytes are unchanged is left in place, and a pass that changes none leaves the green as it was."""
+    """Move what a kern-only glyph chain wrote under `staging` into `OUT_DIR`, and return the summary as published. The published summary and read-back report name the fonts at their places there. When any file's bytes change, or the summary's do, the green record is marked first (`green_record.mark_artifacts_replaced`), under a cycle too, so the green of the files being replaced vouches for none of the new ones, whatever the pass or the cycle then makes of its gate. When a file other than the summary changes, the Stage A record and pipeline_summary.json are deleted next, and both are written last, the record as it was after the summary, so a pass killed partway leaves no record over files of two builds and no summary beside a font it does not describe, and the next cycle refuses the build as a gates-only rerun's base (`run_build_gates.gates_only_base`) and rebuilds. A file whose bytes are unchanged is left in place, and a pass that changes none leaves the green as it was."""
     from engine.tools import cycle_paths
     from engine.tools.green_record import mark_artifacts_replaced
 
@@ -665,10 +670,17 @@ def _publish_kern_only(staging: Path, summary: dict) -> dict:
     if changed or not summary_path.is_file() or summary_path.read_bytes() != text.encode():
         mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
     if changed:
+        stage_a = OUT_DIR / fingerprint.STAGE_A_FILENAME
+        vouched = stage_a.read_text() if stage_a.exists() else None
+        stage_a.unlink(missing_ok=True)
         summary_path.unlink(missing_ok=True)
         for path in changed:
             output_sink.replace_output(OUT_DIR / path.name, source=path)
-    output_sink.replace_output(summary_path, text, keep_if_equal=True)
+        output_sink.replace_output(summary_path, text)
+        if vouched is not None:
+            output_sink.replace_output(stage_a, vouched)
+    else:
+        output_sink.replace_output(summary_path, text, keep_if_equal=True)
     shutil.rmtree(staging, ignore_errors=True)
     return published
 
@@ -676,7 +688,7 @@ def _publish_kern_only(staging: Path, summary: dict) -> dict:
 def kern_only_run(*, started: float) -> None:
     """Run `python -m engine.pipeline.run_build --kern-only`: recompile the font over the tables on disk after an edit that moved only runes' `kern` blocks or the font's non-Quikscript data (`artifact_cycle.kern_only_rebuild`, `fingerprint.font_data_lines`). A kern block reaches no table (the spec dump leaves it out), no settlement and no review unit, and the font data reaches only the glyphs and features no Quikscript text reaches, so this runs the glyph chain alone (`_run_glyph_chain`): the kern stage, the defect gates at the kerned offsets, the emission, the compile and read-back, which give `kern.tsv`, `kern-classes.json`, the glyph-facts sidecar (`glyph_facts.FILE_NAME`), `behavior_classes.json`, Senior-Regular.otf, Senior-Bold.otf and `pipeline_summary.json`, and the kern inventory after them. The inventory depends on no `kern` block, so the run keeps the build's, which is copied beside the staged files first, unless the glyph-name map or a Manual page has moved since it was written or it does not hold what the run resolved (`kern_inventory`), and then writes it anew. The inventory's position check then runs over the staged font and inventory (`run_build_gates.kern_inventory_check_failure`). The string replay, the witness stage, the shipped-order walk and the Manual-pin gate do not run: their summaries stand beside the new font. Once the refusals below have passed, the build crate's binary is built (`build_exec.ensure_built`) before the chain starts.
 
-    It stands on the Stage A record, which it carries forward and never writes. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every run that rewrites the gate summaries deletes it first, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red rerun's, and only a full build can say. It also reads the build a `--gates-only` pass reads and refuses the same way (`run_build_gates.gates_only_base`), and refuses when the Manual-pin summary does not read. The chain compiles the font whole, its layout among it, as a build's does.
+    It stands on the Stage A record, which it carries forward: it deletes it while it replaces files and then puts it back as it was. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every run that rewrites the gate summaries deletes it first, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red rerun's, and only a full build can say. It also reads the build a `--gates-only` pass reads and refuses the same way (`run_build_gates.gates_only_base`), and refuses when the Manual-pin summary does not read. The chain compiles the font whole, its layout among it, as a build's does.
 
     The glyph chain runs into `kern_only_staging()`, a directory of this pass's own, and its files replace the build's only once read-back and the kern inventory's position check have passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or any other refusal of the build crate's (`after_tables_exec.REFUSED`), or an inventory the position check refuses, is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. The run_build key is taken before the pass reads anything it covers and again under the lock the pass publishes under (`build_lock.writing`, which it holds until its green is settled), and when it has moved, the staged font may be of neither state of the sources, so the pass publishes nothing and stops red, naming what moved; it does the same when the Stage A record no longer stands, as when a full build has begun meanwhile. Neither stop says anything against a green, so its red is recorded as `OVERTAKEN_STATUS` and leaves the record, the marked one the pass was restoring included: after a moved kern line the next pass is a kern-only rebuild again. An input edited and put back between the two looks is not seen.
 

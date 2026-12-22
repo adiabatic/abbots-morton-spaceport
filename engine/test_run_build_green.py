@@ -907,6 +907,20 @@ def test_a_run_that_changed_nothing_puts_back_what_vouches_for_the_build(
     assert (ac.read_green_record(store), stage_a.read_bytes()) == before
 
 
+def test_a_record_that_cannot_be_put_back_hides_no_finding(monkeypatch, tmp_path, capsys):
+    """On a full disk the run still ends with what the outgoing check found, and the green stays marked."""
+    store, _stage_a = _vouched(monkeypatch, tmp_path, answer=_answered(_red("outgoing", "it is dropped")))
+
+    def full(*_args, **_named):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(run_build.output_sink, "replace_output", full)
+    with pytest.raises(SystemExit, match="it is dropped"):
+        run_build_gates.main([])
+    assert "could not be put back" in capsys.readouterr().out
+    assert green_record.artifacts_replaced(ac.read_green_record(store))
+
+
 @pytest.mark.parametrize(
     "red",
     [
@@ -2579,6 +2593,34 @@ class TestKernOnly:
         record = ac.read_green_record(store)
         assert record is not None and record["fingerprint"] != sources.key()
         assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+
+    @pytest.mark.parametrize("killed", [False, True])
+    def test_a_pass_that_replaces_files_has_no_stage_a_record_until_it_is_done(
+        self, monkeypatch, tmp_path, killed
+    ):
+        """The record vouches for the font of one build beside the summaries of another nowhere: a pass killed between two files leaves none, and one that ends puts it back as it was, after the summary."""
+        out, _files, _store, _sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        stage_a = out / fingerprint.STAGE_A_FILENAME
+        before = stage_a.read_bytes()
+        replace = run_build.output_sink.replace_output
+        replaced: list[tuple[str, bool]] = []
+
+        def replacing(path, *args, **named):
+            replaced.append((Path(path).name, stage_a.exists()))
+            if killed and len(replaced) == 2:
+                raise KeyboardInterrupt
+            return replace(path, *args, **named)
+
+        monkeypatch.setattr(run_build.output_sink, "replace_output", replacing)
+        with pytest.raises(KeyboardInterrupt) if killed else contextlib.nullcontext():
+            run_build.kern_only_run(started=time.perf_counter())
+        assert len(replaced) >= 2 and not any(there for _name, there in replaced)
+        if killed:
+            assert not stage_a.exists() and not (out / "pipeline_summary.json").exists()
+        else:
+            assert [name for name, _there in replaced][-2:] == ["pipeline_summary.json", stage_a.name]
+            assert stage_a.read_bytes() == before
 
     def _rejected(self, monkeypatch):
         """Has the stubbed chain's summary name a contact the defect gate found."""
