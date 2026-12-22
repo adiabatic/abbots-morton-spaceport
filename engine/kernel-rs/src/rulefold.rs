@@ -1,6 +1,6 @@
 //! One input's ordered rules. This order is the order of the shipped GSUB rules, so an ordering mistake changes no count and shows only in `settlement-<config>.tsv` and `Senior.fea`. No other code states the ordering, so this module is its specification, including which sample row gives a rule its provenance and which error is reported first.
 //!
-//! Within one (input, backtrack) group, the boundary-outcome rule comes first. Its lookahead class names `uni200C` beside the other boundary glyphs, so a shaper that skips a ZWNJ a class does not name, as HarfBuzz does, matches the ZWNJ there as the boundary it is. No rule matches across a ZWNJ whatever the order: the ZWNJ lock leaves no rune raw after one, and no class names a lock output. The letter rules follow, and the group's fallback comes last. The fallback has no lookahead, so it catches the run edge, which no positive lookahead class can match. Inside a first-slot block whose outcome depends on later slots, the same order repeats one slot further on: the second-slot boundary rule, then the third- and fourth-slot bundles (which repeat it again), then the two-slot rules, then the block's fallback. So within a block, every deeper rule precedes every shallower one, and a rule constrains a slot only when it also constrains every slot before it, with the boundary class only in its last constrained slot. An identity outcome becomes an identity guard when the nearest fallback that encloses its rows and ignores its slot has another outcome; with none, the rule is left out and its rows fall through. Across groups, the committed blocks come first, then the default block.
+//! Within one (input, backtrack) group, the boundary-outcome rule comes first. Its lookahead class names `uni200C` beside the other boundary glyphs, so a shaper that skips a ZWNJ a class does not name, as HarfBuzz does, matches the ZWNJ there as the boundary it is. No rule matches across a ZWNJ whatever the order: the ZWNJ lock leaves no rune raw after one, and no class names a lock output. The letter rules follow, and the group's fallback comes last. The fallback has no lookahead, so it catches the run edge, which no positive lookahead class can match. Inside a first-slot block whose outcome depends on later slots, the same order repeats one slot further on: the second-slot boundary rule, then the third- and fourth-slot bundles (which repeat it again), then the two-slot rules, then the block's fallback. So within a block, every deeper rule precedes every shallower one, and a rule constrains a slot only when it also constrains every slot before it, with the boundary class only in its last constrained slot. A slot that an own row leaves open and an imported row carries has no boundary rule: the block's fallback answers the open row, and with it every boundary there. A letter rule under such a slot names every slot its imported rows carry, unless its outcome is the open row's. An identity outcome becomes an identity guard when the nearest fallback that encloses its rows and ignores its slot has another outcome; with none, the rule is left out and its rows fall through. Across groups, the committed blocks come first, then the default block.
 //!
 //! A committed group's rows that fall through every rule of the group reach the default block's rules. A group without a fallback that has such a row the default rules would answer wrongly ends with an identity catch-all over its backtrack. Every row that falls through such a group settles to the input itself, because every other outcome has a rule within the group, so the catch-all answers all of them. A configuration's own rows never need it, since the fold's replay would fail on the wrong answer; the rows a configuration imports ([`crate::crossconfig`]) can.
 //!
@@ -178,6 +178,24 @@ impl<R: RowSource> GroupRows<R> {
         outcomes
             .all(|outcome| outcome == first)
             .then(|| Rc::clone(first))
+    }
+
+    /// Whether the rows under `prefix`, which settle alike, need a rule that names a later slot too. They do when a row that leaves open a slot `prefix` carries settles to another outcome: that row stands for every continuation its configuration spells, so a rule over `prefix` alone would answer windows that are the open row's. They do not when one of them leaves the next slot open, since it stands for every continuation of `prefix`.
+    fn needs_a_later_slot(&self, prefix: &[&Rc<str>]) -> bool {
+        let na: Rc<str> = Rc::from(NA_LABEL);
+        let open_after = |carried: usize| {
+            let mut key = [&na; 4];
+            key[..carried].copy_from_slice(&prefix[..carried]);
+            self.at(key)
+        };
+        if open_after(prefix.len()).is_some() {
+            return false;
+        }
+        let first = self.keys[self.under(prefix).0].1;
+        (1..prefix.len())
+            .rev()
+            .find_map(open_after)
+            .is_some_and(|open| self.rows.outcome(open) != self.rows.outcome(first))
     }
 }
 
@@ -566,7 +584,9 @@ impl Emission {
                     .collect();
                 block_outcomes.sort_unstable();
                 block_outcomes.dedup();
-                if block_outcomes.len() == 1 {
+                if block_outcomes.len() == 1
+                    && !group.needs_a_later_slot(&[&r1_block[0], &r2_block[0]])
+                {
                     let sample = group.sample(r2_span);
                     let out_label = Rc::clone(rows.outcome(sample));
                     if r2_block.iter().any(|label| boundaryish(label)) {
@@ -580,16 +600,18 @@ impl Emission {
                         if out_label != self.input_glyph || self.guarded_by(group_nearest.as_ref())
                         {
                             if out_label == self.input_glyph {
-                                self.identity_guards += 2;
+                                self.identity_guards += 1 + i64::from(names_a_boundary(r2_block));
                             }
-                            boundary_slot_rule = Some(self.rule(
-                                backtrack,
-                                [Some(&letters), Some(&self.boundary_class), None, None],
-                                &out_label,
-                                rows,
-                                sample,
-                                block_joint,
-                            ));
+                            boundary_slot_rule = names_a_boundary(r2_block).then(|| {
+                                self.rule(
+                                    backtrack,
+                                    [Some(&letters), Some(&self.boundary_class), None, None],
+                                    &out_label,
+                                    rows,
+                                    sample,
+                                    block_joint,
+                                )
+                            });
                             slot_fallback = Some(self.rule(
                                 backtrack,
                                 [Some(&letters), None, None, None],
@@ -657,7 +679,9 @@ impl Emission {
                         .collect();
                     block4_outcomes.sort_unstable();
                     block4_outcomes.dedup();
-                    if block4_outcomes.len() == 1 {
+                    if block4_outcomes.len() == 1
+                        && !group.needs_a_later_slot(&[&r1_block[0], &r2_block[0], &r3_block[0]])
+                    {
                         let sample = group.sample(r3_span);
                         let out_label = Rc::clone(rows.outcome(sample));
                         if r3_block.iter().any(|label| boundaryish(label)) {
@@ -672,21 +696,24 @@ impl Emission {
                                 || self.guarded_by(slot_nearest.as_ref())
                             {
                                 if out_label == self.input_glyph {
-                                    self.identity_guards += 2;
+                                    self.identity_guards +=
+                                        1 + i64::from(names_a_boundary(r3_block));
                                 }
-                                boundary_slot3_rule = Some(self.rule(
-                                    backtrack,
-                                    [
-                                        Some(&letters),
-                                        Some(&r2_letters),
-                                        Some(&self.boundary_class),
-                                        None,
-                                    ],
-                                    &out_label,
-                                    rows,
-                                    sample,
-                                    block_joint,
-                                ));
+                                boundary_slot3_rule = names_a_boundary(r3_block).then(|| {
+                                    self.rule(
+                                        backtrack,
+                                        [
+                                            Some(&letters),
+                                            Some(&r2_letters),
+                                            Some(&self.boundary_class),
+                                            None,
+                                        ],
+                                        &out_label,
+                                        rows,
+                                        sample,
+                                        block_joint,
+                                    )
+                                });
                                 slot3_fallback = Some(self.rule(
                                     backtrack,
                                     [Some(&letters), Some(&r2_letters), None, None],
@@ -762,21 +789,24 @@ impl Emission {
                                 || self.guarded_by(slot3_nearest.as_ref())
                             {
                                 if out_label == self.input_glyph {
-                                    self.identity_guards += 2;
+                                    self.identity_guards +=
+                                        1 + i64::from(names_a_boundary(r4_block));
                                 }
-                                boundary_slot4_rule = Some(self.rule(
-                                    backtrack,
-                                    [
-                                        Some(&letters),
-                                        Some(&r2_letters),
-                                        Some(&r3_letters),
-                                        Some(&self.boundary_class),
-                                    ],
-                                    &out_label,
-                                    rows,
-                                    sample,
-                                    block_joint,
-                                ));
+                                boundary_slot4_rule = names_a_boundary(r4_block).then(|| {
+                                    self.rule(
+                                        backtrack,
+                                        [
+                                            Some(&letters),
+                                            Some(&r2_letters),
+                                            Some(&r3_letters),
+                                            Some(&self.boundary_class),
+                                        ],
+                                        &out_label,
+                                        rows,
+                                        sample,
+                                        block_joint,
+                                    )
+                                });
                                 slot4_fallback = Some(self.rule(
                                     backtrack,
                                     [Some(&letters), Some(&r2_letters), Some(&r3_letters), None],
@@ -867,6 +897,13 @@ fn letters_of(block: &[Rc<str>]) -> Vec<Rc<str>> {
         .filter(|label| !boundaryish(label))
         .cloned()
         .collect()
+}
+
+/// Whether a block of lookahead labels holds a boundary glyph or the edge, and not only `#NA`. A slot an own row leaves open is split when an imported row carries it, and the open row then stands for the boundaries there too: the fallback answers them, as no letter rule names one, and a boundary rule before it would match no row.
+fn names_a_boundary(block: &[Rc<str>]) -> bool {
+    block
+        .iter()
+        .any(|label| boundaryish(label) && **label != *NA_LABEL)
 }
 
 fn count_boundaryish(block: &[Rc<str>]) -> usize {

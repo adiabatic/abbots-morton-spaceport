@@ -5085,6 +5085,84 @@ mod tests {
         assert!(error.contains("'z'"), "{error}");
     }
 
+    /// `ss03` leaves a slot open that `default` carries, after a left that is a committed block in `ss03`, whose rules ship first, and in `default`'s default block. The windows there that `default` settles otherwise all carry its own glyph for `qsMay`, which `ss03` never spells, at the open slot or one past it. One lookup serves both: `ss03` takes each window in and answers it with a rule that names the glyph, whatever letter comes before it, and its fallback answers its own row, with no rule for the boundaries, which that row stands for.
+    #[test]
+    fn an_open_slot_and_a_glyph_its_configuration_never_spells_share_one_lookup() {
+        fn deep<'l>(left: &'l str, past: &[&'l str], outcome: &'l str) -> [&'l str; 7] {
+            let slot = |at: usize| past.get(at).copied().unwrap_or("#NA");
+            ["qsPea", left, "a", "b", slot(0), slot(1), outcome]
+        }
+        for before in [&[][..], &["a"][..]] {
+            let bench = Bench::new();
+            let spellings = default_and_ss03(&bench.index);
+            let mut default_rows = bench.boundary_block("qsPea", "c", "qsPea.n");
+            for left in ["#EDGE", "space", "periodcentered", "uni200C", "qsTea.y"] {
+                let mut add = |past: &[&str], outcome: &str| {
+                    let labels = deep(left, past, outcome);
+                    if past.last() == Some(&"#EDGE") {
+                        default_rows.extend(bench.edge_kin(labels));
+                    }
+                    default_rows.push(bench.row(labels, 0, false));
+                };
+                add(&["#EDGE"], "qsPea.y");
+                if before.is_empty() {
+                    add(&["a"], "qsPea.y");
+                } else {
+                    add(&["qsMay"], "qsPea.y");
+                    add(&["a", "a"], "qsPea.y");
+                    add(&["a", "#EDGE"], "qsPea.y");
+                }
+                add(&[before, &["qsMay"]].concat(), "qsPea.x");
+            }
+            let end = ["qsPea", "qsTea.y", "#EDGE", "#NA", "#NA", "#NA", "qsPea"];
+            default_rows.push(bench.row(
+                ["qsPea", "qsTea.y", "c", "#NA", "#NA", "#NA", "qsPea.n"],
+                0,
+                false,
+            ));
+            default_rows.push(bench.row(end, 0, false));
+            default_rows.extend(bench.edge_kin(end));
+            let mut ss03_rows = bench.boundary_block("qsPea", "c", "qsPea.n");
+            ss03_rows.push(bench.row(deep("qsTea.y", &[], "qsPea.y"), 0, false));
+            let mut ss03 = bench.product(ss03_rows, Vec::new());
+            ss03.config = "ss03".to_owned();
+            let products = vec![bench.product(default_rows, Vec::new()), ss03];
+
+            let held = exchange(&bench.index, &spellings, products).expect("the exchange ends");
+            assert!(!held[1].imports.is_empty(), "ss03 takes a window in");
+            let configs: Vec<(LabelRows<'_>, Vec<Rule>)> = held
+                .iter()
+                .map(|config| (config.prepared.rows(), config.rules()))
+                .collect();
+            assert_eq!(shipped_misses(&spellings, &configs), Vec::<String>::new());
+            let committed: Vec<_> = configs[1]
+                .1
+                .iter()
+                .filter(|rule| rule.backtrack.is_some())
+                .map(|rule| (rule_shape(rule), &*rule.outcome))
+                .collect();
+            let shape = |past: &[&'static str]| {
+                let slot = |at: usize| past.get(at).map(|label| vec![*label]);
+                [
+                    Some(vec!["qsTea.y"]),
+                    Some(vec!["a"]),
+                    Some(vec!["b"]),
+                    slot(0),
+                    slot(1),
+                ]
+            };
+            assert_eq!(
+                committed,
+                [
+                    (shape(&[before, &["qsMay@"]].concat()), "qsPea.x"),
+                    (shape(&[]), "qsPea.y"),
+                ]
+            );
+            first_match_rows_open(&configs[1].0, &configs[1].1, None, 1, None)
+                .expect("ss03's own rows get their outcomes");
+        }
+    }
+
     /// A guard rule's certificate is the chain of the imported row in the configuration it is live in, completed, and kept when the window at the row's position, spelled in the receiver's labels, first-matches the rule there.
     #[test]
     fn a_guard_rule_s_certificate_comes_from_the_configuration_the_window_is_live_in() {
@@ -5110,6 +5188,7 @@ mod tests {
             key: local.clone(),
             outcome: Rc::from("guarded"),
             source: 0,
+            live: 1,
             provenance: Vec::new(),
             joint: false,
             chain: certificate::fixed_tokens(&index, prepared.chains(), &rows, row)

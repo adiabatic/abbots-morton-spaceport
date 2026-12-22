@@ -8,7 +8,7 @@
 //!
 //! Labels cross between configurations through [`Spellings`]. A rune has a marker copy for each set of its marker features: the stylistic sets its unlock rows name, plus each policy-only set (one no rune's unlock rows name) that one of its own policy records is gated on. Each configuration renames the rune's raw labels to its own copy before settlement (`model.raw_rename_map`). So a raw label means a different glyph under two configurations that set the rune's features differently. Between configurations the crate writes such a label as a tag, `<raw>@<features>`, naming the features the source configuration sets for the rune (`qsTea@` for the bare rune, `qsTea.noentry@ss03_ss05` for a locked copy under both sets), and a configuration writes its own copy as the raw label. A tag in a configuration's rules names a glyph its own stream never holds, so the crate's replays never match it, and the emitter spells it as the marker copy it names (`emit_gsub._renamed`). The crate never needs a marker copy's name. The late-formation guard (`guard.rs`) quantifies over the policy-only sets too, so its verdicts hold under every configuration. `engine/test_settle.py`'s per-configuration guard sweep checks that, not the conform sweep, whose two sides form ligatures from the same quantified verdicts.
 //!
-//! A row's `#NA` after a letter means that the window does not carry that slot, so the outcome is the same for every label there ([`crate::fold::open_slot`], which the shipped-order walk reads too). The evaluation reads it so: a source row is answered wrongly when any continuation through the slot reaches a rule with another outcome first. A receiver refuses an imported row that overlaps one of its own rows, or another imported row, with a different outcome, since one shipped lookup cannot give both, and names both configurations. The refusal counts every continuation of an open slot as live, even one the source never reaches, as the shipped-order walk does: relaxing the refusal alone would move the error into the walk, after the table build and with a less pointed message, and relaxing both would need each continuation's reachability in the source, computed at the build's memory peak.
+//! A row's `#NA` after a letter means that the window does not carry that slot, so the outcome is the same for every label there ([`crate::fold::open_slot`], which the shipped-order walk reads too). The evaluation reads it so: a source row is answered wrongly when any continuation through the slot reaches a rule with another outcome first. A receiver refuses an imported row that overlaps one of its own rows, or another imported row, with a different outcome, since one shipped lookup cannot give both, and names both configurations. The refusal counts as live every continuation of an open slot that the open row's own configuration can spell, even one it never reaches, as the shipped-order walk does. A marker rune's glyph under another configuration's sets is no continuation, since the open row's configuration renames that rune to a glyph of its own before it settles anything: under ss04 a window open after two letters says nothing about a window that carries `qsIt@`, the bare ·It, and the lookup tells the two texts apart by that glyph. An open slot is therefore read by the configurations its row is live in, which is why a receiver keeps them all ([`ImportedRow::live`]). Relaxing the refusal alone would move the error into the walk, after the table build and with a less pointed message, and relaxing both would need each continuation's reachability in the source, computed at the build's memory peak.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -158,6 +158,13 @@ impl Spellings {
     /// A label of `from` as `to` writes it.
     pub fn translate(&self, from: usize, to: usize, label: &str) -> String {
         self.local(to, &self.canonical(from, label)).into_owned()
+    }
+
+    /// Whether `config`'s stream can carry a label that `writer` writes this way: any label but a glyph of a marker rune for a feature state other than the one `config` gives the rune.
+    fn carries(&self, config: usize, writer: usize, label: &str) -> bool {
+        !self
+            .local(config, &self.canonical(writer, label))
+            .contains(TAG_SEPARATOR)
     }
 
     /// A key of `config`'s rows in canonical form, every slot through [`Spellings::canonical`]: a left whose row settled to its own raw input is a marker rune's raw label, which the emitter renames per configuration in the backtrack as in the lookahead.
@@ -344,12 +351,13 @@ pub struct ForeignRow {
     pub chain: Option<(Vec<RightToken>, usize)>,
 }
 
-/// One received row, in the receiver's labels.
+/// One received row, in the receiver's labels. `source` is the first configuration that sent it, whose provenance and chain it holds, and `live` has the bit of every configuration that sent it, by list position.
 #[derive(Clone, Debug)]
 pub struct ImportedRow {
     pub key: [Rc<str>; 6],
     pub outcome: Rc<str>,
     pub source: usize,
+    pub live: u64,
     pub provenance: Vec<String>,
     pub joint: bool,
     pub chain: Option<(Vec<RightToken>, usize)>,
@@ -361,12 +369,37 @@ impl ImportedRow {
     }
 }
 
-/// Whether two keys with the same input and left describe a common window: they agree on every slot both carry, up to the first slot either leaves open.
-fn overlapping(one: [&str; 6], other: [&str; 6]) -> bool {
-    let end = open_slot(&one)
-        .unwrap_or(6)
-        .min(open_slot(&other).unwrap_or(6));
-    (2..end).all(|slot| one[slot] == other[slot])
+/// A row's key in the receiver's labels and the bit of every configuration it is live in, by list position.
+#[derive(Clone, Copy)]
+struct Live<'k> {
+    key: [&'k str; 6],
+    configs: u64,
+}
+
+/// Two configurations that keep a common window live, the first through `one` and the second through `other`, two rows with the same input and left, or `None` when the rows describe no common window. They describe one when they agree on every slot both carry, up to the first slot either leaves open, and some configuration of the row that is open there can spell every label the other row carries from there on ([`Spellings::carries`]). `receiver` is the configuration whose labels both keys are in.
+fn overlapping(
+    spellings: &Spellings,
+    receiver: usize,
+    one: Live<'_>,
+    other: Live<'_>,
+) -> Option<(usize, usize)> {
+    let [one_end, other_end] = [one, other].map(|row| open_slot(&row.key).unwrap_or(6));
+    let end = one_end.min(other_end);
+    if one.key[2..end] != other.key[2..end] {
+        return None;
+    }
+    let live = |row: Live<'_>, past: &[&str]| {
+        (0..spellings.tokens().len()).find(|&config| {
+            row.configs & (1 << config) != 0
+                && past
+                    .iter()
+                    .all(|label| spellings.carries(config, receiver, label))
+        })
+    };
+    Some((
+        live(one, &other.key[end..other_end])?,
+        live(other, &one.key[end..one_end])?,
+    ))
 }
 
 /// One rule of another configuration in the source's own labels: each class sorted, without the members that are tags here, which no row of the source carries. On the source's own rules, `collides` holds a bit per list position for each configuration that publishes the rule's key with another outcome.
@@ -857,7 +890,24 @@ pub fn exports<'a, R: KeyedRows<'a>, C: Chains>(
 #[derive(Default)]
 pub struct Imports {
     rows: Vec<ImportedRow>,
-    pool: HashSet<Rc<str>>,
+    /// The keys of the receiver's own rows that other configurations sent with the same outcome, each with the bits of those configurations ([`ImportedRow::live`]). They are the own rows an open slot of which is read by more configurations than the receiver.
+    shared: HashMap<[Rc<str>; 6], u64>,
+    pool: LabelTexts,
+}
+
+/// The label texts the imported rows share.
+#[derive(Default)]
+struct LabelTexts(HashSet<Rc<str>>);
+
+impl LabelTexts {
+    fn share(&mut self, text: &str) -> Rc<str> {
+        if let Some(found) = self.0.get(text) {
+            return Rc::clone(found);
+        }
+        let shared: Rc<str> = Rc::from(text);
+        self.0.insert(Rc::clone(&shared));
+        shared
+    }
 }
 
 impl Imports {
@@ -876,18 +926,9 @@ impl Imports {
         &self.rows[start..end]
     }
 
-    fn intern(&mut self, text: &str) -> Rc<str> {
-        if let Some(found) = self.pool.get(text) {
-            return Rc::clone(found);
-        }
-        let shared: Rc<str> = Rc::from(text);
-        self.pool.insert(Rc::clone(&shared));
-        shared
-    }
-
     /// Takes in what each source sent `receiver` this round, one batch per source in list order, and returns the inputs that gained a row, sorted. `own` is the receiver's own rows.
     ///
-    /// A key two sources send with different outcomes is an error naming both, and so is a key that overlaps one of the receiver's own rows, or a row it imported, with a different outcome (`overlapping` reads `#NA` after a letter as every label): the shipped lookup cannot answer both. A key the receiver already holds with the same outcome is dropped, so an imported row never repeats an own row's key. A row with a boundary left must arrive for each boundary left the receiver has for that input, so its default block keeps one signature.
+    /// A key two sources send with different outcomes is an error naming both, and so is a key that overlaps one of the receiver's own rows, or a row it imported, with a different outcome (`overlapping` reads `#NA` after a letter as every label the row's configurations can spell): the shipped lookup cannot answer both. A key the receiver already holds with the same outcome adds only the configurations it is live in, so an imported row never repeats an own row's key. A row with a boundary left must arrive for each boundary left the receiver has for that input, so its default block keeps one signature.
     pub fn absorb<'a>(
         &mut self,
         spellings: &Spellings,
@@ -896,7 +937,7 @@ impl Imports {
         batches: Vec<Vec<ForeignRow>>,
     ) -> Result<Vec<Rc<str>>, String> {
         let tokens = spellings.tokens();
-        let mut fresh: BTreeMap<[String; 6], ForeignRow> = BTreeMap::new();
+        let mut fresh: BTreeMap<[String; 6], (ForeignRow, u64)> = BTreeMap::new();
         for batch in batches {
             for row in batch {
                 let key: [String; 6] = row
@@ -904,7 +945,7 @@ impl Imports {
                     .each_ref()
                     .map(|label| spellings.local(receiver, label).into_owned());
                 let outcome = spellings.local(receiver, &row.outcome).into_owned();
-                if let Some(held) = fresh.get(&key) {
+                if let Some((held, live)) = fresh.get_mut(&key) {
                     if held.outcome != outcome {
                         return Err(format!(
                             "{}: the window {} settles to {} under {} and to {} under {}; one shipped lookup cannot give both",
@@ -916,57 +957,64 @@ impl Imports {
                             tokens[row.source],
                         ));
                     }
+                    *live |= 1 << row.source;
                     continue;
                 }
-                fresh.insert(key, ForeignRow { outcome, ..row });
+                let live = 1 << row.source;
+                fresh.insert(key, (ForeignRow { outcome, ..row }, live));
             }
         }
-        let mut accepted: Vec<([String; 6], ForeignRow)> = Vec::new();
+        let mut accepted: Vec<([String; 6], ForeignRow, u64)> = Vec::new();
         let mut pair_start = 0usize;
-        for (key, row) in fresh {
+        for (key, (row, live)) in fresh {
             let text = key.each_ref().map(String::as_str);
             if accepted
                 .get(pair_start)
-                .is_some_and(|(held, _)| held[..2] != key[..2])
+                .is_some_and(|(held, _, _)| held[..2] != key[..2])
             {
                 pair_start = accepted.len();
             }
-            let held_at = self
-                .rows
-                .binary_search_by(|held| held.key_text().cmp(&text));
-            if let Ok(at) = held_at {
-                let held = &self.rows[at];
-                if *held.outcome != *row.outcome {
-                    return Err(conflict(
+            let sent = Live {
+                key: text,
+                configs: live,
+            };
+            let agrees = |held: Live<'_>, outcome: &str| {
+                if *outcome == *row.outcome {
+                    return Ok(());
+                }
+                overlapping(spellings, receiver, sent, held).map_or(Ok(()), |(source, holder)| {
+                    Err(conflict(
                         tokens,
                         receiver,
-                        text,
-                        &row,
-                        held.key_text(),
-                        &held.outcome,
-                        &tokens[held.source],
-                    ));
-                }
+                        (text, &row.outcome, source),
+                        (held.key, outcome, holder),
+                    ))
+                })
+            };
+            let held_at = self
+                .rows
+                .binary_search_by(|held| held.key_text().cmp(&text))
+                .ok();
+            if held_at.is_some_and(|at| {
+                let held = &self.rows[at];
+                *held.outcome == *row.outcome && held.live | live == held.live
+            }) {
                 continue;
             }
             let mut covered = false;
             for at in overlapping_rows(own, text) {
                 let held = own.key(at);
-                if **own.outcome(at) != *row.outcome {
-                    return Err(conflict(
-                        tokens,
-                        receiver,
-                        text,
-                        &row,
-                        held,
-                        own.outcome(at),
-                        &tokens[receiver],
-                    ));
-                }
+                let others = if self.shared.is_empty() {
+                    0
+                } else {
+                    self.shared
+                        .get(&held.map(Rc::from))
+                        .copied()
+                        .unwrap_or_default()
+                };
+                let configs = 1 << receiver | others;
+                agrees(Live { key: held, configs }, own.outcome(at))?;
                 covered |= held == text;
-            }
-            if covered {
-                continue;
             }
             let first = self
                 .rows
@@ -975,51 +1023,41 @@ impl Imports {
                 .iter()
                 .take_while(|held| held.key_text()[..2] == text[..2])
             {
-                if overlapping(held.key_text(), text) && *held.outcome != *row.outcome {
-                    return Err(conflict(
-                        tokens,
-                        receiver,
-                        text,
-                        &row,
-                        held.key_text(),
-                        &held.outcome,
-                        &tokens[held.source],
-                    ));
-                }
+                let configs = held.live;
+                let key = held.key_text();
+                agrees(Live { key, configs }, &held.outcome)?;
             }
-            for (other, other_row) in &accepted[pair_start..] {
-                let other_text = other.each_ref().map(String::as_str);
-                if other_text[..2] == text[..2]
-                    && overlapping(other_text, text)
-                    && other_row.outcome != row.outcome
-                {
-                    return Err(conflict(
-                        tokens,
-                        receiver,
-                        text,
-                        &row,
-                        other_text,
-                        &other_row.outcome,
-                        &tokens[other_row.source],
-                    ));
-                }
+            for (other, other_row, configs) in &accepted[pair_start..] {
+                let key = other.each_ref().map(String::as_str);
+                let configs = *configs;
+                agrees(Live { key, configs }, &other_row.outcome)?;
             }
-            accepted.push((key, row));
+            if covered {
+                *self
+                    .shared
+                    .entry(text.map(|label| self.pool.share(label)))
+                    .or_default() |= live;
+            } else if let Some(at) = held_at {
+                self.rows[at].live |= live;
+            } else {
+                accepted.push((key, row, live));
+            }
         }
         check_boundary_lefts(tokens, receiver, own, &accepted)?;
         let mut changed: Vec<Rc<str>> = Vec::new();
-        for (key, row) in accepted {
-            let key: [Rc<str>; 6] = key.each_ref().map(|label| self.intern(label));
+        for (key, row, live) in accepted {
+            let key: [Rc<str>; 6] = key.each_ref().map(|label| self.pool.share(label));
             if changed.last() != Some(&key[0]) {
                 changed.push(Rc::clone(&key[0]));
             }
-            let outcome = self.intern(&row.outcome);
+            let outcome = self.pool.share(&row.outcome);
             let mut provenance = row.provenance;
             provenance.push(format!("window live in {}", tokens[row.source]));
             self.rows.push(ImportedRow {
                 key,
                 outcome,
                 source: row.source,
+                live,
                 provenance,
                 joint: row.joint,
                 chain: row.chain,
@@ -1033,7 +1071,7 @@ impl Imports {
     }
 }
 
-/// The own rows that overlap `key` ([`overlapping`]): those that carry every slot `key` carries up to its open slot, which are contiguous in key order, and those that stop at an earlier slot after agreeing with `key` up to it, at most one per slot. Each is a search of the key order, so a row with a large left costs no scan of its rows.
+/// The own rows that agree with `key` on every slot both carry, among which [`overlapping`] picks: those that carry every slot `key` carries up to its open slot, which are contiguous in key order, and those that stop at an earlier slot after agreeing with `key` up to it, at most one per slot. Each is a search of the key order, so a row with a large left costs no scan of its rows.
 fn overlapping_rows<'a>(rows: &impl KeyedRows<'a>, key: [&str; 6]) -> Vec<usize> {
     let open = open_slot(&key).unwrap_or(6);
     let mut found: Vec<usize> = Vec::new();
@@ -1064,25 +1102,22 @@ fn pair_span<'a>(rows: &impl KeyedRows<'a>, input: &str, left: &str) -> (usize, 
     )
 }
 
-/// The error for a received row that overlaps a held row (`held`, live in `holder`) with a different outcome.
+/// The error for a received row that overlaps a held row with a different outcome, each given as its key, its outcome and the configuration it is live in.
 fn conflict(
     tokens: &[String],
     receiver: usize,
-    key: [&str; 6],
-    row: &ForeignRow,
-    held: [&str; 6],
-    held_outcome: &str,
-    holder: &str,
+    (key, outcome, source): ([&str; 6], &str, usize),
+    (held, held_outcome, holder): ([&str; 6], &str, usize),
 ) -> String {
     format!(
         "{}: the window {} settles to {} under {}, but {} settles to {} under {}, and the two overlap; one shipped lookup cannot give both",
         tokens[receiver],
         key_repr(key),
-        row.outcome,
-        tokens[row.source],
+        outcome,
+        tokens[source],
         key_repr(held),
         held_outcome,
-        holder,
+        tokens[holder],
     )
 }
 
@@ -1091,10 +1126,10 @@ fn check_boundary_lefts<'a>(
     tokens: &[String],
     receiver: usize,
     own: &impl KeyedRows<'a>,
-    accepted: &[([String; 6], ForeignRow)],
+    accepted: &[([String; 6], ForeignRow, u64)],
 ) -> Result<(), String> {
     let mut arrived: BTreeMap<[&str; 5], Vec<&str>> = BTreeMap::new();
-    for (key, _row) in accepted {
+    for (key, _row, _live) in accepted {
         if boundaryish(&key[1]) {
             arrived
                 .entry([&key[0], &key[2], &key[3], &key[4], &key[5]])
@@ -1135,20 +1170,158 @@ mod tests {
     use crate::stream::{FixpointProduct, LabelPool, TransitionRow};
     use crate::types::{NotesId, SettledId};
 
+    /// `default`, `ss03`, `ss04` and `ss05`, over a marker rune `qsMay` that `ss03` and `ss05` rename, each to a glyph of its own.
+    fn may_under_two_sets() -> Spellings {
+        let states = ["", "ss03", "", "ss05"];
+        Spellings {
+            tokens: ["default", "ss03", "ss04", "ss05"]
+                .map(str::to_owned)
+                .to_vec(),
+            states: states
+                .map(|state| HashMap::from_iter([("qsMay".to_owned(), state.to_owned())]))
+                .to_vec(),
+            ranks: (0..4).collect(),
+        }
+    }
+
     #[test]
     fn keys_overlap_through_an_open_slot_and_not_past_a_difference() {
+        let spellings = may_under_two_sets();
+        let meet = |one, other| {
+            let live = |key, config: usize| Live {
+                key,
+                configs: 1 << config,
+            };
+            overlapping(&spellings, 1, live(one, 1), live(other, 0)).is_some()
+        };
         let shallow = ["I", "L", "a", "b", "#NA", "#NA"];
-        assert!(overlapping(shallow, ["I", "L", "a", "b", "c", "#NA"]));
-        assert!(overlapping(["I", "L", "a", "b", "c", "#NA"], shallow));
-        assert!(!overlapping(shallow, ["I", "L", "a", "c", "#NA", "#NA"]));
-        assert!(!overlapping(
-            shallow,
-            ["I", "L", "a", "#EDGE", "#NA", "#NA"]
-        ));
-        assert!(overlapping(
+        assert!(meet(shallow, ["I", "L", "a", "b", "c", "#NA"]));
+        assert!(meet(["I", "L", "a", "b", "c", "#NA"], shallow));
+        assert!(!meet(shallow, ["I", "L", "a", "c", "#NA", "#NA"]));
+        assert!(!meet(shallow, ["I", "L", "a", "#EDGE", "#NA", "#NA"]));
+        assert!(meet(
             ["I", "L", "#EDGE", "#NA", "#NA", "#NA"],
             ["I", "L", "#EDGE", "#NA", "#NA", "#NA"]
         ));
+    }
+
+    /// An open slot meets a marker rune's glyph only where a configuration the open row is live in gives the rune that glyph, at whichever slot past the open one the glyph stands. The keys are in `ss03`'s labels, in which `qsMay` is `ss03`'s own glyph and `qsMay@` the one `default` and `ss04` share.
+    #[test]
+    fn an_open_slot_meets_no_glyph_its_configurations_never_spell() {
+        let spellings = may_under_two_sets();
+        let open = ["I", "L", "a", "#NA", "#NA", "#NA"];
+        let meet = |configs: &[usize], key, other: usize| {
+            let configs = configs.iter().fold(0, |bits, config| bits | 1 << config);
+            let open = Live { key: open, configs };
+            let carried = Live {
+                key,
+                configs: 1 << other,
+            };
+            let found = overlapping(&spellings, 1, open, carried);
+            assert_eq!(
+                overlapping(&spellings, 1, carried, open),
+                found.map(|(one, other)| (other, one))
+            );
+            found
+        };
+        let bare = ["I", "L", "a", "b", "qsMay@", "#NA"];
+        assert_eq!(meet(&[1], bare, 0), None);
+        assert_eq!(meet(&[2], bare, 0), Some((2, 0)));
+        assert_eq!(meet(&[1, 2, 3], bare, 0), Some((2, 0)));
+        assert_eq!(meet(&[1, 3], bare, 0), None);
+        let own = ["I", "L", "a", "qsMay", "space", "#NA"];
+        assert_eq!(meet(&[0, 2], own, 1), None);
+        assert_eq!(meet(&[1], own, 1), Some((1, 1)));
+        let locked = ["I", "L", "a", "qsMay.noentry@ss05", "#EDGE", "#NA"];
+        assert_eq!(meet(&[0, 1, 2], locked, 3), None);
+        assert_eq!(meet(&[3], locked, 3), Some((3, 3)));
+        assert_eq!(meet(&[1], ["I", "L", "a", "b", "c", "d"], 0), Some((1, 0)));
+    }
+
+    /// A receiver reads the open slot of a row by every configuration that sent the row, in this round or an earlier one, and not only by the first: `ss05` and `ss04` send `ss03` one open row, and `default` a row with another outcome that carries the bare `qsMay`, which `ss04` spells and `ss05` does not. The row can also be the receiver's own.
+    #[test]
+    fn a_row_is_read_by_every_configuration_that_sent_it() {
+        let spellings = may_under_two_sets();
+        let sent = |source: usize, key: [&str; 6], outcome: &str| ForeignRow {
+            key: key.map(str::to_owned),
+            outcome: outcome.to_owned(),
+            source,
+            provenance: Vec::new(),
+            joint: false,
+            chain: None,
+        };
+        let open = ["qsIt", "L", "a", "b", "#NA", "#NA"];
+        let bare = ["qsIt", "L", "a", "b", "qsMay@", "#NA"];
+        let absorbed = |own: &[[&str; 6]], rounds: Vec<Vec<ForeignRow>>| {
+            let mut labels = LabelPool::default();
+            let outcomes = vec![labels.intern("Y")];
+            let transitions = own
+                .iter()
+                .map(|key| {
+                    let [input_glyph, left, right1, right2, right3, right4] =
+                        key.map(|text| labels.intern(text));
+                    TransitionRow {
+                        input_glyph,
+                        left,
+                        right1,
+                        right2,
+                        right3,
+                        right4,
+                        settled: SettledId::at(0),
+                        left_settled: None,
+                        provenance: NotesId::at(0),
+                        prospect: 0,
+                        joint: false,
+                    }
+                })
+                .collect();
+            let mut product = FixpointProduct {
+                config: "ss03".to_owned(),
+                transitions,
+                labels,
+                outcomes,
+                deep_classes: Vec::new(),
+                cited_provenance: Vec::new(),
+                cells: Vec::new(),
+                settled_records: Vec::new(),
+                notes: vec![Vec::new()],
+                passed_over: Vec::new(),
+            };
+            let fold = expand(&mut product);
+            let rows = LabelRows::new(&product, &fold);
+            let mut imports = Imports::default();
+            for round in rounds {
+                imports.absorb(&spellings, 1, &rows, vec![round])?;
+            }
+            Ok::<usize, String>(imports.rows().len())
+        };
+        for own in [&[][..], &[open][..]] {
+            let kept = usize::from(own.is_empty());
+            let apart = vec![vec![sent(3, open, "Y")], vec![sent(0, bare, "X")]];
+            assert_eq!(absorbed(own, apart), Ok(1 + kept));
+            for together in [
+                vec![vec![
+                    sent(3, open, "Y"),
+                    sent(2, open, "Y"),
+                    sent(0, bare, "X"),
+                ]],
+                vec![
+                    vec![sent(3, open, "Y")],
+                    vec![sent(2, open, "Y")],
+                    vec![sent(0, bare, "X")],
+                ],
+                vec![
+                    vec![sent(3, open, "Y"), sent(0, bare, "X")],
+                    vec![sent(2, open, "Y")],
+                ],
+            ] {
+                let error = absorbed(own, together).expect_err("ss04 and default share the window");
+                assert!(
+                    error.contains("under ss04") && error.contains("under default"),
+                    "{error}"
+                );
+            }
+        }
     }
 
     /// Checks that two lefts whose rows differ only in the class row of the deep class `apart` are two classes of the source rows. The product holds one row per left and class, at the third right slot, and `classes` gives each class's token and members.
