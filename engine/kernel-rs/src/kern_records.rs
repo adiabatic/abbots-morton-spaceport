@@ -1215,6 +1215,13 @@ mod tests {
                 r#""stance":null,"entry":"baseline","bitmap":null"#,
                 Some("kern[3]"),
             ),
+            record(
+                "qsNo",
+                r#""family":["qsTea","qsIt"]"#,
+                -4,
+                r#""stance":"loop","entry":null,"bitmap":"wide""#,
+                Some("kern[4]"),
+            ),
         ];
         let own = [record(
             "qsIt_qsNo",
@@ -1260,7 +1267,7 @@ mod tests {
             resolved.values[1],
             Value {
                 by: -5,
-                deciders: vec![4],
+                deciders: vec![5],
                 inherited: false
             },
             "the own record outranks the inherited one"
@@ -1274,7 +1281,7 @@ mod tests {
             .iter()
             .map(|(_, message)| message.as_str())
             .collect();
-        assert_eq!(unmatched.len(), 2, "{unmatched:?}");
+        assert_eq!(unmatched.len(), 3, "{unmatched:?}");
         assert!(
             unmatched[0].starts_with("glyph_data/runes/qsNo.yaml:kern[1] ")
                 && unmatched[0].contains(
@@ -1286,6 +1293,11 @@ mod tests {
             unmatched[1].starts_with("glyph_data/runes/qsNo.yaml:kern[3] ")
                 && unmatched[1].contains("configuration: every"),
             "an entry key is never inherited: {unmatched:?}"
+        );
+        assert!(
+            unmatched[2].starts_with("glyph_data/runes/qsNo.yaml:kern[4] ")
+                && unmatched[2].contains("configuration: every"),
+            "nor is a bitmap key: {unmatched:?}"
         );
     }
 

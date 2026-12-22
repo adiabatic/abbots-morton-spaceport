@@ -802,6 +802,25 @@ class TestLigatureInheritance:
         assert values(resolution)[("qsUtter", "qsTea")] == -2
         assert values(resolution)[("qsDay_qsUtter", "qsTea")] == 0
 
+    def test_a_bitmap_record_of_the_component_decides_nothing_for_the_ligature(self, tmp_path):
+        """A ligature takes an inherited record on its `right:` alone, so a record for one drawing of ·Utter would reach every ·Day+Utter if the ligature took it."""
+        alphabet = _alphabet()
+        alphabet["qsUtter"]["stances"]["sole"]["bitmaps"] = {"low": {"bitmap": ["## "] * 6}}
+        records = [*self.UTTER_KERN, {"bitmap": "low", "right": {"family": ["qsTea", "qsIt"]}, "by": -4}]
+        spec = load(tmp_path, {"qsUtter": records}, alphabet=alphabet)
+        low = cell("qsUtter", "sole", "baseline", None, "en-bind-low")
+        rows = breaks(
+            (UTTER, NO_LOOP),
+            (UTTER, TEA_FULL),
+            (low, TEA_FULL),
+            (LIGATURE_FULL, IT),
+            (LIGATURE_FULL, TEA_FULL),
+        )
+        found = {member: pair.by for pair in resolve(spec, rows).pairs for member in pair.members}
+        assert found[(low, TEA_FULL)] == -4
+        assert found[(LIGATURE_FULL, IT)] == -1
+        assert found[(LIGATURE_FULL, TEA_FULL)] == 0
+
     def test_an_opted_out_stance_inherits_nothing(self, tmp_path):
         spec = load(tmp_path, {"qsUtter": self.UTTER_KERN})
         rows = breaks(
