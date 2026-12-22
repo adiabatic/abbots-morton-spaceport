@@ -1392,7 +1392,7 @@ fn completions(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fixpoint::{EnumerationModes, enumerate_transitions};
     use crate::fold::{FoldRow, expand, first_match_rows, fold_product};
@@ -1752,8 +1752,8 @@ mod tests {
         }
     }
 
-    /// A letter with one record list, for the two specs below: each stance is its name, the heights it enters at, the heights it exits at, and the pairs it never has.
-    fn small_letter(
+    /// A letter with one record list, for a small spec: each stance is its name, the heights it enters at, the heights it exits at, and the pairs it never has.
+    pub(crate) fn small_letter(
         name: &str,
         stances: &[(&str, &[&str], &[&str], &str)],
         prefer: &str,
@@ -1795,7 +1795,7 @@ mod tests {
     }
 
     /// A right condition that names one letter a slot.
-    fn letters_after(letters: &[&str]) -> String {
+    pub(crate) fn letters_after(letters: &[&str]) -> String {
         let family = fixtures::names(&letters[..1]);
         match &letters[1..] {
             [] => fixtures::condition(&[("family", &family)]),

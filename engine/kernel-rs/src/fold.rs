@@ -644,7 +644,7 @@ pub fn fold_product(index: &SpecIndex, product: FixpointProduct) -> Result<Folde
     fold_with(index, product, &mut options)
 }
 
-/// One configuration's two tables, folded from the product the worklist produced and nothing else. The steps run in this order: the key-order check, the expansion and the prospect pass, the row-chain search, the rule fold, the parking, the reachable-cells cross-check, the join fold, the reduced first-match-wins replay, the deep-class union check, and last the certificates. Each check returns an error where its invariant does not hold. A build of several configurations runs the same steps through [`Prepared`] and [`Parked`], with the rows the others keep live imported between the rule fold and the rest ([`crate::crossconfig`]).
+/// One configuration's two tables, folded from the product the worklist produced and nothing else. The steps run in this order: the key-order check, the expansion and the prospect pass, the row-chain search, the rule fold, the parking, the reachable-cells cross-check, the join fold, the reduced first-match-wins replay, and last the certificates. Each check returns an error where its invariant does not hold. A build of several configurations runs the same steps through [`Prepared`] and [`Parked`], with the rows the others keep live imported between the rule fold and the rest ([`crate::crossconfig`]).
 ///
 /// `options` is the enumeration's own, so the certificates read the formation guard's verdicts from the memo the worklist already filled instead of sweeping them again.
 pub fn fold_with(
@@ -1181,11 +1181,11 @@ impl Parked {
         Ok((first_rows, threads))
     }
 
-    /// Finishes the fold from the per-input rule folds: the reachable-cells cross-check, the join fold, the reduced first-match-wins replay over the own rows and every imported row, the deep-class union check, and the certificates, which `report` times as `partition` around the replay. `crossing` names the build's spellings and this configuration's position in them, which a guard rule's certificate needs; it is `None` when nothing is imported.
+    /// Finishes the fold from the per-input rule folds: the reachable-cells cross-check, the join fold, the reduced first-match-wins replay over the own rows and every imported row, and the certificates, which `report` times as `partition` around the replay. `crossing` names the build's spellings and this configuration's position in them, which a guard rule's certificate needs; it is `None` when nothing is imported.
     ///
     /// An imported row must first-match a rule with its outcome, like an own row, and a rule an imported row first-matches is reached. A rule that only imported rows first-match is a guard rule, whose certificate is completed from one of those rows' chains in the configuration the row is live in ([`certificate::guard_certificate`]).
     ///
-    /// The parked product is read as it stands. The reachable cells, the join fold and the ZWNJ cells come from one forward pass over the class rows: a class row with a label-grain row stands for each of them there, since the settled record, the left and the left's settled record are the class row's, and a class row whose deep class has no member has none. The replay walks only the spans of the lefts it covers, in row order, with each row's chain length from the stretches, one input letter at a time on as many threads as `threads` answers when the replay starts ([`replay_letters`]); the deep-class union check is a second forward pass; and the certificates read the rows the replay kept and the pairs their chains pass through.
+    /// The parked product is read as it stands. The reachable cells, the join fold and the ZWNJ cells come from one forward pass over the class rows: a class row with a label-grain row stands for each of them there, since the settled record, the left and the left's settled record are the class row's, and a class row whose deep class has no member has none. The replay walks only the spans of the lefts it covers, in row order, with each row's chain length from the stretches, one input letter at a time on as many threads as `threads` answers when the replay starts ([`replay_letters`]); and the certificates read the rows the replay kept and the pairs their chains pass through.
     #[allow(clippy::too_many_arguments)]
     pub fn finish(
         self,
@@ -1314,7 +1314,6 @@ impl Parked {
         if let (Some(report), Some(started)) = (report, started) {
             report("partition", started.elapsed());
         }
-        deep_class_unions(labels, &product.deep_classes, self.rows.iter(), &rules)?;
         let certificates = {
             let by_input = rules_by_input(&rules);
             certificate::certify(
@@ -2924,137 +2923,6 @@ fn slot_repr(slot: &Option<Vec<Rc<str>>>) -> String {
     }
 }
 
-/// Checks that every emitted lookahead class in look3 or look4, among the rules that match a class row's near slots, contains that row's deep class either whole or not at all. This makes conform's rule-membership tests, which test one representative member per deep class, exact.
-pub fn assert_deep_class_unions(product: &FixpointProduct, rules: &[Rule]) -> Result<(), String> {
-    deep_class_unions(
-        &product.labels,
-        &product.deep_classes,
-        product.transitions.iter().copied(),
-        rules,
-    )
-}
-
-/// [`assert_deep_class_unions`] over `rows`, a product's class rows in key order, read through its label pool and deep classes. A product with no deep class reads no row.
-fn deep_class_unions(
-    labels: &LabelPool,
-    deep_classes: &[(String, Vec<String>)],
-    rows: impl Iterator<Item = TransitionRow>,
-    rules: &[Rule],
-) -> Result<(), String> {
-    if deep_classes.is_empty() {
-        return Ok(());
-    }
-    let members: HashMap<&str, HashSet<&str>> = deep_classes
-        .iter()
-        .map(|(token, names)| {
-            (
-                token.as_str(),
-                names.iter().map(String::as_str).collect::<HashSet<&str>>(),
-            )
-        })
-        .collect();
-    let mut by_token: Vec<Option<&HashSet<&str>>> = vec![None; labels.len()];
-    for (token, set) in &members {
-        if let Some(label) = labels.find(token) {
-            by_token[label.0 as usize] = Some(set);
-        }
-    }
-    let mut by_input: HashMap<&str, Vec<&Rule>> = HashMap::default();
-    for rule in rules {
-        by_input.entry(&rule.input_glyph).or_default().push(rule);
-    }
-    for row in rows {
-        let set3 = by_token[row.right3.0 as usize];
-        let set4 = by_token[row.right4.0 as usize];
-        if set3.is_none() && set4.is_none() {
-            continue;
-        }
-        for rule in by_input
-            .get(&**labels.text(row.input_glyph))
-            .map_or(&[][..], Vec::as_slice)
-        {
-            if !matches_slot(&rule.backtrack, labels.text(row.left))
-                || !matches_slot(&rule.look1, labels.text(row.right1))
-                || !matches_slot(&rule.look2, labels.text(row.right2))
-            {
-                continue;
-            }
-            if let (Some(set3), Some(look3)) = (set3, &rule.look3) {
-                let inside = intersection(set3, look3);
-                if !inside.is_empty() && inside.len() != set3.len() {
-                    return Err(partial_class(
-                        &row,
-                        labels,
-                        labels.text(row.right3),
-                        "look3",
-                        &inside,
-                        set3,
-                    ));
-                }
-            }
-            if let (Some(set4), Some(look4)) = (set4, &rule.look4) {
-                let reaches = match &rule.look3 {
-                    None => true,
-                    Some(look3) => match set3 {
-                        Some(set3) => !intersection(set3, look3).is_empty(),
-                        None => look3
-                            .iter()
-                            .any(|member| **member == **labels.text(row.right3)),
-                    },
-                };
-                if reaches {
-                    let inside = intersection(set4, look4);
-                    if !inside.is_empty() && inside.len() != set4.len() {
-                        return Err(partial_class(
-                            &row,
-                            labels,
-                            labels.text(row.right4),
-                            "look4",
-                            &inside,
-                            set4,
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn matches_slot(slot: &Option<Vec<Rc<str>>>, label: &str) -> bool {
-    slot.as_ref()
-        .is_none_or(|members| members.iter().any(|member| &**member == label))
-}
-
-fn intersection<'a>(set: &HashSet<&'a str>, look: &[Rc<str>]) -> Vec<&'a str> {
-    let mut inside: Vec<&str> = look
-        .iter()
-        .filter_map(|member| set.get(&**member).copied())
-        .collect();
-    inside.sort_unstable();
-    inside.dedup();
-    inside
-}
-
-fn partial_class(
-    row: &TransitionRow,
-    labels: &LabelPool,
-    token: &str,
-    slot: &str,
-    inside: &[&str],
-    whole: &HashSet<&str>,
-) -> String {
-    let mut all: Vec<&str> = whole.iter().copied().collect();
-    all.sort_unstable();
-    format!(
-        "{}: an emitted {slot} class holds only part of deep class {token} at {}: {} of {}",
-        labels.text(row.input_glyph),
-        key_repr(row.key(labels)),
-        python_str_list(inside),
-        python_str_list(&all)
-    )
-}
-
 /// A list of strings in Python's repr, the form error messages use for a member set.
 fn python_str_list(values: &[&str]) -> String {
     let quoted: Vec<String> = values.iter().map(|value| python_repr(value)).collect();
@@ -4015,32 +3883,117 @@ mod tests {
         );
     }
 
-    /// The deep-class union check passes on the folded rules and fails on an added rule whose look3 class holds one member of a two-member deep class. Such a class would make conform's one-member membership test unreliable.
+    /// Under ss03 ·Tea exits at the x-height before a letter and a boundary, so ·Pea's windows there split by letters that `default` settles alike, and the rows the two configurations import from each other leave ss03 a rule whose third slot names ·Pea alone while a deep class of ss03 holds ·Pea and ·Tea. The tables build, and their rules answer every text of up to six letters as the engine settles it.
     #[test]
-    fn a_rule_that_holds_part_of_a_deep_class_is_refused() {
-        let (bench, product, tokens) = deep_bench();
-        let folded = fold_product(&bench.index, product.clone()).expect("the product folds");
-        assert_deep_class_unions(&product, &folded.decision.rules)
-            .expect("the emitted classes are whole");
-        let mut partial = folded.decision.rules.clone();
-        partial.push(Rule {
-            input_glyph: Rc::from("qsIt"),
-            backtrack: None,
-            look1: None,
-            look2: None,
-            look3: Some(vec![Rc::from("D")]),
-            look4: None,
-            outcome: Rc::from("whatever"),
-            provenance: Vec::new(),
-            joint: false,
-        });
-        let error = assert_deep_class_unions(&product, &partial)
-            .expect_err("half a class is a partial class");
-        assert!(
-            error.contains("an emitted look3 class holds only part of deep class"),
-            "{error}"
+    fn a_rule_that_holds_part_of_a_deep_class_answers_every_member() {
+        use crate::certificate::tests::small_letter;
+        use crate::fanout::{
+            Configuration, MemoSharing, ReplayRules, Report, Settlements, run_configs_replay,
+            run_configs_tables,
+        };
+        let pea = small_letter(
+            "qsPea",
+            &[
+                ("bare", &[], &[], ""),
+                (
+                    "tall",
+                    &["x-height"],
+                    &["x-height"],
+                    r#"{"entry":"baseline","exit":"baseline"},{"entry":"x-height","exit":"baseline"},{"entry":"x-height","exit":"x-height"},{"entry":"none","exit":"baseline"}"#,
+                ),
+            ],
+            "[]",
         );
-        assert!(error.contains(&tokens[0]), "{error}");
+        let boundary = fixtures::condition(&[("is_token", "\"boundary\"")]);
+        let right = fixtures::condition(&[
+            ("family", &fixtures::names(&["qsPea"])),
+            ("then", &boundary),
+        ]);
+        let tea = small_letter(
+            "qsTea",
+            &[(
+                "base",
+                &["x-height"],
+                &["x-height"],
+                r#"{"entry":"x-height","exit":"x-height"}"#,
+            )],
+            &fixtures::seq(&[&fixtures::record(&[
+                ("kind", "\"prefer\""),
+                (
+                    "when",
+                    &fixtures::when(&[("right", &right), ("feature", "\"ss03\"")]),
+                ),
+                ("cell", r#"{"exit":"x-height"}"#),
+                ("mode", "\"absolute\""),
+            ])]),
+        );
+        let index = fixtures::index_of(&fixtures::dump(
+            &fixtures::map(&[("qsPea", &pea), ("qsTea", &tea)]),
+            &fixtures::four_family_registry(),
+        ));
+        let ss03 = index.sym_of("ss03").expect("a record names the set");
+        let configs = [
+            Configuration {
+                token: "default",
+                features: Vec::new(),
+            },
+            Configuration {
+                token: "ss03",
+                features: vec![ss03],
+            },
+        ];
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-scratch/part-of-a-deep-class");
+        let _ = std::fs::remove_dir_all(&directory);
+        let modes = EnumerationModes::default();
+        run_configs_tables(
+            &index,
+            &configs,
+            modes,
+            &directory,
+            "0123456789abcdef",
+            1,
+            Report::timed(false),
+            MemoSharing::default(),
+            &[],
+            &[],
+        )
+        .expect("the tables build");
+        let windows = std::fs::read_to_string(directory.join("windows-ss03.tsv"))
+            .expect("the build wrote the windows");
+        let head = windows.lines().next().expect("the windows have a head");
+        assert!(
+            head.contains(&format!(
+                r#"["{}",["qsPea","qsTea"]]"#,
+                deep_class_id(&["qsPea".to_owned(), "qsTea".to_owned()])
+            )),
+            "ss03 holds the two letters in one class"
+        );
+        let settlement = std::fs::read_to_string(directory.join("settlement-ss03.tsv"))
+            .expect("the build wrote the rules");
+        assert!(
+            settlement
+                .lines()
+                .any(|line| line.split('\t').nth(4) == Some("qsPea")),
+            "a rule of ss03 holds one of them:\n{settlement}"
+        );
+        for answer in run_configs_replay(
+            &index,
+            &configs,
+            modes,
+            Settlements {
+                directory: &directory,
+                sha256: &[],
+            },
+            ReplayRules::Own,
+            crate::replay::TextSet::all(6),
+            1,
+            Report::timed(false),
+        )
+        .expect("the replay runs and the rules agree with the engine")
+        {
+            assert!(answer.report.texts > 0);
+        }
     }
 
     /// The reachable-cells cross-check fails when the product lists a cell that no row settles into.
