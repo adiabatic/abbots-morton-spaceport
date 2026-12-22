@@ -861,14 +861,15 @@ impl PendingDeepRow {
         self.provenance
     }
 
-    /// Whether a cross-check trace's record matches the representative's in the four fields a row stores: the settled triple and the notes (each read back through its pool), the prospect, and the joint-tiebreak flag. The ranking that reached them is not compared because the row does not store it.
+    /// Whether a cross-check trace's record matches the representative's in the four fields a row stores: the settled triple, whose cell a row stores on its bare rune ([`SpecIndex::collapsed`]), and the notes (each read back through its pool), the prospect, and the joint-tiebreak flag. The ranking that reached them is not compared because the row does not store it.
     fn matches_stored_fields(
         &self,
+        index: &SpecIndex,
         settled_pool: &SettledPool,
         notes: &NotesPool,
         cross_check: &TransitionTrace,
     ) -> bool {
-        cross_check.settled == *settled_pool.get(self.settled())
+        *index.collapsed(&cross_check.settled) == *settled_pool.get(self.settled())
             && cross_check.prospect == i64::from(self.flags.prospect())
             && cross_check.joint_tiebreak == self.flags.joint()
             && cross_check.notes == notes.get(self.provenance())
@@ -1274,7 +1275,8 @@ fn enumerate_from_seeds<'i>(
                                             ),
                                         )
                                         .map_err(error_message)?;
-                                    let settled = settled_pool.intern(&trace.settled);
+                                    let settled =
+                                        settled_pool.intern(&index.collapsed(&trace.settled));
                                     let provenance = notes.intern(trace.notes);
                                     let first = pass.cursor.first;
                                     let row = pending.push(
@@ -1430,7 +1432,7 @@ fn enumerate_from_seeds<'i>(
                                         ),
                                     )
                                     .map_err(error_message)?;
-                                let settled = settled_pool.intern(&trace.settled);
+                                let settled = settled_pool.intern(&index.collapsed(&trace.settled));
                                 let row = LogRow::new(
                                     slots,
                                     settled,
@@ -1545,7 +1547,7 @@ fn enumerate_from_seeds<'i>(
                     Slots::new(right1, right2, last3, traced_r4_member.unwrap_or(EDGE)),
                 )
                 .map_err(error_message)?;
-            if !row.matches_stored_fields(&settled_pool, &notes, &cross_check) {
+            if !row.matches_stored_fields(index, &settled_pool, &notes, &cross_check) {
                 return Err(member_mismatch(
                     index,
                     &labels.spelled(&window_key),
@@ -1569,7 +1571,7 @@ fn enumerate_from_seeds<'i>(
                     Slots::new(right1, right2, traced_r3_member, last4),
                 )
                 .map_err(error_message)?;
-            if !row.matches_stored_fields(&settled_pool, &notes, &cross_check) {
+            if !row.matches_stored_fields(index, &settled_pool, &notes, &cross_check) {
                 return Err(member_mismatch(
                     index,
                     &labels.spelled(&window_key),

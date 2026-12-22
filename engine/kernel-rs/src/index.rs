@@ -8,6 +8,7 @@
 //!
 //! The index owns the [`Spec`]. That keeps a spec lifetime out of the engine, the guard, and the caches, and it lets the build intern [`Vocab`] and the unjoined-state symbols into the spec's own pool. Adding symbols to the pool does not change emission, which walks the tree and never the pool.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::num::NonZeroU16;
@@ -18,7 +19,7 @@ use crate::hash::HashMap;
 use crate::model::{
     BoundaryToken, ResolvedSpec, Rune, ScriptRegistry, Spec, Stance, SurfaceRow, Sym, Table,
 };
-use crate::types::{RightToken, UNJOINED_SUFFIX, Vocab};
+use crate::types::{RightToken, Settled, UNJOINED_SUFFIX, Vocab};
 
 /// One memo-key field's value: a symbol's position, counted from one, in the table this index builds for that field. The rune field's table is the modeled runes in declaration order, then the registry's other families. The stance field's table is every stance name in first-declaration order. The entry and junction fields' tables are every height the spec can put in that field. Each field holds one of a handful of symbols, so two bytes are enough where a [`Sym`] takes four, and `NonZeroU16` keeps zero free so that `Option<Ordinal>` is also two bytes. An ordinal is meaningful only with the index that minted it, and the `*_at_ordinal` methods map it back to the symbol. Each table covers its own field alone, so a stance ordinal does not depend on the rune beside it, and a case can pair a left of one rune with another rune's stance, as a forged case does.
 pub type Ordinal = NonZeroU16;
@@ -394,6 +395,29 @@ impl SpecIndex {
     /// The letter a rune's name stands for: for a marker copy the rune it copies, and any other rune itself.
     pub fn bare(&self, rune: Sym) -> Sym {
         self.copy(rune).map_or(rune, |copy| copy.bare)
+    }
+
+    /// Every rune whose bare rune is `rune`, in declaration order: `rune` itself alone when no set renames it.
+    pub fn copies(&self, rune: Sym) -> Vec<Sym> {
+        if self.derivation.is_none() {
+            return vec![rune];
+        }
+        self.runes()
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| self.bare(*name) == rune)
+            .collect()
+    }
+
+    /// A settled record as the font holds it: a settled glyph's name keeps no set, so a marker copy's cell is its bare rune's. Every condition on a left slot names all of a letter's copies or none ([`crate::every_set`]), so the window after it settles the same from either.
+    pub fn collapsed<'s>(&self, settled: &'s Settled) -> Cow<'s, Settled> {
+        let bare = self.bare(settled.cell.rune);
+        if bare == settled.cell.rune {
+            return Cow::Borrowed(settled);
+        }
+        let mut settled = settled.clone();
+        settled.cell.rune = bare;
+        Cow::Owned(settled)
     }
 
     /// The script-wide vocabulary the runes are read against.

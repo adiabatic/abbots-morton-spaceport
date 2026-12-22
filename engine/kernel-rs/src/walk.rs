@@ -54,22 +54,22 @@ impl<'i> Formation<'i> {
         }
     }
 
-    /// Ligature formation (GSUB lookup type 4) over one raw token run, greedy left to right and longest sequence first. A match is skipped when the guard blocks it over the two raw tokens after it.
+    /// Ligature formation (GSUB lookup type 4) over one raw token run, greedy left to right and longest sequence first. A match is skipped when the guard blocks it over the two raw tokens after it. A ligature takes any copies of its letters ([`SpecIndex::bare`]), since a set renames a letter after formation.
     fn form(&mut self, tokens: &[RightToken], formed: &mut Vec<RightToken>) -> Result<(), String> {
+        let index = self.guard.index();
         formed.clear();
         let mut at = 0;
         while at < tokens.len() {
             let mut matched: Option<(Sym, usize)> = None;
             if let Some(lead) = tokens[at].rune()
-                && let Some(candidates) = self.by_lead.get(&lead)
+                && let Some(candidates) = self.by_lead.get(&index.bare(lead))
             {
                 for (sequence, name) in candidates {
                     let end = at + sequence.len();
                     if end > tokens.len()
-                        || !sequence
-                            .iter()
-                            .zip(&tokens[at..end])
-                            .all(|(part, token)| token.rune() == Some(*part))
+                        || !sequence.iter().zip(&tokens[at..end]).all(|(part, token)| {
+                            token.rune().map(|rune| index.bare(rune)) == Some(*part)
+                        })
                     {
                         continue;
                     }
@@ -88,12 +88,7 @@ impl<'i> Formation<'i> {
             }
             match matched {
                 Some((name, width)) => {
-                    formed.push(
-                        self.guard
-                            .index()
-                            .letter(name)
-                            .expect("a ligature is a modeled rune"),
-                    );
+                    formed.push(index.letter(name).expect("a ligature is a modeled rune"));
                     at += width;
                 }
                 None => {
@@ -581,8 +576,9 @@ impl<'i> Walk<'i> {
         rights
     }
 
-    /// The id and label of one settled record. The label is interned with the record, the first time the record is seen.
+    /// The id and label of one settled record, its cell on its bare rune ([`SpecIndex::collapsed`]). The label is interned with the record, the first time the record is seen.
     fn intern(&mut self, settled: &Settled) -> Outcome {
+        let settled = &*self.index.collapsed(settled);
         let id = self.pool.intern(settled);
         if id.index() == self.id_labels.len() {
             let label = self.labels.intern(&cell_label(self.index, &settled.cell));

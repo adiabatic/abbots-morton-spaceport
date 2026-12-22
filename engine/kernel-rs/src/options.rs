@@ -28,22 +28,36 @@ pub type FormationPair = (Sym, Sym);
 /// What one formation pair's unformed window allows, per follower. A plain follower maps to the right2 options under which the pair stays unformed. A follower that is itself a formed ligature fills both guard slots and maps to `None`, which restricts nothing. Under a lead-before-ligature pair, every follower maps to `None`. A follower absent from the map is one under which the pair never stays unformed.
 pub type FollowerMap = HashMap<Sym, Option<BTreeSet<RightToken>>>;
 
-/// The `(lead, trail)` pair of every two-letter ligature, plus, for each such pair, `(lead, L)` for every ligature `L` whose first component is `trail`. Two adjacent letters of a longer ligature form nothing by themselves, so they are no pair here. Callers only test membership.
+/// The `(lead, trail)` pair of every two-letter ligature, plus, for each such pair, `(lead, L)` for every ligature `L` whose first component is `trail`. Two adjacent letters of a longer ligature form nothing by themselves, so they are no pair here. Each pair stands under every copy of its letters. Callers only test membership.
 pub fn formation_pairs(index: &SpecIndex) -> HashSet<FormationPair> {
     let mut pairs = HashSet::default();
     for (_, rune) in index.runes() {
         let Some(&[lead, trail]) = rune_sequence(rune) else {
             continue;
         };
-        pairs.insert((lead, trail));
+        insert_copies(index, &mut pairs, (lead, trail));
         // The lead-before-ligature pair: in a post-formation stream, a formed ligature whose first component is this pair's trail stands for that trail, so a bare lead directly before it is the same formation-impossible adjacency under the ligature's name. For example, a bare ·Out before qsTea_qsOy is raw ·Out·Tea·Oy, where greedy formation forms qsOut_qsTea first.
         for (liga_name, liga_rune) in index.runes() {
             if rune_sequence(liga_rune).is_some_and(|sequence| sequence[0] == trail) {
-                pairs.insert((lead, *liga_name));
+                insert_copies(index, &mut pairs, (lead, *liga_name));
             }
         }
     }
     pairs
+}
+
+fn insert_copies(index: &SpecIndex, pairs: &mut HashSet<FormationPair>, pair: FormationPair) {
+    pairs.extend(pair_copies(index, pair));
+}
+
+/// The pair under every name its two labels have: a set renames a letter after ligatures form, so each copy of a letter ([`SpecIndex::copies`]) forms what the letter forms.
+fn pair_copies(index: &SpecIndex, (lead, trail): FormationPair) -> Vec<FormationPair> {
+    let trails = index.copies(trail);
+    index
+        .copies(lead)
+        .into_iter()
+        .flat_map(|first| trails.iter().map(move |second| (first, *second)))
+        .collect()
 }
 
 /// Refuse the ligatures the option pipelines cannot place: one of more than three letters, whose run of labels can outreach the windows that would drop it, and one of three letters that the late-formation guard blocks somewhere, whose letters then stand unformed under a condition on two more tokens that no slot restriction carries. The loader refuses both before a table build reads them, so this holds a spec that came another way.
@@ -121,7 +135,12 @@ pub fn unformed_formation_windows(
             }
         }
         if !follower_map.is_empty() {
-            out.insert(pair, Rc::new(follower_map));
+            let map = Rc::new(follower_map);
+            out.extend(
+                pair_copies(index, pair)
+                    .into_iter()
+                    .map(|pair| (pair, Rc::clone(&map))),
+            );
         }
         // The lead-before-ligature keys: for a follower ligature whose first component is this pair's trail, a bare lead stays unformed directly before the formed follower only where this pair's own formation is blocked with the follower's second component in the first guard slot (raw lead·trail·second·F). Both guard slots are then filled, so the deeper slot restricts nothing and entries map to None, as for a formed-ligature follower above. The letters-keyed map cannot express an unformed pair before a boundary follower, so that case is refused.
         for (liga_name, liga_rune) in index.runes() {
@@ -150,7 +169,12 @@ pub fn unformed_formation_windows(
                 }
             }
             if !lead_before_ligature_map.is_empty() {
-                out.insert((pair.0, *liga_name), Rc::new(lead_before_ligature_map));
+                let map = Rc::new(lead_before_ligature_map);
+                out.extend(
+                    pair_copies(index, (pair.0, *liga_name))
+                        .into_iter()
+                        .map(|pair| (pair, Rc::clone(&map))),
+                );
             }
         }
     }
@@ -303,7 +327,7 @@ impl<'i> WindowOptions<'i> {
             }
             match self.liga_sequences.get(&label.letter()) {
                 Some(sequence) => raw.extend_from_slice(sequence),
-                None => raw.push(label.letter()),
+                None => raw.push(self.guard.index().bare(label.letter())),
             }
             if own == 0 {
                 own = raw.len();
@@ -1035,5 +1059,39 @@ mod tests {
             .expect("the verdict computes");
         assert_ne!(first_two, last_two);
         assert_eq!(map.get(&follower).cloned(), first_two.then_some(None));
+    }
+
+    /// The copies of a letter form what the letter forms, under the same followers.
+    #[test]
+    fn a_pair_and_its_unformed_windows_stand_under_every_copy_of_its_letters() {
+        use crate::every_set::fixture::{busy_letters, index_of};
+        let index = index_of(&busy_letters());
+        let every = index.every_set().expect("the spec derives");
+        let bare = WindowOptions::new(&index).expect("the static structures build");
+        let options = WindowOptions::new(&every).expect("the static structures build");
+        let expected: HashSet<FormationPair> = bare
+            .formation_pairs
+            .iter()
+            .flat_map(|pair| pair_copies(&every, *pair))
+            .collect();
+        assert_eq!(options.formation_pairs, expected);
+        assert_eq!(
+            expected.len(),
+            bare.formation_pairs.len() + 4 * 2 - 1,
+            "·Tea before ·It has four copies of the one and two of the other"
+        );
+        let name = |text: &str| fixtures::sym(&every, text);
+        let map = &options.unformed[&(name("qsTea"), name("qsIt"))];
+        assert!(!map.is_empty());
+        assert_eq!(
+            map,
+            &options.unformed[&(name("qsTea@ss03"), name("qsIt@ss04"))]
+        );
+        let followers: BTreeSet<Sym> = map.keys().map(|follower| every.bare(*follower)).collect();
+        let original: BTreeSet<Sym> = bare.unformed[&(name("qsTea"), name("qsIt"))]
+            .keys()
+            .copied()
+            .collect();
+        assert_eq!(followers, original);
     }
 }

@@ -574,6 +574,99 @@ pub(crate) mod fixture {
         ]
     }
 
+    /// [`letters`] with everything a copy could settle differently in: ·Tea in conflict with itself where it is doubled and settling it, a condition on ·Tea from each side, gated and not, one two letters off, ·Owe with no entry but its unlock's, a ligature of ·Tea and ·It that yields to its letters before a join, and one of ·Pea and ·May that yields before ·Tea under every set but ss03, and so nowhere.
+    pub fn busy_letters() -> Vec<Letter<'static>> {
+        let exit = |height: &str| map(&[("exit", &quote(height))]);
+        let mut letters = letters();
+        letters[1].policy = vec![
+            (
+                "refuse",
+                vec![rule(
+                    "refuse",
+                    &[("right", &family(&["qsMay"])), ("feature", "\"ss05\"")],
+                    &[("exit", "\"baseline\"")],
+                )],
+            ),
+            (
+                "prefer",
+                vec![
+                    rule(
+                        "prefer",
+                        &[
+                            ("left", &condition(&[("is_token", "\"boundary\"")])),
+                            ("right", &family(&["qsTea"])),
+                        ],
+                        &[
+                            ("id", "\"mine\""),
+                            ("mode", "\"absolute\""),
+                            ("cell", &exit("baseline")),
+                        ],
+                    ),
+                    rule(
+                        "prefer",
+                        &[("left", &family(&["qsTea"]))],
+                        &[
+                            ("id", "\"theirs\""),
+                            ("mode", "\"absolute\""),
+                            ("cell", &map(&[("entry", "\"none\"")])),
+                        ],
+                    ),
+                ],
+            ),
+            (
+                "resolve",
+                vec![rule(
+                    "resolve",
+                    &[],
+                    &[
+                        ("against", &names(&["qsTea", "theirs"])),
+                        ("pick", &exit("baseline")),
+                    ],
+                )],
+            ),
+        ];
+        letters[2].policy = vec![
+            (
+                "refuse",
+                vec![rule(
+                    "refuse",
+                    &[("right", &family(&["qsTea"])), ("feature", "\"ss03\"")],
+                    &[("exit", "\"baseline\"")],
+                )],
+            ),
+            (
+                "extend",
+                vec![rule(
+                    "extend",
+                    &[("left", &family(&["qsTea", "qsIt"]))],
+                    &[("entry", "\"x-height\""), ("by", "1")],
+                )],
+            ),
+        ];
+        let then = family(&["qsTea"]);
+        letters[3].policy = vec![(
+            "refuse",
+            vec![rule(
+                "refuse",
+                &[(
+                    "right",
+                    &condition(&[("family", &names(&["qsPea", "qsIt"])), ("then", &then)]),
+                )],
+                &[("exit", "\"baseline\"")],
+            )],
+        )];
+        let mut owe = Letter::new("qsOwe", &[], &["baseline"]);
+        owe.unlocks = vec![unlock("ss07", Some("x-height"), None, None)];
+        letters.push(owe);
+        let mut yielding = Letter::new("qsTea_qsIt", &["baseline"], &[]);
+        yielding.sequence = Some(&["qsTea", "qsIt"]);
+        letters.push(yielding);
+        let mut formed = Letter::new("qsPea_qsMay", &["baseline"], &["x-height"]);
+        formed.sequence = Some(&["qsPea", "qsMay"]);
+        letters.push(formed);
+        letters
+    }
+
     pub fn dump_of(letters: &[Letter<'_>]) -> String {
         let runes: Vec<(&str, String)> = letters
             .iter()
@@ -601,6 +694,14 @@ pub(crate) mod fixture {
         let registry = registry(&[
             ("heights", &map(&[("baseline", "0"), ("x-height", "5")])),
             (
+                "boundary_tokens",
+                &map(&[
+                    ("space", r#"{"codepoint":32,"splits_runs":true}"#),
+                    ("zwnj", r#"{"codepoint":8204,"splits_runs":false}"#),
+                    ("namer-dot", r#"{"codepoint":183,"splits_runs":false}"#),
+                ]),
+            ),
+            (
                 "predicate_classes",
                 &map(&[("shorts", &names(&["qsIt", "qsTea"]))]),
             ),
@@ -616,9 +717,12 @@ pub(crate) mod fixture {
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{Letter, family, index_of, letters, rule, unlock};
+    use super::fixture::{Letter, busy_letters, family, index_of, letters, rule, unlock};
     use super::*;
+    use crate::engine::EngineModes;
     use crate::index::fixtures::{map, names, quote, sym};
+    use crate::types::{NAMER_DOT, RightToken, SPACE, Settled, ZWNJ};
+    use crate::walk::{Walk, spell_text};
 
     fn refusal(letters: &[Letter<'_>]) -> String {
         derive(&index_of(letters))
@@ -914,5 +1018,119 @@ mod tests {
         );
         assert!(every.is_every_set() && !every.original().is_every_set());
         assert_eq!(quote(every.resolve(sym(&every, "qsPea"))), "\"qsPea\"");
+    }
+
+    /// A repeatable stream of numbers for the random texts (SplitMix64).
+    struct Draws(u64);
+
+    impl Draws {
+        fn below(&mut self, count: usize) -> usize {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut word = self.0;
+            word = (word ^ (word >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            word = (word ^ (word >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            word ^= word >> 31;
+            usize::try_from(word % count as u64).expect("a remainder of a usize")
+        }
+
+        fn text(&mut self, letters: &[RightToken]) -> Vec<RightToken> {
+            (0..1 + self.below(7))
+                .map(|_| match self.below(8) {
+                    0 => [SPACE, ZWNJ, NAMER_DOT][self.below(3)],
+                    _ => letters[self.below(letters.len())],
+                })
+                .collect()
+        }
+    }
+
+    /// The settled record of each letter of a text, and nothing for a boundary.
+    fn settled(walk: &mut Walk<'_>, text: &[RightToken]) -> Result<Vec<Option<Settled>>, String> {
+        let mut formed = Vec::new();
+        walk.walk_text(text, &mut formed)?;
+        Ok(walk
+            .stream()
+            .iter()
+            .map(|id| id.map(|id| walk.settled(id).clone()))
+            .collect())
+    }
+
+    fn typed(index: &SpecIndex) -> Vec<RightToken> {
+        index
+            .runes()
+            .iter()
+            .filter(|(_, rune)| rune.sequence.is_none())
+            .map(|(name, _)| index.letter(*name).expect("a rune has a token"))
+            .collect()
+    }
+
+    /// Every combination of the sets: each text settles over the every-set spec, its letters named by the copies for those sets, to the records the original spec settles it to with the sets on.
+    #[test]
+    fn a_text_settles_over_the_copies_as_it_does_under_its_sets() {
+        let index = index_of(&busy_letters());
+        let every = index.every_set().expect("the spec derives");
+        let sets: Vec<Sym> = ["ss03", "ss04", "ss05", "ss07"]
+            .map(|set| sym(&index, set))
+            .to_vec();
+        let mut copies = Walk::new(&every, sets.clone(), EngineModes::default());
+        let letters = typed(&index);
+        let mut draws = Draws(1);
+        for on in subsets(&sets) {
+            let mut original = Walk::new(&index, on.clone(), EngineModes::default());
+            for _ in 0..1500 {
+                let text = draws.text(&letters);
+                let renamed: Vec<RightToken> = text
+                    .iter()
+                    .map(|token| {
+                        let Some(rune) = token.rune() else {
+                            return *token;
+                        };
+                        let copy = every
+                            .copies(rune)
+                            .into_iter()
+                            .find(|copy| {
+                                every.copy(*copy).is_none_or(|copy| {
+                                    let held = &marker_features(&index)
+                                        .into_iter()
+                                        .find(|(marker, _)| *marker == rune)
+                                        .expect("a copied rune is a marker rune")
+                                        .1;
+                                    held.iter()
+                                        .all(|set| on.contains(set) == copy.sets.contains(set))
+                                })
+                            })
+                            .expect("each state has a copy");
+                        every.letter(copy).expect("a copy has a token")
+                    })
+                    .collect();
+                assert_eq!(
+                    settled(&mut copies, &renamed),
+                    settled(&mut original, &text),
+                    "{} with {:?} on",
+                    spell_text(&every, &renamed),
+                    on.iter().map(|set| index.resolve(*set)).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    /// The enumeration visits windows that mix the copies of a letter, which no text holds, and each has to settle.
+    #[test]
+    fn a_text_that_mixes_copies_settles() {
+        let index = index_of(&busy_letters());
+        let every = index.every_set().expect("the spec derives");
+        let sets: Vec<Sym> = ["ss03", "ss04", "ss05", "ss07"]
+            .map(|set| sym(&every, set))
+            .to_vec();
+        let mut walk = Walk::new(&every, sets, EngineModes::default());
+        let letters = typed(&every);
+        let mut draws = Draws(2);
+        for _ in 0..5000 {
+            let text = draws.text(&letters);
+            let records = settled(&mut walk, &text).unwrap_or_else(|error| panic!("{error}"));
+            for record in records.iter().flatten() {
+                let rune = record.cell.rune;
+                assert_eq!(every.bare(rune), rune, "a settled cell names no set");
+            }
+        }
     }
 }

@@ -22,8 +22,11 @@ const TAIL_TOKENS: [RightToken; 5] = [EDGE, SPACE, ZWNJ, NAMER_DOT, UNKNOWN];
 type VerdictKey = (Sym, RightToken, RightToken);
 
 /// One spec's guard state: the engines that must all block for a verdict to block (one per subset of the capability features for the verdict the font ships, or one engine for a single named configuration), and the memoized verdicts.
+///
+/// Ligatures form before the font reads which sets are on, so over the every-set spec ([`crate::every_set`]) the guard is the original spec's: its engines settle that one, and a verdict asked with a marker copy is its letter's.
 pub struct GuardState<'i> {
     index: &'i SpecIndex,
+    original: &'i SpecIndex,
     engines: Vec<Engine<'i>>,
     verdicts: HashMap<VerdictKey, bool>,
 }
@@ -42,11 +45,12 @@ const GUARD_MODES: EngineModes = EngineModes {
 impl<'i> GuardState<'i> {
     /// The guard's engines for one spec, in [`GUARD_MODES`]: one per subset of the capability-unlock features, in `itertools.combinations` order over the name-sorted features, smallest subsets first.
     pub fn new(index: &'i SpecIndex) -> Self {
-        let features = capability_features(index);
+        let original = index.original();
+        let features = capability_features(original);
         let mut engines = Vec::new();
         for size in 0..=features.len() {
             for combination in combinations(&features, size) {
-                engines.push(Engine::with_modes(index, combination, GUARD_MODES));
+                engines.push(Engine::with_modes(original, combination, GUARD_MODES));
             }
         }
         Self::over(index, engines)
@@ -56,13 +60,14 @@ impl<'i> GuardState<'i> {
     pub fn under(index: &'i SpecIndex, features: Vec<Sym>) -> Self {
         Self::over(
             index,
-            vec![Engine::with_modes(index, features, GUARD_MODES)],
+            vec![Engine::with_modes(index.original(), features, GUARD_MODES)],
         )
     }
 
     fn over(index: &'i SpecIndex, engines: Vec<Engine<'i>>) -> Self {
         Self {
             index,
+            original: index.original(),
             engines,
             verdicts: HashMap::default(),
         }
@@ -73,7 +78,7 @@ impl<'i> GuardState<'i> {
         self.engines.len()
     }
 
-    /// The spec this guard reads.
+    /// The spec whose letters this guard is asked about.
     pub fn index(&self) -> &'i SpecIndex {
         self.index
     }
@@ -88,13 +93,14 @@ impl<'i> GuardState<'i> {
         if right1.kind() != TokenKind::Letter {
             return Ok(false);
         }
+        let (right1, right2) = (self.spelled(right1), self.spelled(right2));
         let key = (liga, right1, right2);
         if let Some(&verdict) = self.verdicts.get(&key) {
             return Ok(verdict);
         }
         let (right1, right2) = match self.follower_formation(right1, right2)? {
             Some(formed) => (
-                self.index
+                self.original
                     .letter(formed)
                     .expect("a formed ligature is a modeled rune"),
                 EDGE,
@@ -112,6 +118,16 @@ impl<'i> GuardState<'i> {
         Ok(verdict)
     }
 
+    /// A token as the original spec spells it: a marker copy as its bare rune's token there, and any token of a spec that is its own original as it is.
+    fn spelled(&self, token: RightToken) -> RightToken {
+        if token.kind() != TokenKind::Letter || std::ptr::eq(self.index, self.original) {
+            return token;
+        }
+        self.original
+            .letter(self.index.bare(token.letter()))
+            .expect("the original spec models every bare rune")
+    }
+
     /// The ligature the two raw slots themselves form before the guarded ligature's window settles: the modeled rune whose sequence is these two runes and whose own guard does not block. That guard is read with both slots `UNKNOWN`, which is not a letter, so it never blocks. `None` when the slots are not a forming pair, which is the common case.
     ///
     /// The engine checks then use that ligature as the follower instead of the bare first slot. The pair's formation consumes the first slot's entry, so counting it as reachable would make the guard un-form the left ligature for a join that cannot happen. The checks face that ligature with the text ending after it. Its own formation is assumed whatever follows it, so the left ligature's verdict ignores a follower that later un-forms: in ·Day·Utter·See·Utter·Low, ·See+·Utter does not form, and both the old font and the guard keep ·Day+·Utter formed (`·Day+·Utter | ·See | ·Utter.alt ~b~ ·Low`).
@@ -124,7 +140,7 @@ impl<'i> GuardState<'i> {
             return Ok(None);
         }
         let pair = [right1.letter(), right2.letter()];
-        let index = self.index;
+        let index = self.original;
         for (name, rune) in index.runes() {
             let Some(sequence) = rune.sequence.as_deref() else {
                 continue;
