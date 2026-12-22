@@ -1184,3 +1184,182 @@ fn each_chain_past_the_second_letter_has_its_own_sentence() {
         }
     }
 }
+
+/// ·It with one contract that reads its left, beside a ·Day of two stances and a ·May of one.
+fn after_the_left(left: &str) -> (String, Store) {
+    let it = with_policy(&format!(
+        "  contract:\n  - entry: baseline\n    by: 1\n    when:\n      left:\n{left}"
+    ));
+    let day = MINIMAL_RUNE
+        .replace("qsIt", "qsDay")
+        .replace("0xE670", "0xE653")
+        .replace("stances:\n  sole:", "stances:\n  full:");
+    let half = day[day.find("  full:").unwrap()..].replace("  full:", "  half:");
+    let may = MINIMAL_RUNE
+        .replace("qsIt", "qsMay")
+        .replace("0xE670", "0xE665");
+    let store = Store::new(
+        &[
+            ("qsIt", &it),
+            ("qsDay", &format!("{day}{half}")),
+            ("qsMay", &may),
+        ],
+        MINIMAL_REGISTRY,
+    );
+    (it, store)
+}
+
+#[test]
+fn a_left_condition_s_stance_is_one_its_letters_have() {
+    for left in [
+        "        family: qsDay\n        stance: half\n",
+        "        class: can-enter-at-baseline\n        stance: half\n",
+        "        stance: half\n",
+        "        family: [qsDay, qsMay]\n        except:\n        - {family: qsDay, stance: half}\n",
+        "        family: qsDay\n        except:\n        - {stance: half}\n",
+        "        family: [qsDay, qsMay]\n        except:\n        - {stance: half}\n",
+    ] {
+        after_the_left(left).1.spec();
+    }
+    for (left, at, line, message) in [
+        (
+            "        family: qsDay\n        stance: hlf\n",
+            "stance",
+            "        stance: hlf",
+            "stance 'hlf' is no stance of qsDay, whose stances are ['full', 'half']",
+        ),
+        (
+            "        family: [qsDay, qsMay, qsIt]\n        stance: half\n",
+            "stance",
+            "        stance: half",
+            "stance 'half' is no stance of qsMay, whose stances are ['sole']; nor of qsIt, whose stances are ['sole']",
+        ),
+        (
+            "        class: can-enter-at-baseline\n        stance: hlf\n",
+            "stance",
+            "        stance: hlf",
+            "stance 'hlf' is no stance of any letter in can-enter-at-baseline",
+        ),
+        (
+            "        stance: hlf\n",
+            "stance",
+            "        stance: hlf",
+            "stance 'hlf' is no stance of any letter",
+        ),
+        (
+            "        family: qsDay\n        except:\n        - {stance: sole}\n",
+            "except[0].stance",
+            "        - {stance: sole}",
+            "stance 'sole' is no stance of qsDay, whose stances are ['full', 'half']",
+        ),
+        (
+            "        family: [qsDay, qsMay]\n        except:\n        - {stance: hlf}\n",
+            "except[0].stance",
+            "        - {stance: hlf}",
+            "stance 'hlf' is no stance of qsDay, whose stances are ['full', 'half']; nor of qsMay, whose stances are ['sole']",
+        ),
+    ] {
+        let (text, store) = after_the_left(left);
+        let issues = store.issues();
+        assert_eq!(issues.len(), 1, "{left}: {issues:#?}");
+        assert_eq!(issues[0].path, format!("policy.contract[0].when.left.{at}"));
+        assert_eq!(issues[0].message, message);
+        assert_eq!(issues[0].line, Some(line_of(&text, line)));
+    }
+}
+
+#[test]
+fn a_left_family_stands_for_the_ligatures_that_end_in_it() {
+    let after = |left: &str| {
+        with_policy(&format!(
+            "  contract:\n  - {{entry: baseline, by: 1, when: {{left: {left}}}}}\n"
+        ))
+    };
+    let day = MINIMAL_RUNE
+        .replace("qsIt", "qsDay")
+        .replace("0xE670", "0xE653");
+    let utter = MINIMAL_RUNE
+        .replace("qsIt", "qsUtter")
+        .replace("0xE670", "0xE67A");
+    let ligature = MINIMAL_RUNE
+        .replace("rune: qsIt", "rune: qsDay_qsUtter")
+        .replace("codepoint: 0xE670", "sequence: [qsDay, qsUtter]")
+        .replace(
+            "stances:\n  sole:",
+            "stances:\n  full:\n    outgoing: {stance: sole}",
+        );
+    let half = ligature[ligature.find("  full:").unwrap()..].replace("  full:", "  half:");
+    let ligature = format!("{ligature}{half}policy:\n  order: [full, half]\n");
+    let registry = MINIMAL_REGISTRY.replace(
+        "  qsMay:",
+        "  qsUtter: {codepoint: 0xE67A}\n  qsDay_qsUtter: {sequence: [qsDay, qsUtter]}\n  qsMay:",
+    );
+    let store = |left: &str| {
+        let it = after(left);
+        Store::new(
+            &[
+                ("qsIt", it.as_str()),
+                ("qsDay", &day),
+                ("qsUtter", &utter),
+                ("qsDay_qsUtter", &ligature),
+            ],
+            &registry,
+        )
+    };
+    for left in [
+        "{family: qsDay_qsUtter, stance: half}",
+        "{family: qsUtter, stance: half}",
+        "{family: qsUtter, except: [{stance: half}]}",
+        "{family: qsUtter, except: [{family: qsDay_qsUtter, stance: half}]}",
+    ] {
+        store(left).spec();
+    }
+    let spec = store("{family: qsUtter, stance: half}").spec();
+    let contract = &spec.runes.get("qsIt").unwrap().policy.contract[0];
+    assert_eq!(
+        contract.when.left.as_ref().unwrap().family,
+        ["qsUtter", "qsDay_qsUtter"]
+    );
+    for (left, at, message) in [
+        (
+            "{family: qsUtter, except: [{family: qsUtter, stance: half}]}",
+            "except[0].stance",
+            "stance 'half' is no stance of qsUtter, whose stances are ['sole']; qsDay_qsUtter has it, and family: names a ligature only by its own name",
+        ),
+        (
+            "{family: qsUtter, stance: hlf}",
+            "stance",
+            "stance 'hlf' is no stance of qsUtter, whose stances are ['sole']",
+        ),
+        (
+            "{family: qsUtter, except: [{stance: hlf}]}",
+            "except[0].stance",
+            "stance 'hlf' is no stance of qsUtter, whose stances are ['sole']",
+        ),
+    ] {
+        let issue = store(left).issue("is no stance of qsUtter");
+        assert_eq!(issue.path, format!("policy.contract[0].when.left.{at}"));
+        assert_eq!(issue.message, message);
+    }
+}
+
+#[test]
+fn every_place_a_left_condition_stands_has_its_stance_checked() {
+    let from = MINIMAL_RUNE.replace(
+        "baseline: {x: 0}",
+        "baseline: {x: 0, from: [{family: qsIt, stance: half}]}",
+    );
+    assert_eq!(
+        it(&from).issue("is no stance of qsIt").path,
+        "stances.sole.surface.entries.baseline.from[0].stance"
+    );
+    let unlock = format!(
+        "{MINIMAL_RUNE}      unlocks:\n      - {{feature: ss04, exit: x-height, when: {{left: {{family: qsIt, stance: half}}}}}}\n"
+    );
+    assert_eq!(
+        it(&unlock).issue("is no stance of qsIt").path,
+        "stances.sole.surface.unlocks[0].when.left.stance"
+    );
+    // A family the store holds no rune of is passed over, as in a store of a few runes.
+    it(&unlock.replace("family: qsIt", "family: qsDay")).spec();
+}

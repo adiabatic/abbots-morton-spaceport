@@ -441,6 +441,8 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
         );
     }
     stop(&issues)?;
+    resolve::check_left_stances(&contexts, &runes, &classes, &by_trailing);
+    stop(&issues)?;
     let context_by_rune: OrderedMap<&FileContext> =
         rune_names.iter().cloned().zip(contexts.iter()).collect();
     if let Some(ledger) = &inputs.omissions {

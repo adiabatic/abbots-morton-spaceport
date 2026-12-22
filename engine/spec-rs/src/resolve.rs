@@ -208,6 +208,140 @@ pub fn resolve_left_bitmaps(contexts: &mut [FileContext], names: &[String]) {
     }
 }
 
+/// Refuses each `stance:` of a left-facing condition, its `except:` entries' included, that the letters it is written about do not have, since such a condition matches nothing. Every letter `family:` names must have the stance, and at least one member of the class, or one letter of the store where the condition names no letters. A letter the condition itself names has it too where a ligature that ends in the letter does, because [`expand_ligature_lefts`] adds those ligatures to the condition; it adds none to an `except:` entry. An `except:` entry that names none is about its condition's, and takes out only the ones that have the stance, so one with it is enough. A family with no rune in the store is passed over.
+pub fn check_left_stances(
+    contexts: &[FileContext],
+    runes: &OrderedMap<Rune>,
+    classes: &OrderedMap<BTreeSet<String>>,
+    by_trailing: &OrderedMap<Vec<String>>,
+) {
+    for (context, rune) in contexts.iter().zip(runes.values()) {
+        for (path, steps) in left_facing_paths(&context.data) {
+            let Some(condition) = follow(&context.data, &steps) else {
+                continue;
+            };
+            let widened = Letters::Widened(condition, by_trailing);
+            check_condition_stance(context, rune, runes, classes, condition, widened, &path);
+            for (index, atom) in list(get(condition, "except")).iter().enumerate() {
+                let named = has(atom, "family") || has(atom, "class");
+                check_condition_stance(
+                    context,
+                    rune,
+                    runes,
+                    classes,
+                    atom,
+                    if named { Letters::Named(atom) } else { widened },
+                    &format!("{path}.except[{index}]"),
+                );
+            }
+        }
+    }
+}
+
+/// What names the letters of a left condition's `stance:`.
+#[derive(Clone, Copy)]
+enum Letters<'a> {
+    /// A top-level condition, whose families stand for the ligatures that end in them too.
+    Widened(&'a Value, &'a OrderedMap<Vec<String>>),
+    /// An `except:` entry, whose families are the letters it writes and no others.
+    Named(&'a Value),
+}
+
+/// [`check_left_stances`] over one condition or `except:` entry, whose letters `letters` names: the condition itself, or the one an entry that names no letters stands in.
+fn check_condition_stance(
+    context: &FileContext,
+    rune: &Rune,
+    runes: &OrderedMap<Rune>,
+    classes: &OrderedMap<BTreeSet<String>>,
+    condition: &Value,
+    letters: Letters<'_>,
+    path: &str,
+) {
+    let Some(stance) = text(get(condition, "stance")) else {
+        return;
+    };
+    let has_stance = |name: &str| {
+        runes
+            .get(name)
+            .is_none_or(|rune| rune.stances.contains_key(stance))
+    };
+    let (letters, by_trailing) = match letters {
+        Letters::Widened(letters, by_trailing) => (letters, Some(by_trailing)),
+        Letters::Named(letters) => (letters, None),
+    };
+    let ligature_has_stance = |name: &String| {
+        let ligatures = by_trailing.and_then(|by_trailing| by_trailing.get(name));
+        ligatures
+            .into_iter()
+            .flatten()
+            .any(|ligature| has_stance(ligature))
+    };
+    let families = as_tuple(get(letters, "family"));
+    let message = if !families.is_empty() {
+        let lacking: Vec<String> = families
+            .iter()
+            .filter(|name| !has_stance(name) && !ligature_has_stance(name))
+            .map(|name| {
+                let known: Vec<&str> = runes
+                    .get(name)
+                    .into_iter()
+                    .flat_map(|rune| rune.stances.keys())
+                    .collect();
+                format!("{name}, whose stances are {}", str_list_repr(&known))
+            })
+            .collect();
+        let borrowed = !std::ptr::eq(condition, letters);
+        if lacking.is_empty() || (borrowed && lacking.len() < families.len()) {
+            return;
+        }
+        let ligatures: Vec<&str> = runes
+            .iter()
+            .filter(|(_, rune)| {
+                let last = rune.sequence.as_ref().and_then(|sequence| sequence.last());
+                last.is_some_and(|last| families.contains(last) && !has_stance(last))
+                    && rune.stances.contains_key(stance)
+            })
+            .map(|(name, _)| name)
+            .collect();
+        let ligatures = if ligatures.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; {} has it, and family: names a ligature only by its own name",
+                ligatures.join(" or ")
+            )
+        };
+        format!(
+            "stance {} is no stance of {}{ligatures}",
+            str_repr(stance),
+            lacking.join("; nor of ")
+        )
+    } else {
+        let class = text(get(letters, "class"));
+        let members: Vec<&str> = match class {
+            Some(class) => classes
+                .get(class)
+                .or_else(|| rune.policy.groups.get(class))
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect(),
+            None => runes.keys().collect(),
+        };
+        if members.is_empty() || members.iter().any(|name| has_stance(name)) {
+            return;
+        }
+        match class {
+            Some(class) => format!(
+                "stance {} is no stance of any letter in {class}",
+                str_repr(stance)
+            ),
+            None => format!("stance {} is no stance of any letter", str_repr(stance)),
+        }
+    };
+    context.error(&format!("{path}.stance"), message);
+}
+
 fn stance_satisfies(expression: &Value, stance_raw: &Value, is_ligature: bool) -> bool {
     let surface = get(stance_raw, "surface");
     let rows = |key: &str| surface.and_then(|surface| get(surface, key));
