@@ -9,6 +9,7 @@
 use std::rc::Rc;
 
 use crate::engine::{CacheSize, EngineModes};
+use crate::error::CheckError;
 use crate::every_set;
 use crate::fixpoint::{locked_glyph_name, resident_kb};
 use crate::fold::Rule;
@@ -367,11 +368,11 @@ impl<'i> Replay<'i> {
         }
     }
 
-    /// Walks and checks every text of `text_set`, a unit a last symbol when it names none, under its memo ceiling if it has one. A disagreement between the rules and the engine is an error that names the texts it was found in. A window the engine returns an error for is also an error, as it is in the conformance sweep. The walk stops early once it has named `NAMED_DISAGREEMENTS` disagreements.
-    pub fn walk_texts(&mut self, text_set: TextSet<'_>) -> Result<Report, String> {
+    /// Walks and checks every text of `text_set`, a unit a last symbol when it names none, under its memo ceiling if it has one. A disagreement between the rules and the engine is a finding that names the texts it was found in. A window the engine refuses is also a finding, as it fails the conformance sweep. The walk stops early once it has named `NAMED_DISAGREEMENTS` disagreements.
+    pub fn walk_texts(&mut self, text_set: TextSet<'_>) -> Result<Report, CheckError> {
         let alphabet = alphabet(self.walk.index)?;
         if alphabet.is_empty() {
-            return Err("the spec models no letter with a code point and no boundary token, so there is nothing to walk".to_owned());
+            return Err("the spec models no letter with a code point and no boundary token, so there is nothing to walk".to_owned().into());
         }
         let wanted: Vec<Vec<bool>> = text_set
             .families
@@ -414,7 +415,7 @@ impl<'i> Replay<'i> {
                         raw.extend(positions.iter().map(|position| alphabet[*position]));
                         self.walk_text(&raw, &mut formed, &mut report)?;
                         if self.disagreements.len() >= NAMED_DISAGREEMENTS {
-                            return Err(self.error_message());
+                            return Err(CheckError::Finding(self.error_message()));
                         }
                     } else {
                         report.skipped += 1;
@@ -440,17 +441,17 @@ impl<'i> Replay<'i> {
         if self.disagreements.is_empty() {
             Ok(report)
         } else {
-            Err(self.error_message())
+            Err(CheckError::Finding(self.error_message()))
         }
     }
 
-    /// Forms one text's ligatures, then settles it left to right through the walk's memos ([`Walk::walk_text_with`]). Each memo miss is checked against the rules when it is settled. A disagreeing window is named only the first time it is met.
+    /// Forms one text's ligatures, then settles it left to right through the walk's memos ([`Walk::settle_formed_with`]), a window the engine refuses being a finding. Each memo miss is checked against the rules when it is settled. A disagreeing window is named only the first time it is met.
     pub fn walk_text(
         &mut self,
         raw: &[RightToken],
         formed: &mut Vec<RightToken>,
         report: &mut Report,
-    ) -> Result<(), String> {
+    ) -> Result<(), CheckError> {
         let Self {
             walk,
             rules,
@@ -463,7 +464,8 @@ impl<'i> Replay<'i> {
         } = self;
         let index = walk.index;
         report.texts += 1;
-        walk.walk_text_with(raw, formed, |labels, fresh| {
+        walk.form(raw, formed)?;
+        walk.settle_formed_with(raw, formed, |labels, fresh| {
             report.windows += 1;
             let [right1, right2, right3, right4] = fresh.rights;
             let called = |label: u32| copies.get(&label).copied().unwrap_or(label);
@@ -499,6 +501,7 @@ impl<'i> Replay<'i> {
                 fresh.outcome.id,
             ));
         })
+        .map_err(CheckError::Finding)
     }
 
     fn error_message(&self) -> String {
@@ -593,10 +596,37 @@ mod tests {
         let mut walk = replay(&index, &rules);
         let error = walk
             .walk_texts(TextSet::all(4))
-            .expect_err("the perturbed rule disagrees");
+            .expect_err("the perturbed rule disagrees")
+            .finding();
         assert!(error.contains("replay disagreement"), "{error}");
         assert!(error.contains(".perturbed"), "{error}");
         assert!(error.contains("at position"), "{error}");
+    }
+
+    /// A window the engine refuses is a finding, as a disagreement is: ·May and ·Tea demand different joins of ·May·Tea, and no record settles it.
+    #[test]
+    fn a_window_the_engine_refuses_is_a_finding() {
+        use crate::every_set::fixture;
+        use fixtures::{letter, map};
+        let prefer = |slot: &str, other: &str, id: &str, cell: (&str, &str)| {
+            let cell = map(&[cell]);
+            let own = [("id", id), ("mode", "\"absolute\""), ("cell", &cell)];
+            let record = fixture::rule("prefer", &[(slot, &fixture::family(&[other]))], &own);
+            vec![("prefer", vec![record])]
+        };
+        let mut letters = fixture::letters();
+        letters[1].policy = prefer("left", "qsMay", "\"theirs\"", ("entry", "\"baseline\""));
+        letters[2].policy = prefer("right", "qsTea", "\"mine\"", ("exit", "\"none\""));
+        let index = fixture::index_of(&letters);
+        let text = ["qsMay", "qsTea"].map(|name| letter(&index, name));
+        let error = replay(&index, &[])
+            .walk_text(&text, &mut Vec::new(), &mut Report::default())
+            .expect_err("nothing settles the pair")
+            .finding();
+        assert!(
+            error.starts_with("the engine refused the window"),
+            "{error}"
+        );
     }
 
     /// One walk of the fixture over `text_set` under `ceiling`. The fixture's table has no disagreement at any ceiling.
@@ -927,14 +957,16 @@ mod tests {
         let mut uncapped = replay(&index, &rules);
         let expected = uncapped
             .walk_texts(TextSet::all(4))
-            .expect_err("the perturbed rule disagrees");
+            .expect_err("the perturbed rule disagrees")
+            .finding();
         let mut every = replay(&index, &rules);
         let found = every
             .walk_texts(TextSet {
                 memo_windows: Some(1),
                 ..TextSet::all(4)
             })
-            .expect_err("and does under a ceiling too");
+            .expect_err("and does under a ceiling too")
+            .finding();
         assert!(every.releases > 0);
         assert_eq!(found, expected);
     }
@@ -963,7 +995,8 @@ mod tests {
         let mut narrowed = replay(&index, &perturbed);
         let error = narrowed
             .walk_texts(TextSet::naming(3, &[pea]))
-            .expect_err("the disagreement lives in a text naming qsPea");
+            .expect_err("the disagreement lives in a text naming qsPea")
+            .finding();
         assert!(error.contains("qsPea.perturbed"), "{error}");
         let it = fixtures::sym(&index, "qsIt");
         let mut elsewhere = replay(&index, &perturbed);
@@ -1034,6 +1067,7 @@ mod tests {
                         ..TextSet::all(4)
                     })
                     .err()
+                    .map(CheckError::finding)
             })
             .collect();
         assert!(
@@ -1240,7 +1274,8 @@ mod tests {
             }
             let error = replay(&index, &changed)
                 .walk_texts(TextSet::all(5))
-                .expect_err("the changed class disagrees");
+                .expect_err("the changed class disagrees")
+                .finding();
             assert!(
                 error
                     .split("; ")

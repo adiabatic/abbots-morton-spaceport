@@ -1657,6 +1657,84 @@ fn a_shipped_order_walk_answers_a_tables_rows_from_a_file_or_stdin() {
     assert_eq!(with_mode_flag.status.code(), Some(2));
 }
 
+/// The fixture's `default` table built under `root`, and the arguments that walk its rows in its own order.
+fn built_default(root: &Path) -> (PathBuf, PathBuf) {
+    let (spec, outdir) = (spec_at(root), root.join("tables"));
+    let built = run(&[
+        "build-tables",
+        word(&spec),
+        word(&outdir),
+        "--configs=default",
+        "--inputs=cli-stamp",
+    ]);
+    assert!(built.status.success(), "{}", stderr_of(&built));
+    (spec, outdir)
+}
+
+/// The walk of the `default` rows under `outdir` in the order of its own table, whose text is `order`, with these arguments more.
+fn walked_in_order(root: &Path, outdir: &Path, order: &str, more: &[&str]) -> Output {
+    let (listed, context) = (root.join("order.tsv"), root.join("context.tsv"));
+    std::fs::write(&listed, order).expect("the order is writable");
+    std::fs::write(&context, "").expect("the context is writable");
+    let windows = outdir.join("windows-default.tsv");
+    let flags = [
+        format!("--table={}", word(&outdir.join("settlement-default.tsv"))),
+        format!("--order={}", word(&listed)),
+        format!("--order-rules={}", order.lines().count() - 2),
+        format!("--context={}", word(&context)),
+    ];
+    let mut arguments = vec!["replay-emitted", word(&windows), "--config=default"];
+    arguments.extend(flags.iter().map(String::as_str));
+    arguments.extend(more);
+    run(&arguments)
+}
+
+/// `table` with its first rule's outcome changed to a cell the fixture does not have.
+fn wrong_in_one_rule(table: &str) -> String {
+    let mut lines: Vec<String> = table.lines().map(str::to_owned).collect();
+    let mut fields: Vec<&str> = lines[2].split('\t').collect();
+    fields[6] = "qsPea.wrong";
+    lines[2] = fields.join("\t");
+    lines.join("\n") + "\n"
+}
+
+/// A table at fault exits 3 from both walks, with the disagreement on stderr, and a walk that cannot run exits 1, so the status alone tells the two apart.
+#[test]
+fn a_finding_has_an_exit_status_of_its_own() {
+    let root = scratch("cli-finding");
+    let (spec, outdir) = built_default(&root);
+    let path = outdir.join("settlement-default.tsv");
+    let table = std::fs::read_to_string(&path).expect("the table landed");
+    let wrong = wrong_in_one_rule(&table);
+    let replay = || {
+        run(&[
+            "replay-strings",
+            word(&spec),
+            word(&outdir),
+            "--configs=default",
+            "--max-length=4",
+        ])
+    };
+    assert_eq!(replay().status.code(), Some(0));
+    let walked = walked_in_order(&root, &outdir, &table, &[]);
+    assert_eq!(walked.status.code(), Some(0), "{}", stderr_of(&walked));
+
+    let walked = walked_in_order(&root, &outdir, &wrong, &[]);
+    assert_eq!(walked.status.code(), Some(3), "{}", stderr_of(&walked));
+    assert!(stderr_of(&walked).contains("shipped-order disagreement"));
+    std::fs::write(&path, &wrong).expect("the table is writable");
+    let replayed = replay();
+    assert_eq!(replayed.status.code(), Some(3), "{}", stderr_of(&replayed));
+    assert!(stderr_of(&replayed).contains("replay disagreement"));
+    assert!(replayed.stdout.is_empty());
+
+    let walked = walked_in_order(&root, &outdir, "no table\n\n", &[]);
+    assert_eq!(walked.status.code(), Some(1), "{}", stderr_of(&walked));
+    std::fs::remove_file(&path).expect("the table is removable");
+    assert_eq!(replay().status.code(), Some(1));
+    std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+}
+
 /// The replay's cache stats through the binary. `--cache-stats` leaves the answer lines byte for byte as the plain walk prints them. Without `--timings` it writes only `[c]` lines to stderr: for each configuration, the walk's own memo and its side memo, every engine memo with the trace memo's ranking pool empty, an elimination-text size of zero, a unit count of one a symbol of the fixture's six with each unit's release reported under `unit=<k>`, and the resident size after the walk. With `--timings`, a configuration's cache-stats lines come before its `replay[<config>]` phase line. Under a memo ceiling of a third of one unit's share of the walk's window count, one sixth, each release reports the walk memo and the engine's memos under `release=<k>` with the resident size before and after, the walk reports its release count, and no `walk_memo` row exceeds the ceiling.
 #[test]
 fn a_replay_with_cache_stats_writes_them_to_stderr_and_leaves_the_answer_alone() {

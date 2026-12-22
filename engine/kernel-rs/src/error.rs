@@ -1,6 +1,50 @@
-//! The crate's two error types. An [`IngestError`] means a dump could not be read, and the run stops. A [`SettleError`] is the outcome for one window that does not settle, and callers record it as a value.
+//! The crate's error types. An [`IngestError`] means a dump could not be read, and the run stops. A [`SettleError`] is the outcome for one window that does not settle, and callers record it as a value. A [`CheckError`] is how a check of built tables ends when it does not pass.
 
 use std::fmt;
+
+/// How a check of built tables ends when it does not pass, which the binary tells apart by its exit status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckError {
+    /// The check ran and found fault with the tables: they answer some window otherwise than they should, or the engine refuses a window they are to answer.
+    Finding(String),
+    /// The check could not run to its end, so it says nothing of the tables.
+    Error(String),
+}
+
+impl CheckError {
+    /// The same end, its message under `name`, the file or the configuration it is about.
+    #[must_use]
+    pub fn under(self, name: &str) -> Self {
+        match self {
+            Self::Finding(message) => Self::Finding(format!("{name}: {message}")),
+            Self::Error(message) => Self::Error(format!("{name}: {message}")),
+        }
+    }
+}
+
+#[cfg(test)]
+impl CheckError {
+    /// The message of an end a test expects to be a finding.
+    pub fn finding(self) -> String {
+        match self {
+            Self::Finding(message) => message,
+            Self::Error(message) => panic!("not a finding: {message}"),
+        }
+    }
+}
+
+impl From<String> for CheckError {
+    fn from(message: String) -> Self {
+        Self::Error(message)
+    }
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::Finding(message) | Self::Error(message)) = self;
+        formatter.write_str(message)
+    }
+}
 
 /// A dump this build cannot read: bad JSON, a wrong format marker, a record whose fields are not the ones `engine/pipeline/model.py` declares, a value of the wrong JSON type, or a number that is not an integer inside `i64`. The path names where in the tree the error was found, and prints with the innermost step last.
 #[derive(Clone, Debug, PartialEq, Eq)]

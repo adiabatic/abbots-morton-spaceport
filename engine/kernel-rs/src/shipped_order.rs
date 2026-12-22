@@ -9,6 +9,7 @@
 use std::io::BufRead;
 
 use crate::artifacts::WINDOWS_FORMAT;
+use crate::error::CheckError;
 use crate::fold::{NA_LABEL, Rule, first_match, open_slot, rules_by_input};
 use crate::hash::HashMap;
 use crate::walk::Labels;
@@ -436,17 +437,19 @@ impl<'a> Walk<'a> {
     }
 
     /// Checks every row of a windows enumeration read from `source` (the head line under [`WINDOWS_FORMAT`], the column line, then one row per line, as a whole payload holds them and [`crate::row_merge::MergedPayload`] yields them from a base and its segments) against the shipped order, at every continuation of a row's open slot, and member by member where an emitted lookahead class contains the row's deep class only in part. A row whose shipped-order outcome differs from the table's is a disagreement, and the walk stops after [`NAMED_DISAGREEMENTS`] of them. A head line with another format, a wrong column line, a row without seven fields, or a row that carries a label its context lists as foreign is an error by itself.
-    pub fn walk(&mut self, source: &mut impl BufRead) -> Result<Report, String> {
+    pub fn walk(&mut self, source: &mut impl BufRead) -> Result<Report, CheckError> {
         let mut line = String::new();
         self.read_line(source, &mut line)?;
         if !line.starts_with(&format!("# {WINDOWS_FORMAT}\t")) {
-            return Err(format!("not a {WINDOWS_FORMAT} enumeration"));
+            return Err(format!("not a {WINDOWS_FORMAT} enumeration").into());
         }
         self.read_line(source, &mut line)?;
         if line.trim_end_matches('\n')
             != "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome"
         {
-            return Err("the second line is not the windows column line".to_owned());
+            return Err("the second line is not the windows column line"
+                .to_owned()
+                .into());
         }
         let mut report = Report::default();
         let by_input = rules_by_input(self.table);
@@ -484,7 +487,8 @@ impl<'a> Walk<'a> {
                 return Err(format!(
                     "row {} of the enumeration is not seven fields: {text:?}",
                     report.rows + 1
-                ));
+                )
+                .into());
             }
             ends[6] = text.len();
             let mut raw: [&str; 7] = [""; 7];
@@ -508,7 +512,8 @@ impl<'a> Walk<'a> {
                     self.config,
                     self.spell_row(raw),
                     self.labels.text(foreign)
-                ));
+                )
+                .into());
             }
             self.narrow(input, left, right1);
             let window = [left, right1, right2, right3, right4];
@@ -525,14 +530,14 @@ impl<'a> Walk<'a> {
                 }
             }
             if self.disagreements.len() >= NAMED_DISAGREEMENTS {
-                return Err(self.error_message());
+                return Err(CheckError::Finding(self.error_message()));
             }
             std::mem::swap(&mut previous, &mut line);
         }
         if self.disagreements.is_empty() {
             Ok(report)
         } else {
-            Err(self.error_message())
+            Err(CheckError::Finding(self.error_message()))
         }
     }
 
@@ -961,6 +966,7 @@ mod tests {
     fn walk(decision: &DecisionTable, order: &[Rule], context: &Context) -> Result<Report, String> {
         let mut walk = Walk::new(&decision.config, &decision.rules, order, context);
         walk.walk(&mut windows_text(decision).as_bytes())
+            .map_err(|error| error.to_string())
     }
 
     /// A table's own rules, in the table's order, give every row's outcome (the fold's partition assertion, checked through the walk), and the report counts the rows.
@@ -1162,7 +1168,8 @@ mod tests {
         let mut walk = Walk::new("default", &whole, &partial, &context);
         let error = walk
             .walk(&mut payload.as_bytes())
-            .expect_err("one member is answered differently");
+            .expect_err("one member is answered differently")
+            .finding();
         assert!(error.contains("tried at (qsTea, #NA)"), "{error}");
         assert!(error.contains("emitted rule 0"), "{error}");
         assert!(error.contains("qsPea.partial"), "{error}");
@@ -1204,7 +1211,9 @@ mod tests {
         context: &Context,
         rows: &[&str],
     ) -> Result<Report, String> {
-        Walk::new("default", table, order, context).walk(&mut payload(rows).as_bytes())
+        Walk::new("default", table, order, context)
+            .walk(&mut payload(rows).as_bytes())
+            .map_err(|error| error.to_string())
     }
 
     const OPEN_AT_LOOK3: &str = "qsPea\t#EDGE\tqsPea\tqsPea\t#NA\t#NA\tqsPea.whole";
@@ -1593,18 +1602,25 @@ mod tests {
         let mut walk = Walk::new("default", &decision.rules, &decision.rules, &context);
         let error = walk
             .walk(&mut "# something else\n".as_bytes())
-            .expect_err("not an enumeration");
+            .expect_err("not an enumeration")
+            .to_string();
         assert!(error.contains(WINDOWS_FORMAT), "{error}");
         let mut text = windows_text(&decision);
         text.push_str("qsPea\t#EDGE\n");
         let mut walk = Walk::new("default", &decision.rules, &decision.rules, &context);
-        let error = walk.walk(&mut text.as_bytes()).expect_err("a short row");
+        let error = walk
+            .walk(&mut text.as_bytes())
+            .expect_err("a short row")
+            .to_string();
         assert!(error.contains("not seven fields"), "{error}");
         let mut text = windows_text(&decision);
         let last = text.lines().last().expect("a row").to_owned();
         text.push_str(&format!("{last}\textra\n"));
         let mut walk = Walk::new("default", &decision.rules, &decision.rules, &context);
-        let error = walk.walk(&mut text.as_bytes()).expect_err("a long row");
+        let error = walk
+            .walk(&mut text.as_bytes())
+            .expect_err("a long row")
+            .to_string();
         assert!(error.contains("not seven fields"), "{error}");
     }
 }

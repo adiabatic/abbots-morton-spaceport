@@ -55,7 +55,11 @@ impl<'i> Formation<'i> {
     }
 
     /// Ligature formation (GSUB lookup type 4) over one raw token run, greedy left to right and longest sequence first. A match is skipped when the guard blocks it over the two raw tokens after it. A ligature takes any copies of its letters ([`SpecIndex::bare`]), since a set renames a letter after formation.
-    fn form(&mut self, tokens: &[RightToken], formed: &mut Vec<RightToken>) -> Result<(), String> {
+    pub(crate) fn form(
+        &mut self,
+        tokens: &[RightToken],
+        formed: &mut Vec<RightToken>,
+    ) -> Result<(), String> {
         let index = self.guard.index();
         formed.clear();
         let mut at = 0;
@@ -359,7 +363,7 @@ impl<'i> Walk<'i> {
         self.settle_formed_with(raw, formed, |_, _| {})
     }
 
-    fn settle_formed_with(
+    pub(crate) fn settle_formed_with(
         &mut self,
         raw: &[RightToken],
         formed: &[RightToken],

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::artifacts;
 use crate::crossconfig::{self, ForeignRow, Imports, SharedRules, Source, SourceRows, Spellings};
 use crate::engine::{EngineModes, GroupedSweeps, MemoCeilings, TraceCeiling};
+use crate::error::CheckError;
 use crate::every_set;
 use crate::fixpoint::{self, EnumerationModes, MemoAccess};
 use crate::fold::{self, Rule};
@@ -116,11 +117,11 @@ impl Report {
 /// Each worker claims the next configuration from a shared counter, runs it, and claims again, so one worker walks the list in order and several share it without a plan ([`claim_positions`]). Each result carries its configuration's list position and is put back in list order by that position, so the caller's stdout and stderr do not depend on scheduling.
 ///
 /// A `workers` of 0 runs one worker: the count caps concurrency, and walking the list takes at least one. The first failure stops further claims, since the output of a failed run is not usable anyway. The error returned is the one at the earliest list position among the failures that occurred.
-fn claim_all<T: Send>(
+fn claim_all<T: Send, E: Send>(
     configs: &[Configuration<'_>],
     workers: usize,
-    answer: impl Fn(&Configuration<'_>) -> Result<T, String> + Sync,
-) -> Result<Vec<T>, String> {
+    answer: impl Fn(&Configuration<'_>) -> Result<T, E> + Sync,
+) -> Result<Vec<T>, E> {
     let work: Vec<(usize, &Configuration<'_>)> = configs.iter().enumerate().collect();
     claim_positions(&work, workers, |config| answer(config))
         .map(|placed| place_answers(placed, configs.len()))
@@ -1191,7 +1192,7 @@ pub fn run_configs_replay(
     text_set: replay::TextSet<'_>,
     workers: usize,
     report: Report,
-) -> Result<Vec<ReplayAnswer>, String> {
+) -> Result<Vec<ReplayAnswer>, CheckError> {
     if rules == ReplayRules::EverySet {
         index
             .every_set()
@@ -1199,7 +1200,7 @@ pub fn run_configs_replay(
     }
     claim_all(configs, workers, |config| {
         run_config_replay(index, config, modes, outdir, rules, text_set, report)
-            .map_err(|error| format!("{}: {error}", config.token))
+            .map_err(|error| error.under(config.token))
     })
 }
 
@@ -1212,7 +1213,7 @@ pub fn run_config_replay(
     rules: ReplayRules,
     text_set: replay::TextSet<'_>,
     report: Report,
-) -> Result<ReplayAnswer, String> {
+) -> Result<ReplayAnswer, CheckError> {
     let token = config.token;
     let started = Instant::now();
     let table = match rules {
@@ -1499,8 +1500,10 @@ mod tests {
         let index = fixtures::mini();
         let configs = permuting(&index);
         for workers in [0, 1, 8] {
-            let answered = claim_all(&configs, workers, |config| Ok(config.token.to_owned()))
-                .expect("every configuration answers");
+            let answered = claim_all(&configs, workers, |config| {
+                Ok::<_, String>(config.token.to_owned())
+            })
+            .expect("every configuration answers");
             assert_eq!(answered, PERMUTING, "at {workers} workers");
         }
     }
@@ -2171,7 +2174,7 @@ mod tests {
         tokens: &[&'static str],
         outdir: &Path,
         max_length: usize,
-    ) -> Result<Vec<replay::Report>, String> {
+    ) -> Result<Vec<replay::Report>, CheckError> {
         run_configs_replay(
             index,
             &requested(index, tokens),
@@ -2215,6 +2218,7 @@ mod tests {
             match held_to_every_set(&index, &[combination], &root, 4) {
                 Ok(_) => assert!(!reads, "{combination} reads the rule"),
                 Err(error) => {
+                    let error = error.finding();
                     assert!(reads, "{combination}: {error}");
                     assert!(error.starts_with(combination), "{error}");
                     assert!(error.contains("replay disagreement"), "{error}");
@@ -2264,7 +2268,10 @@ mod tests {
         let index = every_set::fixture::index_of(&quiet);
         let error = held_to_every_set(&index, &["ss03+ss07"], &root, 2)
             .expect_err("ss07 is no letter's set");
-        assert!(error.contains("ss07"), "{error}");
+        assert!(
+            matches!(&error, CheckError::Error(message) if message.contains("ss07")),
+            "{error}"
+        );
         std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
     }
 
