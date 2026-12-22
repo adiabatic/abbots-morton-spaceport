@@ -808,6 +808,17 @@ fn what_is_wrong_with_the_table_every_set_is_told() {
     }
     bench.put(&format!("answer.{name}"), &good);
 
+    let path = bench.stand.tables.join("settlement-every-set.tsv");
+    let whole = std::fs::read(&path).expect("there");
+    std::fs::write(&path, [&whole[..], b"\n"].concat()).expect("writable");
+    let failure = bench.failure(&request);
+    assert!(
+        failure.contains("on replay-strings")
+            && failure.contains("settlement-every-set.tsv was written over after"),
+        "{failure}"
+    );
+    std::fs::write(&path, &whole).expect("writable");
+
     bench.put(
         "at.replay-emitted.every-set",
         "echo 'ams-kernel: a row' >&2\nexit 3\n",
@@ -1085,6 +1096,13 @@ fn a_settlement_table_that_is_not_its_head_line_s_is_refused() {
             failure.contains("settlement-ss03.tsv: it is not the table the caller means"),
             "{failure}"
         );
+        // The driver says what the two hashes of the kernel's message do not, and of that table alone.
+        let said = format!(
+            "; {} was written over after the build that wrote it",
+            path.display()
+        );
+        assert_eq!(failure.matches("was written over").count(), 1, "{failure}");
+        assert!(failure.contains(&said), "{failure}");
         failure
     };
     for doctored in [
@@ -1102,6 +1120,19 @@ fn a_settlement_table_that_is_not_its_head_line_s_is_refused() {
     assert!(refused(&(whole.clone() + row)).contains("on witness-rules"));
     assert_eq!(bench.summaries(), [true, false, false]);
     assert!(!bench.started().contains(&"replay-strings".to_owned()));
+
+    // One written over once the witnesses have read it is refused by its walk of the shipped order.
+    std::fs::write(&path, &whole).expect("writable");
+    bench.put(
+        "at.replay-emitted.default",
+        "until [ -f \"$here/../tables/witness_summary.json\" ]; do sleep 0.05; done\necho >>\"$here/../tables/settlement-ss03.tsv\"\n",
+    );
+    let failure = bench.failure(&bench.request());
+    assert!(failure.contains("on replay-emitted"), "{failure}");
+    assert!(
+        failure.contains("settlement-ss03.tsv was written over after"),
+        "{failure}"
+    );
 }
 
 /// Only the status of a finding makes one: a kernel that fails with a finding's words found nothing, so no summary says it did.

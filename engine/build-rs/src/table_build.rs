@@ -554,7 +554,7 @@ fn look_for_tables(run: &Run<'_>) -> Result<Found, Failure> {
     Ok(Found::Miss(Some(why)))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

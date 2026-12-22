@@ -19,7 +19,7 @@
 //!
 //! # The run
 //!
-//! Every configuration's head and head file are read first and held to their form, the stamp and each other ([`crate::tables::read_gate_table`]); a table the build never committed fails the run there. The kernels read the rules from the settlement tables (`settlement-<config>.tsv`), and each is told the hash of the ones its head lines hold (`--settlement-sha256=`), so that one refuses a table of any other bytes before it checks anything: only the replay holds the rules' outcomes to anything, and a run whose replay has no text to walk would otherwise pass one edited there. Two sequences run at once:
+//! Every configuration's head and head file are read first and held to their form, the stamp and each other ([`crate::tables::read_gate_table`]); a table the build never committed fails the run there. The kernels read the rules from the settlement tables (`settlement-<config>.tsv`), and each is told the hash of the ones its head lines hold (`--settlement-sha256=`), so that one refuses a table of any other bytes before it checks anything, and the message says which table was written over since its build ([`Gates::written_over`]): only the replay holds the rules' outcomes to anything, and a run whose replay has no text to walk would otherwise pass one edited there. Two sequences run at once:
 //!
 //! 1. **The replay**, over the texts [`narrow::families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. With `every_set`, a second kernel then replays the combinations of the sets that no configuration is (`--rules=every-set`): it settles each one's texts by the dump, with the sets on, and holds them to the one table, over the texts that name a letter each of its sets changes, since a smaller combination answers for the rest. A combination with no such text is an error on a walk of every text, which would check nothing of it, and is answered for by the last full walk on one narrowed to some families. A rule that only a combination needs may be reached by no text of `max_length`, so the table's own walk of its rows (**The walks**) is a part of its check and not a repeat of this one. That walk holds the shipped order to the table, and not the table to the rune files, so a mistake in deriving the table's spec that shows only under a combination, in a text longer than `max_length`, is outside these gates: `ams-build check-sets`, which every build runs over the derived spec before its tables ([`crate::set_projection`]), and the deep sweep at length 5, when it covers the combinations, answer for it. The record names those combinations, and one that names others is no base for a narrowed walk. **The witnesses** follow a replay that found nothing, that table's certificates among them: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
 //! 2. **The walks**, one a table, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of the tables. The first in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it, and in a whole build its kernel's peaks ([`crate::run_build`]).
@@ -59,6 +59,7 @@ use ams_kernel::every_set;
 use ams_kernel::index::SpecIndex;
 use ams_kernel::model::Sym;
 use serde_json::{Map, Value};
+use sha2::Digest as _;
 
 use crate::after_tables::{self, Reached, Shipped, Untold};
 use crate::kern_inventory::{self, OUTPUT_COUNTS_ENV, STAGING_SUFFIX};
@@ -881,6 +882,25 @@ impl<'a> Gates<'a> {
         Ok(())
     }
 
+    /// `failure`, of a kernel that reads the settlement tables of `configs`, with the word that a table was written over for each one whose bytes are not the ones its head line was written with. The kernel names two hashes, which do not say how they came to differ.
+    fn written_over(&self, failure: Failure, configs: &[String]) -> Failure {
+        let Failure::Error(mut message) = failure else {
+            return failure;
+        };
+        for (config, table) in self.request.tables.iter().zip(&self.tables) {
+            let path = settlement_table(self.directory(), config);
+            let other =
+                |bytes: Vec<u8>| table_build::hex(&sha2::Sha256::digest(bytes)) != table.settlement;
+            if configs.contains(config) && std::fs::read(&path).is_ok_and(other) {
+                message.push_str(&format!(
+                    "; {} was written over after the build that wrote it",
+                    path.display()
+                ));
+            }
+        }
+        Failure::Error(message)
+    }
+
     /// Holds one configuration's replay counts to how many texts a walk of the ones that name a rune of each of `groups` takes and leaves out ([`narrow::Symbols::split`]). A walk meets a text and settles a window, but for a combination's on a walk `narrowed` to some families, which may have no text of its own among theirs. Which texts it took is the kernel's word.
     fn counted_texts(
         &self,
@@ -964,7 +984,12 @@ impl<'a> Gates<'a> {
         };
         let inputs = vec![("the spec".to_owned(), Input::Bytes(self.spec))];
         let watch = self.watch.branch();
-        let answer = match ask::ask(question, inputs, None, arguments, &watch)? {
+        let read = match replayed {
+            Replayed::Configs => configs.clone(),
+            Replayed::Combinations => vec![EVERY_SET.to_owned()],
+        };
+        let asked = ask::ask(question, inputs, None, arguments, &watch);
+        let answer = match asked.map_err(|failure| self.written_over(failure, &read))? {
             Reply::Finding(finding) => return Ok(Err(finding)),
             Reply::Answer(answer) => answer,
         };
@@ -1135,7 +1160,9 @@ impl<'a> Gates<'a> {
         };
         let question = self.question(VERB, request.seconds.witnesses);
         let watch = self.watch.branch();
-        let answer = ask::ask(question, inputs, None, arguments, &watch)?.clean();
+        let answer = ask::ask(question, inputs, None, arguments, &watch)
+            .map_err(|failure| self.written_over(failure, &request.tables))?
+            .clean();
         self.log.forward(&answer.lines)?;
         let names = ["rules", "witnessed", "guards"];
         let answers = ask::json_lines(
@@ -1358,7 +1385,9 @@ impl<'a> Gates<'a> {
             ..self.question(VERB, self.request.seconds.walk)
         };
         let watch = self.watch.branch();
-        let answer = match ask::ask(question, inputs, stdin, arguments, &watch)? {
+        let read = [config.to_owned()];
+        let asked = ask::ask(question, inputs, stdin, arguments, &watch);
+        let answer = match asked.map_err(|failure| self.written_over(failure, &read))? {
             Reply::Finding(finding) => return Ok(Walk::Found(finding)),
             Reply::Answer(answer) => answer,
         };
