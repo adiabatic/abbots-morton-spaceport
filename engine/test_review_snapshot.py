@@ -629,7 +629,7 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
     with pytest.raises(snapshot.SnapshotError, match="^refused for a reason$"):
         snapshot.load(directory)
     for script, expected in (
-        ("kill -SEGV $$\n", "exited -11 on snapshot-load"),
+        ("kill -KILL $$\n", "exited -9 on snapshot-load"),
         ("echo 'ams-sweep: odd' >&2\necho '{}'\n", "wrote an error on a clean snapshot-load exit"),
         ("printf '{}\\n{}\\n'\n", "answered other than one line"),
         (
@@ -646,9 +646,9 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
     (home / "0123456789ab").mkdir()
     (home / "0123456789ab" / snapshot.RECORD_NAME).write_text("{}")
     (home / snapshot.CURRENT_NAME).write_text("0123456789ab\n")
-    answering("kill -SEGV $$\n")
+    answering("kill -KILL $$\n")
     with pytest.raises(
-        SystemExit, match="^the sweep binary failed: the sweep binary exited -11 on snapshot-load"
+        SystemExit, match="^the sweep binary failed: the sweep binary exited -9 on snapshot-load"
     ):
         snapshot.main(["show", "--home", str(home)])
 

@@ -323,13 +323,13 @@ def test_a_refused_or_failed_sweep_is_the_sweeps_error_on_one_line(builds, tmp_p
     ):
         _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
     stand_in = tmp_path / "ams-sweep"
-    stand_in.write_text("#!/bin/sh\nkill -SEGV $$\n")
+    stand_in.write_text("#!/bin/sh\nkill -KILL $$\n")
     stand_in.chmod(0o755)
     monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
     monkeypatch.setattr(sweep_binary, "BINARY", stand_in)
     with pytest.raises(
         accept_sweep.SweepError,
-        match="^the accept sweep cannot run: the sweep binary exited -11 on accept-sweep",
+        match="^the accept sweep cannot run: the sweep binary exited -9 on accept-sweep",
     ):
         _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC)
 
