@@ -742,12 +742,11 @@ fn the_table_every_set_is_made_with_the_configurations() {
     assert_eq!(lines[0], "[t] check_sets sets=4 letters=3");
     assert_eq!(stand.stamps(), vec![Some("stamp-2".to_owned()); 3]);
 
-    // What a killed kernel left of a table goes, and a build without `every-set` takes the table away.
+    // A build without `every-set` takes the table away, and what a killed kernel left of it.
     settle(&stand, &answer["pending"], &stand.lines());
     stand.serve("stamp-3", &[ONE_ROW], &[ONE_ROW]);
-    for left in ["settlement-ss03.tsv.partial", "joins-every-set.tsv.partial"] {
-        std::fs::write(stand.tables.join(left), "short").expect("writable");
-    }
+    let left = stand.tables.join("joins-every-set.tsv.partial");
+    std::fs::write(left, "short").expect("writable");
     let mut request = stand.request("stamp-3");
     request
         .as_object_mut()

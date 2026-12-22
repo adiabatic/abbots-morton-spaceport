@@ -132,19 +132,6 @@ pub fn stale_table_files(directory: &Path, settlement: &[String]) -> Result<Vec<
     Ok(files)
 }
 
-/// Deletes the staging file of each settlement and join table of `configs`, which a kernel killed over it leaves: the next one writes over it only when the table's text has moved.
-pub fn remove_staged(directory: &Path, configs: &[String]) -> Result<(), String> {
-    for config in configs {
-        for path in [
-            settlement_path(directory, config),
-            joins_path(directory, config),
-        ] {
-            remove(&windows_parts::staging_path(&path))?;
-        }
-    }
-    Ok(())
-}
-
 /// Deletes the head file of each of `configs`, which the build does just before its kernel starts. The kernel puts each settlement and join table in place as it finishes it, so from then until a configuration's commit the tables on disk are no build's, and a head without the head file it records reads as missing tables. The head and its parts stay, for the build's own segment and for the next one's.
 pub fn withdraw_head_files(directory: &Path, configs: &[String]) -> Result<(), String> {
     for config in configs {
