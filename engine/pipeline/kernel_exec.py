@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
-from engine.pipeline import kernel_io, labels, settle, table
+from engine.pipeline import conform, every_set, kernel_io, labels, settle, table
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -90,9 +90,18 @@ TABLE_BUILD_PEAK_BYTES = 11_100_000_000
 REPLAY_PEAK_BYTES = 400_000_000
 
 
+# What the table `every-set` adds to a build that makes it (`every_set.ASKED`), at any width: its enumeration, its fold and its replay, on a thread of its own in no worker slot, from before the first configuration starts to after the last one is written (`fanout::run_tables` in the crate). It is enumerated over its own derived alphabet with no memo shared, and takes no part in the exchange, so nothing it holds is in another term. The value is the resident peak of the table built alone over the full alphabet, and no build that makes it beside the configurations has a reading: the first one's `[t] kernel_build_tables` line (`rss_gb=`, `footprint_gb=`) less the other terms' share gives the value to set here. It stays out of TABLE_BUILD_PEAK_BYTES while no build asks for the table, and engine/test_memory_budget.py fails once one does until that constant has it added.
+EVERY_SET_BYTES = 2_300_000_000
+
+
+def every_set_bytes(configs: int) -> int:
+    """What a table build of `configs` configurations books for the table `every-set`: `EVERY_SET_BYTES` for the whole settlement set once builds ask for the table (`every_set.asked`), and nothing otherwise."""
+    return EVERY_SET_BYTES if every_set.asked(conform.SETTLEMENT_CONFIGS[:configs]) else 0
+
+
 def beside_the_slots_bytes(configs: int) -> int:
-    """What a table build of `configs` configurations books beside its worker slots, at any width: `default`'s memo snapshot and a parked fold product for each configuration. `table_build_booking_bytes` and the divisions of `kernel_threads_default` and `describe_kernel_threads` all take it from here."""
-    return DEFAULT_MEMO_BYTES + configs * PARKED_FOLD_BYTES
+    """What a table build of `configs` configurations books beside its worker slots, at any width: `default`'s memo snapshot, a parked fold product for each configuration, and the table `every-set` when the build makes it (`every_set_bytes`). `table_build_booking_bytes` and the divisions of `kernel_threads_default` and `describe_kernel_threads` all take it from here."""
+    return DEFAULT_MEMO_BYTES + configs * PARKED_FOLD_BYTES + every_set_bytes(configs)
 
 
 def table_build_booking_bytes(
@@ -104,10 +113,11 @@ def table_build_booking_bytes(
 ) -> int:
     """The memory a table build of `configs` configurations at `width` worker slots is booked at, which `kernel_threads_default` fits to the machine and `TABLE_BUILD_PEAK_BYTES` states at the configuration count. Every build books `DEFAULT_MEMO_BYTES` for `default`'s memo snapshot and the caches its readers keep of it, and `PARKED_FOLD_BYTES` for each configuration, whose prepared fold product waits parked and compact from the end of its preparation until every configuration has parked. A build that shares `default`'s memo books `DELTA_SLOT_BYTES` for each delta in flight, at most `configs - 1`, and above that delta count `FOLD_PREPARATION_BYTES` for the slot that runs only `default`'s fold preparation; a slot beyond the configuration count holds nothing. Both slot terms count only what a slot holds beyond its own configuration's parked product. With `scratch_beside_default`, capped as the crate caps it at the delta count and one less than `width`, that many of the deltas enumerate from scratch beside `default` instead (`fanout::run_configs_tables`), and each books `SCRATCH_PEAK_BYTES` less its parked product in place of a delta's slot. A build that shares `default`'s memo starts with `default`'s own enumeration, alone or beside those deltas, and holds its live engine and theirs at their from-scratch peaks together before any delta's slot opens, which the wave's terms do not cover, so its booking is no less than that start. The start books one `SCRATCH_PEAK_BYTES` for each of them and, for `default`, `UNCAPPED_SCRATCH_PEAK_BYTES` while fewer of them start from scratch than there are deltas, since `default` then keeps every window its trace memo settles for the deltas that read it, or one more `SCRATCH_PEAK_BYTES` once every delta starts from scratch, or the build has none, and `default`'s trace memo is held to its ceiling like theirs. With `from_scratch`, for a build in which every configuration enumerates from scratch (a set without `default`, or `default_memo_sharing=False`), each slot up to the configuration count books `SCRATCH_PEAK_BYTES` less its parked product instead, and `scratch_beside_default` adds nothing, because such a build has no `default` to start beside.
 
-    Once every configuration has parked, which is after the last delta has enumerated, the exchange and each configuration's finish read the parked products in place, whatever the width. So every build is booked at no less than that rendezvous, `RENDEZVOUS_FOLD_BYTES` for each configuration, and its booking is the highest of the rendezvous, the start and the wave, or of the rendezvous and the wave for a build in which every configuration enumerates from scratch; the start and the rendezvous keep a narrow width, a stated `AMS_KERNEL_THREADS` among them, from booking below what every width holds.
+    Once every configuration has parked, which is after the last delta has enumerated, the exchange and each configuration's finish read the parked products in place, whatever the width. So every build is booked at no less than that rendezvous, `RENDEZVOUS_FOLD_BYTES` for each configuration, and its booking is the highest of the rendezvous, the start and the wave, each with what the table `every-set` holds beside it in a build that makes it (`every_set_bytes`), or of the rendezvous and the wave for a build in which every configuration enumerates from scratch; the start and the rendezvous keep a narrow width, a stated `AMS_KERNEL_THREADS` among them, from booking below what every width holds.
     """
     fixed = beside_the_slots_bytes(configs)
-    rendezvous = configs * RENDEZVOUS_FOLD_BYTES
+    beside = every_set_bytes(configs)
+    rendezvous = configs * RENDEZVOUS_FOLD_BYTES + beside
     if from_scratch:
         return max(fixed + min(width, configs) * (SCRATCH_PEAK_BYTES - PARKED_FOLD_BYTES), rendezvous)
     deltas = configs - 1
@@ -119,13 +129,13 @@ def table_build_booking_bytes(
     )
     wave = fixed + slots
     lead = SCRATCH_PEAK_BYTES if scratch == deltas else UNCAPPED_SCRATCH_PEAK_BYTES
-    return max(wave, lead + scratch * SCRATCH_PEAK_BYTES, rendezvous)
+    return max(wave, lead + scratch * SCRATCH_PEAK_BYTES + beside, rendezvous)
 
 
 def kernel_threads_default(
     *, configs: int, total_bytes: int | None = None, from_scratch: bool = False
 ) -> int:
-    """The number of table-build worker slots this machine has memory for, for a build of `configs` configurations: the widest width up to `configs` whose `table_build_booking_bytes` fits the machine's memory, less the reserve `memory_budget` states, floored at one. `AMS_KERNEL_THREADS` overrides the arithmetic whenever it is set. Each slot runs one delta configuration, and `default`'s fold preparation takes one of them when the wave starts. So the width is `configs` when the whole wave fits, with `default`'s preparation in a slot of its own; otherwise it is `memory_budget.how_many_fit` over `DELTA_SLOT_BYTES`, with `DEFAULT_MEMO_BYTES` and a `PARKED_FOLD_BYTES` per configuration taken off first, capped at the delta count, where the preparation's slot passes to a delta once the preparation ends. `from_scratch` is for a build in which every configuration enumerates from scratch (a set without `default`, which `table_build_exec.table_build_threads` passes it for, or `default_memo_sharing=False`): its divisor is `SCRATCH_PEAK_BYTES` less `PARKED_FOLD_BYTES`, capped at `configs`. A stated `AMS_KERNEL_THREADS` below the configuration count still starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, and still parks every configuration's product, so a width of one does not bound the peak near one delta. That start (`UNCAPPED_SCRATCH_PEAK_BYTES`) and the rendezvous (`RENDEZVOUS_FOLD_BYTES` for each configuration) are the same at every width, so a machine whose memory they do not fit fits no width's booking, and the division still gives that machine the widest width whose wave fits below the configuration count, since a narrower one holds the same start and rendezvous.
+    """The number of table-build worker slots this machine has memory for, for a build of `configs` configurations: the widest width up to `configs` whose `table_build_booking_bytes` fits the machine's memory, less the reserve `memory_budget` states, floored at one. `AMS_KERNEL_THREADS` overrides the arithmetic whenever it is set. Each slot runs one delta configuration, and `default`'s fold preparation takes one of them when the wave starts. So the width is `configs` when the whole wave fits, with `default`'s preparation in a slot of its own; otherwise it is `memory_budget.how_many_fit` over `DELTA_SLOT_BYTES`, with `DEFAULT_MEMO_BYTES`, a `PARKED_FOLD_BYTES` per configuration and what `every-set` books (`beside_the_slots_bytes`) taken off first, capped at the delta count, where the preparation's slot passes to a delta once the preparation ends. `from_scratch` is for a build in which every configuration enumerates from scratch (a set without `default`, which `table_build_exec.table_build_threads` passes it for, or `default_memo_sharing=False`): its divisor is `SCRATCH_PEAK_BYTES` less `PARKED_FOLD_BYTES`, capped at `configs`. A stated `AMS_KERNEL_THREADS` below the configuration count still starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, and still parks every configuration's product, so a width of one does not bound the peak near one delta. That start (`UNCAPPED_SCRATCH_PEAK_BYTES`) and the rendezvous (`RENDEZVOUS_FOLD_BYTES` for each configuration) are the same at every width, so a machine whose memory they do not fit fits no width's booking, and the division still gives that machine the widest width whose wave fits below the configuration count, since a narrower one holds the same start and rendezvous.
 
     A stated width is floored at one and not capped here, because the configuration count and the usable cores are not memory facts. `table_build_exec.table_build_threads` and the cycle's `artifact_cycle.kernel_threads_budget` apply those caps, since this module names no configuration. A value that is not a bare count (a typo, a `GB` suffix, an empty variable) raises instead of falling back to the arithmetic. `AMS_TOTAL_MEMORY_BYTES` ignores such a value, because it only reproduces another machine. This variable is what someone sets to keep a build out of swap, and a width they did not ask for defeats that. `total_bytes` is a keyword so a test can compute the width for an invented machine. The alternative, `importlib.reload`, re-runs module scope, resets `_BUILT` and deletes the live `_SPEC_DUMPS` directories under a caller still holding a `spec_path`. `configs` comes from the caller for the same reason, so no width is computed at import.
 

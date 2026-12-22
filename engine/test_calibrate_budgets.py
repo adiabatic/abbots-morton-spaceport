@@ -516,9 +516,11 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         f"{cb.KERNEL_DELTA_NAME} = 8_000_000_000\n{cb.KERNEL_MEMO_NAME} = 4_000_000_000\n"
         f"{cb.KERNEL_PARKED_NAME} = 2_000_000_000\n{cb.KERNEL_PREPARATION_NAME} = 3_000_000_000\n"
         f"{cb.KERNEL_SCRATCH_NAME} = 13_000_000_000\n{cb.KERNEL_UNCAPPED_NAME} = 28_000_000_000\n"
-        f"{cb.KERNEL_RENDEZVOUS_NAME} = 10_000_000_000\n",
+        f"{cb.KERNEL_RENDEZVOUS_NAME} = 10_000_000_000\n{cb.KERNEL_EVERY_SET_NAME} = 5_000_000_000\n",
         encoding="utf-8",
     )
+    switch = tree / cb.EVERY_SET_SOURCE
+    switch.write_text("ASKED = False\n", encoding="utf-8")
     (tree / cb.CONFORM_SOURCE).write_text(
         'SETTLEMENT_CONFIGS = ("a", "b", "c")\nOVERLAY_CONFIGS = ("d",)\nCOSMETIC_CONFIGS = ()\n',
         encoding="utf-8",
@@ -540,6 +542,13 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         "it starts at most 2 of the heaviest deltas from scratch beside default, in whole tiers, booked at 39.00 GB"
         in out
     )
+    assert "every-set" not in out
+    switch.write_text("ASKED = True\n", encoding="utf-8")
+    asked = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=48_000_000_000, cores=12, root=tree))
+    assert "settlement configurations at once, booked at 35.00 GB of the 40.00 GB" in asked
+    assert "default's own start, 33.00 GB" in asked and "the rendezvous, 35.00 GB" in asked
+    assert "EVERY_SET_BYTES, 5.00 GB for the table every-set, is in each figure" in asked
+    switch.write_text("ASKED = False\n", encoding="utf-8")
     narrow = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=36_000_000_000, cores=12, root=tree))
     assert (
         "its delta wave runs 2 at 8.00 GB each out of 36.00 GB total, less a reserve of 8.00 GB, less 10.00 GB co-resident, capped at 2 ("

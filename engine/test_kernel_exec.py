@@ -24,6 +24,7 @@ import pytest
 
 from engine.pipeline import (
     conform,
+    every_set,
     fingerprint,
     fixtures,
     kernel_exec,
@@ -1746,6 +1747,35 @@ class TestTheMemoryDerivedThreadDefault:
         monkeypatch.setenv("AMS_REPLAY_THREADS", junk)
         with pytest.raises(RuntimeError, match="AMS_REPLAY_THREADS"):
             kernel_exec.replay_threads_default(total_bytes=34_359_738_368)
+
+    def test_a_build_that_makes_every_set_books_it_beside_everything_else(self, monkeypatch):
+        """The table runs on a thread of its own from the start of the build to its end, so every width's booking has it added, whichever of the wave, the start and the rendezvous binds, and a machine whose memory it takes a slot's room from runs one delta fewer."""
+        booked = kernel_exec.table_build_booking_bytes
+        ways = [
+            {},
+            {"from_scratch": True},
+            *({"scratch_beside_default": count} for count in range(CONFIG_COUNT)),
+        ]
+
+        def bookings(configs: int) -> list[int]:
+            return [
+                booked(width, configs=configs, **way) for width in range(1, CONFIG_COUNT + 1) for way in ways
+            ]
+
+        def width(total: int) -> int:
+            return kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total)
+
+        whole, fewer = bookings(CONFIG_COUNT), bookings(CONFIG_COUNT - 1)
+        beside = kernel_exec.beside_the_slots_bytes(CONFIG_COUNT)
+        without = width(18_500_000_000)
+        assert kernel_exec.every_set_bytes(CONFIG_COUNT) == 0
+        monkeypatch.setattr(every_set, "ASKED", True)
+        added = kernel_exec.EVERY_SET_BYTES
+        assert kernel_exec.beside_the_slots_bytes(CONFIG_COUNT) == beside + added
+        assert bookings(CONFIG_COUNT) == [bytes_booked + added for bytes_booked in whole]
+        assert width(18_500_000_000) < without
+        # A build of fewer configurations never makes the table.
+        assert bookings(CONFIG_COUNT - 1) == fewer
 
     @pytest.mark.parametrize(
         "total, wanted",

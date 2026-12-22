@@ -1,6 +1,6 @@
 """Check the checked-in per-unit memory peaks against what this machine measured (`make job-costs`).
 
-Several fan-out widths are the machine's memory divided by a measured per-unit peak, such as what one pytest worker or one kernel configuration holds. Each peak is a checked-in constant, and `UNITS` lists the ones this module checks, beside the constants no width divides by whose argument a width rests on (`CORPUS_BUILD_BYTES`, `LAND_BYTES`, `TABLE_BUILD_PEAK_BYTES`). Some width terms have no row of their own. The kernel's (`DELTA_SLOT_BYTES`, `SCRATCH_PEAK_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES` and `RENDEZVOUS_FOLD_BYTES`) are watched only together, through the kernel-build row (below). The deep sweep's `DEEP_SWEEP_WINDOW_BYTES` and `DEEP_SWEEP_UNIT_BYTES` have none: `make conform-deep`'s own check line records each configuration's highest unit peak beside the estimate they give, and nothing checks one against the other. The ligature outgoing check's `LIGATURE_OUTGOING_WORKER_BYTES` has none either: its one crate process reports its peak as the `rss_gb=` on `[t] ligature_outgoing`, and nothing compares that with the constant. Nor does the candidate scan's `REVIEW_SCAN_WORKER_BYTES`: the corpus build's summary line prints the peak and the scan's width of its one crate process, which diffs the tables, scans the candidates in its own threads and writes the corpus, and the accept's sweep prints its `accept-sweep` process's, and nothing records them in the journal. A memory saving or a heavier fixture can move a real peak away from its constant without failing any test. A constant that is too low shows up as a machine in swap, and one that is too high holds a pool to a fraction of the width it has room for. The measurements that catch this are already recorded on every run: each xdist controller's per-worker peaks, the pools run_build records, and the peak RSS the cycle records for every step it spawns. This module compares those measurements with the constants. It builds nothing and imports none of the code whose constants it checks.
+Several fan-out widths are the machine's memory divided by a measured per-unit peak, such as what one pytest worker or one kernel configuration holds. Each peak is a checked-in constant, and `UNITS` lists the ones this module checks, beside the constants no width divides by whose argument a width rests on (`CORPUS_BUILD_BYTES`, `LAND_BYTES`, `TABLE_BUILD_PEAK_BYTES`). Some width terms have no row of their own. The kernel's (`DELTA_SLOT_BYTES`, `SCRATCH_PEAK_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `RENDEZVOUS_FOLD_BYTES` and `EVERY_SET_BYTES`) are watched only together, through the kernel-build row (below). The deep sweep's `DEEP_SWEEP_WINDOW_BYTES` and `DEEP_SWEEP_UNIT_BYTES` have none: `make conform-deep`'s own check line records each configuration's highest unit peak beside the estimate they give, and nothing checks one against the other. The ligature outgoing check's `LIGATURE_OUTGOING_WORKER_BYTES` has none either: its one crate process reports its peak as the `rss_gb=` on `[t] ligature_outgoing`, and nothing compares that with the constant. Nor does the candidate scan's `REVIEW_SCAN_WORKER_BYTES`: the corpus build's summary line prints the peak and the scan's width of its one crate process, which diffs the tables, scans the candidates in its own threads and writes the corpus, and the accept's sweep prints its `accept-sweep` process's, and nothing records them in the journal. A memory saving or a heavier fixture can move a real peak away from its constant without failing any test. A constant that is too low shows up as a machine in swap, and one that is too high holds a pool to a fraction of the width it has room for. The measurements that catch this are already recorded on every run: each xdist controller's per-worker peaks, the pools run_build records, and the peak RSS the cycle records for every step it spawns. This module compares those measurements with the constants. It builds nothing and imports none of the code whose constants it checks.
 
 It reads measurements only from the cycle-timings journal. A `kind:"pool"` record gives one observation per worker, because the unit is one worker. Its readings sit under the record's `worker_peak_rss_bytes` field whichever line the writer reads, and its `worker_reading` names that line (`cycle_timings.record_pool`). The notes of the rows whose readings are peak footprints (`peak_rss.peak_footprint_self_bytes`) say so, and every other row's pool readings are resident peaks. The string replay's records give one observation each, the crate process's peak divided by the walks it ran at once, because the walks are threads of that one process. The deep replay's records give one observation per settlement configuration, the highest peak among its units' crate processes, because each unit is one walk in a process of its own. A named `kind:"step"` record gives its `peak_rss_bytes`, which is the largest single process in the step's tree, because `peak_rss.reap_peak_rss_bytes` takes the max over the tree instead of the sum. That reading measures one unit only for some steps. For `run_build` the widest process is the table-build child, which the kernel-build row checks, and for `corpus-build` and `land` it is the step's own one process. The kernel-build row also reads the table build's peak footprint off the same record's `[t] kernel_build_tables` phase, and its observation is the higher of the two lines, because the resident line leaves out what the memory compressor holds of the build; a record without a footprint gives its `peak_rss_bytes` alone. It does not measure one unit for `gate:make-test`, whose tree also holds the font publish (`engine.tools.build_fonts`) and `uv run pyright` beside the pool. Each `UNITS` entry states which sources count for it and why.
 
@@ -64,7 +64,7 @@ class Unit:
     footprint_phase: str | None = None
 
 
-# The kernel's constants live in one file: DELTA_SLOT_BYTES divides the delta fan-out width, DEFAULT_MEMO_BYTES and PARKED_FOLD_BYTES per settlement configuration are subtracted from the machine's memory before that division, FOLD_PREPARATION_BYTES books the slot default's fold preparation takes once every delta has one, SCRATCH_PEAK_BYTES bounds a slot in a build without default's memo and each delta started from scratch beside default, UNCAPPED_SCRATCH_PEAK_BYTES bounds default in such a start while a delta is left to read its memo, RENDEZVOUS_FOLD_BYTES per settlement configuration books what the build holds from the rendezvous on, where every configuration reads its parked product in place through the exchange and its finish, below which no width is booked, and the kernel-build row checks the higher of the build step peak and the table build's peak footprint against TABLE_BUILD_PEAK_BYTES.
+# The kernel's constants live in one file: DELTA_SLOT_BYTES divides the delta fan-out width, DEFAULT_MEMO_BYTES and PARKED_FOLD_BYTES per settlement configuration are subtracted from the machine's memory before that division, FOLD_PREPARATION_BYTES books the slot default's fold preparation takes once every delta has one, SCRATCH_PEAK_BYTES bounds a slot in a build without default's memo and each delta started from scratch beside default, UNCAPPED_SCRATCH_PEAK_BYTES bounds default in such a start while a delta is left to read its memo, RENDEZVOUS_FOLD_BYTES per settlement configuration books what the build holds from the rendezvous on, where every configuration reads its parked product in place through the exchange and its finish, below which no width is booked, EVERY_SET_BYTES books the table `every-set` beside all of these in a build that makes it, and the kernel-build row checks the higher of the build step peak and the table build's peak footprint against TABLE_BUILD_PEAK_BYTES.
 KERNEL_SOURCE = "engine/pipeline/kernel_exec.py"
 KERNEL_DELTA_NAME = "DELTA_SLOT_BYTES"
 KERNEL_PREPARATION_NAME = "FOLD_PREPARATION_BYTES"
@@ -73,6 +73,9 @@ KERNEL_UNCAPPED_NAME = "UNCAPPED_SCRATCH_PEAK_BYTES"
 KERNEL_MEMO_NAME = "DEFAULT_MEMO_BYTES"
 KERNEL_PARKED_NAME = "PARKED_FOLD_BYTES"
 KERNEL_RENDEZVOUS_NAME = "RENDEZVOUS_FOLD_BYTES"
+KERNEL_EVERY_SET_NAME = "EVERY_SET_BYTES"
+# Where the switch is that has a build make the table `every-set`, which EVERY_SET_BYTES books.
+EVERY_SET_SOURCE = "engine/pipeline/every_set.py"
 
 UNITS: tuple[Unit, ...] = (
     Unit(
@@ -246,6 +249,18 @@ def _acceptance_config_count(path: Path) -> int:
     return sum(lengths.values())
 
 
+def _every_set_asked(path: Path) -> bool:
+    """Whether builds make the table `every-set`: the module-scope `ASKED` of `path`, parsed with `ast` like the constants."""
+    for node in _parsed(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == ["ASKED"]:
+            asked = ast.literal_eval(node.value)
+            if isinstance(asked, bool):
+                return asked
+    raise RuntimeError(
+        f"{path} assigns no True or False to ASKED: the kernel-build row reads it to tell whether a build books {KERNEL_EVERY_SET_NAME}. Point `EVERY_SET_SOURCE` at the file that defines it, or update this reader beside whatever moved it."
+    )
+
+
 def constant_set_at(path: Path, name: str, *, root: Path = ROOT) -> str | None:
     """Return the committer time of the commit that last changed `name`'s assignment line, as an ISO-Z stamp like the journal's `finished_at` fields, or None when there is no such commit: the line is uncommitted, the file is untracked, `root` is not a git checkout, or git is not installed. None means no cutoff, which only keeps older records in the count.
 
@@ -292,7 +307,7 @@ def read_constant_commit_times(root: Path = ROOT) -> dict[str, str]:
 
 
 def watched_constants() -> tuple[tuple[str, str], ...]:
-    """Return the `(source, name)` of every constant this module checks: each `UNITS` constant, then the seven kernel constants the kernel-build row's width and bound read (`DELTA_SLOT_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `SCRATCH_PEAK_BYTES`, `UNCAPPED_SCRATCH_PEAK_BYTES` and `RENDEZVOUS_FOLD_BYTES`)."""
+    """Return the `(source, name)` of every constant this module checks: each `UNITS` constant, then the kernel constants the kernel-build row's width and bound read (`DELTA_SLOT_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `SCRATCH_PEAK_BYTES`, `UNCAPPED_SCRATCH_PEAK_BYTES`, `RENDEZVOUS_FOLD_BYTES` and `EVERY_SET_BYTES`)."""
     pairs = [
         (unit.source, unit.constant)
         for unit in UNITS
@@ -307,6 +322,7 @@ def watched_constants() -> tuple[tuple[str, str], ...]:
         (KERNEL_SOURCE, KERNEL_SCRATCH_NAME),
         (KERNEL_SOURCE, KERNEL_UNCAPPED_NAME),
         (KERNEL_SOURCE, KERNEL_RENDEZVOUS_NAME),
+        (KERNEL_SOURCE, KERNEL_EVERY_SET_NAME),
     )
 
 
@@ -635,9 +651,15 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
         uncapped = _int_constant(root / KERNEL_SOURCE, KERNEL_UNCAPPED_NAME)
         held = _int_constant(root / KERNEL_SOURCE, KERNEL_RENDEZVOUS_NAME)
         configs = _settlement_config_count(root / CONFORM_SOURCE)
-        rendezvous = configs * held
+        beside = (
+            _int_constant(root / KERNEL_SOURCE, KERNEL_EVERY_SET_NAME)
+            if _every_set_asked(root / EVERY_SET_SOURCE)
+            else 0
+        )
+        memo += beside
+        rendezvous = configs * held + beside
         wave = memo + configs * parked + (configs - 1) * delta + preparation
-        lone = uncapped if configs > 1 else scratch
+        lone = (uncapped if configs > 1 else scratch) + beside
         whole = max(wave, lone, rendezvous)
         usable = total_bytes - memory_budget.os_reserve_bytes(total_bytes=total_bytes)
         if whole <= usable:
@@ -654,7 +676,7 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
             runs = f"{fit} ({KERNEL_DELTA_NAME} divided in, {KERNEL_MEMO_NAME} for default's memo and {KERNEL_PARKED_NAME} for each of the {configs} settlement configurations' parked fold products taken off first, the whole wave's {format_gb(whole)} GB booking not fitting)"
 
         def started(count: int) -> int:
-            lead = scratch if count == configs - 1 else uncapped
+            lead = (scratch if count == configs - 1 else uncapped) + beside
             return max(wave + count * (scratch - parked - delta), lead + count * scratch, rendezvous)
 
         count = max(
@@ -666,7 +688,12 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
             if count
             else "it starts no delta from scratch beside default"
         )
-        return f"the whole table build is watched here and divides nothing; its delta wave runs {runs}, which table_build_exec.table_build_threads then caps at the cores this process may run on; every width is booked at no less than default's own start, {format_gb(lone)} GB ({KERNEL_UNCAPPED_NAME}), and the rendezvous, {format_gb(rendezvous)} GB ({KERNEL_RENDEZVOUS_NAME} for each configuration, its parked product read in place through the exchange and its finish); with {KERNEL_SCRATCH_NAME} less a parked product in place of a delta's slot for each delta started from scratch beside default, and at least one {KERNEL_SCRATCH_NAME} for each of them together with {KERNEL_UNCAPPED_NAME} for default while a delta is left to read its memo, or one more {KERNEL_SCRATCH_NAME} once none is, {start}"
+        table = (
+            f"; {KERNEL_EVERY_SET_NAME}, {format_gb(beside)} GB for the table every-set, is in each figure"
+            if beside
+            else ""
+        )
+        return f"the whole table build is watched here and divides nothing; its delta wave runs {runs}, which table_build_exec.table_build_threads then caps at the cores this process may run on; every width is booked at no less than default's own start, {format_gb(lone)} GB ({KERNEL_UNCAPPED_NAME}), and the rendezvous, {format_gb(rendezvous)} GB ({KERNEL_RENDEZVOUS_NAME} for each configuration, its parked product read in place through the exchange and its finish); with {KERNEL_SCRATCH_NAME} less a parked product in place of a delta's slot for each delta started from scratch beside default, and at least one {KERNEL_SCRATCH_NAME} for each of them together with {KERNEL_UNCAPPED_NAME} for default while a delta is left to read its memo, or one more {KERNEL_SCRATCH_NAME} once none is, {start}{table}"
     if unit.name == "replay-walk":
         configs = _settlement_config_count(root / CONFORM_SOURCE)
         fit = memory_budget.describe_fit(constant_bytes, cap=min(configs, cores), total_bytes=total_bytes)
@@ -710,7 +737,7 @@ def _proposal_lines(
     if row.proposal is None or unit.headroom is None or unit.quantum is None:
         if row.overrun and unit.name == "kernel-build":
             return [
-                f"  proposal  : no value — this row reads the whole table build, which {unit.constant} bounds at {KERNEL_MEMO_NAME}, plus {KERNEL_PARKED_NAME} per configuration, plus {KERNEL_DELTA_NAME} per delta, plus {KERNEL_PREPARATION_NAME}, with {KERNEL_SCRATCH_NAME} less a parked product in place of the slot of each delta started from scratch beside default and {KERNEL_UNCAPPED_NAME} for default in their start while a delta is left to read its memo, or at {KERNEL_RENDEZVOUS_NAME} per configuration for the rendezvous where that is higher, and no step reading sets any of those; re-measure {KERNEL_DELTA_NAME}, {KERNEL_PREPARATION_NAME}, {KERNEL_SCRATCH_NAME}, {KERNEL_UNCAPPED_NAME}, {KERNEL_MEMO_NAME}, {KERNEL_PARKED_NAME} and {KERNEL_RENDEZVOUS_NAME} together by the recipe in {KERNEL_DELTA_NAME}'s comment in {KERNEL_SOURCE}, and {unit.constant} from them"
+                f"  proposal  : no value — this row reads the whole table build, which {unit.constant} bounds at {KERNEL_MEMO_NAME}, plus {KERNEL_PARKED_NAME} per configuration, plus {KERNEL_DELTA_NAME} per delta, plus {KERNEL_PREPARATION_NAME}, with {KERNEL_SCRATCH_NAME} less a parked product in place of the slot of each delta started from scratch beside default and {KERNEL_UNCAPPED_NAME} for default in their start while a delta is left to read its memo, or at {KERNEL_RENDEZVOUS_NAME} per configuration for the rendezvous where that is higher, with {KERNEL_EVERY_SET_NAME} beside either in a build that makes the table every-set, and no step reading sets any of those; re-measure {KERNEL_DELTA_NAME}, {KERNEL_PREPARATION_NAME}, {KERNEL_SCRATCH_NAME}, {KERNEL_UNCAPPED_NAME}, {KERNEL_MEMO_NAME}, {KERNEL_PARKED_NAME} and {KERNEL_RENDEZVOUS_NAME} together by the recipe in {KERNEL_DELTA_NAME}'s comment in {KERNEL_SOURCE}, and {unit.constant} from them"
             ]
         return []
     value = format_gb(row.proposal)
