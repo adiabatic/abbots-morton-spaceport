@@ -279,6 +279,18 @@ def _crate_refusal(spec: ResolvedSpec, build: Path, out_dir: Path) -> list[str]:
             lambda head: head["rules"][0].__setitem__(6, "qsAh@ss03"),
             "names qsAh with the sets ['ss03'] on, and qsAh has no copy for any set",
         ),
+        (
+            lambda head: head["rules"][0].__setitem__(6, "qsTea@ss03"),
+            "names qsTea with the sets ['ss03'] on as its outcome, where the letter has settled",
+        ),
+        (
+            lambda head: head["rules"][0].__setitem__(6, "qsIt.noentry"),
+            "names qsIt as its outcome, where the letter has settled",
+        ),
+        (
+            lambda head: head["rules"][0].__setitem__(1, ["qsOwe"]),
+            "names qsOwe before it, where the letter has settled",
+        ),
     ],
 )
 def test_a_table_the_emitter_cannot_ship_is_refused_by_both_emitters_in_the_same_words(

@@ -529,29 +529,35 @@ def _check_every_set(table) -> None:
 
 
 def _check_states(spec: ResolvedSpec | None, rule, renames: Mapping[str, str]) -> None:
-    """Raise EmitError for a label of the table `every-set` that names sets the spec gives no marker copy for. `renames` holds every label that has one (`every_set_renames`), so any other label that names sets is refused, in whichever slot it stands: a set the letter does not have, a letter no set changes, or sets out of name order. The message says the letter and its sets, not the label."""
+    """Raise EmitError for a label of the table `every-set` that names sets the spec gives no marker copy for. `renames` holds every label that has one (`every_set_renames`), so any other label that names sets is refused, in whichever slot it stands: a set the letter does not have, a letter no set changes, or sets out of name order. A label of a letter that has not settled, with sets or without, in the locked form or not, is refused in the two places where only a settled letter stands, the backtrack and the outcome: there it would name a glyph the lookup never leaves, or leave one no later rule reads. The message says the letter and its sets, not the label."""
     if spec is None:
         return
     slots = (
-        (rule.input_glyph,),
-        rule.backtrack,
-        rule.look1,
-        rule.look2,
-        getattr(rule, "look3", None),
-        getattr(rule, "look4", None),
-        (rule.outcome,),
+        ((rule.input_glyph,), None),
+        (rule.backtrack, "before it"),
+        (rule.look1, None),
+        (rule.look2, None),
+        (getattr(rule, "look3", None), None),
+        (getattr(rule, "look4", None), None),
+        ((rule.outcome,), "as its outcome"),
     )
-    for label in (member for slot in slots for member in slot or ()):
-        if MARKER_TAG_SEPARATOR not in label or label in renames:
-            continue
+    ruled = renames.get(rule.input_glyph, rule.input_glyph.partition(MARKER_TAG_SEPARATOR)[0])
+    for label, settled in ((member, settled) for slot, settled in slots for member in slot or ()):
         letter, _separator, state = label.removesuffix(".noentry").partition(MARKER_TAG_SEPARATOR)
+        if MARKER_TAG_SEPARATOR not in label or label in renames:
+            if settled is not None and letter in spec.runes:
+                sets = f" with the sets {state.split('_')} on" if state else ""
+                raise EmitError(
+                    f"{EVERY_SET}: the rule for {ruled} names {letter}{sets} {settled}, where the letter has settled and is named by its stance"
+                )
+            continue
         relevant = relevant_marker_features(spec, letter)
         if relevant:
             has = f"has a copy for each combination of {list(relevant)}, its sets in that order"
         else:
             has = "has no copy for any set"
         raise EmitError(
-            f"{EVERY_SET}: the rule for {renames.get(rule.input_glyph, rule.input_glyph.partition(MARKER_TAG_SEPARATOR)[0])} names {letter} with the sets {state.split('_')} on, and {letter} {has}"
+            f"{EVERY_SET}: the rule for {ruled} names {letter} with the sets {state.split('_')} on, and {letter} {has}"
         )
 
 

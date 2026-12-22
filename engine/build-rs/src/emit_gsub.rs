@@ -326,27 +326,48 @@ fn check_every_set(table: &ConfigTable<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// `emit_gsub._check_states`: every label of a rule of the table [`EVERY_SET`] that names sets is one `renames` spells as a glyph. The message says the letter and its sets, not the label.
+/// `emit_gsub._check_states`: every label of a rule of the table [`EVERY_SET`] that names sets is one `renames` spells as a glyph, and none in the backtrack or the outcome, where only a settled letter stands, is one of a letter that has not settled, with sets or without, in the locked form or not. The message says the letter and its sets, not the label.
 fn check_states(
     labels: &Labels,
     markers: &Markers<'_>,
     renames: &HashMap<u32, u32>,
     rule: &crate::tables::Rule,
 ) -> Result<(), String> {
-    for &member in std::iter::once(&rule.input)
-        .chain(rule.slots.iter().flatten().flat_map(|slot| slot.iter()))
-        .chain(std::iter::once(&rule.outcome))
+    let input = labels.name(rule.input);
+    let input = match renames.get(&rule.input) {
+        Some(&glyph) => labels.name(glyph),
+        None => input.split(TAG_SEPARATOR).next().unwrap_or(input),
+    };
+    let sets = |state: &str| repr_list(&state.split('_').collect::<Vec<_>>());
+    let slots = rule.slots.iter().enumerate().flat_map(|(at, slot)| {
+        let settled = (at == 0).then_some("before it");
+        slot.iter()
+            .flat_map(|slot| slot.iter())
+            .map(move |member| (*member, settled))
+    });
+    for (member, settled) in std::iter::once((rule.input, None))
+        .chain(slots)
+        .chain(std::iter::once((rule.outcome, Some("as its outcome"))))
     {
         let label = labels.name(member);
-        if renames.contains_key(&member) {
-            continue;
-        }
-        let Some((letter, state)) = label
-            .strip_suffix(LOCKED_SUFFIX)
-            .unwrap_or(label)
-            .split_once(TAG_SEPARATOR)
-        else {
-            continue;
+        let bare = label.strip_suffix(LOCKED_SUFFIX).unwrap_or(label);
+        let named = bare.split_once(TAG_SEPARATOR);
+        let (letter, state) = match named {
+            Some((letter, state)) if !renames.contains_key(&member) => (letter, state),
+            _ => {
+                let letter = named.map_or(bare, |(letter, _)| letter);
+                if let Some(place) = settled
+                    && markers.runes.contains(&letter)
+                {
+                    let on = named.map_or_else(String::new, |(_, state)| {
+                        format!(" with the sets {} on", sets(state))
+                    });
+                    return Err(format!(
+                        "{EVERY_SET}: the rule for {input} names {letter}{on} {place}, where the letter has settled and is named by its stance"
+                    ));
+                }
+                continue;
+            }
         };
         let relevant = markers.of(letter);
         let has = if relevant.is_empty() {
@@ -357,15 +378,9 @@ fn check_states(
                 repr_list(relevant)
             )
         };
-        let input = labels.name(rule.input);
-        let input = match renames.get(&rule.input) {
-            Some(&glyph) => labels.name(glyph),
-            None => input.split(TAG_SEPARATOR).next().unwrap_or(input),
-        };
-        let sets: Vec<&str> = state.split('_').collect();
         return Err(format!(
             "{EVERY_SET}: the rule for {input} names {letter} with the sets {} on, and {letter} {has}",
-            repr_list(&sets)
+            sets(state)
         ));
     }
     Ok(())
@@ -2021,6 +2036,32 @@ mod tests {
             }),
             "every-set: the rule for qsTea.ss03.noentry names qsPea with the sets ['ss03'] on, and qsPea has no copy for any set"
         );
+        for (label, letter) in [
+            ("qsPea", "qsPea"),
+            ("qsTea.noentry", "qsTea"),
+            ("qsTea@ss03", "qsTea with the sets ['ss03'] on"),
+            (
+                "qsTea@ss03_ss05.noentry",
+                "qsTea with the sets ['ss03', 'ss05'] on",
+            ),
+        ] {
+            assert_eq!(
+                refusal(EVERY_SET, &|table, labels| {
+                    table.rules[0].outcome = labels.intern(label);
+                }),
+                format!(
+                    "every-set: the rule for qsMay names {letter} as its outcome, where the letter has settled and is named by its stance"
+                )
+            );
+            assert_eq!(
+                refusal(EVERY_SET, &|table, labels| {
+                    table.rules[3].slots[0] = Some([labels.intern(label)].into());
+                }),
+                format!(
+                    "every-set: the rule for qsTea names {letter} before it, where the letter has settled and is named by its stance"
+                )
+            );
+        }
 
         let whole = whole();
         let tables = [ConfigTable {
