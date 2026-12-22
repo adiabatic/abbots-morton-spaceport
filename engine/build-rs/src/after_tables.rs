@@ -46,7 +46,7 @@
 //!
 //! # The lines
 //!
-//! On stderr, each written whole as it happens: every `[warn] the feature text: <warning>` of the feature compiler, and with `--timings` the build's console lines, in `engine/tools/console.py`'s format: `[phase] <name>` as each phase starts; the chain's own `[t]` lines after its stages ([`crate::glyph_chain`]); `[t] glyph_chain <secs>s facing_pairs=<n> kern_rules=<n> rss_gb=<peak>` (no kern rule for a refused emission); `[t] font_intent <secs>s`; `[t] readback <secs>s` with the commit, the settlement lookup's figures and the peak, written before a report that does not pass ends the run; and `[t] kern_inventory <secs>s kept=true`, or `facing_pairs=<n> texts=<n> settled=<n>`, each source's count and the peak. A peak is this process's resident peak when the line is written ([`crate::peak`]), the highest of every phase so far and no phase's own, left out where it cannot be read.
+//! On stderr, each written whole as it happens: every `[warn] the feature text: <warning>` of the feature compiler; then, when a policy record, a `from:` or `toward:` scope or an unlock is exercised by no window, one `[warn]` line that names the first of them and counts the rest, which `unused_records` in the summary lists whole; and with `--timings` the build's console lines, in `engine/tools/console.py`'s format: `[phase] <name>` as each phase starts; the chain's own `[t]` lines after its stages ([`crate::glyph_chain`]); `[t] glyph_chain <secs>s facing_pairs=<n> kern_rules=<n> rss_gb=<peak>` (no kern rule for a refused emission); `[t] font_intent <secs>s`; `[t] readback <secs>s` with the commit, the settlement lookup's figures and the peak, written before a report that does not pass ends the run; and `[t] kern_inventory <secs>s kept=true`, or `facing_pairs=<n> texts=<n> settled=<n>`, each source's count and the peak. A peak is this process's resident peak when the line is written ([`crate::peak`]), the highest of every phase so far and no phase's own, left out where it cannot be read.
 //!
 //! # The answer
 //!
@@ -855,6 +855,50 @@ impl<'w> Lines<'w> {
     fn warn(&mut self, warning: &str) -> Result<(), String> {
         self.write(&format!("[warn] the feature text: {warning}\n"))
     }
+
+    /// The line that names the chain's unused records, when `summary` lists any.
+    fn unused_records(&mut self, summary: &Json) -> Result<(), String> {
+        match unused_records_line(&unused_records(summary)) {
+            Some(line) => self.write(&line),
+            None => Ok(()),
+        }
+    }
+}
+
+/// How many unused records the line names before it counts the rest: a build of a few runes leaves most of the others' records unused.
+const UNUSED_RECORDS_NAMED: usize = 8;
+
+/// The records the chain's summary lists as exercised by no window ([`crate::defects`]'s dead-policy check). A policy record or an unlock among them does nothing. A label that ends in `.scope` is a `from:` or `toward:` no join passed, which may still be what keeps other joins out.
+fn unused_records(summary: &Json) -> Vec<&str> {
+    let Json::Object(fields) = summary else {
+        return Vec::new();
+    };
+    let listed = fields.iter().find(|(key, _)| key == "unused_records");
+    let Some((_, Json::List(records))) = listed else {
+        return Vec::new();
+    };
+    records
+        .iter()
+        .filter_map(|record| match record {
+            Json::Str(record) => Some(record.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The `[warn]` line for the unused records, or None for none.
+fn unused_records_line(records: &[&str]) -> Option<String> {
+    let named = records.get(..UNUSED_RECORDS_NAMED).unwrap_or(records);
+    let rest = match records.len() - named.len() {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    (!records.is_empty()).then(|| {
+        format!(
+            "[warn] no window uses these (unused_records in pipeline_summary.json): {}{rest}\n",
+            named.join(", ")
+        )
+    })
 }
 
 /// `peak_rss.rss_token`: the resident peak in decimal gigabytes to two places.
@@ -1192,6 +1236,7 @@ fn chain_phase(
     for warning in &warnings {
         lines.warn(warning)?;
     }
+    lines.unused_records(&summary)?;
     let view = View::new(index);
     let compile = request.compile();
     let intent = read_back::Sources::new(
@@ -1579,6 +1624,36 @@ mod tests {
 
     /// The heads [`Committing::ready`] puts in place, by configuration: where each stands until then and where it goes.
     struct Committing(std::collections::HashMap<String, (PathBuf, PathBuf)>);
+
+    /// The line names every unused record of a build that has a few, counts those past [`UNUSED_RECORDS_NAMED`], and is not written for a build that has none, with or without `--timings`.
+    #[test]
+    fn a_build_names_the_records_no_window_uses() {
+        let written = |records: &[&str]| {
+            let summary = Json::Object(vec![
+                ("total_glyphs".to_owned(), Json::Int(3)),
+                (
+                    "unused_records".to_owned(),
+                    Json::strs(records.iter().copied()),
+                ),
+            ]);
+            let mut out = Vec::new();
+            Lines::new(&mut out, false)
+                .unused_records(&summary)
+                .expect("a vector takes every write");
+            String::from_utf8(out).expect("the line is text")
+        };
+        assert_eq!(written(&[]), "");
+        assert_eq!(
+            written(&["qsWay.yaml:policy.refuse[0]", "qsPea.half.entries.y6.scope"]),
+            "[warn] no window uses these (unused_records in pipeline_summary.json): qsWay.yaml:policy.refuse[0], qsPea.half.entries.y6.scope\n"
+        );
+        let many = written(&["r"; UNUSED_RECORDS_NAMED + 3]);
+        assert!(
+            many.ends_with(": r, r, r, r, r, r, r, r, and 3 more\n"),
+            "{many}"
+        );
+        assert_eq!(many.lines().count(), 1);
+    }
 
     impl Host for Committing {
         fn go_on(&self) -> Result<(), String> {

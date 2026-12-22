@@ -65,6 +65,16 @@ fn expect_golden(file: &str, actual: &str) {
     assert_eq!(actual, read(&path), "{file}");
 }
 
+/// The one line a run without `--timings` writes on stderr, with its newline: the golden's `[warn]` line, which names the records no window of the mini spec uses.
+fn unused_records_line() -> String {
+    let golden = read(&manifest("tests/golden/after-tables/lines.txt"));
+    let line = golden
+        .lines()
+        .find(|line| line.starts_with("[warn] "))
+        .expect("the golden names the unused records");
+    format!("{line}\n")
+}
+
 /// One run's inputs under `in/` of its scratch directory, the request over them, and `out/`, where everything the run writes goes.
 struct Run {
     directory: PathBuf,
@@ -417,7 +427,7 @@ fn a_run_writes_what_the_three_processes_write_in_the_build_s_order() {
     );
 }
 
-/// A second run over the same outputs keeps every file but the shipped order, which it hands over again: each of the five counted files is counted `kept` where the first run counted it `changed`, the inventory is kept and counts nothing, and no file is written anew. Without `--timings` a run writes nothing on stderr.
+/// A second run over the same outputs keeps every file but the shipped order, which it hands over again: each of the five counted files is counted `kept` where the first run counted it `changed`, the inventory is kept and counts nothing, and no file is written anew. Without `--timings` a run writes only the line that names the unused records.
 #[test]
 fn a_second_run_keeps_and_counts_what_the_first_wrote() {
     let run = Run::whole("kept");
@@ -433,7 +443,7 @@ fn a_second_run_keeps_and_counts_what_the_first_wrote() {
     };
     std::fs::write(&counts, "").expect("writable");
     let first = run.run_counting(&[], Some(&counts));
-    assert_eq!(text(&first.stderr), "");
+    assert_eq!(text(&first.stderr), unused_records_line());
     assert_eq!(outcomes(&first), ["changed"; 6]);
     let signature = |name: &str| {
         use std::os::unix::fs::MetadataExt as _;
@@ -1277,7 +1287,7 @@ fn a_counts_file_that_is_a_file_of_the_run_s_is_refused() {
     let run = Run::whole("counts-in-no-directory");
     let counts = run.directory.join("gone/counts.tsv");
     let output = run.run_counting(&[], Some(&counts));
-    assert_eq!(text(&output.stderr), "");
+    assert_eq!(text(&output.stderr), unused_records_line());
     assert_eq!(keys(&answer(&output)), ["format", "phases", "summary"]);
     assert!(!run.directory.join("gone").exists());
     assert_eq!(run.files(), named(&WRITTEN));
