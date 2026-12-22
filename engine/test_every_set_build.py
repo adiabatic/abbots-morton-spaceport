@@ -46,12 +46,15 @@ def _asked(request: dict) -> None:
     chain["emit"]["ships"] = EVERY_SET
 
 
-def _built(spec, directory: Path, work: Path, stamp: str, *, every_set: bool) -> dict:
-    """The answer of a build that passes, its record settled."""
+def _request(spec, directory: Path, work: Path, stamp: str, *, every_set: bool) -> dict:
     case = run_parity.Case("every-set", spec, stamp, table_gates_parity.digests(spec))
     request = run_parity.write_request(case, directory, work)
     if every_set:
         _asked(request)
+    return request
+
+
+def _answer(request: dict, work: Path) -> dict:
     (work / "request.json").write_text(json.dumps(request))
     ran = subprocess.run(
         [str(build_exec.BINARY), "run", str(work / "request.json")],
@@ -60,7 +63,13 @@ def _built(spec, directory: Path, work: Path, stamp: str, *, every_set: bool) ->
         timeout=120,
     )
     assert ran.returncode == 0, ran.stderr
-    answer = json.loads(ran.stdout)
+    return json.loads(ran.stdout)
+
+
+def _built(spec, directory: Path, work: Path, stamp: str, *, every_set: bool) -> dict:
+    """The answer of a build that passes, its record settled."""
+    request = _request(spec, directory, work, stamp, every_set=every_set)
+    answer = _answer(request, work)
     assert answer["red"] is None, answer["red"]
     settle = {
         "format": table_build_parity.SETTLE_FORMAT,
@@ -112,3 +121,29 @@ def test_a_build_ships_the_table_for_every_combination(spec, tmp_path):
     font = "Senior-Regular.otf"
     assert (directory / font).read_bytes() == (fresh / font).read_bytes()
     assert (directory / "Senior.fea").read_bytes() == (fresh / "Senior.fea").read_bytes()
+
+
+def test_a_build_that_goes_red_after_its_font_ships_nothing(spec, tmp_path):
+    """The font is made and read back while the last walk of the shipped order is still to find something, and the answer names no table as the one that ships."""
+    directory, work = tmp_path / "build", tmp_path / "work"
+    request = _request(spec, directory, work, "run-1", every_set=True)
+    kernel = tmp_path / "kernel"
+    kernel.write_text(
+        f"""#!/bin/sh
+case "$*" in
+*--config={EVERY_SET}*) echo "ams-kernel: a row" >&2; exit 3 ;;
+esac
+exec "{request["gates"]["kernel"]}" "$@"
+"""
+    )
+    kernel.chmod(0o755)
+    request = json.loads(
+        json.dumps(request).replace(json.dumps(request["gates"]["kernel"]), json.dumps(str(kernel)))
+    )
+    answer = _answer(request, work)
+    assert answer["red"]["stage"] == "shipped_order"
+    assert answer["red"]["message"].endswith("ams-kernel: a row")
+    assert answer["stages"]["glyph_chain"] == "passed"
+    assert "ships" not in answer
+    assert answer["summary"] is None
+    assert not (directory / "Senior-Regular.otf").exists()

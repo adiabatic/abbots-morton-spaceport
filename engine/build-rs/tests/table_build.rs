@@ -767,6 +767,22 @@ fn the_table_every_set_is_made_with_the_configurations() {
     assert_eq!(answer["reused"], false, "{errors}");
 }
 
+/// A killed kernel can leave nothing of `every-set` but the staging file of one of its tables, which the next build deletes though no table of that name is beside it.
+#[test]
+fn an_unfinished_table_with_no_other_beside_it_is_deleted() {
+    for unfinished in [
+        "settlement-every-set.tsv.partial",
+        "joins-every-set.tsv.partial",
+    ] {
+        let stand = stand("unfinished");
+        std::fs::create_dir_all(&stand.tables).expect("makeable");
+        let left = stand.tables.join(unfinished);
+        std::fs::write(&left, "short").expect("writable");
+        green(&stand, "stamp-1");
+        assert!(!left.exists(), "{unfinished}");
+    }
+}
+
 /// A derived spec that says something else than the dump, one the kernel refuses to derive, and one that is no spec each end the build before its kernel starts, whether or not there are tables to reuse, and leave the last build's files.
 #[test]
 fn a_derived_spec_that_does_not_hold_ends_the_build_first() {
