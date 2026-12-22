@@ -687,6 +687,7 @@ def test_the_code_digest_covers_every_module_the_kerning_routes_run():
 STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
     "engine/review/enrich.py": "the spec loader `snapshot_exec.write_spec` uses for a take or a sweep, neither of which /status runs",
+    "engine/review/settled_build.py": "whether a green build stands, which `snapshot take` and a retake ask and /status never does",
     "engine/tools/artifact_cycle.py": "imported inside run_build's and run_build_gates' build and gate functions, which /status never calls",
     "engine/tools/check_inventory_exec.py": "the kern inventory's position check, which run_build_gates' gates run and /status never calls",
     "engine/tools/console.py": "the build's terminal lines",

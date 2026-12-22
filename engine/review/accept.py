@@ -21,7 +21,7 @@ Once the refusals before it are clear, the accept, dry run and `--apply` alike, 
 
 The dry run reads the store and plans those writes in the binary too (`accept_plan`). A store the binary does not read is refused, dry run, `--apply` and `--retake` alike, so the accept never empties a store it cannot keep as found; the refusal says whether the review server takes it for no store or may be serving its verdicts, and what mends it, as the readiness check's store row does (`verdict_store::Refused` in `engine/sweep-rs/src/verdict_store.rs`). A stop before the binary's take installs the snapshot writes nothing, and one after it lets the binary write the pointer and the store before it ends. A binary that ends without its answer is judged by what is on disk (`accept_written`): nothing written, all of it, or part of it, for which the accept names what to run. A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written.
 
-`--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), so the snapshot is of this tree's build, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them. The snapshot it installs is of the build that check read, by its font and its tables' stamp (`build_marks`).
+`--retake` skips the verdict refusals and the readiness and corpus refusals, for a snapshot-format bump, which leaves no snapshot this checkout reads, and for a snapshot no build of its commit remakes, both of which leave the snapshot row failing and the corpus stale. It checks instead that engine/out/build's tables carry the stamp the sources on disk give (`run_build.tables_inputs`), and that the build there is one green build of them (`engine/review/settled_build.py`), so the snapshot is of this tree's build and not of one build's tables beside another's font, and it prints the span it accepts unreviewed: the commit the old snapshot stands for, or that none is known, and the corpus's counts when it can read them. The snapshot it installs is of the build that check read, by its font and its tables' stamp (`build_marks`).
 
 The remake, `uv run python -m engine.review.accept remake [--rev REV] [--home DIR]` (`make review-snapshot-remake`), installs the snapshot the pointer names on a clone or machine without it; a cycle pass on such a machine starts with it (`artifact_cycle.install_accepted_snapshot`). It reads the pointer at `--rev`, by default the last commit that changed it (`snapshot.last_pointer_commit`); a snapshot under the home that already holds the pointer's digest is made current with no build. Otherwise, holding the pass lock, it exports that revision's tree with `git archive` into var/cycle/snapshot-remake/tree (no worktree, and no `.git`: the build names no commit it cannot read, `run_build.head_commit` answering None there), runs that tree's own build there (`build`, run_build's table build and glyph chain, then that tree's `engine.review.snapshot take` into a scratch home beside it), and installs the result (`snapshot.install`) once its digest is the pointer's. The children run with `UV_PYTHON` at the version of the Python the remake runs under, so the tree's virtual environment is made with this checkout's Python whatever `.python-version` the tree holds or lacks: the tables' stamp hashes the pipeline's code as that Python's AST dump (`fingerprint._projected_python`), so a tree built under another minor version stamps its tables differently. They run with `UV_CACHE_DIR` at this checkout's uv cache, and with `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET` inside this checkout's kernel crate target, with the `target` of every crate in the tree linked to it (`link_crate_targets`), so each crate's binary is where the tree's own modules look for it whatever revision the tree is, the crates' dependencies compile once across remakes, and the tree's crates never replace this checkout's own binaries, each at its crate's `target/release`. A digest that is not the pointer's is reported with `make review-accept ARGS='--apply --retake'` as the remedy, and the work directory is left for inspection; a pass deletes it. The load and install here run in this checkout's sweep binary, and the tree's snapshot take in the tree's own where its revision takes snapshots in the binary; a sweep binary that does not build or fails ends the remake with one line, as it ends the accept. When the pointer records the Python that took the snapshot and the remade snapshot was taken under another (`_python_clause`), the report names both.
 
@@ -130,6 +130,13 @@ def tables_current(tables: Path) -> bool:
     from engine.pipeline import run_build
 
     return snapshot.tables_stamp(tables) == run_build.tables_inputs()
+
+
+def unsettled(tables: Path) -> str | None:
+    """Why the build in `tables` is no green build of the sources on disk (`settled_build.refusal`), which a retake requires too."""
+    from engine.review import settled_build
+
+    return settled_build.refusal(tables)
 
 
 def default_sweep(*, store: Path, tables: Path, home: Path, run: bool = True) -> Outcome:
@@ -513,11 +520,12 @@ def run(
     retake: bool = False,
     readiness: Callable[[], tuple[dict, bool]] | None = None,
     stamped: Callable[[Path], bool] = tables_current,
+    settled: Callable[[Path], str | None] = unsettled,
     tell: Callable[[Path, str], bool] = tell_open_tabs,
     sweep: Callable[..., Outcome] | None = None,
     spec=None,
 ) -> int:
-    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp (the retake's check), `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs, and `spec` is the spec the take reads, this checkout's store when None. The store's reading and the section that holds its lock run in the sweep binary (`accept_plan`, `accept_apply`). A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written."""
+    """Run the accept of the corpus at `corpus` into `home` and `pointer` from the build in `tables`, clearing `store`: the dry run, or with `apply` the accept. `readiness` is `make verdict-ready`'s answer without the server row, `stamped` whether the build's tables carry the sources' stamp and `settled` why it is no green build of them (the retake's checks), `tell` tells the open review tabs to reload onto the emptied store (`tell_open_tabs`), `sweep(run=…)` is the accept's sweep (`default_sweep`), which returns an `accept_sweep.Outcome` and with `run=False` only reads the record for the current inputs, and `spec` is the spec the take reads, this checkout's store when None. The store's reading and the section that holds its lock run in the sweep binary (`accept_plan`, `accept_apply`). A Ctrl-C during `--apply` ends it with exit status 130 and a line saying what is written."""
     if sweep is None:
         sweep = functools.partial(default_sweep, store=store, tables=tables, home=home)
     if readiness is None:
@@ -546,6 +554,10 @@ def run(
             refusals.append(
                 f"{tables}'s tables do not carry the stamp the sources on disk give, so a snapshot of them is not of this tree's build; run `uv run python -m engine.pipeline.run_build` or `make artifact-cycle`"
             )
+        else:
+            refusal = settled(tables)
+            if refusal is not None:
+                refusals.append(f"a snapshot would take the files of no one green build: {refusal}")
     else:
         refusal = store_guards.readiness_refusal(
             *readiness(), "the corpus may not show the build the accept would take"

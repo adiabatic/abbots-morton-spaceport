@@ -26,7 +26,7 @@ from engine.review import accept, accept_sweep, snapshot, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, harfbuzz_source, store_guards, sweep_binary
+from engine.tools import cycle_paths, green_record, harfbuzz_source, store_guards, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -309,6 +309,58 @@ def test_a_retake_refuses_a_build_that_changed_after_its_check(
         assert not (repo / snapshot.POINTER_RELATIVE).exists() and snapshot.current(repo / "home") is None
     monkeypatch.setattr(accept, "accept_apply", real)
     assert _run(repo, built, apply=True, retake=True, stamped=lambda _tables: True) == 0
+
+
+@pytest.fixture
+def green_build(monkeypatch, tmp_path, built):
+    """The build's own directory, holding `built`, under a green record and a Stage A record of the sources; what it returns edits the sources or the records."""
+    tables = tmp_path / "build"
+    shutil.copytree(built, tables)
+    lines = {
+        "glyph_data/runes/qsTea.yaml": "t1",
+        f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}": "k1",
+    }
+    store = tmp_path / "build-green.json"
+    stage: dict[str, bool] = {"current": True}
+    ac.record_green(store, "fp", files=dict(lines))
+    monkeypatch.setattr(cycle_paths, "BUILD_OUT", tables)
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
+    monkeypatch.setattr(ac, "stage_a_current", lambda root: stage["current"])
+    monkeypatch.setattr(ac, "run_build_skip_files", lambda root: dict(lines))
+    return tables, store, lines, stage
+
+
+UNSETTLED = {
+    "a red build": "did not pass over the sources on disk",
+    "a killed build": "no green build stands",
+    "no green": "no green build stands",
+    "a kern edit": "a kern line or the font's data moved",
+}
+
+
+def _unsettle(green_build, how: str) -> None:
+    _tables, store, lines, stage = green_build
+    if how == "a red build":
+        stage["current"] = False
+    elif how == "a killed build":
+        green_record.mark_artifacts_replaced(store)
+    elif how == "no green":
+        store.unlink()
+    else:
+        lines[f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}"] = "k2"
+
+
+@pytest.mark.parametrize("how", UNSETTLED)
+def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo, green_build, capsys, how):
+    """The tables' stamp is the sources' in each case, over a font that may be another build's."""
+    tables, before = green_build[0], (repo / AUTOSAVE_NAME).read_bytes()
+    _unsettle(green_build, how)
+    assert _run(repo, tables, apply=True, retake=True, stamped=lambda _tables: True) == 1
+    assert UNSETTLED[how] in capsys.readouterr().out
+    _untouched(repo, before)
+    with pytest.raises(SystemExit, match=UNSETTLED[how]):
+        snapshot.main(["take", "--tables", str(tables), "--home", str(repo / "home")])
+    assert snapshot.current(repo / "home") is None
 
 
 @pytest.mark.parametrize("apply", [False, True])

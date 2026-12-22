@@ -380,6 +380,11 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     try:
         if args.command == "take":
+            from engine.review import settled_build
+
+            refusal = settled_build.refusal(args.tables)
+            if refusal is not None:
+                raise SnapshotError(f"a snapshot would take the files of no one green build: {refusal}")
             snapshot = take(args.tables, args.home)
             print("\n".join(describe(snapshot)))
             return
