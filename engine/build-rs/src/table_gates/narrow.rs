@@ -15,6 +15,9 @@ use crate::tables::Import;
 /// The form of the replay's record, which a record of another form is not read as.
 pub const REPLAY_FORMAT: &str = "ams-replay/1";
 
+/// The record's key for the combinations of the stylistic sets the replay covered, each with its counts, or with none when no text was walked. Only the record of a build that makes the table `every-set` holds it.
+pub const COMBINATIONS: &str = "combinations";
+
 /// Each rune by name, with itself and every rune its records read, however far.
 pub type Closure = BTreeMap<String, BTreeSet<String>>;
 
@@ -110,23 +113,44 @@ impl Symbols {
         self.count
     }
 
-    /// How many texts of one symbol up to `longest` a replay walks and how many it skips: one narrowed to `families` skips each text that names none of them, and one of every text skips none. `None` for a family that is no rune, or for more texts than can be counted.
-    pub fn split(&self, longest: u32, families: Option<&[String]>) -> Option<(u64, u64)> {
+    /// How many texts of one symbol up to `longest` a replay walks and how many it skips: one narrowed to `families` skips each text that names none of them, a combination of the stylistic sets' skips each that names no rune of one of its `groups` ([`ams_kernel::every_set::text_groups`]), and one with neither skips none. The texts that name a rune of the families and of every group are all of them less those that miss any, counted by inclusion and exclusion. `None` for a name that is no rune, or for more texts than can be counted.
+    pub fn split(
+        &self,
+        longest: u32,
+        families: Option<&[String]>,
+        groups: &[Vec<String>],
+    ) -> Option<(u64, u64)> {
         let texts = |symbols: usize| {
             (1..=longest).try_fold(0u64, |sum, length| {
                 sum.checked_add(u64::try_from(symbols).ok()?.checked_pow(length)?)
             })
         };
-        let every = texts(self.count)?;
-        let Some(families) = families else {
-            return Some((every, 0));
-        };
-        let mut named: BTreeSet<usize> = BTreeSet::new();
-        for family in families {
-            named.extend(self.naming.get(family)?);
+        let mut wanted: Vec<BTreeSet<usize>> = Vec::new();
+        for runes in families.into_iter().chain(groups.iter().map(Vec::as_slice)) {
+            let mut named = BTreeSet::new();
+            for rune in runes {
+                named.extend(self.naming.get(rune)?);
+            }
+            wanted.push(named);
         }
-        let skipped = texts(self.count - named.len())?;
-        Some((every - skipped, skipped))
+        let mut walked = 0i128;
+        for missed in 0..1usize.checked_shl(u32::try_from(wanted.len()).ok()?)? {
+            let of = |place: usize| missed & (1 << place) != 0;
+            let named: BTreeSet<&usize> = wanted
+                .iter()
+                .enumerate()
+                .filter(|(place, _)| of(*place))
+                .flat_map(|(_, named)| named)
+                .collect();
+            let without = i128::from(texts(self.count - named.len())?);
+            walked += if missed.count_ones() % 2 == 0 {
+                without
+            } else {
+                -without
+            };
+        }
+        let walked = u64::try_from(walked).ok()?;
+        Some((walked, texts(self.count)? - walked))
     }
 }
 
@@ -141,13 +165,14 @@ pub fn read_record(path: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-/// The runes whose texts the replay walks, sorted: `None` for every text and an empty list when nothing moved since `previous`, the last record. `closure` is the spec's ([`rune_closure`]), `structure` and `runes` the stamp and the digests of this build and `imports` its [`imports_digest`].
+/// The runes whose texts the replay walks, sorted: `None` for every text and an empty list when nothing moved since `previous`, the last record. `combinations` are the combinations of the stylistic sets this build replays against the table `every-set`, none for a build that has no such table: a record of a replay that covered any others, or none, is no base to narrow them from. `closure` is the spec's ([`rune_closure`]), `structure` and `runes` the stamp and the digests of this build and `imports` its [`imports_digest`].
 pub fn families(
     closure: &Closure,
     previous: Option<&Map<String, Value>>,
     structure: &str,
     runes: &Lines,
     imports: &str,
+    combinations: &[String],
 ) -> Option<Vec<String>> {
     let previous = previous?;
     let holds = |key: &str, text: &str| previous.get(key).and_then(Value::as_str) == Some(text);
@@ -157,6 +182,12 @@ pub fn families(
         || !holds("imports", imports)
     {
         return None;
+    }
+    if !combinations.is_empty() {
+        let covered = previous.get(COMBINATIONS)?.as_object()?;
+        if !covered.keys().eq(combinations) {
+            return None;
+        }
     }
     let recorded = previous.get("runes")?.as_object()?;
     if recorded
@@ -213,9 +244,9 @@ mod tests {
         assert_eq!(symbols.count(), 12);
         let split = |longest: u32, families: &[&str]| {
             let families: Vec<String> = families.iter().map(|name| (*name).to_owned()).collect();
-            symbols.split(longest, Some(&families))
+            symbols.split(longest, Some(&families), &[])
         };
-        assert_eq!(symbols.split(2, None), Some((156, 0)));
+        assert_eq!(symbols.split(2, None, &[]), Some((156, 0)));
         assert_eq!(split(2, &[]), Some((0, 156)));
         // 11 texts of one symbol and 121 of two leave ·It out.
         assert_eq!(split(2, &["qsIt"]), Some((24, 132)));
@@ -225,7 +256,30 @@ mod tests {
         assert_eq!(split(2, &["qsOy", "qsTea_qsOy"]), Some((46, 110)));
         assert_eq!(split(3, &["qsIt", "qsTea_qsOy"]), Some((1065, 819)));
         assert_eq!(split(2, &["qsZoo"]), None);
-        assert_eq!(symbols.split(18, None), None);
+        assert_eq!(symbols.split(18, None, &[]), None);
+    }
+
+    /// A combination's walk takes the texts that hold a letter of each group, narrowed to the families too when there are any: of the twelve symbols' texts, those that are left once each that misses one is taken out.
+    #[test]
+    fn a_combination_s_texts_are_counted_from_its_groups() {
+        let spec = ams_kernel::parse::parse_spec(MINI).expect("a dump");
+        let symbols = Symbols::of(&SpecIndex::new(spec)).expect("an alphabet");
+        let split = |longest: u32, families: Option<&[&str]>, groups: &[&[&str]]| {
+            let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+            let families: Option<Vec<String>> = families.map(owned);
+            let groups: Vec<Vec<String>> = groups.iter().map(|group| owned(group)).collect();
+            symbols.split(longest, families.as_deref(), &groups)
+        };
+        assert_eq!(split(2, None, &[&["qsIt"]]), Some((24, 132)));
+        // ·It·Pea and ·Pea·It.
+        assert_eq!(split(2, None, &[&["qsIt"], &["qsPea"]]), Some((2, 154)));
+        // ·It alone and doubled hold a letter of both groups; the others pair ·It or ·May with ·Pea, ·It or ·May.
+        let shared: &[&[&str]] = &[&["qsIt", "qsPea"], &["qsIt", "qsMay"]];
+        assert_eq!(split(1, None, shared), Some((1, 11)));
+        assert_eq!(split(2, None, shared), Some((1 + 23 + 2, 130)));
+        assert_eq!(split(2, Some(&["qsPea"]), shared), Some((4, 152)));
+        assert_eq!(split(1, None, &[&["qsIt"], &["qsPea"]]), Some((0, 12)));
+        assert_eq!(split(2, None, &[&["qsZoo"]]), None);
     }
 
     /// Every rune closes over itself, and a ligature over its trailing component and not its leading one.
@@ -325,7 +379,7 @@ mod tests {
     }
 
     fn walked(record: &Value, runes: &[(&str, &str)]) -> Option<Vec<String>> {
-        families(&small(), record.as_object(), "s1", &lines(runes), "i1")
+        families(&small(), record.as_object(), "s1", &lines(runes), "i1", &[])
     }
 
     #[test]
@@ -342,11 +396,27 @@ mod tests {
         );
     }
 
+    /// Combinations are narrowed only from a record of a replay that covered the same ones, in a build that makes their table; one that has no such table reads past them.
+    #[test]
+    fn combinations_the_last_replay_did_not_cover_are_walked_whole() {
+        let combinations = ["ss03+ss05".to_owned(), "ss05+ss07".to_owned()];
+        let walked = |record: &Value, combinations: &[String]| {
+            let record = record.as_object();
+            families(&small(), record, "s1", &lines(RUNES), "i1", combinations)
+        };
+        assert_eq!(walked(&record(RUNES), &combinations), None);
+        let mut covered = record(RUNES);
+        covered[COMBINATIONS] = serde_json::json!({"ss03+ss05": {}, "ss05+ss07": {}});
+        assert_eq!(walked(&covered, &combinations), Some(Vec::new()));
+        assert_eq!(walked(&covered, &combinations[..1]), None);
+        assert_eq!(walked(&covered, &[]), Some(Vec::new()));
+    }
+
     /// Whatever is no green base of this build's structure and imports walks every text.
     #[test]
     fn a_record_that_is_no_base_walks_every_text() {
         let digests = lines(RUNES);
-        assert_eq!(families(&small(), None, "s1", &digests, "i1"), None);
+        assert_eq!(families(&small(), None, "s1", &digests, "i1", &[]), None);
         for (key, value) in [
             ("format", Value::from("ams-replay/0")),
             ("pass", Value::from(false)),

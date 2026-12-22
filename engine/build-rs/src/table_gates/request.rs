@@ -1,4 +1,4 @@
-//! The request of `ams-build table-gates` ([`parse`]), held to its form ([`crate::table_gates`] gives each field), and the shipped order it names ([`parse_shipped`]). As in a table build's request, every object holds exactly its fields and none twice, and every count is an integer that is checked before it is used.
+//! The request of `ams-build table-gates` ([`parse`]), held to its form ([`crate::table_gates`] gives each field), and the shipped order it names ([`parse_shipped`]). As in a table build's request, every object holds exactly its fields and none twice, but for `every_set`, which may be left out, and every count is an integer that is checked before it is used.
 
 use std::time::Duration;
 
@@ -6,8 +6,9 @@ use serde_json::Value;
 
 use crate::after_tables::{SHIPPED_FORMAT, Shipped};
 use crate::table_build::request::{
-    Limits, Lines, MOST_THREADS, configs, count, digests, document, kernel_path, object, path,
-    seconds, settlement_flags, sha256, unique_json, word,
+    EVERY_SET_FIELD, Limits, Lines, MOST_THREADS, asks_every_set, configs, count, digests,
+    document_with, kernel_path, object, path, seconds, settlement_flags, sha256, tables_of,
+    unique_json, word,
 };
 
 pub const FORMAT: &str = "ams-table-gates-request/1";
@@ -53,6 +54,13 @@ pub struct Seconds {
     pub grace: Duration,
 }
 
+impl Request {
+    /// Whether the table `every-set` is checked beside the configurations'.
+    pub fn every_set(&self) -> bool {
+        self.tables.len() > self.configs.len()
+    }
+}
+
 impl Seconds {
     /// The limits of a kernel that has `kernel` to exit.
     pub fn limits(&self, kernel: Duration) -> Limits {
@@ -72,6 +80,8 @@ pub struct Request {
     pub spec: String,
     pub directory: String,
     pub configs: Vec<String>,
+    /// The tables the gates check: `configs`', and then `every-set`'s when the request asks for it.
+    pub tables: Vec<String>,
     pub inputs: String,
     pub structure: String,
     /// Each rune's digest, in the order the record lists them.
@@ -85,7 +95,7 @@ pub struct Request {
 
 /// Parses one request. One that does not name every settlement configuration is refused, since its replay's record would stand for the rest.
 pub fn parse(input: &[u8]) -> Result<Request, String> {
-    let top = document(input, FORMAT, FIELDS)?;
+    let top = document_with(input, FORMAT, FIELDS, &[EVERY_SET_FIELD])?;
     let named = configs(&top["configs"], "configs")?;
     let settlement = configs(&top["settlement_configs"], "settlement_configs")?;
     if named.len() != settlement.len() || !settlement.iter().all(|config| named.contains(config)) {
@@ -115,6 +125,7 @@ pub fn parse(input: &[u8]) -> Result<Request, String> {
         relink_lock: path(&top["relink_lock"], "relink_lock")?,
         spec: path(&top["spec"], "spec")?,
         directory: path(&top["directory"], "directory")?,
+        tables: tables_of(&named, asks_every_set(&top)?),
         configs: named,
         inputs: word(&top["inputs"], "inputs")?,
         structure: sha256(&top["structure"], "structure")?,

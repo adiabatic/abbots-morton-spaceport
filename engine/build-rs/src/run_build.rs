@@ -10,6 +10,8 @@
 //! - `after_tables`: the request of `ams-build after-tables`, its `ship` null, whose emission answers the shipped order and its contexts all the same.
 //! - `seconds`: `{"chain"}`, how long the glyph chain may take once every head is committed. The other limits are the sections' own.
 //!
+//! A run makes and ships the table `every-set`, the one for every combination of the stylistic sets, when all three sections ask for it: `tables.every_set` and `gates.every_set` are true, and `after_tables.chain` lists it last among its `tables` and names it as `emit.ships`. A request that asks for it in some of them alone is refused, so no table ships that was not built and checked, and none is built for nothing. The outgoing check asks nothing of it.
+//!
 //! What the sections say twice must agree ([`request::parse`]): the kernel, its relink lock, the dump, the directory, the configurations and their order, the stamp, the settlement modes and the waits' limits. The outgoing check is asked for every configuration the run builds tables for, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment: on macOS it starts the binary with `MallocLargeCache=0`, as it starts `after-tables` (`kernel_exec.KERNEL_ALLOCATOR_ENVIRONMENT`), so what one phase frees goes back to the system before the next one needs it.
 //!
 //! Every file the run writes is a file of its own. That is checked before the outgoing check starts, which writes lines and whose kernel may create the relink lock, where the directory is there by then, and again once it has passed and the directory is made, before the run writes any file: each section's own check runs ([`crate::table_build::own_run_files`], [`table_gates::own_outputs`], [`after_tables::distinct_files`]), and between the sections nothing but the tables that the run reads lies in the directory, and what stands at an output's name there is a regular file with no other name, no link ([`own_directory`]).
@@ -31,7 +33,7 @@
 //!
 //! # What a run that does not pass leaves
 //!
-//! Each file is whole, the old one or the new, but for a settlement or join table the kernel was writing when it was killed: it writes those in place ([`crate::table_build`]'s **A build**), and no table-reuse record is left to call them the ones of any head, so the next build's kernel writes them again before that build's checks or its glyph chain read them. What reads the tables outside a build takes them for missing from the moment the kernel starts to the commits, since the head files are gone, also after a run killed in between and with the edit taken back. The run removes `pipeline_summary.json`, `readback_summary.json`, `witness_summary.json` and `emitted_order_summary.json`, in that order, when it did not itself write or keep them ([`Placed::withdraw`]), so none of an earlier build's is there to be read as this one's. `replay_summary.json` stays, since the next replay is narrowed from it and its modification time says when it was written, and so does every file that claims nothing. The table-reuse record is gone from the moment the table build starts, and only the caller's settle writes one ([`crate::table_build`]'s **A settle**).
+//! Each file is whole, the old one or the new. Settlement and join tables may be new ones beside earlier heads, since the kernel puts each in place as it finishes it ([`crate::table_build`]'s **A build**), and no table-reuse record is left to call them the ones of any head, so the next build's kernel writes them again before that build's checks or its glyph chain read them. What reads the tables outside a build takes them for missing from the moment the kernel starts to the commits, since the head files are gone, also after a run killed in between and with the edit taken back. The run removes `pipeline_summary.json`, `readback_summary.json`, `witness_summary.json` and `emitted_order_summary.json`, in that order, when it did not itself write or keep them ([`Placed::withdraw`]), so none of an earlier build's is there to be read as this one's. `replay_summary.json` stays, since the next replay is narrowed from it and its modification time says when it was written, and so does every file that claims nothing. The table-reuse record is gone from the moment the table build starts, and only the caller's settle writes one ([`crate::table_build`]'s **A settle**).
 //!
 //! `run_build --conform-only` sweeps `Senior-Regular.otf` against the runes and the kern assignment beside it, `kern-classes.json`, and takes the tables' stamp as its only sign that the font is of the sources on disk. The heads take this run's stamp before the font is made, so a run that commits them and makes no font would leave an earlier build's font under them. Such a run removes `kern-classes.json` as well ([`Placed::heads_move`], [`Placed::fonts_placed`]), without which that sweep and the deep sweep refuse. So over what a run leaves, `--conform-only` comes to this:
 //!
@@ -64,7 +66,7 @@
 //! - `tables`: null, or `{"reused", "why", "configs"}` as [`crate::table_build`]'s answer gives them, null when the tables or a commit failed.
 //! - `lines`: the lines for the build's check line (`run_build._build_phase_lines`): the kernel's `[t]` lines and `[t] kernel_build_tables`, and `[t] readback`, as far as the run came.
 //! - `phases`: the glyph chain's that ended, in order, each `{"name", "milliseconds", "resident", "footprint"}`, the peaks this process's at its end, which hold every phase and thread so far.
-//! - `peaks`: `{"outgoing", "tables", "replay", "witnesses", "walks", "driver"}`: each kernel's `{"resident", "footprint"}` in bytes, null for one that did not run to its end, the replay's with `walks`, how many configurations it walked at once, before them, and `walks` an object of each configuration's whose walk ended clean; and this process's.
+//! - `peaks`: `{"outgoing", "tables", "replay", "witnesses", "walks", "driver"}`: each kernel's `{"resident", "footprint"}` in bytes, null for one that did not run to its end, the replay's with `walks`, how many configurations it walked at once, before them, `combinations` in the same form after it, there only when `every-set` was asked for and its replay of the combinations ran and found nothing, and `walks` an object of each table's whose walk ended clean; and this process's.
 //! - `pending`: the record to settle once the caller's own gates have passed, or null, always so on a red.
 //!
 //! # Errors
@@ -390,21 +392,26 @@ impl Answer {
             ),
             (
                 "peaks",
-                object(vec![
-                    ("outgoing", peaks(self.outgoing_peaks)),
-                    ("tables", peaks(self.tables_peaks)),
-                    ("replay", self.gates.replay_json()),
-                    ("witnesses", peaks(self.gates.witnesses)),
-                    (
-                        "walks",
-                        Json::Object(
-                            walks
-                                .map(|(name, held)| (name.clone(), held.json()))
-                                .collect(),
+                object({
+                    let mut held = vec![
+                        ("outgoing", peaks(self.outgoing_peaks)),
+                        ("tables", peaks(self.tables_peaks)),
+                    ];
+                    held.extend(self.gates.replays_json());
+                    held.extend([
+                        ("witnesses", peaks(self.gates.witnesses)),
+                        (
+                            "walks",
+                            Json::Object(
+                                walks
+                                    .map(|(name, held)| (name.clone(), held.json()))
+                                    .collect(),
+                            ),
                         ),
-                    ),
-                    ("driver", Peaks::own().json()),
-                ]),
+                        ("driver", Peaks::own().json()),
+                    ]);
+                    held
+                }),
             ),
             (
                 "pending",

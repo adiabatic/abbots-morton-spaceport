@@ -7,10 +7,11 @@
 //! - `kernel`, `relink_lock` and `spec`: as in a table build's request ([`crate::table_build`]). The dump goes to each kernel through a pipe.
 //! - `directory`: where the build's tables are and the summaries go.
 //! - `configs`: the configurations, in the order the summaries list them; `settlement_configs`: every settlement configuration, which `configs` must name too, since the replay's record is read back as a full replay's base for all of them.
+//! - `every_set`, the one field a request may leave out: true for gates that check the table `every-set` as well, which covers every combination of the stylistic sets and is no configuration, after the configurations' wherever tables are listed.
 //! - `inputs`: the stamp every windows head must carry.
 //! - `structure`: the replay's structure stamp (`run_build.replay_structure_stamp`), and `runes`, each rune's digest (`fingerprint.rune_digests`), in the order the record lists them. Every rune of the spec must have one.
 //! - `max_length`: how long a text the replay walks (`run_build_exec.REPLAY_MAX_LENGTH`).
-//! - `shipped`: the shipped order in the form `after-tables` writes it ([`crate::after_tables::Shipped`]), a file or a pipe, or null for a chain that stopped before its emission made one, which walks nothing and is answered as a stage that did not run. It must hold a context for each of `configs` and no other.
+//! - `shipped`: the shipped order in the form `after-tables` writes it ([`crate::after_tables::Shipped`]), a file or a pipe, or null for a chain that stopped before its emission made one, which walks nothing and is answered as a stage that did not run. It must hold a context for each of the tables and no other: a context no walk covers is one nothing has checked.
 //! - `threads`: `{"replay", "witnesses", "walks"}`, how many configurations each stage checks at once, and `modes`, the settlement flags. The widths are the caller's to derive.
 //! - `seconds`: `{"replay", "witnesses", "walk", "relink", "grace"}`, how long each stage's kernel and each other wait lasts at most ([`crate::table_build::request::Limits`]).
 //!
@@ -20,8 +21,8 @@
 //!
 //! Every configuration's head and head file are read first and held to their form, the stamp and each other ([`crate::tables::read_gate_table`]); a table the build never committed fails the run there. So does a settlement table (`settlement-<config>.tsv`) that does not hold the head line's rules, byte for byte as the kernel writes them: the kernels read the rules from it and hold it to no hash, and only the replay holds their outcomes to anything, so an outcome edited there alone would pass every check of a run whose replay has no text to walk. It must still be the same file, unwritten since, when a summary is about to be written ([`Gates::unmoved`]). Then two sequences run at once:
 //!
-//! 1. **The replay**, over the texts [`narrow::families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. **The witnesses** follow a replay that found nothing: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
-//! 2. **The walks**, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of `configs`. The first configuration in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it, and in a whole build its kernel's peaks ([`crate::run_build`]).
+//! 1. **The replay**, over the texts [`narrow::families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. With `every_set`, a second kernel then replays the combinations of the sets that no configuration is (`--rules=every-set`): it settles each one's texts by the dump, with the sets on, and holds them to the one table, over the texts that name a letter each of its sets changes, since a smaller combination answers for the rest. The record names those combinations, and one that names others is no base for a narrowed walk. **The witnesses** follow a replay that found nothing, that table's certificates among them: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
+//! 2. **The walks**, one a table, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of the tables. The first in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it, and in a whole build its kernel's peaks ([`crate::run_build`]).
 //!
 //! The last two summaries are left in place when the file there already holds the same bytes, and counted ([`crate::kern_inventory::replace_output`]). A stage whose kernel fails or answers what it was not asked writes no summary: only a check that ran is recorded. An answer passes only when its counts are the ones the request implies ([`Gates::counted_texts`], [`witnessed`], [`walked`]).
 //!
@@ -36,7 +37,7 @@
 //! - `refused`: null when every check passed, else the first finding in the order replay, witnesses, shipped order, as `{"class", "message"}`: the exception `run_build` raises for it and its message;
 //! - `stages`: `{"replay", "witnesses", "shipped_order"}`, each `"passed"`, `"refused"` for a finding, `"failed"` or `"not run"` ([`Stage`]): the tables passed every check only when all three say `"passed"`. A `shipped` that is null leaves the shipped order not run with `refused` null, a replay that found something leaves the witnesses not run, and a stage that did not run leaves in place whatever summary an earlier run wrote. A replay with no text to walk passes on the record it is narrowed by;
 //! - `lines`: the `[t]` lines;
-//! - `replay`: null when it walked nothing or found something, else `{"walks", "resident", "footprint"}`, how many configurations it walked at once and its kernel's peaks in bytes; `witnesses`: null or that kernel's peaks; `driver`: this process's.
+//! - `replay`: null when it walked nothing or found something, else `{"walks", "resident", "footprint"}`, how many configurations it walked at once and its kernel's peaks in bytes; `combinations`: the same of the combinations' replay, there only when it ran and found nothing; `witnesses`: null or that kernel's peaks; `driver`: this process's.
 //!
 //! `ams-build table-gates --plan <request>` runs no kernel and writes nothing but its answer, `{"format": "ams-table-gates-plan/1", "imports", "families", "closure"}`: the tables' imports digest, the families a replay would walk (null for every text), and each rune with the runes its records read.
 //!
@@ -54,12 +55,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use ams_kernel::every_set;
 use ams_kernel::index::SpecIndex;
+use ams_kernel::model::Sym;
 use serde_json::{Map, Value};
 
 use crate::after_tables::{self, Reached, Shipped, Untold};
 use crate::kern_inventory::{self, OUTPUT_COUNTS_ENV, STAGING_SUFFIX};
 use crate::kernel_proc;
+use crate::markers::EVERY_SET;
 use crate::pyjson::{self, Json};
 use crate::table_build::ask::{self, Input, Question, Reply};
 use crate::table_build::watch::{self, Failure, Watch};
@@ -255,7 +259,7 @@ pub fn own_outputs(request_name: &str, request: &Request) -> Result<(), String> 
             .iter()
             .map(|path| ("shipped".to_owned(), path.into())),
     );
-    for config in &request.configs {
+    for config in &request.tables {
         let paths = table_paths(directory, config);
         let mut files = vec![
             PathBuf::from(paths.head),
@@ -423,6 +427,8 @@ pub struct Ended {
     pub stages: Stages,
     /// How many configurations the replay walked at once, and its peaks.
     pub replay: Option<(usize, Peaks)>,
+    /// The same of the replay of the combinations of the stylistic sets, `None` for gates that have none to replay.
+    pub combinations: Option<(usize, Peaks)>,
     pub witnesses: Option<Peaks>,
     /// The peaks of each walk that ended clean, in the configurations' order.
     pub walks: Vec<(String, Peaks)>,
@@ -446,19 +452,22 @@ impl Ended {
         self.chain.take().or(self.emitted.take())
     }
 
-    /// The answer's `replay`.
-    pub fn replay_json(&self) -> Json {
-        self.replay.map_or(Json::Null, |(walks, peaks)| {
+    /// The answer's `replay`, and after it `combinations` when there is one to tell.
+    pub fn replays_json(&self) -> Vec<(&'static str, Json)> {
+        let told = |(walks, peaks): (usize, Peaks)| {
             let Json::Object(mut members) = peaks.json() else {
                 unreachable!("peaks are an object")
             };
             members.insert(0, ("walks".to_owned(), Json::count(walks)));
             Json::Object(members)
-        })
+        };
+        let replay = ("replay", self.replay.map_or(Json::Null, told));
+        let combinations = self.combinations.map(|held| ("combinations", told(held)));
+        std::iter::once(replay).chain(combinations).collect()
     }
 
     fn json(&self, refused: Json, lines: &[String]) -> Json {
-        Json::Object(vec![
+        let mut members = vec![
             ("format".to_owned(), Json::str(ANSWER_FORMAT)),
             ("refused".to_owned(), refused),
             ("stages".to_owned(), self.stages.json()),
@@ -466,13 +475,17 @@ impl Ended {
                 "lines".to_owned(),
                 Json::strs(lines.iter().map(String::as_str)),
             ),
-            ("replay".to_owned(), self.replay_json()),
+        ];
+        let replays = self.replays_json().into_iter();
+        members.extend(replays.map(|(name, held)| (name.to_owned(), held)));
+        members.extend([
             (
                 "witnesses".to_owned(),
                 self.witnesses.map_or(Json::Null, Peaks::json),
             ),
             ("driver".to_owned(), Peaks::own().json()),
-        ])
+        ]);
+        Json::Object(members)
     }
 }
 
@@ -482,13 +495,40 @@ pub struct Gates<'a> {
     spec: &'a [u8],
     symbols: narrow::Symbols,
     closure: narrow::Closure,
-    /// In the order of the request's configurations.
+    /// The combinations of the stylistic sets that no configuration is, each with the groups of runes its texts name one of each of. None unless the request asks for the table `every-set`.
+    combinations: Vec<Combination>,
+    /// In the order of the request's tables.
     tables: Vec<GateTable>,
-    /// Each configuration's settlement table, and which file it was when it was held to its head line.
+    /// Each table's settlement table, and which file it was when it was held to its head line.
     settlements: Vec<(PathBuf, FileId)>,
     watch: &'a Watch,
     log: &'a Log,
     placed: Placed<'a>,
+}
+
+/// A combination of the stylistic sets by its token, with its groups ([`every_set::text_groups`]).
+type Combination = (String, Vec<Vec<String>>);
+
+/// The combinations of the sets of `index` that the table `every-set` answers for and none of `configs` is.
+fn combinations_of(index: &SpecIndex, configs: &[String]) -> Result<Vec<Combination>, String> {
+    let named = |group: Vec<Sym>| {
+        let runes = group.into_iter();
+        runes.map(|rune| index.resolve(rune).to_owned()).collect()
+    };
+    every_set::combinations(index)
+        .into_iter()
+        .filter(|(token, _)| !configs.contains(token))
+        .map(|(token, sets)| {
+            let groups = every_set::text_groups(index, &sets)?;
+            Ok((token, groups.into_iter().map(named).collect()))
+        })
+        .collect()
+}
+
+/// What a replay walks: its configurations, or the combinations of the stylistic sets, which are held to the table `every-set`.
+enum Replayed {
+    Configs,
+    Combinations,
 }
 
 /// One configuration's name with its counts, in the order they are written.
@@ -634,7 +674,7 @@ impl<'a> Gates<'a> {
     ) -> Result<Self, Failure> {
         Self::over(request, spec, watch, log, &|_| {}, || {
             let directory = Path::new(&request.directory);
-            table_build::each(&request.configs, |config| {
+            table_build::each(&request.tables, |config| {
                 tables::read_gate_table(&table_paths(directory, config), &request.inputs)
             })
         })
@@ -663,11 +703,16 @@ impl<'a> Gates<'a> {
             )));
         }
         let symbols = narrow::Symbols::of(&index).map_err(at)?;
+        let combinations = if request.every_set() {
+            combinations_of(&index, &request.configs).map_err(at)?
+        } else {
+            Vec::new()
+        };
         drop(index);
         let tables = tables()?;
         let directory = Path::new(&request.directory);
         let settlements =
-            table_build::each(request.configs.iter().zip(&tables), |(config, table)| {
+            table_build::each(request.tables.iter().zip(&tables), |(config, table)| {
                 let path = settlement_table(directory, config);
                 let file = held_settlement(&path, table)?;
                 Ok((path, file))
@@ -677,6 +722,7 @@ impl<'a> Gates<'a> {
             spec,
             symbols,
             closure,
+            combinations,
             tables,
             settlements,
             watch,
@@ -699,7 +745,7 @@ impl<'a> Gates<'a> {
     }
 
     fn imports(&self) -> String {
-        let configs = self.request.configs.iter().map(String::as_str);
+        let configs = self.request.tables.iter().map(String::as_str);
         let imports = self.tables.iter().map(|table| table.imports.as_slice());
         narrow::imports_digest(configs.zip(imports))
     }
@@ -714,7 +760,13 @@ impl<'a> Gates<'a> {
             &request.structure,
             &request.runes,
             imports,
+            &self.combination_names(),
         )
+    }
+
+    fn combination_names(&self) -> Vec<String> {
+        let combinations = self.combinations.iter();
+        combinations.map(|(token, _)| token.clone()).collect()
     }
 
     fn directory(&self) -> &Path {
@@ -847,18 +899,22 @@ impl<'a> Gates<'a> {
         Ok(())
     }
 
-    /// Holds one configuration's replay counts to how many texts a walk of `families` takes and leaves out ([`narrow::Symbols::split`]). Any walk meets a text and settles a window. Which texts it took is the kernel's word.
+    /// Holds one configuration's replay counts to how many texts a walk of `families`, and of a combination's `groups`, takes and leaves out ([`narrow::Symbols::split`]). Any walk meets a text and settles a window. Which texts it took is the kernel's word.
     fn counted_texts(
         &self,
         config: &str,
         counts: &[(&'static str, u64)],
         families: Option<&[String]>,
+        groups: &[Vec<String>],
     ) -> Result<(), String> {
         let [(_, texts), (_, windows), (_, skipped)] = *counts else {
             unreachable!("three counts were read")
         };
-        let split = self.symbols.split(self.request.max_length, families);
-        if texts > 0 && windows > 0 && split == Some((texts, skipped)) {
+        let longest = self.request.max_length;
+        let split = self.symbols.split(longest, families, groups);
+        // A combination may have no text of its own among the families', and a longest text shorter than its sets are many has none at all.
+        let empty = !groups.is_empty() && texts == 0 && windows == 0;
+        if (empty || (texts > 0 && windows > 0)) && split == Some((texts, skipped)) {
             return Ok(());
         }
         let wanted = split.map_or_else(
@@ -873,14 +929,28 @@ impl<'a> Gates<'a> {
         ))
     }
 
-    /// Walks the texts naming `families`, or every text, and returns each configuration's counts, or the finding.
+    /// Walks the texts naming `families`, or every text, of the configurations or of the combinations, as `replayed` says, and returns each one's counts, or the finding.
     fn walk_strings(
         &self,
+        replayed: &Replayed,
         families: Option<&[String]>,
         ended: &mut Ended,
     ) -> Result<Result<Vec<Counted>, String>, Failure> {
         const VERB: &str = "replay-strings";
         let request = self.request;
+        let (configs, groups): (Vec<String>, Vec<&[Vec<String>]>) = match replayed {
+            Replayed::Configs => (
+                request.configs.clone(),
+                request.configs.iter().map(|_| [].as_slice()).collect(),
+            ),
+            Replayed::Combinations => {
+                let groups = self
+                    .combinations
+                    .iter()
+                    .map(|(_, groups)| groups.as_slice());
+                (self.combination_names(), groups.collect())
+            }
+        };
         let question = Question {
             allocator: true,
             findings: REPLAY_FINDINGS,
@@ -890,10 +960,13 @@ impl<'a> Gates<'a> {
             let mut words = vec![
                 paths[0].clone(),
                 request.directory.clone(),
-                format!("--configs={}", request.configs.join(",")),
+                format!("--configs={}", configs.join(",")),
                 format!("--max-length={}", request.max_length),
                 format!("--threads={}", request.threads.replay),
             ];
+            if matches!(replayed, Replayed::Combinations) {
+                words.push(format!("--rules={EVERY_SET}"));
+            }
             words.extend(request.modes.iter().cloned());
             words.extend(families.map(|families| format!("--families={}", families.join(","))));
             words.push("--timings".to_owned());
@@ -911,20 +984,24 @@ impl<'a> Gates<'a> {
             &answer.stdout,
             &["config", "texts", "windows", "skipped"],
         )?;
-        answered_for(VERB, &answers, &request.configs)?;
+        answered_for(VERB, &answers, &configs)?;
         let mut counted = Vec::new();
-        for (config, members) in request.configs.iter().zip(&answers) {
+        for ((config, groups), members) in configs.iter().zip(groups).zip(&answers) {
             let counts = counts_of(VERB, members, &names)?;
-            self.counted_texts(config, &counts, families)?;
+            self.counted_texts(config, &counts, families, groups)?;
             counted.push((config.clone(), counts));
         }
         self.log.forward(&answer.lines)?;
         let width = usize::try_from(request.threads.replay).unwrap_or(usize::MAX);
-        ended.replay = Some((width.min(request.configs.len()), answer.peaks));
+        let told = Some((width.min(configs.len()), answer.peaks));
+        match replayed {
+            Replayed::Configs => ended.replay = told,
+            Replayed::Combinations => ended.combinations = told,
+        }
         Ok(Ok(counted))
     }
 
-    /// The replay and its record. Returns the families it walked and its finding.
+    /// The replay and its record, the configurations' and then, once it has found nothing, the combinations'. Returns the families it walked and its finding.
     #[allow(clippy::type_complexity)] // two options, each what the caller tells apart
     fn replay(&self, ended: &mut Ended) -> Result<(Option<Vec<String>>, Option<String>), Failure> {
         let request = self.request;
@@ -933,20 +1010,30 @@ impl<'a> Gates<'a> {
         let walks = families
             .as_ref()
             .is_none_or(|families| !families.is_empty());
-        let (counted, error) = if walks {
-            match self.walk_strings(families.as_deref(), ended)? {
-                Ok(counted) => (counted, None),
-                Err(finding) => (Vec::new(), Some(finding)),
-            }
-        } else {
-            (Vec::new(), None)
+        let mut walked = |replayed: Replayed, any: bool| match walks && any {
+            false => Ok((Vec::new(), None)),
+            true => self
+                .walk_strings(&replayed, families.as_deref(), ended)
+                .map(|walked| match walked {
+                    Ok(counted) => (counted, None),
+                    Err(finding) => (Vec::new(), Some(finding)),
+                }),
         };
+        let (counted, mut error) = walked(Replayed::Configs, true)?;
+        let mut combined = Vec::new();
+        if error.is_none() {
+            (combined, error) = walked(Replayed::Combinations, !self.combinations.is_empty())?;
+        }
+        if combined.is_empty() {
+            let names = self.combination_names().into_iter();
+            combined = names.map(|token| (token, Vec::new())).collect();
+        }
         let runes = request
             .runes
             .iter()
             .map(|(name, digest)| (name.clone(), Json::str(digest)))
             .collect();
-        let summary = Json::Object(vec![
+        let mut summary = vec![
             ("format".to_owned(), Json::str(narrow::REPLAY_FORMAT)),
             (
                 "max_length".to_owned(),
@@ -960,12 +1047,19 @@ impl<'a> Gates<'a> {
             ),
             ("walked".to_owned(), Json::Bool(walks)),
             ("configs".to_owned(), counts_json(&counted, None)?),
+        ];
+        if request.every_set() {
+            let covered = counts_json(&combined, None)?;
+            summary.push((narrow::COMBINATIONS.to_owned(), covered));
+        }
+        summary.extend([
             ("structure".to_owned(), Json::str(&request.structure)),
             ("runes".to_owned(), Json::Object(runes)),
             ("imports".to_owned(), Json::Str(imports)),
             ("pass".to_owned(), Json::Bool(error.is_none())),
             ("error".to_owned(), Json::optional_str(error.as_deref())),
         ]);
+        let summary = Json::Object(summary);
         self.watch.check()?;
         self.unmoved()?;
         kern_inventory::put_fresh(
@@ -1012,11 +1106,11 @@ impl<'a> Gates<'a> {
         const VERB: &str = "witness-rules";
         let request = self.request;
         let mut texts = Vec::new();
-        for (config, table) in request.configs.iter().zip(&self.tables) {
+        for (config, table) in request.tables.iter().zip(&self.tables) {
             texts.push(Self::certificates_text(config, &table.certificates)?);
         }
         let mut inputs = vec![("the spec".to_owned(), Input::Bytes(self.spec))];
-        for (config, text) in request.configs.iter().zip(&texts) {
+        for (config, text) in request.tables.iter().zip(&texts) {
             let label = format!("{config}'s certificates");
             inputs.push((label, Input::Bytes(text.as_bytes())));
         }
@@ -1026,7 +1120,8 @@ impl<'a> Gates<'a> {
                 request.directory.clone(),
                 format!("--configs={}", request.configs.join(",")),
             ];
-            let certificates = request.configs.iter().zip(&paths[1..]);
+            words.extend(request.every_set().then(|| format!("--{EVERY_SET}")));
+            let certificates = request.tables.iter().zip(&paths[1..]);
             words.extend(
                 certificates.map(|(config, path)| format!("--certificates={config}={path}")),
             );
@@ -1045,9 +1140,9 @@ impl<'a> Gates<'a> {
             &answer.stdout,
             &["config", "rules", "witnessed", "guards", "failures"],
         )?;
-        answered_for(VERB, &answers, &request.configs)?;
+        answered_for(VERB, &answers, &request.tables)?;
         let (mut counted, mut failures) = (Vec::new(), Vec::new());
-        for ((config, members), table) in request.configs.iter().zip(&answers).zip(&self.tables) {
+        for ((config, members), table) in request.tables.iter().zip(&answers).zip(&self.tables) {
             let counts = counts_of(VERB, members, &names)?;
             let listed = members["failures"].as_array().and_then(|items| {
                 items
@@ -1116,7 +1211,7 @@ impl<'a> Gates<'a> {
         shipped: &Shipped,
         peaks: &mut Vec<(String, Peaks)>,
     ) -> Result<Option<String>, Failure> {
-        let configs = &self.request.configs;
+        let configs = &self.request.tables;
         let mut contexts = Vec::new();
         for config in configs {
             let held = shipped.contexts.iter().find(|(held, _)| held == config);
@@ -1130,7 +1225,7 @@ impl<'a> Gates<'a> {
             .find(|(held, _)| !configs.contains(held))
         {
             return Err(Failure::Error(format!(
-                "the shipped order holds a context for {stray}, which is not among the configurations"
+                "the shipped order holds a context for {stray}, which is not among the tables the gates walk"
             )));
         }
         let rules = rules_of(&shipped.order)?;

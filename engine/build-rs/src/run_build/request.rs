@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::OUTPUTS;
+use crate::markers::EVERY_SET;
 use crate::settle::Modes;
 use crate::table_build::request::{Build, document, object, seconds};
 use crate::tables::TablePaths;
@@ -168,16 +169,33 @@ impl Request {
                 ));
             }
         }
+        let every_set = tables.every_set();
+        for (field, asked) in [
+            ("gates.every_set", gates.every_set()),
+            (
+                "after_tables.chain.emit.ships",
+                chain.emit.as_ref().is_some_and(|emit| emit.every_set),
+            ),
+        ] {
+            if asked != every_set {
+                let asks = |asks: bool| if asks { "asks" } else { "does not ask" };
+                return Err(format!(
+                    "{field} {} for the table {EVERY_SET}, where the table build {} for it",
+                    asks(asked),
+                    asks(every_set)
+                ));
+            }
+        }
         let directory = Path::new(&tables.directory);
         let paths: Vec<TablePaths> = tables
-            .configs
+            .tables
             .iter()
             .map(|config| table_gates::table_paths(directory, config))
             .collect();
         if chain.tables != paths {
             return Err(format!(
                 "after_tables.chain.tables names other tables than the ones the run builds, {}'s in {} in that order",
-                tables.configs.join(", "),
+                tables.tables.join(", "),
                 tables.directory
             ));
         }
