@@ -6,7 +6,7 @@ The walk runs in units, as the deep sweep does (`walk_units`): each settlement c
 
 The green record (`cycle_paths.DEEP_REPLAY_GREEN`) stores every rune's prose-insensitive digest, one maximum length, the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`: the crate, the semantics tokens, the cross-rune structure and the capability features) and the tables' imported windows (`artifact_cycle.tables_imports_digest`). The walk reads the digests, the stamp and the windows between two checks that each find the tables on disk built from the sources on disk (`deep_sweep.tables_stamped`), and refuses when either check fails. The checks show that match at two moments, not throughout, and after the second the walk builds the crate from the sources on disk and reads the tables, so a source change that lands after the first check can leave the record naming other sources than the tables the walk read. The walk compares the rune digests again once it ends and records nothing when they differ, so the gap is left by a change that moves no rune digest, such as one to the crate, the semantics tokens or the cross-rune structure, or by a rune change undone before the walk ends. That gap errs toward due while the sources and tables on disk differ from what the record names, since the status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk at that depth checked under the sources the record names. `artifact_cycle.record_deep_replay_green` decides the maximum length it holds after a walk or a deep sweep's refresh, and the green line names that length when it differs from the walk's. The next walk covers the runes whose digest changed since, closed under `spec_load.rune_closure` (every rune whose records read a changed rune's content), which the window locality rule permits while the whole-store half of the rule's key (`run_build.locality_lines`) holds. The structure stamp hashes part of that half: the crate, the semantics tokens, the capability features, and the cross-rune structure, which covers the rule's class-ranked exception: a rune joining or leaving a predicate class re-ranks every record that names the class, even in windows that name neither rune. It leaves out the build-side Python and the non-rune data files, so an edit there leaves the record current unless it moves a rune digest, the imported windows or something the stamp hashes; the build's own replay, keyed by `run_build.replay_structure_stamp`, checks such an edit at its own maximum length. The rule's imported-windows exception is the other one a narrowed walk must honor: each configuration's table takes in the windows other configurations keep live, so a rune edit can reshape a configuration's rules for texts that name no edited rune. So a walk without `--families` walks every text when the record's imported windows differ from the tables on disk or its structure stamp differs from the current one, and says which before it starts. A walk without `--families` or `--all` deeper than the record's maximum length (or over a record without one, or with no record at all) walks every text instead, whether or not a rune moved, because only a walk over every text raises the record's depth, and with no record there is no last walk to cut a delta against; it says so before it starts. A walk that finds a disagreement withdraws what the record claims for the runes it walked (`withdraw_walked`). After a family walk the status reports the walked runes due and the next bare walk covers them again; after a walk over every text, however it was chosen, the record is gone and the status reports `never-run`.
 
-Run as: uv run python -m engine.tools.deep_replay, or through `make replay-deep`. `--families` names the runes to walk instead of reading them from the record, at any depth. `--all` walks every text at any depth, which on the live alphabet takes minutes on the 18-core M5 Pro. `--threads` sets how many units walk at once.
+Run as: uv run python -m engine.tools.deep_replay, or through `make replay-deep`. `--families` names the runes to walk instead of reading them from the record, at any depth; the walk adds the runes whose records read them, as the record's own delta does (`with_readers`). `--all` walks every text at any depth, which on the live alphabet takes minutes on the 18-core M5 Pro. `--threads` sets how many units walk at once.
 """
 
 from __future__ import annotations
@@ -189,14 +189,16 @@ def replay_memo_windows() -> int:
     return int(stated)
 
 
+def with_readers(spec, moved: set[str]) -> list[str]:
+    """Return the sorted runes whose texts a change to `moved` can settle otherwise: those runes, and every rune whose records read one of them (`spec_load.rune_closure`)."""
+    readers = {name for name, reads in spec_load.rune_closure(spec).items() if reads & moved}
+    return sorted(readers | (moved & spec.runes.keys()))
+
+
 def families_to_walk(spec, record: dict | None, runes: dict[str, str]) -> list[str]:
-    """Return the sorted runes whose texts this walk covers: every rune whose current digest differs from the record's, plus every rune whose records read one of those (`spec_load.rune_closure`). Empty when nothing changed."""
+    """Return the sorted runes whose texts this walk covers: every rune whose current digest differs from the record's, plus every rune whose records read one of those (`with_readers`). Empty when nothing changed."""
     moved = set(deep_replay_moved(record, runes))
-    if not moved:
-        return []
-    closure = spec_load.rune_closure(spec)
-    edited = {name for name, reads in closure.items() if reads & moved} | (moved & spec.runes.keys())
-    return sorted(edited)
+    return with_readers(spec, moved) if moved else []
 
 
 def withdraw_walked(record: dict | None, families: list[str] | None) -> None:
@@ -226,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--families",
-        help="comma-separated rune names to walk instead of the ones the record says moved",
+        help="comma-separated rune names to walk, with the runes whose records read them, instead of the ones the record says moved",
     )
     parser.add_argument(
         "--all",
@@ -267,10 +269,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.all:
         families = None
     elif args.families:
-        families = sorted({name.strip() for name in args.families.split(",") if name.strip()})
-        unknown = [name for name in families if name not in spec.runes]
+        named = {name.strip() for name in args.families.split(",") if name.strip()}
+        unknown = sorted(name for name in named if name not in spec.runes)
         if unknown:
             raise SystemExit(f"--families names runes this spec does not model: {', '.join(unknown)}")
+        # The record will call the named runes current, so no later walk's delta reaches the runes that read them; this walk covers those too.
+        families = with_readers(spec, named)
     elif record is None:
         print(
             "deep replay: there is no record to cut a delta against, so this walk covers every text",

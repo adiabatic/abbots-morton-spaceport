@@ -174,7 +174,7 @@ kernel-proofs:
 conform-deep:
 	uv run python -m engine.tools.deep_sweep $(ARGS)
 
-# The cheaper form of the deep sweep: the crate's string replay at one letter past the build's maximum length, over the texts that name the runes whose content changed since the last recorded walk. ARGS='--families qsPea,qsTea' names the runes, ARGS='--all' walks every text, ARGS='--max-length 6' goes deeper, ARGS='--status' asks whether it is due, and ARGS='--threads N' states how many units walk at once. engine/tools/deep_replay.py's module docstring says which texts a walk covers, what its record holds, and why it is not a cycle gate.
+# The cheaper form of the deep sweep: the crate's string replay at one letter past the build's maximum length, over the texts that name the runes whose content changed since the last recorded walk. ARGS='--families qsPea,qsTea' names the runes, whose readers it adds, ARGS='--all' walks every text, ARGS='--max-length 6' goes deeper, ARGS='--status' asks whether it is due, and ARGS='--threads N' states how many units walk at once. engine/tools/deep_replay.py's module docstring says which texts a walk covers, what its record holds, and why it is not a cycle gate.
 replay-deep:
 	uv run python -m engine.tools.deep_replay $(ARGS)
 

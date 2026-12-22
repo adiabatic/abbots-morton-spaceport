@@ -211,6 +211,20 @@ def test_a_rune_edit_walks_the_moved_runes_and_their_readers(bench, monkeypatch)
     assert ac.deep_replay_status(bench)[0] == "current"
 
 
+def test_a_family_walk_covers_the_readers_of_the_runes_it_names(bench, monkeypatch):
+    """An edit to a rune can settle the texts of a rune that reads it otherwise. A walk over the edited rune alone would record it as current, and no later walk would reach its readers."""
+    walked: list = []
+    _stub_walk(monkeypatch, walked)
+    record = bench / "engine" / "out" / "deep-replay-green.json"
+    ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=record, imports="imports-1")
+    monkeypatch.setattr(deep_replay.fingerprint, "rune_digests", lambda root: {**RUNES, "qsPea": "p2"})
+    closure = {name: frozenset({name}) for name in RUNES} | {"qsTea": frozenset({"qsTea", "qsPea"})}
+    monkeypatch.setattr(deep_replay.spec_load, "rune_closure", lambda spec: closure)
+    assert deep_replay.main(["--families", "qsPea", "--threads", "1"]) == 0
+    assert walked == [(5, ["qsPea", "qsTea"])]
+    assert ac.deep_replay_status(bench)[0] == "current"
+
+
 def test_a_disagreement_records_nothing(bench, monkeypatch, capsys):
     _stub_walk(
         monkeypatch,
