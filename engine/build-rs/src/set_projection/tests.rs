@@ -774,7 +774,7 @@ fn refusal(rune: &str, record: Value) -> Option<String> {
         })
 }
 
-/// A set-gated record of a letter its set does not change passes only as a refuse, extend, contract or resolve record whose `right:` lists letters the set changes, and each refusal says why.
+/// A set-gated record of a letter its set does not change passes only when its `right:` lists letters the set changes, and each refusal says why. What a prefer needs besides has tests of its own.
 #[test]
 fn a_gated_record_is_confined_by_its_right_slot() {
     let gated = |kind: &str, left: &[&str], right: &[&str]| {
@@ -806,13 +806,15 @@ fn a_gated_record_is_confined_by_its_right_slot() {
         refused(gated("extend", &[], &["qsTea", "qsIt"])),
         "·May: `x` in made-up.yaml is turned on by ss05, which does not change ·May, and its `right:` names ·It, which ss05 does not change either, so there it would apply with ss05 off"
     );
-    assert_eq!(
-        refused(gated("resolve", &[], &[])),
-        "·May: `x` in made-up.yaml is turned on by ss05, which does not change ·May, and its `right:` lists no letters, so it would apply with ss05 off"
-    );
+    for kind in ["resolve", "prefer"] {
+        assert_eq!(
+            refused(gated(kind, &[], &[])),
+            "·May: `x` in made-up.yaml is turned on by ss05, which does not change ·May, and its `right:` lists no letters, so it would apply with ss05 off"
+        );
+    }
     assert_eq!(
         refused(gated("prefer", &[], &["qsTea"])),
-        "·May: `x` in made-up.yaml is turned on by ss05, which does not change ·May, and a prefer is also read several letters ahead, where the letter in `right:` is out of sight and counts as a match, so it could apply with ss05 off"
+        "·May: `x` in made-up.yaml is turned on by ss05, which does not change ·May, and a prefer is also read where the letter in `right:` is out of sight and counts as a match, so ss05 can turn it on only when it is about how ·May exits and nothing else, and it has no `cell:` that names an exit"
     );
     let mut classed = gated("extend", &[], &["qsTea"]);
     classed["when"]["right"] =
@@ -866,46 +868,401 @@ fn subsets_are_described_by_the_sets_that_decide_them() {
     );
 }
 
-/// Why a prefer cannot be confined by its right slot. ·May prefers not to be entered before ·Tea, with ss05. In the derived spec the record names the copies of ·Tea with ss05 on, which is all a derivation could write. With no set on, ·It·No·No·It·May holds no ·Tea and the record is off, and yet the derived spec settles the first ·It another way: four letters ahead, what follows ·May is unknown, and the prefer counts its `right:` as met.
-#[test]
-fn a_prefer_narrowed_by_its_right_slot_applies_with_its_set_off() {
-    let prefer = |teas: &[&str], set: &str| {
-        let when = when(&[("right", &family(teas)), ("feature", set)]);
-        made(
-            "prefer",
-            "x",
-            &[
-                ("when", &when),
-                ("mode", "\"absolute\""),
-                ("cell", r#"{"entry":"none"}"#),
-            ],
-        )
-    };
-    let first_exit = |spec: &Value, sets: &[&str]| {
+/// A prefer that ss05 turns on before ·Tea. `ours` are the names of ·Tea's copies in its `right:`, `fields` and `asks` what it and its `when:` hold besides.
+fn gated_prefer(ours: &[&str], fields: &Value, asks: &Value) -> Value {
+    let when = when(&[("right", &family(ours)), ("feature", "\"ss05\"")]);
+    let mut prefer = made("prefer", "x", &[("when", &when), ("mode", "\"absolute\"")]);
+    for (field, value) in object(fields) {
+        prefer[field] = value.clone();
+    }
+    for (field, value) in object(asks) {
+        prefer["when"][field] = value.clone();
+    }
+    prefer
+}
+
+/// The copies of ·Tea with ss05 on.
+const SS05_TEAS: [&str; 2] = ["qsTea@ss05", "qsTea@ss03_ss05"];
+
+/// The two specs with a prefer that ss05 turns on in the rune file of `owner`, written in the derived spec as a derivation has to: the copies of ·Tea with ss05 on, and the same `feature:`.
+fn with_gated_prefer(
+    (mut original, mut derived): (Value, Value),
+    owner: &str,
+    fields: &Value,
+    asks: &Value,
+) -> (Value, Value) {
+    policy(&mut original, owner, "prefer").push(gated_prefer(&["qsTea"], fields, asks));
+    policy(&mut derived, owner, "prefer").push(gated_prefer(&SS05_TEAS, fields, asks));
+    (original, derived)
+}
+
+/// A left condition with these fields, and its other ones empty.
+fn left(fields: &[(&str, &str)]) -> Value {
+    json!({"left": serde_json::from_str::<Value>(&condition(fields)).expect("JSON")})
+}
+
+const IT: i64 = 0xE670;
+const NO: i64 = 0xE666;
+const MAY: i64 = 0xE665;
+const OY: i64 = 0xE679;
+
+/// How the first letter of `text` exits by the original spec with no set on, and by the derived one. No text here holds a letter a set changes but ·It, whose copy with ss04 off has ·It's own code point.
+fn first_exits((original, derived): &(Value, Value), text: [i64; 5]) -> [Option<String>; 2] {
+    let every = ["ss03", "ss04", "ss05", "ss07"].map(str::to_owned);
+    [(original, &[][..]), (derived, &every[..])].map(|(spec, sets)| {
         let index = index_of(&spec.to_string());
-        let sets: Vec<String> = sets.iter().map(|set| (*set).to_owned()).collect();
-        let text = [0xE670, 0xE666, 0xE666, 0xE670, 0xE665].map(Codepoint::of);
         let settled = Settler::new(&index, "spec.json", Modes::default())
-            .settle(&[Request::new(text.to_vec(), &sets)])
+            .settle(&[Request::new(text.map(Codepoint::of).to_vec(), sets)])
             .expect("the text settles");
         let Outcome::Settled(trace) = &settled[0][0] else {
-            panic!("·It is a letter");
+            panic!("the first is a letter");
         };
-        trace
-            .settled
-            .cell
-            .exit
-            .map(|height| index.resolve(height).to_owned())
+        let exit = trace.settled.cell.exit;
+        exit.map(|height| index.resolve(height).to_owned())
+    })
+}
+
+/// Why a gated prefer has to be about its letter's exit and ask nothing else. With no set on, no text here holds a ·Tea with ss05 on, so the prefer is off, and yet the derived spec settles the first ·It another way: four letters ahead, what follows the last letter is unknown, and the prefer counts its `right:` as met. It then drops the candidates of the letter before that it does not hold for.
+#[test]
+fn a_gated_prefer_that_asks_about_more_than_the_exit_applies_with_its_set_off() {
+    let may = ("qsMay", [IT, NO, NO, IT, MAY]);
+    let oy = ("qsOy", [IT, NO, NO, NO, OY]);
+    let none = json!({"cell": {"exit": "none"}});
+    let nothing = json!({});
+    let except =
+        |fields: &[(&str, &str)]| left(&[("except_", &format!("[{}]", condition(fields)))]);
+    let cases = [
+        (
+            may,
+            json!({"cell": {"entry": "none"}}),
+            nothing.clone(),
+            "it has no `cell:` that names an exit",
+        ),
+        (
+            may,
+            json!({"stance": "grounded-loop"}),
+            nothing.clone(),
+            "it has no `cell:` that names an exit",
+        ),
+        (
+            may,
+            json!({"cell": {"entry": "none", "exit": "none"}}),
+            nothing.clone(),
+            "its `cell:` names more than an exit",
+        ),
+        (
+            may,
+            none.clone(),
+            json!({"self_entry": "none"}),
+            "its `when:` names `self_entry:`",
+        ),
+        (
+            may,
+            none.clone(),
+            left(&[("joined_at", "\"none\"")]),
+            "its `left:` names `joined_at:`",
+        ),
+        (
+            oy,
+            none.clone(),
+            left(&[("stance", &names(&["flipped"]))]),
+            "its `left:` names `stance:`",
+        ),
+        (
+            may,
+            none.clone(),
+            except(&[("joined_at", "\"baseline\"")]),
+            "its `left:` names `joined_at:`",
+        ),
+        (
+            may,
+            none.clone(),
+            except(&[("stroke", "\"vertical\"")]),
+            "its `left:` names `stroke:`",
+        ),
+        (
+            oy,
+            none.clone(),
+            except(&[("stance", &names(&["loop"]))]),
+            "its `left:` names `stance:`",
+        ),
+    ];
+    for ((owner, text), fields, asks, problem) in cases {
+        let specs = with_gated_prefer(specs(), owner, &fields, &asks);
+        let [should, does] = first_exits(&specs, text);
+        assert_ne!(should, does, "{fields} {asks}");
+        let lines = fault_lines(&specs.0, &specs.1);
+        assert!(
+            lines.len() == 1 && lines[0].ends_with(problem),
+            "{lines:#?}"
+        );
+    }
+    for (owner, text) in [may, oy] {
+        let specs = with_gated_prefer(specs(), owner, &none, &nothing);
+        let [should, does] = first_exits(&specs, text);
+        assert_eq!(should, does, "{owner}");
+        assert!(outcome(&specs.0, &specs.1).is_ok(), "{owner}");
+    }
+}
+
+/// A change to a stance of a rune, by its name.
+type Change<'a> = &'a dyn Fn(&str, &mut Value);
+
+/// Why a gated prefer's letter needs a stance that stands unjoined. ·It prefers not to join a ·May with ·No after it. Where ·May cannot stand unjoined, ·May's own prefer favors only the candidates of ·It that join, though the ·Tea it asks for is not there.
+#[test]
+fn a_gated_prefer_needs_a_stance_that_stands_unjoined() {
+    let fields = json!({"cell": {"exit": "none"}});
+    let standing = |change: Change<'_>| {
+        let (mut original, mut derived) = specs();
+        for (spec, its) in [
+            (&mut original, &["qsIt"][..]),
+            (&mut derived, &["qsIt", "qsIt@ss04"]),
+        ] {
+            let may = &mut spec["runes"]["qsMay"];
+            for stance in ["loop", "grounded-loop"] {
+                change(stance, may);
+            }
+            let right = condition(&[("family", &names(&["qsMay"])), ("then", &family(&["qsNo"]))]);
+            let prefer = made(
+                "prefer",
+                "y",
+                &[
+                    ("when", &when(&[("right", &right)])),
+                    ("mode", "\"absolute\""),
+                    ("cell", r#"{"exit":"none"}"#),
+                ],
+            );
+            for it in its {
+                policy(spec, it, "prefer").push(prefer.clone());
+            }
+        }
+        with_gated_prefer((original, derived), "qsMay", &fields, &json!({}))
     };
-    let every = ["ss03", "ss04", "ss05", "ss07"];
-    let (mut original, mut derived) = specs();
-    assert_eq!(first_exit(&derived, &every), first_exit(&original, &[]));
-    policy(&mut original, "qsMay", "prefer").push(prefer(&["qsTea"], "\"ss05\""));
-    policy(&mut derived, "qsMay", "prefer")
-        .push(prefer(&["qsTea@ss05", "qsTea@ss03_ss05"], "null"));
-    assert_eq!(first_exit(&original, &[]).as_deref(), Some("x-height"));
-    assert_eq!(first_exit(&derived, &every).as_deref(), Some("baseline"));
-    assert!(
-        fault_lines(&original, &derived)[0].contains("a prefer is also read several letters ahead")
+    let text = [IT, NO, NO, IT, MAY];
+    let refuse = |stance: &str, fields: &[(&str, &str)]| {
+        let stance = format!("\"{stance}\"");
+        let when = when(&[("self_entry", "\"none\"")]);
+        let mut all = vec![("when", when.as_str()), ("stance", stance.as_str())];
+        all.extend_from_slice(fields);
+        made("refuse", "z", &all)
+    };
+    let push = |list: &mut Value, item: Value| list.as_array_mut().expect("a list").push(item);
+    let unjoined = json!({"entry": "none", "exit": "none"});
+    let pairs = |with_unjoined: bool| -> Vec<Value> {
+        let states = ["none", "baseline", "x-height"];
+        states
+            .iter()
+            .flat_map(|entry| states.map(|exit| json!({"entry": entry, "exit": exit})))
+            .filter(|pair| with_unjoined || *pair != unjoined)
+            .collect()
+    };
+    let kept: [Change<'_>; 6] = [
+        &|_, _| {},
+        &|stance, may| {
+            may["stances"][stance]["surface"]["pairings"]["only"] = json!(pairs(true));
+        },
+        &|stance, may| {
+            if stance == "loop" {
+                push(&mut may["policy"]["refuse"], refuse(stance, &[]));
+            }
+        },
+        &|stance, may| {
+            if stance == "loop" {
+                may["stances"][stance]["surface"]["require"] = json!(["entry"]);
+            }
+        },
+        &|stance, may| {
+            push(
+                &mut may["policy"]["refuse"],
+                refuse(stance, &[("exit", "\"top\"")]),
+            )
+        },
+        &|stance, may| {
+            push(
+                &mut may["policy"]["refuse"],
+                refuse(stance, &[("entry", "\"top\"")]),
+            )
+        },
+    ];
+    for (at, change) in kept.into_iter().enumerate() {
+        let specs = standing(change);
+        let [should, does] = first_exits(&specs, text);
+        assert_eq!(should, does, "{at}");
+        assert!(outcome(&specs.0, &specs.1).is_ok(), "{at}");
+    }
+    let lost: [Change<'_>; 4] = [
+        &|stance, may| may["stances"][stance]["surface"]["require"] = json!(["entry"]),
+        &|stance, may| {
+            push(
+                &mut may["stances"][stance]["surface"]["pairings"]["never"],
+                unjoined.clone(),
+            );
+        },
+        &|stance, may| may["stances"][stance]["surface"]["pairings"]["only"] = json!(pairs(false)),
+        &|stance, may| push(&mut may["policy"]["refuse"], refuse(stance, &[])),
+    ];
+    for (at, change) in lost.into_iter().enumerate() {
+        let specs = standing(change);
+        let [should, does] = first_exits(&specs, text);
+        assert_ne!(should, does, "{at}");
+        let lines = fault_lines(&specs.0, &specs.1);
+        assert!(
+            lines.len() == 1
+                && lines[0]
+                    .ends_with("no stance of the letter can stand unjoined whatever is beside it"),
+            "{at}: {lines:#?}"
+        );
+    }
+}
+
+/// The rule is stricter than settlement needs for these: the derived spec settles the text as the rune files do, and the prefer is refused all the same.
+#[test]
+fn a_gated_prefer_is_refused_for_some_fields_that_change_nothing() {
+    let none = json!({"exit": "none"});
+    for (fields, asks, problem) in [
+        (
+            json!({"cell": none}),
+            json!({"self_exit": "none"}),
+            "its `when:` names `self_exit:`",
+        ),
+        (
+            json!({"cell": none, "stance": "loop"}),
+            json!({}),
+            "it names a `stance:`",
+        ),
+        (
+            json!({"cell": none, "over": {"entry": "x-height"}}),
+            json!({}),
+            "its `over:` names more than an exit",
+        ),
+        (
+            json!({"cell": {"exit": "baseline"}}),
+            json!({"self_entry": "none"}),
+            "its `when:` names `self_entry:`",
+        ),
+    ] {
+        let specs = with_gated_prefer(specs(), "qsMay", &fields, &asks);
+        let [should, does] = first_exits(&specs, [IT, NO, NO, IT, MAY]);
+        assert_eq!(should, does, "{fields} {asks}");
+        let lines = fault_lines(&specs.0, &specs.1);
+        assert!(
+            lines.len() == 1 && lines[0].ends_with(problem),
+            "{lines:#?}"
+        );
+    }
+}
+
+/// The forms of a gated prefer that pass: any height, either mode, an `over:` with an exit, a `word:`, and a `left:` that asks only which letter is there.
+#[test]
+fn a_gated_prefer_about_the_exit_passes() {
+    let none = json!({"cell": {"exit": "none"}});
+    let but_no = format!("[{}]", family(&["qsNo"]));
+    for (fields, asks) in [
+        (
+            json!({"cell": {"exit": "baseline"}, "mode": null}),
+            json!({}),
+        ),
+        (
+            json!({"cell": {"exit": "none"}, "over": {"exit": "baseline"}}),
+            json!({}),
+        ),
+        (none.clone(), json!({"word": "initial"})),
+        (none.clone(), left(&[("family", &names(&["qsOy", "qsNo"]))])),
+        (none, left(&[("except_", &but_no)])),
+    ] {
+        let (original, derived) = with_gated_prefer(specs(), "qsMay", &fields, &asks);
+        assert!(outcome(&original, &derived).is_ok(), "{fields} {asks}");
+    }
+}
+
+/// The derived prefer names the copies with its set on and keeps its `feature:`, which the narrowed kinds of record drop. Prefers are ranked by what their conditions name, and the set is one of the things.
+#[test]
+fn a_gated_prefer_keeps_its_gate_and_names_the_copies_with_its_set_on() {
+    let fields = json!({"cell": {"exit": "none"}});
+    let (original, right) = with_gated_prefer(specs(), "qsMay", &fields, &json!({}));
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut derived = right.clone();
+        let prefer = policy(&mut derived, "qsMay", "prefer").last_mut();
+        change(prefer.expect("the gated prefer"));
+        fault_lines(&original, &derived)
+    };
+    assert_eq!(
+        with(&|prefer| prefer["when"]["feature"] = Value::Null),
+        [
+            "·May with ss05 on: `x` in made-up.yaml has `when.feature` wrong: it is nothing, and should be `ss05`"
+        ]
+    );
+    assert_eq!(
+        with(&|prefer| prefer["when"]["right"]["family"] = json!(TEAS)),
+        [
+            "·May with ss05 off: `x` in made-up.yaml applies, and the rune file turns it on only with ss05"
+        ]
+    );
+    assert_eq!(
+        with(&|prefer| prefer["when"]["right"]["family"] = json!(["qsTea@ss05"]))[0],
+        "·May: `x` in made-up.yaml names ·Tea in `when.right.family` only with ss05 on and ss03 off, and must name exactly the copies of ·Tea with ss05 on"
+    );
+}
+
+/// Only the letters next to a gated record show its set. A `then:` in its `right:` names every copy, of the letters the set changes too.
+#[test]
+fn a_then_under_a_gated_record_names_every_copy() {
+    let chained = |kind: &str, teas: &[&str], then: &[&str], set: &str| {
+        let right = condition(&[("family", &names(teas)), ("then", &family(then))]);
+        let when = when(&[("right", &right), ("feature", set)]);
+        made(
+            kind,
+            "x",
+            &[("when", &when), ("cell", r#"{"exit":"none"}"#)],
+        )
+    };
+    for (kind, set) in [("refuse", "null"), ("prefer", "\"ss05\"")] {
+        let (mut original, derived) = specs();
+        policy(&mut original, "qsMay", kind).push(chained(
+            kind,
+            &["qsTea"],
+            &["qsTea"],
+            "\"ss05\"",
+        ));
+        let with = |then: &[&str]| {
+            let mut derived = derived.clone();
+            policy(&mut derived, "qsMay", kind).push(chained(kind, &SS05_TEAS, then, set));
+            derived
+        };
+        assert!(outcome(&original, &with(&TEAS)).is_ok(), "{kind}");
+        assert_eq!(
+            fault_lines(&original, &with(&SS05_TEAS)),
+            [
+                "·May: `x` in made-up.yaml names ·Tea in `when.right.then.family` only with ss05 on and ss03 off, or with ss03 and ss05 on, and must name every copy of ·Tea or none"
+            ],
+            "{kind}"
+        );
+    }
+}
+
+/// Two records that say the same and that two sets turn on: a derived record like them may name the copies with either set on.
+#[test]
+fn alike_records_of_two_sets_are_narrowed_by_either() {
+    let (mut original, derived) = specs();
+    for set in ["\"ss03\"", "\"ss05\""] {
+        policy(&mut original, "qsNo", "extend").push(extend(&["qsTea"], set));
+    }
+    let with = |second: &[&str]| {
+        let mut derived = derived.clone();
+        for teas in [&["qsTea@ss03", "qsTea@ss03_ss05"][..], second] {
+            policy(&mut derived, "qsNo", "extend").push(extend(teas, "null"));
+        }
+        derived
+    };
+    assert!(outcome(&original, &with(&SS05_TEAS)).is_ok());
+    let lines = fault_lines(&original, &with(&["qsTea@ss05"]));
+    assert_eq!(
+        lines[0],
+        "·No: `x` in made-up.yaml names ·Tea in `when.right.family` only with ss05 on and ss03 off, and must name exactly the copies of ·Tea with ss03 or ss05 on"
+    );
+    let lines = fault_lines(&original, &with(&TEAS));
+    assert_eq!(
+        lines[0],
+        "·No with ss05 off: `x` in made-up.yaml applies, and the rune file turns it on only with ss03 or ss05"
     );
 }

@@ -7,10 +7,10 @@
 //! No single subset shows a breach of the rules below, because the table also settles texts that mix two states of one letter, which nobody can type, because the specificity order counts the letters a record names and the axes it constrains, and because the engine reads some conditions where the letter is out of sight.
 //!
 //! - Every condition, group and class names all of a letter's copies or none. The left slot holds a settled cell, whose name carries no set, and in a right slot fewer copies than the rune file means make a record more specific than it is, or one that is counted as met where the slot is unknown.
-//! - The exception is the `right:` of a refuse, extend, contract or resolve that the rune file turns on with a set that does not change the record's own letter ([`Spelling::gates_of`]). Of each letter the set changes, it names exactly the copies with that set on, which is how the derived spec says when the record applies.
-//! - Such a record has no `feature:` in the derived spec, since its `right:` says the same. Every other record has the `feature:` the rune file gives it, or none where that gives none, because the specificity order counts the axis.
+//! - The exception is the `right:` of a record that the rune file turns on with a set that does not change the record's own letter ([`Spelling::gates_of`]). Of each letter the set changes, it names exactly the copies with that set on, which is how the derived spec says when the record applies.
+//! - Such a refuse, extend, contract or resolve has no `feature:` in the derived spec, since its `right:` says the same. Every other record, such a prefer included, has the `feature:` the rune file gives it, or none where that gives none, because the specificity order counts the axis.
 //! - Every `against:` of a `resolve:` that names a letter is there once for each of its copies, the letter's own `resolve:` against itself included.
-//! - A record that a set turns on, of a letter that set does not change, is a refuse, extend, contract or resolve whose `right:` lists letters in its `family:`, each of which the set changes. No derived spec can express any other. The left slot does not show a set. A prefer is also read several letters ahead, where the letter in `right:` is past the window and the condition counts as met, so the prefer would apply with the set off; an unlock that asks for a second set is read the same way. A resolve is read only when the letter to the right has a record in the conflict, so its right slot is always known. This rule reads the original spec alone, and when it fails nothing else is checked.
+//! - A record that a set turns on, of a letter that set does not change, has a `right:` that lists letters in its `family:`, each of which the set changes, and a prefer among them is about how its letter exits and nothing else ([`prefer_beyond_the_exit`]). No other is taken to say when it applies. The left slot does not show a set. A prefer is also read where the letter in `right:` is out of sight and the condition counts as met, so one about more than the exit would apply with the set off; an unlock that asks for a second set is read the same way. A resolve is read only when the letter to the right has a record in the conflict, so its right slot is always known. This rule reads the original spec alone, and when it fails nothing else is checked.
 //!
 //! **What it does not see.** How the kernel reads the derived spec: that it takes a left cell back to the bare letter, asks the original spec which ligatures form, and asks the original letter whether an entry an unlock adds makes it lockable after a ZWNJ. Nor whether every text that mixes two states of one letter settles without an error.
 //!
@@ -223,11 +223,16 @@ fn subsets(sets: &[String]) -> Vec<Sets> {
 
 /// `a`, `a and b`, `a, b and c`.
 fn listed<T: AsRef<str>>(items: &[T]) -> String {
+    joined(items, "and")
+}
+
+/// `a`, `a or b`, `a, b or c`, with `word` before the last.
+fn joined<T: AsRef<str>>(items: &[T], word: &str) -> String {
     let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
     match items.split_last() {
         None => "nothing".to_owned(),
         Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        Some((last, rest)) => format!("{} {word} {last}", rest.join(", ")),
     }
 }
 
@@ -338,12 +343,17 @@ fn unconfined_records(
                     .map(|name| rune_label(name))
                     .collect();
                 let confined = !right.is_empty() && strangers.is_empty();
-                if confined && kind != "prefer" {
+                let beyond = if confined && kind == "prefer" {
+                    prefer_beyond_the_exit(rune, record)
+                } else {
+                    None
+                };
+                if confined && beyond.is_none() {
                     continue;
                 }
-                let problem = if confined {
+                let problem = if let Some(beyond) = beyond {
                     format!(
-                        "a prefer is also read several letters ahead, where the letter in `right:` is out of sight and counts as a match, so it could apply with {set} off"
+                        "a prefer is also read where the letter in `right:` is out of sight and counts as a match, so {set} can turn it on only when it is about how {label} exits and nothing else, and {beyond}"
                     )
                 } else if !right.is_empty() {
                     format!(
@@ -379,6 +389,78 @@ fn unconfined_records(
             }
         }
     }
+}
+
+/// What keeps a prefer of the letter `rune` from being about its exit alone, or `None` when nothing does.
+///
+/// Settlement reads a prefer with its right slot unknown in one place: when the letter before `rune` is the last one a look-ahead settles, each of that letter's candidates is favored when some cell of `rune` after it is. A slot that is unknown is no letter to join, so every one of those cells ends unjoined. A prefer that asks for the exit alone then favors all of them or none, and one that favors every candidate, or none, decides nothing. That it favors all needs what is asked here:
+///
+/// - The `cell:` names an exit and no entry, and the `when:` asks nothing that differs from one candidate to the next: not `self_entry:`, and no `stance:`, `joined_at:` or `stroke:` of the letter on the left, or in an `except:` there. A candidate for which it asks more is dropped.
+/// - Each candidate has some cell of `rune` after it. One that joins has, or it would be no candidate. One that does not join needs a stance that stands unjoined on both sides.
+///
+/// The rule is stricter than that in four places, where the record is refused though it would decide nothing: a prefer for a height, which no unjoined cell has, whatever else it asks; a `self_exit:`, which is the same for every unjoined cell; a `stance:` beside the `cell:`, and a letter that cannot stand unjoined where there is an `over:`, since a candidate without a cell is kept under either; and an entry in the `over:`, which is read only for a cell the `cell:` does not match.
+fn prefer_beyond_the_exit(rune: &Value, record: &Value) -> Option<String> {
+    let names_more = |pattern: &Value| {
+        pattern
+            .as_object()
+            .is_some_and(|fields| fields.keys().any(|field| field != "exit"))
+    };
+    let when = &record["when"];
+    if record["cell"].get("exit").is_none() {
+        return Some("it has no `cell:` that names an exit".to_owned());
+    }
+    if names_more(&record["cell"]) {
+        return Some("its `cell:` names more than an exit".to_owned());
+    }
+    if names_more(&record["over"]) {
+        return Some("its `over:` names more than an exit".to_owned());
+    }
+    if !record["stance"].is_null() {
+        return Some("it names a `stance:`".to_owned());
+    }
+    for field in ["self_entry", "self_exit"] {
+        if !when[field].is_null() {
+            return Some(format!("its `when:` names `{field}:`"));
+        }
+    }
+    if let Some(field) = settled_field(&when["left"]) {
+        return Some(format!("its `left:` names `{field}:`"));
+    }
+    if !stands_unjoined(rune) {
+        return Some("no stance of the letter can stand unjoined whatever is beside it".to_owned());
+    }
+    None
+}
+
+/// The first field in a left condition, or in an `except:` of it, that asks how the letter there settled and not which letter it is.
+fn settled_field(condition: &Value) -> Option<&'static str> {
+    if condition.is_null() {
+        return None;
+    }
+    if !array(&condition["stance"]).is_empty() {
+        return Some("stance");
+    }
+    ["joined_at", "stroke"]
+        .into_iter()
+        .find(|field| !condition[field].is_null())
+        .or_else(|| array(&condition["except_"]).iter().find_map(settled_field))
+}
+
+/// Whether some stance of a rune has a cell with neither side joined whatever its neighbors are: it requires neither side, its pairings admit the pair, and no refuse is about the stance as a whole.
+fn stands_unjoined(rune: &Value) -> bool {
+    let unjoined = |pair: &Value| pair["entry"] == "none" && pair["exit"] == "none";
+    object(&rune["stances"]).iter().any(|(stance, body)| {
+        let surface = &body["surface"];
+        let pairings = &surface["pairings"];
+        array(&surface["require"]).is_empty()
+            && !array(&pairings["never"]).iter().any(unjoined)
+            && (pairings["only"].is_null() || array(&pairings["only"]).iter().any(unjoined))
+            && !array(&rune["policy"]["refuse"]).iter().any(|refuse| {
+                refuse["stance"].as_str() == Some(stance)
+                    && refuse["entry"].is_null()
+                    && refuse["exit"].is_null()
+            })
+    })
 }
 
 /// Every unlock of a rune with its path in the rune.
@@ -632,7 +714,7 @@ impl Spelling {
         seen
     }
 
-    /// The sets that turn this derived record on in the rune file of `source`, its letter in the original spec, and do not change that letter. [`unconfined_records`] leaves no prefer with one. A record that differs from every one of the rune file is taken for the one written at the same place, so that its fault is the difference alone.
+    /// The sets that turn this derived record on in the rune file of `source`, its letter in the original spec, and do not change that letter. A record that differs from every one of the rune file is taken for the one written at the same place, so that its fault is the difference alone.
     fn gates_of<'v>(
         &self,
         source: &'v Value,
@@ -770,7 +852,7 @@ impl Spelling {
                 let gates: Vec<&str> = gates.iter().copied().collect();
                 format!(
                     "exactly the copies of {neighbor} with {} on",
-                    listed(&gates)
+                    joined(&gates, "or")
                 )
             };
             report(format!(
@@ -869,8 +951,8 @@ struct SeenRune {
 }
 
 impl Seen<'_> {
-    /// The `when:` of a record or unlock of `letter`, or `None` when it does not hold under the subset. In the original spec that is when its set is off. A set that does not change the letter leaves the `when:` it turns on, since the derived spec says it in `right:`. In the derived spec, whose sets are all on, it is when its right slot names no letter's copy the subset picks. Everywhere else a letter counts for any of its copies, which [`Spelling::check_names`] holds to be all of them.
-    fn when(&self, when: &Value, letter: &str) -> Option<Value> {
+    /// The `when:` of a record or unlock of `letter`, or `None` when it does not hold under the subset. In the original spec that is when its set is off. A set that does not change the letter leaves the `when:` it turns on, since the derived spec says it in `right:`, except in a prefer (`keeps_gate`), which is ranked by what its conditions name. In the derived spec, whose sets are all on, it is when its right slot names no letter's copy the subset picks. Everywhere else a letter counts for any of its copies, which [`Spelling::check_names`] holds to be all of them.
+    fn when(&self, when: &Value, letter: &str, keeps_gate: bool) -> Option<Value> {
         let mut seen = when.clone();
         for side in ["left", "right"] {
             seen[side] = self.spelling.condition(&when[side]);
@@ -894,7 +976,7 @@ impl Seen<'_> {
             if !self.on.contains(set) {
                 return None;
             }
-            if !self.spelling.sets_of(letter).iter().any(|own| own == set) {
+            if !keeps_gate && !self.spelling.sets_of(letter).iter().any(|own| own == set) {
                 seen["feature"] = Value::Null;
             }
         }
@@ -903,7 +985,7 @@ impl Seen<'_> {
 
     fn record(&self, record: &Value, letter: &str) -> Option<Value> {
         let mut seen = record.clone();
-        seen["when"] = self.when(&record["when"], letter)?;
+        seen["when"] = self.when(&record["when"], letter, record["kind"] == "prefer")?;
         if self.derived
             && let Some(target) = record["against"].get(0).and_then(Value::as_str)
             && let Some((against, state)) = self.spelling.copies.get(target)
@@ -923,7 +1005,7 @@ impl Seen<'_> {
         }
         let mut seen = unlock.clone();
         if !unlock["when"].is_null() {
-            seen["when"] = self.when(&unlock["when"], letter)?;
+            seen["when"] = self.when(&unlock["when"], letter, false)?;
         }
         Some(seen)
     }
@@ -1127,7 +1209,7 @@ fn compare_lists(
             let gates: Vec<&str> = gates.into_iter().collect();
             format!(
                 "applies, and the rune file turns it on only with {}",
-                listed(&gates)
+                joined(&gates, "or")
             )
         } else if written.count() > 0 {
             "applies once more than the rune file has it".to_owned()
