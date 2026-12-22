@@ -140,7 +140,7 @@ pub fn text_groups(index: &SpecIndex, features: &[Sym]) -> Result<Vec<Vec<Sym>>,
             .collect();
         if group.is_empty() {
             return Err(format!(
-                "{} changes how no letter settles, so no text is a combination's for having it on",
+                "{} changes no letter that joins, so every text settles as it does without it",
                 index.resolve(*feature)
             ));
         }
