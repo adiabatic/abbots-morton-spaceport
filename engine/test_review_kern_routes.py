@@ -560,6 +560,25 @@ class TestTheWrites:
         }
         assert block(tree) == written
 
+    def test_a_rune_file_saved_while_a_change_is_checked_keeps_what_was_saved(self, tmp_path, monkeypatch):
+        """The checks take seconds on the real alphabet, and the owner may save the rune file in an editor meanwhile: the change is a conflict over the file as saved, and neither the file nor the journal gets it."""
+        tree = Tree(tmp_path)
+        rune = tree.routes.runes_dir / "qsNo.yaml"
+        validate = tree.routes._validate
+
+        def saved_meanwhile(*arguments):
+            checked = validate(*arguments)
+            rune.write_text("# saved in an editor\n" + rune.read_text(encoding="utf-8"), encoding="utf-8")
+            return checked
+
+        monkeypatch.setattr(tree.routes, "_validate", saved_meanwhile)
+        original = rune.read_text(encoding="utf-8")
+        status, reply = facing(tree, LOOP_FULL, -1)
+        assert (status, reply["status"]) == (409, "conflict")
+        assert "changed while the change was checked; try again" in reply["message"]
+        assert rune.read_text(encoding="utf-8") == "# saved in an editor\n" + original
+        assert not tree.routes.journal.path.exists() or "applied" not in journal_events(tree)
+
     @pytest.mark.parametrize(
         ("pair", "by", "code", "says"),
         [

@@ -569,7 +569,7 @@ def test_a_record_with_finds_is_an_input_whose_time_stamps_the_corpus(builds, tm
         sweep_path=path,
     )
     stamp = datetime.datetime.fromtimestamp(path.stat().st_mtime, tz=datetime.UTC).replace(microsecond=0)
-    assert manifest["generated_at"] == stamp.isoformat().replace("+00:00", "Z")
+    assert manifest["generated_at"].startswith(stamp.isoformat().replace("+00:00", "Z-"))
 
 
 # --- the fingerprint and the corpus skip ----------------------------------------------

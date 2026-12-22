@@ -145,6 +145,18 @@ def test_inputs_written_again_keep_every_verdict(world):
     assert set(second.units) == set(first.units)
 
 
+def test_a_stamp_moves_when_an_older_file_replaces_an_input(world):
+    """The land carries the store only onto a corpus with another stamp, so an input replaced by a file no newer than the rest still moves it."""
+    root, taken, spec, judged, first = world
+    new = _copy(judged, root / "older")
+    with open(new / "joins-ss07.tsv", "a", encoding="utf-8") as handle:
+        handle.write("qsTea.full\tqsMay.loop.en-y9\tx-height\t0\n")
+    os.utime(new / "joins-ss07.tsv", (1_000_000_000, 1_000_000_000))
+    second = _corpus(root, taken, new, spec)
+    assert set(second.units) != set(first.units)
+    assert second.manifest["generated_at"] != first.manifest["generated_at"]
+
+
 def test_a_change_under_one_more_configuration_keeps_every_verdict(world):
     """A join row added under ss04 alone is one more unit, and no unit judged before it moves."""
     root, taken, spec, judged, first = world

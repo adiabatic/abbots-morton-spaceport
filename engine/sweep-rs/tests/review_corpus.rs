@@ -42,7 +42,7 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// The golden inputs copied into this test's own scratch directory under `target/`, cleared first, every input's modification time set to the start of 2026, before the corpus build's epoch, so the manifest's `generated_at` is the epoch.
+/// The golden inputs copied into this test's own scratch directory under `target/`, cleared first, every input's modification time set to the start of 2026, so the manifest's `generated_at` is the golden's.
 fn inputs(name: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-scratch/review-corpus-cli")

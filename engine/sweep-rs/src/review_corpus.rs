@@ -2,7 +2,7 @@
 //!
 //! **Request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `out`, the output directory; `snapshot`, the accepted snapshot's directory, which `snapshot.load` has checked, or null; `new`, the build directory; `after_font`, the new font; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes, or null; `repo_root`, which the manifest's paths are relative to; `static_dir`, the app's files; `sweep_record`, where the accept's sweep writes its record, or null; `accept_method`, the sweep method a record must name; `context`, the letters of context the candidate scan puts around a changed letter; `batch_size`, a positive count; `alphabet`, the build alphabet's code points (`alphabet.ALPHABET`), each once; `repo_head`, the manifest's `repo_head`; `commit`, the commit the snapshot stands for, which the caller finds with `git log` (`snapshot.pointer_commit`), or null, which it is when `snapshot` is; `inputs_fingerprint`, exactly the `font_inputs`, `review_code` and `static` components of `fingerprint.table_diff_values`, which hash Python sources and the rune store; and `resolved`, the snapshot's directory (null exactly when `snapshot` is), the build's directory and the before and after fonts as the caller resolved them (`Path.resolve()`). Every path is written as Python's `str(Path)` writes it. The manifest names each of those four paths relative to `repo_root` when its resolved form lies under `repo_root`, the two compared component by component as given, and otherwise as the request names it; the crate resolves no path of its own, since its file system's spelling of a path, its case on macOS among others, need not be the one Python keeps.
 //!
-//! **What this computes.** The manifest's other components: `snapshot`, the SHA-256 of the snapshot's `snapshot.json`; `tables`, the `inputs` stamp every settled configuration's windows head records, or null when one does not read or two differ (`snapshot.tables_stamp`); and `accept_sweep`, which is the record's digest when the record at `sweep_record` applies to these inputs and found texts, and `sweep_record.NO_FINDS` otherwise ([`SweepRecord`]). The table diff runs in this process ([`crate::table_diff::answer_lines`]), and so does the candidate scan ([`crate::review_units::Finder::scan`], the only fan-out, `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism). `generated_at` is the latest modification time of the build's inputs ([`generated_at`]): the after font, the build's `kern.tsv` and kerning inventory, the accept sweep's record when one with finds applies, the snapshot's `snapshot.json`, and each settled configuration's settlement and join tables and windows head, read as `datetime.fromtimestamp` reads a float timestamp, to the second, and floored at [`UNIT_ASSEMBLY_EPOCH`]. `baseline.commit` is the request's `commit`; the build runs no git.
+//! **What this computes.** The manifest's other components: `snapshot`, the SHA-256 of the snapshot's `snapshot.json`; `tables`, the `inputs` stamp every settled configuration's windows head records, or null when one does not read or two differ (`snapshot.tables_stamp`); and `accept_sweep`, which is the record's digest when the record at `sweep_record` applies to these inputs and found texts, and `sweep_record.NO_FINDS` otherwise ([`SweepRecord`]). The table diff runs in this process ([`crate::table_diff::answer_lines`]), and so does the candidate scan ([`crate::review_units::Finder::scan`], the only fan-out, `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism). `generated_at` is the latest modification time of the build's inputs ([`generated_at`]): the after font, the build's `kern.tsv` and kerning inventory, the accept sweep's record when one with finds applies, the snapshot's `snapshot.json`, and each settled configuration's settlement and join tables and windows head, read as `datetime.fromtimestamp` reads a float timestamp, to the second, and after it `-` and the first eight hexadecimal digits of the SHA-256 of what those files hold, the `font_inputs` and the `review_code`. `baseline.commit` is the request's `commit`; the build runs no git.
 //!
 //! **Output.** The shards (`units/<class>.json`, each `json.dumps(list, indent=1)` and a newline, staged to `.partial` and renamed), both fonts under `fonts/`, the static app files and, last, `manifest.json`, once every fragment and the manifest's records of them pass the contract check ([`crate::review_check`]); then the `units/*.json` files no class lists are deleted. A corpus that fails the check ends the build with the check's errors, leaving the files written before it and no new manifest. A font or static file already holding the bytes it would get is left in place, and each font and static copy appends what it did to the artifact cycle's counts file for its pass when [`OUTPUT_COUNTS_ENV`] names one, as `output_sink` counts a copy.
 //!
@@ -41,9 +41,6 @@ const MODE: &str = "table-diff";
 /// `build.BUILD_COMMAND` and `build.SERVE_COMMAND`.
 const BUILD_COMMAND: &str = "uv run python -m engine.review.build";
 const SERVE_COMMAND: &str = "uv run python -m engine.review.serve";
-
-/// The floor of `generated_at` ([`generated_at`]). The stamp is the corpus's identity: the app and the server take a verdict store stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. Bump it whenever a change to this crate re-keys units without changing any input: without the floor the stamp would not move, the land would not carry the store, and the store and an open tab's saves still on the old ids would be taken as carried onto the re-keyed corpus, leaving their verdicts on ids the corpus does not have.
-pub const UNIT_ASSEMBLY_EPOCH: &str = "2026-12-22T12:00:00Z";
 
 /// `sweep_record.RECORD_FORMAT` and `sweep_record.NO_FINDS`.
 const SWEEP_FORMAT: &str = "ams-review-accept-sweep/2";
@@ -646,8 +643,8 @@ fn mtime_second(path: &Path) -> Option<i64> {
     Some(if rounded >= 1e6 { second + 1 } else { second })
 }
 
-/// The manifest's `generated_at`: the latest modification time of the inputs that exist, as an ISO UTC time to the second, floored at [`UNIT_ASSEMBLY_EPOCH`]. Two builds of the same inputs write the same stamp, and it moves whenever an input changes.
-fn generated_at(inputs: &[PathBuf]) -> Result<String, String> {
+/// The manifest's `generated_at`: the latest modification time of the inputs that exist, as an ISO UTC time to the second, then `-` and the first eight hexadecimal digits of the SHA-256 of the name and the digest of each of those files and of `code`, the request's components that hash what the build reads and runs. The stamp is the corpus's identity: the app and the server take a verdict store stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. So two builds of the same inputs write the same stamp, and it moves whenever an input's content does, an older file put in a newer one's place included, or the code that makes the units does.
+fn generated_at(inputs: &[PathBuf], code: &[&str]) -> Result<String, String> {
     let latest = inputs
         .iter()
         .filter_map(|path| mtime_second(path))
@@ -655,13 +652,20 @@ fn generated_at(inputs: &[PathBuf]) -> Result<String, String> {
         .ok_or("none of the corpus's inputs exists")?;
     let (year, month, day) = civil(latest.div_euclid(86_400));
     let seconds = latest.rem_euclid(86_400);
-    let stamp = format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+    let mut held: Vec<Json> = Vec::new();
+    for path in inputs.iter().filter(|path| path.exists()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        held.push(Json::strs(&[name.into_owned(), file_sha256(path)?]));
+    }
+    held.push(Json::strs(code));
+    let digest = sha256_hex(Json::List(held).compact().as_bytes());
+    Ok(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z-{}",
         seconds / 3600,
         seconds / 60 % 60,
-        seconds % 60
-    );
-    Ok(stamp.max(UNIT_ASSEMBLY_EPOCH.to_owned()))
+        seconds % 60,
+        &digest[..8]
+    ))
 }
 
 /// One configuration's windows head in a build directory (`table.windows_head_path`).
@@ -1461,7 +1465,13 @@ fn write_corpus(
     let manifest = Json::Map(vec![
         ("format".into(), Json::str(MANIFEST_FORMAT)),
         ("mode".into(), Json::str(MODE)),
-        ("generated_at".into(), Json::str(generated_at(&inputs)?)),
+        (
+            "generated_at".into(),
+            Json::str(generated_at(
+                &inputs,
+                &[&request.font_inputs, &request.review_code],
+            )?),
+        ),
         ("repo_head".into(), Json::str(&request.repo_head)),
         (
             "inputs_fingerprint".into(),
@@ -1679,9 +1689,52 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&directory);
         assert_eq!(
-            generated_at(&[directory.join("gone")]).err().as_deref(),
+            generated_at(&[directory.join("gone")], &[])
+                .err()
+                .as_deref(),
             Some("none of the corpus's inputs exists")
         );
+    }
+
+    /// The stamp names the latest input's second, and moves with what an input holds or the code is while every time stays: an input replaced by an older file, or edited within one second, or a change to the units' making, is another corpus.
+    #[test]
+    fn a_stamp_moves_with_any_input() {
+        let directory = scratch("stamp");
+        let inputs = [
+            directory.join("a"),
+            directory.join("b"),
+            directory.join("c"),
+        ];
+        let put = |path: &Path, text: &str, second: u64| {
+            std::fs::write(path, text).expect("an input writes");
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| {
+                    file.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(second))
+                })
+                .expect("the time sets");
+        };
+        put(&inputs[0], "one", 1_733_700_000);
+        put(&inputs[1], "two", 1_733_600_000);
+        let stamp = |code: &str| generated_at(&inputs, &[code]).expect("a stamp");
+        let first = stamp("code");
+        assert!(
+            first.starts_with("2024-12-08T23:20:00Z-") && first.len() == 29,
+            "{first}"
+        );
+        assert_eq!(stamp("code"), first);
+        assert_ne!(stamp("other code"), first);
+        put(&inputs[1], "three", 1_733_500_000);
+        let older = stamp("code");
+        assert_ne!(older, first);
+        assert_eq!(older[..20], first[..20]);
+        put(&inputs[0], "won", 1_733_700_000);
+        assert_ne!(stamp("code"), older);
+        std::fs::remove_file(&inputs[1]).expect("an input goes");
+        assert_ne!(stamp("code"), older);
+        assert!(crate::verdict_store::safe_stamp(&first).is_ok());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A temporary directory of this test's own, cleared first.

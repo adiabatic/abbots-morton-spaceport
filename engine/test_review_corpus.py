@@ -47,7 +47,7 @@ def _copy(source: Path, target: Path) -> Path:
 
 
 def _golden_inputs(root: Path) -> Path:
-    """The crate's golden inputs copied under `root`, each modification time set to the start of 2026, before the corpus build's epoch, so the manifest's `generated_at` is the epoch."""
+    """The crate's golden inputs copied under `root`, each modification time set to the start of 2026, so the manifest's `generated_at` is the golden's."""
     for part in ("snapshot", "new", "static"):
         shutil.copytree(GOLDEN / part, root / part)
     when = 1_767_225_600
@@ -62,13 +62,16 @@ def _golden_inputs(root: Path) -> Path:
 
 
 def test_the_build_writes_the_crates_golden_corpus(tmp_path):
-    """The corpus `build.build_table_diff` writes of the crate's golden inputs is the golden corpus its command-line test holds the binary to, given the request's fingerprint components: so the request the caller writes (its paths, resolved and as given, its alphabet, its head and its commit, both of which a directory outside git leaves unknown and null) is the one that test writes by hand. The contract checker passes over it, so a golden corpus rewritten from the binary's is held to the contract as well as to the diff that rewrite shows."""
+    """The corpus `build.build_table_diff` writes of the crate's golden inputs is the golden corpus its command-line test holds the binary to, given the request's fingerprint components and the digest of them its stamp ends in: so the request the caller writes (its paths, resolved and as given, its alphabet, its head and its commit, both of which a directory outside git leaves unknown and null) is the one that test writes by hand. The contract checker passes over it, so a golden corpus rewritten from the binary's is held to the contract as well as to the diff that rewrite shows."""
     root = _golden_inputs(tmp_path.resolve())
     out = root / "out"
     build.build_table_diff(out, root / "snapshot", root / "new", repo_root=root, static_dir=root / "static")
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     manifest["inputs_fingerprint"].update(GOLDEN_COMPONENTS)
     golden = (GOLDEN / "golden" / "manifest.json").read_text(encoding="utf-8")
+    # The stamp's digest covers the request's components, so it is the golden's own here.
+    time, _digest = manifest["generated_at"].split("Z-")
+    manifest["generated_at"] = f"{time}Z-{json.loads(golden)['generated_at'].split('Z-')[1]}"
     assert json.dumps(manifest, indent=1, ensure_ascii=True) + "\n" == golden
     shards = sorted(path.name for path in (out / "units").iterdir())
     assert shards == sorted(path.name for path in (GOLDEN / "golden" / "units").iterdir())
