@@ -29,6 +29,7 @@ from engine.test_kern import (
     TEA_FULL,
     TEA_HALF,
     _alphabet,
+    roomy_alphabet,
     cell,
     realized,
     tables,
@@ -100,11 +101,12 @@ def write_sources(
     kerns: dict[str, list[dict]] | None = None,
     punctuation: str = PUNCTUATION,
     marks: tuple[str, ...] = MARKS,
+    alphabet: dict[str, dict] | None = None,
 ) -> tuple[Path, Path, Path]:
-    """Write the test alphabet's rune files with `kerns`, a registry that lists `marks` as kern glyphs, and the glyph file, and return the runes directory, the registry and the glyph file."""
+    """Write the rune files of `alphabet`, the test alphabet by default, with `kerns`, a registry that lists `marks` as kern glyphs, and the glyph file, and return the runes directory, the registry and the glyph file."""
     runes_dir = tmp_path / "runes"
     runes_dir.mkdir(parents=True, exist_ok=True)
-    for name, document in _alphabet().items():
+    for name, document in (alphabet or _alphabet()).items():
         records = (kerns or {}).get(name)
         body = {**document, "kern": records} if records else document
         (runes_dir / f"{name}.yaml").write_text(yaml.safe_dump(body, sort_keys=False))
@@ -116,8 +118,10 @@ def write_sources(
     return runes_dir, registry, glyphs_path
 
 
-def load(tmp_path: Path, kerns=None, punctuation: str = PUNCTUATION, marks=MARKS) -> ResolvedSpec:
-    runes_dir, registry, glyphs_path = write_sources(tmp_path, kerns, punctuation, marks)
+def load(
+    tmp_path: Path, kerns=None, punctuation: str = PUNCTUATION, marks=MARKS, alphabet=None
+) -> ResolvedSpec:
+    runes_dir, registry, glyphs_path = write_sources(tmp_path, kerns, punctuation, marks, alphabet)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", spec_load.SpecWarning)
         return spec_load.load_spec(runes_dir, registry, spec_load.DEFAULT_SCHEMA_DIR, glyphs_path)
@@ -675,13 +679,14 @@ class TestThePlanAndTheGates:
     def test_a_kerned_mark_is_placed_at_its_own_advance_with_no_tightening(self, tmp_path):
         spec, resolution, cells = self._kerned(tmp_path)
         records = {**resolution.realized, **cells}
-        # The quotation mark is three pixels wide, so its ink ends at x=3 and its advance is 5: at -1 the Tall ·Tea's bar stands at x=5 less the kern, clear of it, and at -2 it stands in the mark's last column.
-        clear = defects.check_kerned_breaks(frozenset(), records, {(QUOTE_CELL, TEA_FULL): -1})
-        assert clear.errors == []
-        touching = defects.check_kerned_breaks(frozenset(), records, {(QUOTE_CELL, TEA_FULL): -3})
-        assert [defect.signature for defect in touching.errors] == [
-            "contact:quotedblleft:qsTea.full:overlap:px3:kern-3"
-        ]
+        # The quotation mark is three pixels wide and its advance is 5, so the Tall ·Tea's bar stands one blank column from the mark's last column at -1, beside it at -2 and in it at -3.
+        for by, found in (
+            (-1, []),
+            (-2, ["contact:quotedblleft:qsTea.full:touch:edges3:kern-2"]),
+            (-3, ["contact:quotedblleft:qsTea.full:overlap:px3:kern-3"]),
+        ):
+            report = defects.check_kerned_breaks(frozenset(), records, {(QUOTE_CELL, TEA_FULL): by})
+            assert [defect.signature for defect in report.errors] == found
 
 
 class TestTheKeys:
@@ -816,12 +821,12 @@ class TestTheWriter:
 
 
 class MarkedTree:
-    """A repository tree under `tmp_path` holding the test alphabet, the marked registry and the glyph file, and the routes over it, handed tables whose head lists `EDGES`."""
+    """A repository tree under `tmp_path` holding the test alphabet with room after ·No (`roomy_alphabet`), the marked registry and the glyph file, and the routes over it, handed tables whose head lists `EDGES`."""
 
     def __init__(self, tmp_path: Path, kerns=None, punctuation: str = PUNCTUATION) -> None:
         self.root = tmp_path
         runes_dir, registry, self.glyphs_path = write_sources(
-            tmp_path, kerns, punctuation, ("period", "quotedblleft")
+            tmp_path, kerns, punctuation, ("period", "quotedblleft"), roomy_alphabet()
         )
         self.build_out = tmp_path / "engine" / "out" / "build"
         self.build_out.mkdir(parents=True)
@@ -830,7 +835,7 @@ class MarkedTree:
         )
         self.routes.registry = registry
         self.routes.schema_dir = spec_load.DEFAULT_SCHEMA_DIR
-        spec = load(tmp_path / "scratch", kerns, punctuation, ("period", "quotedblleft"))
+        spec = load(tmp_path / "scratch", kerns, punctuation, ("period", "quotedblleft"), roomy_alphabet())
         built = built_tables(spec, BREAK_ROWS, EDGES)
         self.routes.tables = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
 
@@ -933,19 +938,20 @@ class TestTheRoutes:
         assert tree.glyphs_path.read_text() == PUNCTUATION
 
     def test_a_mark_s_edit_goes_to_its_own_entry_and_leaves_its_group_s_list(self, tmp_path):
-        grouped = with_groups(BOTH)
+        both = BOTH.replace("by: -2", "by: -1")
+        grouped = with_groups(both)
         tree = MarkedTree(tmp_path, punctuation=grouped)
-        assert live({"values": tree.routes.values_payload()})[("quotedblleft", "qsTea")] == -2
-        status, reply = tree.set("quotedblleft", "qsTea", -1)
+        assert live({"values": tree.routes.values_payload()})[("quotedblleft", "qsTea")] == -1
+        status, reply = tree.set("quotedblleft", "qsTea", 1)
         assert (status, reply["status"]) == (200, "applied"), reply
         assert tree.glyphs_path.read_text() == with_groups(
-            BOTH, with_kern("quotedblleft", "- {right: {family: qsTea}, by: -1}\n")
+            both, with_kern("quotedblleft", "- {right: {family: qsTea}, by: 1}\n")
         )
-        assert live(reply)[("quotedblleft", "qsTea")] == -1 and live(reply)[("period", "qsTea")] == -2
-        status, reply = tree.set("quotedblleft", "qsTea", -2)
+        assert live(reply)[("quotedblleft", "qsTea")] == 1 and live(reply)[("period", "qsTea")] == -1
+        status, reply = tree.set("quotedblleft", "qsTea", -1)
         assert status == 200, reply
         assert tree.glyphs_path.read_text() == grouped, "a record that restates the group's value is dropped"
-        assert live(reply)[("quotedblleft", "qsTea")] == -2
+        assert live(reply)[("quotedblleft", "qsTea")] == -1
 
     def test_a_stale_base_for_a_mark_s_list_is_a_conflict_that_carries_the_list(self, tmp_path):
         tree = MarkedTree(tmp_path)

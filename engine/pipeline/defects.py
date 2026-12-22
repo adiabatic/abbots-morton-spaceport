@@ -2,13 +2,13 @@
 
 `run_gates` checks the decision and join tables and the realized glyph records before any font exists. Errors fail the build and flags are only reported. The build runs the build crate's port of these gates (`engine/build-rs/src/defects.rs`, in its glyph chain), and this module runs them for the scratch build (`run_build._run_defect_gates`) and checks kerned breaks for the review server's kern routes (`check_kerned_breaks`). Every defect carries a signature. A defect whose signature is in the `allow` set (the reviewed entries of `engine/contact-allow.yaml`) is reported as blessed instead of as an error or flag. The dead-policy check produces lists, not defects, and takes no allow set.
 
-A signature names its fault's size where an edit to a drawing can make the same fault worse, so an allow-list entry blesses the fault as large as it was reviewed, and a larger or a smaller one is asked about again: the pixels of a dangle (`dangle:G:exit:baseline:reach2`) and the blank between them and the rest of the letter, when there is any (`dangle:G:exit:baseline:reach2:apart1`), an anchor's distance from its ink (`anchor:G:exit:off+1`, or `no-ink`), a junction's gap (`unrealized:L:R:baseline:gap-1`, or, where a side has no ink on the junction row, the smallest gap of any row, `unrealized:L:R:baseline:unread:gap-1`), an extension (`band:L:R:baseline:3`) and the pixels of an overlap (`contact:L:R:overlap:px4`). A joined pair's contact at a row (`contact:L:R:y1`) carries none: the row either touches or does not, one more row is a finding of its own, and ink that goes on into the neighbor's is an overlap.
+A signature names its fault's size where an edit to a drawing can make the same fault worse, so an allow-list entry blesses the fault as large as it was reviewed, and a larger or a smaller one is asked about again: the pixels of a dangle (`dangle:G:exit:baseline:reach2`) and the blank between them and the rest of the letter, when there is any (`dangle:G:exit:baseline:reach2:apart1`), an anchor's distance from its ink (`anchor:G:exit:off+1`, or `no-ink`), a junction's gap (`unrealized:L:R:baseline:gap-1`, or, where a side has no ink on the junction row, the smallest gap of any row, `unrealized:L:R:baseline:unread:gap-1`), an extension (`band:L:R:baseline:3`), the pixels of an overlap (`contact:L:R:overlap:px4`), and the pixel edges a kern makes touch and the pixels it carries one letter past the other (`contact:L:R:touch:edges3:kern-1`, `contact:L:R:past:px6:kern-4`). A joined pair's contact at a row (`contact:L:R:y1`) carries none: the row either touches or does not, one more row is a finding of its own, and ink that goes on into the neighbor's is an overlap.
 
 `tables_by_config` maps each feature configuration to a `(DecisionTable, JoinTable)` pair, as `kernel_exec.build_tables` returns, or to one object that serves as both. From the decision side this module reads `cited_provenance` and each rule's `provenance`, for the dead-policy check. From the join table it reads `rows`. Each row gives `left` and `right` (a CellId, a cell label or glyph name, or None at a boundary), the join height under `join`, `junction`, or `height` (None or "break" for a break), and `extension`, the summed connector pixels on the junction.
 
 The extension-band check is coarse because a join row does not say which extend record applied. A junction with a positive summed extension is checked against every band that an extend record on either rune declares at the junction's side and height, whatever its `when:`. An extension below every band, or on a junction where no record declares a band, is an error. Any other extension outside every band is a flag.
 
-E-CONTACT places a break where the font draws it: the left glyph's compiled advance less the Senior tightening's pixel, plus the kern stage's value for the pair (`kern.KernResolution.member_values`, passed as `kern`). Only an ink overlap at a break is reported; ink that touches side by side across a break is not. A break overlaps only when a kern pulls it in, and its signature names that kern (`contact:L:R:overlap:px4:kern-2`), so an allow-list entry blesses the overlap at one value and a deeper kern of the same pair is reported again. The breaks a kern record moves that no join row records (the pairs across a ZWNJ and the ss10 overlay's pairs) are checked the same way, from the cell records `glyphs` holds and the overlay source records the stage realized (`extra_records`). A cosmetic copy (`cosmetic_glyphs`) takes its cell's place in the font under its set and kerns as its cell does, so each kerned break of a cell with a copy is checked with the copy in that cell's place too, on either side and on both.
+E-CONTACT places a break where the font draws it: the left glyph's compiled advance less the Senior tightening's pixel, plus the kern stage's value for the pair (`kern.KernResolution.member_values`, passed as `kern`). Ink that overlaps at a break is reported, and at a kerned one so is what the kern does to the ink the glyphs do not share: makes it touch, where a pixel of one has a pixel of the other directly beside, above or below it and not only at a corner, or carries the right glyph's past the left's on a row where no kern would leave it clear (`_check_kerned_ink`). A kerned break's signature names its kern (`contact:L:R:overlap:px4:kern-2`), so an allow-list entry blesses the contact at one value and another kern of the same pair is reported again. The breaks a kern record moves that no join row records (the pairs across a ZWNJ and the ss10 overlay's pairs) are checked the same way, from the cell records `glyphs` holds and the overlay source records the stage realized (`extra_records`). A cosmetic copy (`cosmetic_glyphs`) takes its cell's place in the font under its set and kerns as its cell does, so each kerned break of a cell with a copy is checked with the copy in that cell's place too, on either side and on both.
 
 The allow-list signatures no finding matched are listed (`DefectReport.unmatched_allows`) and counted in a note, and are never an error: a finding may have gone with an edit to a drawing, or its letters may be outside a narrowed alphabet. They are listed because a later edit that draws the finding again would be blessed unread.
 
@@ -337,7 +337,7 @@ def _check_band(report, allow, spec: ResolvedSpec, left: CellId, right: CellId, 
 
 
 def _check_contact(report, allow, left: GlyphRecord, right: GlyphRecord, join, kern: int = 0) -> None:
-    """Overlay the two records at their offset in the font and report ink they share as E-CONTACT. A join is placed by its anchors, and side-by-side ink at any row other than the junction row is reported too. A break is placed at the left's compiled advance plus `kern`, the kern stage's value for the pair, and only an overlap is reported. A record with an explicit advance, as a kern glyph's is (`model.KernGlyph`), is compiled at exactly that advance. A kerned break's signature ends in its kern (`contact:L:R:overlap:px4:kern-2`), so a bless covers the overlap at that kern and not at a deeper one; a join's signature and an unkerned break's carry none."""
+    """Overlay the two records at their offset in the font and report ink they share as E-CONTACT. A join is placed by its anchors, and side-by-side ink at any row other than the junction row is reported too. A break is placed at the left's compiled advance plus `kern`, the kern stage's value for the pair, and at a nonzero one ink that the kern makes touch or carries past is reported too (`_check_kerned_ink`). A record with an explicit advance, as a kern glyph's is (`model.KernGlyph`), is compiled at exactly that advance. A kerned break's signature ends in its kern (`contact:L:R:overlap:px4:kern-2`), so a bless covers the contact at that kern and not at another; a join's signature and an unkerned break's carry none."""
     if join is not None:
         if left.exit is None or right.entry is None:
             return
@@ -365,6 +365,8 @@ def _check_contact(report, allow, left: GlyphRecord, right: GlyphRecord, join, k
             error=True,
         )
     if junction_y is None:
+        if kern:
+            _check_kerned_ink(report, allow, left, right, kern, left_ink, right_ink)
         return
     for y in sorted({y for x, y in left_ink if y != junction_y and (x + 1, y) in right_ink}):
         _report(
@@ -373,6 +375,52 @@ def _check_contact(report, allow, left: GlyphRecord, right: GlyphRecord, join, k
             "E-CONTACT",
             f"contact:{left.name}:{right.name}:y{y}",
             f"{left.name} + {right.name}: off-anchor ink contact at y={y} (junction is y={junction_y})",
+            error=True,
+        )
+
+
+def _check_kerned_ink(
+    report: DefectReport,
+    allow: frozenset[str],
+    left: GlyphRecord,
+    right: GlyphRecord,
+    kern: int,
+    left_ink: frozenset[tuple[int, int]],
+    right_ink: frozenset[tuple[int, int]],
+) -> None:
+    """Report what `kern` does to the ink the two glyphs do not share, placed as the kerned break places it. A pixel of one with a pixel of the other directly beside, above or below it touches it, and a meeting of corners does not: one finding, sized by the pixel edges where the glyphs touch. A row where the right glyph's first ink stands left of the left glyph's last, and where the break would not place it so with no kern, is passed: one finding, sized by the pixels from the one to the other added over those rows."""
+    left_only, right_only = left_ink - right_ink, right_ink - left_ink
+    edges = [
+        (y, beside[1])
+        for x, y in left_only
+        for beside in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1))
+        if beside in right_only
+    ]
+    if edges:
+        _report(
+            report,
+            allow,
+            "E-CONTACT",
+            f"contact:{left.name}:{right.name}:touch:edges{len(edges)}:kern{kern:+d}",
+            f"{left.name} + {right.name}: a kern of {kern:+d} makes the ink touch at rows {sorted({y for edge in edges for y in edge})}, pixel edges shared: {len(edges)}",
+            error=True,
+        )
+
+    def distance(left_side, right_side, row: int) -> int:
+        return max(x for x, y in left_side if y == row) - min(x for x, y in right_side if y == row)
+
+    past = {
+        row: distance(left_only, right_only, row)
+        for row in sorted({y for _x, y in left_only} & {y for _x, y in right_only})
+        if distance(left_only, right_only, row) > 0 and distance(left_ink, right_ink, row) + kern <= 0
+    }
+    if past:
+        _report(
+            report,
+            allow,
+            "E-CONTACT",
+            f"contact:{left.name}:{right.name}:past:px{sum(past.values())}:kern{kern:+d}",
+            f"{left.name} + {right.name}: a kern of {kern:+d} carries the right glyph's ink past the left's at rows {list(past)}, pixels past: {sum(past.values())}",
             error=True,
         )
 
@@ -388,7 +436,7 @@ def check_kerned_breaks(
     values: Mapping[tuple[CellId, CellId], int],
     copies: Mapping[CellId, GlyphRecord] | None = None,
 ) -> DefectReport:
-    """Place each break of `values` at the left record's compiled advance plus its value and report the ink the two records share as E-CONTACT, blessed when `allow` holds its signature: the check `run_gates` makes of every kerned break, for the breaks a kern edit moves, which the review server's kern editor runs before it writes (`engine/review/kern_routes.py`). `copies` holds the cosmetic copies by the cell each redraws (`cosmetic_glyphs`), each checked in its cell's place as `run_gates` checks it."""
+    """Place each break of `values` at the left record's compiled advance plus its value and report ink that the two records share, or that the value makes touch or carries past, as E-CONTACT, blessed when `allow` holds its signature: the check `run_gates` makes of every kerned break, for the breaks a kern edit moves, which the review server's kern editor runs before it writes (`engine/review/kern_routes.py`). `copies` holds the cosmetic copies by the cell each redraws (`cosmetic_glyphs`), each checked in its cell's place as `run_gates` checks it."""
     report = DefectReport()
     for (left, right), value in values.items():
         _check_contact(report, allow, records[left], records[right], None, value)

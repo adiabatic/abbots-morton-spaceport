@@ -367,7 +367,7 @@ class TestContact:
 
 
 class TestKernedContact:
-    """A break sits at the left glyph's compiled advance (its widest row plus two blank pixels, less the Senior tightening's pixel) plus the kern stage's value, so two bars one pixel wide stand one blank column apart unkerned, touch at a kern of -1, and overlap at -2. Touching across a break is no error; an overlap is E-CONTACT."""
+    """A break sits at the left glyph's compiled advance (its widest row plus two blank pixels, less the Senior tightening's pixel) plus the kern stage's value, so two bars one pixel wide stand one blank column apart unkerned, touch at a kern of -1, and overlap at -2. Both are E-CONTACT."""
 
     def _pair(self):
         left_cell = CellId("qsIt", "sole", None, None, ())
@@ -387,13 +387,101 @@ class TestKernedContact:
         )
         return [d.signature for d in report.errors if d.code == "E-CONTACT"]
 
-    def test_a_break_overlaps_only_at_the_kern_that_pushes_ink_into_ink(self, spec):
+    def test_a_break_touches_and_then_overlaps_as_the_kern_deepens(self, spec):
         assert self._contacts(spec, 0) == []
-        assert self._contacts(spec, -1) == []
+        assert self._contacts(spec, 1) == []
+        assert self._contacts(spec, -1) == ["contact:l:r:touch:edges1:kern-1"]
         assert self._contacts(spec, -2) == ["contact:l:r:overlap:px1:kern-2"]
 
     def test_a_kerned_break_no_join_row_records_is_checked_too(self, spec):
+        assert self._contacts(spec, -1, rows=False) == ["contact:l:r:touch:edges1:kern-1"]
         assert self._contacts(spec, -2, rows=False) == ["contact:l:r:overlap:px1:kern-2"]
+
+    def test_a_kern_that_makes_unjoined_letters_touch_or_pass_names_the_kern_the_rows_and_the_size(
+        self, spec
+    ):
+        """What a kern does to the ink two unjoined letters do not share, in the build's gates and in the review server's check alike. A pixel edge where they touch, side by side or one above the other, counts and a corner does not, and a row where the right letter's ink has gone past the left's counts how far. A bless holds one kern and one size. A row that is passed with no kern is not the kern's doing, and letters that touch with no kern are left alone."""
+        left_cell, right_cell, _glyphs = self._pair()
+
+        def found(left, right, advance=None, kern=-1, allow=()):
+            glyphs = {
+                left_cell: GlyphRecord(name="l", bitmap=left, y_offset=0, advance_width=advance),
+                right_cell: GlyphRecord(name="r", bitmap=right, y_offset=0),
+            }
+            moved = {(left_cell, right_cell): kern}
+            report = defects.run_gates(
+                spec,
+                _tables(
+                    rules=[_cite_all_policy(spec)],
+                    rows=[FakeJoinRow(left=left_cell, right=right_cell, join=None)],
+                ),
+                glyphs,
+                allow=frozenset(allow),
+                kern=moved if kern else None,
+            )
+            edited = defects.check_kerned_breaks(frozenset(allow), glyphs, moved)
+            assert (edited.errors, edited.blessed) == (report.errors, report.blessed)
+            return [(d.signature, d.message) for d in report.errors]
+
+        def touch(edges, rows, kern=-1):
+            return (
+                f"contact:l:r:touch:edges{edges}:kern{kern:+d}",
+                f"l + r: a kern of {kern:+d} makes the ink touch at rows {rows}, pixel edges shared: {edges}",
+            )
+
+        def past(pixels, rows, kern=-1):
+            return (
+                f"contact:l:r:past:px{pixels}:kern{kern:+d}",
+                f"l + r: a kern of {kern:+d} carries the right glyph's ink past the left's at rows {rows}, pixels past: {pixels}",
+            )
+
+        bar = ("#", "#", "#")
+        assert found(bar, bar) == [touch(3, "[0, 1, 2]")]
+        assert found(bar, ("#", " ", "#")) == [touch(2, "[0, 2]")]
+        for stacked, rows in ((("#", " ", " "), "[1, 2]"), ((" ", " ", "#"), "[0, 1]")):
+            assert found((" ", "#", " "), stacked) == []
+            assert found((" ", "#", " "), stacked, advance=1) == [touch(1, rows)]
+        assert found(("#", "#"), (" #", "##"), advance=1) == [
+            ("contact:l:r:overlap:px1:kern-1", "l + r: ink overlap at [(0, 0)]"),
+            touch(1, "[1]"),
+        ]
+        assert found(("##", " #"), (" ", "#"), advance=1) == [touch(2, "[0, 1]"), past(1, "[0]")]
+        assert found(bar, bar, kern=-3) == [touch(3, "[0, 1, 2]", -3), past(3, "[0, 1, 2]", -3)]
+        assert found(bar, bar, kern=-4) == [past(6, "[0, 1, 2]", -4)]
+        assert found(("##", "# "), ("#", "#"), kern=-5) == [past(5, "[0, 1]", -5)]
+        assert found(("#", " "), (" ", "#"), kern=-4) == []
+        assert found(bar, bar, advance=0, kern=1) == [touch(3, "[0, 1, 2]", 1)]
+        # With no kern the right letter's ink is on the left's last column, which the kern then carries it past, or one column past it already.
+        assert found(("  #",), ("#",), advance=2, kern=-2) == [past(2, "[0]", -2)]
+        assert found(("  #",), ("#",), advance=1, kern=-2) == []
+        assert found(bar, bar, advance=1, kern=0) == []
+        for kern, entry, others in (
+            (-1, touch(3, "[0, 1, 2]"), ("touch:edges2:kern-1", "touch:edges3:kern-2")),
+            (-4, past(6, "[0, 1, 2]", -4), ("past:px5:kern-4", "past:px6:kern-5")),
+        ):
+            assert found(bar, bar, kern=kern, allow=[entry[0]]) == []
+            for other in others:
+                assert found(bar, bar, kern=kern, allow=[f"contact:l:r:{other}"]) == [entry]
+
+    def test_a_kerned_break_of_an_unsettled_cell_reads_the_kern_stage_s_record(self, spec):
+        """A kerned break can name a cell no table settles, whose record the kern stage realized. A settled cell's own record is the one read where both hold one."""
+        left_cell, right_cell, glyphs = self._pair()
+        blank = GlyphRecord(name="stale", bitmap=(" ",), y_offset=0)
+
+        def contacts(extra):
+            report = defects.run_gates(
+                spec,
+                _tables(rules=[_cite_all_policy(spec)]),
+                {left_cell: glyphs[left_cell]},
+                kern={(left_cell, right_cell): -2},
+                extra_records=extra,
+            )
+            return [d.signature for d in report.errors if d.code == "E-CONTACT"]
+
+        assert contacts({left_cell: blank, right_cell: glyphs[right_cell]}) == [
+            "contact:l:r:overlap:px1:kern-2"
+        ]
+        assert contacts(None) == []
 
     def test_a_bless_at_one_kern_does_not_cover_a_deeper_one(self, spec):
         """The signature names the kern, so the entry blessing the overlap at -2 leaves the same pair at -4 an error. The bars are three pixels wide, so both kerns overlap."""
@@ -435,6 +523,11 @@ class TestKernedContact:
         redrawn = replace(spec, registry=registry, runes=runes)
         expected = {
             -2: ["contact:l.ss06:r.ss06:overlap:px1:kern-2"],
+            -3: [
+                "contact:l.ss06:r:touch:edges1:kern-3",
+                "contact:l:r.ss06:touch:edges1:kern-3",
+                "contact:l.ss06:r.ss06:overlap:px2:kern-3",
+            ],
             -4: [
                 "contact:l.ss06:r:overlap:px1:kern-4",
                 "contact:l:r.ss06:overlap:px1:kern-4",

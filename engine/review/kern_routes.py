@@ -1054,7 +1054,7 @@ class KernRoutes:
         if report.errors:
             raise Refused(
                 "refused",
-                "the defect gate refuses the result: kerned ink would overlap",
+                "the defect gate refuses the result: kerned ink would touch, overlap or pass",
                 [(defect.code, f"[{defect.signature}]: {defect.message}") for defect in report.errors],
             )
         return spec, resolution

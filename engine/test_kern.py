@@ -159,6 +159,14 @@ def _alphabet() -> dict[str, dict]:
     }
 
 
+def roomy_alphabet() -> dict[str, dict]:
+    """The alphabet with a blank column at the right of both of ·No's drawings, so ·No's ink stays clear of the next letter's at a kern of -1 and touches it at -2: for the tests that write a kern the defect gate must take."""
+    alphabet = _alphabet()
+    for stance in alphabet["qsNo"]["stances"].values():
+        stance["bitmap"] = [f"{row} " for row in stance["bitmap"]]
+    return alphabet
+
+
 def load(
     tmp_path: Path,
     kerns: dict[str, list[dict]] | None = None,

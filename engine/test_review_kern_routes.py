@@ -29,6 +29,7 @@ from engine.test_kern import (
     UTTER,
     glyphs,
     load,
+    roomy_alphabet,
     tables,
 )
 from engine.test_review_autosave import REPO, free_port, start_server
@@ -45,11 +46,11 @@ class RowTables(dict):
 
 
 class Tree:
-    """A repository tree under `tmp_path` holding the test alphabet's rune files with `kerns`, and the routes over it, handed the tables `rows` gives (`ROWS` by default) in place of reading them from disk. The routes' journal and pass lock lie under the tree's `var/`."""
+    """A repository tree under `tmp_path` holding the rune files of the test alphabet with room after ·No (`roomy_alphabet`), with `kerns`, and the routes over it, handed the tables `rows` gives (`ROWS` by default) in place of reading them from disk. The routes' journal and pass lock lie under the tree's `var/`."""
 
     def __init__(self, tmp_path: Path, kerns: dict | None = None, rows: dict | None = None) -> None:
         self.root = tmp_path
-        self.spec = load(tmp_path, kerns)
+        self.spec = load(tmp_path, kerns, roomy_alphabet())
         self.build_out = tmp_path / "engine" / "out" / "build"
         self.build_out.mkdir(parents=True)
         self.routes = kern_routes.KernRoutes(
@@ -562,7 +563,8 @@ class TestTheWrites:
     @pytest.mark.parametrize(
         ("pair", "by", "code", "says"),
         [
-            (LOOP_FULL, -2, "E-CONTACT", "contact:qsNo.loop:qsTea.full:overlap:px6:kern-2"),
+            (LOOP_FULL, -2, "E-CONTACT", "contact:qsNo.loop:qsTea.full:touch:edges6:kern-2"),
+            (LOOP_FULL, -3, "E-CONTACT", "contact:qsNo.loop:qsTea.full:overlap:px6:kern-3"),
             (("qsNo[loop]", "qsTea[half]"), -1, "E-KERN-UNMATCHED", "matches no break"),
             (("qsNo[curl]", "qsTea[full]"), -1, "spec", "unknown stance"),
         ],
@@ -574,6 +576,7 @@ class TestTheWrites:
         status, reply = facing(tree, pair, by)
         assert (status, reply["status"]) == (422, "refused")
         assert [issue[0] for issue in reply["issues"]] == [code] and says in reply["issues"][0][1]
+        assert code != "E-CONTACT" or "touch, overlap or pass" in reply["message"]
         assert str(tmp_path / "runes") + "/qsNo.yaml" in reply["issues"][0][1] or code == "E-CONTACT"
         assert block(tree) == "" and not tree.routes.journal.path.exists()
 
@@ -604,14 +607,15 @@ class TestTheWrites:
             assert [issue[0] for issue in reply["issues"]] == ["E-CONTACT"]
             assert "contact:qsDay_qsUtter.bare.ss06:qsTea.full:overlap:px6:kern-3" in reply["issues"][0][1]
 
-    def test_a_blessed_contact_is_written(self, tmp_path):
+    @pytest.mark.parametrize(("by", "found"), [(-2, "touch:edges6"), (-3, "overlap:px6")])
+    def test_a_blessed_contact_is_written(self, tmp_path, by, found):
         tree = Tree(tmp_path)
         tree.routes.allow_path.parent.mkdir(parents=True, exist_ok=True)
         tree.routes.allow_path.write_text(
-            "- {signature: 'contact:qsNo.loop:qsTea.full:overlap:px6:kern-2', why: x}\n"
+            f"- {{signature: 'contact:qsNo.loop:qsTea.full:{found}:kern{by}', why: x}}\n"
         )
-        status, reply = facing(tree, LOOP_FULL, -2)
-        assert (status, live(reply)[LOOP_FULL]) == (200, -2)
+        status, reply = facing(tree, LOOP_FULL, by)
+        assert (status, live(reply)[LOOP_FULL]) == (200, by)
 
     @pytest.mark.parametrize(
         "body",
@@ -815,7 +819,7 @@ def test_a_real_server_writes_a_copy_of_the_runes_journals_the_change_and_undoes
     )
     (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
     (tmp_path / "alphabet").mkdir()
-    load(tmp_path / "alphabet")
+    load(tmp_path / "alphabet", alphabet=roomy_alphabet())
     rune = tmp_path / "alphabet" / "runes" / "qsNo.yaml"
     original = rune.read_bytes()
     port = free_port()

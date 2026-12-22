@@ -1,6 +1,6 @@
 //! The defect gates over the alphabet (`defects.run_gates`), which check the tables and the settled cells' glyph records before any font exists, so a drawing that cannot render what settlement decided is caught at its cell rather than in a shaped text. A gate's finding is a defect: a code, a signature and a message. A defect whose signature the reviewed allow-list (`engine/contact-allow.yaml`) holds is blessed; any other is an error, which fails the build, or a flag, which is only reported. The gates run in the order below, each with why it exists and what it reports. A height's row is read where the registry places it, as [`crate::geometry`] reads it.
 //!
-//! **A signature names its fault's size** where an edit to a drawing can make the same fault worse, so an allow-list entry blesses the fault as large as it was reviewed and a larger or a smaller one is asked about again: `reach<n>` and `apart<n>`, `off<±n>`, `gap<±n>`, a band's extension, and `px<n>`, each specified with its gate. A joined pair's contact at a row carries none: the row either touches or does not, one more row is a finding of its own, and ink that goes on into the neighbor's is an overlap.
+//! **A signature names its fault's size** where an edit to a drawing can make the same fault worse, so an allow-list entry blesses the fault as large as it was reviewed and a larger or a smaller one is asked about again: `reach<n>` and `apart<n>`, `off<±n>`, `gap<±n>`, a band's extension, `px<n>`, and `edges<n>`, each specified with its gate. A joined pair's contact at a row carries none: the row either touches or does not, one more row is a finding of its own, and ink that goes on into the neighbor's is an overlap.
 //!
 //! **E-DANGLE.** A side the cell declines keeps its base drawing's ink unless an `unjoined:` binding redraws it, and an exit declared `unjoined: safe` claims that ink is part of a stroke, not a connector left hanging toward a neighbor that is not there. For each settled cell's glyph in minting order, each of its safety checks, an exit height whose `unjoined:` is unset or `safe`: the exit row at that height must hold no connector ink reaching toward the missing neighbor ([`crate::geometry::verify_unjoined_safe`]). Signature `dangle:<glyph>:exit:<height>:reach<n>`, `n` the pixels that reach out ([`crate::geometry::reaching_ink`]), with `:apart<n>` after it when they stand clear of the rest of the letter, `n` the blank columns and rows between ([`crate::geometry::reach_apart`]); message `<cell>: declined exit at <height> has reaching ink and no unjoined binding`, where `<cell>` is the cell's `repr`. An error.
 //!
@@ -11,7 +11,7 @@
 //! - **E-UNREALIZED**: a join must close, its two strokes meeting with no blank pixel between them and no overlap. The junction gap ([`crate::geometry::junction_gap`]) at the junction's height must be 0. Signature `unrealized:<left glyph>:<right glyph>:<height>:gap<±gap>`, message `<left cell> -> <right cell> at <height>: gap <gap>, want 0`; or, when the gap cannot be read, `unrealized:<left glyph>:<right glyph>:<height>:unread:gap<±n>`, `n` the smallest gap of any row ([`crate::geometry::nearest_gap`]) and `:gap<±n>` left out when there is none, `<left cell> -> <right cell>: <why>`. An error.
 //! - **E-EXTENSION-BAND**, for a positive extension: the pixels a junction carries come from extend records, each authored with the band of lengths it allows, and a join row does not say which record applied, so the check is against every band that could have. Every extend record of the left rune whose `exit` is the height and of the right rune whose `entry` is, gives a band, its `ok` or `(by, by)`. With no band the finding is `band:<left cell>:<right cell>:<height>:<n>`, `<left cell> -> <right cell>: junction carries extension <n> but neither rune declares an extend at that side and height`, an error; with an extension outside every band it is the same signature, `<left cell> -> <right cell>: extension <n> outside every authored band <bands>`, an error below every band's low end and otherwise a flag. `<bands>` is every band, a repeated one included, sorted ascending and written `[(low, high), …]`, as `[(1, 1), (2, 3)]`.
 //!
-//! **E-CONTACT**: two glyphs the font sets side by side must not share ink, which would merge them, and two joined glyphs must touch only at their junction row. It overlays the row's two glyphs ([`crate::geometry::ink_cells`]). A join places the right glyph's entry anchor on the left's exit anchor; a break places it at the left glyph's compiled advance (its `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel) plus the kern stage's value for the pair. Shared ink is `contact:<left glyph>:<right glyph>:overlap:px<n>`, `n` the shared pixels, with `:kern<value>` (signed) after it for a kerned break, message `<left glyph> + <right glyph>: ink overlap at <the first four shared pixels>`. On a join, each row other than the junction's where the left glyph's ink sits directly left of the right glyph's is `contact:<left glyph>:<right glyph>:y<row>`, `<left glyph> + <right glyph>: off-anchor ink contact at y=<row> (junction is y=<junction>)`, in ascending row order. Errors. After the rows, every break the kern stage moves that no join row checked, in the order of the two cells' `repr`s, is overlaid the same way, its records from the settled cells or else from the kern stage's realized overlay sources and kern glyphs. A cosmetic copy ([`crate::mint`]) takes its cell's place in the font under its set and kerns as its cell does, so last, for each break the kern stage moves whose left or right cell has a copy, in the same order, the copies are overlaid at the break's value: the left copy with the right glyph, the left glyph with the right copy, and the two copies, those of them there are, each under the copy's name.
+//! **E-CONTACT**: two glyphs the font sets side by side must not share ink, which would merge them, two joined glyphs must touch only at their junction row, and a kern must not make two unjoined ones touch or carry one's stroke past the other's. It overlays the row's two glyphs ([`crate::geometry::ink_cells`]). A join places the right glyph's entry anchor on the left's exit anchor; a break places it at the left glyph's compiled advance (its `advance_width`, or its drawing's width plus 2 less the Senior tightening's pixel) plus the kern stage's value for the pair. Shared ink is `contact:<left glyph>:<right glyph>:overlap:px<n>`, `n` the shared pixels, with `:kern<value>` (signed) after it for a kerned break, message `<left glyph> + <right glyph>: ink overlap at <the first four shared pixels>`. At a kerned break two more findings read the ink the glyphs do not share. A pixel of one glyph that has a pixel of the other directly beside, above or below it touches it, and a meeting of corners does not: `contact:<left glyph>:<right glyph>:touch:edges<n>:kern<value>`, `n` the pixel edges where the glyphs touch, message `<left glyph> + <right glyph>: a kern of <value> makes the ink touch at rows [<y>, …], pixel edges shared: <n>`. A row where the right glyph's first ink stands left of the left glyph's last, and where the break would not place it so with no kern, is passed: `contact:<left glyph>:<right glyph>:past:px<n>:kern<value>`, `n` the pixels from the one to the other added over the passed rows, message `<left glyph> + <right glyph>: a kern of <value> carries the right glyph's ink past the left's at rows [<y>, …], pixels past: <n>`. The rows ascend. A break with no kern is checked for shared ink alone. On a join, each row other than the junction's where the left glyph's ink sits directly left of the right glyph's is `contact:<left glyph>:<right glyph>:y<row>`, `<left glyph> + <right glyph>: off-anchor ink contact at y=<row> (junction is y=<junction>)`, in ascending row order. Errors. After the rows, every break the kern stage moves that no join row checked, in the order of the two cells' `repr`s, is overlaid the same way, its records from the settled cells or else from the kern stage's realized overlay sources and kern glyphs. A cosmetic copy ([`crate::mint`]) takes its cell's place in the font under its set and kerns as its cell does, so last, for each break the kern stage moves whose left or right cell has a copy, in the same order, the copies are overlaid at the break's value: the left copy with the right glyph, the left glyph with the right copy, and the two copies, those of them there are, each under the copy's name.
 //!
 //! **Dead policy** reports no defect: it lists the records and unlocks no settlement fired, so a stale one is found, telling apart those that only wait for a letter the alphabet lacks. A record is exercised when its provenance (`file:path`) is cited: by a table's cited provenance or by one of its rules' provenance. For each rune in order, its refuse, prefer, extend, contract and resolve records, then for each stance its scoped entry rows, its scoped exit rows and its unlocks: an unexercised record or unlock whose `when:` has a family-constrained condition (left, right and each `then:` hop; a condition's families are its `family` and the members of each `class` it names, a registry predicate class or else the rune's own group) naming no modeled rune waits on an absent family, `<label> (partners: <the unmodeled families of those conditions, sorted, joined by ", ">)`; any other is unused, `<label>`. A record's label is its provenance, or `<rune>.policy.<kind>` without one; an unlock's its provenance or `<rune>.<stance>.unlocks.<feature>`. A scoped row whose provenance is not cited, labeled `<rune>.<stance>.<entries|exits>.<height>.scope`, waits on an absent family when every one of its conditions names families and none a modeled one, and is otherwise unused unless its label is cited.
 //!
@@ -528,6 +528,93 @@ fn advance(record: &GlyphRecord) -> i64 {
     })
 }
 
+/// A glyph's ink pixels, `(x, y)`, as a break places it.
+type Ink = BTreeSet<(i64, i64)>;
+
+/// Report the ink that a kern makes touch or carries past the other glyph's, over the two glyphs' ink as the kerned break places it.
+fn check_kerned_ink(
+    report: &mut Report,
+    allow: &HashSet<String>,
+    left: &GlyphRecord,
+    right: &GlyphRecord,
+    kern: i64,
+    (left_ink, right_ink): (&Ink, &Ink),
+) {
+    let mut edges = 0;
+    let mut touching = BTreeSet::new();
+    let mut past = 0;
+    let mut passed = BTreeSet::new();
+    let on = |ink: &Ink, row: i64| -> Vec<i64> {
+        let row = ink.iter().filter(|(_, y)| *y == row);
+        row.map(|(x, _)| *x).collect()
+    };
+    let left_only: Ink = left_ink.difference(right_ink).copied().collect();
+    let right_only: Ink = right_ink.difference(left_ink).copied().collect();
+    for (x, y) in &left_only {
+        for beside in [(x + 1, *y), (x - 1, *y), (*x, y + 1), (*x, y - 1)] {
+            if right_only.contains(&beside) {
+                edges += 1;
+                touching.extend([*y, beside.1]);
+            }
+        }
+    }
+    for y in left_only.iter().map(|(_, y)| *y).collect::<BTreeSet<_>>() {
+        let ends = |left: &Ink, right: &Ink| {
+            Some((
+                on(left, y).into_iter().max()?,
+                on(right, y).into_iter().min()?,
+            ))
+        };
+        if let (Some((last, first)), Some((whole_last, whole_first))) =
+            (ends(&left_only, &right_only), ends(left_ink, right_ink))
+            && first < last
+            && whole_first - kern >= whole_last
+        {
+            past += last - first;
+            passed.insert(y);
+        }
+    }
+    let rows = |rows: &BTreeSet<i64>| format!("{:?}", rows.iter().collect::<Vec<_>>());
+    if edges > 0 {
+        report.report(
+            allow,
+            Defect {
+                code: "E-CONTACT",
+                signature: format!(
+                    "contact:{}:{}:touch:edges{edges}:kern{kern:+}",
+                    left.name, right.name
+                ),
+                message: format!(
+                    "{} + {}: a kern of {kern:+} makes the ink touch at rows {}, pixel edges shared: {edges}",
+                    left.name,
+                    right.name,
+                    rows(&touching)
+                ),
+            },
+            true,
+        );
+    }
+    if past > 0 {
+        report.report(
+            allow,
+            Defect {
+                code: "E-CONTACT",
+                signature: format!(
+                    "contact:{}:{}:past:px{past}:kern{kern:+}",
+                    left.name, right.name
+                ),
+                message: format!(
+                    "{} + {}: a kern of {kern:+} carries the right glyph's ink past the left's at rows {}, pixels past: {past}",
+                    left.name,
+                    right.name,
+                    rows(&passed)
+                ),
+            },
+            true,
+        );
+    }
+}
+
 fn check_contact(
     report: &mut Report,
     allow: &HashSet<String>,
@@ -575,6 +662,9 @@ fn check_contact(
         );
     }
     let Some(junction_y) = junction_y else {
+        if kern != 0 {
+            check_kerned_ink(report, allow, left, right, kern, (&left_ink, &right_ink));
+        }
         return;
     };
     let rows: BTreeSet<i64> = left_ink
@@ -1192,7 +1282,7 @@ mod tests {
             .collect()
     }
 
-    /// Two bars one pixel wide, each standing at the left of its glyph, so a break between them overlaps at a kern of -2.
+    /// Two bars one pixel wide, each standing at the left of its glyph, so a break between them touches at a kern of -1, overlaps at -2, and at -3 the right bar stands past the left one and touches it from there.
     fn bars(names: [&str; 2]) -> [GlyphRecord; 2] {
         names.map(|name| record(name, &["#"], None, None))
     }
@@ -1226,9 +1316,133 @@ mod tests {
         let blank = record("stale", &[" "], None, None);
         assert_eq!(
             contacts(&gated(&[(settled.clone(), blank), (overlay.clone(), no.clone())]).errors),
-            ["contact:may:no:overlap:px1:kern-2"]
+            [
+                "contact:may:no:overlap:px1:kern-2",
+                "contact:no:may:touch:edges1:kern-3",
+                "contact:no:may:past:px1:kern-3",
+                "contact:no:no:touch:edges1:kern-1"
+            ]
         );
         assert!(contacts(&gated(&[]).errors).is_empty());
+    }
+
+    /// What a kern does to the ink two unjoined letters do not share: a pixel edge where they touch, side by side or one above the other, counts and a corner does not, and a row where the right letter's ink has gone past the left's counts how far. Each is one finding that names the kern, the rows and its size, and a bless holds one kern and one size. A row that is passed with no kern is not the kern's doing, and with no kern the gate looks for shared ink alone.
+    #[test]
+    fn a_kern_that_makes_unjoined_letters_touch_or_pass_is_an_error() {
+        let index = fixture::index();
+        let (may, no) = (
+            cell("qsMay", "loop", None, None),
+            cell("qsNo", "bare", None, None),
+        );
+        let gated =
+            |left: &[&str], right: &[&str], advance: Option<i64>, by: i64, allow: &[&str]| {
+                let mut left = record("may", left, None, None);
+                left.advance_width = advance;
+                let moved = [((0, 1), by)];
+                run_gates(
+                    View::new(&index),
+                    &Inputs {
+                        tables: &[],
+                        joins: &[joins(&[("may", "no", "break", 0)])],
+                        glyphs: &vec![
+                            (may.clone(), left),
+                            (no.clone(), record("no", right, None, None)),
+                        ],
+                        allow: &allow.iter().map(|text| (*text).to_owned()).collect(),
+                        kern_cells: &[may.clone(), no.clone()],
+                        member_values: &moved[..usize::from(by != 0)],
+                        extra_records: &[],
+                        cosmetic: &[],
+                    },
+                )
+                .expect("the gates run")
+            };
+        let found = |left: &[&str], right: &[&str], advance: Option<i64>, by: i64| -> Vec<String> {
+            gated(left, right, advance, by, &[])
+                .errors
+                .into_iter()
+                .filter(|defect| defect.code == "E-CONTACT")
+                .map(|defect| format!("{}: {}", defect.signature, defect.message))
+                .collect()
+        };
+        let touch = |edges: i64, by: i64, rows: &str| {
+            format!(
+                "contact:may:no:touch:edges{edges}:kern{by:+}: may + no: a kern of {by:+} makes the ink touch at rows {rows}, pixel edges shared: {edges}"
+            )
+        };
+        let past = |px: i64, by: i64, rows: &str| {
+            format!(
+                "contact:may:no:past:px{px}:kern{by:+}: may + no: a kern of {by:+} carries the right glyph's ink past the left's at rows {rows}, pixels past: {px}"
+            )
+        };
+        let bar = ["#", "#", "#"];
+        assert_eq!(found(&bar, &bar, None, -1), [touch(3, -1, "[0, 1, 2]")]);
+        assert_eq!(
+            found(&bar, &["#", " ", "#"], None, -1),
+            [touch(2, -1, "[0, 2]")]
+        );
+        // The left letter's one pixel is in the middle row: beside the column the right letter's stands in they meet at a corner, and in that column one is on the other.
+        for (stacked, rows) in [(["#", " ", " "], "[1, 2]"), ([" ", " ", "#"], "[0, 1]")] {
+            let middle = [" ", "#", " "];
+            assert!(found(&middle, &stacked, None, -1).is_empty());
+            assert_eq!(found(&middle, &stacked, Some(1), -1), [touch(1, -1, rows)]);
+        }
+        // The lower row shares a pixel, whose edges are the overlap's and not a touch; the upper row touches.
+        assert_eq!(
+            found(&["#", "#"], &[" #", "##"], Some(1), -1),
+            [
+                "contact:may:no:overlap:px1:kern-1: may + no: ink overlap at [(0, 0)]".to_owned(),
+                touch(1, -1, "[1]"),
+            ]
+        );
+        // The right letter stands under the left's overhang and left of its stem.
+        assert_eq!(
+            found(&["##", " #"], &[" ", "#"], Some(1), -1),
+            [touch(2, -1, "[0, 1]"), past(1, -1, "[0]")]
+        );
+        assert_eq!(
+            found(&bar, &bar, None, -3),
+            [touch(3, -3, "[0, 1, 2]"), past(3, -3, "[0, 1, 2]")]
+        );
+        assert_eq!(found(&bar, &bar, None, -4), [past(6, -4, "[0, 1, 2]")]);
+        assert_eq!(
+            found(&["##", "# "], &["#", "#"], None, -5),
+            [past(5, -5, "[0, 1]")]
+        );
+        assert!(found(&["#", " "], &[" ", "#"], None, -4).is_empty());
+        assert_eq!(found(&bar, &bar, Some(0), 1), [touch(3, 1, "[0, 1, 2]")]);
+        // With no kern the right letter's ink is on the left's last column, which the kern then carries it past, or one column past it already.
+        assert_eq!(found(&["  #"], &["#"], Some(2), -2), [past(2, -2, "[0]")]);
+        assert!(found(&["  #"], &["#"], Some(1), -2).is_empty());
+        assert!(found(&bar, &bar, Some(1), 0).is_empty());
+        for (by, entry, others) in [
+            (
+                -1,
+                "contact:may:no:touch:edges3:kern-1",
+                [
+                    "contact:may:no:touch:edges2:kern-1",
+                    "contact:may:no:touch:edges3:kern-2",
+                ],
+            ),
+            (
+                -4,
+                "contact:may:no:past:px6:kern-4",
+                [
+                    "contact:may:no:past:px5:kern-4",
+                    "contact:may:no:past:px6:kern-5",
+                ],
+            ),
+        ] {
+            let blessed = gated(&bar, &bar, None, by, &[entry]);
+            assert_eq!(contacts(&blessed.blessed), [entry]);
+            assert!(contacts(&blessed.errors).is_empty());
+            for other in others {
+                assert_eq!(
+                    contacts(&gated(&bar, &bar, None, by, &[other]).errors),
+                    [entry]
+                );
+            }
+        }
     }
 
     /// Under its set a cosmetic copy stands where its cell does at a kerned break, on either side, so a drawing that reaches further than its cell's is an overlap named by the copy, though the cells' own glyphs are clear; the check blesses by the copy's signature, and an unkerned break and a break of cells with no copy are left to the cells' own check.
@@ -1281,6 +1495,14 @@ mod tests {
         assert_eq!(
             contacts(&gated(&[], &[((0, 1), -4)], &copies[1..]).errors),
             ["contact:may:no.ss06:overlap:px1:kern-4"]
+        );
+        assert_eq!(
+            contacts(&gated(&[], &[((0, 1), -3)], &copies).errors),
+            [
+                "contact:may.ss06:no:touch:edges1:kern-3",
+                "contact:may:no.ss06:touch:edges1:kern-3",
+                "contact:may.ss06:no.ss06:overlap:px2:kern-3",
+            ]
         );
         let blessed = gated(&[both], &[((0, 1), -2)], &copies);
         assert_eq!(contacts(&blessed.blessed), [both]);
