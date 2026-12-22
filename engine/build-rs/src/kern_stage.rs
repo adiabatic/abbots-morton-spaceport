@@ -19,7 +19,7 @@ use ams_kernel::kern_breaks::Collection;
 use ams_kernel::kern_input::{
     Beside, CellGlyph, GlyphRecord, InventoryInput, KernPayload, KernRequest, Ss10Copy, TableInput,
 };
-use ams_kernel::kern_pairs::{self, BreakList, Outcome, Resolution};
+use ams_kernel::kern_pairs::{self, BreakList, FacingPair, Outcome, Resolution};
 use ams_kernel::kern_records::Records as KernRecords;
 use ams_kernel::kern_sides::{Facing, Side};
 use std::collections::BTreeMap;
@@ -59,6 +59,8 @@ pub struct Resolved {
     pub answer: String,
     /// What the kern lookup's plan reads of the resolution.
     pub sides: KernSides,
+    /// The records that decide no pair ([`undecided`]), each by its file and path, in the order the stage lists its records; none on a narrowed spec, whose alphabet can lack the pairs a record is for.
+    pub undecided: Vec<String>,
 }
 
 /// The resolution as the kern lookup's plan reads it (`kern.KernResolution.glyph_sides` and `pairs`): each side's name and face by its index, each glyph's leading and following side, in glyph name order, and each facing pair's sides and value. A glyph's sides are those of the settled cell its glyph draws, of the kern glyph it is, or, for an ss10 copy and then a cosmetic copy, of the cell it copies wherever that cell has a side (a realized overlay source among them); a later entry under one glyph name replaces an earlier one.
@@ -239,6 +241,14 @@ pub fn run(
         &position,
     );
     let classes = classes_text(&sides);
+    let undecided = if request.kern.narrowed {
+        Vec::new()
+    } else {
+        undecided(&resolution.pairs, records.classes())
+            .into_iter()
+            .map(|class| records.decider_text(class, false))
+            .collect()
+    };
     Ok(Stage::Resolved(Box::new(Resolved {
         realized,
         ss10_sources: sources,
@@ -249,7 +259,17 @@ pub fn run(
         member_values,
         answer,
         sides,
+        undecided,
     })))
+}
+
+/// Which of `classes` record classes decide none of `pairs`: every pair such a record matches takes its value from another, since a record that matches no pair at all is `E-KERN-UNMATCHED`. A record a ligature inherits decides the pairs it decides there.
+fn undecided(pairs: &[FacingPair], classes: usize) -> Vec<usize> {
+    let mut decides = vec![false; classes];
+    for (class, _) in pairs.iter().flat_map(|pair| &pair.deciders) {
+        decides[*class] = true;
+    }
+    (0..classes).filter(|class| !decides[*class]).collect()
 }
 
 /// `kern.tsv`'s text, as the module docstring says.
@@ -383,4 +403,29 @@ fn classes_text(sides: &KernSides) -> String {
     let mut text = indented(&document, 1);
     text.push('\n');
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record decides a pair whether it does so alone, beside another that asks for the same value, or through a ligature that inherits it; the rest decide none.
+    #[test]
+    fn a_record_no_pair_takes_its_value_from_is_undecided() {
+        let pair = |deciders: &[(usize, bool)]| FacingPair {
+            leading: 0,
+            following: 1,
+            by: -1,
+            deciders: deciders.to_vec(),
+            configs: vec![0],
+            members: vec![0],
+        };
+        let pairs = [
+            pair(&[(1, false), (3, false)]),
+            pair(&[]),
+            pair(&[(4, true)]),
+        ];
+        assert_eq!(undecided(&pairs, 6), [0, 2, 5]);
+        assert!(undecided(&[], 0).is_empty());
+    }
 }

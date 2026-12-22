@@ -46,7 +46,7 @@
 //!
 //! # The lines
 //!
-//! On stderr, each written whole as it happens: every `[warn] the feature text: <warning>` of the feature compiler; then, when a policy record, a `from:` or `toward:` scope or an unlock is exercised by no window, one `[warn]` line that names the first of them and counts the rest, which `unused_records` in the summary lists whole; and with `--timings` the build's console lines, in `engine/tools/console.py`'s format: `[phase] <name>` as each phase starts; the chain's own `[t]` lines after its stages ([`crate::glyph_chain`]); `[t] glyph_chain <secs>s facing_pairs=<n> kern_rules=<n> rss_gb=<peak>` (no kern rule for a refused emission); `[t] font_intent <secs>s`; `[t] readback <secs>s` with the commit, the settlement lookup's figures and the peak, written before a report that does not pass ends the run; and `[t] kern_inventory <secs>s kept=true`, or `facing_pairs=<n> texts=<n> settled=<n>`, each source's count and the peak. A peak is this process's resident peak when the line is written ([`crate::peak`]), the highest of every phase so far and no phase's own, left out where it cannot be read.
+//! On stderr, each written whole as it happens: every `[warn] the feature text: <warning>` of the feature compiler; then, when a policy record, a `from:` or `toward:` scope or an unlock is exercised by no window, one `[warn]` line that names the first of them and counts the rest, which `unused_records` in the summary lists whole; when a kern record decides no pair, one `[warn]` line that names every such record; and with `--timings` the build's console lines, in `engine/tools/console.py`'s format: `[phase] <name>` as each phase starts; the chain's own `[t]` lines after its stages ([`crate::glyph_chain`]); `[t] glyph_chain <secs>s facing_pairs=<n> kern_rules=<n> rss_gb=<peak>` (no kern rule for a refused emission); `[t] font_intent <secs>s`; `[t] readback <secs>s` with the commit, the settlement lookup's figures and the peak, written before a report that does not pass ends the run; and `[t] kern_inventory <secs>s kept=true`, or `facing_pairs=<n> texts=<n> settled=<n>`, each source's count and the peak. A peak is this process's resident peak when the line is written ([`crate::peak`]), the highest of every phase so far and no phase's own, left out where it cannot be read.
 //!
 //! # The answer
 //!
@@ -870,6 +870,17 @@ impl<'w> Lines<'w> {
             None => Ok(()),
         }
     }
+
+    /// The line that names the kern records that decide no pair ([`crate::kern_stage::Resolved`]'s `undecided`), when there are any.
+    fn undecided_kern(&mut self, records: &[String]) -> Result<(), String> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        self.write(&format!(
+            "[warn] another record decides every pair these kern records match, so they change nothing: {}\n",
+            records.join(", ")
+        ))
+    }
 }
 
 /// How many unused records the line names before it counts the rest: a build of a few runes leaves most of the others' records unused.
@@ -1245,6 +1256,7 @@ fn chain_phase(
         lines.warn(warning)?;
     }
     lines.unused_records(&summary)?;
+    lines.undecided_kern(&resolved.undecided)?;
     let view = View::new(index);
     let compile = request.compile();
     let intent = read_back::Sources::new(
@@ -2466,7 +2478,7 @@ mod tests {
         assert!(!file.exists());
     }
 
-    /// Without `--timings` only the feature compiler's warnings are written; with it, each line in the console's format, a tail that is empty adding nothing.
+    /// Without `--timings` only the warnings are written, one of them naming every kern record that decides nothing and none when each decides something; with it, each line in the console's format, a tail that is empty adding nothing.
     #[test]
     fn the_lines_are_the_console_s() {
         let mut quiet: Vec<u8> = Vec::new();
@@ -2475,9 +2487,16 @@ mod tests {
         lines.timing("readback", 1.26, "commit=1").expect("written");
         lines.chain("[t] kern 0.1s\n").expect("written");
         lines.warn("a warning").expect("written");
+        lines.undecided_kern(&[]).expect("nothing to write");
+        lines
+            .undecided_kern(&[
+                "qsAh.yaml:kern[21]".to_owned(),
+                "qsOy.yaml:kern[14]".to_owned(),
+            ])
+            .expect("written");
         assert_eq!(
             String::from_utf8(quiet).expect("UTF-8"),
-            "[warn] the feature text: a warning\n"
+            "[warn] the feature text: a warning\n[warn] another record decides every pair these kern records match, so they change nothing: qsAh.yaml:kern[21], qsOy.yaml:kern[14]\n"
         );
         let mut timed: Vec<u8> = Vec::new();
         let mut lines = Lines::new(&mut timed, true);

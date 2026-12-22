@@ -1,4 +1,4 @@
-//! `ams-build after-tables` through its command line ([its module docs](../src/after_tables.rs) specify the request, the run, the lines and the answer), over the kern inventory's `mini-kernable` fixture (`tests/fixtures/kern-inventory/mini-kernable/`: `engine/test_glyph_chain_exec.py`'s `kernable_spec`, its tables under `default` and `ss03`, its Manual page and its glyph-name map), compiled with a small glyph store: the files a run writes and the order it writes them in, held to what `glyph-chain`, `readback` and `kern-inventory` write and answer over the same inputs, each in a process of its own; what a second run keeps and counts; each refusal's class, message, phases and the files written before it; the lines; the answer's form; and the requests and command lines it refuses.
+//! `ams-build after-tables` through its command line ([its module docs](../src/after_tables.rs) specify the request, the run, the lines and the answer), over the kern inventory's `mini-kernable` fixture (`tests/fixtures/kern-inventory/mini-kernable/`: `engine/test_glyph_chain_exec.py`'s `kernable_spec`, its tables under `default` and `ss03`, its Manual page and its glyph-name map), compiled with a small glyph store: the files a run writes and the order it writes them in, held to what `glyph-chain`, `readback` and `kern-inventory` write and answer over the same inputs, each in a process of its own; what a second run keeps and counts; each refusal's class, message, phases and the files written before it; the lines, the one that names the kern records that decide nothing among them; the answer's form; and the requests and command lines it refuses.
 //!
 //! A report that does not pass, a sidecar that does not cover the font and a sidecar read-back refuses are reached only by changing the plan or the sidecar between the emission and read-back, inside the one process, so the module's unit tests hold those. They hold the order of a run's writes too, by the sequence the writers record as they write, since two files' modification times can tie.
 //!
@@ -683,6 +683,43 @@ fn refusing(run: &Run) -> (Value, bool) {
     let stays = run.out(LEFTOVER).exists();
     let _ = std::fs::remove_file(run.out(LEFTOVER));
     (answered, stays)
+}
+
+/// A kern record that decides none of the pairs it matches is named in a line of its own on stderr, after the line for the records no window uses, by its file and its path, and the run answers its summary as ever; the two narrower records that decide them between them are not named. On a narrowed spec that line is not written, since the pairs a record is for can be missing from its alphabet.
+#[test]
+fn a_kern_record_that_decides_nothing_is_named_on_stderr() {
+    let lines = |name: &str, narrowed: bool| {
+        let mut run = Run::whole(name);
+        let record = |index: usize, families: &[&str]| {
+            let mut record = kern_record(Value::Null);
+            record["right"]["family"] = json!(families);
+            record["provenance"][1] = json!(format!("kern[{index}]"));
+            record
+        };
+        run.request["chain"]["kern"]["runes"]["qsIt"]["records"] = json!([
+            record(0, &["qsTea_qsOy", "qsOy"]),
+            record(1, &["qsTea_qsOy"]),
+            record(2, &["qsOy"]),
+        ]);
+        run.request["chain"]["kern"]["narrowed"] = json!(narrowed);
+        let output = run.run(&[]);
+        let answered = answer(&output);
+        assert!(
+            answered["summary"].is_object(),
+            "{name}: {}",
+            answered["refused"]
+        );
+        text(&output.stderr)
+    };
+    assert_eq!(
+        lines("undecided-kern", false),
+        unused_records_line()
+            + "[warn] another record decides every pair these kern records match, so they change nothing: glyph_data/runes/qsIt.yaml:kern[0]\n"
+    );
+    assert_eq!(
+        lines("undecided-kern-narrowed", true),
+        unused_records_line()
+    );
 }
 
 /// What the chain refuses before any of its stages writes: a stamp its heads do not carry, a glyph file's document that is a list, the kern stage's authoring error and its broken invariant. Nothing is written, no phase ends, and the kern stage's refusals come after the two stages the chain timed.
