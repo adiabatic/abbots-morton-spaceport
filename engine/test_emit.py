@@ -527,6 +527,15 @@ class TestEmitGpos:
         for y in (0, 5, 6, 8):
             assert f"lookup qs_cursive_y{y} {{" in curs
 
+    def test_a_height_with_no_curs_lookup_is_refused(self, spec, glyphs):
+        """An anchor at a height `CURS_HEIGHT_YS` does not list would get no lookup, so the emitter refuses it."""
+        cell = CellId("qsMay", "loop", None, "x-height", ())
+        raised = replace(glyphs[cell], exit=(5, 7))
+        with pytest.raises(
+            emit_gsub.EmitError, match=r"a cursive exit at \(5, 7\): CURS_HEIGHT_YS lists 0, 5"
+        ):
+            emit_gpos.cursive_registrations({**glyphs, cell: raised}, spec=spec)
+
     def test_anchor_coordinates_in_the_drawn_frame(self, spec, glyphs):
         curs = emit_gpos.emit_gpos(glyphs, spec=spec)
         record = glyphs[CellId("qsMay", "loop", None, "x-height", ())]
@@ -627,6 +636,37 @@ class TestLateFormationGuardLines:
         guarded, _plain, _ignores, _rows, _pairs = emit_gsub._formation_lines(spec, registry, guard_verdicts)
         utter_second = [line for line in guarded if "qsDay' qsUtter' qsUtter" in line]
         assert utter_second == []
+
+    def test_a_guarded_sequence_that_begins_another_is_refused(self, spec):
+        """Every guarded ligature's rows invoke one nested ligature lookup, where the longest ligature that matches forms, so the emitter refuses a guarded sequence that begins another guarded one's, whichever ligature comes first. The guarded lookup runs before the plain one, so it refuses a guarded sequence that begins a plain one's too; a plain sequence may begin a guarded one's."""
+        parts = ("qsDay", "qsUtter", "qsTea")
+        longer = replace(spec.runes["qsTea_qsOy"], sequence=parts)
+        spec = replace(spec, runes={**spec.runes, "qsTea_qsOy": longer})
+
+        def formed(guarded: set[str]):
+            verdicts = defaultdict(bool)
+            letters = [name for name, rune in spec.runes.items() if not rune.sequence]
+            for name in guarded:
+                for second in [RightToken("letter", name) for name in letters] + [
+                    EDGE,
+                    SPACE,
+                    ZWNJ,
+                    NAMER_DOT,
+                ]:
+                    verdicts[(name, RightToken("letter", "qsLow"), second)] = True
+            return emit_gsub._formation_lines(spec, emit_gsub._ClassRegistry(), verdicts)
+
+        formed({"qsTea_qsOy"})
+        with pytest.raises(
+            emit_gsub.EmitError,
+            match=r"qsDay_qsUtter \(qsDay qsUtter\) begins the plain one of qsTea_qsOy \(qsDay qsUtter qsTea\)",
+        ):
+            formed({"qsDay_qsUtter"})
+        with pytest.raises(
+            emit_gsub.EmitError,
+            match=r"qsDay_qsUtter \(qsDay qsUtter\) begins that of qsTea_qsOy \(qsDay qsUtter qsTea\)",
+        ):
+            formed({"qsDay_qsUtter", "qsTea_qsOy"})
 
     def test_emission_reads_one_crate_sweep(self, spec, glyphs, guard_verdicts, monkeypatch):
         """`emit_gsub` calls `kernel_exec.guard_sweep` once per spec and reads every guarded row from that result, instead of calling it per ligature or per window."""

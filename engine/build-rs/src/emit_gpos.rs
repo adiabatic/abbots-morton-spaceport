@@ -1,6 +1,6 @@
 //! GPOS emission, as `engine/pipeline/emit_gpos.py` writes it (its module docstring says why the kern lookup is a chained-context lookup with an adjacent rule and a one-ZWNJ rule for each kerned case): the `curs` feature's cursive lookups, one for each height of [`CURS_HEIGHT_YS`] that has anchors, the registrations read-back checks them against, and the kern lookup's plan and text.
 //!
-//! **Cursive registrations** (`emit_gpos.cursive_registrations`). Each glyph of the settled cells, the raw glyphs, the copies and the cosmetic copies, in that order, registers at each height of [`CURS_HEIGHT_YS`] where it has an entry (its coverage-only entry when it has no live one) or an exit, each anchor in font units, `((x + 1) × 50, y × 50)`, and a later glyph of one name replaces an earlier one's pair. Then every locked cell, one whose adjustments hold `locked`, registers `(None, None)` at each height where one of its rune's stances declares an entry row, unless it has a pair there already. The `curs` text lists each height's registrations by glyph name and leaves out a height with none.
+//! **Cursive registrations** (`emit_gpos.cursive_registrations`). Each glyph of the settled cells, the raw glyphs, the copies and the cosmetic copies, in that order, registers at each height of [`CURS_HEIGHT_YS`] where it has an entry (its coverage-only entry when it has no live one) or an exit, each anchor in font units, `((x + 1) × 50, y × 50)`, and a later glyph of one name replaces an earlier one's pair. Then every locked cell, one whose adjustments hold `locked`, registers `(None, None)` at each height where one of its rune's stances declares an entry row, unless it has a pair there already. The `curs` text lists each height's registrations by glyph name and leaves out a height with none. A registry that declares a height [`CURS_HEIGHT_YS`] does not list is refused, and so is a glyph whose entry, coverage-only entry or exit lies at one: the `curs` text would leave the registration out, and the font would never join there.
 //!
 //! **The kern lookup** (`emit_gpos.kern_plan`). The leading sides whose rows (each following side with its value in font units, over the facing pairs whose value is not 0) are the same form one group; the groups come in the order of their leading sides' names, sorted, and each group's rules in the order of their values: for each value, one rule from the group's glyphs to the glyphs of the following sides that take it. A glyph's sides are the kern stage's (`kern.KernResolution.glyph_sides`, [`crate::kern_stage::KernSides`]). A rule would move a join, and the plan is refused with `emit_gpos.KernPlanError`'s message, when a settled cell's glyph it adjusts has an exit anchor or one it reads after the adjusted glyph has an entry anchor, live or coverage-only. A pair's value past a kern value's 16 bits is refused too, naming its sides; the rune schema's bound on `by` keeps a rune file's record far inside it.
 
@@ -17,7 +17,7 @@ use crate::view::{Cell, View};
 pub const PIXEL: i64 = 50;
 /// `emit_gpos.INK_X_OFFSET`.
 pub const INK_X_OFFSET: i64 = 1;
-/// `emit_gpos.CURS_HEIGHT_YS`.
+/// `emit_gpos.CURS_HEIGHT_YS`: the heights, in pixels, of the `curs` lookups, in their order, which are the registry's `heights`. [`cursive_registrations`] refuses a registry with another, and an anchor at another.
 pub const CURS_HEIGHT_YS: [i64; 4] = [0, 5, 6, 8];
 const ZWNJ_GLYPH: &str = "uni200C";
 /// `emit_gpos.KERN_LOOKUP` and `emit_gpos.KERN_FEATURE`.
@@ -53,13 +53,47 @@ fn pair_repr((x, y): (i64, i64)) -> String {
     format!("({x}, {y})")
 }
 
-/// The registrations of `glyphs`, in the order the module docstring gives, as the module docstring says.
-pub fn cursive_registrations(view: View<'_>, glyphs: &[(&Cell, &GlyphRecord)]) -> Registrations {
+/// The registrations of `glyphs`, in the order the module docstring gives, as the module docstring says, or the message of its refusal.
+pub fn cursive_registrations(
+    view: View<'_>,
+    glyphs: &[(&Cell, &GlyphRecord)],
+) -> Result<Registrations, String> {
+    let listed = || {
+        let heights: Vec<String> = CURS_HEIGHT_YS.iter().map(i64::to_string).collect();
+        format!(
+            "CURS_HEIGHT_YS lists {}, and no curs lookup is written for another",
+            heights.join(", ")
+        )
+    };
+    if let Some((name, y)) = view
+        .heights()
+        .into_iter()
+        .find(|(_, y)| !CURS_HEIGHT_YS.contains(y))
+    {
+        return Err(format!(
+            "the registry's height {name} is at y {y}: {}",
+            listed()
+        ));
+    }
     let mut per_height: Registrations = CURS_HEIGHT_YS
         .iter()
         .map(|y| (*y, BTreeMap::new()))
         .collect();
     for (_, record) in glyphs {
+        for (side, anchor) in [
+            ("a cursive entry", record.entry),
+            ("a coverage-only entry", record.entry_curs_only),
+            ("a cursive exit", record.exit),
+        ] {
+            if let Some((x, y)) = anchor.filter(|(_, y)| !CURS_HEIGHT_YS.contains(y)) {
+                return Err(format!(
+                    "{} carries {side} at {}: {}",
+                    record.name,
+                    pair_repr((x, y)),
+                    listed()
+                ));
+            }
+        }
         for y in CURS_HEIGHT_YS {
             let entry = match (record.entry, record.entry_curs_only) {
                 (Some(entry), _) if entry.1 == y => Some(entry),
@@ -96,7 +130,7 @@ pub fn cursive_registrations(view: View<'_>, glyphs: &[(&Cell, &GlyphRecord)]) -
             }
         }
     }
-    per_height
+    Ok(per_height)
 }
 
 fn anchor_text(anchor: Anchor) -> String {
@@ -473,7 +507,8 @@ mod tests {
         ];
         let glyphs: Vec<(&Cell, &GlyphRecord)> =
             cells.iter().map(|(cell, record)| (cell, record)).collect();
-        let registrations = cursive_registrations(View::new(&index), &glyphs);
+        let registrations =
+            cursive_registrations(View::new(&index), &glyphs).expect("listed heights");
         assert_eq!(
             registrations.keys().copied().collect::<Vec<_>>(),
             [0, 5, 6, 8]
@@ -498,6 +533,45 @@ mod tests {
         assert_eq!(
             emit_curs(&registrations),
             "feature curs {\n    lookup qs_cursive_y0 {\n        pos cursive qsIt.sole.en-y5.ex-y0 <anchor NULL> <anchor 100 0>;\n        pos cursive qsTea.full.locked <anchor NULL> <anchor NULL>;\n        pos cursive qsTea.ss03.noentry <anchor NULL> <anchor NULL>;\n    } qs_cursive_y0;\n    lookup qs_cursive_y5 {\n        pos cursive qsIt.sole.en-y5.ex-y0 <anchor 50 250> <anchor NULL>;\n        pos cursive qsTea.full.locked <anchor NULL> <anchor NULL>;\n        pos cursive qsTea.half.ex-y5 <anchor NULL> <anchor 200 250>;\n        pos cursive qsTea.ss03.noentry <anchor NULL> <anchor NULL>;\n    } qs_cursive_y5;\n    lookup qs_cursive_y8 {\n        pos cursive qsTea.full.locked <anchor NULL> <anchor NULL>;\n        pos cursive qsTea.half.ex-y5 <anchor 50 400> <anchor NULL>;\n        pos cursive qsTea.ss03.noentry <anchor NULL> <anchor NULL>;\n    } qs_cursive_y8;\n} curs;\n"
+        );
+    }
+
+    /// An anchor at a height no `curs` lookup is written for is refused, whichever side it is on, and so is a registry that declares such a height, so no registration is left out of the font.
+    #[test]
+    fn a_height_with_no_curs_lookup_is_refused() {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mini-spec.json"
+        ))
+        .expect("readable");
+        let index = |text: &str| {
+            ams_kernel::index::SpecIndex::new(ams_kernel::parse::parse_spec(text).expect("parses"))
+        };
+        let mini = index(&text);
+        let it = cell("qsIt", "sole", None, None);
+        let mut records = [record("qsIt.a"), record("qsIt.b"), record("qsIt.c")];
+        records[0].entry = Some((0, 7));
+        records[1].entry_curs_only = Some((0, 7));
+        records[2].exit = Some((1, 7));
+        for (held, side) in records.iter().zip([
+            "qsIt.a carries a cursive entry at (0, 7)",
+            "qsIt.b carries a coverage-only entry at (0, 7)",
+            "qsIt.c carries a cursive exit at (1, 7)",
+        ]) {
+            assert_eq!(
+                cursive_registrations(View::new(&mini), &[(&it, held)]),
+                Err(format!(
+                    "{side}: CURS_HEIGHT_YS lists 0, 5, 6, 8, and no curs lookup is written for another"
+                ))
+            );
+        }
+        let mut raised: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        raised["registry"]["heights"]["baseline"] = serde_json::json!(1);
+        let raised = index(&raised.to_string());
+        let refusal = cursive_registrations(View::new(&raised), &[]).expect_err("refused");
+        assert!(
+            refusal.starts_with("the registry's height baseline is at y 1: "),
+            "{refusal}"
         );
     }
 

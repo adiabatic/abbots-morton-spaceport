@@ -82,6 +82,16 @@ impl<'s> View<'s> {
             .map(|(_, y)| *y)
     }
 
+    /// Each height's name and glyph-space y, `registry.heights`, in its order.
+    pub fn heights(&self) -> Vec<(&'s str, i64)> {
+        self.index
+            .registry()
+            .heights
+            .iter()
+            .map(|(name, y)| (self.text(*name), *y))
+            .collect()
+    }
+
     /// Every registered feature's name, `registry.features`, in its order.
     pub fn features(&self) -> Vec<&'s str> {
         self.index

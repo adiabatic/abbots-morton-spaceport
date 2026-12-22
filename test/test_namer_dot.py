@@ -91,6 +91,16 @@ def test_namer_dot_lowers_after_a_zwnj_that_follows_an_orthodox_letter(variant: 
 
 
 @pytest.mark.parametrize("variant", _PROPORTIONAL)
+@pytest.mark.parametrize("prefix", ["", " ", "a", PEA, NO])
+@pytest.mark.parametrize("short", [NO, IT])
+def test_namer_dot_stays_plain_before_a_zwnj(variant: str, prefix: str, short: str) -> None:
+    # A ZWNJ after the dot parts it from the word, so the dot starts no word and keeps its height, whatever comes before it. HarfBuzz reads a rule's context through a ZWNJ unless the rule names it, so without the lookup's first row the dot would lower for the Short letter past the ZWNJ.
+    names = _shape(variant, prefix + DOT + ZWNJ + short)
+    assert LOWERED not in names
+    assert names.count(PLAIN) == 1
+
+
+@pytest.mark.parametrize("variant", _PROPORTIONAL)
 def test_consecutive_names(variant: str) -> None:
     # In ·Bay·No the first dot precedes a Deep letter and stays plain, and the second precedes a Short letter and lowers. A Quikscript letter before a namer dot does not block the substitution.
     names = _shape(variant, DOT + BAY + DOT + NO)

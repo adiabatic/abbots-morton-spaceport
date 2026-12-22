@@ -581,6 +581,70 @@
     "description": "full: List, after the plain formation lookup's first ligature, one whose components extend its own, which a shaper, forming the first ligature of the set that matches, never forms."
   },
   {
+    "name": "full-guarded-formation-longer",
+    "font": "f52377eb784274dc",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full: Add, to the ligature lookup the first guarded formation row invokes, a ligature whose components are the row's and one more \u00b7Tea, which a shaper, not held to the glyphs the row matched, forms in the row's place before a \u00b7Tea.",
+    "expect": {
+      "pass": false,
+      "named": {
+        "formation guarded: row 0 ": [
+          "formation guarded: row 0 (qsDay qsUtter) resolves through lookup 6, which also forms qsDay qsUtter qsTea, a ligature a shaper takes in the row's place"
+        ]
+      },
+      "lines": [
+        [
+          "formation guarded: row 7 ",
+          "also forms qsDay qsUtter qsTea"
+        ]
+      ]
+    }
+  },
+  {
+    "name": "full-namer-guard-after-pea",
+    "font": "8d402f2aef10b2e7",
+    "bold": null,
+    "plan": "d241d262fd8383d0",
+    "variation_sequences": [
+      [
+        65025,
+        [
+          [
+            58962,
+            "qsTea.half"
+          ]
+        ]
+      ]
+    ],
+    "coverage": null,
+    "intent": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "full: Hold the namer dot's guard row, which keeps a dot before a ZWNJ from lowering, to a dot after \u00b7Pea.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "namer dot: the guard row holds only after [{qsPea}], expected no backtrack"
+      ]
+    }
+  },
+  {
     "name": "full-kern-split",
     "font": "7b61ac7174e7e2b0",
     "bold": null,
@@ -1374,6 +1438,43 @@
       "pass": false,
       "lines": [
         "cursive y0: qsTea.full.en-y0 is anchored ((50, 0), None), expected ((-1, -1), (-1, -1))"
+      ]
+    }
+  },
+  {
+    "name": "undispatched-plan-unlisted-height",
+    "font": "603207ba260543c7",
+    "bold": null,
+    "plan": "8d02372b66e15fc5",
+    "variation_sequences": [],
+    "coverage": null,
+    "intent": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched against a plan: Register an exit of the first cursive glyph at y 7, a height the emitters write no `curs` lookup for, so the font lacks a registration the plan has.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "curs registration: curs carries 3 lookups [0, 1, 2], expected one per anchored height [0, 5, 7, 8]"
+      ]
+    }
+  },
+  {
+    "name": "undispatched-plan-unknown-stage",
+    "font": "603207ba260543c7",
+    "bold": null,
+    "plan": "232b5e66cd8f3cfa",
+    "variation_sequences": [],
+    "coverage": null,
+    "intent": null,
+    "refused": null,
+    "source": "make_readback_fixtures.py",
+    "description": "undispatched against a plan: Name the settlement stage `qs_settled` among the plan's calt stages, a stage read-back has no check for, which leaves the plan's settlement rules under no stage.",
+    "expect": {
+      "pass": false,
+      "divergences": [
+        "calt stage qs_settled: read-back knows no such stage, so nothing holds its lookup to the plan",
+        "calt stage qs_settle: the plan has rows for it and does not name it among its stages ['qs_formation', 'qs_zwnj', 'qs_settled', 'qs_namer_dot_word_start']"
       ]
     }
   },

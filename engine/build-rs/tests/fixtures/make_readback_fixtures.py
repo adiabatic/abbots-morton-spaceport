@@ -420,6 +420,35 @@ def _ligature_prefix_first(font, plan: Plan) -> None:
     sets[first].append(longer)
 
 
+def _guarded_formation_longer(font, plan: Plan) -> None:
+    """Add, to the ligature lookup the first guarded formation row invokes, a ligature whose components are the row's and one more ·Tea, which a shaper, not held to the glyphs the row matched, forms in the row's place before a ·Tea."""
+    ot = gsub_rules.ot()
+    lookups = font["GSUB"].table.LookupList.Lookup
+    row = next(row for row in plan.gsub.formation_guarded_rows if row.ligature is not None)
+    guarded = _inner(lookups[_stage(font, plan, "qs_formation_guarded")].SubTable[0])
+    assert guarded.Format == 1
+    rules = guarded.ChainSubRuleSet[guarded.Coverage.glyphs.index(row.sequence[0])].ChainSubRule
+    nested = next(rule.SubstLookupRecord[0].LookupListIndex for rule in rules if rule.SubstLookupRecord)
+    held = _inner(lookups[nested].SubTable[0]).ligatures[row.sequence[0]]
+    longer = ot.Ligature()
+    longer.Component = [*row.sequence[1:], "qsTea"]
+    longer.CompCount = len(longer.Component) + 1
+    longer.LigGlyph = "qsTea_qsOy"
+    held.insert(0, longer)
+
+
+def _namer_guard_after_pea(font, plan: Plan) -> None:
+    """Hold the namer dot's guard row, which keeps a dot before a ZWNJ from lowering, to a dot after ·Pea."""
+    ot = gsub_rules.ot()
+    coverage = ot.Coverage()
+    coverage.glyphs = ["qsPea"]
+    lookup = font["GSUB"].table.LookupList.Lookup[_stage(font, plan, "qs_namer_dot_word_start")]
+    guard = _inner(lookup.SubTable[0])
+    assert guard.Format == 3 and guard.LookAheadCoverage[0].glyphs == ["uni200C"]
+    guard.BacktrackCoverage = [coverage]
+    guard.BacktrackGlyphCount = 1
+
+
 def _feature_split(table: str, tag: str) -> Callable[[Any, Plan], None]:
     def split(font, _plan: Plan) -> None:
         layout = font[table].table
@@ -664,6 +693,8 @@ FONT_CORRUPTIONS: tuple[Corruption, ...] = (
         _ligature_prefix_first,
         "the ligature set of qsTea lists a ligature after one whose components are a prefix of its own",
     ),
+    Corruption("full-guarded-formation-longer", "full", _guarded_formation_longer),
+    Corruption("full-namer-guard-after-pea", "full", _namer_guard_after_pea),
     Corruption(
         "full-kern-split",
         "full",
@@ -884,9 +915,23 @@ def _plan_displaced(plan: Plan) -> Plan:
     return plan._replace(cursive=displaced)
 
 
+def _plan_unlisted_height(plan: Plan) -> Plan:
+    """Register an exit of the first cursive glyph at y 7, a height the emitters write no `curs` lookup for, so the font lacks a registration the plan has."""
+    glyph = min(name for registrations in plan.cursive.values() for name in registrations)
+    return plan._replace(cursive={**plan.cursive, 7: {glyph: (None, (150, 350))}})
+
+
+def _plan_unknown_stage(plan: Plan) -> Plan:
+    """Name the settlement stage `qs_settled` among the plan's calt stages, a stage read-back has no check for, which leaves the plan's settlement rules under no stage."""
+    stages = tuple("qs_settled" if name == "qs_settle" else name for name in plan.gsub.calt_stages)
+    return plan._replace(gsub=dataclasses.replace(plan.gsub, calt_stages=stages))
+
+
 PLAN_CORRUPTIONS = (
     ("undispatched-plan-retargeted", _plan_retargeted),
     ("undispatched-plan-displaced", _plan_displaced),
+    ("undispatched-plan-unlisted-height", _plan_unlisted_height),
+    ("undispatched-plan-unknown-stage", _plan_unknown_stage),
 )
 
 

@@ -173,6 +173,8 @@ def _formation_lines(
     - Blocked before every boundary but not before some letters (a partly blocked follower): two-slot forming rows for the released letters, after a ZWNJ-explicit two-slot `ignore sub` and before a one-slot `ignore sub` that matches anything, text edge included.
     - Blocked before some boundaries but not others: EmitError, because the lookup cannot express it.
 
+    A guarded ligature whose sequence begins another's, guarded or plain, is an EmitError too (`_refuse_a_shared_longer_ligature`).
+
     ZWNJ-explicit forming rows come before the `ignore sub` rows because HarfBuzz skips default-ignorables in contextual matching. Without them a guard class could match across a ZWNJ that the model treats as a boundary.
     """
     from engine.pipeline.settle import EDGE, NAMER_DOT, SPACE, ZWNJ
@@ -256,7 +258,26 @@ def _formation_lines(
             ignores.append(line)
         guarded_lines.append(f"    sub {marked_input} by {name};")
         guarded_rows.append(FormationRow(sequence, (), name))
+    _refuse_a_shared_longer_ligature(guarded_rows, plain_pairs)
     return guarded_lines, plain_lines, ignores, guarded_rows, plain_pairs
+
+
+def _refuse_a_shared_longer_ligature(
+    rows: Iterable[FormationRow], plain: Iterable[tuple[tuple[str, ...], str]]
+) -> None:
+    """Raise EmitError when a guarded row's sequence begins another ligature's, guarded or `plain`. The feature compiler gathers the ligatures the guarded rows form into one nested ligature lookup, and a shaper does not hold a nested lookup to the glyphs its row matched, so the shorter ligature's row would form the longer ligature wherever the longer sequence's other letters follow. A plain ligature forms in a lookup after the guarded one, so a guarded row whose sequence begins its forms the shorter ligature first, where settlement takes the longer. One is refused whatever its guard blocks, a guard that blocks the shorter ligature before the longer's next letter among them."""
+    formed = list(dict.fromkeys((row.sequence, row.ligature) for row in rows if row.ligature is not None))
+    for shorter, short in formed:
+        for longer, long in formed:
+            if len(longer) > len(shorter) and longer[: len(shorter)] == shorter:
+                raise EmitError(
+                    f"the guarded formation of {short} ({' '.join(shorter)}) begins that of {long} ({' '.join(longer)}): the two share one ligature lookup, in which a shaper takes the longest ligature that matches, so a row that guards {short} would form {long} — inexpressible in the pre-marker formation lookup"
+                )
+        for longer, long in plain:
+            if len(longer) > len(shorter) and longer[: len(shorter)] == shorter:
+                raise EmitError(
+                    f"the guarded formation of {short} ({' '.join(shorter)}) begins the plain one of {long} ({' '.join(longer)}): the guarded lookup runs first, so {short} would form where settlement forms {long} — inexpressible in the pre-marker formation lookup"
+                )
 
 
 def _lock_input_members(spec: ResolvedSpec) -> list[str]:

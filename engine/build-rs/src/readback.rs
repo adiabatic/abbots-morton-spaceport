@@ -6,6 +6,8 @@
 //!
 //! The checks run in this order. On GSUB: the offset budget, the script list, the lookup flags, the boundary glyphs, the feature list and the definition order, the ss10 input and the overlay's isolation, the marker and cosmetic lookups, then each `calt` stage in the plan's order: the guarded and plain formation, the ZWNJ lock, settlement with the largest packed group, and the namer dot. On GPOS: the script list, the lookup flags, the cursive registrations, the kern lookup, the anchorless copies and the cosmetic registrations. Then the foreign lookups and the variation sequences ([`crate::readback_gpos`]), then the build's intent: the glyphs and their advances, the cmap, and GDEF ([`crate::readback_intent`]), then Bold ([`crate::readback_bold`]).
 //!
+//! - Every `calt` stage the plan names has a check here, and every stage the plan has rows for is named: a stage this module does not know is a divergence, as is a row of the plan under no stage.
+//! - A guarded formation row forms its own ligature and no other: the ligature lookup it invokes, which the feature compiler shares between the guarded ligatures and a shaper does not hold to the glyphs the row matched, holds no longer ligature whose components begin with the row's sequence.
 //! - The boundary glyphs are inert on the written bytes: no substituted position of any lookup admits `uni200C` or `space`, `uni200C` advances 0, and neither draws ink. A format-2 class 0 is every glyph its ClassDef does not class, so a rule that reaches a slot through class 0 is caught. The conformance sweep relies on this check and does not test the ZWNJ's advance or outline in each shaped text.
 //! - The ss10 overlay is isolated: the ss10 input substitution covers every letter cmap glyph, and no `.ss10` copy has a cmap entry of its own, appears in any formation sequence, marker line, ZWNJ lock class or settlement input, or carries a cursive anchor. So under ss10 nothing forms, settles or attaches, which is why the overlay needs no settlement table and why the conformance sweep covers it with texts of at most two letters.
 //! - Each cosmetic set's lookup is registered under its set alone, after every lookup another feature registers, and substitutes exactly the planned unjoined cell glyphs by their same-advance copies, with no cursive anchor on either and each copy covered by the cursive lookups that cover its cell.
@@ -16,7 +18,7 @@
 //! - Bold, when the build writes one, holds Regular's layout tables (GDEF among them) and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every outline as Regular's widened by the overstrike, so every check above holds for Bold too, the intent's among them.
 //! - Settlement ([`crate::readback_settle`]) is read through the dispatch ([`crate::pack_gsub`]): each input glyph's outer rules and buckets are held to the rules the plan emitted for it, the rules a follower allows derived from the plan alone, never from the packer's buckets; a lookup too small to dispatch is compared as one lookup, and `checked.settle_dispatched` records which form the font holds.
 //!
-//! A planned stage's lookup is read the same way. A stage written as a contextual lookup (GSUB type 5) is read through the same rows as a chained-context lookup of empty context, so it diverges where the plan's rows have a backtrack or a lookahead and matches the plan where they have none, where it shapes the same; settlement's dispatch is the exception, since the dispatch's reader reads only chained-context lookups, so a dispatch written as type 5 diverges. A stage written as a multiple substitution (GSUB type 2) holds none of the substitutions a stage plans, so it diverges. The namer dot's mid-word row and the lowering row after a ZWNJ that comes with it are checked with the namer-dot stage.
+//! A planned stage's lookup is read the same way. A stage written as a contextual lookup (GSUB type 5) is read through the same rows as a chained-context lookup of empty context, so it diverges where the plan's rows have a backtrack or a lookahead and matches the plan where they have none, where it shapes the same; settlement's dispatch is the exception, since the dispatch's reader reads only chained-context lookups, so a dispatch written as type 5 diverges. A stage written as a multiple substitution (GSUB type 2) holds none of the substitutions a stage plans, so it diverges. The namer dot's mid-word row and the lowering row after a ZWNJ that comes with it are checked with the namer-dot stage, and so is its guard row, which keeps a dot before a ZWNJ from lowering whatever comes before the dot.
 //!
 //! # What it does not check
 //!
@@ -83,6 +85,7 @@ const REQUEST_FIELDS: [&str; 6] = [
 const INTENT_FIELD: &str = "intent";
 const INTENT_SOURCES_FIELD: &str = "intent_sources";
 const PLAN_FIELDS: [&str; 5] = ["format", "classes", "gsub", "cursive", "kern"];
+/// The plan's `gsub` fields, each of which [`decode_plan`] reads but `marker_glyphs`, which says again, by copy, what `marker_lines` says by set.
 const GSUB_FIELDS: [&str; 13] = [
     "rule_count",
     "marker_glyphs",
@@ -110,8 +113,6 @@ const NO_REQUIRED_FEATURE: u16 = 0xFFFF;
 pub const FOREIGN_GSUB_FEATURES: [&str; 1] = ["ccmp"];
 pub const FOREIGN_GPOS_FEATURES: [&str; 2] = ["kern", "mark"];
 pub const KERN_FEATURE: &str = "kern";
-/// The heights, in pixels, of the `curs` lookups, in their order.
-pub const CURS_HEIGHT_YS: [i64; 4] = [0, 5, 6, 8];
 pub const PIXEL: i64 = 50;
 
 /// A mapping with a Python dict's semantics, which the plan's and the request's mappings were written with: a key given twice keeps its first place and its last value.
@@ -560,7 +561,6 @@ pub fn decode_plan(text_in: &str, glyphs: &mut Glyphs, sets: &mut Sets) -> Resul
         cosmetic_lines: feature_maps(&gsub["cosmetic_lines"], "cosmetic_lines", glyphs)?,
         ..Plan::default()
     };
-    glyph_map(&gsub["marker_glyphs"], "marker_glyphs", glyphs)?;
     for (at, row) in list(&gsub["formation_guarded_rows"], "formation_guarded_rows")?
         .iter()
         .enumerate()
@@ -1234,8 +1234,16 @@ fn verify_gsub(
                     let rows = check_namer_dot(ctx, plan, lookup, lookups)?;
                     checked.push(("namer_rows".into(), Json::count(rows)));
                 }
-                _ => {}
+                _ => ctx.diverge(format!(
+                    "calt stage {stage_name}: read-back knows no such stage, so nothing holds its lookup to the plan"
+                )),
             }
+        }
+        for stage in unnamed_stages(plan) {
+            ctx.diverge(format!(
+                "calt stage {stage}: the plan has rows for it and does not name it among its stages {}",
+                repr_list(&plan.calt_stages)
+            ));
         }
     }
     let slot = checked
@@ -1896,6 +1904,24 @@ fn check_feature_list(ctx: &mut Ctx, plan: &Plan, gsub: &Layout) -> Option<Indic
     Some(indices)
 }
 
+/// The `calt` stages the plan has rows for and does not name, which nothing would hold the font to.
+fn unnamed_stages(plan: &Plan) -> Vec<&'static str> {
+    [
+        (
+            "qs_formation_guarded",
+            !plan.formation_guarded_rows.is_empty(),
+        ),
+        ("qs_formation", !plan.formation_plain.is_empty()),
+        ("qs_zwnj", !plan.locked_glyphs.is_empty()),
+        ("qs_settle", !plan.settle_rules.is_empty()),
+        ("qs_namer_dot_word_start", plan.namer_dot_stage.is_some()),
+    ]
+    .into_iter()
+    .filter(|(stage, planned)| *planned && !plan.calt_stages.iter().any(|name| name == stage))
+    .map(|(stage, _)| stage)
+    .collect()
+}
+
 /// Each calt stage's lookup index, in the plan's order with a stage named twice kept at its first place with its last index, as `dict(zip(…))` keeps it.
 fn check_definition_order(ctx: &mut Ctx, plan: &Plan, indices: &Indices) -> Vec<(String, u16)> {
     let stages: Vec<(String, u16)> = keep_last(
@@ -2080,6 +2106,21 @@ fn check_guarded_formation(
             }
             let target = row.records[0].1;
             let formed = lookup_at(lookups, i64::from(target)).and_then(ligature_map);
+            // The nested lookup is not held to the glyphs the row matched, and its ligature set tries the longest first, so a longer ligature there forms in the row's place wherever its other components follow.
+            let mut longer: Vec<&Vec<Sym>> = formed
+                .iter()
+                .flat_map(HashMap::keys)
+                .filter(|held| held.len() > sequence.len() && held.starts_with(&sequence))
+                .collect();
+            longer.sort_unstable();
+            for held in longer {
+                let held: Vec<&str> = held.iter().map(|glyph| ctx.name(*glyph)).collect();
+                let line = format!(
+                    "{stage}: row {index} ({joined}) resolves through lookup {target}, which also forms {}, a ligature a shaper takes in the row's place",
+                    held.join(" ")
+                );
+                ctx.diverge(line);
+            }
             match formed.as_ref().and_then(|formed| formed.get(&sequence)) {
                 Some(glyph) => ligature = Some(*glyph),
                 None => {
@@ -2343,6 +2384,12 @@ fn check_namer_dot(
     let dot_slot = ctx.singleton(dot);
     let zwnj_slot = ctx.singleton(ctx.zwnj);
     let guard = &rows[0];
+    if !guard.backtrack.is_empty() {
+        ctx.diverge(format!(
+            "{stage}: the guard row holds only after {}, expected no backtrack",
+            ctx.slots_text(&guard.backtrack)
+        ));
+    }
     if guard.input != [dot_slot] || guard.lookahead != [zwnj_slot] || !guard.records.is_empty() {
         ctx.diverge(format!(
             "{stage}: the guard row is {} before {} with substitutions {}, expected [{{{}}}] before [{{uni200C}}] with none",

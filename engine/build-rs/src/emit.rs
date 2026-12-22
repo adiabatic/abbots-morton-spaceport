@@ -243,7 +243,10 @@ pub fn run(
     let kept = |field: &str| inputs.keep_rune && RUNE_PARTS.contains(&field);
     let wanted = |field: &str| handed(field) || kept(field);
     let registrations = if wanted("cursive") || wanted("plan") {
-        Some(emit_gpos::cursive_registrations(view, &curs_glyphs(minted)))
+        match emit_gpos::cursive_registrations(view, &curs_glyphs(minted)) {
+            Ok(registrations) => Some(registrations),
+            Err(message) => return Ok(Emission::Refused("EmitError", message)),
+        }
     } else {
         None
     };

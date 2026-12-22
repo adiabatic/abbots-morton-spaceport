@@ -497,7 +497,7 @@ fn guard_verdicts(
     }
 }
 
-/// The formation lines, split by the late-formation guard as `emit_gsub._formation_lines` splits them, each verdict `verdict`'s.
+/// The formation lines, split by the late-formation guard as `emit_gsub._formation_lines` splits them, each verdict `verdict`'s, or a refusal: a guard the lookup cannot express, or a guarded sequence that begins another ligature's ([`shares_a_longer_ligature`]).
 fn formation(
     view: View<'_>,
     labels: &mut Labels,
@@ -641,7 +641,43 @@ fn formation(
         out.guarded.push(format!("    sub {marked} by {name};"));
         out.rows.push(row(Vec::new(), Some(name)));
     }
-    Ok(out)
+    match shares_a_longer_ligature(&out.rows, &out.pairs) {
+        Some(message) => Err(Failure::Emit(message)),
+        None => Ok(out),
+    }
+}
+
+/// Why the font would form the wrong ligature, when a guarded row's sequence begins another ligature's, guarded or `plain`. The feature compiler gathers the ligatures the guarded rows form into one nested ligature lookup, and a shaper does not hold a nested lookup to the glyphs its row matched, so the shorter ligature's row would form the longer ligature wherever the longer sequence's other letters follow, past the row that guards it. A plain ligature forms in a lookup after the guarded one, so a guarded row whose sequence begins its forms the shorter ligature first, where settlement takes the longer. One is refused whatever its guard blocks, a guard that blocks the shorter ligature before the longer's next letter among them.
+fn shares_a_longer_ligature(
+    rows: &[FormationRow],
+    plain: &[(Vec<String>, String)],
+) -> Option<String> {
+    let mut formed: Vec<(&[String], &str)> = rows
+        .iter()
+        .filter_map(|row| Some((row.sequence.as_slice(), row.ligature.as_deref()?)))
+        .collect();
+    formed.dedup();
+    for (shorter, short) in &formed {
+        for (longer, long) in &formed {
+            if longer.len() > shorter.len() && longer.starts_with(shorter) {
+                return Some(format!(
+                    "the guarded formation of {short} ({}) begins that of {long} ({}): the two share one ligature lookup, in which a shaper takes the longest ligature that matches, so a row that guards {short} would form {long} — inexpressible in the pre-marker formation lookup",
+                    shorter.join(" "),
+                    longer.join(" ")
+                ));
+            }
+        }
+        for (longer, long) in plain {
+            if longer.len() > shorter.len() && longer.starts_with(shorter) {
+                return Some(format!(
+                    "the guarded formation of {short} ({}) begins the plain one of {long} ({}): the guarded lookup runs first, so {short} would form where settlement forms {long} — inexpressible in the pre-marker formation lookup",
+                    shorter.join(" "),
+                    longer.join(" ")
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// The namer-dot lookup (`emit_gsub.NamerDotLookup`): its lines in order, its name and its mid-word row.
@@ -2291,6 +2327,75 @@ mod tests {
                 "ignore sub qsDay' qsUtter' @qs_form_guard_qsDay_qsUtter;",
                 "ignore sub qsDay' qsUtter' qsTea @qs_form_guard_qsDay_qsUtter_qsTea;"
             ]
+        );
+    }
+
+    /// Two guarded ligatures of which one's sequence begins the other's are refused, whichever comes first, since their rows would share one nested ligature lookup, and so is a guarded one whose sequence begins a plain one's, since the guarded lookup runs first; a plain one whose sequence begins a guarded one's is not, and two that part before the shorter ends are not, and the rows of one ligature are not held to each other.
+    #[test]
+    fn a_guarded_sequence_that_begins_another_is_refused() {
+        let row = |sequence: &[&str], ligature: Option<&str>| FormationRow {
+            sequence: sequence.iter().map(|part| (*part).to_owned()).collect(),
+            lookahead: Vec::new(),
+            ligature: ligature.map(str::to_owned),
+        };
+        let short = || row(&["qsDay", "qsUtter"], Some("qsDay_qsUtter"));
+        let long = || row(&["qsDay", "qsUtter", "qsTea"], Some("qsDay_qsUtter_qsTea"));
+        let refusal = "the guarded formation of qsDay_qsUtter (qsDay qsUtter) begins that of qsDay_qsUtter_qsTea (qsDay qsUtter qsTea): the two share one ligature lookup, in which a shaper takes the longest ligature that matches, so a row that guards qsDay_qsUtter would form qsDay_qsUtter_qsTea — inexpressible in the pre-marker formation lookup";
+        for rows in [
+            vec![short(), short(), long()],
+            vec![long(), row(&["qsTea"], None), short()],
+        ] {
+            assert_eq!(
+                shares_a_longer_ligature(&rows, &[]).as_deref(),
+                Some(refusal)
+            );
+        }
+        let pair = |row: FormationRow| (row.sequence, row.ligature.expect("a ligature"));
+        assert_eq!(
+            shares_a_longer_ligature(&[short()], &[pair(long())]).as_deref(),
+            Some(
+                "the guarded formation of qsDay_qsUtter (qsDay qsUtter) begins the plain one of qsDay_qsUtter_qsTea (qsDay qsUtter qsTea): the guarded lookup runs first, so qsDay_qsUtter would form where settlement forms qsDay_qsUtter_qsTea — inexpressible in the pre-marker formation lookup"
+            )
+        );
+        assert_eq!(shares_a_longer_ligature(&[long()], &[pair(short())]), None);
+        assert_eq!(
+            shares_a_longer_ligature(
+                &[
+                    short(),
+                    short(),
+                    row(&["qsDay", "qsEat", "qsTea"], Some("qsDay_qsEat_qsTea")),
+                    row(&["qsDay", "qsUtter", "qsTea"], None),
+                ],
+                &[]
+            ),
+            None
+        );
+        // The refusal reaches `formation`'s answer: the mini fixture's two ligatures, each guarded, with ·Day·Utter's sequence begun by the other's.
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mini-spec.json"
+        ))
+        .expect("readable");
+        let longer = text.replacen(r#"["qsTea","qsOy"]"#, r#"["qsDay","qsUtter","qsTea"]"#, 1);
+        assert_ne!(longer, text);
+        let index = ams_kernel::index::SpecIndex::new(
+            ams_kernel::parse::parse_spec(&longer).expect("parses"),
+        );
+        let mut guarded = |_: &str, follower: &str, _: Second<'_>| Ok(follower == "qsLow");
+        let refused = formation(
+            View::new(&index),
+            &mut Labels::default(),
+            &mut Classes::default(),
+            &mut guarded,
+        );
+        let Err(Failure::Emit(message)) = refused else {
+            panic!("refused");
+        };
+        assert!(
+            message.starts_with(
+                "the guarded formation of qsDay_qsUtter (qsDay qsUtter) begins that of qsTea_qsOy (qsDay qsUtter qsTea)"
+            ),
+            "{message}"
         );
     }
 

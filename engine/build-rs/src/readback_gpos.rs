@@ -8,9 +8,9 @@ use crate::otf::{Layout, Lookup, Pair, Subtable, Sym};
 use crate::pyjson::{Json, repr_list, repr_text};
 use crate::readback::keep_last;
 use crate::readback::{
-    BOUNDARY_GLYPHS, CURS_HEIGHT_YS, Ctx, FOREIGN_GPOS_FEATURES, FOREIGN_GSUB_FEATURES, Font,
-    Indices, KERN_FEATURE, NAMER_DOT_GLYPHS, Plan, Point, Registration, SetId, chain_rows,
-    class_sets, int_list, intersect, lookup_at, plan_gsub_tags,
+    BOUNDARY_GLYPHS, Ctx, FOREIGN_GPOS_FEATURES, FOREIGN_GSUB_FEATURES, Font, Indices,
+    KERN_FEATURE, NAMER_DOT_GLYPHS, Plan, Point, Registration, SetId, chain_rows, class_sets,
+    int_list, intersect, lookup_at, plan_gsub_tags,
 };
 
 /// `repr` of an anchor, `(x, y)` or `None`.
@@ -57,7 +57,7 @@ fn check_gpos_feature_list(ctx: &mut Ctx, gpos: &Layout, kerned: bool) -> bool {
     true
 }
 
-/// Each height's `curs` lookup registers exactly the plan's anchors, in height order.
+/// Each height's `curs` lookup registers exactly the plan's anchors, in height order: one lookup for every height the plan has a registration at, whichever height it is, since the emission keeps no height back ([`crate::emit_gpos`] refuses one it writes no lookup for).
 pub fn check_cursive(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, String> {
     let mut counts: Vec<(String, Json)> = Vec::new();
     if !check_gpos_feature_list(ctx, gpos, !plan.kern.is_empty()) {
@@ -72,10 +72,13 @@ pub fn check_cursive(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, 
             .map(|(_, registrations)| registrations)
             .filter(|registrations| !registrations.is_empty())
     };
-    let heights: Vec<i64> = CURS_HEIGHT_YS
-        .into_iter()
+    let mut heights: Vec<i64> = plan
+        .cursive
+        .iter()
+        .map(|(y, _)| *y)
         .filter(|y| registered(*y).is_some())
         .collect();
+    heights.sort_unstable();
     if curs.len() != heights.len() {
         ctx.diverge(format!(
             "curs registration: curs carries {} lookups {}, expected one per anchored height {}",

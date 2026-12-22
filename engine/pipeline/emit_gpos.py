@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Mapping
 
+from engine.pipeline.emit_gsub import EmitError
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 
 if TYPE_CHECKING:
@@ -155,9 +156,21 @@ def _entry_heights(spec: ResolvedSpec, rune_name: str) -> set[int]:
 def cursive_registrations(
     glyphs: Mapping[CellId, GlyphRecord], spec: ResolvedSpec | None = None
 ) -> dict[int, dict[str, Registration]]:
-    """Per registered height, every glyph's (entry, exit) anchor pair in font units. `emit_gpos` renders it, and read-back checks the compiled GPOS against it (`check_cursive` in engine/build-rs/src/readback_gpos.rs). An absent side is None, and a locked copy's coverage-only registration is (None, None)."""
+    """Per registered height, every glyph's (entry, exit) anchor pair in font units. `emit_gpos` renders it, and read-back checks the compiled GPOS against it (`check_cursive` in engine/build-rs/src/readback_gpos.rs). An absent side is None, and a locked copy's coverage-only registration is (None, None). Raises `EmitError` for a registry height or an anchor at a height `CURS_HEIGHT_YS` does not list, which would get no lookup."""
+    listed = f"CURS_HEIGHT_YS lists {', '.join(map(str, CURS_HEIGHT_YS))}, and no curs lookup is written for another"
+    if spec is not None:
+        for name, y in spec.registry.heights.items():
+            if y not in CURS_HEIGHT_YS:
+                raise EmitError(f"the registry's height {name} is at y {y}: {listed}")
     per_height: dict[int, dict[str, Registration]] = {y: {} for y in CURS_HEIGHT_YS}
     for cell, record in glyphs.items():
+        for side, anchor in (
+            ("a cursive entry", record.entry),
+            ("a coverage-only entry", record.entry_curs_only),
+            ("a cursive exit", record.exit),
+        ):
+            if anchor is not None and anchor[1] not in CURS_HEIGHT_YS:
+                raise EmitError(f"{record.name} carries {side} at {anchor}: {listed}")
         for y in CURS_HEIGHT_YS:
             entry = None
             if record.entry is not None and record.entry[1] == y:
