@@ -1,4 +1,4 @@
-//! One configuration's windows output on disk, in the segment format of `engine/pipeline/row_delta.py` with the windows rows of `engine/pipeline/table.py`: its head ([`read_head`]), its head file ([`head_file`]), its parts opened and checked against the head ([`Output::open`]), and its materialized rows ([`Output::rows`]). The table diff reads the head ([`crate::table_diff`]), the snapshot checks and places the output ([`crate::snapshot`]), and the window diff streams its rows ([`crate::window_diff`]).
+//! One configuration's windows output on disk, in the segment format of `engine/pipeline/row_delta.py` with the windows rows of `engine/pipeline/table.py`: its head ([`read_head`]), its head file ([`head_file`]), its parts opened and checked against the head ([`Output::open`]), and its materialized rows ([`Output::rows`]). The table diff ([`crate::table_diff`]) and the targeted sweep ([`crate::sweep_targeted`]) read the head, the snapshot checks and places the output ([`crate::snapshot`]), and the window diff streams its rows ([`crate::window_diff`]).
 //!
 //! **The head**, `windows-<config>.tsv.gz.head`, is one JSON object with exactly the fields `row_delta.Head.document` writes: its format, the output its file is named for, its generation and content as integers, its merge by key, its base and segments each exactly `row_delta.Part.document`'s fields and named for the output and the generation, and its stamps, which hold the `inputs` stamp as a string.
 //!
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use crate::gzip;
 use crate::pyform::sha256_hex;
-use crate::table_diff::{count_of, file_name, list_of, record, string_of, unpacked, utf8};
+use crate::reading::{count_of, file_name, list_of, record, string_of, unpacked, utf8};
 use ams_kernel::row_merge::{BUFFER_BYTES, KeyedMerge};
 use serde_json::{Map, Value};
 
@@ -29,6 +29,18 @@ pub const MERGE_KEY: &str = "key";
 
 /// `table.WINDOWS_MARKER`: the head line's opening, the format and a tab.
 pub const WINDOWS_MARKER: &[u8] = b"# ams-windows/3\t";
+
+/// The keys of the head line that `table._windows_of` reads without a default, and `certificates`, which the table diff ([`crate::table_diff`]) and the targeted sweep ([`crate::sweep_targeted`]) read.
+pub(crate) const HEAD_LINE_KEYS: &[&str] = &[
+    "config",
+    "inputs",
+    "cells",
+    "rules",
+    "identity_guard_rules",
+    "cited_provenance",
+    "deep_classes",
+    "certificates",
+];
 
 /// `table.WINDOWS_COLUMN_LINE`.
 pub const COLUMN_LINE: &[u8] =

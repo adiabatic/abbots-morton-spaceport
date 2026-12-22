@@ -1,15 +1,25 @@
-//! Tests of `ams-sweep sweep-run` through its command line: how a run ends, its exit status and its last line, when a unit fails, when a unit's process is killed from outside, on SIGINT, SIGTERM and SIGHUP sent to the driver or to its whole process group, when its lifeline closes, and when the driver itself is killed outright; the relink lock around each spawn; the reaping of many short units; and whole runs of real `sweep-font` units over the mini font `tests/fixtures/make_sweep_run.py` writes, at one width and at four with the units finishing out of order.
+//! Tests of `ams-sweep sweep-run` through its command line: how a run ends, its exit status and its last line, when a unit fails, when a unit's process is killed from outside, on SIGINT, SIGTERM and SIGHUP sent to the driver or to its whole process group, when its lifeline closes, while its units run and while it still waits for its request, and when the driver itself is killed outright; the relink lock around each spawn; the reaping of many short units; and whole runs of real `sweep-font` units over the mini build `tests/fixtures/make_sweep_mini.py` writes ([`mini`]): at one width and at four with the units finishing out of order, and gate:conform's sweep under each perturbation of the build, the deep sweep with trigger letters and a window ceiling, and the targeted mode over the build's heads, each answering its golden under `tests/golden/sweep-run/`.
+//!
+//! Each golden holds a run's summary, the texts each configuration shaped, each configuration's merged result as the answer spells it, the targeted mode's counts, and the summary file with its font's path written `<font>`. A change that moves one is a change of what the sweep finds or reports. A change that means to move them writes them again with
+//!
+//! ```text
+//! AMS_BLESS_GOLDEN=1 cargo test --manifest-path engine/sweep-rs/Cargo.toml --test sweep_run
+//! ```
+//!
+//! and every changed line is read against the change, as `git diff tests/golden/sweep-run` shows them, before it is kept.
 //!
 //! Most units are stand-ins, shell scripts the request names as its `unit_program`, which record their pids and sleep, fail, answer at once, flood their pipes, list the descriptors they were started with or wait on their lifeline. Every driver runs in a process group of its own under a watchdog that kills the group at 1 GB resident or 120 seconds, and every test ends by checking that nothing is left in the group, killing what is. The tests take one lock between them ([`one_driver`]), so however wide libtest runs them, one driver and its units run at a time.
 
 #![allow(unsafe_code)]
+
+mod mini;
 
 use std::io::Write as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The binary Cargo built for this crate.
@@ -50,12 +60,17 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
+/// The `mini` build's file `name` (`spec.json`, `facts.json` or `Senior.otf`, the build as built), unpacked once into the crate's scratch directory.
 fn mini(name: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/sweep-run")
-        .join(name)
-        .to_string_lossy()
-        .into_owned()
+    static UNPACKED: OnceLock<PathBuf> = OnceLock::new();
+    let directory = UNPACKED.get_or_init(|| {
+        let directory = mini::scratch("sweep-run", "mini-files");
+        let build = mini::build("mini", &directory);
+        build.write_facts("facts", &build.facts["built"]);
+        std::fs::copy(build.font("built"), directory.join("Senior.otf")).expect("copied");
+        directory
+    });
+    directory.join(name).to_string_lossy().into_owned()
 }
 
 /// A stand-in unit program in `directory`: a shell script with `body`.
@@ -194,6 +209,11 @@ impl Driver {
         for (key, value) in env {
             command.env(key, value);
         }
+        Self::watched(command)
+    }
+
+    /// `command` started in a process group of its own, its stdout and stderr piped, under the watchdog.
+    fn watched(mut command: Command) -> Self {
         let child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -318,7 +338,7 @@ fn process_ended(pid: u32) -> bool {
     }
 }
 
-/// When a unit fails, every other unit's process is killed, no more start, no summary is written, and the run exits 1 with the unit's failure in the Python driver's words after the unit it names.
+/// When a unit fails, every other unit's process is killed, no more start, no summary is written, and the run exits 1 with the unit's failure after the unit it names.
 #[test]
 fn a_failing_unit_kills_every_unit_and_exits_naming_it() {
     let _one = one_driver();
@@ -475,6 +495,197 @@ fn a_closed_lifeline_kills_every_unit_and_exits_3() {
         "ams-sweep: sweep-run: the lifeline closed, so the caller is gone, every unit's process killed — nothing written\n"
     );
     assert!(started.iter().all(|pid| process_ended(*pid)));
+}
+
+/// A named pipe in `directory` for a request, which a driver given its path waits on once it has opened it.
+fn piped_request(directory: &Path) -> PathBuf {
+    let path = directory.join("request.fifo");
+    let name = std::ffi::CString::new(path.to_string_lossy().into_owned()).expect("no NUL");
+    // SAFETY: `mkfifo` reads the path it is given, which outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    path
+}
+
+/// The write end of the named pipe `path`, once the driver has opened it to read, waiting up to 30 seconds. The driver takes its stops from before it opens its request, so a signal sent after this returns finds them blocked and never ends the driver by its default disposition.
+fn waited_on(path: &Path) -> std::fs::File {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        // An open that would wait for a reader fails instead, so this never waits on a driver that has ended.
+        let opened = std::os::unix::fs::OpenOptionsExt::custom_flags(
+            std::fs::OpenOptions::new().write(true),
+            libc::O_NONBLOCK,
+        )
+        .open(path);
+        match opened {
+            Ok(file) => return file,
+            Err(error) => assert!(Instant::now() < deadline, "{}: {error}", path.display()),
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A plan's lifeline closing ends it at once with 3 and its line, while it still waits for its request: the plan cuts no unit, so it has nothing to kill, and its caller, which closes the lifeline when it stops, need not wait out a grace for it.
+#[test]
+fn a_plan_stops_at_once_when_its_lifeline_closes() {
+    let _one = one_driver();
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    let read_end = std::os::fd::OwnedFd::from(reader);
+    let raw = std::os::fd::AsRawFd::as_raw_fd(&read_end);
+    // SAFETY: as in `a_closed_lifeline_kills_every_unit_and_exits_3`.
+    unsafe {
+        let flags = libc::fcntl(raw, libc::F_GETFD);
+        libc::fcntl(raw, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+    }
+    let mut command = Command::new(SWEEP);
+    command
+        .args([
+            "sweep-run",
+            "-",
+            &format!("--lifeline=/dev/fd/{raw}"),
+            "--plan",
+        ])
+        .stdin(Stdio::piped());
+    let mut driver = Driver::watched(command);
+    drop(read_end);
+    let request = driver.child.stdin.take().expect("the plan's stdin");
+    std::thread::sleep(Duration::from_millis(200));
+    let closed = Instant::now();
+    drop(writer);
+    let (status, stdout, stderr) = driver.finish(Duration::from_secs(5));
+    let took = closed.elapsed();
+    drop(request);
+    assert_eq!(status.code(), Some(3), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "ams-sweep: sweep-run --plan: the lifeline closed, so the caller is gone — nothing planned\n"
+    );
+    assert!(
+        took < Duration::from_secs(2),
+        "the plan took {took:?} to stop"
+    );
+}
+
+/// A stop signal sent to a plan ends it at once with 128 plus the signal's number, as it ends a run, while it still waits for its request.
+#[test]
+fn a_plan_stops_at_once_on_a_stop_signal() {
+    let _one = one_driver();
+    let path = piped_request(&scratch("plan-signal"));
+    let mut command = Command::new(SWEEP);
+    command.arg("sweep-run").arg(&path).arg("--plan");
+    let driver = Driver::watched(command);
+    let request = waited_on(&path);
+    signal(driver.pid(), libc::SIGTERM);
+    let (status, stdout, stderr) = driver.finish(Duration::from_secs(5));
+    drop(request);
+    assert_eq!(status.code(), Some(128 + libc::SIGTERM), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        format!(
+            "ams-sweep: sweep-run --plan: stopped by signal {} — nothing planned\n",
+            libc::SIGTERM
+        )
+    );
+}
+
+/// A run's lifeline closing while the run still waits for its request, its standard input held open, ends it at once with 3 and its line: the request is read on a thread of its own, so the stop does not wait for the request's end of file.
+#[test]
+fn a_run_stops_at_once_when_its_lifeline_closes_while_it_waits_for_its_request() {
+    let _one = one_driver();
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    let read_end = std::os::fd::OwnedFd::from(reader);
+    let raw = std::os::fd::AsRawFd::as_raw_fd(&read_end);
+    // SAFETY: as in `a_closed_lifeline_kills_every_unit_and_exits_3`.
+    unsafe {
+        let flags = libc::fcntl(raw, libc::F_GETFD);
+        libc::fcntl(raw, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+    }
+    let mut command = Command::new(SWEEP);
+    command
+        .args(["sweep-run", "-", &format!("--lifeline=/dev/fd/{raw}")])
+        .stdin(Stdio::piped());
+    let mut driver = Driver::watched(command);
+    drop(read_end);
+    let request = driver.child.stdin.take().expect("the run's stdin");
+    std::thread::sleep(Duration::from_millis(200));
+    let closed = Instant::now();
+    drop(writer);
+    let (status, stdout, stderr) = driver.finish(Duration::from_secs(5));
+    let took = closed.elapsed();
+    drop(request);
+    assert_eq!(status.code(), Some(3), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "ams-sweep: sweep-run: the lifeline closed, so the caller is gone, every unit's process killed — nothing written\n"
+    );
+    assert!(
+        took < Duration::from_secs(2),
+        "the run took {took:?} to stop"
+    );
+}
+
+/// A stop signal sent to a run that still waits for its request, a pipe held open, ends it at once with 128 plus the signal's number.
+#[test]
+fn a_run_stops_at_once_on_a_stop_signal_while_it_waits_for_its_request() {
+    let _one = one_driver();
+    let path = piped_request(&scratch("run-signal"));
+    let driver = Driver::start(&path, None, &[]);
+    let request = waited_on(&path);
+    let sent = Instant::now();
+    signal(driver.pid(), libc::SIGTERM);
+    let (status, stdout, stderr) = driver.finish(Duration::from_secs(5));
+    let took = sent.elapsed();
+    drop(request);
+    assert_eq!(status.code(), Some(128 + libc::SIGTERM), "{stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        format!(
+            "ams-sweep: sweep-run: stopped by signal {}, every unit's process killed — nothing written\n",
+            libc::SIGTERM
+        )
+    );
+    assert!(
+        took < Duration::from_secs(2),
+        "the run took {took:?} to stop"
+    );
+}
+
+/// A request cut short as `sweep_run_exec.run` cuts it when it is stopped, the lifeline closed and then the request's standard input, ends the run as the lifeline's stop with 3, not as a request that does not read. The two closes come so close together that either of the driver's threads may see its end of file first, so this is tried three times; the case where the request's comes first is held without timing by `a_run_and_a_plan_whose_request_does_not_read_yield_to_the_hung_up_lifeline` in `src/sweep_run.rs`.
+#[test]
+fn a_request_cut_short_by_a_stopping_caller_ends_the_run_as_the_stop() {
+    let _one = one_driver();
+    for _ in 0..3 {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        let read_end = std::os::fd::OwnedFd::from(reader);
+        let raw = std::os::fd::AsRawFd::as_raw_fd(&read_end);
+        // SAFETY: as in `a_closed_lifeline_kills_every_unit_and_exits_3`.
+        unsafe {
+            let flags = libc::fcntl(raw, libc::F_GETFD);
+            libc::fcntl(raw, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+        }
+        let mut command = Command::new(SWEEP);
+        command
+            .args(["sweep-run", "-", &format!("--lifeline=/dev/fd/{raw}")])
+            .stdin(Stdio::piped());
+        let mut driver = Driver::watched(command);
+        drop(read_end);
+        let mut request = driver.child.stdin.take().expect("the run's stdin");
+        request
+            .write_all(b"{\"format\": \"ams-sweep-run-request/1\", ")
+            .expect("written");
+        std::thread::sleep(Duration::from_millis(50));
+        drop(writer);
+        drop(request);
+        let (status, _stdout, stderr) = driver.finish(Duration::from_secs(5));
+        assert_eq!(status.code(), Some(3), "{stderr}");
+        assert!(
+            stderr.ends_with("the lifeline closed, so the caller is gone, every unit's process killed — nothing written\n"),
+            "{stderr}"
+        );
+    }
 }
 
 /// The driver killed outright kills nothing, and each unit ends by itself through the units' lifeline, whose write end only the driver held: stand-ins that wait on it, and real `sweep-font` units over the mini font.
@@ -948,4 +1159,442 @@ fn a_driver_started_with_sigchld_ignored_reaps_its_units() {
     let answer: serde_json::Value = serde_json::from_str(&stdout).expect("the answer is JSON");
     let peaks = answer["peaks"].as_object().expect("the peaks");
     assert_eq!(peaks.len(), 9);
+}
+
+/// The stand-in that runs each unit in this binary after a delay fixed by its arguments, so the units finish out of order.
+fn delaying(directory: &Path) -> PathBuf {
+    stand_in(
+        directory,
+        "delayed",
+        &format!(
+            "wait=$(( $(printf '%s' \"$*\" | cksum | cut -d ' ' -f 1) % 91 ))\nsleep \"$(printf '0.%03d' \"$wait\")\"\nexec \"{SWEEP}\" \"$@\""
+        ),
+    )
+}
+
+/// A golden run's mode: gate:conform's sweep, the deep sweep with ss03 shaping only the texts that name ·Tea, the rune it renames, and every walk releasing its memos every seven windows, or the targeted mode over the mini build's heads, cut into units of at least 60 texts.
+#[derive(Clone, Copy)]
+enum Mode {
+    Conform,
+    Deep,
+    Targeted,
+}
+
+/// The request of `mode` over the `mini` build perturbed by `perturbation` (`mini::perturbed`), in `directory`, `jobs` wide, its units run by `program` when given, its summary written as `summary`.
+fn golden_request(
+    directory: &Path,
+    mode: Mode,
+    perturbation: &str,
+    jobs: usize,
+    program: Option<&Path>,
+    summary: &str,
+) -> PathBuf {
+    let build = mini::build("mini", &directory.join("build"));
+    let font = mini::perturbed_font(perturbation);
+    let facts = build.write_facts(
+        perturbation,
+        &mini::perturbed(&build.facts[font], perturbation),
+    );
+    let heads = directory.join("heads");
+    std::fs::create_dir_all(&heads).expect("makeable");
+    for (name, digest) in mini::manifest()["mini"]["heads"]
+        .as_object()
+        .expect("heads")
+    {
+        std::fs::write(
+            heads.join(name),
+            mini::unpack(digest.as_str().expect("a hash"), "bin"),
+        )
+        .expect("writable");
+    }
+    let (driver, memo, report, texts) = match mode {
+        Mode::Conform => (
+            "conform",
+            "null",
+            "null",
+            r#"{"kind": "exhaustive", "max_length": 3, "triggers": {}}"#.to_owned(),
+        ),
+        Mode::Deep => (
+            "deep",
+            "7",
+            "60.0",
+            format!(
+                r#"{{"kind": "exhaustive", "max_length": 3, "triggers": {{"ss03": [{}]}}}}"#,
+                0xE652
+            ),
+        ),
+        Mode::Targeted => (
+            "deep",
+            "7",
+            "60.0",
+            format!(
+                r#"{{"kind": "targeted", "build": {}, "unit_texts": 60}}"#,
+                quoted(&heads)
+            ),
+        ),
+    };
+    let flags = serde_json::to_string(&mini::settlement_flags()).expect("JSON");
+    let request = format!(
+        r#"{{"format": "ams-sweep-run-request/1", "driver": "{driver}", "spec": {}, "facts": {}, "font": {}, "summary": {}, "jobs": {jobs}, "memo_windows": {memo}, "settlement_flags": {flags}, "report_seconds": {report}, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {texts}}}"#,
+        quoted(&build.spec),
+        quoted(&facts),
+        quoted(build.font(font)),
+        quoted(&directory.join(summary)),
+        quoted(&directory.join("relink.lock")),
+        program.map_or_else(|| "null".to_owned(), quoted),
+    );
+    let path = directory.join(format!("request-{summary}"));
+    std::fs::write(&path, request).expect("the request is writable");
+    path
+}
+
+/// What a golden holds of a run: the answer's summary, texts by configuration, merged results and targeted counts, each as JSON text in the answer's order, and the summary file with its font's path written `<font>`.
+fn golden_form(answer: &serde_json::Value, summary_file: &str, font: &str) -> serde_json::Value {
+    let placed = format!("\"font\": {}", serde_json::to_string(font).expect("JSON"));
+    assert!(summary_file.contains(&placed), "{summary_file}");
+    serde_json::json!({
+        "summary": answer["summary"],
+        "sequences_by_config": answer["sequences_by_config"],
+        "results": answer["results"],
+        "targeted": answer["targeted"],
+        "summary_file": summary_file.replace(&placed, "\"font\": \"<font>\""),
+    })
+}
+
+/// Runs `mode` under `perturbation` at one width and at four with the units finishing out of order, and holds each run to the golden `<mode>-<perturbation>.json`, or writes it there from the first with `AMS_BLESS_GOLDEN` set.
+fn expect_golden(mode: Mode, perturbation: &str) {
+    let label = match mode {
+        Mode::Conform => "conform",
+        Mode::Deep => "deep",
+        Mode::Targeted => "targeted",
+    };
+    let name = format!("{label}-{perturbation}");
+    let directory = scratch(&format!("golden-{name}"));
+    let program = delaying(&directory);
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/sweep-run/{name}.json"));
+    for (jobs, unit_program, summary) in [
+        (1, None, "one.json"),
+        (4, Some(program.as_path()), "four.json"),
+    ] {
+        let request = golden_request(&directory, mode, perturbation, jobs, unit_program, summary);
+        let (status, stdout, stderr) =
+            Driver::start(&request, None, &[]).finish(Duration::from_secs(20));
+        assert!(status.success(), "{name} at width {jobs}: {stderr}");
+        let answer: serde_json::Value = serde_json::from_str(&stdout).expect("the answer is JSON");
+        assert_eq!(answer["width"], jobs);
+        let font = mini::perturbed_font(perturbation);
+        let font_path = directory.join("build").join(format!("{font}.otf"));
+        let written =
+            std::fs::read_to_string(directory.join(summary)).expect("the summary is written");
+        let actual = golden_form(&answer, &written, &font_path.to_string_lossy());
+        if std::env::var_os("AMS_BLESS_GOLDEN").is_some() && jobs == 1 {
+            std::fs::write(
+                &path,
+                format!("{}\n", serde_json::to_string_pretty(&actual).expect("JSON")),
+            )
+            .expect("writable");
+            continue;
+        }
+        let expected: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("the golden"))
+                .expect("JSON");
+        for key in [
+            "summary",
+            "sequences_by_config",
+            "results",
+            "targeted",
+            "summary_file",
+        ] {
+            assert_eq!(
+                serde_json::to_string(&actual[key]).expect("JSON"),
+                serde_json::to_string(&expected[key]).expect("JSON"),
+                "{name} at width {jobs}: {key}"
+            );
+        }
+    }
+}
+
+/// gate:conform's sweep over the `mini` build as built and under each perturbation, the build's facts edited or its font swapped, so its units diverge: every configuration's merged result, the summary and the summary file are the golden's at one width and at four out of order.
+#[test]
+fn a_conform_sweep_answers_its_golden_under_each_perturbation() {
+    let _one = one_driver();
+    for perturbation in [
+        "built", "misnamed", "shifted", "zeroed", "unled", "unkerned", "doubled", "swapped",
+        "renamed",
+    ] {
+        expect_golden(Mode::Conform, perturbation);
+    }
+}
+
+/// gate:conform's sweep over the `mini` build as built, asked only for the configurations its golden finds clean (all but ss04, ss05 and ss03+ss05, which the build's `·It.ss04` and ss05 names leave diverging), passes: real `sweep-font` units answer `pass` true, no divergence and no exemplar line, and every text of each configuration's lengths, and the summary file says the same. Each write of the summary is counted on the file `AMS_OUTPUT_COUNTS` names, as `output_sink.write_output` counts a write with `keep_if_equal`: `changed` for a summary written where none was, `kept` for the same summary again, and `written` over a target that is no regular file, here a link; a counts file that is not there is not created.
+#[test]
+fn a_conform_sweep_of_clean_configurations_passes_and_counts_each_write_of_its_summary() {
+    let _one = one_driver();
+    let directory = scratch("clean");
+    let path = golden_request(&directory, Mode::Conform, "built", 2, None, "summary.json");
+    let mut request: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the request")).expect("JSON");
+    let clean = ["default", "ss03", "ss07", "ss10", "ss06", "ss06+ss07"];
+    request["configs"]
+        .as_array_mut()
+        .expect("configs")
+        .retain(|config| clean.contains(&config["name"].as_str().expect("a name")));
+    std::fs::write(&path, request.to_string()).expect("writable");
+    let summary = directory.join("summary.json");
+    let counts = directory.join("counts");
+    std::fs::write(&counts, "").expect("writable");
+    let run = |counts: &Path| {
+        let (status, stdout, stderr) = Driver::start(
+            &path,
+            None,
+            &[("AMS_OUTPUT_COUNTS", counts.to_string_lossy().into_owned())],
+        )
+        .finish(Duration::from_secs(20));
+        assert!(status.success(), "{stderr}");
+        serde_json::from_str::<serde_json::Value>(&stdout).expect("the answer is JSON")
+    };
+    let answer = run(&counts);
+    let every: u64 = 12 + 12 * 12 + 12 * 12 * 12;
+    assert_eq!(
+        answer["summary"],
+        serde_json::json!({"sequences": every, "shaping_runs": 9576, "divergences": 0, "pass": true, "notes": []})
+    );
+    assert_eq!(
+        answer["sequences_by_config"],
+        serde_json::json!({"default": every, "ss03": every, "ss07": every, "ss10": 12 + 12 * 12, "ss06": every, "ss06+ss07": every})
+    );
+    let names: Vec<&str> = answer["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .map(|result| result["config"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, clean);
+    let written = std::fs::read_to_string(&summary).expect("the summary is written");
+    let file: serde_json::Value = serde_json::from_str(&written).expect("JSON");
+    assert_eq!(
+        (
+            &file["pass"],
+            &file["divergences"],
+            &file["divergences_by_kind"]
+        ),
+        (
+            &serde_json::json!(true),
+            &serde_json::json!(0),
+            &serde_json::json!({})
+        )
+    );
+    let bytes = written.len();
+    assert_eq!(
+        std::fs::read_to_string(&counts).expect("the counts"),
+        format!("changed\t{bytes}\n")
+    );
+    run(&counts);
+    assert_eq!(
+        std::fs::read_to_string(&counts).expect("the counts"),
+        format!("changed\t{bytes}\nkept\t{bytes}\n")
+    );
+    std::fs::remove_file(&summary).expect("removable");
+    std::os::unix::fs::symlink(directory.join("elsewhere.json"), &summary).expect("a link");
+    run(&counts);
+    assert_eq!(
+        std::fs::read_to_string(&counts).expect("the counts"),
+        format!("changed\t{bytes}\nkept\t{bytes}\nwritten\t{bytes}\n")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&summary).expect("the summary"),
+        written
+    );
+    let missing = directory.join("no-counts");
+    run(&missing);
+    assert!(!missing.exists());
+}
+
+/// The deep sweep, ss03 shaping only the texts that name ·Tea and every walk releasing its memos every seven windows, over the build as built and with every exit anchor a pixel off: its golden at one width and at four out of order.
+#[test]
+fn a_deep_sweep_with_trigger_letters_and_a_ceiling_answers_its_golden() {
+    let _one = one_driver();
+    for perturbation in ["built", "shifted"] {
+        expect_golden(Mode::Deep, perturbation);
+    }
+}
+
+/// The targeted mode, its texts read from the mini build's heads, where one rule of `default`'s carries a guard certificate naming ss03, and cut into units of at least 60 texts: its counts by configuration (twelve rules and one guard in `default`) and its golden, at one width and at four out of order, over the build as built and with every exit anchor a pixel off.
+#[test]
+fn a_targeted_sweep_answers_its_golden() {
+    let _one = one_driver();
+    for perturbation in ["built", "shifted"] {
+        expect_golden(Mode::Targeted, perturbation);
+    }
+    let golden: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/golden/sweep-run/targeted-built.json"),
+        )
+        .expect("the golden"),
+    )
+    .expect("JSON");
+    assert_eq!(golden["targeted"]["default"]["rules"], 12);
+    assert_eq!(golden["targeted"]["default"]["guards"], 1);
+}
+
+/// A stand-in for a targeted unit: it answers the count of texts on its standard input, one fewer for `ss03`'s units.
+const LISTED_ANSWERER: &str = r#"config=default
+for a; do case "$a" in --config=*) config="${a#--config=}";; esac; done
+n=$(wc -l | tr -d ' ')
+if [ "$config" = ss03 ]; then n=$((n - 1)); fi
+printf '{"config":"%s","sequences":%s,"shaping_runs":%s,"divergences_by_kind":{},"first_seen":{},"exemplars":[],"modes":[]}\n' "$config" "$n" "$n""#;
+
+/// A configuration whose units shaped other than every text it was to shape fails the run with exit 1, naming the sweep and the configuration, before the summary is written: gate:conform's count of every text of its lengths, the deep sweep's of the texts that hold a trigger letter, and the targeted mode's count of the texts planned for it.
+#[test]
+fn a_short_count_fails_the_run_before_the_summary_is_written() {
+    let _one = one_driver();
+    let directory = scratch("short-count");
+    let program = stand_in(&directory, "unit", ANSWERER);
+    let request = stand_in_request(&directory, &program, 3, 2);
+    let (status, _stdout, stderr) =
+        Driver::start(&request, None, &[("SWEEP_RUN_SIZE", "2".to_owned())])
+            .finish(Duration::from_secs(10));
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("ams-sweep: conformance sweep[ss10]: its units shaped 2 texts, not the 3 of every length it sweeps\n"),
+        "{stderr}"
+    );
+    assert!(!directory.join("summary.json").exists());
+    let text = std::fs::read_to_string(&request).expect("written");
+    let deep = text
+        .replace(r#""driver": "conform""#, r#""driver": "deep""#)
+        .replace(r#""triggers": {}"#, r#""triggers": {"ss03": [58960]}"#);
+    std::fs::write(&request, deep).expect("written");
+    let (status, _stdout, stderr) =
+        Driver::start(&request, None, &[("SWEEP_RUN_SIZE", "3".to_owned())])
+            .finish(Duration::from_secs(10));
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("ams-sweep: deep sweep[ss03]: its units shaped 3 texts, not the 1 of every length it sweeps that contain one of its trigger letters\n"),
+        "{stderr}"
+    );
+    assert!(!directory.join("summary.json").exists());
+
+    let listed = stand_in(&directory, "listed", LISTED_ANSWERER);
+    let heads = directory.join("heads");
+    std::fs::create_dir_all(&heads).expect("makeable");
+    for (name, digest) in mini::manifest()["mini"]["heads"]
+        .as_object()
+        .expect("heads")
+    {
+        std::fs::write(
+            heads.join(name),
+            mini::unpack(digest.as_str().expect("a hash"), "bin"),
+        )
+        .expect("writable");
+    }
+    let targeted = format!(
+        r#"{{"format": "ams-sweep-run-request/1", "driver": "deep", "spec": {}, "facts": {:?}, "font": "Senior-Regular.otf", "summary": {}, "jobs": 2, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": {}, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {{"kind": "targeted", "build": {}, "unit_texts": 60}}}}"#,
+        quoted(Path::new(&mini("spec.json"))),
+        mini("facts.json"),
+        quoted(&directory.join("summary.json")),
+        quoted(&directory.join("relink.lock")),
+        quoted(&listed),
+        quoted(&heads),
+    );
+    let path = directory.join("targeted.json");
+    std::fs::write(&path, targeted).expect("written");
+    let (status, _stdout, stderr) = Driver::start(&path, None, &[]).finish(Duration::from_secs(20));
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("ams-sweep: deep sweep[ss03]: its targeted units shaped "),
+        "{stderr}"
+    );
+    assert!(stderr.contains(" planned for it\n"), "{stderr}");
+    assert!(!directory.join("summary.json").exists());
+}
+
+/// The targeted plan over the toy alphabet of `engine/test_deep_sweep.py` (the `toy` entry `tests/fixtures/make_sweep_mini.py` writes, `toy_entry`), cut at 5 texts a unit: only `default`'s `settle:bk1-la4` rule counts, and its certificate and its four contexts, each alone and after each of the three symbols, are its 17 texts, in units of 8, 8 and 1, each holding the texts the golden's digest names (`tests/golden/sweep-run/targeted-plan-toy.json`, written again with `AMS_BLESS_GOLDEN`).
+#[test]
+fn the_targeted_plan_holds_each_bk1_la4_rules_certificate_and_its_contexts() {
+    let _one = one_driver();
+    let directory = scratch("targeted-toy");
+    let toy = &mini::manifest()["toy"];
+    let spec = directory.join("spec.json");
+    std::fs::write(
+        &spec,
+        mini::unpack(toy["spec"].as_str().expect("a hash"), "json"),
+    )
+    .expect("written");
+    let heads = directory.join("heads");
+    std::fs::create_dir_all(&heads).expect("makeable");
+    for (name, digest) in toy["heads"].as_object().expect("heads") {
+        std::fs::write(
+            heads.join(name),
+            mini::unpack(digest.as_str().expect("a hash"), "bin"),
+        )
+        .expect("writable");
+    }
+    let alphabet: Vec<String> = toy["alphabet"]
+        .as_array()
+        .expect("an alphabet")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let facts = directory.join("facts.json");
+    std::fs::write(
+        &facts,
+        format!(
+            "{{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [{}]}}",
+            alphabet.join(", ")
+        ),
+    )
+    .expect("written");
+    let request = directory.join("request.json");
+    std::fs::write(
+        &request,
+        format!(
+            r#"{{"format": "ams-sweep-run-request/1", "driver": "deep", "spec": {}, "facts": {}, "font": "Senior-Regular.otf", "summary": {}, "jobs": 1, "memo_windows": 7, "settlement_flags": [], "report_seconds": null, "relink_lock": {}, "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 2, "cosmetic_max_length": 3, "texts": {{"kind": "targeted", "build": {}, "unit_texts": 5}}}}"#,
+            quoted(&spec),
+            quoted(&facts),
+            quoted(&directory.join("summary.json")),
+            quoted(&directory.join("relink.lock")),
+            quoted(&heads),
+        ),
+    )
+    .expect("written");
+    let output = Command::new(SWEEP)
+        .args(["sweep-run", &request.to_string_lossy(), "--plan"])
+        .output()
+        .expect("the driver plans");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).expect("the plan is JSON");
+    let actual = serde_json::json!({
+        "units": plan["units"]
+            .as_array()
+            .expect("units")
+            .iter()
+            .map(|unit| serde_json::json!({"config": unit["config"], "texts": unit["texts"], "digest": unit["digest"]}))
+            .collect::<Vec<_>>(),
+        "targeted": plan["targeted"],
+    });
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/sweep-run/targeted-plan-toy.json");
+    if std::env::var_os("AMS_BLESS_GOLDEN").is_some() {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&actual).expect("JSON")),
+        )
+        .expect("writable");
+        return;
+    }
+    let expected: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the golden")).expect("JSON");
+    assert_eq!(
+        serde_json::to_string(&actual).expect("JSON"),
+        serde_json::to_string(&expected).expect("JSON")
+    );
+    assert_eq!(plan["targeted"]["default"]["rules"], 1);
+    assert_eq!(plan["targeted"]["default"]["texts"], 17);
 }

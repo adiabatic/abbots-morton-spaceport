@@ -1943,7 +1943,7 @@ mod tests {
         )
     }
 
-    /// The tokens `engine/test_emit.py`'s `TestBehaviorClasses.FIXTURE_TOKENS` names.
+    /// The behavior classes the hand tables' emission enumerates ([`behavior_classes`]), one token a rule shape they hold.
     const HAND_TOKENS: [&str; 16] = [
         "formation:2",
         "guard-form:2-slot",
@@ -1963,7 +1963,7 @@ mod tests {
         "settle:zwnj-in-lookahead",
     ];
 
-    /// Over `engine/test_emit.py`'s tables the feature text is the Python emitter's (`tests/golden/emit/units/hand.fea`, which `tests/fixtures/make_emit_fixtures.py` writes and `engine/test_emit_fixtures.py` holds to it): the stages in definition order, the composite marker lookups, the ZWNJ lock's classes, a `subtable;` between each two families, the joint row's comment, and the namer dot before the Short letters' cells with no mid-word row; and its behavior classes are exactly `TestBehaviorClasses`' shapes.
+    /// Over `engine/test_emit.py`'s tables the feature text is the Python emitter's (`tests/golden/emit/units/hand.fea`, which `tests/fixtures/make_emit_fixtures.py` writes and `engine/test_emit_fixtures.py` holds to it): the stages in definition order, the composite marker lookups, the ZWNJ lock's classes, a `subtable;` between each two families, the joint row's comment, and the namer dot before the Short letters' cells with no mid-word row; and its behavior classes are exactly [`HAND_TOKENS`].
     #[test]
     fn the_hand_tables_emit_the_python_emitter_s_text() {
         let index = mini();

@@ -1,4 +1,4 @@
-//! `ams-build sweep-facts`: the facts file every `ams-sweep sweep-font` unit reads for a font (`Facts` in `engine/sweep-rs/src/sweep.rs`), as `engine/tools/sweep_exec.py`'s `sweep_facts` writes it, from a build directory's tables, the compiled font and the kern assignment beside it. It mints the settled cells as the glyph chain does ([`crate::mint`]), reads the font's glyph order, advances and outline classes ([`font`]), and writes the facts byte for byte as Python's `json.dumps(facts, separators=(",", ":"))` does. Its caller is `engine/tools/sweep_facts_exec.py`, which writes the request and reads the answer for `engine/tools/sweep_facts_parity.py` and the engine suite's `engine/test_sweep_facts_parity.py`; the conformance gate and the deep sweep write their facts through `sweep_exec.sweep_facts`.
+//! `ams-build sweep-facts`: the facts file every `ams-sweep sweep-font` unit reads for a font (`Facts` in `engine/sweep-rs/src/sweep.rs`), from a build directory's tables, the compiled font and the kern assignment beside it. It mints the settled cells as the glyph chain does ([`crate::mint`]), reads the font's glyph order, advances and outline classes ([`font`]), and writes the facts in Python's `json.dumps(facts, separators=(",", ":"))` form. Its caller is `engine/tools/sweep_facts_exec.py`, which writes the request and reads the answer for the conformance gate and the deep sweep (through `sweep_run_exec.facts_written`) and for the crates' fixture writers. It is gate-side code (`fingerprint.SWEEP_FACTS_FILES`): no module the build runs names it, so an edit to it reruns the gates and leaves the tables' stamp alone.
 //!
 //! # The request
 //!
@@ -7,7 +7,7 @@
 //! - `inputs` and `tables`: the glyph chain's fields of those names ([`crate::glyph_chain`]), the stamp every windows head must carry and each settlement configuration's windows head, head file and join table, read as the glyph chain reads them ([`crate::tables::read_table`]). An empty list mints no cell, and the facts then carry no anchors, as `sweep_facts` writes them with no glyphs.
 //! - `cosmetic`: the glyph chain's field of that name, each modeled rune's `cosmetic:` records, which the spec dump leaves out.
 //! - `font`: the compiled font's path.
-//! - `kern_classes`: the path of the kern assignment the font was compiled from (`kern-classes.json`, `conform.load_kern_sides`), or null for facts that carry none, so the sweep checks no kerned advance.
+//! - `kern_classes`: the path of the kern assignment the font was compiled from (`kern-classes.json`, which the kern stage writes), or null for facts that carry none, so the sweep checks no kerned advance.
 //! - `output`: the path the facts are written at.
 //!
 //! # The facts
@@ -15,14 +15,14 @@
 //! One line of compact JSON and a newline, its keys in this order, `format` ([`FACTS_FORMAT`]) first:
 //!
 //! - `glyphs`, `advances` and `outlines`: the font's glyph order, and each glyph's `hmtx` advance and outline class ([`font`]);
-//! - `anchors`: null when no cell was minted; otherwise each glyph's `[entry, exit]`, each `[x, y]` in font units, `((x + INK_X_OFFSET) * PIXEL, y * PIXEL)` of the minted cell's anchor (`conform.anchors_in_font_units`), or null, both null for a glyph that is no minted cell's;
+//! - `anchors`: null when no cell was minted; otherwise each glyph's `[entry, exit]`, each `[x, y]` in font units, `((x + INK_X_OFFSET) * PIXEL, y * PIXEL)` of the minted cell's anchor, or null, both null for a glyph that is no minted cell's;
 //! - `kern`: null, or `{"leading", "following", "values"}`: the assignment's sides by glyph name in the file's order, and each facing pair `[leading side, following side, value]` in its order, the value the file's pixels times `PIXEL`;
 //! - `boundary_glyphs`: `labels.BOUNDARY_GLYPH_NAMES`, sorted ([`BOUNDARY_GLYPH_NAMES`]);
-//! - `splitters`: the code points of the registry's boundary tokens that split runs, ascending, each once (`conform.splitting_boundary_chars`);
+//! - `splitters`: the code points of the registry's boundary tokens that split runs, ascending, each once;
 //! - `alphabet`: the modeled runes' code points and the boundary tokens', ascending (`labels.spec_alphabet`);
 //! - `cells`: each minted cell's `[label, glyph name]` in label order (`settle.cell_label`, the name the cell was minted under);
-//! - `overlay`: null for a registry that marks no feature `overlay: isolated`; otherwise `{"features", "labels"}`, those features sorted and the glyph each alphabet symbol renders as under them (`sweep_exec.overlay_facts`): a letter's `.ss10` copy, a boundary token's own glyph, the label the kernel gives its cell (`ams_kernel::types::cell_label`);
-//! - `cosmetic`: for each of [`COSMETIC_CONFIGS`] whose features differ from the features it settles under (its features less the registry's `overlay: cosmetic` sets, less any feature the registry does not know), `[features, renames]`: its features sorted, and each minted cell glyph a `cosmetic:` record among those features redraws, `[glyph, copy]` sorted, the copy the glyph's name and the record's feature joined by `.` (`sweep_exec.cosmetic_facts`, `model.cosmetic_renames`).
+//! - `overlay`: null for a registry that marks no feature `overlay: isolated`; otherwise `{"features", "labels"}`, those features sorted and the glyph each alphabet symbol renders as under them: a letter's `.ss10` copy, a boundary token's own glyph, the label the kernel gives its cell (`ams_kernel::types::cell_label`);
+//! - `cosmetic`: for each of [`COSMETIC_CONFIGS`] whose features differ from the features it settles under (its features less the registry's `overlay: cosmetic` sets, less any feature the registry does not know), `[features, renames]`: its features sorted, and each minted cell glyph a `cosmetic:` record among those features redraws, `[glyph, copy]` sorted, the copy the glyph's name and the record's feature joined by `.` (`model.cosmetic_renames`).
 //!
 //! # The answer
 //!
@@ -30,7 +30,7 @@
 //!
 //! # Errors
 //!
-//! Each exits 1 with `ams-build: ` and a one-line message on stderr, nothing on stdout and no facts written: a request that is not what these docs describe; a spec, a table or a file that does not read; an `output` that names, by its file's device and inode whatever its spelling, one of the files the facts are read from (the spec, the request, the font, the kern assignment, a table's head, head file or join table), or whose staging file does; a font the facts do not read ([`font`]'s refusals, `<font>: <reason>`), every font but one the build crate's compile writes among them; a kern assignment out of shape, `<path>: not a ams-kern-classes/2 document`, as `conform.load_kern_sides` refuses one of another format, with what is wrong after a colon for any other shape (not exactly `format`, `leading`, `following` and `values`; a side that is not a string; a pair that is not two side names and an integer, or that is given twice); a minted cell's glyph the font lacks, where the font and the tables are not one build's; a minted cell's anchor past the 64-bit integers the facts hold in font units, naming the cell and the field; a cell a stage of the minting refuses; and an alphabet symbol the overlay cannot label, in `settle.tokens_from_codepoints`' words. A usage mistake exits 2 with nothing on stdout and, on stderr, `ams-build: ` and the line naming it, if any, then [`USAGE`]: a missing or extra positional, and a flag the subcommand does not spell. The binary's entry hands this module every argument after `sweep-facts` ([`main`]), and its own usage does not list the subcommand.
+//! Each exits 1 with `ams-build: ` and a one-line message on stderr, nothing on stdout and no facts written: a request that is not what these docs describe; a spec, a table or a file that does not read; an `output` that names, by its file's device and inode whatever its spelling, one of the files the facts are read from (the spec, the request, the font, the kern assignment, a table's head, head file or join table), or whose staging file does; a font the facts do not read ([`font`]'s refusals, `<font>: <reason>`), every font but one the build crate's compile writes among them; a kern assignment out of shape, `<path>: not a ams-kern-classes/2 document` for one of another format, with what is wrong after a colon for any other shape (not exactly `format`, `leading`, `following` and `values`; a side that is not a string; a pair that is not two side names and an integer, or that is given twice); a minted cell's glyph the font lacks, where the font and the tables are not one build's; a minted cell's anchor past the 64-bit integers the facts hold in font units, naming the cell and the field; a cell a stage of the minting refuses; and an alphabet symbol the overlay cannot label, in `settle.tokens_from_codepoints`' words. A usage mistake exits 2 with nothing on stdout and, on stderr, `ams-build: ` and the line naming it, if any, then [`USAGE`]: a missing or extra positional, and a flag the subcommand does not spell. The binary's entry hands this module every argument after `sweep-facts` ([`main`]), and its own usage does not list the subcommand.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -41,12 +41,10 @@ use ams_kernel::hash::HashMap;
 use ams_kernel::index::SpecIndex;
 use ams_kernel::kern_breaks::ISOLATED_OVERLAY;
 use ams_kernel::types::{TokenKind, boundary_cell, cell_label};
-use ams_spec::load::COSMETIC_OVERLAY;
 use serde_json::Value;
 
 use crate::emit_gpos::{INK_X_OFFSET, PIXEL};
 use crate::glyph_chain::{list, mapping, name, object, shape, strings, text};
-use crate::kern_inventory::STAGING_SUFFIX;
 use crate::kern_stage::CLASSES_FORMAT;
 use crate::mint::{self, CosmeticRecord, Extras, Records};
 use crate::pyjson::push_string;
@@ -61,9 +59,13 @@ pub mod font;
 pub const REQUEST_FORMAT: &str = "ams-sweep-facts-request/1";
 /// The value of every answer's `format` key.
 pub const ANSWER_FORMAT: &str = "ams-sweep-facts-answer/1";
-/// `sweep_exec.FACTS_FORMAT`, which `sweep.rs`'s `FACTS_FORMAT` reads.
+/// The facts' format, which `FACTS_FORMAT` in `engine/sweep-rs/src/sweep.rs` reads.
 pub const FACTS_FORMAT: &str = "ams-sweep-facts/2";
-/// `conform.COSMETIC_CONFIGS`.
+/// What the staging file's name adds to the output's, `output_sink.STAGING_SUFFIX`.
+pub const STAGING_SUFFIX: &str = ".partial";
+/// The registry's `overlay:` value that marks a cosmetic set, as the spec loader reads it (`ams_spec::load::COSMETIC_OVERLAY`, which a test of this module holds it to). The facts keep a copy rather than name the loader's, so the sweeps' keys, which hash the facts' code and what it reaches, do not take in the spec loader.
+const COSMETIC_OVERLAY: &str = "cosmetic";
+/// The acceptance configurations that hold a cosmetic set, `conform.COSMETIC_CONFIGS`.
 pub const COSMETIC_CONFIGS: [&str; 2] = ["ss06", "ss06+ss07"];
 /// `sorted(labels.BOUNDARY_GLYPH_NAMES)`.
 pub const BOUNDARY_GLYPH_NAMES: [&str; 4] = [
@@ -153,78 +155,12 @@ pub struct Request {
     pub output: String,
 }
 
-/// Refuses JSON text that does not parse or whose objects hold a key twice, which `serde_json::Value` would take the last of.
+/// Refuses JSON text that does not parse or whose objects hold a key twice, which `serde_json::Value` would take the last of, as the glyph chain's request reader does ([`crate::glyph_chain::unique`]).
 fn unique_keys(input: &str) -> Result<(), String> {
     let mut reader = serde_json::Deserializer::from_str(input);
-    serde::Deserializer::deserialize_any(&mut reader, unique::Unique)
+    serde::Deserializer::deserialize_any(&mut reader, crate::glyph_chain::unique::Unique)
         .and_then(|_| reader.end())
         .map_err(|error| error.to_string())
-}
-
-/// A JSON document read only to refuse an object that holds a key twice.
-mod unique {
-    use std::fmt;
-
-    use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
-
-    use ams_kernel::hash::HashSet;
-
-    /// Any JSON value, each object in it holding every key once.
-    pub struct Unique;
-
-    impl<'de> Deserialize<'de> for Unique {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            deserializer.deserialize_any(Unique)
-        }
-    }
-
-    impl<'de> Visitor<'de> for Unique {
-        type Value = Unique;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a JSON value")
-        }
-
-        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_str<E: de::Error>(self, _: &str) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_unit<E: de::Error>(self) -> Result<Unique, E> {
-            Ok(Unique)
-        }
-
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
-            while seq.next_element::<Unique>()?.is_some() {}
-            Ok(Unique)
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
-            let mut keys: HashSet<String> = HashSet::default();
-            while let Some(key) = map.next_key::<String>()? {
-                if !keys.insert(key.clone()) {
-                    return Err(de::Error::custom(format!("an object holds {key:?} twice")));
-                }
-                map.next_value::<Unique>()?;
-            }
-            Ok(Unique)
-        }
-    }
 }
 
 fn integer(value: &Value, what: &str) -> Result<i64, String> {
@@ -306,7 +242,7 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
     })
 }
 
-/// The kern assignment the font was compiled from, `conform.KernSides`, in the file's order: each glyph's leading side and following side, and each facing pair's value in font units.
+/// The kern assignment the font was compiled from, in the file's order: each glyph's leading side and following side, and each facing pair's value in font units.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KernSides {
     pub leading: Vec<(String, String)>,
@@ -404,7 +340,7 @@ fn push_point(out: &mut String, point: Option<(i64, i64)>) {
     }
 }
 
-/// The minted cell `label`'s `field` anchor in font units, `conform.anchors_in_font_units`' conversion, or the refusal of one past the 64-bit integers the facts hold, naming the cell and the field.
+/// The minted cell `label`'s `field` anchor in font units, `((x + INK_X_OFFSET) * PIXEL, y * PIXEL)`, or the refusal of one past the 64-bit integers the facts hold, naming the cell and the field.
 fn in_font_units(
     anchor: Option<(i64, i64)>,
     label: &str,
@@ -442,7 +378,7 @@ type Anchors = (Option<(i64, i64)>, Option<(i64, i64)>);
 /// A cosmetic configuration's features and its renames, each `(glyph, copy)`.
 type Cosmetic = (Vec<String>, Vec<(String, String)>);
 
-/// The overlay's part of the facts, `sweep_exec.overlay_facts`, or `None` for a registry that marks no feature `overlay: isolated`; a symbol the tokenizer refuses is the error, in its words.
+/// The overlay's part of the facts, or `None` for a registry that marks no feature `overlay: isolated`; a symbol the tokenizer refuses is the error, in its words.
 fn overlay_facts(view: View<'_>, alphabet: &[i64]) -> Result<Option<Overlay>, String> {
     let mut features: Vec<String> = view
         .overlay_features(ISOLATED_OVERLAY)
@@ -494,7 +430,7 @@ fn overlay_facts(view: View<'_>, alphabet: &[i64]) -> Result<Option<Overlay>, St
     Ok(Some((features, labels)))
 }
 
-/// Each cosmetic configuration's part of the facts, `sweep_exec.cosmetic_facts`: its features sorted and its renames sorted.
+/// Each cosmetic configuration's part of the facts: its features sorted and its renames sorted.
 fn cosmetic_facts(view: View<'_>, extras: &Extras, cells: &Records) -> Vec<Cosmetic> {
     let cosmetic = view.overlay_features(COSMETIC_OVERLAY);
     let known = view.features();
@@ -861,6 +797,12 @@ fn run_timed(plan: &Plan<'_>, timings: &mut Timings) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The facts' cosmetic marker is the one the spec loader reads.
+    #[test]
+    fn the_cosmetic_marker_is_the_spec_loaders() {
+        assert_eq!(COSMETIC_OVERLAY, ams_spec::load::COSMETIC_OVERLAY);
+    }
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()

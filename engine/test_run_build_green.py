@@ -1,8 +1,8 @@
 """Tests for the green records and check lines run_build writes, plus its exit handling and the conformance sweep's units. An interactive run_build, `--conform-only`, and `--gates-only` record the same green files the artifact cycle skips on, so a fix verified by hand is not verified again by the next cycle, and each records its result as a check line in the timings journal. The results come from artifact_cycle's evaluators (`evaluate_run_build_gate`, `evaluate_conform_gate`). `--gates-only` records run_build's green only when a prior green exists and every input that moved since it is gate-side (`artifact_cycle.gates_only_rerun`), so the next cycle can skip run_build after a contact allow-list bless."""
 
 import json
-import multiprocessing.process
 import os
+import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +21,7 @@ from engine.pipeline import (
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
 from engine.tools import console
-from engine.tools import cycle_paths, green_record, sweep_runner
+from engine.tools import cycle_paths, green_record, sweep_binary, sweep_facts_exec, sweep_run_exec
 from engine.tools import cycle_timings as ct
 
 LONG_AGO_NS = 1_000_000_000
@@ -612,6 +612,28 @@ def test_conform_only_records_its_own_green(monkeypatch, tmp_path):
     assert record["fingerprint"] == "fp-conform"
 
 
+@pytest.mark.parametrize("passed", [True, False])
+def test_a_conform_only_run_without_a_key_records_no_green(monkeypatch, tmp_path, capsys, passed):
+    """A hand `--conform-only` over a build whose behavior-class sidecar does not read has no key to record a green under (`artifact_cycle.conform_skip_fingerprint` returns None, before the sweep and after it), so a passing sweep files its check line and records no green, saying why, and a failing one clears the green that is there."""
+    store = tmp_path / "conform-green.json"
+    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
+    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: None)
+    monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: None)
+    summary = {"pass": passed, "divergences": 0 if passed else 3}
+    monkeypatch.setattr(run_build_gates, "run_font_conformance", lambda max_length, jobs: summary)
+    if passed:
+        run_build_gates.main(["--conform-only"])
+        assert not store.exists()
+        captured = capsys.readouterr()
+        assert "behavior_classes.json is missing or does not read" in captured.out + captured.err
+    else:
+        ac.record_green(store, "fp-conform")
+        with pytest.raises(SystemExit, match="font conformance failed"):
+            run_build_gates.main(["--conform-only"])
+        assert not store.exists()
+    assert [check["status"] for check in _checks()] == ["green" if passed else "FAILED"]
+
+
 @pytest.mark.parametrize("reported_pass", [True, False])
 def test_conform_only_divergences_fail_and_clear_a_matching_green(monkeypatch, tmp_path, reported_pass):
     store = tmp_path / "conform-green.json"
@@ -747,179 +769,234 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
 
 
 class TestTheConformanceSweep:
-    """The per-edit conformance sweep runs every unit (the ss10 overlay and each cosmetic configuration whole, and each settlement configuration once per final symbol) as one `ams-sweep` process on a thread of its own through the runner the deep sweep shares (`sweep_runner.run_units`), writes its units' peaks as a `conform-sweep` pool record, writes none for a deeper sweep, and writes the same report at any width and whatever order its units finish in. The unit's process is stubbed (`sweep_runner.exhaustive_unit`), over a three-symbol alphabet, with no binary, spec, tables or facts, so the real runner and both merges run."""
+    """The per-edit conformance sweep runs in the binaries (`sweep_run_exec.conform_sweep`: the facts in `ams-build sweep-facts`, the units, the merges and the summary in `ams-sweep sweep-run`), which the crates' tests hold to what they find (engine/sweep-rs/tests/sweep_run.rs). Here the driver is stubbed, so what is held is what crosses the boundary: what the gate hands the driver, the summary it returns, the `conform-sweep` pool record it writes from the driver's answer, its refusals before the driver runs, and how `main` records each way the run can end as a check line."""
 
-    ALPHABET = ("a", "b", "c")
-
-    def _swept(self, unit, max_length) -> conform.ConformanceConfigResult:
-        """A deterministic unit that shapes nothing: every text of its configuration's lengths that ends in its symbol (every text of a configuration swept whole) is a sequence costing the configuration's own count of shaping runs, and every such text ending in the configuration's own symbol diverges, so a merge that misordered the units or the configurations would write a different report. The per-edit sweep shapes every text in every configuration, so no unit gets trigger letters."""
-        assert not unit.triggers
-        config = unit.config
-        index = conform.ACCEPTANCE_CONFIGS.index(config)
-        top = (
-            conform.OVERLAY_MAX_LENGTH
-            if config in conform.OVERLAY_CONFIGS
-            else conform.COSMETIC_MAX_LENGTH if config in conform.COSMETIC_CONFIGS else max_length
+    def _answer(self, summary: dict, width: int = 3) -> sweep_run_exec.Answer:
+        return sweep_run_exec.Answer(
+            summary=summary,
+            sequences_by_config={config: 1 for config in conform.ACCEPTANCE_CONFIGS},
+            results=[],
+            peaks={config: 10 * (rank + 1) for rank, config in enumerate(conform.ACCEPTANCE_CONFIGS)},
+            driver_peak={"footprint": 5, "resident": 10**9},
+            units=75,
+            width=width,
+            targeted=None,
         )
-        result = conform.ConformanceConfigResult(config=config)
-        rank = {symbol: position for position, symbol in enumerate(self.ALPHABET)}
-        for length in range(1, top + 1):
-            for text in conform.sweep_texts(self.ALPHABET, length, unit.last):
-                result.sequences += 1
-                result.shaping_runs += 1 + index
-                if text[-1] != self.ALPHABET[index % len(self.ALPHABET)]:
-                    continue
-                kind = f"kind-{config}"
-                result.divergences_by_kind[kind] = result.divergences_by_kind.get(kind, 0) + 1
-                order = 0
-                for symbol in text:
-                    order = order * len(self.ALPHABET) + rank[symbol]
-                result.first_seen.setdefault(kind, (length, order, 0))
-                if len(result.exemplars) < conform.EXEMPLAR_LIMIT:
-                    divergence = conform.Divergence(text, config, index, "qsPea", "qsPea.alt", kind)
-                    result.exemplars.append(conform.DivergenceExemplar(divergence, length, order))
-        result.modes = [f"mode-{index % 2}"]
-        return result
 
-    def _sweep(self, monkeypatch, tmp_path, unit=None) -> tuple[list[tuple], list[str]]:
-        """Stub out the binary and every build input: no spec, no tables, no kern assignment, a three-symbol alphabet, a spec dump and facts file never written, and each unit's process replaced by `unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child)`, `_swept`'s result and a peak of 7 by default. No Python worker process may start. Return the list each unit's arguments are appended to and the list each build of the binary is."""
-        monkeypatch.setattr(run_build, "tables_inputs", lambda: None)
+    def _sweep(self, monkeypatch, tmp_path, answer=None, raised=None) -> list[tuple]:
+        """Stub every build input and the driver: a stamp that matches, no spec, a kern assignment beside the font, and `sweep_run_exec.conform_sweep` recording what it is handed and returning `answer` (a passing one by default) or raising `raised`."""
+        monkeypatch.setattr(run_build, "tables_inputs", lambda: "stamp")
         monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: None)
         monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: {})
-        monkeypatch.setattr(run_build, "mint_cell_glyphs", lambda spec, decisions: {})
-        monkeypatch.setattr(run_build_gates, "load_build_kern_sides", lambda out_dir: None)
-        monkeypatch.setattr(conform, "spec_alphabet", lambda spec: self.ALPHABET)
-        built: list[str] = []
-        monkeypatch.setattr(run_build_gates.sweep_binary, "ensure_built", lambda: built.append("built"))
-        monkeypatch.setattr(run_build_gates.kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
-        monkeypatch.setattr(
-            run_build_gates.sweep_exec, "sweep_facts", lambda path, font_path, spec, glyphs, kern_sides: path
-        )
+        (tmp_path / "kern-classes.json").write_text("{}")
         handed: list[tuple] = []
 
-        def stand_in(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
-            handed.append((facts, font_path, sweep_unit, max_length, memo_windows))
-            if unit is not None:
-                return unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child)
-            return self._swept(sweep_unit, max_length), 7
+        def conform_sweep(spec, out_dir, max_length, jobs, inputs, kern_classes, summary_name, **kwargs):
+            handed.append((out_dir, max_length, jobs, inputs, kern_classes, summary_name))
+            if raised is not None:
+                raise raised
+            return answer or self._answer(
+                {"sequences": 3, "shaping_runs": 9, "divergences": 0, "pass": True, "notes": []}
+            )
 
-        def no_worker(_process):
-            raise AssertionError("the conformance sweep started a Python worker process")
+        monkeypatch.setattr(run_build_gates.sweep_run_exec, "conform_sweep", conform_sweep)
+        return handed
 
-        monkeypatch.setattr(sweep_runner, "exhaustive_unit", stand_in)
-        monkeypatch.setattr(multiprocessing.process.BaseProcess, "start", no_worker)
-        return handed, built
-
-    def test_every_unit_is_an_ams_sweep_process_of_the_per_edit_length(self, monkeypatch, tmp_path):
-        """Every unit is handed the facts file written for the run, the font beside the tables, the unit, the maximum length and no window ceiling, since its walk keeps every window its texts reach but the pinned ones until its last text; the binary is built once, and the sweep's summary is written beside the font."""
-        handed, built = self._sweep(monkeypatch, tmp_path)
-        summary = run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=3)
-        units = run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH)
-        assert len(handed) == len(units) and {
-            sweep_unit for _facts, _font, sweep_unit, _length, _windows in handed
-        } == set(units)
-        assert built == ["built"]
-        assert {(facts.name, font, length, windows) for facts, font, _unit, length, windows in handed} == {
-            ("facts.json", tmp_path / "Senior-Regular.otf", conform.SWEEP_MAX_LENGTH, None)
-        }
-        assert not summary["pass"] and (tmp_path / "conform_summary.json").is_file()
-
-    def test_a_sweep_files_one_conform_sweep_pool_record_at_any_width(self, monkeypatch, tmp_path):
-        """A conformance sweep at the per-edit maximum length writes one record, at its width capped at the unit count, with one observation per acceptance configuration, its units' highest peak, under a unit name listed in `calibrate_budgets.UNITS`; a record under an unlisted name would be ignored. Each configuration's highest reading belongs to its middle unit, and the units finish in no fixed order, so a fan-in that recorded a unit's peak under another configuration, or kept its first or last reading rather than its highest, would fail. A unit whose peak could not be read records none. The controller's own reading goes in its own field. Width 1 runs the same units one at a time and writes a record too."""
-        units = run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH)
-        readings: dict[int, int | None] = {}
-        for rank, config in enumerate(conform.ACCEPTANCE_CONFIGS, start=1):
-            slots = [slot for slot, unit in enumerate(units) if unit.config == config]
-            for index, slot in enumerate(slots):
-                readings[slot] = 10 * rank + (2 if index == len(slots) // 2 else 1)
-        unread = next(slot for slot, unit in enumerate(units) if unit.config == "default")
-        readings[unread] = None
-
-        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
-            slot = units.index(sweep_unit)
-            time.sleep(0.001 * (len(units) - slot))
-            return self._swept(sweep_unit, max_length), readings[slot]
-
-        self._sweep(monkeypatch, tmp_path, unit)
-        assert "conform-sweep" in {name for entry in cb.UNITS for name in entry.pool_units}
-        monkeypatch.setattr(run_build_gates, "peak_rss_self_bytes", lambda: 10**9)
-        for jobs in (1, 6, len(units) + 5):
-            before = len(ct.load_pool_records(ct.JOURNAL))
-            run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=jobs)
-            (record,) = ct.load_pool_records(ct.JOURNAL)[before:]
-            assert record["unit"] == "conform-sweep"
-            assert record["width"] == min(jobs, len(units))
-            assert record["worker_peak_rss_bytes"] == {
-                config: 10 * rank + 2 for rank, config in enumerate(conform.ACCEPTANCE_CONFIGS, start=1)
-            }
-            assert record["controller_peak_rss_bytes"] == 10**9
-            assert record["worker_reading"] == "footprint"
-
-    def test_a_deeper_sweep_files_no_pool_record(self, monkeypatch, tmp_path):
-        """A deeper sweep's unit holds more windows than a per-edit unit's, a different load, so it must not be recorded as a conformance-sweep unit."""
-        self._sweep(monkeypatch, tmp_path)
-        run_build_gates.run_font_conformance(
-            out_dir=tmp_path, max_length=conform.SWEEP_MAX_LENGTH + 1, jobs=6
-        )
-        assert ct.load_pool_records(ct.JOURNAL) == []
-
-    def test_the_sweep_writes_the_same_summary_at_every_width_and_in_any_finishing_order(
+    def test_the_driver_is_handed_the_build_and_its_summary_is_what_the_gate_returns(
         self, monkeypatch, tmp_path
     ):
-        """The units finish in reverse slot order where the width lets them, and the report is byte-identical at every width, one at a time included, up to one process per unit, since each configuration's units merge in slot order and the configurations in `conform.ACCEPTANCE_CONFIGS` order."""
-        units = run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH)
-
-        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
-            time.sleep(0.002 * (len(units) - units.index(sweep_unit)))
-            return self._swept(sweep_unit, max_length), 7
-
-        self._sweep(monkeypatch, tmp_path, unit)
-        written = {}
-        for jobs in (1, 2, 6, len(units)):
-            run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=jobs)
-            written[jobs] = (tmp_path / "conform_summary.json").read_bytes()
-        assert len(set(written.values())) == 1
-        summary = json.loads(written[1])
-        assert list(summary["divergences_by_kind"]) == [
-            f"kind-{config}" for config in conform.ACCEPTANCE_CONFIGS
+        """The gate hands the driver the build under `out_dir`, the per-edit maximum length, the width, the tables' stamp the facts must find on every head, and the kern assignment beside the font, and returns the driver's summary as it answered it, `pass` among it."""
+        summary = {"sequences": 3, "shaping_runs": 9, "divergences": 2, "pass": False, "notes": ["mode"]}
+        handed = self._sweep(monkeypatch, tmp_path, self._answer(summary))
+        assert run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=3) == summary
+        assert handed == [
+            (
+                tmp_path,
+                conform.SWEEP_MAX_LENGTH,
+                3,
+                "stamp",
+                tmp_path / "kern-classes.json",
+                "conform_summary.json",
+            )
         ]
-        assert summary["notes"] == ["mode-0", "mode-1"]
 
-    def test_a_unit_that_raises_starts_no_more_and_writes_nothing(self, monkeypatch, tmp_path):
-        """At width 2, when the first unit raises, the sweep re-raises its error having started no more than the width's units, and writes no summary."""
-        ran: list[str] = []
+    def test_a_sweep_files_one_conform_sweep_pool_record_from_the_drivers_answer(self, monkeypatch, tmp_path):
+        """A conformance sweep at the per-edit maximum length writes one record under a unit name `calibrate_budgets.UNITS` lists, at the width the driver ran, with each configuration's highest unit peak as the driver answered it and the driver's own resident peak as the controller's; a deeper sweep's units hold more windows, a different load, so it writes none."""
+        self._sweep(
+            monkeypatch,
+            tmp_path,
+            self._answer(
+                {"sequences": 1, "shaping_runs": 1, "divergences": 0, "pass": True, "notes": []}, width=4
+            ),
+        )
+        assert "conform-sweep" in {name for entry in cb.UNITS for name in entry.pool_units}
+        run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=4)
+        (record,) = ct.load_pool_records(ct.JOURNAL)
+        assert record["unit"] == "conform-sweep" and record["width"] == 4
+        assert record["worker_peak_rss_bytes"] == {
+            config: 10 * (rank + 1) for rank, config in enumerate(conform.ACCEPTANCE_CONFIGS)
+        }
+        assert record["controller_peak_rss_bytes"] == 10**9
+        assert record["worker_reading"] == "footprint"
+        run_build_gates.run_font_conformance(
+            out_dir=tmp_path, max_length=conform.SWEEP_MAX_LENGTH + 1, jobs=4
+        )
+        assert len(ct.load_pool_records(ct.JOURNAL)) == 1
 
-        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
-            ran.append(sweep_unit.config)
-            if sweep_unit.config in conform.OVERLAY_CONFIGS:
-                raise ValueError("the overlay failed")
-            time.sleep(0.2)
-            return conform.ConformanceConfigResult(config=sweep_unit.config), 1
-
-        self._sweep(monkeypatch, tmp_path, unit)
-        with pytest.raises(ValueError, match="the overlay failed"):
-            run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=2)
-        assert ran[0] in conform.OVERLAY_CONFIGS
-        assert len(ran) <= 2 < len(run_build_gates.sweep_units(self.ALPHABET, conform.SWEEP_MAX_LENGTH))
-        assert not (tmp_path / "conform_summary.json").exists()
-
-    def test_a_short_count_raises_before_the_summary_is_written(self, monkeypatch, tmp_path):
-        """A configuration whose units shaped fewer texts than every text of its lengths raises, naming it, before the summary is written, so no green can follow from it."""
-
-        def unit(spec, facts, font_path, sweep_unit, max_length, memo_windows, child):
-            result = self._swept(sweep_unit, max_length)
-            if (sweep_unit.config, sweep_unit.last) == ("ss04", "c"):
-                result.sequences -= 1
-            return result, 1
-
-        self._sweep(monkeypatch, tmp_path, unit)
-        expected = sum(len(self.ALPHABET) ** length for length in range(1, conform.SWEEP_MAX_LENGTH + 1))
+    def test_a_build_without_its_kern_assignment_is_refused_before_the_driver_runs(
+        self, monkeypatch, tmp_path
+    ):
+        """The gate stops with its own message when the build left no kern assignment beside the font, before the facts are asked for."""
+        handed = self._sweep(monkeypatch, tmp_path)
+        (tmp_path / "kern-classes.json").unlink()
         with pytest.raises(
-            RuntimeError,
-            match=rf"conformance sweep\[ss04\]: its units shaped {expected - 1} texts, not the {expected}",
+            SystemExit,
+            match=r"kern-classes.json is missing or does not read \(.*\) — the sweep checks every shaped break",
         ):
-            run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=6)
-        assert not (tmp_path / "conform_summary.json").exists()
+            run_build_gates.run_font_conformance(out_dir=tmp_path, jobs=2)
+        assert handed == []
+
+    @pytest.mark.parametrize(
+        ("raised", "status", "prefix"),
+        [
+            (
+                sweep_facts_exec.SweepFactsRunError("Senior-Regular.otf: it has no glyph qsDay.full"),
+                ct.REFUSED_STATUS,
+                "the sweep's facts were refused: ",
+            ),
+            (
+                sweep_binary.SweepRunError("unit 3 of 75 (ss06+ss07, swept whole): boom"),
+                "FAILED",
+                "the conformance sweep failed: ",
+            ),
+        ],
+    )
+    def test_a_refused_facts_or_a_failed_driver_records_a_red_check_without_a_traceback(
+        self, monkeypatch, tmp_path, raised, status, prefix
+    ):
+        """A refusal of the facts records a refused red and a failed driver run (a unit that failed, a count that did not add up) a failed one, each a check line named `conform` carrying the binary's message, clearing a conform green over the same content, and each stops with that message as a `SystemExit`, as a refusal does, not a traceback."""
+        store = tmp_path / "conform-green.json"
+        monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
+        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+        ac.record_green(store, "fp-conform")
+        build = tmp_path / "build"
+        build.mkdir()
+        monkeypatch.setattr(run_build, "OUT_DIR", build)
+        monkeypatch.setattr(
+            run_build_gates.run_font_conformance, "__defaults__", (build, 4, 1, "conform_summary.json")
+        )
+        self._sweep(monkeypatch, build, raised=raised)
+        with pytest.raises(SystemExit) as stopped:
+            run_build_gates.main(["--conform-only"])
+        message = f"{prefix}{raised}"
+        assert stopped.value.code == message
+        assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
+            ("conform", status, [message])
+        ]
+        assert ac.read_green_record(store) is None
+
+    @pytest.mark.parametrize(
+        ("fails", "status", "message"),
+        [
+            (
+                "build-crate",
+                ct.REFUSED_STATUS,
+                "the sweep's facts were refused: the build binary did not build",
+            ),
+            ("build-start", ct.REFUSED_STATUS, "the sweep's facts were refused: no build binary"),
+            ("facts-dump", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
+            ("facts-scratch", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
+            ("facts-request", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
+            ("run-scratch", ct.REFUSED_STATUS, "the sweep's facts were refused: disk full"),
+            ("sweep-crate", "FAILED", "the conformance sweep failed: the sweep binary did not build"),
+            ("sweep-start", "FAILED", "the conformance sweep failed: the sweep binary did not start: denied"),
+        ],
+    )
+    def test_a_binary_that_does_not_build_or_start_records_a_red_check_and_clears_a_matching_green(
+        self, monkeypatch, tmp_path, fails, status, message
+    ):
+        """A crate that does not compile, a binary that does not start and input for the facts that cannot be written (the spec's dump, a scratch directory, the request) are each raised by their runner as the error its other failures raise (`SweepFactsRunError`, `SweepRunError`), so the gate records its red check line, clears a green over the same content and stops with the message, not a traceback."""
+        from engine.pipeline import build_exec, kernel_exec
+
+        def raising(error):
+            def call(*args, **kwargs):
+                raise error
+
+            return call
+
+        store = tmp_path / "conform-green.json"
+        monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
+        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+        ac.record_green(store, "fp-conform")
+        monkeypatch.setattr(run_build, "tables_inputs", lambda: "stamp")
+        monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: None)
+        monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: {})
+        monkeypatch.setattr(kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
+        (tmp_path / "kern-classes.json").write_text("{}")
+        monkeypatch.setattr(
+            run_build_gates.run_font_conformance, "__defaults__", (tmp_path, 4, 1, "conform_summary.json")
+        )
+        monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+        monkeypatch.setattr(sweep_binary, "ensure_built", lambda: None)
+        monkeypatch.setattr(sweep_facts_exec, "request_document", lambda *args: {})
+        monkeypatch.setattr(sweep_run_exec, "request_document", lambda *args, **fields: {})
+        if fails == "build-crate":
+            error = build_exec.CompileError("the build binary did not build")
+            monkeypatch.setattr(build_exec, "ensure_built", raising(error))
+        elif fails == "build-start":
+            monkeypatch.setattr(build_exec, "spawn", raising(build_exec.RunError("no build binary")))
+        elif fails == "facts-dump":
+            monkeypatch.setattr(kernel_exec, "_spec_dump", raising(OSError("disk full")))
+        elif fails in ("facts-scratch", "run-scratch"):
+            directory = tempfile.TemporaryDirectory
+
+            def scratch(*args, **kwargs):
+                if bool(kwargs) == (fails == "run-scratch"):
+                    raise OSError("disk full")
+                return directory(*args, **kwargs)
+
+            monkeypatch.setattr(tempfile, "TemporaryDirectory", scratch)
+        elif fails == "facts-request":
+            write_text = Path.write_text
+
+            def written(path, *args, **kwargs):
+                if path.name == "request.json":
+                    raise OSError("disk full")
+                return write_text(path, *args, **kwargs)
+
+            monkeypatch.setattr(Path, "write_text", written)
+        else:
+            monkeypatch.setattr(sweep_facts_exec, "sweep_facts", lambda path, *rest: path)
+            if fails == "sweep-crate":
+                error = sweep_binary.SweepBuildError("the sweep binary did not build")
+                monkeypatch.setattr(sweep_binary, "ensure_built", raising(error))
+            else:
+                monkeypatch.setattr(sweep_binary, "spawn", raising(PermissionError("denied")))
+        with pytest.raises(SystemExit) as stopped:
+            run_build_gates.main(["--conform-only"])
+        assert stopped.value.code == message
+        assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
+            ("conform", status, [message])
+        ]
+        assert ac.read_green_record(store) is None
+
+    def test_a_run_that_ends_cleanly_with_pass_false_is_red(self, monkeypatch, tmp_path):
+        """The driver exits 0 for a run whose units diverged, so the gate reads the summary's `pass`, never the exit: a summary that says `pass` false is red even when it counts no divergence."""
+        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+        monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+        build = tmp_path / "build"
+        build.mkdir()
+        monkeypatch.setattr(
+            run_build_gates.run_font_conformance, "__defaults__", (build, 4, 1, "conform_summary.json")
+        )
+        self._sweep(
+            monkeypatch,
+            build,
+            self._answer({"sequences": 1, "shaping_runs": 1, "divergences": 0, "pass": False, "notes": []}),
+        )
+        with pytest.raises(SystemExit, match="font conformance failed"):
+            run_build_gates.main(["--conform-only"])
+        assert [(check["check"], check["status"]) for check in _checks()] == [("conform", "FAILED")]
 
 
 class TestGatesOnly:

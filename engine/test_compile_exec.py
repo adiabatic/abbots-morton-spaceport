@@ -67,7 +67,7 @@ class TestBuildMiniFont:
 
     def test_shaping_matches_the_settlement_rules(self, built):
         out_path, names = built
-        from engine.pipeline.shapers import Shaper
+        from engine.test_shaper import Shaper
 
         shaper = Shaper(out_path)
         shaped = shaper.shape(chr(0xE670) + chr(0xE665), frozenset())
@@ -82,7 +82,7 @@ class TestBuildMiniFont:
         out_path, _names = built
         from fontTools.ttLib import TTFont
 
-        from engine.pipeline.shapers import Shaper
+        from engine.test_shaper import Shaper
 
         left, right = [
             glyph["name"] for glyph in Shaper(out_path).shape(chr(0xE670) + chr(0xE665), frozenset())
@@ -482,7 +482,7 @@ class TestSweepBinaryShapes:
     def test_every_short_text_shapes_as_the_python_shaper_shapes_it(self, built, kern):
         import itertools
 
-        from engine.pipeline.shapers import Shaper
+        from engine.test_shaper import Shaper
         from engine.tools import sweep_exec
 
         out_path, _names = built

@@ -1,6 +1,6 @@
 """The driver's gate half, the code the table build and the font compile never run: the gates that check the tables and the Senior-Regular.otf a build has written under engine/out/build, and the command line `uv run python -m engine.pipeline.run_build` hands to `main`.
 
-It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep (`run_font_conformance`, whose units are `ams-sweep` processes that `engine/tools/sweep_runner.py` runs), the units that sweep, `make conform-deep` and the deep replay run in (`sweep_units`), the `--gates-only` rerun (`run_gates_only`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or, as a bare run or a `--gates-only` pass, raises (`_record_cli_check`, `_settle_green`, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past the run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), and the Stage A record a build or a `--gates-only` pass deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`). `main` parses the command line and runs `--gates-only` and `--conform-only` itself. A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
+It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep (`run_font_conformance`, whose facts the build binary writes and whose units the sweep binary's driver runs, through `engine/tools/sweep_run_exec.py`), the `--gates-only` rerun (`run_gates_only`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or, as a bare run or a `--gates-only` pass, raises (`_record_cli_check`, `_settle_green`, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past the run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), and the Stage A record a build or a `--gates-only` pass deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`). `main` parses the command line and runs `--gates-only` and `--conform-only` itself. A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
 
 `fingerprint.GATE_SIDE_CODE_MODULES` names this module, so it is in `pipeline_code_paths` and the run_build skip key but not in the tables' stamp (`fingerprint.table_code_paths`): an edit here re-runs the gates over the tables and font on disk instead of forcing a full build, and engine/test_build_code_closure.py checks that the build never reaches it. It reaches the build's own helpers through the `run_build` module object at call time rather than importing their names, so a test that patches one on `run_build` patches what this module calls. The `out_dir` defaults and `load_default_spec` are bound when this module is imported, so a test patches those on this module or passes `out_dir`. `run_build.full_run` loads the spec through `run_build.load_default_spec`, so a test that drives the full run patches that binding instead.
 """
@@ -11,12 +11,11 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator, Mapping, NoReturn, Sequence
+from typing import Callable, Iterator, Mapping, NoReturn
 
 from engine.pipeline import (
     build_exec,
@@ -24,15 +23,16 @@ from engine.pipeline import (
     fingerprint,
     glyph_chain_exec,
     glyph_facts,
+    kern,
     kernel_exec,
     manual_pins,
     output_sink,
     run_build,
 )
 from engine.pipeline import table as table_module
-from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
+from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.spec_load import load_default_spec
-from engine.tools import console, sweep_binary, sweep_exec, sweep_runner
+from engine.tools import console, sweep_binary, sweep_facts_exec, sweep_run_exec
 from engine.tools.cycle_timings import (
     CYCLE_RUN_ENV,
     REFUSED_STATUS,
@@ -42,7 +42,7 @@ from engine.tools.cycle_timings import (
     record_pool,
 )
 from engine.tools.memory_budget import describe_fit
-from engine.tools.peak_rss import peak_rss_self_bytes, process_peak_rss_bytes, rss_token
+from engine.tools.peak_rss import process_peak_rss_bytes, rss_token
 
 
 def run_font_conformance(
@@ -51,47 +51,35 @@ def run_font_conformance(
     jobs: int = 1,
     summary_name: str = "conform_summary.json",
 ) -> dict:
-    """Run the exhaustive font-versus-settlement sweep: the per-edit sweep at `max_length` 4 over every settlement configuration, the overlay configuration at `conform.OVERLAY_MAX_LENGTH` and each cosmetic configuration at `conform.COSMETIC_MAX_LENGTH` whatever `max_length` is, and a hand run past `conform.SWEEP_MAX_LENGTH` through `--conform-max-length`. `make conform-deep` does not call it: `engine/tools/deep_sweep.py` plans its own units, the same runner under them. The tables under `out_dir` are read only for the glyph inventory `run_build.mint_cell_glyphs` needs to name settled cells and read their anchors, and `kern-classes.json` beside the font for the kern assignment every shaped break is checked against (`load_build_kern_sides`). The sweep itself takes no table, because it checks HarfBuzz's behavior against the kernel's, and read-back has already checked that the font holds the rules the build planned. A stamp mismatch stops with an error instead of rebuilding: the enumeration costs a whole kernel fan-out, and an inventory built here could describe runes that have since changed. The split-buffer check runs as part of this sweep, on every text that contains a splitter.
+    """Run the exhaustive font-versus-settlement sweep and return its summary: the per-edit sweep at `max_length` 4 over every settlement configuration, the overlay configuration at `conform.OVERLAY_MAX_LENGTH` and each cosmetic configuration at `conform.COSMETIC_MAX_LENGTH` whatever `max_length` is, and a hand run past `conform.SWEEP_MAX_LENGTH` through `--conform-max-length`. `make conform-deep` does not call it: `engine/tools/deep_sweep.py` asks the same driver for its own runs. Only the summary's `pass` says whether the font passed (`evaluate_conform_gate` reads it): the driver finishes a run whose units diverged as it finishes a clean one.
 
-    The sweep runs in units (`_sweep`): the ss10 overlay whole, each cosmetic configuration whole, and each settlement configuration once per symbol of the alphabet (`sweep_units`), `jobs` at a time, each one `ams-sweep sweep-font` process (`engine/sweep-rs/src/sweep.rs` holds the per-text checks). At `jobs` 1 the same runner runs them one at a time, and the summary is the same at any width.
+    This process reads the tables' heads under `out_dir` only for their stamp. The build binary reads the tables for the glyph inventory the facts name settled cells and read their anchors with, and `kern-classes.json` beside the font (`build_kern_classes`) for the kern assignment every shaped break is checked against (`ams-build sweep-facts`, through `sweep_run_exec.conform_sweep`). The sweep itself takes no table, because it checks HarfBuzz's behavior against the kernel's, and read-back has already checked that the font holds the rules the build planned. A stamp mismatch stops with an error instead of rebuilding: the enumeration costs a whole kernel fan-out, and an inventory built here could describe runes that have since changed. The split-buffer check runs as part of this sweep, on every text that contains a splitter.
+
+    The sweep runs in units (`_sweep`): the ss10 overlay whole, each cosmetic configuration whole, and each settlement configuration once per symbol of the alphabet, `jobs` at a time, each one `ams-sweep sweep-font` process (`engine/sweep-rs/src/sweep.rs` holds the per-text checks), which `ams-sweep sweep-run` cuts, runs and merges (`engine/sweep-rs/src/sweep_run.rs`). The summary is the same at any width. A refusal of the facts raises `sweep_facts_exec.SweepFactsRunError` and a unit that failed or a count that did not add up `sweep_binary.SweepRunError`, which `main` records as a red check.
     """
     inputs = run_build.tables_inputs()
     spec = load_default_spec()
     start = time.perf_counter()
-    serialized = run_build.serialized_tables(out_dir, inputs)
-    if serialized is None:
+    if run_build.serialized_tables(out_dir, inputs) is None:
         raise SystemExit(
             f"the stamped window enumerations under {out_dir} are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep reads the tables a build left and builds none itself"
         )
     print(f"[t] load_tables {time.perf_counter() - start:.1f}s", flush=True)
-    kern_sides = load_build_kern_sides(out_dir)
-    cell_glyphs = run_build.mint_cell_glyphs(spec, serialized)
-    del serialized
-    report = _sweep(spec, out_dir, max_length, jobs, cell_glyphs, kern_sides)
-    report.write(out_dir / summary_name)
-    summary = {
-        "sequences": report.sequences,
-        "shaping_runs": report.shaping_runs,
-        "divergences": report.divergence_count,
-        "pass": report.passed,
-        "notes": report.notes,
-    }
-    for divergence in (exemplar.divergence for exemplar in report.exemplars):
-        summary.setdefault("divergence_exemplars", []).append(
-            f"{divergence.config} {':'.join(f'{ord(ch):04X}' for ch in divergence.text)} position {divergence.position} [{divergence.kind}] expected {divergence.expected} got {divergence.got}"
-        )
-    return summary
+    kern_classes = build_kern_classes(out_dir)
+    return _sweep(spec, out_dir, max_length, jobs, inputs, kern_classes, summary_name).summary
 
 
-def load_build_kern_sides(out_dir: Path) -> conform.KernSides:
-    """Return the kern assignment the build compiled the font under `out_dir` from (`conform.load_kern_sides` over `kern-classes.json`), which the sweep checks every shaped break against, or stop with an error when the build left none that reads: the glyph chain writes it beside the font once read-back passes, so a font without one was not written by a build that finished."""
-    path = out_dir / conform.KERN_CLASSES_JSON
+def build_kern_classes(out_dir: Path) -> Path:
+    """Return the path of the kern assignment the build compiled the font under `out_dir` from (`kern-classes.json`), which the sweep checks every shaped break against, or stop with an error when the build left none that opens: the glyph chain writes it beside the font once read-back passes, so a font without one was not written by a build that finished. The facts binary reads it and refuses one out of shape (`sweep_facts_exec.SweepFactsRunError`)."""
+    path = out_dir / kern.KERN_CLASSES_JSON
     try:
-        return conform.load_kern_sides(path)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+        with path.open("rb"):
+            pass
+    except OSError as error:
         raise SystemExit(
             f"{path} is missing or does not read ({error}) — the sweep checks every shaped break against the kern assignment the font was compiled from, which a finished build writes beside it; run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first"
         ) from None
+    return path
 
 
 def run_manual_pin_gate(out_dir: Path = run_build.OUT_DIR, spec: ResolvedSpec | None = None) -> dict:
@@ -118,129 +106,31 @@ def manual_pin_gate_failure(summary: Mapping) -> str | None:
     return None
 
 
-@dataclass(frozen=True)
-class SweepUnit:
-    """One process's share of a conformance sweep (`run_font_conformance` and `make conform-deep`'s `deep_sweep.run_sweep`), or of the deep replay, which walks the settlement units (`deep_replay.walk_units`): a configuration, the symbol its texts end in or None for a configuration swept whole, the count of texts it shapes, which is the `sequences` its process returns, and its trigger letters: when there are any, the unit shapes only the texts that contain one (`conform.sweep_texts`), which only the deep sweep asks for."""
-
-    config: str
-    last: str | None
-    texts: int
-    triggers: frozenset[str] = frozenset()
-
-    @property
-    def overlay(self) -> bool:
-        return self.config in conform.OVERLAY_CONFIGS
-
-    @property
-    def cosmetic(self) -> bool:
-        return self.config in conform.COSMETIC_CONFIGS
-
-
-def sweep_units(
-    alphabet: Sequence[str], max_length: int, triggers: Mapping[str, frozenset[str]] | None = None
-) -> tuple[SweepUnit, ...]:
-    """Return the sweep's units in the order the pool takes them: each overlay configuration whole, to `conform.OVERLAY_MAX_LENGTH`, then each cosmetic configuration whole, to `conform.COSMETIC_MAX_LENGTH`, then the settlement units, one per settlement configuration and symbol of `alphabet`, each shaping the texts of length 1 to `max_length` that end in its symbol. A settlement configuration that `triggers` maps to letters shapes only the texts that contain one of them: all of a unit's texts when its symbol is one, and otherwise each length's texts less the ones whose other characters avoid them all.
-
-    The settlement units go largest first, and units of one size keep `conform.SETTLEMENT_CONFIGS` order and then `alphabet`'s order. The pool hands each unit to the first slot that frees, so a large unit queued last would run on after every other slot had gone idle; queued last, the small units fill the slots as they free instead. Without `triggers` every settlement unit is one size, so the order is configuration, then symbol. The overlay and cosmetic configurations stay first, small as they are, so the deep sweep's progress report has a rate for each kind of unit as soon as the sweep starts (`deep_sweep.SweepProgress`).
-    """
-    size = len(alphabet)
-    overlay = sum(size**length for length in range(1, conform.OVERLAY_MAX_LENGTH + 1))
-    cosmetic = sum(size**length for length in range(1, conform.COSMETIC_MAX_LENGTH + 1))
-    unit = sum(size ** (length - 1) for length in range(1, max_length + 1))
-
-    def settlement_unit(config: str, symbol: str) -> SweepUnit:
-        letters = (triggers or {}).get(config, frozenset())
-        if not letters or symbol in letters:
-            return SweepUnit(config, symbol, unit, letters)
-        rest = size - len(letters.intersection(alphabet))
-        texts = sum(size ** (length - 1) - rest ** (length - 1) for length in range(1, max_length + 1))
-        return SweepUnit(config, symbol, texts, letters)
-
-    return (
-        tuple(SweepUnit(config, None, overlay) for config in conform.OVERLAY_CONFIGS)
-        + tuple(SweepUnit(config, None, cosmetic) for config in conform.COSMETIC_CONFIGS)
-        + tuple(
-            sorted(
-                (
-                    settlement_unit(config, symbol)
-                    for config in conform.SETTLEMENT_CONFIGS
-                    for symbol in alphabet
-                ),
-                key=lambda settlement: -settlement.texts,
-            )
-        )
-    )
-
-
-def config_texts(
-    spec: ResolvedSpec, max_length: int, triggers: Mapping[str, frozenset[str]] | None = None
-) -> dict[str, int]:
-    """Return how many texts each acceptance configuration's units shape between them: every text of one letter up to its maximum length over the spec's alphabet, which is `max_length` for a settlement configuration, `conform.OVERLAY_MAX_LENGTH` for an overlay and `conform.COSMETIC_MAX_LENGTH` for a cosmetic configuration, and for a settlement configuration that `triggers` maps to letters, only the texts that contain one of them. `run_font_conformance` and `deep_sweep.run_sweep` check each configuration's merged `sequences` against it before they write anything, and `deep_replay.main` each settlement configuration's merged texts and skipped texts."""
-    alphabet = conform.spec_alphabet(spec)
-    size = len(alphabet)
-    counts: dict[str, int] = {}
-    for config in conform.ACCEPTANCE_CONFIGS:
-        longest = (
-            conform.OVERLAY_MAX_LENGTH
-            if config in conform.OVERLAY_CONFIGS
-            else conform.COSMETIC_MAX_LENGTH if config in conform.COSMETIC_CONFIGS else max_length
-        )
-        letters = (triggers or {}).get(config, frozenset())
-        rest = size - len(letters.intersection(alphabet))
-        counts[config] = sum(
-            size**length - (rest**length if letters else 0) for length in range(1, longest + 1)
-        )
-    return counts
-
-
 def _sweep(
     spec: ResolvedSpec,
     out_dir: Path,
     max_length: int,
     jobs: int,
-    glyphs: Mapping[CellId, GlyphRecord],
-    kern_sides: conform.KernSides,
-) -> conform.ConformReport:
-    """Sweep every unit of `sweep_units` at `max_length`, `jobs` at a time and no more than there are units, through `sweep_runner.run_units`, and return the merged report; `run_font_conformance` writes it.
+    inputs: str,
+    kern_classes: Path,
+    summary_name: str,
+) -> sweep_run_exec.Answer:
+    """Sweep every unit at `max_length`, `jobs` at a time and no more than there are units, through the sweep driver (`sweep_run_exec.conform_sweep`), which writes the summary at `out_dir / summary_name`, and return its answer.
 
-    Every unit is one `ams-sweep sweep-font` process on a thread of this process (`sweep_runner.exhaustive_unit`), the per-edit sweep's as the deep sweep's (`engine/tools/deep_sweep.py`), so the sweep starts no Python worker process. Before any unit starts, this builds the binary (`sweep_binary.ensure_built`) and writes the spec dump and the facts file every unit reads (`kernel_exec._spec_dump`, `sweep_exec.sweep_facts`), the facts in a scratch directory it removes when the units are done. A settlement unit's walk settles in its own process with `max_length` as its horizon and shares no memo file with the build: it keeps every window it settles but the ones that spell out a whole text (`engine/kernel-rs/src/walk.rs`) until its last text, which at the per-edit maximum length holds tens of megabytes. When a unit raises, the units still queued never start and every running process is killed before the error propagates.
+    Before any unit starts, the build binary writes the facts file every unit reads into a scratch directory removed when the run ends (`ams-build sweep-facts`, over the tables under `out_dir` stamped `inputs` and `kern_classes`), and the sweep binary is built and the spec dumped. Every unit is one `ams-sweep sweep-font` process the driver starts and reaps; a settlement unit's walk settles in its own process with `max_length` as its horizon and shares no memo file with the build: it keeps every window it settles but the ones that spell out a whole text (`engine/kernel-rs/src/walk.rs`) until its last text, which at the per-edit maximum length holds tens of megabytes. When a unit fails, the units still queued never start and every running process is killed before the driver exits naming it, and each configuration's merged sequences must be every text of its lengths before anything is written, so the summary is the same at any width and in any finishing order. The answer is held here as well to every acceptance configuration and every text of its lengths, counted apart from the driver (`sweep_run_exec.expected_texts`), so an answer to another run fails the gate (`sweep_binary.SweepRunError`) whatever its summary says.
 
-    Once every unit has returned, each configuration's units merge into its result (`conform.merge_unit_results`, in unit-slot order), whose sequences must be every text of its lengths (`config_texts`), or this raises before anything is written, and the configurations merge in `conform.ACCEPTANCE_CONFIGS` order, so the report is the same at any width and in any finishing order. At `conform.SWEEP_MAX_LENGTH` this writes the `conform-sweep` pool record (`cycle_timings.record_pool`): one observation per configuration, its units' highest peak footprint as each process's reap reads it (`sweep_runner.unit_peak`), beside this process's resident peak as the controller's.
+    At `conform.SWEEP_MAX_LENGTH` this writes the `conform-sweep` pool record (`cycle_timings.record_pool`): one observation per configuration, its units' highest peak footprint as the driver reads each process's between its exit and its reap, beside the driver's own resident peak as the controller's.
     """
-    font_path = out_dir / "Senior-Regular.otf"
-    units = sweep_units(conform.spec_alphabet(spec), max_length)
-    width = max(1, min(jobs, len(units)))
-    expected = config_texts(spec, max_length)
-    sweep_binary.ensure_built()
-    kernel_exec._spec_dump(spec)
-    with tempfile.TemporaryDirectory(prefix="ams-conform-") as scratch:
-        facts = sweep_exec.sweep_facts(Path(scratch) / "facts.json", font_path, spec, glyphs, kern_sides)
-        collected, peaks = sweep_runner.run_units(
-            len(units),
-            width,
-            lambda slot: sweep_runner.OnThread(
-                sweep_runner.exhaustive_unit, (spec, facts, font_path, units[slot], max_length, None)
-            ),
-        )
-    results = []
-    for config in conform.ACCEPTANCE_CONFIGS:
-        result = conform.merge_unit_results(
-            config, [collected[slot] for slot, unit in enumerate(units) if unit.config == config]
-        )
-        if result.sequences != expected[config]:
-            raise RuntimeError(
-                f"conformance sweep[{config}]: its units shaped {result.sequences} texts, not the {expected[config]} of every length it sweeps"
-            )
-        results.append(result)
+    answer = sweep_run_exec.conform_sweep(spec, out_dir, max_length, jobs, inputs, kern_classes, summary_name)
     if max_length == conform.SWEEP_MAX_LENGTH:
         record_pool(
             "conform-sweep",
-            width=width,
-            worker_peaks=peaks,
-            controller_peak_bytes=peak_rss_self_bytes(),
+            width=answer.width,
+            worker_peaks=answer.peaks,
+            controller_peak_bytes=answer.driver_peak["resident"],
             worker_reading="footprint",
         )
-    return conform.merge_conformance_results(font_path, results)
+    return answer
 
 
 def _record_cli_check(result: CheckResult, started: float) -> None:
@@ -486,20 +376,25 @@ def _settle_stage_a(out_dir: Path, values: Mapping[str, str]) -> None:
 
 def _settle_green(
     green_path: Path,
-    key: str,
+    key: str | None,
     ok: bool,
-    recompute: Callable[[], str],
+    recompute: Callable[[], str | None],
     label: str,
-    files_of: Callable[[], dict[str, str]] | None = None,
+    files_of: Callable[[], dict[str, str] | None] | None = None,
 ) -> None:
-    """Finalize a standalone green through `green_record.settle_green` and report publication or input drift. `CYCLE_RUN_ENV` gives the cycle ownership of both publication and invalidation, so a child leaves its records untouched. `files_of` supplies the per-file digest lines behind the key, so a later skip miss can name the input that changed."""
+    """Finalize a standalone green through `green_record.settle_green` and report publication or input drift. `CYCLE_RUN_ENV` gives the cycle ownership of both publication and invalidation, so a child leaves its records untouched. `files_of` supplies the per-file digest lines behind the key, so a later skip miss can name the input that changed. A `key` of None is a run no key could be computed for, gate:conform's over a build whose behavior-class sidecar does not read (`artifact_cycle.conform_skip_fingerprint`), so its green is not recorded, and its red clears whatever green is there."""
     if CYCLE_RUN_ENV in os.environ:
         return
     from engine.tools.green_record import settle_green
 
     if not settle_green(green_path, key, ok, recompute, files_of=files_of):
         if ok:
-            console.warn(f"{label}: green, but its inputs changed while it ran — green not recorded")
+            why = (
+                "the build left nothing to key it on (behavior_classes.json is missing or does not read)"
+                if key is None
+                else "its inputs changed while it ran"
+            )
+            console.warn(f"{label}: green, but {why} — green not recorded")
         return
     where = (
         green_path.relative_to(run_build.REPO_ROOT)
@@ -577,7 +472,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.scratch_beside_default is not None and args.scratch_beside_default < 0:
         parser.error("--scratch-beside-default must be zero or more")
     stated = args.jobs if args.jobs is not None else conform_jobs
-    jobs = stated if stated > 1 else 1
+    jobs = max(1, stated)
     started = time.perf_counter()
     run_build._build_phase_lines.clear()
 
@@ -593,13 +488,13 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.conform_only:
         from engine.tools.artifact_cycle import (
-            conform_skip_fingerprint,
             conform_skip_files,
+            conform_skip_fingerprint,
             evaluate_conform_gate,
         )
         from engine.tools.cycle_paths import CONFORM_GREEN
 
-        def conform_key() -> str:
+        def conform_key() -> str | None:
             return conform_skip_fingerprint(run_build.REPO_ROOT, args.conform_max_length)
 
         before = conform_key()
@@ -611,6 +506,16 @@ def main(argv: list[str] | None = None) -> None:
             _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
             _record_cli_check(_failed_check("conform", str(refusal), REFUSED_STATUS), started)
             raise
+        except sweep_facts_exec.SweepFactsRunError as refused:
+            message = f"the sweep's facts were refused: {refused}"
+            _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
+            _record_cli_check(_failed_check("conform", message, REFUSED_STATUS), started)
+            raise SystemExit(message) from None
+        except sweep_binary.SweepRunError as failed:
+            message = f"the conformance sweep failed: {failed}"
+            _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
+            _record_cli_check(_failed_check("conform", message), started)
+            raise SystemExit(message) from None
         print(
             f"[t] run_font_conformance {time.perf_counter() - start:.1f}s {rss_token(process_peak_rss_bytes())}",
             flush=True,

@@ -58,11 +58,13 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use ams_kernel::certificate::GUARD_MARKER;
 use ams_kernel::hash::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::gzip;
+use crate::reading::{file_name, list_of, record, string_of, unpacked, utf8};
+use crate::spelling::{MAX_CODE_POINT, Spelling};
+use crate::windows::HEAD_LINE_KEYS;
 
 /// The value of every request's `format` key.
 pub const REQUEST_FORMAT: &str = "ams-table-diff-request/1";
@@ -70,34 +72,11 @@ pub const REQUEST_FORMAT: &str = "ams-table-diff-request/1";
 /// `table.WINDOWS_MARKER`: the head line's opening, the format and a tab.
 const WINDOWS_MARKER: &str = "# ams-windows/3\t";
 
-/// The keys of the head line that `table._windows_of` reads without a default, and `certificates`, which this diff reads.
-pub(crate) const HEAD_LINE_KEYS: &[&str] = &[
-    "config",
-    "inputs",
-    "cells",
-    "rules",
-    "identity_guard_rules",
-    "cited_provenance",
-    "deep_classes",
-    "certificates",
-];
-
-/// `table.BOUNDARY_LEFT_LABELS`: the label a certificate spells each registry boundary token with.
-const BOUNDARY_LABELS: [(&str, &str); 4] = [
-    ("edge", "#EDGE"),
-    ("space", "space"),
-    ("zwnj", "uni200C"),
-    ("namer-dot", "periodcentered"),
-];
-
 const SETTLEMENT_COMMENT: &str = "# settlement table, config ";
 const SETTLEMENT_COLUMNS: &str =
     "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance";
 const JOIN_COMMENT: &str = "# join table, config ";
 const JOIN_COLUMNS: &str = "left\tright\tjunction\textension";
-
-/// The largest Unicode scalar range a certificate's code point may take.
-const MAX_CODE_POINT: u32 = 0x10_FFFF;
 
 /// Answers `request`, a request document's text, with the spec dump at `spec` when one is given, for a caller in this process (`review_corpus`): each configuration's line of the answer [`run`] writes, without its newline, goes to `each` as soon as it is decided, until the answer ends or `each` returns false. A failure is the message [`run`] exits with.
 pub(crate) fn answer_lines(
@@ -236,57 +215,6 @@ struct NewFiles {
     head_file: String,
 }
 
-/// A JSON value's kind, for a refusal.
-pub(crate) fn shape(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "a boolean",
-        Value::Number(_) => "a number",
-        Value::String(_) => "a string",
-        Value::Array(_) => "a list",
-        Value::Object(_) => "an object",
-    }
-}
-
-/// `value` as an object holding exactly `fields`.
-pub(crate) fn record<'v>(
-    value: &'v Value,
-    what: &str,
-    fields: &[&str],
-) -> Result<&'v Map<String, Value>, String> {
-    let Value::Object(map) = value else {
-        return Err(format!("{what} is {}, not an object", shape(value)));
-    };
-    if let Some(stray) = map.keys().find(|key| !fields.contains(&key.as_str())) {
-        return Err(format!(
-            "{what} holds {stray:?}, which is not one of its fields"
-        ));
-    }
-    if let Some(missing) = fields.iter().find(|field| !map.contains_key(**field)) {
-        return Err(format!("{what} has no {missing:?}"));
-    }
-    Ok(map)
-}
-
-pub(crate) fn string_of<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
-    value
-        .as_str()
-        .ok_or_else(|| format!("{what} is {}, not a string", shape(value)))
-}
-
-pub(crate) fn list_of<'v>(value: &'v Value, what: &str) -> Result<&'v [Value], String> {
-    value
-        .as_array()
-        .map(Vec::as_slice)
-        .ok_or_else(|| format!("{what} is {}, not a list", shape(value)))
-}
-
-pub(crate) fn count_of(value: &Value, what: &str) -> Result<u64, String> {
-    value
-        .as_u64()
-        .ok_or_else(|| format!("{what} is not a non-negative integer"))
-}
-
 fn path_of(map: &Map<String, Value>, field: &str, what: &str) -> Result<String, String> {
     let path = string_of(&map[field], &format!("{what}.{field}"))?;
     if path.is_empty() {
@@ -356,28 +284,6 @@ fn parse_request(text: &str) -> Result<Request, String> {
 }
 
 // ---------------------------------------------------------------- the files
-
-/// A file's bytes, unpacked when its name ends in `.gz`.
-pub(crate) fn unpacked(path: &str) -> Result<Vec<u8>, String> {
-    let raw = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
-    if path.ends_with(".gz") {
-        gzip::gunzip(&raw).map_err(|error| format!("{path}: {error}"))
-    } else {
-        Ok(raw)
-    }
-}
-
-pub(crate) fn utf8(path: &str, bytes: Vec<u8>) -> Result<String, String> {
-    String::from_utf8(bytes).map_err(|error| format!("{path}: not UTF-8 ({error})"))
-}
-
-/// A file's last path component.
-pub(crate) fn file_name(path: &str) -> &str {
-    Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(path)
-}
 
 /// The lines of a table or a certificates file: no carriage return anywhere, lines ending in a newline that the last may lack.
 fn lines_of(text: &str) -> Result<std::str::Split<'_, char>, String> {
@@ -866,133 +772,6 @@ mod head_line {
                 }
             }
             deserializer.deserialize_str(StringVisitor)
-        }
-    }
-}
-
-// ---------------------------------------------------------------- spelling
-
-/// What spelling a certificate reads of the spec: each boundary label's code point, or why the registry's boundary tokens give none, and each rune's code point and sequence.
-pub(crate) struct Spelling {
-    boundary: Result<HashMap<String, i64>, String>,
-    runes: HashMap<String, (Option<i64>, Vec<String>)>,
-}
-
-impl Spelling {
-    pub(crate) fn of(spec: &ams_kernel::model::Spec) -> Self {
-        let resolve = |symbol| spec.symbols.resolve(symbol).to_owned();
-        let mut boundary: HashMap<String, i64> = HashMap::default();
-        let mut unlabeled = None;
-        for (name, token) in &spec.root.registry.boundary_tokens {
-            let name = resolve(*name);
-            match BOUNDARY_LABELS.iter().find(|(kind, _)| *kind == name) {
-                Some((_, label)) => {
-                    boundary.insert((*label).to_owned(), token.codepoint);
-                }
-                None => {
-                    unlabeled = Some(format!("the boundary token {name} has no label"));
-                }
-            }
-        }
-        let runes = spec
-            .root
-            .runes
-            .iter()
-            .map(|(name, rune)| {
-                let sequence = rune
-                    .sequence
-                    .as_ref()
-                    .map(|parts| parts.iter().map(|part| resolve(*part)).collect())
-                    .unwrap_or_default();
-                (resolve(*name), (rune.codepoint, sequence))
-            })
-            .collect();
-        Self {
-            boundary: unlabeled.map_or(Ok(boundary), Err),
-            runes,
-        }
-    }
-
-    /// The code points a certificate's tokens spell, as the module docstring says.
-    pub(crate) fn spell(&self, tokens: &[String]) -> Result<Vec<u32>, String> {
-        let boundary = self.boundary.as_ref().map_err(Clone::clone)?;
-        let point = |value: i64| {
-            u32::try_from(value)
-                .ok()
-                .filter(|value| *value <= MAX_CODE_POINT)
-                .ok_or_else(|| format!("{value} is not a code point"))
-        };
-        let mut values = Vec::with_capacity(tokens.len());
-        for token in tokens {
-            if let Some(value) = boundary.get(token) {
-                values.push(point(*value)?);
-                continue;
-            }
-            let Some((_, sequence)) = self.runes.get(token) else {
-                return Err(format!("{token:?} names no rune"));
-            };
-            let own = [token.clone()];
-            let parts: &[String] = if sequence.is_empty() { &own } else { sequence };
-            for part in parts {
-                let Some((codepoint, _)) = self.runes.get(part) else {
-                    return Err(format!("{token} names {part:?}, which names no rune"));
-                };
-                let Some(codepoint) = codepoint else {
-                    return Err(format!(
-                        "ligature rune {token} names {part}, which carries no code point"
-                    ));
-                };
-                values.push(point(*codepoint)?);
-            }
-        }
-        Ok(values)
-    }
-
-    /// The text a window diff's witness spells ([`crate::window_diff`]): a boundary label its boundary token's code point, any other label its base rune's letters, a ligature's components, or none for a label that spells nothing.
-    pub(crate) fn witness(&self, labels: &[String]) -> Result<Option<Vec<u32>>, String> {
-        let boundary = self.boundary.as_ref().map_err(Clone::clone)?;
-        let mut values = Vec::new();
-        for label in labels {
-            if let Some(value) = boundary.get(label) {
-                values.push(*value);
-                continue;
-            }
-            let base = label.split('.').next().unwrap_or(label);
-            let Some((_, sequence)) = self.runes.get(base) else {
-                return Ok(None);
-            };
-            let own = [base.to_owned()];
-            let parts: &[String] = if sequence.is_empty() { &own } else { sequence };
-            for part in parts {
-                let Some((Some(codepoint), _)) = self.runes.get(part) else {
-                    return Ok(None);
-                };
-                values.push(*codepoint);
-            }
-        }
-        values
-            .into_iter()
-            .map(|value| {
-                u32::try_from(value)
-                    .ok()
-                    .filter(|value| char::from_u32(*value).is_some())
-                    .ok_or_else(|| format!("{value} is not a character's code point"))
-            })
-            .collect::<Result<Vec<u32>, String>>()
-            .map(Some)
-    }
-
-    /// A certificate's text: none for a token list left empty once a guard's marker and configuration are dropped.
-    fn certificate(&self, tokens: &[String]) -> Result<Option<Vec<u32>>, String> {
-        let tokens = if tokens.first().map(String::as_str) == Some(GUARD_MARKER) {
-            tokens.get(2..).unwrap_or(&[])
-        } else {
-            tokens
-        };
-        if tokens.is_empty() {
-            Ok(None)
-        } else {
-            self.spell(tokens).map(Some)
         }
     }
 }

@@ -53,17 +53,19 @@ def clear_contradicted_green(path: Path, fingerprint: str | None) -> None:
 
 def settle_green(
     path: Path,
-    fingerprint: str,
+    fingerprint: str | None,
     ok: bool,
-    recompute: Callable[[], str],
+    recompute: Callable[[], str | None],
     *,
-    files_of: Callable[[], dict[str, str]] | None = None,
+    files_of: Callable[[], dict[str, str] | None] | None = None,
 ) -> bool:
-    """Finalize one invocation's green record: a red clears only a record for the same content, and a green is written only while its input fingerprint still matches. Return whether a green was written. The caller owns publication for its invocation and reports input drift itself."""
+    """Finalize one invocation's green record: a red clears only a record for the same content, and a green is written only while its input fingerprint still matches. A `fingerprint` of None is content no key could be computed for: a green over it is never written, and a red deletes the record whatever its key, since the content may be the one that record names. Return whether a green was written. The caller owns publication for its invocation and reports input drift itself."""
     if not ok:
+        if fingerprint is None:
+            path.unlink(missing_ok=True)
         clear_contradicted_green(path, fingerprint)
         return False
-    if recompute() != fingerprint:
+    if fingerprint is None or recompute() != fingerprint:
         return False
     record_green(path, fingerprint, files=files_of() if files_of is not None else None)
     return True

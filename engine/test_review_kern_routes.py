@@ -1203,7 +1203,7 @@ def kern_test_font(features: str) -> bytes:
 
 def advances(directory: Path, font: bytes, text: str) -> list[int]:
     """The advances HarfBuzz gives `text` in `font`, written to a file under `directory` for the shaper to read."""
-    from engine.pipeline.shapers import Shaper
+    from engine.test_shaper import Shaper
 
     path = directory / f"{hashlib.sha256(font).hexdigest()[:16]}.otf"
     path.write_bytes(font)

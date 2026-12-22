@@ -17,7 +17,6 @@ import pytest
 import yaml
 
 from engine.pipeline import (
-    conform,
     emit_gpos,
     geometry,
     kern,
@@ -1097,6 +1096,14 @@ class TestTheKernPlan:
             emit_gpos.kern_plan(resolution, exiting)
 
 
+def _facing_value(path, left: str, right: str) -> int | None:
+    """The kern `kern-classes.json` at `path` gives `left` before `right` in font units, as the sweep's facts read it (`read_kern_classes` in engine/build-rs/src/sweep_facts.rs): the value of the facing pair of `left`'s leading side and `right`'s following side, or None when either glyph has no side on that face or the two sides never face."""
+    document = json.loads(path.read_text())
+    lead, follow = document["leading"].get(left), document["following"].get(right)
+    values = {(leading, following): by * geometry.PIXEL for leading, following, by in document["values"]}
+    return None if lead is None or follow is None else values.get((lead, follow))
+
+
 class TestTheClassesDocument:
     def test_the_document_names_every_glyph_s_sides_and_each_kerned_pair(self, tmp_path):
         spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
@@ -1105,13 +1112,13 @@ class TestTheClassesDocument:
         resolution = kern.resolve(spec, tables(spec, rows), cells)
         kern.write_classes(resolution, cells, tmp_path)
         document = json.loads((tmp_path / kern.KERN_CLASSES_JSON).read_text())
-        assert document["format"] == kern.KERN_CLASSES_FORMAT == conform.KERN_CLASSES_FORMAT
+        assert document["format"] == kern.KERN_CLASSES_FORMAT
         assert document["leading"] == {"qsIt.sole": "qsIt", "qsNo.loop": "qsNo"}
         assert document["values"] == [["qsNo", "qsIt", -1], ["qsIt", "qsNo", 0]]
-        sides = conform.load_kern_sides(tmp_path / kern.KERN_CLASSES_JSON)
-        assert sides.value("qsNo.loop", "qsIt.sole") == -50
-        assert sides.value("qsIt.sole", "qsNo.loop") == 0
-        assert sides.value("qsIt.sole", "qsTea.full") is None
+        path = tmp_path / kern.KERN_CLASSES_JSON
+        assert _facing_value(path, "qsNo.loop", "qsIt.sole") == -50
+        assert _facing_value(path, "qsIt.sole", "qsNo.loop") == 0
+        assert _facing_value(path, "qsIt.sole", "qsTea.full") is None
 
     def test_a_break_missing_from_the_stage_s_list_leaves_two_sides_that_never_face(self, tmp_path):
         """The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, and the two never face: the assignment gives the pair no value, so HarfBuzz shaping `·It ·It` reaches a break the conformance sweep reports as `kern-side` (`engine/sweep-rs/src/sweep.rs`'s `check_break_advances`) instead of reading it as an unkerned facing pair, while `·It ·No` is a facing pair with no kern."""
@@ -1119,10 +1126,11 @@ class TestTheClassesDocument:
         rows = breaks((NO_LOOP, IT), (IT, NO_LOOP))
         cells = realized(spec, {IT, NO_LOOP})
         kern.write_classes(kern.resolve(spec, tables(spec, rows), cells), cells, tmp_path)
-        sides = conform.load_kern_sides(tmp_path / kern.KERN_CLASSES_JSON)
-        assert "qsIt.sole" in sides.leading and "qsIt.sole" in sides.following
-        assert sides.value("qsIt.sole", "qsIt.sole") is None
-        assert sides.value("qsIt.sole", "qsNo.loop") == 0
+        path = tmp_path / kern.KERN_CLASSES_JSON
+        document = json.loads(path.read_text())
+        assert "qsIt.sole" in document["leading"] and "qsIt.sole" in document["following"]
+        assert _facing_value(path, "qsIt.sole", "qsIt.sole") is None
+        assert _facing_value(path, "qsIt.sole", "qsNo.loop") == 0
 
 
 class TestTheCrateResolution:

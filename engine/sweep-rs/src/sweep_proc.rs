@@ -1,4 +1,4 @@
-//! The process calls of the sweep driver ([`crate::sweep_run`]), each the call `engine/tools/peak_rss.py` or `engine/tools/sweep_binary.py` makes for the Python driver it stands beside, `engine/tools/sweep_runner.py`: the units' lifeline ([`UnitLifeline`]), a pipe whose read end every unit's process inherits and whose write end only the driver holds, so the units end when the driver does, by any means; the relink lock taken shared without waiting ([`try_shared`]), as `sweep_binary.spawn` takes it for a spawn; SIGCHLD's default disposition restored ([`default_child_signal`]); the kill ([`kill`]); a unit's exit waited for without reaping it ([`wait_exit`], `os.waitid` with `WNOWAIT`), its peak footprint read while it is a zombie ([`peak_footprint`], `peak_rss.peak_footprint_bytes`) and its reap without waiting ([`reap`], `os.wait4`, whose rusage gives its resident peak); a running unit's footprint now ([`footprint_now`], `peak_rss.footprint_bytes`) and the machine's swap in use ([`swap_used`], `peak_rss.swap_used_bytes`), which the deep sweep's report shows; and a time of day as the report writes it ([`day_and_time`], `time.strftime('%a %H:%M', time.localtime(…))`). A call into the C library is `unsafe`; this module, [`crate::stop_signal`], [`crate::peak`], [`crate::store_lock`], [`crate::rename_swap`] and [`crate::hb`] are the only ones that allow it, behind functions that are safe to call.
+//! The process calls of the sweep driver ([`crate::sweep_run`]), each made as `engine/tools/peak_rss.py` or `engine/tools/sweep_binary.py` makes it for the engine's other children: the units' lifeline ([`UnitLifeline`]), a pipe whose read end every unit's process inherits and whose write end only the driver holds, so the units end when the driver does, by any means; the relink lock taken shared without waiting ([`try_shared`]), as `sweep_binary.spawn` takes it for a spawn; whether the driver's own lifeline has hung up, asked without waiting ([`hung_up`]); SIGCHLD's default disposition restored ([`default_child_signal`]); the kill ([`kill`]); a unit's exit waited for without reaping it ([`wait_exit`], `os.waitid` with `WNOWAIT`), its peak footprint read while it is a zombie ([`peak_footprint`], `peak_rss.peak_footprint_bytes`) and its reap without waiting ([`reap`], `os.wait4`, whose rusage gives its resident peak); a running unit's footprint now ([`footprint_now`], `peak_rss.footprint_bytes`) and the machine's swap in use ([`swap_used`], `peak_rss.swap_used_bytes`), which the deep sweep's report shows; and a time of day as the report writes it ([`day_and_time`], `time.strftime('%a %H:%M', time.localtime(…))`). A call into the C library is `unsafe`; this module, [`crate::stop_signal`], [`crate::peak`], [`crate::store_lock`], [`crate::rename_swap`] and [`crate::hb`] are the only ones that allow it, behind functions that are safe to call.
 //!
 //! **Why a pid is never signaled after its reap.** A process's pid is not reused while it is unreaped, a zombie included, so [`kill`] and [`peak_footprint`] are safe on any unit the driver has not reaped. [`crate::sweep_run`] reaps a unit only through [`reap`], under the same lock as its kills, and forgets the pid in that hold, so no kill can reach a later process that took the pid.
 
@@ -82,6 +82,18 @@ pub fn try_shared(path: &Path) -> Result<Option<Shared>, String> {
             _ => return Err(format!("{}: {error}", path.display())),
         }
     }
+}
+
+/// Whether every write end of the pipe `file` reads from has closed, asked of `poll` without waiting (`POLLHUP`): for the driver's `--lifeline`, whether the caller has gone, though the thread that reads it may not yet have seen its end ([`crate::sweep_run`]).
+pub fn hung_up(file: &File) -> bool {
+    let mut asked = libc::pollfd {
+        fd: file.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `poll` reads and writes the one `pollfd` it is given, this frame's own, for a descriptor `file` keeps open for the call, and with a timeout of 0 it waits for nothing.
+    let ready = unsafe { libc::poll(&raw mut asked, 1, 0) };
+    ready > 0 && asked.revents & libc::POLLHUP != 0
 }
 
 /// Gives SIGCHLD its default disposition. On Linux a process started with SIGCHLD ignored, which an ignoring parent passes on through `exec`, has its children reaped by the kernel as they exit, so [`wait_exit`] would find no child and no peak could be read; macOS reaps none for an ignore inherited through `exec`. The driver restores the default before it starts any unit, and its units start with it.
@@ -287,14 +299,19 @@ pub fn day_and_time(epoch: f64) -> String {
 mod tests {
     use super::*;
 
+    /// `command` started under the driver's spawn lock ([`crate::sweep_run::SPAWN`]), so the child is given no pipe another test is making.
+    fn spawned(command: &mut std::process::Command) -> std::process::Child {
+        let _spawning = crate::sweep_run::SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        command.spawn().expect("the child starts")
+    }
+
     /// A child's exit is seen without reaping it, its peak footprint and its exit status are read once it is a zombie, and its reap gives the status `Popen` gives: the exit code, or the negative signal number of a kill.
     #[test]
     #[allow(clippy::zombie_processes)] // each child is reaped by its pid, as the driver reaps its units
     fn a_child_is_waited_for_read_and_reaped_in_that_order() {
-        let child = std::process::Command::new("sh")
-            .args(["-c", "exit 7"])
-            .spawn()
-            .expect("sh starts");
+        let child = spawned(std::process::Command::new("sh").args(["-c", "exit 7"]));
         let pid = child.id();
         wait_exit(pid).expect("the child exits");
         if cfg!(target_os = "macos") {
@@ -304,10 +321,7 @@ mod tests {
         assert_eq!(reaped.returncode, 7);
         assert!(reaped.resident > 0);
         assert!(reap(pid).is_err(), "a child is reaped once");
-        let sleeper = std::process::Command::new("sleep")
-            .arg("60")
-            .spawn()
-            .expect("sleep starts");
+        let sleeper = spawned(std::process::Command::new("sleep").arg("60"));
         assert_eq!(reap(sleeper.id()).expect("no error"), None);
         kill(sleeper.id());
         wait_exit(sleeper.id()).expect("the kill ends it");
@@ -348,10 +362,10 @@ mod tests {
     #[test]
     fn a_child_reading_the_lifeline_ends_when_the_driver_lets_go() {
         let lifeline = UnitLifeline::open().expect("the pipe");
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", &format!("cat {} > /dev/null", lifeline.path())])
-            .spawn()
-            .expect("sh starts");
+        let mut child = spawned(
+            std::process::Command::new("sh")
+                .args(["-c", &format!("cat {} > /dev/null", lifeline.path())]),
+        );
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(
             child.try_wait().expect("polled").is_none(),

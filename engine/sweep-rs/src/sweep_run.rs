@@ -1,25 +1,26 @@
-//! The sweep driver, `ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]`: what the Python drivers do around the `sweep-font` units ([`crate::sweep`]), gate:conform's per-edit sweep (`run_build_gates._sweep` and the tail of `run_font_conformance`) and `make conform-deep` in both its modes (`deep_sweep.run_sweep`, `run_targeted`), through the unit pool they share (`engine/tools/sweep_runner.py`). It cuts the units, runs them `jobs` at a time, each one `sweep-font` process of this executable, merges their results per configuration and across, checks the text counts, writes the summary and answers the summary and the peaks. `engine/tools/sweep_run_exec.py` writes the request and reads the answer, and `engine/tools/sweep_run_parity.py` holds the two drivers to each other.
+//! The sweep driver, `ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]`: everything around the `sweep-font` units ([`crate::sweep`]) of gate:conform's per-edit sweep (`run_build_gates.run_font_conformance`) and of `make conform-deep` in both its modes (`deep_sweep.run_sweep`, `run_targeted`). It cuts the units, runs them `jobs` at a time, each one `sweep-font` process of this executable, merges their results per configuration and across, checks the text counts, writes the summary and answers the summary and the peaks. It exits 0 for a run whose units diverged as for a clean one: only the answer's `summary.pass` says whether the font passed. `engine/tools/sweep_run_exec.py` writes the request and reads the answer, and `tests/sweep_run.rs` holds whole runs over the mini build to goldens.
 //!
-//! **The request**, one JSON object read from a file or from standard input for `-`, with exactly these fields: `format` ([`REQUEST_FORMAT`]); `driver`, `conform` for gate:conform's sweep or `deep` for `make conform-deep`'s, which names the sweep in the count check's message and allows the deep sweep's fields; `spec`, the `ams-spec/1` dump every unit reads; `facts`, the facts file `sweep_exec.sweep_facts` wrote for the font, whose `alphabet` the units are cut over; `font`, the font's path as the summary's `font` writes it; `summary`, where the summary is written; `jobs`, at least one; `memo_windows`, null or the window ceiling each walk releases its memos at; `settlement_flags`, the flags `kernel_exec.settlement_flags` writes, each passed to every unit; `report_seconds`, null or the interval of the deep sweep's progress report ([`crate::sweep_report`]); `relink_lock`, the relink lock `sweep_binary.LOCK_PATH` names, held shared around each unit's spawn as `sweep_binary.spawn` holds it, never across a wait; `unit_program`, null for this executable or another program each unit runs, which takes `sweep-font`'s arguments and answers as it does (the tests' stand-ins); `configs`, the acceptance configurations in `conform.ACCEPTANCE_CONFIGS` order, settlement, overlay and cosmetic, each `{name, roster, features, settle_features, cosmetic, overlay}`: its name, the roster it is listed in (`settlement`, `overlay` or `cosmetic`), its features and its settlement features as `sweep_exec._settle_features` gives them, sorted, and whether it is a cosmetic configuration (its features differ from its settlement features) and whether the isolated overlay is active under it, which decide its units' arguments as `sweep_exec.sweep_font_reaped` decides them; `overlay_max_length` and `cosmetic_max_length`, `conform`'s constants; and `texts`, the mode: `{"kind": "exhaustive", "max_length": N, "triggers": {config: [code point, …]}}`, every text up to `N` symbols, a settlement configuration listed in `triggers` shaping only the texts that hold one of its letters, or, for `deep` alone, `{"kind": "targeted", "build": <directory>, "unit_texts": N}`, the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build` and cut into units of at least `N` texts ([`crate::sweep_targeted`]). `conform` takes no triggers, no window ceiling and no report.
+//! **The request**, one JSON object read from a file or from standard input for `-`, with exactly these fields: `format` ([`REQUEST_FORMAT`]); `driver`, `conform` for gate:conform's sweep or `deep` for `make conform-deep`'s, which names the sweep in the count check's message and allows the deep sweep's fields; `spec`, the `ams-spec/1` dump every unit reads; `facts`, the facts file `ams-build sweep-facts` wrote for the font, whose `alphabet` the units are cut over; `font`, the font's path as the summary's `font` writes it; `summary`, where the summary is written; `jobs`, at least one; `memo_windows`, null or the window ceiling each walk releases its memos at; `settlement_flags`, the flags `kernel_exec.settlement_flags` writes, each passed to every unit; `report_seconds`, null or the interval of the deep sweep's progress report ([`crate::sweep_report`]); `relink_lock`, the relink lock `sweep_binary.LOCK_PATH` names, held shared around each unit's spawn as `sweep_binary.spawn` holds it, never across a wait; `unit_program`, null for this executable or another program each unit runs, which takes `sweep-font`'s arguments and answers as it does (the tests' stand-ins); `configs`, the acceptance configurations in `conform.ACCEPTANCE_CONFIGS` order, settlement, overlay and cosmetic, each `{name, roster, features, settle_features, cosmetic, overlay}`: its name, the roster it is listed in (`settlement`, `overlay` or `cosmetic`), its features and its settlement features as `sweep_run_exec.settle_features` gives them, sorted, and whether it is a cosmetic configuration (its features differ from its settlement features) and whether the isolated overlay is active under it, which decide its units' arguments ([`unit_arguments`]); `overlay_max_length` and `cosmetic_max_length`, `conform`'s constants; and `texts`, the mode: `{"kind": "exhaustive", "max_length": N, "triggers": {config: [code point, …]}}`, every text up to `N` symbols, a settlement configuration listed in `triggers` shaping only the texts that hold one of its letters, or, for `deep` alone, `{"kind": "targeted", "build": <directory>, "unit_texts": N}`, the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build` and cut into units of at least `N` texts ([`crate::sweep_targeted`]). `conform` takes no triggers, no window ceiling and no report.
 //!
-//! **The units** are `run_build_gates.sweep_units`' for the exhaustive mode: each overlay configuration whole, then each cosmetic configuration whole, then one unit per settlement configuration and symbol, of the texts that end in that symbol, largest first and otherwise in configuration and then alphabet order; and [`crate::sweep_targeted`]'s for the targeted mode. A unit's arguments are `sweep_exec.sweep_font_reaped`'s, in its order, with `--progress` and, last, `--lifeline=` naming the read end of the units' lifeline ([`crate::sweep_proc::UnitLifeline`]); a cosmetic configuration given a last symbol, triggers or texts, and an overlay configuration given triggers or texts, are refused in its words before any unit starts. A targeted unit's texts are spelled on its thread and written to its standard input.
+//! **The units** are [`sweep_units`]' for the exhaustive mode: each overlay configuration whole, then each cosmetic configuration whole, then one unit per settlement configuration and symbol, of the texts that end in that symbol, largest first and otherwise in configuration and then alphabet order; and [`crate::sweep_targeted`]'s for the targeted mode. A unit's arguments are [`unit_arguments`]', with `--progress` and, last, `--lifeline=` naming the read end of the units' lifeline ([`crate::sweep_proc::UnitLifeline`]); a cosmetic configuration given a last symbol, triggers or texts, and an overlay configuration given triggers or texts, are refused before any unit starts. A targeted unit's texts are spelled on its thread and written to its standard input.
 //!
-//! **The run** keeps `jobs` units running, no more than there are units, starting them in unit order, each on a thread of its own that takes the relink lock shared (giving up once the run stops), spawns the unit under a lock of its own ([`SPAWN`], since on macOS a spawn on another thread can otherwise take this unit's pipe ends with it), lets the locks go, reads the unit's `[p] shaped <count>` lines from its stderr as they come, keeps any other line as its error, the first and the last [`ERROR_LINES_KEPT`] of them each cut at [`ERROR_LINE_BYTES`], reads its answer up to [`ANSWER_CEILING`], waits for it to exit without reaping it (`waitid` with `WNOWAIT`), reads its peak footprint, and only then reaps it, under the lock every kill is sent under, so no kill reaches a pid after its reap ([`crate::sweep_proc`]); a wait that fails forgets the pid under that lock too, so no kill reaches a pid that may no longer be the driver's. No thread waits on a child or on another thread while it holds any of these locks. The driver gives SIGCHLD its default disposition before it starts a unit ([`crate::sweep_proc::default_child_signal`]), so a parent that ignores it cannot have the units reaped behind the driver's back. A panic on a unit's thread is caught there and ends the unit as a failure, which ends the run as every failure does (the crate unwinds on a panic), and the driver's panic messages go to stderr as its error lines. A `[progress] <k>/<n> units` line follows each unit's finish on stderr, and with `report_seconds` the deep sweep's report is printed on stderr at each interval a reading reaches, the slots read every [`SAMPLE_SECONDS`] and at each finish; both are lines of `console`'s protocol, which the caller passes on as they arrive. A unit's peak is its peak footprint, or its resident peak where the footprint cannot be read (`sweep_runner.unit_peak`), and each configuration's highest unit peak is answered.
+//! **The run** keeps `jobs` units running, no more than there are units, starting them in unit order, each on a thread of its own that takes the relink lock shared (giving up once the run stops), spawns the unit under a lock of its own ([`SPAWN`], since on macOS a spawn on another thread can otherwise take this unit's pipe ends with it), lets the locks go, reads the unit's `[p] shaped <count>` lines from its stderr as they come, keeps any other line as its error, the first and the last [`ERROR_LINES_KEPT`] of them each cut at [`ERROR_LINE_BYTES`], reads its answer up to [`ANSWER_CEILING`], waits for it to exit without reaping it (`waitid` with `WNOWAIT`), reads its peak footprint, and only then reaps it, under the lock every kill is sent under, so no kill reaches a pid after its reap ([`crate::sweep_proc`]); a wait that fails forgets the pid under that lock too, so no kill reaches a pid that may no longer be the driver's. No thread waits on a child or on another thread while it holds any of these locks. The driver gives SIGCHLD its default disposition before it starts a unit ([`crate::sweep_proc::default_child_signal`]), so a parent that ignores it cannot have the units reaped behind the driver's back. A panic on a unit's thread is caught there and ends the unit as a failure, which ends the run as every failure does (the crate unwinds on a panic), and the driver's panic messages go to stderr as its error lines. A `[progress] <k>/<n> units` line follows each unit's finish on stderr, and with `report_seconds` the deep sweep's report is printed on stderr at each interval a reading reaches, the slots read every [`SAMPLE_SECONDS`] and at each finish; both are lines of `console`'s protocol, which the caller passes on as they arrive. A unit's peak is its peak footprint, or its resident peak where the footprint cannot be read, and each configuration's highest unit peak is answered.
 //!
-//! **Stops.** When a unit fails, every unit's process is killed, the units still queued never start, and once every unit's thread has reaped its process the run exits 1 with the unit's failure in the Python driver's words (`sweep_binary.run_reaped`'s, a process a signal ended exiting with the negative signal number), after the unit it names. A failure is held for [`STOP_GRACE`] first, so a stop signal that reached the whole process group, and the units with it, ends the run as a stop. SIGINT, SIGTERM and SIGHUP, which are blocked in every thread before any starts and taken on a thread of their own ([`crate::stop_signal`]), kill every unit's process the same way and end the run with 128 plus the signal's number, as `make conform-deep` exits when stopped; a closed `--lifeline` ([`crate::lifeline`]) ends it with [`crate::lifeline::EXIT`]. A stop writes no summary. The first stop signal taken is the one reported: the signals' thread waits for them from the start, so one that arrives while it waits is taken alone, but two that are both pending before it takes one, as two sent together are, are taken in the kernel's order, not in the order they came, since the kernel keeps pending signals as a set and `sigwait` says nothing of their order. A stop kills the units and waits for each unit's thread, which ends at its unit's end of file on stdout and stderr, so a unit whose own children held those pipes open would hold the stop up until they ended; `sweep-font` starts none. The driver killed outright cannot kill its units, and each then ends by its own lifeline, the units' lifeline whose write end only the driver held.
+//! **Stops.** When a unit fails, every unit's process is killed, the units still queued never start, and once every unit's thread has reaped its process the run exits 1 with the unit's failure, `the sweep binary exited <status> on sweep-font: ` and the unit's error lines, a process a signal ended exiting with the negative signal number, after the unit it names. A failure is held for [`STOP_GRACE`] first, so a stop signal that reached the whole process group, and the units with it, ends the run as a stop. SIGINT, SIGTERM and SIGHUP, which are blocked in every thread before any starts and taken on a thread of their own ([`crate::stop_signal`]), kill every unit's process the same way and end the run with 128 plus the signal's number, as `make conform-deep` exits when stopped; a closed `--lifeline` ([`crate::lifeline`]) ends it with [`crate::lifeline::EXIT`]. The stops are taken from before the request is read, and the request is read on a thread of its own, so a stop while the run waits for its request, its standard input still open, ends the run at once. A step that fails yields to a stop taken before it, and to a lifeline that has hung up though its watcher has not yet taken that stop ([`Gate::behind`]): a caller that stops closes its lifeline before the request's standard input, so a request it cut short ends the run as the lifeline's stop, not as a request that does not read. **The publication rule.** Each stop is taken under one lock with the summary's write ([`Gate`]), and that write is the run's publication: a stop taken before it ends the run with the stop's status and writes no summary, however far the run had got, its units all reaped and merged included; once the write begins no stop is taken, so a run whose summary is written goes on to its answer and exits 0 whatever stop arrives after, or 1 when its answer cannot be written, as when its caller is gone. `--plan` publishes its answer under the same rule. The first stop signal taken is the one reported: the signals' thread waits for them from the start, so one that arrives while it waits is taken alone, but two that are both pending before it takes one, as two sent together are, are taken in the kernel's order, not in the order they came, since the kernel keeps pending signals as a set and `sigwait` says nothing of their order. A stop kills the units and waits for each unit's thread, which ends at its unit's end of file on stdout and stderr, so a unit whose own children held those pipes open would hold the stop up until they ended; `sweep-font` starts none. The driver killed outright cannot kill its units, and each then ends by its own lifeline, the units' lifeline whose write end only the driver held.
 //!
-//! **The merge.** Once every unit has returned, each configuration's units merge in unit order (`conform.merge_unit_results`): sequences and shaping runs summed, every sum of counts checked, a sum past what a count holds failing the run with the unit and the field it names, the divergence counts summed by kind in the order of each kind's earliest first appearance, the exemplars ordered by their text's length and rank, stably, and the first [`EXEMPLAR_LIMIT`] kept, the modes merged and sorted. Each configuration's sequences must be every text of its lengths, or of them every one that holds a trigger letter, or every text planned for it, or the run exits 1 with `run_build_gates`' or `deep_sweep`'s message before anything is written. The configurations then merge in the request's order (`conform.merge_conformance_results`), the targeted mode's sequences summed, and the summary `ConformReport.write` writes is written at `summary` in `json.dumps(indent=2)` form, kept when the file already holds those bytes; a count past `i64::MAX`, which the summary's integers do not reach, fails the run before anything is written, never clamped. So the summary and its exemplars do not depend on the width or on the order the units finish in.
+//! **The merge.** Once every unit has returned, each configuration's units merge in unit order ([`merge_unit_results`]): sequences and shaping runs summed, every sum of counts checked, a sum past what a count holds failing the run with the unit and the field it names, the divergence counts summed by kind in the order of each kind's earliest first appearance, the exemplars ordered by their text's length and rank, stably, and the first [`EXEMPLAR_LIMIT`] kept, the modes merged and sorted. Each configuration's sequences must be every text of its lengths, or of them every one that holds a trigger letter, or every text planned for it, or the run exits 1 naming the sweep and the configuration before anything is written. The configurations then merge in the request's order ([`merge_conformance_results`]), the targeted mode's sequences summed, and the summary is written at `summary` in `json.dumps(indent=2)` form, kept when the file already holds those bytes, and what the write did counted on the artifact cycle's counts file for its pass as `output_sink` counts a write ([`count_output`]); a count past `i64::MAX`, which the summary's integers do not reach, fails the run before anything is written, never clamped. So the summary and its exemplars do not depend on the width or on the order the units finish in.
 //!
-//! **The answer**, one JSON line on stdout: `format` ([`ANSWER_FORMAT`]); `summary`, the dict `run_font_conformance` returns; `sequences_by_config`; `results`, each configuration's merged result, `conform.ConformanceConfigResult`'s fields; `peaks`, each configuration's highest unit peak, in the request's order; `driver_peak`, this process's own peak footprint and resident peak, `{"footprint": …, "resident": …}`; `units` and `width`; and `targeted`, null or each settlement configuration's `{rules, guards, texts}`. With `--plan` nothing runs, signals are left alone, and the answer ([`PLAN_FORMAT`]) is the plan: the width, each unit's configuration, last symbol, text count, triggers, `sweep-font` arguments less the lifeline, and for a targeted unit the SHA-256 of its standard input, and each configuration's text count.
+//! **The answer**, one JSON line on stdout: `format` ([`ANSWER_FORMAT`]); `summary`, the dict `run_font_conformance` returns; `sequences_by_config`; `results`, each configuration's merged result ([`ConfigResult`]'s fields); `peaks`, each configuration's highest unit peak, in the request's order; `driver_peak`, this process's own peak footprint and resident peak, `{"footprint": …, "resident": …}`; `units` and `width`; and `targeted`, null or each settlement configuration's `{rules, guards, texts}`. With `--plan` nothing runs: the stops are taken as a run takes them, from before the request is read, and the first ends the process at once with a run's status and a last line that says nothing was planned; the answer ([`PLAN_FORMAT`]) is the plan: the width, each unit's configuration, last symbol, text count, triggers, `sweep-font` arguments less the lifeline, and for a targeted unit the SHA-256 of its standard input, and each configuration's text count.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::fs::File;
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ams_kernel::emit::json_string;
@@ -39,7 +40,7 @@ pub const ANSWER_FORMAT: &str = "ams-sweep-run/1";
 /// The plan's `format`.
 pub const PLAN_FORMAT: &str = "ams-sweep-run-plan/1";
 
-/// How often the slots are read between finishes while a report is due, `sweep_runner.SAMPLE_SECONDS`.
+/// How often the slots are read between finishes while a report is due.
 pub const SAMPLE_SECONDS: f64 = 5.0;
 
 /// How long a failed unit is held before the run fails, for a stop signal that reached its process too.
@@ -48,10 +49,10 @@ pub const STOP_GRACE: Duration = Duration::from_millis(500);
 /// How long a unit's thread waits between tries of the relink lock while a build holds it.
 const RELINK_POLL: Duration = Duration::from_millis(50);
 
-/// How many divergences a merged result keeps in full, `conform.EXEMPLAR_LIMIT`.
+/// How many divergences a merged result keeps in full.
 pub const EXEMPLAR_LIMIT: usize = crate::sweep::EXEMPLAR_LIMIT;
 
-/// What `sweep-font --progress` writes before its count, `sweep_binary.PROGRESS_PREFIX`.
+/// What `sweep-font --progress` writes before its count.
 const PROGRESS_PREFIX: &str = "[p] shaped ";
 
 /// The most a unit's answer on stdout may hold: a real answer, its counts and at most [`EXEMPLAR_LIMIT`] exemplars, holds kilobytes. A unit that writes more is read to its end, the rest left unkept, and fails the run.
@@ -64,7 +65,7 @@ pub const ERROR_LINES_KEPT: usize = 64;
 pub const ERROR_LINE_BYTES: usize = 4096;
 
 /// Held across every unit's spawn, so no two spawns of the pool overlap. On macOS the standard library makes each child's pipes with `pipe` and then marks them close-on-exec with `fcntl`, and a `posix_spawn` on another thread between the two would give its child the other unit's pipe ends: the driver would then see no end of file on that unit's stdout or stderr until the other child exits, or for a targeted unit its standard input would stay open, so a finished unit would hold its slot. The relink lock is shared, so it serializes nothing. Only the spawn is held under this lock, never a wait on a child.
-static SPAWN: Mutex<()> = Mutex::new(());
+pub(crate) static SPAWN: Mutex<()> = Mutex::new(());
 
 /// The two settlement flags `kernel_exec.settlement_flags` writes.
 const SETTLEMENT_FLAGS: [&str; 2] = ["--candidacy-prospect", "--follower-prefer-slots-off"];
@@ -104,7 +105,7 @@ pub fn plan_command(rest: &[String]) -> Option<Command<'_>> {
 
 // ---------------------------------------------------------------- the request
 
-/// Which Python driver the run stands beside.
+/// Which sweep the run is: gate:conform's or `make conform-deep`'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Driver {
     Conform,
@@ -550,7 +551,7 @@ fn triggers_of(triggers: &[(usize, Vec<u32>)], config: usize) -> &[u32] {
         .map_or(&[], |(_, letters)| letters.as_slice())
 }
 
-/// The exhaustive mode's units, `run_build_gates.sweep_units`, as the module docstring says.
+/// The exhaustive mode's units, as the module docstring says.
 pub fn sweep_units(
     request: &Request,
     alphabet: &[u32],
@@ -612,7 +613,7 @@ pub fn sweep_units(
     Ok(units)
 }
 
-/// How many texts each acceptance configuration's units shape between them, `run_build_gates.config_texts`.
+/// How many texts each acceptance configuration's units shape between them: every text of its lengths, or of them every one that holds a trigger letter.
 pub fn config_texts(
     request: &Request,
     alphabet: &[u32],
@@ -642,12 +643,12 @@ pub fn config_texts(
         .collect()
 }
 
-/// `U+XXXX`, `sweep_exec._codepoint`.
+/// `U+XXXX`.
 fn codepoint(point: u32) -> String {
     format!("U+{point:04X}")
 }
 
-/// A unit's `sweep-font` arguments, `sweep_exec.sweep_font_reaped`'s, less the lifeline, refusing what it refuses, in its words.
+/// A unit's `sweep-font` arguments less the lifeline: a cosmetic configuration's at its own maximum length and the overlay's at its own, refusing a cosmetic configuration a last symbol, triggers or texts and the overlay triggers or texts.
 pub fn unit_arguments(request: &Request, unit: &Unit) -> Result<Vec<String>, String> {
     let config = &request.configs[unit.config];
     let listed = unit.listed.is_some();
@@ -733,7 +734,7 @@ pub struct Work {
     pub arguments: Vec<Vec<String>>,
 }
 
-/// Cuts a request's units and builds each unit's arguments, refusing what `sweep_font_reaped` refuses before any unit starts.
+/// Cuts a request's units and builds each unit's arguments, refusing what [`unit_arguments`] refuses before any unit starts.
 pub fn cut(request: &Request, stopped: &AtomicBool) -> Result<Work, String> {
     let alphabet = read_alphabet(&request.facts)?;
     let (units, targeted) = match &request.texts {
@@ -789,7 +790,7 @@ pub fn cut(request: &Request, stopped: &AtomicBool) -> Result<Work, String> {
 
 // ---------------------------------------------------------------- one unit's result and the merges
 
-/// A kept divergence, `conform.DivergenceExemplar` with its `conform.Divergence`, less the configuration.
+/// A kept divergence, less the configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exemplar {
     pub text: String,
@@ -801,7 +802,7 @@ pub struct Exemplar {
     pub rank: u128,
 }
 
-/// `conform.ConformanceConfigResult`.
+/// One configuration's result, a unit's or a merge of units'.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigResult {
     pub config: String,
@@ -828,7 +829,7 @@ fn whole_u64(value: &Value, what: &str) -> Result<u64, String> {
     u64::try_from(whole_number(value, what)?).map_err(|_| format!("{what} is too large"))
 }
 
-/// A unit's answer, the document `sweep_exec.sweep_font_reaped` decodes, its two objects read in the order they give their keys.
+/// A unit's answer, the document `sweep-font` writes ([`crate::sweep::UnitResult`]), its two objects read in the order they give their keys.
 pub fn decode_result(stdout: &[u8]) -> Result<ConfigResult, String> {
     let value: Value = serde_json::from_slice(stdout).map_err(|error| error.to_string())?;
     let document = record(
@@ -944,7 +945,7 @@ fn add_count(
     Ok(())
 }
 
-/// `conform.merge_unit_results`: `config`'s units' results, in the order given, each beside what names its unit, merged as the module docstring says.
+/// `config`'s units' results, in the order given, each beside what names its unit, merged as the module docstring says.
 pub fn merge_unit_results(
     config: &str,
     results: &[(String, &ConfigResult)],
@@ -1004,7 +1005,7 @@ pub fn merge_unit_results(
     Ok(merged)
 }
 
-/// `conform.ConformReport`, as `merge_conformance_results` gives it.
+/// The report, as [`merge_conformance_results`] gives it, which the summary file is written from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub font: String,
@@ -1028,7 +1029,7 @@ impl Report {
         })
     }
 
-    /// The summary `ConformReport.write` writes, `json.dumps(indent=2)` and a newline, or the run's failure for a count past what the summary writes ([`int`]).
+    /// The summary file's text, `json.dumps(indent=2)` and a newline, or the run's failure for a count past what the summary writes ([`int`]).
     pub fn file_text(&self) -> Result<String, String> {
         let divergences = self.divergences()?;
         let by_kind = self
@@ -1081,7 +1082,7 @@ fn int(value: u64, field: &str) -> Result<Json, String> {
         .map_err(|_| format!("the summary's {field}, {value}, is more than it writes"))
 }
 
-/// `conform.merge_conformance_results`: the configurations' merged results, in the order given, merged into one report, or the run's failure naming the configuration whose counts pass what a count holds.
+/// The configurations' merged results, in the order given, merged into one report, or the run's failure naming the configuration whose counts pass what a count holds.
 pub fn merge_conformance_results(font: &str, results: &[ConfigResult]) -> Result<Report, String> {
     let mut report = Report {
         font: font.to_owned(),
@@ -1119,14 +1120,36 @@ pub fn merge_conformance_results(font: &str, results: &[ConfigResult]) -> Result
 
 /// Writes `text` at `path` unless it already holds those bytes, its directory made first, as `output_sink.write_output` writes with `keep_if_equal`; the file is replaced whole through a staging file beside it ([`crate::atomic`]).
 fn write_keep_if_equal(path: &Path, text: &str) -> Result<bool, String> {
-    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+    let found = std::fs::symlink_metadata(path);
+    let bytes = text.len() as u64;
+    if found.as_ref().is_ok_and(|meta| meta.is_file())
         && std::fs::read(path).is_ok_and(|held| held == text.as_bytes())
     {
+        count_output("kept", bytes);
         return Ok(false);
     }
     let staging = crate::atomic::staging_path(path, "", ".partial");
     crate::atomic::replace_bytes(path, &staging, false, text.as_bytes())?;
+    let outcome = if found.is_ok_and(|meta| !meta.is_file()) {
+        "written"
+    } else {
+        "changed"
+    };
+    count_output(outcome, bytes);
     Ok(true)
+}
+
+/// The variable that names the artifact cycle's counts file for its pass (`output_sink.OUTPUT_COUNTS_ENV`), which this process inherits.
+const OUTPUT_COUNTS_ENV: &str = "AMS_OUTPUT_COUNTS";
+
+/// Appends what writing the summary did to the counts file [`OUTPUT_COUNTS_ENV`] names, when it names one, as `output_sink.write_output` counts a write with `keep_if_equal`: `<outcome>\t<bytes>` and a newline, the outcome `kept` for a summary that already held these bytes, `changed` for one written over other bytes or none, and `written` for a target that was not a regular file. It never creates the file, so a process that outlives its pass counts nothing, and a line that cannot be written is lost rather than failing the write it counts.
+fn count_output(outcome: &str, bytes: u64) {
+    let Some(path) = std::env::var_os(OUTPUT_COUNTS_ENV).filter(|path| !path.is_empty()) else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = file.write_all(format!("{outcome}\t{bytes}\n").as_bytes());
+    }
 }
 
 // ---------------------------------------------------------------- the pool
@@ -1147,10 +1170,69 @@ enum UnitEnd {
 
 /// What the run's threads tell its main thread.
 enum Event {
+    Read(Result<String, String>),
     Spawned { slot: usize, at: Instant },
     Counted { slot: usize, done: u64 },
     Finished { slot: usize, end: UnitEnd },
     Stop(Stop),
+}
+
+/// Where the run's stops meet its publication, behind one lock ([`Gate::take`], [`Gate::publish`]), as the module docstring's stops say.
+#[derive(Default)]
+struct Gate {
+    /// Set once a stop is taken, for the targeted plan to read between configurations ([`cut`]).
+    stopped: AtomicBool,
+    state: Mutex<GateState>,
+    /// A second descriptor of the run's `--lifeline`, for [`Gate::behind`] to ask whether it has hung up.
+    lifeline: OnceLock<File>,
+}
+
+#[derive(Default)]
+struct GateState {
+    stop: Option<Stop>,
+    published: bool,
+}
+
+impl Gate {
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes `stop` for the run, and says whether it did: not when a stop was taken first, nor once the run has begun to publish. A watcher sends the main thread a stop only once it has taken it, so the run hears of one stop at most.
+    fn take(&self, stop: Stop) -> bool {
+        let mut state = self.lock();
+        if state.published || state.stop.is_some() {
+            return false;
+        }
+        state.stop = Some(stop);
+        self.stopped.store(true, Ordering::SeqCst);
+        true
+    }
+
+    /// The stop taken, if one was.
+    fn taken(&self) -> Option<Stop> {
+        self.lock().stop
+    }
+
+    /// The stop a failed step yields to: the one taken, or else the lifeline's when the lifeline has hung up though its watcher has not yet taken that ([`sweep_proc::hung_up`]). A caller that stops while it writes the request closes the lifeline before the request's standard input, so a request it cut short is refused only after the lifeline has hung up, and the run ends as the lifeline's stop.
+    fn behind(&self) -> Option<Stop> {
+        self.taken().or_else(|| {
+            self.lifeline
+                .get()
+                .is_some_and(sweep_proc::hung_up)
+                .then_some(Stop::Lifeline)
+        })
+    }
+
+    /// Runs `publish`, the write that makes the run's outcome public, unless a stop was taken before it, which is given back instead and leaves `publish` unrun. Once `publish` begins no stop is taken ([`Gate::take`]), and the lock is held through it, so a stop is taken either before the publication, and nothing is published, or not at all.
+    fn publish<T>(&self, publish: impl FnOnce() -> T) -> Result<T, Stop> {
+        let mut state = self.lock();
+        if let Some(stop) = state.stop {
+            return Err(stop);
+        }
+        state.published = true;
+        Ok(publish())
+    }
 }
 
 /// The units' processes the run has spawned and not reaped, by slot, behind the one lock every kill and every reap is made under.
@@ -1173,7 +1255,7 @@ impl Pool {
         self.registry.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Records the unit `slot`'s process, killing it at once when the run has killed every other, as `sweep_runner._Children.add` does.
+    /// Records the unit `slot`'s process, killing it at once when the run has killed every other, so a unit spawned while the run stops never outlives it.
     fn register(&self, slot: usize, pid: u32) {
         let mut registry = self.lock();
         if registry.killed {
@@ -1416,7 +1498,7 @@ impl ErrorLines {
         self.head.is_empty()
     }
 
-    /// The lines kept, one a line, `sweep_binary.run_reaped`'s join, with a line saying how many were left out between the first and the last.
+    /// The lines kept, one a line, with a line saying how many were left out between the first and the last.
     fn joined(&self) -> String {
         let mut lines: Vec<String> = self.head.clone();
         if self.left_out > 0 {
@@ -1460,20 +1542,21 @@ struct Collected {
     width: usize,
 }
 
-/// Runs every unit, as the module docstring says, and gives back their results, or how the run ended otherwise.
+/// Runs every unit, as the module docstring says, and gives back their results, or how the run ended otherwise: a failure, a unit's once its [`STOP_GRACE`] ends included, yields to a stop taken by then ([`failed`]), whether or not the stop has reached `rx`.
 fn run_pool(
     request: &Request,
     work: &Work,
+    gate: &Gate,
     rx: &Receiver<Event>,
     tx: &Sender<Event>,
 ) -> Result<Collected, Ended> {
     let count = work.units.len();
     let width = request.jobs.min(count).max(1);
-    let lifeline = UnitLifeline::open().map_err(Ended::Failed)?;
+    let lifeline = UnitLifeline::open().map_err(|error| failed(gate, error))?;
     let program = match &request.unit_program {
         Some(program) => program.clone(),
         None => std::env::current_exe()
-            .map_err(|error| Ended::Failed(format!("this executable: {error}")))?,
+            .map_err(|error| failed(gate, format!("this executable: {error}")))?,
     };
     let pool = Arc::new(Pool {
         registry: Mutex::new(Registry {
@@ -1556,6 +1639,7 @@ fn run_pool(
         let mut finished: Vec<(usize, UnitEnd)> = Vec::new();
         let mut handle = |event: Event, finished: &mut Vec<(usize, UnitEnd)>| -> Option<Stop> {
             match event {
+                Event::Read(_) => {}
                 Event::Spawned { slot, at } => spawned_at[slot] = Some(seconds(at)),
                 Event::Counted { slot, done } => shaped[slot] = done,
                 Event::Finished { slot, end } => finished.push((slot, end)),
@@ -1649,11 +1733,12 @@ fn run_pool(
                     Err(_) => break,
                 }
             }
+            let ended = failed(
+                gate,
+                format!("{}: {message}", describe(request, &work.units, slot)),
+            );
             stop_all(&pool, &mut running);
-            return Err(Ended::Failed(format!(
-                "{}: {message}",
-                describe(request, &work.units, slot)
-            )));
+            return Err(ended);
         }
         if let Some(reports) = reports.as_mut()
             && (next < count || running > 0)
@@ -1687,35 +1772,37 @@ fn run_pool(
 
 // ---------------------------------------------------------------- the run
 
-/// Starts the threads that take the stops: the stop signals, blocked in this thread before it starts any, and the lifeline when there is one, each telling the main thread once and setting `stopped`.
-fn watch(
-    lifeline: Option<&str>,
-    tx: &Sender<Event>,
-    stopped: &Arc<AtomicBool>,
-) -> Result<(), String> {
+/// Starts the threads that take the stops: the stop signals, blocked in this thread before it starts any, and the lifeline when there is one, each taking its stop through `gate` ([`Gate::take`]) and telling the main thread once it has.
+fn watch(lifeline: Option<&str>, tx: &Sender<Event>, gate: &Arc<Gate>) -> Result<(), String> {
     let stops = crate::stop_signal::block()?;
     if let Some(path) = lifeline {
         let mut file =
             std::fs::File::open(path).map_err(|error| format!("--lifeline={path}: {error}"))?;
+        let probe = file
+            .try_clone()
+            .map_err(|error| format!("--lifeline={path}: {error}"))?;
+        let _ = gate.lifeline.set(probe);
         let tx = tx.clone();
-        let stopped = Arc::clone(stopped);
+        let gate = Arc::clone(gate);
         std::thread::spawn(move || {
             let mut buffer = [0u8; 64];
             while matches!(file.read(&mut buffer), Ok(read) if read > 0) {}
-            stopped.store(true, Ordering::SeqCst);
-            let _ = tx.send(Event::Stop(Stop::Lifeline));
+            if gate.take(Stop::Lifeline) {
+                let _ = tx.send(Event::Stop(Stop::Lifeline));
+            }
         });
     }
     let tx = tx.clone();
-    let stopped = Arc::clone(stopped);
+    let gate = Arc::clone(gate);
     std::thread::spawn(move || {
         let signal = match crate::stop_signal::wait(&stops) {
             "SIGINT" => libc::SIGINT,
             "SIGHUP" => libc::SIGHUP,
             _ => libc::SIGTERM,
         };
-        stopped.store(true, Ordering::SeqCst);
-        let _ = tx.send(Event::Stop(Stop::Signal(signal)));
+        if gate.take(Stop::Signal(signal)) {
+            let _ = tx.send(Event::Stop(Stop::Signal(signal)));
+        }
         loop {
             crate::stop_signal::wait(&stops);
         }
@@ -1742,19 +1829,29 @@ pub fn main(command: &Command<'_>) -> ExitCode {
             ExitCode::from(1)
         }
         Ended::Stopped(stop) => {
-            let (status, cause) = match stop {
-                Stop::Signal(signal) => (128 + signal, format!("stopped by signal {signal}")),
-                Stop::Lifeline => (
-                    crate::lifeline::EXIT,
-                    "the lifeline closed, so the caller is gone".to_owned(),
-                ),
-            };
+            let (status, cause) = stop_cause(&stop);
             say(&format!(
                 "ams-sweep: sweep-run: {cause}, every unit's process killed — nothing written"
             ));
             ExitCode::from(u8::try_from(status).unwrap_or(1))
         }
     }
+}
+
+/// The status a stop ends the process with, 128 plus the signal's number or [`crate::lifeline::EXIT`], and what its last line says stopped it.
+fn stop_cause(stop: &Stop) -> (i32, String) {
+    match stop {
+        Stop::Signal(signal) => (128 + signal, format!("stopped by signal {signal}")),
+        Stop::Lifeline => (
+            crate::lifeline::EXIT,
+            "the lifeline closed, so the caller is gone".to_owned(),
+        ),
+    }
+}
+
+/// How a step that failed with `error` ends the run: as the stop it yields to ([`Gate::behind`]), or as its failure.
+fn failed(gate: &Gate, error: String) -> Ended {
+    gate.behind().map_or(Ended::Failed(error), Ended::Stopped)
 }
 
 /// The run.
@@ -1768,47 +1865,82 @@ fn execute(command: &Command<'_>) -> Ended {
         let _ = std::io::stderr().lock().write_all(text.as_bytes());
     }));
     let (tx, rx) = mpsc::channel::<Event>();
-    let stopped = Arc::new(AtomicBool::new(false));
-    if let Err(error) = watch(command.lifeline, &tx, &stopped) {
+    let gate = Arc::new(Gate::default());
+    if let Err(error) = watch(command.lifeline, &tx, &gate) {
         return Ended::Failed(error);
     }
-    let pending_stop = |rx: &Receiver<Event>| {
-        rx.try_iter().find_map(|event| match event {
-            Event::Stop(stop) => Some(stop),
-            _ => None,
-        })
-    };
-    let request = match crate::read_input(command.request).and_then(|text| parse_request(&text)) {
-        Ok(request) => request,
-        Err(error) => return Ended::Failed(error),
-    };
-    let work = match cut(&request, &stopped) {
-        Ok(work) => work,
-        Err(error) => {
-            return match pending_stop(&rx) {
-                Some(stop) => Ended::Stopped(stop),
-                None => Ended::Failed(error),
-            };
+    let path = command.request.to_owned();
+    let reader = tx.clone();
+    std::thread::spawn(move || {
+        let _ = reader.send(Event::Read(crate::read_input(&path)));
+    });
+    let read = loop {
+        match rx.recv() {
+            Ok(Event::Read(read)) => break read,
+            Ok(Event::Stop(stop)) => return Ended::Stopped(stop),
+            Ok(_) => {}
+            Err(_) => unreachable!("the run holds a sender"),
         }
     };
-    if let Some(stop) = pending_stop(&rx) {
-        return Ended::Stopped(stop);
-    }
-    let collected = match run_pool(&request, &work, &rx, &tx) {
-        Ok(collected) => collected,
-        Err(ended) => return ended,
-    };
-    if let Some(stop) = pending_stop(&rx) {
-        return Ended::Stopped(stop);
-    }
-    match finish(&request, &work, collected) {
-        Ok(()) => Ended::Answered,
-        Err(error) => Ended::Failed(error),
+    match run_request(read, &gate, &rx, &tx) {
+        Ok(answer) => crate::write_out(&answer).map_or_else(Ended::Failed, |()| Ended::Answered),
+        Err(ended) => ended,
     }
 }
 
-/// Merges, checks the counts, writes the summary and answers, as the module docstring says.
-fn finish(request: &Request, work: &Work, collected: Collected) -> Result<(), String> {
+/// The run from its request as it was `read`, or the error that kept it from being read, to the answer's line, its summary written; or how it ends instead, each step that fails yielding to a stop ([`failed`]).
+fn run_request(
+    read: Result<String, String>,
+    gate: &Gate,
+    rx: &Receiver<Event>,
+    tx: &Sender<Event>,
+) -> Result<String, Ended> {
+    let (request, work) = cut_request(read, gate)?;
+    if let Some(stop) = gate.taken() {
+        return Err(Ended::Stopped(stop));
+    }
+    let collected = run_pool(&request, &work, gate, rx, tx)?;
+    finish(&request, &work, &collected, gate, &|_| {})
+}
+
+/// The request as it was `read` and the units it is cut into, for a run and for a plan alike, or how either ends instead: a request that was not read, does not parse or cannot be cut fails, which yields to a stop ([`failed`]).
+fn cut_request(read: Result<String, String>, gate: &Gate) -> Result<(Request, Work), Ended> {
+    read.and_then(|text| parse_request(&text))
+        .and_then(|request| cut(&request, &gate.stopped).map(|work| (request, work)))
+        .map_err(|error| failed(gate, error))
+}
+
+/// The two sides of the run's publication, where [`finish`] calls its hook: just before the summary is written, and just after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Boundary {
+    BeforeSummary,
+    AfterSummary,
+}
+
+/// Merges, checks the counts and writes the summary, as the module docstring says, and gives back the answer's line; or how the run ends instead: a failure, which yields to a stop ([`failed`]), or a stop taken before the summary is written, which writes nothing ([`Gate::publish`]). `hook` is called on each side of the summary's write ([`Boundary`]), where a test takes a stop.
+fn finish(
+    request: &Request,
+    work: &Work,
+    collected: &Collected,
+    gate: &Gate,
+    hook: &dyn Fn(Boundary),
+) -> Result<String, Ended> {
+    let (text, answer) =
+        summarize(request, work, collected).map_err(|error| failed(gate, error))?;
+    hook(Boundary::BeforeSummary);
+    gate.publish(|| write_keep_if_equal(&request.summary, &text))
+        .map_err(Ended::Stopped)?
+        .map_err(Ended::Failed)?;
+    hook(Boundary::AfterSummary);
+    Ok(answer)
+}
+
+/// Merges and checks the counts, as the module docstring says, and gives back the summary file's text and the answer's line.
+fn summarize(
+    request: &Request,
+    work: &Work,
+    collected: &Collected,
+) -> Result<(String, String), String> {
     let label = request.driver.label();
     let mut merged: Vec<ConfigResult> = Vec::new();
     let expected = match &request.texts {
@@ -1888,9 +2020,8 @@ fn finish(request: &Request, work: &Work, collected: Collected) -> Result<(), St
         })?;
     }
     let text = report.file_text()?;
-    let answer = answer_text(&report, &merged, &collected, work)?;
-    write_keep_if_equal(&request.summary, &text)?;
-    crate::write_out(&answer)
+    let answer = answer_text(&report, &merged, collected, work)?;
+    Ok((text, answer))
 }
 
 fn push_string(out: &mut String, text: &str) {
@@ -2035,10 +2166,48 @@ fn answer_text(
     Ok(out)
 }
 
-/// `--plan`: the plan's answer, as the module docstring says.
+/// `--plan`: the plan's answer ([`plan_text`]). The stops are taken as a run takes them ([`watch`]), from before the request is read, and the first ends the process at once with a run's status ([`stop_cause`]), since a plan starts no unit and writes nothing. The answer is published as a run's summary is ([`Gate::publish`]): a stop taken before it is written ends the plan with nothing written, and once its write begins no stop is taken and the plan ends as that write ends it. A plan that fails yields to the stop a run's failure yields to ([`Gate::behind`]), so a stopped plan always ends with the stop's status, never with the failure the stop caused.
 fn plan_only(command: &Command<'_>) -> Result<(), String> {
-    let request = parse_request(&crate::read_input(command.request)?)?;
-    let work = cut(&request, &AtomicBool::new(false))?;
+    let (tx, rx) = mpsc::channel::<Event>();
+    let gate = Arc::new(Gate::default());
+    watch(command.lifeline, &tx, &gate)?;
+    drop(tx);
+    std::thread::spawn(move || {
+        if let Some(stop) = rx.iter().find_map(|event| match event {
+            Event::Stop(stop) => Some(stop),
+            _ => None,
+        }) {
+            let (status, cause) = stop_cause(&stop);
+            say(&format!(
+                "ams-sweep: sweep-run --plan: {cause} — nothing planned"
+            ));
+            std::process::exit(status);
+        }
+    });
+    match plan_text(crate::read_input(command.request), &gate) {
+        Ok(text) => gate
+            .publish(|| crate::write_out(&text))
+            .unwrap_or_else(|_| ended_by_the_stop()),
+        Err(Ended::Failed(error)) => Err(error),
+        Err(Ended::Stopped(_) | Ended::Answered) => ended_by_the_stop(),
+    }
+}
+
+/// Parks a plan's main thread for good once a stop has been taken, or its lifeline has hung up and its watcher is about to take that stop: the plan's stop thread ends the process with the stop's status once the stop reaches it, which each watcher sends once it has taken it.
+fn ended_by_the_stop() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// The plan's answer's line, as the module docstring says, from its request as it was `read`; or how the plan ends instead ([`cut_request`]), a stop that is taken cutting its work short.
+fn plan_text(read: Result<String, String>, gate: &Gate) -> Result<String, Ended> {
+    let (request, work) = cut_request(read, gate)?;
+    plan_line(&request, &work).map_err(|error| failed(gate, error))
+}
+
+/// The plan's answer's line for a request cut into `work`.
+fn plan_line(request: &Request, work: &Work) -> Result<String, String> {
     let width = request.jobs.min(work.units.len()).max(1);
     let mut out = String::new();
     out.push_str("{\"format\":");
@@ -2082,7 +2251,7 @@ fn plan_only(command: &Command<'_>) -> Result<(), String> {
             max_length,
             triggers,
         } => {
-            let counts = config_texts(&request, &work.alphabet, *max_length, triggers)?;
+            let counts = config_texts(request, &work.alphabet, *max_length, triggers)?;
             for (at, (config, texts)) in request.configs.iter().zip(counts).enumerate() {
                 if at > 0 {
                     out.push(',');
@@ -2116,12 +2285,201 @@ fn plan_only(command: &Command<'_>) -> Result<(), String> {
             out.push_str("}}\n");
         }
     }
-    crate::write_out(&out)
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed step yields to a stop the moment a watcher has taken it, before it has sent the main thread anything; the first stop taken is the only one; a hung-up lifeline its watcher has not yet read is a stop to yield to, an open one is none; and with no stop the failure stands.
+    #[test]
+    fn a_failure_yields_to_a_stop_taken_before_it_is_sent() {
+        let gate = Gate::default();
+        assert_eq!(gate.behind(), None);
+        assert!(
+            matches!(failed(&gate, "boom".to_owned()), Ended::Failed(error) if error == "boom")
+        );
+        assert!(gate.take(Stop::Signal(libc::SIGTERM)));
+        assert!(gate.stopped.load(Ordering::SeqCst));
+        assert!(!gate.take(Stop::Lifeline), "only the first stop is taken");
+        assert_eq!(gate.behind(), Some(Stop::Signal(libc::SIGTERM)));
+        assert!(matches!(
+            failed(&gate, "boom".to_owned()),
+            Ended::Stopped(Stop::Signal(libc::SIGTERM))
+        ));
+        // No other test spawns a child from the pipe's making to its hang-up, since a child may be given the write end and hold it open ([`SPAWN`]).
+        let _spawning = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        let lifeline = Gate::default();
+        let _ = lifeline
+            .lifeline
+            .set(File::from(std::os::fd::OwnedFd::from(reader)));
+        assert_eq!(lifeline.behind(), None, "an open lifeline is no stop");
+        drop(writer);
+        assert_eq!(lifeline.behind(), Some(Stop::Lifeline));
+        assert_eq!(lifeline.taken(), None, "yielding to it takes nothing");
+    }
+
+    /// A gate whose lifeline has hung up with no watcher to take that stop.
+    fn hung_up_gate() -> Gate {
+        // As in `a_failure_yields_to_a_stop_taken_before_it_is_sent`, no other test's child is given the write end.
+        let _spawning = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        let gate = Gate::default();
+        let _ = gate
+            .lifeline
+            .set(File::from(std::os::fd::OwnedFd::from(reader)));
+        drop(writer);
+        gate
+    }
+
+    /// A run and a plan whose request was cut short, or not read at all, by a caller that has closed its lifeline end as the lifeline's stop, though no watcher has taken it; with no stop they end as the request's failure.
+    #[test]
+    fn a_run_and_a_plan_whose_request_does_not_read_yield_to_the_hung_up_lifeline() {
+        let (tx, rx) = mpsc::channel::<Event>();
+        let cut_short = || Ok("{\"format\": \"ams-sweep-run-request/1\", ".to_owned());
+        let unread = || Err("-: it does not read".to_owned());
+        for read in [cut_short, unread] {
+            let gate = hung_up_gate();
+            assert!(matches!(
+                run_request(read(), &gate, &rx, &tx),
+                Err(Ended::Stopped(Stop::Lifeline))
+            ));
+            assert!(matches!(
+                plan_text(read(), &gate),
+                Err(Ended::Stopped(Stop::Lifeline))
+            ));
+            let open = Gate::default();
+            assert!(matches!(
+                run_request(read(), &open, &rx, &tx),
+                Err(Ended::Failed(_))
+            ));
+            assert!(matches!(plan_text(read(), &open), Err(Ended::Failed(_))));
+        }
+    }
+
+    /// A unit that fails ends the run as its failure, or, when a stop was taken and has not reached the main thread by the end of the grace, as that stop.
+    #[test]
+    fn a_units_failure_yields_to_a_stop_taken_and_not_yet_sent() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-scratch/sweep-run-unit/failure");
+        let _ = std::fs::remove_dir_all(&directory);
+        let (mut request, work, _) = published_run(&directory);
+        request.unit_program = Some(directory.join("no-such-program"));
+        request.relink_lock = directory.join("relink.lock");
+        let (tx, rx) = mpsc::channel::<Event>();
+        let ended = run_pool(&request, &work, &Gate::default(), &rx, &tx);
+        assert!(
+            matches!(ended, Err(Ended::Failed(error)) if error.contains("no-such-program")),
+            "the unit's failure stands"
+        );
+        let gate = Gate::default();
+        assert!(gate.take(Stop::Signal(libc::SIGTERM)));
+        let ended = run_pool(&request, &work, &gate, &rx, &tx);
+        assert!(matches!(
+            ended,
+            Err(Ended::Stopped(Stop::Signal(libc::SIGTERM)))
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// A stop taken before the publication keeps the write from running and is given back; once the publication has begun no stop is taken, and none is given back after it.
+    #[test]
+    fn a_stop_taken_before_the_publication_keeps_it_from_running_and_none_is_taken_after() {
+        let gate = Gate::default();
+        assert!(gate.take(Stop::Lifeline));
+        let mut ran = false;
+        assert_eq!(gate.publish(|| ran = true), Err(Stop::Lifeline));
+        assert!(!ran, "nothing is written once a stop was taken");
+        let gate = Gate::default();
+        assert_eq!(gate.publish(|| 7), Ok(7));
+        assert!(!gate.take(Stop::Signal(libc::SIGINT)));
+        assert_eq!(gate.taken(), None);
+        assert!(!gate.stopped.load(Ordering::SeqCst));
+    }
+
+    /// A conform request over the toy alphabet at maximum length 1, its facts and summary in `directory`, with every unit cut and a result for each that shaped every text it was given.
+    fn published_run(directory: &Path) -> (Request, Work, Collected) {
+        std::fs::create_dir_all(directory).expect("the scratch directory is makeable");
+        let facts = directory.join("facts.json");
+        let alphabet: Vec<String> = TOY.iter().map(u32::to_string).collect();
+        std::fs::write(
+            &facts,
+            format!(
+                "{{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [{}]}}",
+                alphabet.join(", ")
+            ),
+        )
+        .expect("the facts are writable");
+        let text = format!(
+            r#"{{"format": "ams-sweep-run-request/1", "driver": "conform", "spec": "spec.json", "facts": {:?}, "font": "/b/Senior-Regular.otf", "summary": {:?}, "jobs": 1, "memo_windows": null, "settlement_flags": [], "report_seconds": null, "relink_lock": "/r/.ams-sweep-relink.lock", "unit_program": null, "configs": {CONFIGS}, "overlay_max_length": 1, "cosmetic_max_length": 1, "texts": {}}}"#,
+            facts.to_string_lossy(),
+            directory.join("summary.json").to_string_lossy(),
+            exhaustive(1, "{}")
+        );
+        let request = parse_request(&text).expect("a whole request");
+        let work = cut(&request, &AtomicBool::new(false)).expect("cut");
+        let results = work
+            .units
+            .iter()
+            .map(|unit| {
+                Some(ConfigResult {
+                    config: request.configs[unit.config].name.clone(),
+                    sequences: unit.texts,
+                    shaping_runs: unit.texts,
+                    ..ConfigResult::default()
+                })
+            })
+            .collect();
+        let collected = Collected {
+            results,
+            peaks: Vec::new(),
+            width: 1,
+        };
+        (request, work, collected)
+    }
+
+    /// The publication's two sides, with the stop taken by a hook at the boundary and not by timing: a stop a watcher takes just before the summary's write, and has not yet sent to the main thread, ends the run as that stop with no summary written; one taken just after the write is not taken, and the run answers with its summary in place.
+    #[test]
+    fn a_stop_before_the_summary_wins_and_one_after_it_is_not_taken() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-scratch/sweep-run-unit/boundary");
+        let _ = std::fs::remove_dir_all(&directory);
+        let (request, work, collected) = published_run(&directory);
+        let gate = Gate::default();
+        let before = |at: Boundary| {
+            if at == Boundary::BeforeSummary {
+                assert!(gate.take(Stop::Signal(libc::SIGTERM)));
+            }
+        };
+        let ended = finish(&request, &work, &collected, &gate, &before);
+        assert!(matches!(
+            ended,
+            Err(Ended::Stopped(Stop::Signal(libc::SIGTERM)))
+        ));
+        assert!(
+            !request.summary.exists(),
+            "a stop before the summary writes none"
+        );
+        let gate = Gate::default();
+        let tried = std::cell::Cell::new(false);
+        let after = |at: Boundary| {
+            if at == Boundary::AfterSummary {
+                tried.set(true);
+                assert!(
+                    !gate.take(Stop::Signal(libc::SIGTERM)),
+                    "a stop after the summary is not taken"
+                );
+            }
+        };
+        let answer = finish(&request, &work, &collected, &gate, &after);
+        assert!(matches!(&answer, Ok(line) if line.starts_with("{\"format\":\"ams-sweep-run/1\"")));
+        assert!(tried.get(), "a stop was tried after the summary");
+        assert!(request.summary.is_file(), "the summary is in place");
+        assert_eq!(gate.taken(), None);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     /// The acceptance configurations in `conform.ACCEPTANCE_CONFIGS` order, as `sweep_run_exec.config_entries` lists them for a spec whose sets all settle but ss06's.
     const CONFIGS: &str = r#"[
@@ -2136,7 +2494,7 @@ mod tests {
         {"name": "ss06+ss07", "roster": "cosmetic", "features": ["ss06", "ss07"], "settle_features": ["ss07"], "cosmetic": true, "overlay": false}
     ]"#;
 
-    /// `test_deep_sweep.TOY_ALPHABET`'s three symbols, as code points.
+    /// A three-symbol alphabet, as code points.
     const TOY: [u32; 3] = [0x61, 0x62, 0x63];
 
     fn request_text(texts: &str, extra: &str) -> String {
@@ -2583,6 +2941,64 @@ mod tests {
             .map(|exemplar| exemplar.rank)
             .collect();
         assert_eq!(ranks, (0..20).collect::<Vec<u128>>());
+    }
+
+    /// The report keeps the first 20 exemplars of the configurations' concatenated in the order given, each configuration having kept its own first 20, while its counts cover every divergence; with no configuration it is an empty pass.
+    #[test]
+    fn a_report_keeps_the_first_twenty_exemplars_of_the_configurations_in_their_order() {
+        let texts: Vec<String> = (0..40)
+            .map(|at| format!("{}", char::from(b'a' + at % 26)).repeat(1 + usize::from(at / 26)))
+            .collect();
+        let configs: Vec<ConfigResult> = [("default", 7_usize), ("ss03", 25), ("ss04", 4)]
+            .iter()
+            .scan(0, |start, (config, count)| {
+                let mut result = ConfigResult {
+                    config: (*config).to_owned(),
+                    by_kind: vec![("gap".to_owned(), *count as u64)],
+                    ..ConfigResult::default()
+                };
+                result.exemplars = texts[*start..*start + count]
+                    .iter()
+                    .take(EXEMPLAR_LIMIT)
+                    .map(|text| exemplar(text, "gap", 0))
+                    .collect();
+                *start += count;
+                Some(result)
+            })
+            .collect();
+        let report =
+            merge_conformance_results("/b/Senior-Regular.otf", &configs).expect("one report");
+        let kept: Vec<(String, String)> = report
+            .exemplars
+            .iter()
+            .map(|(config, exemplar)| (config.clone(), exemplar.text.clone()))
+            .collect();
+        let expected: Vec<(String, String)> = texts[..20]
+            .iter()
+            .enumerate()
+            .map(|(at, text)| {
+                (
+                    (if at < 7 { "default" } else { "ss03" }).to_owned(),
+                    text.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(kept, expected);
+        assert_eq!(report.by_kind, [("gap".to_owned(), 36)]);
+        assert_eq!(report.divergences(), Ok(36));
+        let empty =
+            merge_conformance_results("/b/Senior-Regular.otf", &[]).expect("an empty report");
+        assert_eq!(
+            (empty.sequences, empty.shaping_runs, empty.divergences()),
+            (0, 0, Ok(0))
+        );
+        assert!(empty.exemplars.is_empty() && empty.notes.is_empty());
+    }
+
+    /// The counts file's variable is the one the review corpus's copies count on, which the engine suite ties to `output_sink`'s.
+    #[test]
+    fn the_summary_is_counted_on_the_review_corpuss_counts_file() {
+        assert_eq!(OUTPUT_COUNTS_ENV, crate::review_corpus::OUTPUT_COUNTS_ENV);
     }
 
     /// The summary file is `json.dumps(indent=2)` and a newline, its strings ASCII with `\u` escapes, an empty mapping or list written `{}` or `[]`.

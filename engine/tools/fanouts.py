@@ -18,7 +18,6 @@ OUTGOING = "engine/pipeline/ligature_outgoing_check.py"
 CYCLE = "engine/tools/artifact_cycle.py"
 DEEP_REPLAY = "engine/tools/deep_replay.py"
 DEEP_SWEEP = "engine/tools/deep_sweep.py"
-SWEEP_RUNNER = "engine/tools/sweep_runner.py"
 REVIEW_CORPUS = "engine/review/review_corpus.py"
 ROOT_CONFTEST = "conftest.py"
 
@@ -97,13 +96,12 @@ FANOUTS: tuple[Fanout, ...] = (
         flags=(f"{DEEP_REPLAY} --threads",),
     ),
     Fanout(
-        name="the deep sweep (`make conform-deep`): an `ams-sweep` process per unit",
+        name="the deep sweep (`make conform-deep`): an `ams-sweep` process per unit, which the sweep binary's driver runs at the width this process states (`ams-sweep sweep-run`, `engine/sweep-rs/src/sweep_run.rs`)",
         width=(
             f"{DEEP_SWEEP}:sweep_width",
             f"{DEEP_SWEEP}:settlement_unit_bytes",
             f"{DEEP_SWEEP}:stated_jobs",
         ),
-        pools=(f"{SWEEP_RUNNER}:run_units",),
         constants=(
             f"{DEEP_SWEEP}:DEEP_SWEEP_WINDOW_BYTES",
             f"{DEEP_SWEEP}:DEEP_SWEEP_UNIT_BYTES",
@@ -114,14 +112,13 @@ FANOUTS: tuple[Fanout, ...] = (
         moves=("AMS_DEEP_SWEEP_MEMO_WINDOWS",),
     ),
     Fanout(
-        name="gate:conform's conformance sweep: an `ams-sweep` process per unit, beside the review-corpus build and the land",
+        name="gate:conform's conformance sweep: an `ams-sweep` process per unit, which the sweep binary's driver runs at the width this process states (`ams-sweep sweep-run`), beside the review-corpus build and the land",
         width=(
             f"{CYCLE}:conform_job_budget",
             f"{CYCLE}:_conform_core_cap",
             f"{CYCLE}:_conform_build_lane",
             f"{GATES}:run_font_conformance",
         ),
-        pools=(f"{SWEEP_RUNNER}:run_units",),
         constants=(f"{CYCLE}:CONFORM_SWEEP_UNIT_BYTES", f"{CYCLE}:CORPUS_BUILD_BYTES", f"{CYCLE}:LAND_BYTES"),
         flags=(f"{GATES} --jobs",),
     ),

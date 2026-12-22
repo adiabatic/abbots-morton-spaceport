@@ -1,4 +1,4 @@
-"""Tests over the pipeline's mini fixture compiled as the build compiles it, through the Python emitters (`emit_gsub`, `emit_gpos`) and the build crate's compile (`compile_exec.build_font`), the path `engine/tools/scratch_build.py` and the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz and the sweep binary shape them, and that each reads back clean through the build crate's read-back (`readback_exec.verify`) against the Python emitters' plan written as the crate's emission writes one (`readback_exec.plan_text`), as a scratch build reads back. Read-back's own checks, the corruptions of these fonts among them, are the crate's tests (engine/build-rs/tests/readback.rs and its cases).
+"""Tests over the pipeline's mini fixture compiled as the build compiles it, through the Python emitters (`emit_gsub`, `emit_gpos`) and the build crate's compile (`compile_exec.build_font`), the path `engine/tools/scratch_build.py` and the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz shapes them (the conformance sweep's cases over a mini build are the sweep crate's tests, engine/sweep-rs/tests/sweep_font.rs), and that each reads back clean through the build crate's read-back (`readback_exec.verify`) against the Python emitters' plan written as the crate's emission writes one (`readback_exec.plan_text`), as a scratch build reads back. Read-back's own checks, the corruptions of these fonts among them, are the crate's tests (engine/build-rs/tests/readback.rs and its cases).
 
 The fixtures: `built`, the mini fixture under `default` and `ss03`, its settlement lookup dispatched on the glyph after the input; `undispatched`, the mini fixture narrowed to an alphabet whose settlement lookup is too small to dispatch; `kerned`, the mini fixture with two kern records, compiled with and without its kern lookup; and `full`, the same records and a variation sequence compiled as run_build compiles the shipped font, Bold beside it. `engine/build-rs/tests/fixtures/make_readback_fixtures.py` builds its `full` and `undispatched` cases as these fixtures are built.
 """
@@ -25,8 +25,8 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.pipeline.model import KernBlock, KernFollower, KernRecord, VariationSelector
-from engine.pipeline.shapers import Shaper
-from engine.tools import gsub_rules, sweep_exec
+from engine.test_shaper import Shaper
+from engine.tools import gsub_rules
 
 CONFIGS = ("default", "ss03")
 
@@ -100,17 +100,6 @@ def _read_back(font_path, plan, cursive, kern_plan=None, **arguments) -> readbac
 
 
 class TestTheCompiledMiniFonts:
-    def test_the_overlay_case_passes_on_the_mini_font(self, built, tmp_path):
-        """The conformance sweep's overlay case on the real mini font, swept by the sweep binary (`sweep_exec.sweep_font`). Under ss10, HarfBuzz shapes every text up to `OVERLAY_MAX_LENGTH` as per-letter copies at zero offset with their `hmtx` advances, with nothing formed and nothing attached."""
-        spec = fixtures.mini_spec()
-        font_path, _plan, _cursive, _copies, _intent = built
-        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font_path, spec, None, None)
-        result = sweep_exec.sweep_font(spec, facts, font_path, "ss10", conform.SWEEP_MAX_LENGTH)
-        assert result.divergences_by_kind == {}
-        assert result.exemplars == []
-        alphabet = len(conform.spec_alphabet(spec))
-        assert result.sequences == alphabet + alphabet**2
-
     def test_the_plan_carries_every_stage_in_definition_order(self, built):
         _font_path, plan, _cursive, copies, _intent = built
         assert plan.calt_stages == (
@@ -243,7 +232,6 @@ def kerned(tmp_path_factory):
         cursive=emit_gpos.cursive_registrations(curs_glyphs, spec=spec),
         fonts=fonts,
         cell_glyphs=cell_glyphs,
-        sides=conform.load_kern_sides(directory / kern.KERN_CLASSES_JSON),
     )
 
 
@@ -270,33 +258,6 @@ class TestTheKernLookup:
         copy = shaper.shape(IT + PEA, ss10, kern=False)[0]["x_advance"]
         assert shaper.shape(IT + PEA, ss10)[0]["x_advance"] == copy - 50
         assert shaper.shape(IT + ZWNJ + PEA, ss10)[0]["x_advance"] == copy - 50
-
-    def test_the_sweep_checks_every_break_against_the_compiled_assignment(self, kerned, tmp_path):
-        """The sweep binary over the kerned font finds nothing under the assignment the font was compiled from, and diverges by kern and split with every value zero, and by kern side with no leading sides or with one facing pair dropped."""
-        spec = kerned.spec
-        font = kerned.fonts["kerned"]
-
-        def sweep(sides):
-            facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font, spec, kerned.cell_glyphs, sides)
-            return sweep_exec.sweep_font(spec, facts, font, "default", 3)
-
-        assert sweep(kerned.sides).divergences_by_kind == {}
-        unkerned = conform.KernSides(
-            kerned.sides.leading, kerned.sides.following, {pair: 0 for pair in kerned.sides.values}
-        )
-        assert set(sweep(unkerned).divergences_by_kind) >= {"kern", "split"}
-        uncovered = conform.KernSides({}, kerned.sides.following, kerned.sides.values)
-        assert "kern-side" in sweep(uncovered).divergences_by_kind
-        dropped = min(pair for pair, value in kerned.sides.values.items() if value == 0)
-        missing = conform.KernSides(
-            kerned.sides.leading,
-            kerned.sides.following,
-            {pair: value for pair, value in kerned.sides.values.items() if pair != dropped},
-        )
-        assert set(missing.leading.values()) >= {dropped[0]} and set(missing.following.values()) >= {
-            dropped[1]
-        }
-        assert "kern-side" in sweep(missing).divergences_by_kind
 
     def test_the_kern_lookup_moves_the_font_content_digest(self, kerned):
         plain, kerned_font = kerned.fonts["plain"], kerned.fonts["kerned"]

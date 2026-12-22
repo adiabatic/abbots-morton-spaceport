@@ -40,7 +40,7 @@ from engine.review.serve import (
 )
 from engine.pipeline.emit_gsub import namer_dot_lookup
 from engine.tools.review_server import force_reload
-from engine.pipeline.shapers import Shaper
+from engine.test_shaper import Shaper
 from engine.review.store_lock import store_lock
 from engine.review.verdict_store import (
     MalformedSet,

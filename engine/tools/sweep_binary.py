@@ -1,8 +1,8 @@
-"""Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, of the review corpus build, of the accepted snapshot and the accept's sweep, and of the `data-expect` pin checker. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_exec.py` the sweeps' and `shape`'s, `engine/review/review_corpus.py` the review corpus build's, `engine/review/snapshot_exec.py` the snapshot's take, load and install and the accept's sweep, and `engine/tools/pins_exec.py` the pin checker's `check-pins`, `check-texts` and `parse-glyph-names`.
+"""Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, of the review corpus build, of the accepted snapshot and the accept's sweep, and of the `data-expect` pin checker. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_run_exec.py` the sweep driver's, `engine/tools/sweep_exec.py` `shape`'s, `engine/review/review_corpus.py` the review corpus build's, `engine/review/snapshot_exec.py` the snapshot's take, load and install and the accept's sweep, and `engine/tools/pins_exec.py` the pin checker's `check-pins`, `check-texts` and `parse-glyph-names`.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait on a build (the review server's readiness check), gives up after `lock_timeout` seconds with `SweepBusyError`. A caller that starts the binary with a `subprocess.Popen` of its own, as the artifact cycle starts the land (`artifact_cycle._do_land`), holds the lock shared for that spawn through `spawn_held`. A build stamps the binary with the digest of what it was built from (`sources_digest`, `stamp_path`), so a caller that must build nothing (a dry run, the review server) asks `require_current` whether the binary on disk is the one its sources build, and refuses with `SweepStaleError`, naming `make sweep-build`, when it is not. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout; `run_reaped` also feeds it standard input from a thread, passes its progress lines on, and returns its peaks.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait on a build (the review server's readiness check), gives up after `lock_timeout` seconds with `SweepBusyError`. A caller that starts the binary with a `subprocess.Popen` of its own, as the artifact cycle starts the land (`artifact_cycle._do_land`), holds the lock shared for that spawn through `spawn_held`. A build stamps the binary with the digest of what it was built from (`sources_digest`, `stamp_path`), so a caller that must build nothing (a dry run, the review server) asks `require_current` whether the binary on disk is the one its sources build, and refuses with `SweepStaleError`, naming `make sweep-build`, when it is not. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout.
 
-The module imports no pipeline or review code, only the standard library and the leaves `harfbuzz_source` and `peak_rss`, so the review corpus build and the root conftest can import it without importing the sweeps' pipeline code. It is in the corpus's `review_code` component (`fingerprint.review_code_paths`) and in gate:make-test's closure (`artifact_cycle.MAKE_TEST_ENGINE_FILES`) with the crate it builds.
+The module imports no pipeline or review code, only the standard library and the leaf `harfbuzz_source`, so the review corpus build and the root conftest can import it without importing the sweeps' pipeline code. It is in the corpus's `review_code` component (`fingerprint.review_code_paths`) and in gate:make-test's closure (`artifact_cycle.MAKE_TEST_ENGINE_FILES`) with the crate it builds.
 
 Run as `uv run python -m engine.tools.sweep_binary` (`make sweep-build`) to build the binary with cargo's output on the terminal.
 """
@@ -13,14 +13,11 @@ import contextlib
 import fcntl
 import hashlib
 import subprocess
-import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import IO
 
 from engine.tools import harfbuzz_source
-from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "sweep-rs" / "Cargo.toml"
@@ -40,8 +37,6 @@ SOURCE_FILES = (
 SOURCE_TREES = ("engine/sweep-rs/src", "engine/kernel-rs/src")
 # How long a caller that must not wait on a build waits for the relink lock before it gives up (`spawn`'s `lock_timeout`).
 BUSY_WAIT_SECONDS = 2.0
-# What `sweep-font --progress` writes before its count of texts shaped so far.
-PROGRESS_PREFIX = "[p] shaped "
 
 _BUILT = False
 
@@ -246,68 +241,6 @@ def run(arguments: Sequence[str], stdin: bytes | None = None, *, timeout: float 
         errors = stderr.decode(errors="replace").strip()
         raise SweepRunError(f"the sweep binary exited {process.returncode} on {arguments[0]}: {errors}")
     return stdout
-
-
-def _feed(pipe: IO[bytes], payload: bytes) -> None:
-    """Write `payload` to a process's standard input and close it. A process that exits before reading it all, with an error or killed, closes the pipe, which is not this writer's error to report: the process's exit is."""
-    try:
-        pipe.write(payload)
-    except BrokenPipeError:
-        pass
-    finally:
-        try:
-            pipe.close()
-        except BrokenPipeError:
-            pass
-
-
-def run_reaped(
-    arguments: Sequence[str],
-    progress: Callable[[int], None] | None = None,
-    spawned: Callable[[subprocess.Popen], None] | None = None,
-    stdin: bytes | None = None,
-) -> tuple[bytes, ReapedPeaks]:
-    """Run one process of the binary, a `sweep-font` unit, to completion and return its stdout and its peaks, passing each progress line's count (`PROGRESS_PREFIX`) to `progress` as it arrives. `spawned` gets the process first. `stdin`, when given, is written to the process's standard input from a thread of its own (`_feed`), so neither side waits on the other's pipe. It waits with no time limit, since a deep `sweep-font` unit runs for hours, and reads the peaks between the process's exit and its reap (`peak_rss.reap_peaks_bytes`), once both pipes are drained. An exception while it waits kills and reaps the process before it propagates, and every pipe is closed however it ends: standard input by its writer, or here when the writer never started. Raises `SweepRunError` for a nonzero exit, with the binary's stderr in the message, and for any stderr on a clean exit other than progress lines."""
-    process = spawn(arguments, stdin=None if stdin is None else subprocess.PIPE)
-    assert process.stdout is not None and process.stderr is not None
-    stdout, stderr = process.stdout, process.stderr
-    taken: list[bytes] = []
-    reader = threading.Thread(target=lambda: taken.append(stdout.read()), daemon=True)
-    writer = None
-    if stdin is not None:
-        assert process.stdin is not None
-        writer = threading.Thread(target=_feed, args=(process.stdin, stdin), daemon=True)
-    errors: list[str] = []
-    with stdout, stderr:
-        try:
-            if spawned is not None:
-                spawned(process)
-            reader.start()
-            if writer is not None:
-                writer.start()
-            for raw in stderr:
-                line = raw.decode(errors="replace").rstrip("\n")
-                count = line.removeprefix(PROGRESS_PREFIX)
-                if progress is not None and count != line and count.isdigit():
-                    progress(int(count))
-                else:
-                    errors.append(line)
-            reader.join()
-            if writer is not None:
-                writer.join()
-        except BaseException:
-            process.kill()
-            process.wait()
-            if writer is not None and writer.ident is None and process.stdin is not None:
-                process.stdin.close()
-            raise
-        peaks = reap_peaks_bytes(process)
-        returncode = process.wait()
-    if returncode != 0:
-        raise SweepRunError(f"the sweep binary exited {returncode} on {arguments[0]}: {chr(10).join(errors)}")
-    if errors:
-        raise SweepRunError(f"the sweep binary wrote to stderr on a clean exit: {chr(10).join(errors)}")
-    return (taken[0] if taken else b""), peaks
 
 
 def main() -> None:

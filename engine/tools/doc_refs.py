@@ -148,6 +148,10 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "engine/kernel-rs/src/kern_ladder.rs",
         "kern_inventory.REACHES",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate's shape check names the reaches (`REACHES` in engine/build-rs/src/kern_inventory/inventory_shape.rs)",
+    (
+        "engine/kernel-rs/src/replay.rs",
+        "run_build_gates.sweep_units",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the sweep driver cuts the units (`sweep_units` in engine/sweep-rs/src/sweep_run.rs) and the deep replay its own (`deep_replay.walk_units`)",
 }
 
 KINDS = ("path", "section", "symbol", "name", "make")

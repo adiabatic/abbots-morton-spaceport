@@ -1,8 +1,8 @@
-"""Run the sweep facts in the build binary, `ams-build sweep-facts` (`engine/build-rs/src/sweep_facts.rs`, whose module doc specifies the request, the facts, the answer and its errors), beside `engine/tools/sweep_exec.py`'s `sweep_facts`, which the conformance gate and the deep sweep run. Its callers are `engine/tools/sweep_facts_parity.py`, which holds the two to each other, the engine suite's `engine/test_sweep_facts_parity.py`, and the crate's fixture writer `engine/build-rs/tests/fixtures/make_sweep_facts_fixtures.py`, which writes the request's `cosmetic` field with it.
+"""Run the sweep facts in the build binary, `ams-build sweep-facts` (`engine/build-rs/src/sweep_facts.rs`, whose module doc specifies the request, the facts, the answer and its errors): the facts file every `ams-sweep sweep-font` unit reads for a font. gate:conform's sweep and `make conform-deep` write it through `sweep_run_exec.facts_written` before the sweep driver starts, and the sweep crate's fixture writer (`engine/sweep-rs/tests/fixtures/make_sweep_mini.py`) and the build crate's (`engine/build-rs/tests/fixtures/make_sweep_facts_fixtures.py`) write theirs with it.
 
-`request_document` writes the request: the glyph chain's `inputs`, `tables` and `cosmetic` fields as `glyph_chain_exec.request_document` writes them (`tables_field`, `cosmetic_field`, which `engine/test_sweep_facts_parity.py` holds to the glyph chain's request), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together with the arguments `sweep_exec.sweep_facts` takes, the tables in place of the minted glyphs and `kern-classes.json`'s path in place of the kern sides it reads.
+`request_document` writes the request: the glyph chain's `inputs`, `tables` and `cosmetic` fields as `glyph_chain_exec.request_document` writes them (`tables_field`, `cosmetic_field`, which `engine/test_sweep_boundary.py` holds to the glyph chain's request), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together.
 
-The binary's exit 1, a refusal of its input, raises `SweepFactsRunError` with its message; an answer outside the specification, a usage error and any other failure raise it too, naming what was wrong.
+The binary's exit 1, a refusal of its input, raises `SweepFactsRunError` with its message; an answer outside the specification, a usage error, a binary that does not build or start and any other failure raise it too, naming what was wrong, so a caller handles one error for every way the facts are not written. The module is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`), in the run_build skip key and the sweeps' keys (`artifact_cycle.SWEEP_CODE_FILES`) and out of the tables' stamp.
 """
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ import json
 import subprocess
 import tempfile
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ ERROR_PREFIX = "ams-build: "
 
 
 class SweepFactsRunError(build_exec.RunError):
-    """The binary refused its input (its exit 1), with its message, or answered or failed other than its module doc specifies."""
+    """The binary refused its input (its exit 1), with its message, did not build or start, or answered or failed other than its module doc specifies."""
 
 
 @dataclass(frozen=True)
@@ -98,17 +99,30 @@ def request_document(
     }
 
 
+@contextmanager
+def _starting() -> Iterator[None]:
+    """Raise what keeps the binary from starting, `build_exec`'s errors or the system's as the binary is built, its input written or its process spawned, as `SweepFactsRunError` with its message."""
+    try:
+        yield
+    except (build_exec.CompileError, build_exec.RunError, OSError) as error:
+        raise SweepFactsRunError(str(error)) from None
+
+
 def run(spec: ResolvedSpec, request: Mapping[str, Any], *, timings: bool = False) -> Ran:
-    """Run the binary on `spec` and `request` and return what it wrote (`Ran`), `timings` asking for its `[t]` lines. Raises `SweepFactsRunError` for an exit other than 0, with the binary's message for its exit 1, and for stderr on a clean exit unasked for."""
-    build_exec.ensure_built()
-    dump = kernel_exec._spec_dump(spec)
-    with tempfile.TemporaryDirectory() as scratch:
+    """Run the binary on `spec` and `request` and return what it wrote (`Ran`), `timings` asking for its `[t]` lines. Raises `SweepFactsRunError` for a binary that does not build or start, for input that cannot be written, for an exit other than 0, with the binary's message for its exit 1, and for stderr on a clean exit unasked for."""
+    with _starting():
+        build_exec.ensure_built()
+        dump = kernel_exec._spec_dump(spec)
+        directory = tempfile.TemporaryDirectory()
+    with directory as scratch:
         request_path = Path(scratch) / "request.json"
-        request_path.write_text(json.dumps(request) + "\n")
+        with _starting():
+            request_path.write_text(json.dumps(request) + "\n")
         arguments = ["sweep-facts", str(dump), str(request_path)]
         if timings:
             arguments.append("--timings")
-        process = build_exec.spawn(arguments, stdin=subprocess.DEVNULL)
+        with _starting():
+            process = build_exec.spawn(arguments, stdin=subprocess.DEVNULL)
         drained: dict[str, bytes] = {}
 
         def drain(name: str, stream) -> None:
@@ -174,7 +188,7 @@ def sweep_facts(
     inputs: str,
     kern_classes: Path | None,
 ) -> Path:
-    """Write the facts file `sweep-font` reads for `font_path` at `path` through the binary and return `path`: what `sweep_exec.sweep_facts` writes over the glyphs `run_build.mint_cell_glyphs` mints from `configs`' tables under `tables_dir` (stamped `inputs`) and the kern sides `conform.load_kern_sides` reads from `kern_classes`, or no kern sides when it is None."""
+    """Write the facts file `sweep-font` reads for `font_path` at `path` through the binary and return `path`: over the cells the binary mints from `configs`' tables under `tables_dir`, which must carry the stamp `inputs`, and the kern assignment at `kern_classes`, or none when it is None, so the sweep checks no kerned advance."""
     path = Path(path)
     request = request_document(spec, tables_dir, configs, inputs, font_path, kern_classes, path)
     decode(run(spec, request).stdout)

@@ -393,10 +393,10 @@ fn file_sha256(path: &Path) -> Result<String, String> {
     Ok(hex(&digest.finalize()))
 }
 
-/// A file's text, unpacked when its name ends in `.gz` (`table_diff::unpacked`).
+/// A file's text, unpacked when its name ends in `.gz` (`reading::unpacked`).
 fn read_text(path: &Path) -> Result<String, String> {
     let path = path.to_string_lossy();
-    crate::table_diff::utf8(&path, crate::table_diff::unpacked(&path)?)
+    crate::reading::utf8(&path, crate::reading::unpacked(&path)?)
 }
 
 /// A path as the manifest names it: `resolved`, the path the caller resolved, relative to `root` when it lies under it, compared component by component as given, and otherwise `given`, the path as the request names it.

@@ -1,4 +1,4 @@
-"""Cosmetic stylistic sets: a rune's `cosmetic:` block, which redraws a stance's unjoined cells under a set the registry marks `overlay: cosmetic` after settlement and never steers a join. The loader's rules, the emitted lookup and read-back's checks of it, the conformance sweep's cosmetic case, and the kern sides a copy takes."""
+"""Cosmetic stylistic sets: a rune's `cosmetic:` block, which redraws a stance's unjoined cells under a set the registry marks `overlay: cosmetic` after settlement and never steers a join. The loader's rules, the emitted lookup and read-back's checks of it, and the kern sides a copy takes. The conformance sweep's cosmetic cases, a cosmetic configuration swept whole and a font without its cosmetic lookup among them, are the sweep crate's tests (engine/sweep-rs/tests/sweep_font.rs)."""
 
 import dataclasses
 import textwrap
@@ -8,7 +8,6 @@ import pytest
 
 from engine.pipeline import (
     compile_exec,
-    conform,
     emit_gpos,
     emit_gsub,
     fixtures,
@@ -21,7 +20,6 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_spec
-from engine.tools import sweep_exec
 
 REGISTRY = textwrap.dedent("""\
     heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
@@ -218,40 +216,6 @@ class TestTheEmittedFont:
             next(iter(built.plan.cosmetic_lines.values()))
         )
         assert report["checked"]["cosmetic_registrations"] == report["checked"]["cosmetic_substitutions"]
-
-    def test_the_sweep_shapes_the_cosmetic_configuration_as_default_with_the_copies(self, built, tmp_path):
-        """The sweep binary shapes ss06 whole to `conform.COSMETIC_MAX_LENGTH`, settling it as `default` does and expecting the copies, and finds nothing."""
-        spec = built.spec
-        facts = sweep_exec.sweep_facts(
-            tmp_path / "facts.json", built.font_path, spec, built.cell_glyphs, None
-        )
-        result = sweep_exec.sweep_font(spec, facts, built.font_path, "ss06", conform.SWEEP_MAX_LENGTH)
-        assert result.divergences_by_kind == {}
-        alphabet = len(conform.spec_alphabet(spec))
-        assert result.sequences == sum(
-            alphabet**length for length in range(1, conform.COSMETIC_MAX_LENGTH + 1)
-        )
-
-    def test_the_sweep_catches_a_font_whose_cosmetic_lookup_is_missing(self, built, tmp_path):
-        """A font compiled without the cosmetic lookup shapes the bare cell where the sweep expects the copy, a name divergence."""
-        spec = built.spec
-        plain = dataclasses.replace(
-            spec, runes={name: dataclasses.replace(rune, cosmetic=()) for name, rune in spec.runes.items()}
-        )
-        tables: dict[str, tuple] = {"default": kernel_exec.build_tables(plain, frozenset())}
-        bare, copies, ss10_copies = run_build.mint_raw_glyphs(plain)
-        curs_glyphs = {**built.cell_glyphs, **bare, **copies}
-        gsub = emit_gsub.emit_gsub(
-            plain, tables, glyphs={**built.cell_glyphs, **bare}, ss10_copies=ss10_copies
-        )
-        font_path = compile_exec.build_font(
-            {**curs_glyphs, **run_build.namer_dot_glyphs()},
-            gsub.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=plain),
-            tmp_path / "SeniorPlain.otf",
-        )
-        facts = sweep_exec.sweep_facts(tmp_path / "facts.json", font_path, spec, built.cell_glyphs, None)
-        result = sweep_exec.sweep_font(spec, facts, font_path, "ss06", conform.SWEEP_MAX_LENGTH)
-        assert result.divergences_by_kind.get("name", 0) > 0
 
 
 def test_a_cosmetic_copy_kerns_as_its_cell():

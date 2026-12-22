@@ -1,10 +1,10 @@
-//! The targeted mode's texts and units, which the sweep driver runs as it runs the exhaustive sweep's ([`crate::sweep_run`]): `engine/tools/deep_sweep.py`'s `targeted_rule`, `rule_contexts`, `targeted_texts` and `targeted_units`, over the settlement tables' heads as `table.read_windows_head` reads them, each certificate spelled as `witness._token_text` spells its tokens.
+//! The targeted mode of `make conform-deep` (`deep_sweep.py --targeted`): its rules, texts and units, which the sweep driver cuts and runs as it runs the exhaustive sweep's ([`crate::sweep_run`]), and its plan's counts, which `deep_sweep.plan_targeted` holds to the rules it counts in the same heads (`deep_sweep.targeted_key`, whose `settle:bk1-la4` class is `deep_sweep.targeted_rule`'s). The driver reads the settlement tables' heads here as `table.read_windows_head` reads them ([`crate::windows`]) and spells each certificate as `witness._token_text` spells its tokens ([`crate::spelling::Spelling`]).
 //!
 //! **The rules.** A rule is in the `settle:bk1-la4` class when it reads one glyph before its input and four after it: its backtrack and its fourth lookahead are not null. Each configuration's head ([`crate::windows::read_head`], its head file checked against the head's stamps and its line read as it streams) gives every rule's nine fields and every rule's certificate; its `config` must be the configuration, its `inputs` the head's `inputs` stamp, and its certificates one a rule.
 //!
-//! **The texts.** For each such rule of each settlement configuration, its certificate is spelled under its own configuration, or a guard certificate ([`GUARD_MARKER`] and a configuration) under the configuration it names, and its contexts are every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, a family being the letters of the rune a label names before its first `.` or `@`, or a boundary label's character ([`crate::table_diff::Spelling`]). A configuration's bases are its contexts and the certificates shaped under it, ordered by length and then by rank over the alphabet, the order the exhaustive sweep walks texts in. Each base gives a group: itself, unless an earlier group already holds it, and when it is a context, itself after each alphabet symbol. Python builds the groups by keeping every text it has placed; here a base is already placed exactly when its text less its first symbol is a context, since that context's group, earlier in the order, holds the base as one of its variants, and no variant is ever placed twice, since a variant is one symbol longer than its base and every base of that length comes later. So a configuration is held as its bases alone, a few hundred thousand on the live tables, where its texts number in the millions.
+//! **The texts.** For each such rule of each settlement configuration, its certificate is spelled under its own configuration, or a guard certificate ([`GUARD_MARKER`] and a configuration) under the configuration it names, and its contexts are every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, a family being the letters of the rune a label names before its first `.` or `@`, or a boundary label's character ([`crate::spelling::Spelling`]). A configuration's bases are its contexts and the certificates shaped under it, ordered by length and then by rank over the alphabet, the order the exhaustive sweep walks texts in. Each base gives a group: itself, unless an earlier group already holds it, and when it is a context, itself after each alphabet symbol. The groups keep no record of the texts placed: a base is already placed exactly when its text less its first symbol is a context, since that context's group, earlier in the order, holds the base as one of its variants, and no variant is ever placed twice, since a variant is one symbol longer than its base and every base of that length comes later. So a configuration is held as its bases alone, a few hundred thousand on the live tables, where its texts number in the millions.
 //!
-//! **The units.** Each configuration's groups, in order, are cut into units of at least the request's unit size, its last unit holding the rest, so a context's variants share one walk; a unit is a run of bases ([`Slice`]), and its texts are spelled, in sweep order, only when the unit is about to start ([`texts_input`]), as `sweep_exec._texts_input` spells them for the unit's standard input.
+//! **The units.** Each configuration's groups, in order, are cut into units of at least the request's unit size, its last unit holding the rest, so a context's variants share one walk; a unit is a run of bases ([`Slice`]), and its texts are spelled, in sweep order, only when the unit is about to start ([`texts_input`]), in the form a unit reads on its standard input ([`crate::sweep::TextList`]), the one `sweep_exec._texts_input` writes for `shape`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use ams_kernel::certificate::GUARD_MARKER;
 
-use crate::table_diff::Spelling;
+use crate::spelling::Spelling;
 use crate::windows;
 
 /// One base: its text as alphabet positions, whether it is a context, and whether its group holds it.
@@ -300,7 +300,7 @@ impl Plan {
         texts
     }
 
-    /// The texts of `slice` as a unit reads them on its standard input, `sweep_exec._texts_input`'s form: one text a line, its code points in hexadecimal separated by spaces.
+    /// The texts of `slice` as a unit reads them on its standard input, the form `sweep_exec._texts_input` writes for `shape`: one text a line, its code points in hexadecimal separated by spaces.
     pub fn texts_input(&self, slice: &Slice) -> Vec<u8> {
         let mut out = Vec::new();
         for text in self.texts(slice) {
@@ -334,7 +334,7 @@ fn read_rules(build: &Path, config: &str) -> Result<HeadRules, String> {
     let read = serde::Deserializer::deserialize_map(&mut reader, head_line::LineVisitor)
         .and_then(|read| reader.end().map(|()| read))
         .map_err(|error| at(format!("does not read: {error}")))?;
-    if let Some(missing) = crate::table_diff::HEAD_LINE_KEYS
+    if let Some(missing) = crate::windows::HEAD_LINE_KEYS
         .iter()
         .find(|key| !read.keys.iter().any(|seen| seen == *key))
     {

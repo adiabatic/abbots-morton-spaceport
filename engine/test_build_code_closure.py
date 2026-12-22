@@ -14,6 +14,7 @@ The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its
 from __future__ import annotations
 
 import ast
+import json
 import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -26,6 +27,8 @@ from engine.tools.artifact_cycle import (
     COMPILE_CODE_FILES,
     GLYPH_CHAIN_CRATE_FILES,
     SPEC_CRATE_COMPILE_FILES,
+    SWEEP_CODE_FILES,
+    SWEEP_CRATE_MODULES,
 )
 from engine.tools.fault_kit import READBACK_CRATE_FILES
 from engine.test_review_code_closure import BUILD_ENTRY_MODULES as CORPUS_ENTRY_MODULES
@@ -96,27 +99,42 @@ BINARY_LEAF = REPO_ROOT / "engine" / "tools" / "sweep_binary.py"
 SWEEP_SRC = REPO_ROOT / fingerprint.GATE_SIDE_CRATE / "src"
 # The subcommands of the two gate-side checks that run in the crate, the pin checker's and the kern inventory's position check, the modules their closure in the crate starts from.
 CHECKER_ROOTS = ("check_pins", "check_texts", "check_inventory")
+# The functions of the crate's root its modules call: they read a file or standard input and write to standard output, and name no module, and the root is in the sweeps' keys and the checker's files itself (`src/main.rs`).
+ROOT_ITEMS = {"read_input", "write_out"}
 
 
-def checker_module_closure() -> set[str]:
-    """Return the sweep crate's modules the pin checker's subcommands reach: `CHECKER_ROOTS` and every module a `crate::` reference names in the code of one already reached (`crate::x::…` or `crate::{x, …}`), transitively. A whole-line comment is left out, since a doc link runs nothing; a trailing comment stays, which can only add a module."""
+# The one file a sweep crate's source includes outside its tests, the glyph-name map the pin grammar (`expect.rs`) embeds, as the source writes it and as the run record's key hashes it (`fingerprint.font_data_paths`).
+EMBEDDED_MAP = ('include_str!("../../../postscript_glyph_names.yaml")', "postscript_glyph_names.yaml")
+
+
+def _sweep_crate_closure(entries: Iterable[str]) -> set[str]:
+    """The sweep crate's modules `entries` reach outside their tests, transitively, themselves among them: the ones a reached module names through `crate::` and `super::` paths (`_paths_named`, `_super_references`), and the ones it declares under itself (`_submodules_declared`). The crate's root is named and not walked, since it declares every module of the crate, so a path to an item of the root other than `ROOT_ITEMS` fails; and a source that includes a file other than `EMBEDDED_MAP` fails (`_code_text`)."""
+
+    def is_module(module: str) -> bool:
+        return (SWEEP_SRC / f"{module}.rs").is_file()
+
     reached: set[str] = set()
-    queue = list(CHECKER_ROOTS)
-    while queue:
-        module = queue.pop()
+    pending = list(entries)
+    while pending:
+        module = pending.pop()
         if module in reached:
             continue
         reached.add(module)
-        code = "\n".join(
-            line
-            for line in (SWEEP_SRC / f"{module}.rs").read_text(encoding="utf-8").splitlines()
-            if not line.lstrip().startswith("//")
-        )
-        named = set(re.findall(r"crate::([a-z_][a-z0-9_]*)", code))
-        for group in re.findall(r"crate::\{([^}]*)\}", code):
-            named.update(re.findall(r"\b([a-z_][a-z0-9_]*)\b", group))
-        queue.extend(name for name in named if (SWEEP_SRC / f"{name}.rs").is_file())
+        text = (SWEEP_SRC / f"{module}.rs").read_text(encoding="utf-8")
+        code = _code_text(text.replace(EMBEDDED_MAP[0], '""'))
+        named = _paths_named(code, "crate")
+        items = {name for name in named if not is_module(name)}
+        assert items <= ROOT_ITEMS, f"{module} names items of the crate's root: {sorted(items - ROOT_ITEMS)}"
+        above = _super_references(module, code, "main", is_module)
+        assert "main" not in above, f"{module} names an item of the crate's root through a `super::` path"
+        pending.extend((named - items) | above)
+        pending.extend(f"{module}/{name}" for name in _submodules_declared(code))
     return reached
+
+
+def checker_module_closure() -> set[str]:
+    """Return the sweep crate's modules the pin checker's and the position check's subcommands reach (`_sweep_crate_closure` of `CHECKER_ROOTS`)."""
+    return _sweep_crate_closure(CHECKER_ROOTS)
 
 
 def _gate_side_paths() -> set[Path]:
@@ -329,8 +347,25 @@ def test_the_kern_inventory_s_position_check_is_gate_side():
     assert "engine.tools.check_inventory_exec" in reachable_modules(("engine.pipeline.run_build_gates",))
 
 
+def test_the_pipeline_code_holds_exactly_the_gate_side_tools_modules():
+    """The engine/tools modules `fingerprint.pipeline_code_paths` hashes are exactly the gate-side ones (`GATE_SIDE_CODE_MODULES` under engine/tools), each once. A tools module listed in `pipeline_code_paths` alone would be hashed into the tables' stamp, so an edit to a gate's runner would force a table build; one listed in `GATE_SIDE_CODE_MODULES` alone would be in no run_build key, so an edit to it would rerun no gate."""
+    tools = REPO_ROOT / "engine" / "tools"
+    hashed = [path for path in fingerprint.pipeline_code_paths(REPO_ROOT) if path.parent == tools]
+    assert len(hashed) == len(set(hashed)), "a tools module hashed twice"
+    gate_side = {
+        REPO_ROOT / module
+        for module in fingerprint.GATE_SIDE_CODE_MODULES
+        if module.startswith("engine/tools/")
+    }
+    assert set(hashed) == gate_side, (
+        f"hashed but not gate-side: {sorted(p.name for p in set(hashed) - gate_side)}; "
+        f"gate-side but not hashed: {sorted(p.name for p in gate_side - set(hashed))}"
+    )
+    assert {path for path in fingerprint.gate_side_paths(REPO_ROOT) if path.parent == tools} == gate_side
+
+
 def test_the_gate_side_crate_files_are_the_pin_checkers_closure():
-    """The gate-side crate (`fingerprint.GATE_SIDE_CRATE`) is the crate whose binary the build-and-spawn leaf builds, which the driver reaches through the pin gate's runner, and its gate-side files (`fingerprint.PIN_CHECKER_FILES`) are its manifest, lock, build script and `main.rs` beside exactly the modules the checker's subcommands reach (`checker_module_closure`): a new `use crate::…` in the checker of a module the list leaves out fails here, as does a module the list names that the checker no longer reaches."""
+    """The gate-side crate (`fingerprint.GATE_SIDE_CRATE`) is the crate whose binary the build-and-spawn leaf builds, which the driver reaches through the pin gate's runner, and its gate-side files (`fingerprint.PIN_CHECKER_FILES`) are its manifest, lock, build script and `main.rs` beside exactly the modules the checker's subcommands reach (`checker_module_closure`): a new `use crate::…` in the checker of a module the list leaves out fails here, as does a module the list names that the checker no longer reaches. The one file the checker's sources include (`EMBEDDED_MAP`) is one the run_build key hashes as font data."""
     from engine.tools import sweep_binary
 
     reached = set(reachable_modules((_module_name(BUILD_DRIVER),)))
@@ -341,11 +376,12 @@ def test_the_gate_side_crate_files_are_the_pin_checkers_closure():
     }
     assert set(fingerprint.PIN_CHECKER_FILES) == expected
     assert (
-        set(fingerprint.pin_checker_paths(REPO_ROOT))
+        set(fingerprint.pin_checker_paths(REPO_ROOT)) | set(fingerprint.sweep_facts_paths(REPO_ROOT))
         == fingerprint.gate_side_paths(REPO_ROOT) - _gate_side_paths()
     )
     assert all(path.is_file() for path in fingerprint.pin_checker_paths(REPO_ROOT))
     assert "review_scan" not in checker_module_closure()
+    assert REPO_ROOT / EMBEDDED_MAP[1] in fingerprint.font_data_paths(REPO_ROOT)
 
 
 def _table_build_reach() -> tuple[set[Path], set[str]]:
@@ -867,3 +903,157 @@ def test_read_back_runs_none_of_the_compile_s_modules():
     assert "engine/spec-rs/src/yaml.rs" in spec
     beyond = sorted(spec - set(SPEC_CRATE_COMPILE_FILES))
     assert beyond == [], f"read-back reaches spec crate modules the compile does not: {beyond}"
+
+
+def _facts_closure() -> set[str]:
+    """The build crate's sources the facts modules reach (`_crate_closure`), the font reader `sweep_facts` declares under itself among them. The spec crate's modules they name are `_spec_closure`'s of these."""
+    return _crate_closure("sweep_facts")
+
+
+def test_the_facts_modules_are_gate_side_and_reach_only_what_the_compile_key_hashes():
+    """The build crate's facts modules (`fingerprint.SWEEP_FACTS_FILES`) are gate-side: no module of the crate names them but the binary's entry, which dispatches `sweep-facts` to them, so an edit to them changes no table and no font and reruns only the gates. Every other module they reach is the glyph chain's, which the sweeps' keys hash through `COMPILE_CODE_FILES`, and the facts modules themselves are in `SWEEP_CODE_FILES`, so an edit anywhere the facts reach makes both sweeps due. That holds across crates too: the spec crate's modules the facts' closure names through `ams_spec::` paths, with their own closure (`_spec_closure`), are the compile's (`SPEC_CRATE_COMPILE_FILES`, in `COMPILE_CODE_FILES`), so a constant the facts took from the spec loader, which the compile does not read, would fail here rather than leave the loader out of the keys."""
+    facts = {f"{fingerprint.BUILD_CRATE}/{relative}" for relative in fingerprint.SWEEP_FACTS_FILES}
+    assert all((REPO_ROOT / path).is_file() for path in facts)
+    namers = sorted(
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in BUILD_CRATE_SOURCES.rglob("*.rs")
+        if path.relative_to(REPO_ROOT).as_posix() not in facts
+        and re.search(r"\bsweep_facts\b", _code_of(path)) is not None
+        and path != REPO_ROOT / BUILD_CRATE_ENTRY
+    )
+    assert namers == [], f"build-side modules name the facts modules: {namers}"
+    entry = _code_of(REPO_ROOT / BUILD_CRATE_ENTRY)
+    assert "sweep_facts::main(" in entry
+    closure = _facts_closure()
+    assert facts <= closure
+    outside = sorted(closure - facts - set(COMPILE_CODE_FILES))
+    assert outside == [], f"the facts reach modules no sweep key hashes: {outside}"
+    assert facts <= set(SWEEP_CODE_FILES)
+    spec_outside = sorted(_spec_closure(closure) - set(COMPILE_CODE_FILES))
+    assert spec_outside == [], f"the facts reach spec-crate modules no sweep key hashes: {spec_outside}"
+
+
+def _sweep_closure() -> set[str]:
+    """The sweep crate's modules the unit and the driver reach (`_sweep_crate_closure`), from `sweep` and each `sweep_*` module, the heads' reader the targeted mode reads the tables through (`windows`) among them."""
+    return _sweep_crate_closure([path.stem for path in SWEEP_SRC.glob("sweep*.rs")])
+
+
+def test_the_sweep_crate_roster_is_the_units_and_the_drivers_closure():
+    """`artifact_cycle.SWEEP_CRATE_MODULES` is exactly the sweep crate's modules the unit and the driver reach (`_sweep_closure`), so a module either comes to reach is in both sweeps' keys and one they stop reaching leaves them, and none of them is the review side's, whose edits would otherwise make both sweeps due; the sweep crate's manifest, lock, build script and entry are in `SWEEP_CODE_FILES` beside them, with the two modules that run the facts and the driver and the Python that plans the sweeps and reads their answers (`conform.py`, `deep_sweep.py`). No file is in both `SWEEP_CODE_FILES` and `COMPILE_CODE_FILES`, which the sweeps' keys hash together, so none is two lines of one key."""
+    closure = _sweep_closure()
+    assert {
+        "sweep",
+        "sweep_run",
+        "sweep_proc",
+        "sweep_report",
+        "sweep_targeted",
+        "hb",
+        "windows",
+        "gzip",
+    } <= closure
+    review_side = sorted(
+        module
+        for module in closure
+        if module.startswith(("review_", "accept_"))
+        or module in {"snapshot", "table_diff", "window_diff", "land"}
+    )
+    assert (
+        "expect" not in closure
+    ), f"the sweeps reach the grammar that embeds {EMBEDDED_MAP[1]}, which no sweep key hashes"
+    assert review_side == [], (
+        f"the sweeps reach the review side's modules {review_side}, so every edit to them would make both sweeps due; "
+        "move what the sweeps share with them to the sweep's side, as `reading.rs` and `spelling.rs` hold what the targeted mode shares with the table diff"
+    )
+    assert (
+        set(SWEEP_CRATE_MODULES) == closure
+    ), f"missing {sorted(closure - set(SWEEP_CRATE_MODULES))}, beyond {sorted(set(SWEEP_CRATE_MODULES) - closure)}"
+    crate = fingerprint.GATE_SIDE_CRATE
+    assert {
+        f"{crate}/Cargo.toml",
+        f"{crate}/Cargo.lock",
+        f"{crate}/build.rs",
+        f"{crate}/src/main.rs",
+        "engine/tools/sweep_facts_exec.py",
+        "engine/tools/sweep_run_exec.py",
+        "engine/pipeline/conform.py",
+        "engine/tools/deep_sweep.py",
+        *(f"{crate}/src/{module}.rs" for module in SWEEP_CRATE_MODULES),
+    } <= set(SWEEP_CODE_FILES)
+    assert all((REPO_ROOT / path).is_file() for path in SWEEP_CODE_FILES)
+    assert len(SWEEP_CODE_FILES) == len(set(SWEEP_CODE_FILES))
+    assert not set(SWEEP_CODE_FILES) & set(
+        COMPILE_CODE_FILES
+    ), "a file in both rosters would be two lines of one key"
+
+
+def test_an_edit_to_the_sweeps_own_code_makes_both_sweeps_due_and_reruns_only_the_gates(tmp_path):
+    """Over a tree holding a behavior-class sidecar, every file of the sweep keys and the pipeline code, a code edit to the facts modules, to either module that runs the facts or the driver, to the driver, the unit or the heads' readers the targeted mode reads the tables through, or to the Python that plans the sweeps and reads their answers (`conform.py`, `deep_sweep.py`) moves the per-edit sweep's key and the deep sweep's, so neither skips on a green its own code has outgrown. An edit to the facts modules or to the two runners moves the run_build key through gate-side labels alone (`artifact_cycle.gate_side_label`) and leaves the tables' stamp where it was, so the cycle reruns the gates over the build on disk and builds nothing. An edit to `deep_sweep.py`, which no build or gate runs, moves no run_build label and leaves the tables' stamp where it was; one to `conform.py`, which the table build reads too, moves it as a build-side label."""
+    import shutil
+
+    from engine.pipeline.emit_gsub import BEHAVIOR_CLASSES_FORMAT
+    from engine.tools import artifact_cycle
+
+    sidecar = tmp_path / "engine" / "out" / "build" / "behavior_classes.json"
+    sidecar.parent.mkdir(parents=True)
+    sidecar.write_text(json.dumps({"format": BEHAVIOR_CLASSES_FORMAT, "classes": ["settle:bk0-la2"]}))
+    copied = (
+        {
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in fingerprint.pipeline_code_paths(REPO_ROOT)
+            if path.is_file()
+        }
+        | set(COMPILE_CODE_FILES)
+        | set(SWEEP_CODE_FILES)
+    )
+    for relative in copied:
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO_ROOT / relative, tmp_path / relative)
+
+    def keys() -> tuple[str | None, str | None, str, dict[str, str]]:
+        return (
+            artifact_cycle.conform_skip_fingerprint(tmp_path),
+            artifact_cycle.deep_sweep_skip_fingerprint(tmp_path),
+            fingerprint.hash_paths(tmp_path, fingerprint.table_code_paths(tmp_path)),
+            dict(
+                line.split("\t", 1)
+                for line in fingerprint.path_lines(tmp_path, fingerprint.pipeline_code_paths(tmp_path))
+            ),
+        )
+
+    edits = {
+        "engine/build-rs/src/sweep_facts.rs": "\nconst EDITED: u8 = 0;\n",
+        "engine/build-rs/src/sweep_facts/font.rs": "\nconst EDITED: u8 = 0;\n",
+        "engine/tools/sweep_facts_exec.py": "\nEDITED = 0\n",
+        "engine/tools/sweep_run_exec.py": "\nEDITED = 0\n",
+        "engine/sweep-rs/src/sweep_run.rs": "\nconst EDITED: u8 = 0;\n",
+        "engine/sweep-rs/src/sweep.rs": "\nconst EDITED: u8 = 0;\n",
+        "engine/sweep-rs/src/windows.rs": "\nconst EDITED: u8 = 0;\n",
+        "engine/sweep-rs/src/gzip.rs": "\nconst EDITED: u8 = 0;\n",
+        "engine/tools/deep_sweep.py": "\nEDITED = 0\n",
+        "engine/pipeline/conform.py": "\nEDITED = 0\n",
+    }
+    for relative, edit in edits.items():
+        conform, deep, tables, pipeline = keys()
+        path = tmp_path / relative
+        original = path.read_text()
+        path.write_text(original + edit)
+        moved_conform, moved_deep, moved_tables, moved_pipeline = keys()
+        assert moved_conform != conform and moved_deep != deep, relative
+        labels = [
+            label
+            for label in {*pipeline, *moved_pipeline}
+            if pipeline.get(label) != moved_pipeline.get(label)
+        ]
+        if relative == "engine/pipeline/conform.py":
+            assert (
+                moved_tables != tables
+                and labels == [relative]
+                and not artifact_cycle.gate_side_label(relative)
+            )
+        elif relative == "engine/tools/deep_sweep.py":
+            assert moved_tables == tables and labels == []
+        else:
+            assert moved_tables == tables, relative
+            if relative.startswith(("engine/build-rs/", "engine/tools/")):
+                assert labels == [relative] and all(artifact_cycle.gate_side_label(label) for label in labels)
+        path.write_text(original)

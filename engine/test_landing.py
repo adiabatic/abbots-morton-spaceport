@@ -528,8 +528,8 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/peak_rss.py": "memory telemetry",
     "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and the routes never call",
     "engine/tools/sweep_binary.py": "the sweep binary's build and spawn, which the conformance sweep and the corpus build's scan run and the routes never call",
-    "engine/tools/sweep_exec.py": "the sweep binary's driver, which run_build_gates' conformance sweep runs and the routes never call",
-    "engine/tools/sweep_runner.py": "the HarfBuzz sweeps' unit runner, which run_build_gates' conformance sweep runs and the routes never call",
+    "engine/tools/sweep_facts_exec.py": "the sweep facts' runner, which run_build_gates' conformance sweep runs and the routes never call",
+    "engine/tools/sweep_run_exec.py": "the sweep driver's runner, which run_build_gates' conformance sweep runs and the routes never call",
 }
 
 
@@ -597,10 +597,10 @@ STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/green_record.py": "the cycle's green records, read by build and gate functions /status never calls",
     "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which /status never computes",
     "engine/tools/memory_budget.py": "pool widths",
-    "engine/tools/peak_rss.py": "memory telemetry, which `sweep_binary.run_reaped` reads and /status never calls",
+    "engine/tools/peak_rss.py": "memory telemetry, which /status never calls",
     "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and /status never calls",
-    "engine/tools/sweep_exec.py": "the sweep binary's driver, which run_build_gates' conformance sweep runs and /status never calls",
-    "engine/tools/sweep_runner.py": "the HarfBuzz sweeps' unit runner, which run_build_gates' conformance sweep runs and /status never calls",
+    "engine/tools/sweep_facts_exec.py": "the sweep facts' runner, which run_build_gates' conformance sweep runs and /status never calls",
+    "engine/tools/sweep_run_exec.py": "the sweep driver's runner, which run_build_gates' conformance sweep runs and /status never calls",
 }
 
 

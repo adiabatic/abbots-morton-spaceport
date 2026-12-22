@@ -1,6 +1,12 @@
-//! `ams-build sweep-facts` through its command line, over the mini build `tests/fixtures/make_sweep_facts_fixtures.py` captured from `engine/test_sweep_font.py`: the facts it writes, held byte for byte to the goldens the Python wrote over the same inputs, and the answer it gives; its timings; and the inputs it refuses.
+//! `ams-build sweep-facts` through its command line, over the mini build `tests/fixtures/make_sweep_facts_fixtures.py` writes from `engine/test_sweep_boundary.py`'s `mini`: the facts it writes, held byte for byte to the goldens, and the answer it gives; its timings; and the inputs it refuses.
 //!
-//! The fixtures under `tests/fixtures/sweep-facts/` are the mini spec's dump and a plain one, the request's `cosmetic` field, each configuration's head line and an empty join table, the mini font and its kern assignment; the goldens under `tests/golden/sweep-facts/` are the Python's facts for each case. The writer's module doc says how to write them again; `engine/test_sweep_facts_parity.py` holds them to what it writes from the Python as it stands.
+//! The fixtures under `tests/fixtures/sweep-facts/` are the mini spec's dump and a plain one, the request's `cosmetic` field, each configuration's head line and an empty join table, the mini font and its kern assignment. The goldens under `tests/golden/sweep-facts/` are the facts for each case. The sweep crate's tests sweep real units over facts this binary writes for the same mini build, so a change that moves a golden changes what every unit reads. A change that means to move them writes them again with
+//!
+//! ```text
+//! AMS_BLESS_GOLDEN=1 cargo test --manifest-path engine/build-rs/Cargo.toml --test sweep_facts
+//! ```
+//!
+//! and every changed golden is read against the change, as `git diff tests/golden/sweep-facts` shows it, before it is kept; the writer's module doc says how to write the fixtures again.
 
 mod support;
 
@@ -18,9 +24,15 @@ fn fixture(name: &str) -> PathBuf {
     manifest(&format!("tests/fixtures/sweep-facts/{name}"))
 }
 
-fn golden(name: &str) -> Vec<u8> {
+/// Holds `actual` to the golden `name`, or writes it there with `AMS_BLESS_GOLDEN` set.
+fn expect_golden(name: &str, actual: &[u8]) {
     let path = manifest(&format!("tests/golden/sweep-facts/{name}.json"));
-    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    if std::env::var_os("AMS_BLESS_GOLDEN").is_some() {
+        std::fs::write(&path, actual).expect("writable");
+        return;
+    }
+    let golden = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert!(actual == golden, "{name}: the facts differ from the golden");
 }
 
 fn path_text(path: &Path) -> String {
@@ -117,9 +129,9 @@ impl Case {
     }
 }
 
-/// Each case writes the Python's facts byte for byte and answers the font's glyph count and the minted cells' count.
+/// Each case writes its golden's facts byte for byte and answers the font's glyph count and the minted cells' count.
 #[test]
-fn every_case_writes_the_pythons_facts() {
+fn every_case_writes_its_goldens_facts() {
     let cases = [
         Case::of(
             "kerned",
@@ -175,10 +187,7 @@ fn every_case_writes_the_pythons_facts() {
             "{name}"
         );
         assert!(output.stderr.is_empty(), "{name}");
-        assert!(
-            std::fs::read(run.output()).expect("the facts") == golden(name),
-            "{name}: the facts differ from the golden"
-        );
+        expect_golden(name, &std::fs::read(run.output()).expect("the facts"));
     }
 }
 
@@ -276,7 +285,7 @@ fn a_font_that_lacks_a_minted_cells_glyph_is_refused() {
 }
 
 #[test]
-fn a_kern_assignment_out_of_shape_is_refused_in_load_kern_sides_words() {
+fn a_kern_assignment_of_another_format_is_refused_naming_the_file() {
     let mut kern = PathBuf::new();
     let (code, stderr) = refused("kern-format", |run| {
         kern = run.directory.join("kern-classes.json");

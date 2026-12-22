@@ -1,6 +1,6 @@
 """The kern inventory's boundary in Python (`engine/pipeline/kern_inventory.py`) and the gates' position check (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`): the request `write_inventory` writes for the build binary's `ams-build kern-inventory`, the answer it decodes, what each exit and each refusal raises and the bound on the wait, the keep check it makes before it spawns anything, and the rename by which the binary puts the document in place (engine/test_run_build_tail.py holds the call the build makes and its place after read-back, and engine/test_run_build_green.py where the gates run the check and how a red one and a refusal end the run); the pages' digest it keeps for the keep check and the review server, held equal to the one the crate stamps; and the crate's table of HTML 4.01's named references, held to Python's. The witness search, the document, its shape and the Manual's words are the crates' to test (`engine/build-rs/tests/kern_inventory.rs` and the build crate's unit tests), and the position check's shaping is the sweep crate's (`engine/sweep-rs/tests/check_inventory.rs`).
 
-`head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the sweep facts' parity test and fixture writer use them too.
+`head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the crates' sweep fixture writers (`engine/build-rs/tests/fixtures/make_sweep_facts_fixtures.py`, `engine/sweep-rs/tests/fixtures/make_sweep_mini.py`) use them too.
 
 The tests that run the binaries over the mini font's tables or the live spec take `one_inventory`, an exclusive lock under the run's shared temporary directory, which every xdist worker sees, so one of them runs at a time across the whole run.
 """
@@ -27,7 +27,7 @@ from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable, JoinTable
 from engine.review import store_lock
 from engine.test_kern import IT, NO_LOOP, TEA_FULL, TEA_HALF, cell, load, zwnj_tables
-from engine.test_sweep_font import TABLE_CONFIGS, mini  # noqa: F401 (`mini` is a fixture)
+from engine.test_sweep_boundary import TABLE_CONFIGS, mini  # noqa: F401 (`mini` is a fixture)
 from engine.tools import check_inventory_exec, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

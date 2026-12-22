@@ -1,4 +1,4 @@
-//! The deep sweep's progress report, which the sweep driver prints while its units run ([`crate::sweep_run`]): `engine/tools/deep_sweep.py`'s `SweepProgress`, whose docstring argues the estimate, and its helpers `smoothed_rate`, `schedule_finish` and `unit_kind`, with `console.fmt_count`, `console.fmt_duration` and `peak_rss.format_gb`, which the lines are written in. Every time is in seconds on the driver's monotonic clock, and the arithmetic is Python's float arithmetic, done in the same order, so a fixed sequence of samples gives the lines the Python gives, which the tests of this module hold as literal lines.
+//! The deep sweep's progress report, which the sweep driver prints while its units run ([`crate::sweep_run`]): the record of each unit's walk ([`Progress`]), the estimate made from it ([`smoothed_rate`], [`schedule_finish`], [`Kind`]) and the lines, whose counts, durations and gigabytes are written as `console.fmt_count`, `console.fmt_duration` and `peak_rss.format_gb` write them. Every time is in seconds on the driver's monotonic clock, and the arithmetic is IEEE double arithmetic in a fixed order, so a fixed sequence of samples gives fixed lines, which the tests of this module hold as literal lines.
 //!
 //! The parent's record of each unit's walk ([`Progress`]) is indexed by the unit's slot in the driver's order, and the report built from it sums each configuration's units: the total is a `[progress] <k>/<n> texts` counter line in `console`'s protocol, with the elapsed time, the rate since the last report, the estimated finish, the running units' footprint and the swap in use riding on it, and one `deep sweep[<config>]: ` line follows for each configuration in the order its first unit comes.
 //!
@@ -7,10 +7,10 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-/// The share of a unit's texts the rate its estimate uses spans, `deep_sweep.RATE_WINDOW_SHARE`.
+/// The share of a unit's texts the rate its estimate uses spans: a tenth spans several first letters, so one costly letter moves the rate little, while the rate still trails the walk by only a twentieth of it.
 pub const RATE_WINDOW_SHARE: f64 = 0.1;
 
-/// The kind a unit is priced with, `deep_sweep.unit_kind`: the overlay, a cosmetic configuration, and every other unit, a targeted one among them.
+/// The kind a unit is priced with: the overlay, a cosmetic configuration, and every other unit, a targeted one among them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Overlay,
@@ -82,7 +82,7 @@ pub fn format_gb(bytes: u64) -> String {
     format!("{:.2}", bytes as f64 / 1e9)
 }
 
-/// `deep_sweep.smoothed_rate`: the texts a second between the newest sample and the newest one at least `window` texts before it, or the oldest when none is that far back, or none when they span no time or no texts.
+/// The texts a second between the newest sample and the newest one at least `window` texts before it, or the oldest when none is that far back, or none when they span no time or no texts.
 pub fn smoothed_rate(samples: &VecDeque<(f64, u64)>, window: f64) -> Option<f64> {
     if samples.len() < 2 {
         return None;
@@ -119,7 +119,7 @@ impl Ord for Seconds {
     }
 }
 
-/// `deep_sweep.schedule_finish`: the seconds from now at which each unit finishes, given the seconds each running one has left, each queued one's whole duration in the order the pool takes them, and the pool's slots. Each queued unit starts in the slot that frees first.
+/// The seconds from now at which each unit finishes, given the seconds each running one has left, each queued one's whole duration in the order the pool takes them, and the pool's slots. Each queued unit starts in the slot that frees first.
 pub fn schedule_finish(
     running: &[(usize, f64)],
     queued: &[(usize, f64)],
@@ -160,7 +160,7 @@ fn fmt_rate(rate: Option<f64>) -> String {
     )
 }
 
-/// The record and the report, `deep_sweep.SweepProgress`, as the module docstring describes. `clock` writes a time of day for the finish, `%a %H:%M` of epoch seconds ([`crate::sweep_proc::day_and_time`] on the local clock).
+/// The record and the report, as the module docstring describes. `clock` writes a time of day for the finish, `%a %H:%M` of epoch seconds ([`crate::sweep_proc::day_and_time`] on the local clock).
 pub struct Progress {
     walks: Vec<Walk>,
     configs: Vec<(String, Vec<usize>)>,
@@ -499,7 +499,7 @@ impl Progress {
     }
 }
 
-/// The report's schedule as the driver runs it, `deep_sweep._Reports`: a report at each `every` seconds from the start that a reading reaches while a unit runs or waits.
+/// The report's schedule as the driver runs it: a report at each `every` seconds from the start that a reading reaches while a unit runs or waits.
 pub struct Reports {
     pub progress: Progress,
     every: f64,
@@ -557,7 +557,7 @@ mod tests {
         }
     }
 
-    /// `test_deep_sweep._many_unit_sweep`: two slots over the overlay's 1,000 texts and two settlement configurations of two 10,000-text units each, read up to 115 seconds in.
+    /// Two slots over the overlay's 1,000 texts and two settlement configurations of two 10,000-text units each, read up to 115 seconds in.
     fn many_unit_sweep() -> Progress {
         let units = [
             unit("ss10", 1_000, Kind::Overlay),

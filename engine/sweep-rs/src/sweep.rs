@@ -1,12 +1,12 @@
-//! One unit of the font-versus-settlement sweep: texts of one acceptance configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). `engine/tools/sweep_exec.py`'s `sweep_font` runs it through the `sweep-font` subcommand and reads its [`UnitResult`] back as a `conform.ConformanceConfigResult`, which `conform.merge_unit_results` merges with its configuration's other units'.
+//! One unit of the font-versus-settlement sweep: texts of one acceptance configuration, each shaped with HarfBuzz ([`hb`]) and compared with the kernel's settlement of the same text ([`ams_kernel::walk`]). The sweep driver runs it through the `sweep-font` subcommand, one process a unit, and merges its [`UnitResult`] with its configuration's other units' ([`crate::sweep_run::merge_unit_results`]).
 //!
-//! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels (`shapers.isolated_overlay_labels`), one a symbol, and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). `sweep_exec.sweep_font` gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, whatever maximum length it is asked for, so the binary reads neither constant.
+//! A unit is one of three kinds ([`Kind`]), which [`Facts::kind`] decides from the unit's features. A settlement configuration's unit expects the walk's names. A cosmetic configuration's, whose features hold a cosmetic set that its settlement features leave out, settles under its settlement features and expects the walk's names with each redrawn cell's name replaced by its cosmetic copy's (`model.cosmetic_renames`), and every check runs on it as on a settlement configuration's. The isolated overlay's settles nothing: each text's expected names are its symbols' overlay labels, which the facts carry ([`Overlay`]), one a symbol, and it gets the split-buffer, name and isolated-position checks alone ([`Unit::walk_unit`]). The sweep driver gives a cosmetic configuration's unit `conform.COSMETIC_MAX_LENGTH` and the overlay's `conform.OVERLAY_MAX_LENGTH` as their maximum lengths, whatever maximum length the run sweeps to ([`crate::sweep_run::unit_arguments`]), so a unit reads neither constant.
 //!
-//! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes `conform.sweep_texts`' ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`ams_kernel::walk::Walk::with_horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); The result does not depend on where the walk releases, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
+//! A unit's texts ([`UnitTexts`]) are one of two kinds. A unit of the exhaustive sweep takes the texts of each length in sweep order ([`LengthTexts`]): lengths 1 through the maximum, each in `itertools.product` order over the alphabet with the last symbol fixed, less the texts that hold no trigger letter when the unit has triggers. A unit of the targeted sweep (`engine/tools/deep_sweep.py`'s `--targeted`) takes a list of texts ([`TextList`]) and sweeps them in the list's order. Each text is settled by the shared walk with the unit's horizon ([`UnitTexts::horizon`]), the maximum length or the list's longest text, so a window that spells out its text is kept in no memo (`ams_kernel::walk::Walk::with_horizon`). Before a text that could take the walk's memos past the unit's window ceiling the walk releases them and its engine's ([`Unit::walk_unit`]); The result does not depend on where the walk releases, because the memos are pure caches. Between ceiling releases the walk releases its engine's memos alone after every [`ENGINE_WINDOWS`] windows it settles.
 //!
 //! The per-text checks are the sweeps' only ones, here with their divergence kinds, positions and messages: [`check_split_buffer`] on a text that holds a splitter, its segments of up to [`SEGMENT_MEMO_LENGTH`] symbols shaped once a unit ([`SegmentMemo`]), then [`check_glyph_names`], then [`check_join_gaps`] when the facts carry anchors, then [`check_break_advances`] when they carry the kern assignment, or under the overlay [`check_isolated_positions`] in place of the last two, each stopping at its first divergence. A divergence is counted by kind, and the first [`EXEMPLAR_LIMIT`] kept in full ([`Divergences`]), ranked by its text's symbols read as a number over the alphabet, whatever the text's place among the unit's texts, so a listed text's rank is the one a product-order sweep gives it too.
 //!
-//! Everything the checks read that is neither settlement nor shaping comes from the facts file `sweep_exec.sweep_facts` writes ([`Facts`]): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]; the overlay's features and each symbol's overlay label; and each cosmetic configuration's features and renames. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], the name the build gives such a cell's glyph. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, so there the fallback is reached only by a cell the font has no glyph for, which diverges by name.
+//! Everything the checks read that is neither settlement nor shaping comes from the facts file `ams-build sweep-facts` writes ([`Facts`], `engine/build-rs/src/sweep_facts.rs`): the font's glyph order, and by glyph id its `hmtx` advance, its outline class, and its entry and exit anchors in font units; the kern assignment by glyph name; the boundary glyph names; the splitter and alphabet code points; the glyph name the build minted for each settled cell, keyed by the kernel's [`cell_label`]; the overlay's features and each symbol's overlay label; and each cosmetic configuration's features and renames. A settled letter's expected name is that minted name, or for a cell with none its [`cell_label`], the name the build gives such a cell's glyph. Every sweep passes the build's whole inventory, in which every cell the font holds has its minted name, so there the fallback is reached only by a cell the font has no glyph for, which diverges by name.
 
 use std::collections::BTreeSet;
 
@@ -21,13 +21,13 @@ use ams_kernel::walk::Walk;
 
 use crate::hb::{self, Glyph};
 
-/// The `format` value of a facts file, which `sweep_exec.FACTS_FORMAT` writes.
+/// The `format` value of a facts file, which `ams-build sweep-facts` writes (`FACTS_FORMAT` in `engine/build-rs/src/sweep_facts.rs`).
 pub const FACTS_FORMAT: &str = "ams-sweep-facts/2";
 
 /// How many texts of one length, or of a list, are shaped between progress lines (`--progress`).
 pub const TEXT_CHUNK: u64 = 65_536;
 
-/// How many divergences a result keeps in full, `conform.EXEMPLAR_LIMIT`, the count the merges keep.
+/// How many divergences a result keeps in full, the count the driver's merges keep.
 pub const EXEMPLAR_LIMIT: usize = 20;
 
 /// How many windows the walk settles between releases of its engine's memos ([`ams_kernel::walk::Walk::release_engine`]). The windows a pinned window settles beneath it, its follower's prospect and candidates, enter the engine's memos though the pinned window itself enters none, so without the release the engine would keep some of nearly every text's. Measured on a length-4 unit of `default` (U+E652's), releasing at this count lowers the peak resident size from 63 MB to 27 MB and leaves the wall time where it was. The walk memo, which every later text reads, is kept.
@@ -45,14 +45,14 @@ const ZWNJ_NAMES: [&str; 3] = ["uni200C", "zwnj", "\u{200c}"];
 /// The comparison mode [`check_glyph_names`] records when the two streams match once their ZWNJ slots are dropped.
 const ZWNJ_DROPPED: &str = "settlement omits ZWNJ slots; comparing with ZWNJ slots dropped";
 
-/// One glyph's entry and exit anchors in font units, `conform.anchors_in_font_units`' dict.
+/// One glyph's entry and exit anchors in font units, as the facts give them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Anchors {
     pub entry: Option<(i64, i64)>,
     pub exit: Option<(i64, i64)>,
 }
 
-/// The kern assignment by glyph id, `conform.KernSides`: each glyph's leading and following side, and the value of each facing pair in font units.
+/// The kern assignment by glyph id, as `kern-classes.json` gives it and the facts carry it: each glyph's leading and following side, and the value of each facing pair in font units.
 #[derive(Debug, Default)]
 pub struct Kern {
     pub leading: Vec<Option<u32>>,
@@ -69,7 +69,7 @@ impl Kern {
     }
 }
 
-/// The isolated overlay's facts: the features the registry marks `overlay: isolated` (`model.isolated_overlay_active`), and the glyph name each alphabet symbol renders as under them, in the alphabet's order (`shapers.isolated_overlay_labels` over `shapers.isolated_overlay_tokens`).
+/// The isolated overlay's facts: the features the registry marks `overlay: isolated` (`model.isolated_overlay_active`), and the glyph name each alphabet symbol renders as under them, in the alphabet's order, as the facts give them (`overlay_facts` in `engine/build-rs/src/sweep_facts.rs`).
 #[derive(Debug, Default)]
 pub struct Overlay {
     pub features: Vec<String>,
@@ -495,7 +495,7 @@ impl Names {
     }
 }
 
-/// One kept divergence, `conform.DivergenceExemplar` with its `conform.Divergence`, less the configuration, which the result carries once.
+/// One kept divergence, less the configuration, which the result carries once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Exemplar {
     pub text: String,
@@ -507,7 +507,7 @@ pub struct Exemplar {
     pub rank: u128,
 }
 
-/// One unit's result, `conform.ConformanceConfigResult` with no notes: the texts walked and shaped, the divergences counted by kind in the order each kind first appears, where each kind first appears, the first [`EXEMPLAR_LIMIT`] divergences, and the comparison modes.
+/// One unit's result: the texts walked and shaped, the divergences counted by kind in the order each kind first appears, where each kind first appears, the first [`EXEMPLAR_LIMIT`] divergences, and the comparison modes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitResult {
     pub sequences: u64,
@@ -519,7 +519,7 @@ pub struct UnitResult {
 }
 
 impl UnitResult {
-    /// The result as the JSON document `sweep_exec.sweep_font` reads: the counts, `divergences_by_kind` and `first_seen` as objects in first-seen order, each exemplar's divergence fields beside its length and rank, and the modes sorted.
+    /// The result as the JSON document the driver reads ([`crate::sweep_run::decode_result`]): the counts, `divergences_by_kind` and `first_seen` as objects in first-seen order, each exemplar's divergence fields beside its length and rank, and the modes sorted.
     pub fn json(&self, config: &str) -> String {
         let by_kind: Vec<String> = self
             .by_kind
@@ -959,7 +959,7 @@ pub fn check_split_buffer(
     Ok(())
 }
 
-/// The texts of one length in `conform.sweep_texts` order: `itertools.product` over the alphabet's positions, the last position fixed at `last` when one is given, each text yielded as its symbols' positions, less the texts that hold no wanted position when `wanted` is given.
+/// The texts of one length in sweep order: `itertools.product` over the alphabet's positions, the last position fixed at `last` when one is given, each text yielded as its symbols' positions, less the texts that hold no wanted position when `wanted` is given.
 pub struct LengthTexts<'w> {
     symbols: usize,
     free: usize,
@@ -1024,7 +1024,7 @@ impl<'w> LengthTexts<'w> {
     }
 }
 
-/// Reads one line of texts input into `out`: code points in hexadecimal separated by spaces, the form `sweep_exec` writes and both `shape` and a [`TextList`] read. A word that is not a code point is an error naming it.
+/// Reads one line of texts input into `out`: code points in hexadecimal separated by spaces, the form `sweep_exec._texts_input` and the driver ([`crate::sweep_targeted`]) write and both `shape` and a [`TextList`] read. A word that is not a code point is an error naming it.
 pub fn read_codepoints(line: &str, out: &mut Vec<u32>) -> Result<(), String> {
     out.clear();
     for word in line.split(' ').filter(|word| !word.is_empty()) {
@@ -1096,7 +1096,7 @@ impl TextList {
     }
 }
 
-/// The texts of an exhaustive unit, `conform.sweep_texts`' arguments by code point: every text of length 1 through `max_length`, ending in `last` when it is given and holding one of `triggers` when they are given.
+/// The texts of an exhaustive unit, by code point: every text of length 1 through `max_length`, ending in `last` when it is given and holding one of `triggers` when they are given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lengths {
     pub max_length: usize,

@@ -237,6 +237,22 @@ def test_conform_gate_fails_on_bare_false_pass():
     assert result.failures == ["conform gate: pass is false"]
 
 
+def test_conform_gate_fails_on_a_pass_that_counts_no_divergences():
+    """A summary passes only when it says so with `pass` true and counts no divergence: one that leaves the count out, or gives `pass` another value than true, says less than a run that swept everything does."""
+    for summary in (
+        {"pass": True},
+        {"pass": True, "divergences": None},
+        {"pass": True, "divergences": False},
+    ):
+        result = ac.evaluate_conform_gate(summary)
+        assert (result.outcome, result.failures) == (
+            "red",
+            ["conform gate: the summary counts no divergences"],
+        )
+    result = ac.evaluate_conform_gate({"pass": 1, "divergences": 0})
+    assert (result.outcome, result.failures) == ("red", ["conform gate: pass is false"])
+
+
 def test_classify_review_module_failures_are_hard():
     """A failure in a review module is a hard failure like any other."""
     stdout = "\n".join(
@@ -3450,20 +3466,45 @@ def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_crate(tmp_
 
 
 def test_conform_skip_fingerprint_includes_max_length_and_the_behavior_classes(tmp_path):
-    """The per-edit sweep's key is the deep sweep's key plus the maximum length. With no behavior-class sidecar it still returns a key, with a line marking the sidecar absent, so a caller that asks before any build has run gets a key instead of an exception. A sidecar, a new class in it, and the maximum length each change the key; the font's bytes do not."""
+    """The per-edit sweep's key is the deep sweep's key plus the maximum length. A new behavior class and the maximum length each change it; the font's bytes do not."""
     (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
+    _write_behavior_classes(tmp_path, ["backtrack:1"])
     base = ac.conform_skip_fingerprint(tmp_path, 5)
-    assert ac.conform_skip_fingerprint(tmp_path, 5) == base
+    assert base is not None and ac.conform_skip_fingerprint(tmp_path, 5) == base
     assert ac.conform_skip_fingerprint(tmp_path, 4) != base
-    assert ac.conform_skip_files(tmp_path, 5)["behavior_classes"] == "absent"
     (tmp_path / "engine" / "out" / "build" / "Senior-Regular.otf").write_bytes(b"OTTO")
     assert ac.conform_skip_fingerprint(tmp_path, 5) == base
-    _write_behavior_classes(tmp_path, ["backtrack:1"])
-    with_sidecar = ac.conform_skip_fingerprint(tmp_path, 5)
-    assert with_sidecar != base
-    assert "class:backtrack:1" in ac.conform_skip_files(tmp_path, 5)
+    files = ac.conform_skip_files(tmp_path, 5)
+    assert files is not None and "class:backtrack:1" in files and files["max_length"] == "5"
     _write_behavior_classes(tmp_path, ["backtrack:1", "lookahead:4"])
-    assert ac.conform_skip_fingerprint(tmp_path, 5) != with_sidecar
+    assert ac.conform_skip_fingerprint(tmp_path, 5) != base
+
+
+@pytest.mark.parametrize("left", [None, "{", '{"format": "other", "classes": []}'])
+def test_a_build_whose_behavior_classes_do_not_read_has_no_conform_key(tmp_path, left):
+    """Without a behavior-class sidecar that reads, the per-edit sweep has no key: not one that leaves the code roster out, under which a green recorded over such a build would skip the sweep after an edit to its own code (`engine/sweep-rs/src/sweep.rs`). `settle_green` records no green under a missing key, even one that is missing again when it is recomputed, and a red clears the record there, since what it swept may be what the record names."""
+    root = _fake_run_build_root(tmp_path)
+    sidecar = root / "engine" / "out" / "build" / "behavior_classes.json"
+    green = root / "conform-green.json"
+    held = ac.conform_skip_fingerprint(root, 4)
+    assert held is not None
+    if left is None:
+        sidecar.unlink()
+    else:
+        sidecar.write_text(left)
+    assert ac.conform_skip_lines(root, 4) is None
+    assert ac.conform_skip_files(root, 4) is None
+    assert ac.conform_skip_fingerprint(root, 4) is None
+    ac.record_green(green, held)
+
+    def settled(ok: bool) -> bool:
+        return ac.settle_green(green, None, ok, lambda: ac.conform_skip_fingerprint(root, 4))
+
+    assert not settled(True)
+    record = ac.read_green_record(green)
+    assert record is not None and record["fingerprint"] == held
+    assert not settled(False)
+    assert not green.exists()
 
 
 def _fake_run_build_root(tmp_path):
@@ -3606,6 +3647,7 @@ def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path
     assert ac.conform_skip_fingerprint(root, 4) != conform
     assert ac.conform_skip_fingerprint(root, 5) != ac.conform_skip_fingerprint(root, 4)
     files = ac.conform_skip_files(root, 4)
+    assert files is not None
     assert "class:lookahead:4" in files and "uharfbuzz" in files
     assert "semantics" not in files and "Senior-Regular.otf" not in files
 
@@ -3713,10 +3755,9 @@ def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path)
     files = ac.deep_sweep_skip_files(tmp_path)
     assert files is not None
     assert "engine/build-rs/src/assembly.rs" in files
-    assert (
-        ac.conform_skip_files(tmp_path, 4)["engine/build-rs/src/assembly.rs"]
-        == files["engine/build-rs/src/assembly.rs"]
-    )
+    conform = ac.conform_skip_files(tmp_path, 4)
+    assert conform is not None
+    assert conform["engine/build-rs/src/assembly.rs"] == files["engine/build-rs/src/assembly.rs"]
 
 
 def test_deep_sweep_status_walks_unknown_never_run_due_and_current(tmp_path, monkeypatch):
@@ -3794,9 +3835,6 @@ def test_run_build_skip_files_carry_the_lines_behind_the_fingerprint(tmp_path):
     assert "glyph_data/runes/qsX.yaml" in files
     assert "uv.lock" in files
     assert ac._digest_lines(ac.run_build_skip_lines(tmp_path)) == ac.run_build_skip_fingerprint(tmp_path)
-    conform = ac.conform_skip_files(tmp_path, 5)
-    assert conform["max_length"] == "5"
-    assert conform == {"behavior_classes": "absent", "max_length": "5"}
 
 
 def test_record_green_stores_the_files_and_the_reader_returns_them(tmp_path):
@@ -3822,7 +3860,7 @@ def test_moved_inputs_note_names_changed_new_and_gone():
 
 
 def test_build_artifacts_present(tmp_path):
-    """The plain skip's predicate needs every gate summary, every artifact the corpus build reads, the kern inventory, which only a build writes, and every settlement configuration's windows head and head file, so a missing gate summary alone fails it, and so does a missing inventory, and so does a missing head. A gates-only rerun is planned on `gates_only_base_present` instead."""
+    """The plain skip's predicate needs every gate summary, every artifact the corpus build reads, the kern inventory and the behavior classes, which only a build writes, and every settlement configuration's windows head and head file, so a missing gate summary alone fails it, and so does a missing inventory, a missing sidecar or a missing head. A gates-only rerun is planned on `gates_only_base_present` instead."""
     from engine.pipeline import conform
 
     build_out = tmp_path / "engine" / "out" / "build"
@@ -3847,6 +3885,9 @@ def test_build_artifacts_present(tmp_path):
     (build_out / "kern-inventory.json").unlink()
     assert not ac.build_artifacts_present(tmp_path)
     (build_out / "kern-inventory.json").write_text("{}")
+    (build_out / "behavior_classes.json").unlink()
+    assert not ac.build_artifacts_present(tmp_path)
+    (build_out / "behavior_classes.json").write_text("{}")
     (build_out / "windows-ss04.tsv.gz.head").unlink()
     assert not ac.build_artifacts_present(tmp_path)
 
@@ -5318,7 +5359,7 @@ def test_record_conform_green_records_refuses_and_clears(monkeypatch, tmp_path):
     conform_green = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", conform_green)
     monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
-    plan = _plan()
+    plan = _plan(record_greens=True)
     report = ac.CycleReport()
     report.gate_conform = "green"
     report.gate_conform_green = True
@@ -5335,6 +5376,46 @@ def test_record_conform_green_records_refuses_and_clears(monkeypatch, tmp_path):
     report.gate_conform_green = False
     ac._record_conform_green(report, plan, "cfp", ac._Emitter())
     assert ac.read_green_record(conform_green) is None
+
+    ac.record_green(conform_green, "cfp")
+    ac._record_conform_green(report, _plan(), "cfp", ac._Emitter())
+    assert ac.read_green_record(conform_green) is not None
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_a_pass_over_a_build_without_behavior_classes_sweeps_and_records_no_green(
+    monkeypatch, tmp_path, capsys, fresh
+):
+    """When the build on disk has no behavior-class sidecar that reads, gate:conform has no key (`conform_skip_fingerprint` returns None): the pass sweeps whatever green is there, and its own green is not recorded, with a line that says why, so no later pass skips the sweep on it."""
+    green = tmp_path / "conform-green.json"
+    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", green)
+    _patch_gate_fingerprints(monkeypatch)
+    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: None)
+    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
+    monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
+    monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
+    _patch_build_chain(monkeypatch)
+    ac.record_green(green, "cfp")
+    before = green.read_bytes()
+    swept: list[list[str]] = []
+
+    def conform(queue, make_fut, spawn, emit, registry, argv):
+        swept.append(argv)
+        return _conform_result()
+
+    monkeypatch.setattr(ac, "_gate_conform_task", conform)
+    report = ac.CycleReport()
+    ac._run_cycle(
+        _plan(record_greens=True, fresh=fresh),
+        report,
+        ac._Emitter(),
+        ac._ChildRegistry(),
+        spawn=lambda *a, **k: _step(),
+    )
+    assert len(swept) == 1 and report.conform_proven is False
+    assert green.read_bytes() == before
+    assert "the build left no behavior_classes.json that reads to key it on" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("child_invalidates", [False, True])
@@ -7216,6 +7297,34 @@ def test_gate_conform_files_an_unreadable_summary_as_a_red_that_names_it(monkeyp
         "FAILED (unreadable summary)",
         [f"conform gate: {summary} is unreadable or not a JSON object"],
     )
+
+
+def test_gate_conform_files_why_its_child_refused_an_answer_whose_summary_passed(monkeypatch, tmp_path):
+    """The driver writes its summary before the child reads its answer, so a child that refuses the answer leaves a passing conform_summary.json, prints its red `[check]` line and exits 1: the gate is filed under the reason that line gives. One that exits nonzero and reports nothing is filed under its exit, and one that swept and found divergences under the child's report of them."""
+    summary = tmp_path / "conform_summary.json"
+    monkeypatch.setattr(cycle_paths, "CONFORM_SUMMARY", summary)
+
+    def gate(written: dict, failures: list[str] | None) -> ac.CheckResult:
+        reported = {"check": "conform", "outcome": "red", "status": "FAILED", "failures": failures}
+        out = "" if failures is None else f"{ac.console.CHECK}{json.dumps(reported)}\n"
+
+        def child(name, argv, **kwargs):
+            summary.write_text(json.dumps(written))
+            return ac._StepResult(name, 1, out, "", 0.0)
+
+        return ac._gate_conform_task(False, None, child, ac._Emitter(), ac._ChildRegistry(), [])
+
+    passing = {"divergences": 0, "pass": True}
+    refused = "the conformance sweep failed: sweep-run answered other than its specification says: its summary holds ['pass']"
+    held = gate(passing, [refused])
+    assert (held.outcome, held.status, held.failures) == ("red", "FAILED", [refused])
+    silent = gate(passing, None)
+    assert (silent.status, silent.failures) == (
+        "FAILED (exit 1)",
+        ["conform gate: exited 1 despite a passing summary"],
+    )
+    diverged = ["conform gate: 3 font-vs-settle divergence(s)"]
+    assert gate({"divergences": 3, "pass": False}, diverged).failures == diverged
 
 
 def test_a_cycle_without_timings_still_evaluates_every_gate(monkeypatch):

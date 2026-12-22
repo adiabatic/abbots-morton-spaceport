@@ -33,7 +33,7 @@ gate:make-test is skipped when its input closure is unchanged since its last gre
 Every other heavy stage skips on the same principle: a content fingerprint over the stage's input closure, and a green record written only after that content passed.
 
 - run_build skips on engine/out/build-green.json (the Stage A fingerprint components plus each rune's kern line, the contact allow-list and uv.lock's dependency pins) while the Stage A record beside its artifacts matches the sources on disk (`stage_a_current`), and re-evaluates its gate from the summary JSONs on disk.
-- gate:conform skips on conform-green.json, keyed on what the conformance sweep tests for, not on run_build's closure: the emitted lookup's behavior classes, the font-compilation code, the uharfbuzz version, and the sweep's maximum length (`conform_skip_fingerprint`). A rune edit that creates no new rule shape leaves that key unchanged, because the crate's string replay inside run_build has already checked the new tables against the engine over every string.
+- gate:conform skips on conform-green.json, keyed on what the conformance sweep tests for, not on run_build's closure: the emitted lookup's behavior classes, the font-compilation code, the sweep's own code, the uharfbuzz version, and the sweep's maximum length (`conform_skip_fingerprint`). A rune edit that creates no new rule shape leaves that key unchanged, because the crate's string replay inside run_build has already checked the new tables against the engine over every string.
 - The engine suite skips on engine-contracts-green.json, keyed by `contracts_closure` over its closure: the repo files under engine/ and glyph_data/, the harness files in ENGINE_GATE_HARNESS_PATHS, conftest.py, pyproject.toml and uv.lock by its dependency pins. The closure contains no build artifact, so the suite can skip whether or not run_build rebuilt: a rebuild writes only under engine/out, which the closure does not include. The record also stores each test's input closure, so a pass whose inputs changed runs only the tests the diff reaches and those it cannot rule out, and a skip also requires the extra paths the recorded closures name to keep their bytes (`contracts_closure.prepare_run`); engine.tools.contracts_closure owns that selection and the run lifecycle. engine.tools.engine_gate (`make test-engine`) writes the same record, so interactive and cycle greens share it.
 - corpus-build skips when the served corpus is a table-diff corpus whose recorded inputs fingerprint equals the one a build would stamp now and whose after font is engine/out/build/Senior-Regular.otf byte for byte (`corpus_build_skippable`). A rebuild would then reproduce its content byte for byte, but `generated_at` is the latest input mtime, floored, so a rebuild after an mtime-only change (a checkout, a touch) could restamp it; skipping keeps the stamp, so the store stays aligned. When the live corpus does not match but a corpus built beside it does (a complete engine/out/review.next a stopped pass left, the last cycle summary's `plan.review_out`, or var/staged-review), the land swaps that directory in instead of a rebuild (`promotable_corpus` checks the preconditions). Every stamp inside a corpus depends only on content relative to its manifest, and the swap keeps the `generated_at` a rebuild could reset.
 
@@ -153,7 +153,7 @@ CORPUS_BUILD_BYTES = 600_000_000
 CORPUS_BUILD_PROCESS = "the corpus build's process"
 # The peak memory of the land (`ams-sweep land`, `engine/sweep-rs/src/land.rs`), the build-lane step after the corpus build that moves the corpus and the store into place: one process of the sweep binary, which spawns nothing. It reads the store whole, which lasts from one accept to the next and holds the verdicts made since on the served corpus's human units, the new corpus's human unit ids, and the orphan document it adds to, so its peak grows with the store. Measured on 2026-12-17 on the 18-core M5 Pro 48 GiB MacBook Pro in Low Power Mode, by `peak_rss.reap_peaks_bytes` at the reap as the cycle reads a step's peak, over copies of the main checkout's corpus, its live store and the store its last accept kept, 630 verdicts, the most any land in its build logs has carried: 2.9 MB resident for the live store, and 3.9 to 4.4 MB for the 630-verdict store kept whole, half carried and half orphaned onto each of the five orphan documents there, or all orphaned. The highest, 4.4 MB, plus a quarter, rounded up to the next tenth of a gigabyte, is 0.1. Synthetic stores show the growth, about 1.1 to 1.4 KB a record, half of them carried and half orphaned: 10.1 MB at 5,131 records, 45.6 MB at 30,000, 124 MB at 100,000 and 441 MB at 332,250, so the constant holds a store of about 70,000 records. It is below the corpus build's CORPUS_BUILD_BYTES, which `test_the_land_holds_less_than_the_build_lane_step_before_it` checks, and the land runs after the corpus build in the same lane, so the build lane's reservation (`_conform_build_lane`), which covers the build, covers it too, and no width depends on it. A pass that finds the binary stale at the land rebuilds it first, outside this booking, as the comment at that build in `_do_land` argues. The land row of `make job-costs` checks the constant against the land step's peak.
 LAND_BYTES = 100_000_000
-# The peak memory of one conformance-sweep unit, the divisor of gate:conform's width (`conform_job_budget`). A unit is one `ams-sweep sweep-font` process (`engine/sweep-rs/`), which a thread of the sweep starts and reaps (`run_build_gates.run_font_conformance`, `sweep_runner.run_units`), over one settlement configuration's texts up to `conform.SWEEP_MAX_LENGTH` that end in one symbol, the ss10 overlay whole, or a cosmetic configuration whole (`run_build_gates.sweep_units`). It holds the binary, the spec dump, the facts file, the font HarfBuzz shapes with, the engine's memos, which it releases every `ENGINE_WINDOWS` settles (`engine/sweep-rs/src/sweep.rs`), the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` there bounds whatever the maximum length, and its walk memo, every window its texts reach but the ones that spell out a whole text, kept to its last text. The sweep's own process, which loads the tables to mint the glyph inventory and then waits on the units' threads, is not a unit and sits inside the reserve, as a pytest controller does.
+# The peak memory of one conformance-sweep unit, the divisor of gate:conform's width (`conform_job_budget`). A unit is one `ams-sweep sweep-font` process (`engine/sweep-rs/`), which the sweep's driver starts and reaps (`ams-sweep sweep-run`, which `run_build_gates.run_font_conformance` runs), over one settlement configuration's texts up to `conform.SWEEP_MAX_LENGTH` that end in one symbol, the ss10 overlay whole, or a cosmetic configuration whole (`sweep_units` in engine/sweep-rs/src/sweep_run.rs). It holds the binary, the spec dump, the facts file, the font HarfBuzz shapes with, the engine's memos, which it releases every `ENGINE_WINDOWS` settles (`engine/sweep-rs/src/sweep.rs`), the split-buffer check's segment memo, which `SEGMENT_MEMO_LENGTH` there bounds whatever the maximum length, and its walk memo, every window its texts reach but the ones that spell out a whole text, kept to its last text. The driver, which holds the units' slots, and the Python process that waits on it are not units and sit inside the reserve, as a pytest controller does.
 # Measured on the 18-core M5 Pro 48 GiB MacBook Pro on the 47-symbol alphabet, in Low Power Mode, on 2026-11-30, by a hand `run_build --conform-only --jobs 9` over the live build beside one other single-core sweep, whose `conform-sweep` pool record in the cycle-timings journal holds each configuration's highest unit: a settlement configuration's units peak at 29.7 to 32.8 MB of footprint, a cosmetic configuration's at 24.1 to 24.5 MB and the ss10 overlay's at 13.7 MB; five settlement units run one at a time peak at 26.8 to 27.2 MB resident and 21.8 to 22.1 MB of footprint. Those readings are of units without the split-buffer check's segment memo, which adds most to a unit whose texts end in a splitter, since such a unit keeps every three-symbol segment and reuses none: on the same machine and alphabet in Low Power Mode on 2026-11-30, run alone five times with the memo and five without, interleaved, `default`'s unit of the space peaked at 38.0 to 38.3 MB of footprint with it against 22.0 to 23.5 MB without, its unit of ·Tea at 24.5 to 25.1 MB against 22.0 to 23.7 MB, and ss06's unit at 21.1 to 21.3 MB against 20.7 to 20.9 MB. The constant is the highest reading above with the largest of those increases beside it, 32.8 MB and 16.0 MB, plus a quarter, rounded up to the tenth of a gigabyte, as `deep_sweep.DEEP_SWEEP_UNIT_BYTES` is. At this figure memory limits no fleet machine's width: a hand run is as wide as the cores, and a cycle's width is `_conform_core_cap`'s. The conform-sweep row of `make job-costs` checks it: `run_build_gates.run_font_conformance` writes one kind:"pool" record per conformance sweep at `conform.SWEEP_MAX_LENGTH`, one observation per configuration (its highest unit). The gate:conform step peak is not used, because `peak_rss.reap_peak_rss_bytes` takes the maximum over the tree and so reads the sweep's own process.
 CONFORM_SWEEP_UNIT_BYTES = 100_000_000
 CONFORM_MAX_LENGTH_DEFAULT = 4
@@ -209,6 +209,43 @@ COMPILE_CODE_FILES = (
     BUILD_CRATE_ENTRY,
     *GLYPH_CHAIN_CRATE_FILES,
     *SPEC_CRATE_COMPILE_FILES,
+)
+# The sweep crate's modules the conformance sweeps run, by name under its src/: the unit (`sweep.rs`, one `sweep-font` process, with the HarfBuzz binding it shapes through), the driver (`sweep_run.rs` with `sweep_proc.rs`, `sweep_report.rs` and `sweep_targeted.rs`, `ams-sweep sweep-run`) and every module they reach through a `crate::` path, transitively: among them the targeted mode's reader of the settlement tables' heads (`windows.rs`, with `reading.rs` and `gzip.rs`) and its certificate speller (`spelling.rs`), which the review side's table diff shares. engine/test_build_code_closure.py holds the roster to that closure, and fails when it reaches the review side's modules.
+SWEEP_CRATE_MODULES = (
+    "atomic",
+    "gzip",
+    "hb",
+    "lifeline",
+    "peak",
+    "pyform",
+    "pystr",
+    "reading",
+    "spelling",
+    "stop_signal",
+    "sweep",
+    "sweep_proc",
+    "sweep_report",
+    "sweep_run",
+    "sweep_targeted",
+    "windows",
+)
+# The sweep's own code, which `deep_sweep_skip_lines` hashes beside the font-compilation code, so an edit to any of it reruns gate:conform and makes the deep sweep and its targeted mode due, as an edit to the code that compiles the font does:
+# - the Python that decides what the sweeps sweep and what their answers make of the font: the rosters, the maximum lengths and the plan-time check (engine/pipeline/conform.py), the deep sweep's plan, widths, green records and targeted key (engine/tools/deep_sweep.py), and the modules that write the facts' request and the driver's and read their answers (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py);
+# - the build crate's facts modules (`fingerprint.SWEEP_FACTS_FILES`), every other module of whose closure, through `crate::` and `ams_spec::` paths alike, is the glyph chain's, in `COMPILE_CODE_FILES`;
+# - the sweep crate's manifest, lock and build script, which pin its crates and compile the HarfBuzz it shapes with, its entry, which reads `sweep-font`'s arguments and dispatches both subcommands, and `SWEEP_CRATE_MODULES`.
+# What the sweeps also execute and the keys leave out: engine/pipeline/run_build_gates.py, whose sweep half hands the run to `sweep_run_exec.conform_sweep` and reads its summary's `pass` beside the defect gate, the pin gate and the command line, so keying on it would rerun gate:conform for every edit to those (engine/test_run_build_green.py holds the sweep half, and an edit to it reruns the run_build gates as a gate-side label); engine/tools/sweep_binary.py, the build-and-spawn leaf every caller of the sweep binary shares, which builds the binary these lines hash the sources of and decides nothing a sweep finds; and the table build's modules the requests and the plan-time check are written with (`labels.features_for_config` and `labels.spec_alphabet`, `model.settlement_features`, `model.isolated_overlay_active` and `model.raw_rename_map`, `kernel_exec`'s spec dump and settlement flags), which the table build runs too, so an edit to one moves the tables' stamp and the table-reuse key and builds the tables and the font again, with the string replay over them; the sweep keys leave such an edit out as they leave out a rune edit, which also rebuilds both, and key on the rule shapes the build emits instead (`conform_skip_fingerprint` says why). engine/test_build_code_closure.py holds the roster to the closures it names.
+SWEEP_CODE_FILES = (
+    "engine/pipeline/conform.py",
+    "engine/tools/deep_sweep.py",
+    "engine/tools/sweep_facts_exec.py",
+    "engine/tools/sweep_run_exec.py",
+    "engine/build-rs/src/sweep_facts.rs",
+    "engine/build-rs/src/sweep_facts/font.rs",
+    "engine/sweep-rs/Cargo.toml",
+    "engine/sweep-rs/Cargo.lock",
+    "engine/sweep-rs/build.rs",
+    "engine/sweep-rs/src/main.rs",
+    *(f"engine/sweep-rs/src/{module}.rs" for module in SWEEP_CRATE_MODULES),
 )
 
 
@@ -447,6 +484,7 @@ BUILD_ARTIFACT_NAMES = (
     "Senior.glyph-facts.json",
     "kern-classes.json",
     "kern-inventory.json",
+    "behavior_classes.json",
     "inputs_fingerprint.json",
 )
 ENGINE_GATE_HARNESS_PATHS = (
@@ -551,7 +589,7 @@ def moved_input_labels(record: dict | None, current: dict[str, str]) -> list[str
 
 
 def gate_side_label(label: str) -> bool:
-    """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed, a cycle can rerun the gates over the tables and font on disk (`run_build --gates-only`) instead of running a kernel fan-out that would produce byte-identical artifacts. Two kinds qualify, and `fingerprint.tables_value` covers neither, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The gate-side code (`fingerprint.gate_side_code`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names and the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`, the comments beside them saying what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
+    """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed, a cycle can rerun the gates over the tables and font on disk (`run_build --gates-only`) instead of running a kernel fan-out that would produce byte-identical artifacts. Two kinds qualify, and `fingerprint.tables_value` covers neither, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The gate-side code (`fingerprint.gate_side_code`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names, the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`, and the build crate's facts modules, `fingerprint.SWEEP_FACTS_FILES`, the comments beside them saying what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
 
     `uv.lock` is not gate-side, although the tables' stamp does not cover it either. It pins uharfbuzz and fontTools, so a bump can change what HarfBuzz does with the compiled font and what the build's checks read of it, and this must never permit reusing a font checked under a different toolchain; the font compile's own toolchain is the build crate's lock, in the tables' stamp. Its line covers only the dependency pins (`fingerprint.lock_digest`), so the project's own version bump leaves the line unchanged and never reaches this question.
     """
@@ -624,7 +662,7 @@ def table_head_names() -> list[str]:
 
 
 def build_artifacts_present(root: Path = ROOT) -> bool:
-    """Return whether engine/out/build still holds everything a skipped run_build must leave: the two gate summaries the skip re-evaluates the gate from, the artifacts the corpus build reads, the kern assignment gate:conform checks the font against (`kern-classes.json`), the review app's kern inventory (`kern-inventory.json`, which only a build writes, so a build directory without it is rebuilt rather than skipped), and every settlement configuration's windows head and head file (`table_head_names`). It is the plain skip's predicate only. manual_pins_summary.json and the Stage A record are files a gates-only rerun writes without reading, so it is planned on what it reads instead (`gates_only_base_present`). A build and a gates-only pass each delete the Stage A record immediately before their first write here and write it back only once their gates pass, so after one that wrote here and then stopped or failed this is False and the plain skip is refused; the pass then reruns the gates or rebuilds, as `gates_only_rerun` decides."""
+    """Return whether engine/out/build still holds everything a skipped run_build must leave: the two gate summaries the skip re-evaluates the gate from, the artifacts the corpus build reads, the kern assignment gate:conform checks the font against (`kern-classes.json`), the review app's kern inventory (`kern-inventory.json`, which only a build writes, so a build directory without it is rebuilt rather than skipped), the behavior classes the sweeps' keys are computed from (`behavior_classes.json`, which a build and a `--kern-only` pass write, and without which gate:conform would run on every pass and record no green), and every settlement configuration's windows head and head file (`table_head_names`). It is the plain skip's predicate only. manual_pins_summary.json and the Stage A record are files a gates-only rerun writes without reading, so it is planned on what it reads instead (`gates_only_base_present`). A build and a gates-only pass each delete the Stage A record immediately before their first write here and write it back only once their gates pass, so after one that wrote here and then stopped or failed this is False and the plain skip is refused; the pass then reruns the gates or rebuilds, as `gates_only_rerun` decides."""
     build_out = root / "engine" / "out" / "build"
     names = [
         *(path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()),
@@ -659,31 +697,29 @@ def stage_a_current(root: Path = ROOT) -> bool:
     return recorded is not None and recorded == fingerprint.stage_a(root)
 
 
-CONFORM_NO_SIDECAR_LINE = "behavior_classes\tabsent"
-
-
-def conform_skip_lines(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> list[str]:
+def conform_skip_lines(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> list[str] | None:
     lines = deep_sweep_skip_lines(root)
-    if lines is None:
-        lines = [CONFORM_NO_SIDECAR_LINE]
-    lines.append(f"max_length\t{max_length}")
-    return lines
+    return None if lines is None else [*lines, f"max_length\t{max_length}"]
 
 
-def conform_skip_files(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> dict[str, str]:
-    return _files_of(conform_skip_lines(root, max_length))
+def conform_skip_files(
+    root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT
+) -> dict[str, str] | None:
+    lines = conform_skip_lines(root, max_length)
+    return None if lines is None else _files_of(lines)
 
 
-def conform_skip_fingerprint(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> str:
-    """Return the content key over what the per-edit sweep tests for, matching the deep sweep's key: the deep sweep's lines (`deep_sweep_skip_lines`: the behavior-class set the build enumerated from the emitted lookup, the font-compilation code in `COMPILE_CODE_FILES`, and the uharfbuzz version) plus the maximum length, so a green at a shorter maximum length cannot satisfy a longer one. A build that left no behavior-class sidecar contributes `CONFORM_NO_SIDECAR_LINE` instead of the classes, a key no sweep records a green under, since every sweep runs over a build that wrote one.
+def conform_skip_fingerprint(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> str | None:
+    """Return the content key over what the per-edit sweep tests for, matching the deep sweep's key: the deep sweep's lines (`deep_sweep_skip_lines`: the behavior-class set the build enumerated from the emitted lookup, the font-compilation code in `COMPILE_CODE_FILES`, the sweep's own code in `SWEEP_CODE_FILES`, and the uharfbuzz version) plus the maximum length, so a green at a shorter maximum length cannot satisfy a longer one. None when no behavior-class sidecar can be read, since what the lookup asks of the shaper is then unknown: the sweep is due and its green is neither recorded nor reused (`green_record.settle_green`).
 
     The key leaves out the rune digests, the tables' stamp and Senior-Regular.otf's bytes, because a rune edit changes all three on every pass. After the crate's string replay (`run_build.run_replay_strings`, on every build), what the conformance sweep still checks is how HarfBuzz applies the shapes the emitted lookup gives it, which depends on a rule shape, the code that turns a plan into bytes, and the shaper. An edit that creates no new shape gives the conformance sweep nothing it has not already shaped, so its green stays valid. The class enumeration fails closed (`behavior_classes` in `engine/build-rs/src/emit_gsub.rs`: a plan field it does not name does not compile, and a shape it gives no token is refused), so a new shape always changes the key. The accepted cost is that a disagreement only HarfBuzz can see waits for the next code change or deep sweep instead of the next rune edit. The set of texts the conformance sweep shapes is unchanged.
     """
-    return _digest_lines(conform_skip_lines(root, max_length))
+    lines = conform_skip_lines(root, max_length)
+    return None if lines is None else _digest_lines(lines)
 
 
 def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
-    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build crate's emission writes: `behavior_classes` in `engine/build-rs/src/emit_gsub.rs`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`: the build crate's glyph chain, whose emission writes the feature text and whose compile assembles, packs and writes the font, with the build binary's entry, the spec crate's modules the compile reads the glyph files through and `compile_exec.py`, since an edit to the glyph compiler or the FEA emission changes Senior-Regular.otf's bytes and must make this sweep and the per-edit sweep due together), and the shaper version. The code is hashed through `fingerprint.path_lines`, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
+    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build crate's emission writes: `behavior_classes` in `engine/build-rs/src/emit_gsub.rs`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`: the build crate's glyph chain, whose emission writes the feature text and whose compile assembles, packs and writes the font, with the build binary's entry, the spec crate's modules the compile reads the glyph files through and `compile_exec.py`, since an edit to the glyph compiler or the FEA emission changes Senior-Regular.otf's bytes and must make this sweep and the per-edit sweep due together), the sweep's own code (`SWEEP_CODE_FILES`: the Python that plans the sweeps and reads their answers, the facts, the unit, the driver and what they reach; the comment beside the roster names what the sweeps execute that it leaves out, and why), and the shaper version. The code is hashed through `fingerprint.path_lines`, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
 
     The key leaves out the rune digests and Senior-Regular.otf's bytes, because a rune edit changes both on every pass, and the deep sweep tests HarfBuzz behavior at a depth the per-edit sweep cannot reach. It tests the set of shapes the emitted lookup gives the shaper, so an edit that creates no new shape leaves nothing new for a deeper run to find, and its green stays valid. There is no maximum-length line: a deep sweep runs at any maximum length from the per-edit sweep's 4 up (5 by default), so the depth a green covered is stored in the record's payload and compared with >=. Hashing it into the key would make a length-6 green fail a length-5 question.
 
@@ -704,7 +740,7 @@ def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
     if not isinstance(classes, list) or not all(isinstance(token, str) for token in classes):
         return None
     lines = [f"class:{token}\tpresent" for token in classes]
-    lines += fingerprint.path_lines(root, [root / rel for rel in COMPILE_CODE_FILES])
+    lines += fingerprint.path_lines(root, [root / rel for rel in (*COMPILE_CODE_FILES, *SWEEP_CODE_FILES)])
     lines.append(f"uharfbuzz\t{importlib.metadata.version('uharfbuzz')}")
     return lines
 
@@ -1134,7 +1170,7 @@ def evaluate_run_build_gate(pipeline: dict, manual_pins: dict) -> CheckResult:
 
 
 def evaluate_conform_gate(summary: dict | None) -> CheckResult:
-    """Evaluate gate:conform from conform_summary.json's contents (None when the subprocess wrote none). `pass` is the outcome, and the conformance sweep fails in only one way: a font-versus-settlement divergence, which is a compiler defect. Whether the font holds every rule the build planned is checked by read-back inside run_build on every build, and dead generated rules by the build's witness stage (`run_build.run_rule_witnesses`, over the certificates the crate writes beside the rules); neither reaches this summary. The sweep reports a count of divergences, not named cases, so there are no failed ids: a divergence names a window, and the summary's exemplars list the first of them."""
+    """Evaluate gate:conform from conform_summary.json's contents (None when the subprocess wrote none). `pass` is the outcome, and the conformance sweep fails in only one way: a font-versus-settlement divergence, which is a compiler defect. Whether the font holds every rule the build planned is checked by read-back inside run_build on every build, and dead generated rules by the build's witness stage (`run_build.run_rule_witnesses`, over the certificates the crate writes beside the rules); neither reaches this summary. A summary that says `pass` and holds no count of divergences is red too, since it does not say what was found. The sweep reports a count of divergences, not named cases, so there are no failed ids: a divergence names a window, and the summary's exemplars list the first of them."""
     if summary is None:
         return CheckResult(
             check="conform",
@@ -1146,8 +1182,10 @@ def evaluate_conform_gate(summary: dict | None) -> CheckResult:
     failures: list[str] = []
     if summary.get("divergences"):
         failures.append(f"conform gate: {summary['divergences']} font-vs-settle divergence(s)")
-    if not summary.get("pass") and not failures:
+    elif summary.get("pass") is not True:
         failures.append("conform gate: pass is false")
+    elif type(summary.get("divergences")) is not int:
+        failures.append("conform gate: the summary counts no divergences")
     return CheckResult(
         check="conform",
         outcome="red" if failures else "green",
@@ -1640,7 +1678,7 @@ def conform_job_budget(
     ncores: int | None = None,
     total_bytes: int | None = None,
 ) -> int:
-    """Return the `--jobs` the cycle passes gate:conform: how many conformance-sweep units run at once, one `ams-sweep` process each (`run_build_gates.run_font_conformance`, `run_build_gates.sweep_units`). It is memory, less the reserve, less what runs beside the conformance sweep, divided by CONFORM_SWEEP_UNIT_BYTES, capped at the cores less the corpus build's process, and less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap (`gates_queue`), but never below the acceptance-configuration count (`_conform_core_cap`), and floored at one (`_conform_fit_terms`); memory can still narrow it below that count. `run_build_gates.run_font_conformance` caps it at the unit count at run time. What runs beside it is the corpus build when this pass runs it (`_conform_build_lane`). gate:make-test's pool is subtracted only on a pass that runs that gate while the heavy gates overlap, since queued gates make the conformance sweep wait for make-test (`gates_queue`). Two things share the machine with no memory estimate, and their bytes come out of the reserve: gate:engine-contracts' pool while the heavy gates overlap and the suite runs, which is limited by cores and measured by no constant (`calibrate_budgets.UNITS`), and the build lane's other steps.
+    """Return the `--jobs` the cycle passes gate:conform: how many conformance-sweep units run at once, one `ams-sweep` process each (`run_build_gates.run_font_conformance`, whose driver cuts them: `sweep_units` in engine/sweep-rs/src/sweep_run.rs). It is memory, less the reserve, less what runs beside the conformance sweep, divided by CONFORM_SWEEP_UNIT_BYTES, capped at the cores less the corpus build's process, and less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap (`gates_queue`), but never below the acceptance-configuration count (`_conform_core_cap`), and floored at one (`_conform_fit_terms`); memory can still narrow it below that count. `run_build_gates.run_font_conformance` caps it at the unit count at run time. What runs beside it is the corpus build when this pass runs it (`_conform_build_lane`). gate:make-test's pool is subtracted only on a pass that runs that gate while the heavy gates overlap, since queued gates make the conformance sweep wait for make-test (`gates_queue`). Two things share the machine with no memory estimate, and their bytes come out of the reserve: gate:engine-contracts' pool while the heavy gates overlap and the suite runs, which is limited by cores and measured by no constant (`calibrate_budgets.UNITS`), and the build lane's other steps.
 
     CONFORM_SWEEP_UNIT_BYTES is measured at the per-edit maximum length (`conform.SWEEP_MAX_LENGTH`) only. A cycle run with a deeper `--conform-max-length` walks longer texts and holds more windows a unit, so the constant is not a measurement for it; deeper sweeps belong to `make conform-deep`. A hand `run_build --conform-only` uses the idle case (`skip_gates=True, skip_corpus=True`). A width of one runs the same units one at a time. `ncores` and `total_bytes` are keywords so a test can compute the width for an invented machine.
     """
@@ -3273,16 +3311,19 @@ def _gate_conform_task(
     registry: _ChildRegistry,
     argv: list[str],
 ) -> CheckResult:
-    """Run gate:conform, the exhaustive font-versus-settlement sweep over the fresh Senior-Regular.otf (`run_build --conform-only`), and return its result. Under the default overlap policy it starts as soon as it is submitted, once the build gate has passed, and runs beside whichever of gate:make-test and the engine suite the pass runs. When the heavy gates queue (`queue`: the queue policy, or a pass that runs gate:make-test with no build lane, `gates_queue`), it waits for gate:make-test, and the engine suite waits for it, so only one heavy pool runs at a time. The module docstring gives the reason the overlap policy is the default. The previous conform_summary.json is deleted just before the sweep starts, so the result can only come from this pass's sweep. A child that left no summary that parses to an object is filed under the red it reported (`_reported_red`), such as its refusal of tables stamped from other sources. One that reported none is filed red naming the file when it left one that does not parse (`_unreadable_summary_red`), and under `evaluate_conform_gate`'s missing-summary red when it left none. A skipped gate never runs this task and leaves the file alone."""
+    """Run gate:conform, the exhaustive font-versus-settlement sweep over the fresh Senior-Regular.otf (`run_build --conform-only`), and return its result. Under the default overlap policy it starts as soon as it is submitted, once the build gate has passed, and runs beside whichever of gate:make-test and the engine suite the pass runs. When the heavy gates queue (`queue`: the queue policy, or a pass that runs gate:make-test with no build lane, `gates_queue`), it waits for gate:make-test, and the engine suite waits for it, so only one heavy pool runs at a time. The module docstring gives the reason the overlap policy is the default. The previous conform_summary.json is deleted just before the sweep starts, so the result can only come from this pass's sweep. A child that exited nonzero, or left no summary that parses to an object, is filed under the red it reported (`_reported_red`), such as its refusal of tables stamped from other sources, or of an answer whose summary, which the driver writes before it answers, says `pass`. One that reported none is filed red naming the file when it left one that does not parse (`_unreadable_summary_red`), and under `evaluate_conform_gate`'s missing-summary red when it left none. A skipped gate never runs this task and leaves the file alone."""
     cycle_paths.CONFORM_SUMMARY.unlink(missing_ok=True)
     if queue:
         _await_gate_futures(make_fut)
     result = spawn("gate:conform", argv, emit=emit, registry=registry, stream=False)
     summary = _summary_object(cycle_paths.CONFORM_SUMMARY)
-    if summary is not None:
+    reported = _reported_red(result.stdout, "conform") if summary is None or result.returncode != 0 else None
+    if reported is not None:
+        gate = reported
+    elif summary is not None:
         gate = evaluate_conform_gate(summary)
     else:
-        gate = _reported_red(result.stdout, "conform") or (
+        gate = (
             _unreadable_summary_red("conform", [cycle_paths.CONFORM_SUMMARY])
             if cycle_paths.CONFORM_SUMMARY.exists()
             else evaluate_conform_gate(None)
@@ -3454,8 +3495,8 @@ def _join_gates(
 def _record_conform_green(
     report: CycleReport, plan: Plan, key: str | None, emit: console.CycleConsole
 ) -> None:
-    """Publish the joined conformance result against the key captured after run_build. A passing sweep records only while its key still matches, and a failure clears only a record for that key. The contracts task finalizes its own input snapshot through the shared contracts lifecycle."""
-    if key and report.gate_conform_green is not None:
+    """Publish the joined conformance result against the key captured after run_build. A passing sweep records only while its key still matches, and a failure clears only a record for that key. Over a build whose behavior-class sidecar does not read, `key` is None (`conform_skip_fingerprint`): a passing sweep then records nothing, and a failure clears whatever green is there (`green_record.settle_green`). The contracts task finalizes its own input snapshot through the shared contracts lifecycle."""
+    if plan.record_greens and report.gate_conform_green is not None:
         settled = settle_green(
             cycle_paths.CONFORM_GREEN,
             key,
@@ -3464,10 +3505,12 @@ def _record_conform_green(
             files_of=lambda: conform_skip_files(ROOT, plan.conform_max_length),
         )
         if report.gate_conform_green and not settled:
-            emit.note(
-                "gate:conform",
-                "gate:conform green, but its inputs changed while the cycle ran — green not recorded",
+            why = (
+                f"the build left no {BEHAVIOR_CLASSES.name} that reads to key it on"
+                if key is None
+                else "its inputs changed while the cycle ran"
             )
+            emit.note("gate:conform", f"gate:conform green, but {why} — green not recorded")
 
 
 def _timed_spawn(spawn, report: CycleReport):

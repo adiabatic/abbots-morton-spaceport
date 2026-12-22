@@ -1,20 +1,19 @@
-"""Tests for the on-demand deep sweep's decisions, with the sweep stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the units it splits the configurations into and how it merges them back, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the counts that follow from it, the progress report's interval, estimate, and lines, how each unit's count reaches the parent's reports, and the targeted mode's texts, units, price, runner, and green record. Every unit's sweep is `ams-sweep sweep-font`, the overlay's and the cosmetic configurations' as well as each settlement unit's and each targeted unit's, which `engine/test_sweep_font.py` states the results of and runs through this runner over a mini font, merging each configuration's units to the result one sweep of the whole configuration gives; the runner the per-edit sweep shares, its width, its order and its teardown when a unit fails, is `engine/test_sweep_runner.py`'s."""
+"""Tests for the on-demand deep sweep's decisions, with the sweep binary stubbed out: which inputs it refuses, what it records on a pass, what it clears on a failure, the per-edit sweep's green record it writes, the width it runs at and the price per unit that width comes from, the plan-time check that lets a configuration shape only the texts that name a rune it renames and the trigger letters it hands the driver, the progress report's interval, the targeted mode's price and green record, and the boundary with the driver: the request it writes, the summary and peaks it reads, `pass` read from the summary, and a failed or stopped run. The units, their texts and counts, the merges, the report's lines and estimate, and the targeted texts are the sweep binary's driver's, which its tests hold (`engine/sweep-rs/src/sweep_run.rs`, `sweep_report.rs`, `sweep_targeted.rs` and engine/sweep-rs/tests/sweep_run.rs); the boundary's process handling, a stop forwarded to the driver among it, is engine/test_sweep_boundary.py's."""
 
+import contextlib
 import dataclasses
 import gzip
 import json
-import os
-import subprocess
-import threading
-import time
+from pathlib import Path
 from typing import cast
 
 import pytest
 
 from engine.pipeline import conform, model, row_delta, table
 from engine.pipeline.model import ResolvedSpec
+from engine.test_sweep_boundary import driver_answer
 from engine.tools import artifact_cycle as ac
-from engine.tools import console, cycle_paths, deep_sweep, memory_budget, peak_rss, sweep_runner
+from engine.tools import cycle_paths, deep_sweep, memory_budget, peak_rss, sweep_run_exec
 
 MACHINE_48_GIB = 51_539_607_552
 MACHINE_HP_DESKTOP = 32_700_000_000
@@ -56,39 +55,54 @@ def bench(tmp_path, monkeypatch):
 
 PEAKS = {config: 1_000 + index for index, config in enumerate(conform.ACCEPTANCE_CONFIGS)}
 
-TOY_ALPHABET = ("a", "b", "c")
+# The units the stubbed driver plans: the overlay, the two cosmetic configurations and one unit a settlement configuration and symbol of a three-symbol alphabet.
+UNITS = 3 + 6 * 3
 
 
 def _plan(
-    units: tuple[deep_sweep.SweepUnit, ...],
-    unconfined=None,
-    memo_windows: int = deep_sweep.DEEP_SWEEP_MEMO_WINDOWS,
+    units: int = UNITS, unconfined=None, memo_windows: int = deep_sweep.DEEP_SWEEP_MEMO_WINDOWS
 ) -> deep_sweep.SweepPlan:
     return deep_sweep.SweepPlan(
-        spec=cast(ResolvedSpec, None),
-        glyphs={},
-        units=units,
-        memo_windows=memo_windows,
-        unconfined=unconfined or {},
+        spec=cast(ResolvedSpec, None), units=units, memo_windows=memo_windows, unconfined=unconfined or {}
     )
 
 
+@contextlib.contextmanager
+def _inputs(prefix):
+    yield deep_sweep.SweepInputs(cast(ResolvedSpec, None), Path("facts.json"), Path("Senior-Regular.otf"))
+
+
 def _stub_plan(monkeypatch, unconfined=None):
-    units = deep_sweep.sweep_units(TOY_ALPHABET, 5)
+    """Stub what the sweep reads before it plans (the spec and the facts, `sweep_inputs`) and the driver's plan, which cuts `UNITS` units."""
+    monkeypatch.setattr(deep_sweep, "sweep_inputs", _inputs)
     monkeypatch.setattr(
         deep_sweep,
         "plan_sweep",
-        lambda max_length, memo_windows: _plan(units, unconfined, memo_windows),
+        lambda inputs, max_length, memo_windows: _plan(UNITS, unconfined, memo_windows),
+    )
+
+
+def _answer(summary: dict, peaks=None, texts=None, targeted=None) -> sweep_run_exec.Answer:
+    """A driver's answer around `summary`, with each acceptance configuration's peak (`PEAKS`) unless `peaks` gives others."""
+    return sweep_run_exec.Answer(
+        summary={"sequences": 0, "shaping_runs": 0, "notes": [], **summary},
+        sequences_by_config=dict(texts or {}),
+        results=[],
+        peaks=dict(PEAKS if peaks is None else peaks),
+        driver_peak={"footprint": 1, "resident": 2},
+        units=UNITS,
+        width=1,
+        targeted=targeted,
     )
 
 
 def _stub_sweep(monkeypatch, summary, swept=None):
     _stub_plan(monkeypatch)
 
-    def fake(plan, max_length, jobs, report_every):
+    def fake(inputs, plan, max_length, jobs, report_every):
         if swept is not None:
             swept.append((max_length, jobs, report_every))
-        return summary, dict(PEAKS)
+        return _answer(summary)
 
     monkeypatch.setattr(deep_sweep, "run_sweep", fake)
 
@@ -201,10 +215,10 @@ def _stub_runes_and_sweep(monkeypatch, edit_mid_sweep, replay_kept=None, unconfi
 
     monkeypatch.setattr(deep_sweep, "tables_stamped", stamped)
 
-    def fake(plan, max_length, jobs, report_every):
+    def fake(inputs, plan, max_length, jobs, report_every):
         if edit_mid_sweep:
             current["qsPea"] = "p2"
-        return {"pass": True, "divergences": 0}, dict(PEAKS)
+        return _answer({"pass": True, "divergences": 0})
 
     _stub_plan(monkeypatch, unconfined=unconfined)
     monkeypatch.setattr(deep_sweep, "run_sweep", fake)
@@ -316,83 +330,6 @@ def test_the_overlay_and_the_cosmetic_configurations_take_settlement_units_slots
     assert "co-resident" not in derivation
 
 
-def _longest(config: str, max_length: int) -> int:
-    """The longest text `config`'s units shape in a sweep to `max_length`."""
-    if config in conform.OVERLAY_CONFIGS:
-        return conform.OVERLAY_MAX_LENGTH
-    if config in conform.COSMETIC_CONFIGS:
-        return conform.COSMETIC_MAX_LENGTH
-    return max_length
-
-
-def test_the_units_are_the_overlay_whole_then_each_settlement_configuration_by_last_symbol():
-    """The pool takes the overlay first, whole, then each cosmetic configuration, whole, then each settlement configuration in order, one unit per alphabet symbol in the alphabet's order. A settlement unit shapes one text in every alphabet's worth of each length, so a configuration's units shape every text between them, the overlay shapes its own two lengths, and a cosmetic configuration its own three."""
-    units = deep_sweep.sweep_units(TOY_ALPHABET, 4)
-    whole = [("ss10", None)] + [(config, None) for config in conform.COSMETIC_CONFIGS]
-    assert [(unit.config, unit.last) for unit in units] == whole + [
-        (config, symbol) for config in conform.SETTLEMENT_CONFIGS for symbol in TOY_ALPHABET
-    ]
-    assert units[0].overlay and units[0].texts == 3 + 9
-    assert all(unit.cosmetic and unit.texts == 3 + 9 + 27 for unit in units[1 : len(whole)])
-    assert all(
-        unit.texts == 1 + 3 + 9 + 27 and not unit.overlay and not unit.cosmetic
-        for unit in units[len(whole) :]
-    )
-    assert sum(unit.texts for unit in units if unit.config == "default") == 3 + 9 + 27 + 81
-
-
-def test_a_unit_with_trigger_letters_counts_the_texts_that_contain_one():
-    """A settlement configuration with trigger letters shapes, in the unit of a trigger letter, every text that ends in it, and in any other unit only the texts that contain one, which `conform.sweep_texts` yields; the units' counts sum to `run_build_gates.config_texts`' count for the configuration. The other configurations, and the overlay, keep every text."""
-    triggers = {"ss03": frozenset("a"), "ss04": frozenset("bc")}
-    units = deep_sweep.sweep_units(TOY_ALPHABET, 4, triggers)
-    spec = _gated_spec(("qsTea",))
-    alphabet = conform.spec_alphabet(spec)
-    for unit in units:
-        if unit.overlay:
-            assert unit.texts == 3 + 9 and not unit.triggers
-            continue
-        if unit.cosmetic:
-            assert unit.texts == 3 + 9 + 27 and not unit.triggers
-            continue
-        assert unit.triggers == triggers.get(unit.config, frozenset())
-        assert unit.texts == sum(
-            1
-            for length in range(1, 5)
-            for _ in conform.sweep_texts(TOY_ALPHABET, length, unit.last, unit.triggers)
-        )
-    assert {unit.texts for unit in units if unit.config == "ss03" and unit.last == "a"} == {1 + 3 + 9 + 27}
-    letters = {"ss03": frozenset(alphabet[1])}
-    counts = deep_sweep.config_texts(spec, 4, letters)
-    for config in conform.ACCEPTANCE_CONFIGS:
-        longest = _longest(config, 4)
-        assert counts[config] == sum(
-            1
-            for length in range(1, longest + 1)
-            for _ in conform.sweep_texts(alphabet, length, triggers=letters.get(config, frozenset()))
-        )
-    assert counts["ss03"] == sum(
-        unit.texts for unit in deep_sweep.sweep_units(alphabet, 4, letters) if unit.config == "ss03"
-    )
-
-
-def test_settlement_units_go_largest_first_and_units_of_one_size_keep_their_order():
-    """Trigger letters make a configuration's units differ in size, and the pool takes the settlement units largest first, so no large unit starts after the small ones have run. Units of one size keep `conform.SETTLEMENT_CONFIGS` order and then the alphabet's, and the overlay and the cosmetic configurations stay first. `ss03`'s ·a unit and every unit of a configuration without trigger letters shape all 40 texts that end in their symbol, `ss04`'s ·a unit the 36 of them that contain ·b or ·c, and `ss03`'s ·b and ·c units the 25 that contain ·a."""
-    triggers = {"ss03": frozenset("a"), "ss04": frozenset("bc")}
-    units = deep_sweep.sweep_units(TOY_ALPHABET, 4, triggers)
-    whole = 1 + len(conform.COSMETIC_CONFIGS)
-    assert units[0].overlay and all(unit.cosmetic for unit in units[1:whole])
-    settlement = units[whole:]
-    position = {config: index for index, config in enumerate(conform.SETTLEMENT_CONFIGS)}
-    order = [(-unit.texts, position[unit.config], TOY_ALPHABET.index(unit.last or "")) for unit in settlement]
-    assert order == sorted(order)
-    assert {unit.texts for unit in settlement} == {40, 36, 25}
-    assert [(unit.config, unit.last) for unit in settlement[-3:]] == [
-        ("ss04", "a"),
-        ("ss03", "b"),
-        ("ss03", "c"),
-    ]
-
-
 def _gated_spec(right: tuple[str, ...]) -> ResolvedSpec:
     """A spec of the space, ·Tea with an ss03 unlock row, and ·Fee with an ss03 extend record whose right slot names `right`."""
     tea = model.Rune(
@@ -421,28 +358,26 @@ def _gated_spec(right: tuple[str, ...]) -> ResolvedSpec:
 
 
 def test_a_record_gated_on_ss03_whose_window_can_lack_tea_makes_ss03_shape_every_text(monkeypatch):
-    """The plan-time check passes when every record gated on a feature restricts a slot of its window to a rune that feature renames: ·Fee's ss03 extend toward ·Tea, ·Tea being the rune ss03 renames. ss03 and ss03+ss05 then shape only the texts that name ·Tea, while `default`, ss04 and ss05, which rename nothing here, shape every text. Pointed at ·Fee instead, the record can fire in a window without ·Tea, so both configurations fail the check, the plan line names the record, and their units shape every text."""
-    monkeypatch.setattr(deep_sweep.run_build, "tables_inputs", lambda: "stamp")
-    monkeypatch.setattr(deep_sweep.run_build, "serialized_tables", lambda out_dir, inputs: {})
-    monkeypatch.setattr(deep_sweep.run_build, "mint_cell_glyphs", lambda spec, serialized: {})
-    monkeypatch.setattr(deep_sweep, "build_kern_sides", lambda: None)
-    every = 3 + 9 + 27
-    named = every - (2 + 4 + 8)
-    for right, swept, failed in ((("qsTea",), named, {}), (("qsFee",), every, {"ss03", "ss03+ss05"})):
+    """The plan-time check passes when every record gated on a feature restricts a slot of its window to a rune that feature renames: ·Fee's ss03 extend toward ·Tea, ·Tea being the rune ss03 renames. ss03 and ss03+ss05 then hand the driver ·Tea's letter as their trigger, so their units shape only the texts that name ·Tea, while `default`, ss04 and ss05, which rename nothing here, hand it none and shape every text. Pointed at ·Fee instead, the record can fire in a window without ·Tea, so both configurations fail the check, the plan line names the record, and neither hands the driver a trigger. The plan's unit count is the driver's (`sweep_run_exec.plan`), which cuts the units and counts their texts (`sweep_units` in engine/sweep-rs/src/sweep_run.rs)."""
+    asked: list[dict] = []
+    monkeypatch.setattr(
+        deep_sweep.sweep_run_exec, "request_document", lambda spec, facts, font, summary, **fields: fields
+    )
+    for right, failed in ((("qsTea",), {}), (("qsFee",), {"ss03", "ss03+ss05"})):
         spec = _gated_spec(right)
-        monkeypatch.setattr("engine.pipeline.spec_load.load_default_spec", lambda: spec)
-        plan = deep_sweep.plan_sweep(3, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
-        assert set(plan.unconfined) == set(failed)
+        monkeypatch.setattr(
+            deep_sweep.sweep_run_exec,
+            "plan",
+            lambda request, spec=spec: asked.append(request) or _planned(spec, request),
+        )
+        inputs = deep_sweep.SweepInputs(spec, Path("facts.json"), Path("Senior-Regular.otf"))
+        plan = deep_sweep.plan_sweep(inputs, 3, deep_sweep.DEEP_SWEEP_MEMO_WINDOWS)
+        assert plan.units == 10 and set(plan.unconfined) == set(failed)
         assert plan.trigger_runes == ({} if failed else {"ss03": {"qsTea"}, "ss03+ss05": {"qsTea"}})
-        texts = {
-            config: sum(unit.texts for unit in plan.units if unit.config == config)
-            for config in conform.SETTLEMENT_CONFIGS
-        }
-        assert texts == {
-            **{config: every for config in conform.SETTLEMENT_CONFIGS},
-            "ss03": swept,
-            "ss03+ss05": swept,
-        }
+        texts = asked[-1]["texts"]
+        assert (texts["kind"], texts["max_length"]) == ("exhaustive", 3)
+        assert texts["triggers"] == ({} if failed else {"ss03": [0xE652], "ss03+ss05": [0xE652]})
+        assert asked[-1]["memo_windows"] == deep_sweep.DEEP_SWEEP_MEMO_WINDOWS
         clause = deep_sweep.triggers_clause(plan)
         if failed:
             assert (
@@ -451,6 +386,17 @@ def test_a_record_gated_on_ss03_whose_window_can_lack_tea_makes_ss03_shape_every
             )
         else:
             assert "ss03 and ss03+ss05 only the texts that name qsTea" in clause
+
+
+def _planned(spec: ResolvedSpec, request: dict, units: int = 10) -> dict:
+    """The driver's plan for an exhaustive `request` over `spec`: `units` units and each configuration's texts as `sweep_run_exec.expected_texts` counts them for the request's maximum length and trigger letters."""
+    texts = request["texts"]
+    letters = {config: frozenset(map(chr, points)) for config, points in texts["triggers"].items()}
+    return {
+        "units": [{}] * units,
+        "config_texts": sweep_run_exec.expected_texts(spec, texts["max_length"], letters),
+        "targeted": None,
+    }
 
 
 def test_a_stated_width_replaces_the_derived_one(bench, monkeypatch, capsys):
@@ -464,7 +410,7 @@ def test_a_stated_width_replaces_the_derived_one(bench, monkeypatch, capsys):
     assert "at 3 jobs stated by --jobs" in capsys.readouterr().out
     assert deep_sweep.main(["--jobs", "9"]) == 0
     assert deep_sweep.main(["--jobs", "99"]) == 0
-    units = len(deep_sweep.sweep_units(TOY_ALPHABET, 5))
+    units = UNITS
     assert [jobs for _, jobs, _ in swept] == [2, 3, 9, units]
     monkeypatch.setenv(deep_sweep.JOBS_ENV, "2GB")
     with pytest.raises(RuntimeError, match=deep_sweep.JOBS_ENV):
@@ -486,7 +432,8 @@ def test_a_stated_window_ceiling_prices_each_unit_and_reaches_the_plan(bench, mo
     monkeypatch.setattr(
         deep_sweep,
         "plan_sweep",
-        lambda max_length, memo_windows: planned.append(memo_windows) or stub(max_length, memo_windows),
+        lambda inputs, max_length, memo_windows: planned.append(memo_windows)
+        or stub(inputs, max_length, memo_windows),
     )
     assert deep_sweep.main([]) == 0
     monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, "400")
@@ -570,330 +517,14 @@ def test_the_report_interval_is_twenty_minutes_unless_its_variable_states_one(be
     assert [every for _, _, every in swept] == [1200.0, 2.5]
 
 
-def test_the_estimate_places_each_queued_unit_in_the_slot_that_frees_first():
-    """Two slots, running units with 100 and 300 seconds left, and two queued ones taking 200 and 50: the first queued one takes the slot freed at 100 and ends at 300, and the second takes a slot freed at 300 and ends at 350. A free slot starts a queued unit at once."""
-    assert deep_sweep.schedule_finish({1: 100.0, 2: 300.0}, [(3, 200.0), (4, 50.0)], 2) == {
-        1: 100.0,
-        2: 300.0,
-        3: 300.0,
-        4: 350.0,
-    }
-    assert deep_sweep.schedule_finish({1: 100.0}, [(3, 200.0)], 2) == {1: 100.0, 3: 200.0}
-
-
-def _many_unit_sweep() -> deep_sweep.SweepProgress:
-    """Two slots over the overlay's 1,000 texts and two settlement configurations split into two units of 10,000 texts each, slots 1 and 2 for `default` and 3 and 4 for `ss03`, as read up to 115 seconds in. The overlay ran from 5 to 50 seconds, between two readings, so only its worker's own start dates it. `default`'s first unit started at 5 and ran at 100 texts a second, then 60, then 100 over its last tenth of the texts; its second took the overlay's slot at 55 and has run at 40, then 100. `ss03`'s units wait for slots."""
-    units = (
-        deep_sweep.SweepUnit("ss10", None, 1_000),
-        deep_sweep.SweepUnit("default", "a", 10_000),
-        deep_sweep.SweepUnit("default", "b", 10_000),
-        deep_sweep.SweepUnit("ss03", "a", 10_000),
-        deep_sweep.SweepUnit("ss03", "b", 10_000),
-    )
-    progress = deep_sweep.SweepProgress(units, 2, 0.0)
-    progress.observe(1, 0, 5.0)
-    progress.finish(0, 50.0, 1_000, began=5.0)
-    progress.observe(2, 0, 55.0)
-    for moment, first, second in ((55.0, 5_000, 0), (105.0, 8_000, 2_000), (115.0, 9_000, 3_000)):
-        progress.observe(1, first, moment)
-        progress.observe(2, second, moment)
-    return progress
-
-
-def test_the_estimate_runs_each_unit_at_its_own_rate_and_schedules_the_queue_at_its_kinds():
-    """Each running unit's rate is taken over its last tenth of the texts, 100 a second, not its whole run's, which leaves `default`'s first unit 10 seconds and its second 70. Projected at those rates, the two whole walks take 120 and 130 seconds, so a settlement unit runs at 80 texts a second, and each queued `ss03` unit takes 125 seconds: the first from the slot freed at 10, ending at 135, and the second from the slot freed at 70, ending the sweep at 195. The units outnumber the slots, so the schedule, not the kind's rate over every unit at once, decides the finish. Once `default`'s first unit finishes at 125 and `ss03`'s first starts in its slot, that unit has shaped less than a tenth of its texts at a rate its worker's setup still slows, so it takes the settlement rate, and the second `ss03` unit starts when `default`'s second finishes."""
-    progress = _many_unit_sweep()
-    finishes, total = progress.estimate(115.0)
-    assert finishes == pytest.approx({1: 10.0, 2: 70.0, 3: 135.0, 4: 195.0})
-    assert total == pytest.approx(195.0)
-    assert progress.config_finish("default", finishes) == pytest.approx(70.0)
-    assert progress.config_finish("ss03", finishes) == pytest.approx(195.0)
-    progress.observe(2, 4_000, 125.0)
-    progress.finish(1, 125.0, 10_000)
-    progress.observe(3, 300, 130.0, began=125.0)
-    progress.observe(2, 4_500, 130.0)
-    finishes, total = progress.estimate(130.0)
-    assert finishes == pytest.approx({2: 55.0, 3: 9_700 / 80, 4: 55.0 + 125.0})
-    assert total == pytest.approx(180.0)
-    fresh = deep_sweep.SweepProgress(
-        (deep_sweep.SweepUnit("default", "a", 100_000), deep_sweep.SweepUnit("default", "b", 100_000)), 1, 0.0
-    )
-    fresh.observe(0, 0, 5.0)
-    assert fresh.estimate(10.0) == ({0: None, 1: None}, None)
-
-
-def test_a_cosmetic_configuration_prices_only_units_of_its_own_kind():
-    """A cosmetic configuration's texts stop at `conform.COSMETIC_MAX_LENGTH` and shape faster than a settlement unit's, so its finished unit does not set the settlement units' rate. Two slots: the cosmetic configuration shaped its 1,000 texts in its first second, `default`'s first unit has shaped 500 in 5 seconds and its second 400 in the 4 seconds since it took the freed slot, neither yet a tenth of its 10,000, and a third waits. The settlement rate is the running units' 100 texts a second, not the cosmetic configuration's 1,000, so the running units have 95 and 96 seconds left and the queued one ends at 195."""
-    units = (
-        deep_sweep.SweepUnit(conform.COSMETIC_CONFIGS[0], None, 1_000),
-        deep_sweep.SweepUnit("default", "a", 10_000),
-        deep_sweep.SweepUnit("default", "b", 10_000),
-        deep_sweep.SweepUnit("default", "c", 10_000),
-    )
-    progress = deep_sweep.SweepProgress(units, 2, 0.0)
-    progress.finish(0, 1.0, 1_000, began=0.0)
-    progress.observe(1, 500, 5.0, began=0.0)
-    progress.observe(2, 400, 5.0, began=1.0)
-    assert progress.kind_rate("cosmetic", 5.0) == pytest.approx(1_000.0)
-    assert progress.kind_rate("settlement", 5.0) == pytest.approx(100.0)
-    finishes, total = progress.estimate(5.0)
-    assert finishes == pytest.approx({1: 95.0, 2: 96.0, 3: 195.0})
-    assert total == pytest.approx(195.0)
-
-
-def test_a_report_is_a_counter_line_with_one_line_per_configuration_after_it():
-    """The report's first line is a `[progress]` counter over every unit's texts that `console.parse_line` reads, with the elapsed time, the rate, the finish, the running units' footprint and the swap in use riding on it; one plain line per configuration follows in submission order, summing its units, counting the ones running and finished, and ending when its last unit does. The next report's rates run from this one."""
-    progress = _many_unit_sweep()
-    wall = 1_790_000_000.0
-
-    def at(seconds: float) -> str:
-        return time.strftime("%a %H:%M", time.localtime(wall + seconds))
-
-    lines = progress.report(115.0, wall, {1: 2_000_000_000, 2: 1_500_000_000}, 1_250_000_000)
-    assert lines == [
-        f"[progress] 13000/41000 texts, 1m55s elapsed, 113 texts/s since the start, finishing in 3m15s, at {at(195)}, 2 workers hold 3.50 GB, 1.25 GB of swap in use",
-        "deep sweep[ss10]: 1,000/1,000 texts, finished in 45.0s",
-        f"deep sweep[default]: 12,000/20,000 texts, 2 of 2 units running, running for 1m50s, 109 texts/s since it started, finishing in 1m10s, at {at(70)}, holding 3.50 GB",
-        f"deep sweep[ss03]: 0/20,000 texts, queued, finishing in 3m15s, at {at(195)}",
-    ]
-    event = console.parse_line(lines[0])
-    assert isinstance(event, console.Progress) and (event.done, event.total) == (13_000, 41_000)
-    assert all(console.parse_line(line) is None for line in lines[1:])
-    progress.observe(2, 4_000, 125.0)
-    progress.finish(1, 125.0, 10_000)
-    progress.observe(3, 300, 130.0, began=125.0)
-    progress.observe(2, 4_500, 130.0)
-    later = progress.report(130.0, wall + 15, {2: None, 3: 500_000_000}, None)
-    assert "187 texts/s since the last report" in later[0]
-    assert later[0].endswith("1 worker holds 0.50 GB, swap unreadable")
-    assert later[2].startswith("deep sweep[default]: 14,500/20,000 texts, 1 of 2 units running, 1 finished,")
-    assert "167 texts/s since the last report" in later[2] and later[2].endswith("footprint unreadable")
-    assert later[3].startswith("deep sweep[ss03]: 300/20,000 texts, 1 of 2 units running, running for 5.0s,")
-    assert later[3].endswith("holding 0.50 GB")
-
-
-class _Process:
-    """A stand-in for a unit's `ams-sweep` process: this process's pid, so a footprint read finds a live process, and a `kill` that only records it was asked for."""
-
-    def __init__(self) -> None:
-        self.pid = os.getpid()
-        self.killed = False
-
-    def kill(self) -> None:
-        self.killed = True
-
-
-def _process() -> subprocess.Popen:
-    """A `_Process`, typed as the process a unit reports."""
-    return cast(subprocess.Popen, _Process())
-
-
-def _diverge(result: conform.ConformanceConfigResult, divergence: conform.Divergence) -> None:
-    """Record `divergence`, its text's first, into `result` as a unit's tally does: counted by kind, each kind's first appearance at its text's length and its `itertools.product` rank over `TOY_ALPHABET`, and kept in full while fewer than `conform.EXEMPLAR_LIMIT` are."""
-    text = divergence.text
-    rank = 0
-    for symbol in text:
-        rank = rank * len(TOY_ALPHABET) + TOY_ALPHABET.index(symbol)
-    kinds = result.divergences_by_kind
-    kinds[divergence.kind] = kinds.get(divergence.kind, 0) + 1
-    result.first_seen.setdefault(divergence.kind, (len(text), rank, 0))
-    if len(result.exemplars) < conform.EXEMPLAR_LIMIT:
-        result.exemplars.append(conform.DivergenceExemplar(divergence, len(text), rank))
-
-
-def _thread_sweep(tmp_path, monkeypatch, swept):
-    """Point `run_sweep` at `swept` in place of `sweep_runner.exhaustive_unit` for every unit, whatever its kind, handed what `sweep_runner.exhaustive_unit` is: the spec, the facts file, the font, the unit, the maximum length, the plan's window ceiling and the unit's `child`. The sweep binary, the spec dump, the facts file and the output directory are stubbed, and each configuration's text count is taken from the toy alphabet at the maximum length (`run_build_gates.config_texts`)."""
-    monkeypatch.setattr(deep_sweep.sweep_binary, "ensure_built", lambda: None)
-    monkeypatch.setattr(deep_sweep.kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
-    monkeypatch.setattr(
-        deep_sweep.sweep_exec, "sweep_facts", lambda path, font_path, spec, glyphs, kern_sides: path
-    )
-    monkeypatch.setattr(conform, "spec_alphabet", lambda spec: TOY_ALPHABET)
-    monkeypatch.setattr(deep_sweep.run_build, "OUT_DIR", tmp_path)
-    monkeypatch.setattr(sweep_runner, "exhaustive_unit", swept)
-
-
-def test_the_sweep_reports_the_counts_its_units_store_on_the_report_interval(tmp_path, monkeypatch):
-    """`run_sweep` with every unit, of every kind, reporting its process as spawned through its `child`, storing half its texts there, and then waiting until the third report or a later one shows them all. Such a report counts the stored halves, each in its own unit's slot, reads the footprint of every running unit by the pid its thread recorded, and dates each unit from the clock start recorded for it, converted to the parent's clock. Reports come at most one to each interval of `report_every` from the start, never one per reading. Once the units return, every unit is finished with the texts it returned, each walk's samples hold the half its slot showed, and each configuration's peak is its units' highest."""
-    max_length = 3
-    units = deep_sweep.sweep_units(TOY_ALPHABET, max_length)
-    halves = sum(unit.texts // 2 for unit in units)
-    footprint_pids: list[int] = []
-    monkeypatch.setattr(
-        deep_sweep.peak_rss, "footprint_bytes", lambda pid: footprint_pids.append(pid) or 1_000_000_000
-    )
-    monkeypatch.setattr(deep_sweep.peak_rss, "swap_used_bytes", lambda: None)
-    release = threading.Event()
-    started: dict[int, float] = {}
-
-    def swept(spec, facts, font_path, unit, max_length, memo_windows, child):
-        slot = units.index(unit)
-        started[slot] = time.monotonic()
-        child.spawned(_process())
-        child.counted(unit.texts // 2)
-        release.wait(timeout=30)
-        return conform.ConformanceConfigResult(config=unit.config, sequences=unit.texts), 7 + slot
-
-    sweeps: list[deep_sweep.SweepProgress] = []
-    reports: list[tuple[float, list[str]]] = []
-
-    class Recorded(deep_sweep.SweepProgress):
-        def __init__(self, *args) -> None:
-            super().__init__(*args)
-            sweeps.append(self)
-
-        def report(self, now, wall, footprints, swap):
-            lines = super().report(now, wall, footprints, swap)
-            reports.append((now, lines))
-            event = console.parse_line(lines[0])
-            if isinstance(event, console.Progress) and event.done == halves and len(reports) >= 3:
-                release.set()
-            return lines
-
-    _thread_sweep(tmp_path, monkeypatch, swept)
-    monkeypatch.setattr(deep_sweep, "SweepProgress", Recorded)
-    every = 0.2
-    summary, peaks = deep_sweep.run_sweep(_plan(units), max_length, len(units), report_every=every)
-    assert release.is_set()
-    assert summary["pass"] and summary["sequences"] == 3 + 9 + 27
-    assert peaks == {
-        config: 7 + max(slot for slot, unit in enumerate(units) if unit.config == config)
-        for config in conform.ACCEPTANCE_CONFIGS
-    }
-    (progress,) = sweeps
-    intervals = [int((now - progress.started) // every) for now, _ in reports]
-    assert intervals[0] >= 1 and intervals == sorted(set(intervals))
-    shown = next(
-        lines for _, lines in reports if f"{halves}/{sum(unit.texts for unit in units)} texts" in lines[0]
-    )
-    whole = len(conform.OVERLAY_CONFIGS) + len(conform.COSMETIC_CONFIGS)
-    assert f"{len(units)} workers hold {len(units)}.00 GB" in shown[0]
-    assert all(line.endswith("holding 1.00 GB") for line in shown[1 : 1 + whole])
-    assert all(
-        f"{len(TOY_ALPHABET)} of {len(TOY_ALPHABET)} units running, running for" in line
-        and line.endswith(f"holding {len(TOY_ALPHABET)}.00 GB")
-        for line in shown[1 + whole :]
-    )
-    assert set(footprint_pids) == {os.getpid()}
-    for slot, walk in enumerate(progress.walks):
-        assert walk.first is not None and walk.first[0] == pytest.approx(started[slot], abs=0.05)
-        assert walk.finished is not None and walk.done == units[slot].texts
-        assert any(done == units[slot].texts // 2 for _, done in walk.samples)
-        assert all(done in (0, units[slot].texts // 2, units[slot].texts) for _, done in walk.samples)
-
-
-def test_the_units_merge_per_configuration_and_a_short_count_records_nothing(tmp_path, monkeypatch):
-    """Each configuration's units merge into one result before the configurations merge, so the summary's exemplars come in configuration order and then in each configuration's text order, whatever the order the units finish in (here the last symbol runs backwards). A configuration whose units shaped fewer texts than every text of its lengths raises before the summary is written, so no green can be recorded from it."""
-    max_length = 2
-    units = deep_sweep.sweep_units(TOY_ALPHABET, max_length)
-    ranks = {symbol: index for index, symbol in enumerate(TOY_ALPHABET)}
-    lost: list[str] = []
-
-    def swept(spec, facts, font_path, unit, max_length, memo_windows, child):
-        if unit.last is not None:
-            time.sleep(0.01 * (len(TOY_ALPHABET) - ranks[unit.last]))
-        config = unit.config
-        result = conform.ConformanceConfigResult(config=config)
-        lengths = range(1, _longest(config, max_length) + 1)
-        for text in (
-            text for length in lengths for text in conform.sweep_texts(TOY_ALPHABET, length, unit.last)
-        ):
-            result.sequences += 1
-            if config in lost and text == "aa":
-                result.sequences -= 1
-            _diverge(result, conform.Divergence(text, config, 0, "want", "got", f"kind-{text[-1]}"))
-        return result, 1
-
-    _thread_sweep(tmp_path, monkeypatch, swept)
-    summary, _peaks = deep_sweep.run_sweep(_plan(units), max_length, len(units), report_every=60.0)
-    expected = [
-        f"{config} {':'.join(f'{ord(ch):04X}' for ch in text)} position 0 [kind-{text[-1]}] expected want got got"
-        for config in conform.ACCEPTANCE_CONFIGS
-        for text in ("a", "b", "c", "aa", "ab", "ac", "ba", "bb", "bc", "ca", "cb", "cc")
-    ][: conform.EXEMPLAR_LIMIT]
-    assert summary["divergence_exemplars"] == expected
-    assert summary["divergences"] == sum(
-        sum(3**length for length in range(1, _longest(config, 2) + 1))
-        for config in conform.ACCEPTANCE_CONFIGS
-    )
-    written = json.loads((tmp_path / deep_sweep.SUMMARY_NAME).read_text())
-    assert list(written["divergences_by_kind"]) == ["kind-a", "kind-b", "kind-c"]
-    (tmp_path / deep_sweep.SUMMARY_NAME).unlink()
-    lost.append("ss04")
-    with pytest.raises(RuntimeError, match=r"deep sweep\[ss04\]: its units shaped 11 texts, not the 12"):
-        deep_sweep.run_sweep(_plan(units), max_length, len(units), report_every=60.0)
-    assert not (tmp_path / deep_sweep.SUMMARY_NAME).exists()
-
-
-def test_a_configuration_with_trigger_letters_must_shape_exactly_the_texts_that_contain_one(
-    tmp_path, monkeypatch
-):
-    """Each unit's process is handed its unit, with its trigger letters, the maximum length and the plan's window ceiling, and a configuration whose units carry trigger letters must shape the texts that contain one, no more, before the summary is written, which then states each configuration's count. A unit that shapes every text where its configuration skips texts raises instead."""
-    max_length = 3
-    units = deep_sweep.sweep_units(TOY_ALPHABET, max_length, {"ss03": frozenset("a")})
-    ignoring: list[str] = []
-
-    def swept(spec, facts, font_path, unit, length, memo_windows, child):
-        assert unit in units and length == max_length and memo_windows == 4_321
-        letters = frozenset() if unit.config in ignoring else unit.triggers
-        longest = _longest(unit.config, length)
-        result = conform.ConformanceConfigResult(config=unit.config)
-        result.sequences = sum(
-            1
-            for size in range(1, longest + 1)
-            for _ in conform.sweep_texts(TOY_ALPHABET, size, unit.last, letters)
-        )
-        return result, 1
-
-    _thread_sweep(tmp_path, monkeypatch, swept)
-    summary, _peaks = deep_sweep.run_sweep(
-        _plan(units, memo_windows=4_321), max_length, len(units), report_every=60.0
-    )
-    every = 3 + 9 + 27
-    assert summary["sequences_by_config"] == {
-        **{config: every for config in conform.SETTLEMENT_CONFIGS},
-        "ss03": every - (2 + 4 + 8),
-        "ss10": 3 + 9,
-        **{config: 3 + 9 + 27 for config in conform.COSMETIC_CONFIGS},
-    }
-    (tmp_path / deep_sweep.SUMMARY_NAME).unlink()
-    ignoring.append("ss03")
-    with pytest.raises(
-        RuntimeError,
-        match=r"deep sweep\[ss03\]: its units shaped 39 texts, not the 25 of every length it sweeps that contain one of its trigger letters",
-    ):
-        deep_sweep.run_sweep(_plan(units, memo_windows=4_321), max_length, len(units), report_every=60.0)
-    assert not (tmp_path / deep_sweep.SUMMARY_NAME).exists()
-
-
-def test_a_unit_that_raises_cancels_the_units_still_queued(tmp_path, monkeypatch):
-    """At width 1, when the first unit raises, `run_sweep` re-raises its error having started no other unit: the runner starts a unit only once a slot is free, and starts none after a failure."""
-    max_length = 2
-    units = deep_sweep.sweep_units(TOY_ALPHABET, max_length)
-    ran: list[int] = []
-
-    def swept(spec, facts, font_path, unit, max_length, memo_windows, child):
-        slot = units.index(unit)
-        ran.append(slot)
-        raise ValueError(f"unit {slot} failed")
-
-    _thread_sweep(tmp_path, monkeypatch, swept)
-    with pytest.raises(ValueError, match="unit 0 failed"):
-        deep_sweep.run_sweep(_plan(units), max_length, 1, report_every=60.0)
-    assert ran == [0]
-
-
-TEA, FEE = "\ue652", "\ue658"
-
-
 def _toy_rule(input_glyph: str, backtrack, look4, outcome: str) -> table.Rule:
     return table.Rule(
         input_glyph, backtrack, ("qsTea_qsFee",), ("qsTea@ss03",), ("qsFee",), look4, outcome, (), False
     )
 
 
-def _toy_tables(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> dict[str, table.DecisionTable]:
-    """`default`'s table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot. The other configurations' tables are empty."""
+def toy_tables(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> dict[str, table.DecisionTable]:
+    """`default`'s table holds one settle:bk1-la4 rule, whose backtrack class names ·Tea twice (two settled glyphs) and ·Fee once, and whose lookahead names the ·Tea·Fee ligature, an ss03 marker tag, and the space, beside a rule with no backtrack and one with no fourth lookahead slot. The other configurations' tables are empty. `engine/sweep-rs/tests/fixtures/make_sweep_mini.py` writes their heads, with `toy_spec`, into the sweep crate's fixtures, where the driver's targeted plan is held to them."""
     targeted = _toy_rule(
         "qsFee", ("qsTea.full.ex-y5", "qsTea.full.ex-y0", "qsFee.sole.ex-y0"), look4, outcome
     )
@@ -917,7 +548,8 @@ def _toy_tables(look4=("qsTea", "space"), outcome="qsFee.sole.ex-y0") -> dict[st
     }
 
 
-def _toy_spec() -> ResolvedSpec:
+def toy_spec() -> ResolvedSpec:
+    """An alphabet of the space, ·Tea, ·Fee and the ·Tea·Fee ligature, which `toy_tables` settles."""
     runes = {
         "qsTea": model.Rune("qsTea", codepoint=0xE652),
         "qsFee": model.Rune("qsFee", codepoint=0xE658),
@@ -927,30 +559,6 @@ def _toy_spec() -> ResolvedSpec:
         runes=runes,
         registry=model.ScriptRegistry(boundary_tokens={"space": model.BoundaryToken(0x20, True)}),
     )
-
-
-def test_the_targeted_set_holds_each_bk1_la4_rules_certificate_and_its_six_slot_contexts():
-    """Only the settle:bk1-la4 rule contributes. Its contexts take ·Tea or ·Fee before the input, ·Fee as the input, the ligature spelled by its sequence, the marker tag by its rune, ·Fee, then ·Tea or the space: four texts, each alone and after each of the three symbols. Its certificate is shaped too, and the other two rules' certificates are not. The units hold every text once, each group whole, each unit's texts in length and product order."""
-    spec = _toy_spec()
-    texts = deep_sweep.targeted_texts(spec, _toy_tables())
-    assert texts.rules == {config: int(config == "default") for config in conform.SETTLEMENT_CONFIGS}
-    assert texts.guards == {config: 0 for config in conform.SETTLEMENT_CONFIGS}
-    contexts = {left + FEE + TEA + FEE + TEA + FEE + right for left in (TEA, FEE) for right in (TEA, " ")}
-    alphabet = conform.spec_alphabet(spec)
-    shaped = [text for group in texts.groups["default"] for text in group]
-    certificate = TEA + FEE + TEA + FEE + TEA + FEE + " " + TEA
-    assert sorted(shaped) == sorted(
-        {certificate} | contexts | {symbol + text for text in contexts for symbol in alphabet}
-    )
-    assert FEE + TEA not in shaped and FEE + TEA + FEE not in shaped
-    assert all(not groups for config, groups in texts.groups.items() if config != "default")
-    units, slices = deep_sweep.targeted_units(alphabet, texts.groups, unit_texts=5)
-    assert [(unit.config, unit.texts) for unit in units] == [("default", 8), ("default", 8), ("default", 1)]
-    assert sorted(text for unit_texts in slices for text in unit_texts) == sorted(shaped)
-    rank = {symbol: index for index, symbol in enumerate(alphabet)}
-    for unit_texts in slices:
-        keys = [(len(text), [rank[ch] for ch in text]) for text in unit_texts]
-        assert keys == sorted(keys)
 
 
 def _write_heads(root, tables: dict[str, table.DecisionTable]) -> None:
@@ -987,34 +595,33 @@ TARGETED_CEILINGS: list[int] = []
 
 
 def _stub_targeted(monkeypatch, summary):
-    """Stub the targeted mode's plan, which records the ceiling it is planned at in TARGETED_CEILINGS and carries it, and its run, which returns `summary`."""
+    """Stub the targeted mode's inputs, its plan, which records the ceiling it is planned at in TARGETED_CEILINGS and carries it, and its run, which returns `summary`."""
     plan = deep_sweep.TargetedPlan(
-        spec=_toy_spec(),
-        glyphs={},
-        texts=deep_sweep.TargetedTexts(
-            groups={config: () for config in conform.SETTLEMENT_CONFIGS},
-            rules={config: 0 for config in conform.SETTLEMENT_CONFIGS},
-            guards={config: 0 for config in conform.SETTLEMENT_CONFIGS},
-        ),
-        units=(),
-        slices=(),
+        spec=toy_spec(),
+        units=0,
+        rules={config: 0 for config in conform.SETTLEMENT_CONFIGS},
+        guards={config: 0 for config in conform.SETTLEMENT_CONFIGS},
+        texts={config: 0 for config in conform.SETTLEMENT_CONFIGS},
         memo_windows=deep_sweep.DEEP_SWEEP_MEMO_WINDOWS,
     )
+    monkeypatch.setattr(deep_sweep, "sweep_inputs", _inputs)
     monkeypatch.setattr(
         deep_sweep,
         "plan_targeted",
-        lambda memo_windows: TARGETED_CEILINGS.append(memo_windows)
+        lambda inputs, memo_windows, rules: TARGETED_CEILINGS.append(memo_windows)
         or dataclasses.replace(plan, memo_windows=memo_windows),
     )
-    monkeypatch.setattr(deep_sweep, "run_targeted", lambda plan, jobs, report_every: (summary, {}))
+    monkeypatch.setattr(
+        deep_sweep, "run_targeted", lambda inputs, plan, jobs, report_every: _answer(summary, peaks={})
+    )
 
 
 def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_rule(
     bench, monkeypatch, capsys
 ):
     """The targeted mode keeps its own green record and refreshes no other. Under it, a build whose only change is a rule outside the settle:bk1-la4 class leaves the mode current, while a changed bk1-la4 rule or certificate makes it due and names its configuration. A red run clears the record it contradicts. `--targeted` takes no `--max-length`."""
-    _write_heads(bench, _toy_tables())
-    _stub_targeted(monkeypatch, {"pass": True, "divergences": 0, "sequences_by_config": {}})
+    _write_heads(bench, toy_tables())
+    _stub_targeted(monkeypatch, {"pass": True, "divergences": 0})
     TARGETED_CEILINGS.clear()
     assert deep_sweep.main(["--targeted", "--status"]) == 1
     assert "never-run" in capsys.readouterr().out
@@ -1024,16 +631,16 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
     assert ac.read_green_record(bench / "deep-sweep-green.json") is None
     assert ac.read_green_record(bench / "conform-green.json") is None
     assert deep_sweep.main(["--targeted", "--status"]) == 0
-    tables = _toy_tables()
+    tables = toy_tables()
     first, _second, third = tables["default"].rules
     tables["default"].rules = (first, _toy_rule("qsFee", None, ("qsFee",), "qsFee.sole.ex-y5"), third)
     _write_heads(bench, tables)
     assert deep_sweep.main(["--targeted", "--status"]) == 0
-    _write_heads(bench, _toy_tables(look4=("qsTea",)))
+    _write_heads(bench, toy_tables(look4=("qsTea",)))
     assert deep_sweep.main(["--targeted", "--status"]) == 1
     assert "settle:bk1-la4[default] (changed)" in capsys.readouterr().out
-    _write_heads(bench, _toy_tables())
-    _stub_targeted(monkeypatch, {"pass": False, "divergences": 1, "sequences_by_config": {}})
+    _write_heads(bench, toy_tables())
+    _stub_targeted(monkeypatch, {"pass": False, "divergences": 1})
     assert deep_sweep.main(["--targeted"]) == 1
     assert ac.read_green_record(bench / "targeted-sweep-green.json") is None
     with pytest.raises(SystemExit, match="drop --max-length"):
@@ -1042,8 +649,8 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
 
 def test_a_targeted_unit_is_priced_as_a_settlement_unit_at_the_stated_ceiling(bench, monkeypatch, capsys):
     """A targeted unit runs in the sweep binary as a settlement unit does, so its plan carries the settlement units' ceiling, DEEP_SWEEP_MEMO_WINDOWS, or the one `AMS_DEEP_SWEEP_MEMO_WINDOWS` states, and each unit is priced at it by `settlement_unit_bytes`, which the plan line and the check line's estimate for every settlement configuration both show."""
-    _write_heads(bench, _toy_tables())
-    _stub_targeted(monkeypatch, {"pass": True, "divergences": 0, "sequences_by_config": {}})
+    _write_heads(bench, toy_tables())
+    _stub_targeted(monkeypatch, {"pass": True, "divergences": 0})
     TARGETED_CEILINGS.clear()
     assert deep_sweep.main(["--targeted"]) == 0
     monkeypatch.setenv(deep_sweep.MEMO_WINDOWS_ENV, "400")
@@ -1062,40 +669,395 @@ def test_a_targeted_unit_is_priced_as_a_settlement_unit_at_the_stated_ceiling(be
     ]
 
 
-def test_the_targeted_units_run_on_threads_and_must_shape_every_planned_text(tmp_path, monkeypatch):
-    """`run_targeted` runs each unit on a thread (`_targeted_unit`), handing it the spec, the facts file it wrote for the font, the font, the unit's configuration, the unit's own texts and the plan's ceiling, and merges each configuration's units, writing its own summary and counting every configuration's texts there. A configuration whose units shaped fewer texts than were planned for it raises before the summary is written."""
-    spec = _toy_spec()
-    texts = deep_sweep.targeted_texts(spec, _toy_tables())
-    units, slices = deep_sweep.targeted_units(conform.spec_alphabet(spec), texts.groups, unit_texts=5)
-    plan = deep_sweep.TargetedPlan(spec, {}, texts, units, slices, 4_321)
-    handed: list = []
-    short: list[str] = []
+def test_a_run_that_ends_cleanly_with_pass_false_is_red(bench, monkeypatch):
+    """The driver exits 0 for a run whose units diverged, so the sweep reads the summary's `pass`, never the exit: a summary that says `pass` false is red, records no green and clears a contradicted one, even when it counts no divergence."""
+    fingerprint = ac.deep_sweep_skip_fingerprint(bench)
+    assert fingerprint is not None
+    ac.record_deep_sweep_green(fingerprint, 5, path=bench / "deep-sweep-green.json")
+    _stub_sweep(monkeypatch, {"pass": False, "divergences": 0})
+    assert deep_sweep.main([]) == 1
+    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
+    assert [outcome for outcome, _ in CHECKS] == ["red"]
 
-    def targeted(spec_, facts, font_path, config, unit_texts, memo_windows, child):
-        assert spec_ is spec and memo_windows == 4_321
-        assert facts.name == "facts.json" and font_path == tmp_path / "Senior-Regular.otf"
-        child.spawned(_process())
-        handed.append((config, unit_texts))
-        shaped = len(unit_texts) - (config in short and unit_texts == slices[0])
-        return conform.ConformanceConfigResult(config=config, sequences=shaped, shaping_runs=shaped), 1
 
-    def exhaustive(*_args, **_kwargs):
-        raise AssertionError("the targeted mode runs no unit of the exhaustive mode")
+def test_a_targeted_run_that_ends_cleanly_with_pass_false_is_red(bench, monkeypatch):
+    """The targeted mode reads the summary's `pass` as the exhaustive sweep does: a summary that says `pass` false is red, records no green and clears a targeted green it contradicts, even when it counts no divergence."""
+    _write_heads(bench, toy_tables())
+    lines = deep_sweep.targeted_lines(bench)
+    assert lines is not None
+    targeted_green = bench / "targeted-sweep-green.json"
+    deep_sweep.record_green(targeted_green, deep_sweep._digest_lines(lines))
+    _stub_targeted(monkeypatch, {"pass": False, "divergences": 0})
+    assert deep_sweep.main(["--targeted"]) == 1
+    assert ac.read_green_record(targeted_green) is None
+    assert [outcome for outcome, _ in CHECKS] == ["red"]
 
-    _thread_sweep(tmp_path, monkeypatch, exhaustive)
-    monkeypatch.setattr(deep_sweep, "_targeted_unit", targeted)
-    summary, peaks = deep_sweep.run_targeted(plan, 2, report_every=60.0)
-    assert sorted(handed) == sorted(zip((unit.config for unit in units), slices))
-    assert summary["pass"] and summary["sequences"] == 17
-    assert summary["sequences_by_config"] == {
-        config: 17 * (config == "default") for config in conform.SETTLEMENT_CONFIGS
+
+def _driver_stubs(monkeypatch, spec: ResolvedSpec, plan, run) -> None:
+    """Stub the inputs, which yield `spec`, the request, and the driver's plan and run, which answer `plan(request)` and `run(request)`."""
+
+    @contextlib.contextmanager
+    def inputs(prefix):
+        yield deep_sweep.SweepInputs(spec, Path("facts.json"), Path("Senior-Regular.otf"))
+
+    monkeypatch.setattr(deep_sweep, "sweep_inputs", inputs)
+    monkeypatch.setattr(
+        sweep_run_exec, "request_document", lambda spec, facts, font, summary, **fields: fields
+    )
+    monkeypatch.setattr(sweep_run_exec, "plan", plan)
+    monkeypatch.setattr(sweep_run_exec, "run", run)
+
+
+def _ran(spec: ResolvedSpec, request: dict, *, texts=None, units: int = 10, targeted=None) -> dict:
+    """The answer to an exhaustive `request` over `spec` that sweeps every text and unit the plan counts and passes, or the whole answer to another run: over `texts`, in `units` units, or with `targeted` counts."""
+    counted = _planned(spec, request)["config_texts"] if texts is None else texts
+    return driver_answer(counted, units, targeted)
+
+
+def _skewed(counts: dict) -> dict:
+    """`counts` with its first configuration's count one higher."""
+    first = next(iter(counts))
+    return {**counts, first: counts[first] + 1}
+
+
+@pytest.mark.parametrize(
+    ("plan", "run", "message"),
+    [
+        (
+            lambda spec, request: {**_planned(spec, request), "config_texts": {"default": 1}},
+            None,
+            r"deep sweep: the plan failed: sweep-run planned other than it was asked to: it planned the configurations \['default'\]",
+        ),
+        (
+            lambda spec, request: {
+                **_planned(spec, request),
+                "config_texts": _skewed(_planned(spec, request)["config_texts"]),
+            },
+            None,
+            r"deep sweep: the plan failed: sweep-run planned the texts .*, not the .* of every length each configuration sweeps",
+        ),
+        (
+            _planned,
+            lambda spec, request: _ran(spec, request, texts={"default": 3}),
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it answered results for \['default'\]",
+        ),
+        (
+            _planned,
+            lambda spec, request: _ran(spec, request, texts=_skewed(_planned(spec, request)["config_texts"])),
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the texts shaped as",
+        ),
+        (
+            _planned,
+            lambda spec, request: _ran(spec, request, units=9),
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the units as 9, not the 10 asked for",
+        ),
+        (
+            _planned,
+            lambda spec, request: _ran(
+                spec,
+                request,
+                targeted={
+                    config: {"rules": 0, "guards": 0, "texts": count}
+                    for config, count in _planned(spec, request)["config_texts"].items()
+                },
+            ),
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the targeted rules, guards and texts as",
+        ),
+        (
+            _planned,
+            lambda spec, request: {
+                **_ran(spec, request),
+                "results": [{"config": config} for config in _planned(spec, request)["config_texts"]],
+                "summary": {"pass": True},
+            },
+            r"deep sweep: the sweep failed: sweep-run answered other than its specification says: its summary holds \['pass'\]",
+        ),
+    ],
+    ids=[
+        "plan-configurations",
+        "plan-texts",
+        "answer-configurations",
+        "answer-texts",
+        "answer-units",
+        "answer-targeted",
+        "answer-without-its-counts",
+    ],
+)
+def test_a_plan_or_an_answer_to_another_sweep_stops_it_and_records_nothing(
+    bench, monkeypatch, plan, run, message
+):
+    """The sweep holds the driver to what it asked for: the plan must count every acceptance configuration, in order, and for each every text of its lengths, or of them every one that holds a trigger letter, as `sweep_run_exec.expected_texts` counts them apart from the driver, and the answer must count the texts and the units the plan counted, name no targeted counts and hold every field an answer has. Either that does not, even an answer whose summary passed, stops the sweep with the mismatch, records no check line and no green, and leaves a green it would have contradicted, as a failed driver does."""
+    spec = _gated_spec(("qsTea",))
+    ran: list[dict] = []
+    _driver_stubs(
+        monkeypatch,
+        spec,
+        lambda request: plan(spec, request),
+        lambda request: ran.append(request) or (run or _ran)(spec, request),
+    )
+    with pytest.raises(SystemExit, match=message):
+        deep_sweep.main([])
+    assert CHECKS == []
+    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
+    assert ac.read_green_record(bench / "conform-green.json") is None
+    assert len(ran) == (0 if run is None else 1)
+
+
+def test_a_sweep_held_to_its_plan_records_its_green(bench, monkeypatch):
+    """The checks that stop a sweep answering another run pass the run that was asked for: a plan and an answer that count every text of every configuration's lengths record the green."""
+    spec = _gated_spec(("qsTea",))
+    _driver_stubs(
+        monkeypatch, spec, lambda request: _planned(spec, request), lambda request: _ran(spec, request)
+    )
+    assert deep_sweep.main([]) == 0
+    assert [outcome for outcome, _ in CHECKS] == ["green"]
+    assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
+
+
+TOY_RULES = {config: int(config == "default") for config in conform.SETTLEMENT_CONFIGS}
+
+
+def _targeted_planned(request: dict, rules=None) -> dict:
+    """The driver's targeted plan over the toy heads: one unit, `default`'s one `settle:bk1-la4` rule (`TOY_RULES`) unless `rules` gives others, and three texts a rule."""
+    counted = TOY_RULES if rules is None else rules
+    targeted = {
+        config: {"rules": count, "guards": 0, "texts": 3 * count} for config, count in counted.items()
     }
-    assert peaks == {"default": 1}
-    assert json.loads((tmp_path / deep_sweep.TARGETED_SUMMARY_NAME).read_text())["sequences"] == 17
-    (tmp_path / deep_sweep.TARGETED_SUMMARY_NAME).unlink()
-    short.append("default")
+    return {
+        "units": [{}],
+        "config_texts": {config: counts["texts"] for config, counts in targeted.items()},
+        "targeted": targeted,
+    }
+
+
+def _targeted_ran(request: dict, targeted=None) -> dict:
+    """The passing answer to a targeted `request` that counts what the plan does, or `targeted` in its place."""
+    counted = _targeted_planned(request)["targeted"] if targeted is None else targeted
+    texts = {config: counts["texts"] for config, counts in counted.items()}
+    return driver_answer(texts, 1, counted)
+
+
+@pytest.mark.parametrize(
+    ("plan", "run", "message"),
+    [
+        (
+            lambda request: _targeted_planned(request, {**TOY_RULES, "default": 2}),
+            None,
+            r"deep sweep: the plan failed: sweep-run planned other than it was asked to: the rules .*, not the .* in the heads",
+        ),
+        (
+            lambda request: {**_targeted_planned(request), "config_texts": {"default": 3}},
+            None,
+            r"deep sweep: the plan failed: sweep-run planned other than it was asked to: it planned the configurations \['default'\]",
+        ),
+        (
+            _targeted_planned,
+            lambda request: _targeted_ran(
+                request,
+                targeted={
+                    **_targeted_planned(request)["targeted"],
+                    "default": {"rules": 1, "guards": 1, "texts": 3},
+                },
+            ),
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it counted the targeted rules, guards and texts as",
+        ),
+        (
+            _targeted_planned,
+            lambda request: _targeted_ran(
+                request, targeted={"default": {"rules": 1, "guards": 0, "texts": 3}}
+            ),
+            r"deep sweep: the sweep failed: sweep-run answered a run other than the one asked for: it answered results for \['default'\]",
+        ),
+    ],
+    ids=["plan-rules", "plan-configurations", "answer-guards", "answer-texts"],
+)
+def test_a_targeted_plan_or_answer_to_another_sweep_stops_it_and_records_nothing(
+    bench, monkeypatch, plan, run, message
+):
+    """The targeted mode holds the driver to what it asked for: the plan must count every settlement configuration, in order, and for each the `settle:bk1-la4` rules in the heads the run is keyed on (`targeted_key`), and the answer the rules, guards and texts the plan counted. Either that does not, even an answer whose summary passed, stops the run with the mismatch and records no check line and no green."""
+    _write_heads(bench, toy_tables())
+    ran: list[dict] = []
+    _driver_stubs(
+        monkeypatch, toy_spec(), plan, lambda request: ran.append(request) or (run or _targeted_ran)(request)
+    )
+    with pytest.raises(SystemExit, match=message):
+        deep_sweep.main(["--targeted"])
+    assert CHECKS == []
+    assert ac.read_green_record(bench / "targeted-sweep-green.json") is None
+    assert len(ran) == (0 if run is None else 1)
+    _driver_stubs(monkeypatch, toy_spec(), _targeted_planned, _targeted_ran)
+    assert deep_sweep.main(["--targeted"]) == 0
+    assert ac.read_green_record(bench / "targeted-sweep-green.json") is not None
+
+
+@pytest.mark.parametrize("targeted", [False, True], ids=["exhaustive", "targeted"])
+def test_a_plan_the_driver_refuses_stops_with_its_message_and_records_nothing(bench, monkeypatch, targeted):
+    """A request the driver refuses at plan time (`sweep_binary.SweepRunError` from `sweep_run_exec.plan`) stops the sweep with the driver's message, as a failed run does, never a traceback, and records nothing."""
+    _write_heads(bench, toy_tables())
+
+    def refused(request):
+        raise deep_sweep.sweep_binary.SweepRunError("a request whose configurations name no roster")
+
+    _driver_stubs(monkeypatch, toy_spec() if targeted else _gated_spec(("qsTea",)), refused, None)
     with pytest.raises(
-        RuntimeError, match=r"deep sweep\[default\]: its targeted units shaped 16 texts, not the 17"
+        SystemExit, match="deep sweep: the plan failed: a request whose configurations name no roster"
     ):
-        deep_sweep.run_targeted(plan, 2, report_every=60.0)
-    assert not (tmp_path / deep_sweep.TARGETED_SUMMARY_NAME).exists()
+        deep_sweep.main(["--targeted"] if targeted else [])
+    assert CHECKS == []
+
+
+def test_a_failed_driver_stops_with_its_message_and_records_nothing(bench, monkeypatch):
+    """A unit that failed or a count that did not add up ends the driver's run with its message (`sweep_binary.SweepRunError`), which stops the sweep with that message, records no check line and leaves the green records as they were."""
+    _stub_plan(monkeypatch)
+
+    def failed(inputs, plan, max_length, jobs, report_every):
+        raise deep_sweep.sweep_binary.SweepRunError("unit 3 of 21 (ss06+ss07, swept whole): boom")
+
+    monkeypatch.setattr(deep_sweep, "run_sweep", failed)
+    with pytest.raises(
+        SystemExit, match=r"deep sweep: the sweep failed: unit 3 of 21 \(ss06\+ss07, swept whole\): boom"
+    ):
+        deep_sweep.main([])
+    assert CHECKS == []
+    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
+
+
+def _unbuilt(error):
+    def ensure_built():
+        raise error
+
+    return ensure_built
+
+
+@pytest.mark.parametrize("targeted", [False, True], ids=["exhaustive", "targeted"])
+def test_a_binary_that_does_not_build_stops_the_sweep_with_its_message_and_records_nothing(
+    bench, monkeypatch, targeted
+):
+    """A sweep binary that does not build stops the sweep as a failed driver does, and a build binary that does not build stops it as refused facts do, each with the build's message in place of a traceback, no check line recorded and no green."""
+    from engine.pipeline import build_exec, spec_load
+    from engine.tools import sweep_binary
+
+    argv = ["--targeted"] if targeted else []
+    _write_heads(bench, toy_tables())
+    spec = toy_spec() if targeted else _gated_spec(("qsTea",))
+    monkeypatch.setattr(spec_load, "load_default_spec", lambda: spec)
+    monkeypatch.setattr(deep_sweep, "build_kern_classes", lambda: bench / "kern-classes.json")
+    monkeypatch.setattr(deep_sweep.run_build, "tables_inputs", lambda: "stamp")
+    monkeypatch.setattr(build_exec, "ensure_built", _unbuilt(build_exec.CompileError("no cargo on PATH")))
+    with pytest.raises(SystemExit, match="deep sweep: the sweep's facts were refused: no cargo on PATH"):
+        deep_sweep.main(argv)
+    monkeypatch.setattr(deep_sweep, "sweep_inputs", _inputs)
+    monkeypatch.setattr(sweep_run_exec, "request_document", lambda *args, **fields: fields)
+    monkeypatch.setattr(deep_sweep, "sweep_triggers", lambda spec: ({}, {}))
+    monkeypatch.setattr(
+        sweep_binary, "ensure_built", _unbuilt(sweep_binary.SweepBuildError("the sweep binary did not build"))
+    )
+    with pytest.raises(SystemExit, match="deep sweep: the plan failed: the sweep binary did not build"):
+        deep_sweep.main(argv)
+    assert CHECKS == []
+    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
+    assert ac.read_green_record(bench / "targeted-sweep-green.json") is None
+
+
+def test_a_sidecar_lost_while_the_sweep_ran_hands_gate_conform_no_green(bench, monkeypatch, capsys):
+    """The refresh of gate:conform's green needs the per-edit sweep's key from before the sweep and the same key after it: a build whose behavior-class sidecar does not read has none (`artifact_cycle.conform_skip_fingerprint` returns None), and two missing keys are no match, so nothing is recorded for gate:conform."""
+    _stub_sweep(monkeypatch, {"pass": True, "divergences": 0})
+    monkeypatch.setattr(deep_sweep, "conform_skip_fingerprint", lambda root, max_length: None)
+    assert deep_sweep.main([]) == 0
+    assert not (bench / "conform-green.json").exists()
+    assert "gate:conform: green too" not in capsys.readouterr().out
+
+
+def test_a_stop_that_reaches_the_driver_ends_the_sweep_with_its_signal(bench, monkeypatch, capsys):
+    """A stop signal that ended the driver's run (`artifact_cycle.CycleStopped`, which `sweep_run_exec.run` raises for the driver's 128 plus the signal, and the stop handler raises for one that reaches this process) ends the sweep with 128 plus the signal's number, saying so, and records nothing."""
+    import signal
+
+    _stub_plan(monkeypatch)
+
+    def stopped(inputs, plan, max_length, jobs, report_every):
+        raise ac.CycleStopped(signal.SIGTERM)
+
+    monkeypatch.setattr(deep_sweep, "run_sweep", stopped)
+    assert deep_sweep.main([]) == 128 + signal.SIGTERM
+    assert (
+        f"stopped by signal {int(signal.SIGTERM)}, every unit's process killed — nothing recorded"
+        in capsys.readouterr().err
+    )
+    assert CHECKS == []
+
+
+def test_the_runs_ask_the_driver_and_return_its_summary_and_peaks(monkeypatch):
+    """`run_sweep` and `run_targeted` hand the driver the deep sweep's request (`driver: deep`, the width, the window ceiling, the report's interval, the summary's name under the build, and the texts: the exhaustive mode's maximum length and each configuration's trigger letters, or the targeted mode over the build's heads at `TARGETED_UNIT_TEXTS`), and return its answer, whose summary the sweep prints with the texts each configuration shaped beside its sequences (`sweep_run_exec.Answer.deep_summary`) and whose peaks it records. `plan_targeted` takes the units and each configuration's rules, guards and texts from the driver's plan."""
+    from engine.tools import sweep_run_exec
+
+    handed: list[dict] = []
+    monkeypatch.setattr(
+        sweep_run_exec,
+        "request_document",
+        lambda spec, facts, font, summary, **fields: {"summary": summary, **fields},
+    )
+    answer = {**driver_answer({"default": 5, "ss03": 2}, 4), "peaks": {"default": 11}, "width": 2}
+    monkeypatch.setattr(sweep_run_exec, "run", lambda request: handed.append(request) or answer)
+    inputs = deep_sweep.SweepInputs(cast(ResolvedSpec, None), Path("facts.json"), Path("font.otf"))
+    plan = dataclasses.replace(
+        _plan(4), letters={"ss03": frozenset("\ue652")}, memo_windows=9, texts={"default": 5, "ss03": 2}
+    )
+    ran = deep_sweep.run_sweep(inputs, plan, 6, 2, report_every=30.0)
+    assert ran.passed
+    summary, peaks = ran.deep_summary(), ran.peaks
+    assert summary == {
+        "sequences": 5,
+        "sequences_by_config": {"default": 5, "ss03": 2},
+        "shaping_runs": 14,
+        "divergences": 0,
+        "pass": True,
+        "notes": [],
+    }
+    assert list(summary) == [
+        "sequences",
+        "sequences_by_config",
+        "shaping_runs",
+        "divergences",
+        "pass",
+        "notes",
+    ]
+    assert peaks == {"default": 11}
+    (request,) = handed
+    assert (request["driver"], request["jobs"], request["memo_windows"], request["report_seconds"]) == (
+        "deep",
+        2,
+        9,
+        30.0,
+    )
+    assert request["texts"] == {"kind": "exhaustive", "max_length": 6, "triggers": {"ss03": [0xE652]}}
+    assert request["summary"] == deep_sweep.run_build.OUT_DIR / deep_sweep.SUMMARY_NAME
+    counts = {
+        config: {"rules": 2, "guards": int(config == "default"), "texts": 30}
+        for config in conform.SETTLEMENT_CONFIGS
+    }
+    monkeypatch.setattr(
+        sweep_run_exec,
+        "plan",
+        lambda request: handed.append(request)
+        or {
+            "units": [{}] * 6,
+            "config_texts": {config: 30 for config in conform.SETTLEMENT_CONFIGS},
+            "targeted": counts,
+        },
+    )
+    targeted = deep_sweep.plan_targeted(inputs, 9, {config: 2 for config in conform.SETTLEMENT_CONFIGS})
+    assert (targeted.units, targeted.guards["default"], targeted.texts["ss03"], targeted.memo_windows) == (
+        6,
+        1,
+        30,
+        9,
+    )
+    assert handed[-1]["texts"] == {
+        "kind": "targeted",
+        "build": str(deep_sweep.run_build.OUT_DIR),
+        "unit_texts": deep_sweep.TARGETED_UNIT_TEXTS,
+    }
+    answer = driver_answer({config: 30 for config in conform.SETTLEMENT_CONFIGS}, 6, counts)
+    assert deep_sweep.run_targeted(inputs, targeted, 3, report_every=30.0).targeted == counts
+    assert handed[-1]["summary"] == deep_sweep.run_build.OUT_DIR / deep_sweep.TARGETED_SUMMARY_NAME
+    assert handed[-1]["jobs"] == 3
