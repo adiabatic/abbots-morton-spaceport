@@ -251,11 +251,11 @@ class BuildSources:
 def crate_glyph_chain(
     spec: ResolvedSpec, tables_dir: Path, configs: Sequence[str], inputs: str
 ) -> glyph_chain_exec.Ran:
-    """Run the glyph chain alone in the build crate (`ams-build glyph-chain`, through `glyph_chain_exec.run`) over `configs`' tables under `tables_dir`, whose windows heads carry the stamp `inputs`, as a `--gates-only` pass runs it for its defect gates: the glyph minting, the kern stage and the defect gates under the reviewed allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs) with every kerned break at its kerned offset, with the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`). It writes no file. A build and a `--kern-only` pass run the same chain inside the after-tables run (`_run_glyph_chain`). The allow-list is in no stamp and no fingerprint component, so blessing a signature re-runs the gates without a rebuild."""
+    """Run the glyph chain alone in the build crate (`ams-build glyph-chain`, through `glyph_chain_exec.run`) over `configs`' tables under `tables_dir`, and `every-set`'s after them where a build over them makes one (`every_set.tables`), whose windows heads carry the stamp `inputs`, as a `--gates-only` pass runs it for its defect gates: the glyph minting, the kern stage and the defect gates under the reviewed allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs) with every kerned break at its kerned offset, with the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`). It writes no file. A build and a `--kern-only` pass run the same chain inside the after-tables run (`_run_glyph_chain`). The allow-list is in no stamp and no fingerprint component, so blessing a signature re-runs the gates without a rebuild."""
     request = glyph_chain_exec.request_document(
         spec,
         tables_dir,
-        configs,
+        every_set.tables(configs),
         inputs,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
         allow=defects.read_allow(CONTACT_ALLOW_YAML),
@@ -337,16 +337,17 @@ def imports_digest(tables: Mapping[str, tuple]) -> str:
 
 
 def serialized_tables(out_dir: Path, inputs: str) -> dict[str, DecisionTable] | None:
-    """Return every settlement configuration's decision table as the build left it under `out_dir`, without the window rows, read from its head file through its windows head (`table.read_windows_head`), or None if any head or head file is missing, unreadable, not what the head records, or was written from sources other than the ones `inputs` names. A partial set is never returned, since it would sweep some configurations against tables the runes on disk no longer produce."""
+    """Return every settlement configuration's decision table as the build left it under `out_dir`, without the window rows, read from its head file through its windows head (`table.read_windows_head`), or None if any head or head file is missing, unreadable, not what the head records, or was written from sources other than the ones `inputs` names, that of the table `every-set` among them where a build makes one, whose table is not returned since it is no configuration's. A partial set is never returned, since it would sweep some configurations against tables the runes on disk no longer produce."""
     tables: dict[str, DecisionTable] = {}
-    for config in conform.SETTLEMENT_CONFIGS:
+    for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
         try:
             stamp, decision = table_module.read_windows_head(out_dir, config)
         except OSError, ValueError:
             return None
         if stamp != inputs:
             return None
-        tables[config] = decision
+        if config != every_set.TABLE:
+            tables[config] = decision
     return tables
 
 
@@ -407,15 +408,16 @@ def _put_back(out_dir: Path, taken: _TakenBack) -> None:
 
 
 def _record_pools(answer: run_build_exec.Answer) -> None:
-    """Record what the processes of a run held, one observation a pool (`cycle_timings.record_pool`): under `REPLAY_POOL_UNIT`, for a replay that walked any text, its kernel's resident peak divided by the walks it ran at once, since they are threads of that one process and no figure per walk exists; and under `DRIVER_POOL_UNIT`, for a run that passed, the peak footprint of the build's own process, or its resident peak where the footprint does not read."""
-    replay, driver = answer.peaks.get("replay"), answer.peaks.get("driver")
-    if replay and replay["resident"] is not None:
-        record_pool(
-            REPLAY_POOL_UNIT,
-            width=replay["walks"],
-            worker_peaks={"per walk": replay["resident"] // replay["walks"]},
-            controller_peak_bytes=peak_rss_self_bytes(),
-        )
+    """Record what the processes of a run held, one observation a pool (`cycle_timings.record_pool`): under `REPLAY_POOL_UNIT`, for a replay that walked any text, its kernel's resident peak divided by the walks it ran at once, since they are threads of that one process and no figure per walk exists, and the same of the kernel that replayed the combinations of the stylistic sets, whose walks take the same width; and under `DRIVER_POOL_UNIT`, for a run that passed, the peak footprint of the build's own process, or its resident peak where the footprint does not read."""
+    driver = answer.peaks.get("driver")
+    for replay in (answer.peaks.get("replay"), answer.peaks.get(every_set.COMBINATIONS)):
+        if replay and replay["resident"] is not None:
+            record_pool(
+                REPLAY_POOL_UNIT,
+                width=replay["walks"],
+                worker_peaks={"per walk": replay["resident"] // replay["walks"]},
+                controller_peak_bytes=peak_rss_self_bytes(),
+            )
     if answer.red is not None or not driver:
         return
     footprint = driver["footprint"]

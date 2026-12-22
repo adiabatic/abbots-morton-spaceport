@@ -686,16 +686,16 @@ def moved_inputs_note(record: dict | None, current: dict[str, str], limit: int =
 
 
 def table_head_names() -> list[str]:
-    """Every settlement configuration's windows head and head file (`table.windows_head_path`, `table.windows_head_file`), which `build_artifacts_present` requires beside `BUILD_ARTIFACT_NAMES`, so a configuration whose head is missing reads as a missing build."""
-    from engine.pipeline import conform
+    """The windows head and head file of every table a build makes (`table.windows_head_path`, `table.windows_head_file`), the settlement configurations' and `every-set`'s where a build makes it (`every_set.tables`), which `build_artifacts_present` requires beside `BUILD_ARTIFACT_NAMES`, so a table whose head is missing reads as a missing build."""
+    from engine.pipeline import conform, every_set
     from engine.pipeline import table as table_module
 
     return [
         path.name
-        for config in conform.SETTLEMENT_CONFIGS
+        for name in every_set.tables(conform.SETTLEMENT_CONFIGS)
         for path in (
-            table_module.windows_head_path(Path(), config),
-            table_module.windows_head_file(Path(), config),
+            table_module.windows_head_path(Path(), name),
+            table_module.windows_head_file(Path(), name),
         )
     ]
 

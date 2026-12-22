@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, kernel_exec, table
+from engine.pipeline import build_exec, every_set, kernel_exec, table
 from engine.pipeline.model import ResolvedSpec
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
@@ -87,11 +87,11 @@ def request_document(
     kern_classes: Path | None,
     output: Path,
 ) -> dict[str, Any]:
-    """The request for the facts of `font` at `output`, over `configs`' tables under `tables_dir` stamped `inputs` and the kern assignment at `kern_classes` (None for none), as the module docstring says."""
+    """The request for the facts of `font` at `output`, over `configs`' tables under `tables_dir`, with `every-set`'s after them where a build over them makes it (`every_set.tables`), since the font then holds cells only a combination of the stylistic sets reaches, all stamped `inputs` and the kern assignment at `kern_classes` (None for none), as the module docstring says."""
     return {
         "format": REQUEST_FORMAT,
         "inputs": inputs,
-        "tables": tables_field(tables_dir, configs),
+        "tables": tables_field(tables_dir, every_set.tables(configs)),
         "cosmetic": cosmetic_field(spec),
         "font": str(font),
         "kern_classes": None if kern_classes is None else str(kern_classes),

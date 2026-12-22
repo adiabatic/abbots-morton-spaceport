@@ -3954,10 +3954,12 @@ def test_moved_inputs_note_names_changed_new_and_gone():
     assert note.endswith("and 4 more")
 
 
-def test_build_artifacts_present(tmp_path):
+@pytest.mark.parametrize("asked", [False, True])
+def test_build_artifacts_present(tmp_path, monkeypatch, asked):
     """The plain skip's predicate needs every gate summary, every artifact the corpus build reads, the kern inventory and the behavior classes, which only a build writes, and every settlement configuration's windows head and head file, so a missing gate summary alone fails it, and so does a missing inventory, a missing sidecar or a missing head. A gates-only rerun is planned on `gates_only_base_present` instead."""
-    from engine.pipeline import conform
+    from engine.pipeline import conform, every_set
 
+    monkeypatch.setattr(every_set, "ASKED", asked)
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
     names = [
@@ -3965,7 +3967,8 @@ def test_build_artifacts_present(tmp_path):
         *ac.BUILD_ARTIFACT_NAMES,
         *ac.table_head_names(),
     ]
-    assert len(ac.table_head_names()) == 2 * len(conform.SETTLEMENT_CONFIGS)
+    assert len(ac.table_head_names()) == 2 * (len(conform.SETTLEMENT_CONFIGS) + asked)
+    assert ("windows-every-set.head.json.gz" in names) is asked
     assert "windows-default.tsv.gz.head" in names and "windows-default.head.json.gz" in names
     assert not ac.build_artifacts_present(tmp_path)
     for name in names:

@@ -19,6 +19,7 @@ import pytest
 from engine.pipeline import (
     build_lock,
     conform,
+    every_set,
     fingerprint,
     fixtures,
     glyph_chain_exec,
@@ -343,6 +344,20 @@ def test_a_green_vouches_for_the_fonts_on_disk_as_it_is_recorded(monkeypatch, tm
         ),
         (
             _answered(
+                peaks={
+                    "replay": {"walks": 3, "resident": 900, "footprint": 800},
+                    "combinations": {"walks": 2, "resident": 1000, "footprint": 800},
+                    "driver": {"resident": 70, "footprint": 60},
+                }
+            ),
+            [
+                (run_build.REPLAY_POOL_UNIT, 3, {"per walk": 300}, "resident"),
+                (run_build.REPLAY_POOL_UNIT, 2, {"per walk": 500}, "resident"),
+                (run_build.DRIVER_POOL_UNIT, 1, {"driver": 60}, "footprint"),
+            ],
+        ),
+        (
+            _answered(
                 _red("glyph_chain"),
                 peaks={
                     "replay": {"walks": 2, "resident": 900, "footprint": None},
@@ -352,7 +367,7 @@ def test_a_green_vouches_for_the_fonts_on_disk_as_it_is_recorded(monkeypatch, tm
             [(run_build.REPLAY_POOL_UNIT, 2, {"per walk": 450}, "resident")],
         ),
     ],
-    ids=["whole", "nothing walked", "red"],
+    ids=["whole", "nothing walked", "every-set", "red"],
 )
 def test_a_bare_run_records_what_its_processes_held(monkeypatch, tmp_path, answer, recorded):
     """The replay's kernel is recorded a walk, wherever one walked, and the build's own process where the run passed, under the units `make job-costs` reads."""
@@ -1802,6 +1817,29 @@ class TestGatesOnly:
         with pytest.raises(SystemExit) as error:
             run_build_gates.run_gates_only(out_dir=tmp_path)
         assert "joins-ss06.tsv is missing or unreadable" in str(error.value)
+
+    @pytest.mark.parametrize("asked", [False, True])
+    def test_it_needs_the_join_table_of_every_set_from_a_build_that_makes_it(
+        self, monkeypatch, tmp_path, asked
+    ):
+        """The defect gates of a build that makes the table `every-set` read its join table with the configurations', so such a build without it is only partly on disk. A build that makes no such table has none, and the pass runs over it."""
+        monkeypatch.setattr(every_set, "ASKED", asked)
+        ran = self._reuse(monkeypatch, {"default": "decision"})
+        self._build(monkeypatch, tmp_path, ran)
+        self._summary(tmp_path)
+
+        def read(path):
+            if path.name == "joins-every-set.tsv":
+                raise OSError("absent")
+            return f"joins {path.name}"
+
+        monkeypatch.setattr(run_build.table_module, "read_join_tsv", read)
+        base = run_build_gates.gates_only_base(tmp_path, "fp")
+        if asked:
+            assert isinstance(base, str) and "joins-every-set.tsv is missing or unreadable" in base
+        else:
+            assert isinstance(base, run_build_gates.GatesOnlyBase)
+            assert base.tables == {"default": ("decision", "joins joins-default.tsv")}
 
     @pytest.mark.parametrize("missing", [None, "stamp", "font", "glyph-facts", "summary", "joins"])
     def test_the_cycle_plans_a_rerun_over_exactly_the_builds_this_pass_accepts(

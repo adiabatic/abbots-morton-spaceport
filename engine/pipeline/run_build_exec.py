@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,6 +46,7 @@ ANSWER_KEYS = (
     "pending",
 )
 RED_KEYS = ("stage", "class", "bucket", "message", "issues")
+# A run asked for the table `every-set` may give one more (`every_set.peaks_keys`).
 PEAKS_KEYS = ("outgoing", "tables", "replay", "witnesses", "walks", "driver")
 PEAK_KEYS = ("resident", "footprint")
 # What a stage came to, as an answer names it.
@@ -136,7 +137,7 @@ def replay_threads(stated: int | None) -> int:
 
 
 def core_bound_threads(count: int) -> int:
-    """Return the width of a stage that takes one configuration a thread, holds nothing the memory-derived widths account for, and is bound by its CPU: `count`, capped at the cores this process may run on, and at least one. It sizes the witness stage, one kernel with a thread a configuration, and the shipped-order walks, each a single-threaded kernel that holds the rules and labels and streams the rows, 0.105 GB resident, a small fraction of the table build's peak. `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it: that setting exists to keep the table build out of swap."""
+    """Return the width of a stage that takes one table a thread, a configuration's or `every-set`'s, holds nothing the memory-derived widths account for, and is bound by its CPU: `count`, capped at the cores this process may run on, and at least one. It sizes the witness stage, one kernel with a thread a table, and the shipped-order walks, each a single-threaded kernel that holds the rules and labels and streams the rows, 0.105 GB resident, a small fraction of the table build's peak. `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it: that setting exists to keep the table build out of swap."""
     return max(1, min(count, usable_cores()))
 
 
@@ -187,7 +188,7 @@ def request_document(
     shared = {key: tables[key] for key in ("kernel", "relink_lock", "spec")}
     modes = list(kernel_exec.settlement_flags())
     walks = replay_threads(replay_width)
-    per_configuration = core_bound_threads(len(configs))
+    per_table = core_bound_threads(len(every_set.tables(configs)))
     after = after_tables_exec.request_document(
         spec,
         directory,
@@ -216,7 +217,7 @@ def request_document(
             "runes": dict(runes),
             "max_length": REPLAY_MAX_LENGTH,
             "shipped": None,
-            "threads": {"replay": walks, "witnesses": per_configuration, "walks": per_configuration},
+            "threads": {"replay": walks, "witnesses": per_table, "walks": per_table},
             "modes": modes,
             "seconds": limits(
                 replay=kernel_exec.replay_timeout(
@@ -236,10 +237,17 @@ def request_document(
 
 
 def _seconds(request: Mapping[str, Any]) -> float:
-    """How long a run may take before it is stopped: every limit its request states one after another, the walks' as often as there are configurations. No run comes near it, since each part ends itself at its own."""
+    """How long a run may take before it is stopped: every limit its request states one after another, the walks' as often as there are tables, and the replay's twice when the request asks for `every-set`, whose combinations a second kernel replays. No run comes near it, since each part ends itself at its own."""
     sections = [request[name]["seconds"] for name in ("outgoing", "tables", "gates") if request[name]]
-    walks = request["gates"]["seconds"]["walk"] * len(request["gates"]["configs"])
-    return sum(sum(section.values()) for section in sections) + walks + request["seconds"]["chain"]
+    gates = request["gates"]
+    walks = gates["seconds"]["walk"] * len(every_set.tables(gates["configs"]))
+    combinations = gates["seconds"]["replay"] if gates.get("every_set") else 0.0
+    return (
+        sum(sum(section.values()) for section in sections)
+        + walks
+        + combinations
+        + request["seconds"]["chain"]
+    )
 
 
 def _refuse(answered: object) -> RunBuildError:
@@ -263,12 +271,13 @@ def _are_peaks(value: object, *counts: str) -> bool:
     )
 
 
-def _are_a_runs_peaks(peaks: object) -> bool:
+def _are_a_runs_peaks(peaks: object, configs: Sequence[str]) -> bool:
     return (
         isinstance(peaks, dict)
-        and tuple(peaks) == PEAKS_KEYS
+        and tuple(peaks) == every_set.peaks_keys(PEAKS_KEYS, peaks, configs)
         and all(peaks[key] is None or _are_peaks(peaks[key]) for key in ("outgoing", "tables", "witnesses"))
         and (peaks["replay"] is None or _are_peaks(peaks["replay"], "walks"))
+        and (every_set.COMBINATIONS not in peaks or _are_peaks(peaks[every_set.COMBINATIONS], "walks"))
         and isinstance(peaks["walks"], dict)
         and all(_are_peaks(walk) for walk in peaks["walks"].values())
         and _are_peaks(peaks["driver"])
@@ -311,7 +320,7 @@ def decode_answer(stdout: bytes, directory: Path) -> Answer:
         or (red is not None and answer["pending"] is not None)
         or not isinstance(answer["lines"], list)
         or not all(isinstance(line, str) for line in answer["lines"])
-        or not _are_a_runs_peaks(answer["peaks"])
+        or not _are_a_runs_peaks(answer["peaks"], configs)
     ):
         raise _refuse(stdout.decode(errors="replace"))
     if red is None:

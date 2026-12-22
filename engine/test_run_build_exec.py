@@ -27,7 +27,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.test_glyph_chain_exec import kernable_spec
-from engine.tools import memory_budget
+from engine.tools import memory_budget, sweep_facts_exec
 
 DIGEST = "a" * 64
 
@@ -661,6 +661,8 @@ class TestTheTableThatIsNoConfiguration:
     def test_a_request_that_asks_for_it_asks_for_all_of_it_and_its_answer_says_so(
         self, monkeypatch, request_over_the_mini
     ):
+        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 1)
+        monkeypatch.setenv("AMS_KERNEL_THREADS", "1")
         plain = request_over_the_mini()
         monkeypatch.setattr(every_set, "ASKED", True)
         request = request_over_the_mini()
@@ -676,11 +678,78 @@ class TestTheTableThatIsNoConfiguration:
         }
         assert request == plain
         summary = {**SUMMARY, "every_set_rules": 4}
-        passed = decoded(run_answer(ships=every_set.TABLE, summary=summary))
+        shipped = {"ships": every_set.TABLE, "summary": summary}
+        passed = decoded(run_answer(**shipped))
         assert passed.red is None and passed.summary == summary
         for answer in (run_answer(summary=summary), run_answer(ships=every_set.TABLE)):
             with pytest.raises(run_build_exec.RunBuildError):
                 decoded(answer)
+        # A red run made no font, and says of none that it shipped.
+        red = red_of("replay", "ReplayDisagreement")
+        assert decoded(run_answer(red)).red is not None
+        with pytest.raises(run_build_exec.RunBuildError, match="was asked to ship None"):
+            decoded(run_answer(red, ships=every_set.TABLE))
+
+    def test_the_second_replays_peaks_are_taken_from_a_run_that_was_asked(self, monkeypatch):
+        """They stand after the first replay's, in its form, and a run that walked no text of a combination gives none."""
+
+        def answered(**peaks: Any) -> run_build_exec.Answer:
+            first, last = list(PEAKS.items())[:3], list(PEAKS.items())[3:]
+            shipped = {"ships": every_set.TABLE, "summary": {**SUMMARY, "every_set_rules": 4}}
+            return decoded(
+                run_answer(
+                    peaks=dict([*first, *peaks.items(), *last]), **(shipped if every_set.ASKED else {})
+                )
+            )
+
+        walked = {"walks": 2, **HELD}
+        with pytest.raises(run_build_exec.RunBuildError):
+            answered(combinations=walked)
+        monkeypatch.setattr(every_set, "ASKED", True)
+        assert answered().peaks == PEAKS
+        assert answered(combinations=walked).peaks["combinations"] == walked
+        for wrong in (None, HELD, {"walks": 0, **HELD}):
+            with pytest.raises(run_build_exec.RunBuildError):
+                answered(combinations=wrong)
+        misplaced = {**PEAKS, "combinations": walked}
+        with pytest.raises(run_build_exec.RunBuildError):
+            decoded(
+                run_answer(peaks=misplaced, ships=every_set.TABLE, summary={**SUMMARY, "every_set_rules": 4})
+            )
+
+    def test_a_run_that_makes_it_has_a_thread_for_it_and_the_time_its_checks_take(
+        self, monkeypatch, request_over_the_mini
+    ):
+        """The checks that take a table a thread have one more, and the limit of the whole run holds its walk and the second replay."""
+        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 64)
+        plain = request_over_the_mini()
+        configs = len(conform.SETTLEMENT_CONFIGS)
+        assert plain["gates"]["threads"]["witnesses"] == plain["gates"]["threads"]["walks"] == configs
+        limit = run_build_exec._seconds(plain)
+        monkeypatch.setattr(every_set, "ASKED", True)
+        request = request_over_the_mini()
+        threads, seconds = request["gates"]["threads"], request["gates"]["seconds"]
+        assert threads["witnesses"] == threads["walks"] == configs + 1
+        assert run_build_exec._seconds(request) == limit + seconds["walk"] + seconds["replay"]
+
+    def test_the_facts_of_a_sweep_read_it(self, monkeypatch, tmp_path):
+        """The font holds cells that only a combination of the stylistic sets reaches, which no configuration's table names."""
+
+        def tables() -> list[str]:
+            request = sweep_facts_exec.request_document(
+                fixtures.mini_spec(),
+                tmp_path,
+                conform.SETTLEMENT_CONFIGS,
+                "stamp",
+                tmp_path / "font.otf",
+                None,
+                tmp_path / "facts.json",
+            )
+            return [entry["config"] for entry in request["tables"]]
+
+        assert tables() == list(conform.SETTLEMENT_CONFIGS)
+        monkeypatch.setattr(every_set, "ASKED", True)
+        assert tables() == [*conform.SETTLEMENT_CONFIGS, every_set.TABLE]
 
     def test_a_run_over_fewer_tables_is_never_asked_for_it(self, monkeypatch):
         monkeypatch.setattr(every_set, "ASKED", True)

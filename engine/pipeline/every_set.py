@@ -2,12 +2,12 @@
 
 `ASKED` turns all of it on together, for a build of the whole settlement set (`asked`): the table build makes, commits, reuses and cleans up the table with the others (`tables`' `every_set`), the gates hold it to its head and walk it (`gates`' `every_set`), the glyph chain reads it after the configurations' tables, and the emission ships it (`chain.emit.ships`). The binary refuses some of these without the others, and with none of them it answers and writes what it does for the configurations alone. `configs` and `settlement_configs` keep naming the configurations.
 
-The summary of the emission names the table's rules apart from the configurations' (`every_set_rules`), and `summary_taken` holds it to that. `ships_taken` holds an answer to what was asked, in both directions: an answer that says a table was shipped when none was asked for, and one that says nothing when it was, are each refused, so a field left out of a request cannot ship the other kind of font unseen.
+The answer of a run gives what its second replay kernel held, the one that walks the combinations, as `peaks.combinations` (`COMBINATIONS`), which `run_build_exec` takes from a run that was asked and from no other. The summary of the emission names the table's rules apart from the configurations' (`every_set_rules`), and `summary_taken` holds it to that. `ships_taken` holds an answer to what was asked, in both directions: an answer that says a table was shipped when none was asked for, and one that says nothing when it was, are each refused, so a field left out of a request cannot ship the other kind of font unseen.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from engine.pipeline import conform
@@ -15,6 +15,8 @@ from engine.pipeline import conform
 TABLE = "every-set"
 # The summary's count of the table's rules.
 RULES = "every_set_rules"
+# The key of a run's `peaks` after `replay`, for the kernel that replays the combinations of the stylistic sets.
+COMBINATIONS = "combinations"
 ASKED = False
 
 
@@ -38,13 +40,21 @@ def emission(configs: Sequence[str]) -> dict[str, str]:
     return {"ships": TABLE} if asked(configs) else {}
 
 
+def peaks_keys(keys: Sequence[str], peaks: Mapping[str, Any], configs: Sequence[str]) -> tuple[str, ...]:
+    """The keys `peaks` of a run over `configs` must have, `keys` being those of a run that was not asked: with `COMBINATIONS` after the replay's when it was asked and `peaks` has it, since a run gives it only once that replay has walked texts and found nothing."""
+    if not asked(configs) or COMBINATIONS not in peaks:
+        return tuple(keys)
+    after = list(keys).index("replay") + 1
+    return (*keys[:after], COMBINATIONS, *keys[after:])
+
+
 def ships_taken(
     answer: dict[str, Any], configs: Sequence[str], refuse: Callable[[str], Exception]
 ) -> dict[str, Any]:
-    """`answer`, of a run over `configs`, without its `ships`, once that says what was asked for. Raises what `refuse` makes of the message for one that does not."""
+    """`answer`, of a run over `configs`, without its `ships`, once that says what was asked for. A run that made no font, a red one or one the sources refused, has no `summary` and ships nothing, so its answer names no table whatever was asked. Raises what `refuse` makes of the message for one that does not say so."""
     shipped = answer.get("ships")
-    wanted = TABLE if asked(configs) else None
-    if shipped != wanted or ("ships" in answer) is not asked(configs):
+    wanted = TABLE if asked(configs) and answer.get("summary") is not None else None
+    if shipped != wanted or ("ships" in answer) is not (wanted is not None):
         raise refuse(f"the run was asked to ship {wanted!r} and answered that it shipped {shipped!r}")
     return {key: value for key, value in answer.items() if key != "ships"}
 
@@ -56,9 +66,7 @@ def summary_taken(
     return counted_apart(summary, asked(configs), refuse)
 
 
-def counted_apart(
-    summary: dict[str, Any], given: bool, refuse: Callable[[str], Exception]
-) -> dict[str, Any]:
+def counted_apart(summary: dict[str, Any], given: bool, refuse: Callable[[str], Exception]) -> dict[str, Any]:
     """`summary`, a glyph chain's, without its `every_set_rules`, a count that is there exactly when the chain was given the table. Raises what `refuse` makes of the message for one that is not so."""
     rules = summary.get(RULES)
     if (RULES in summary) is not given or (given and (type(rules) is not int or rules < 0)):
