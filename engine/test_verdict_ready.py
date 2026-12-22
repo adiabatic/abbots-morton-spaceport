@@ -20,7 +20,7 @@ import pytest
 
 from engine.review import snapshot_exec, status
 from engine.review.status import compute_status
-from engine.tools import sweep_binary, verdict_ready
+from engine.tools import crate_build, sweep_binary, verdict_ready
 
 REPO = Path(__file__).resolve().parent.parent
 STAMP = "2026-07-17T20:24:44Z"
@@ -279,7 +279,9 @@ def _fake_binary(directory: Path, script: str, monkeypatch) -> None:
     fake.write_text(f"#!/bin/sh\ncat > /dev/null\n{script}\n", encoding="utf-8")
     fake.chmod(0o755)
     monkeypatch.setattr(sweep_binary, "BINARY", fake)
-    sweep_binary.stamp_path().write_text(sweep_binary.sources_digest() + "\n", encoding="utf-8")
+    sweep_binary.stamp_path().write_text(
+        crate_build.record_text(fake, sweep_binary.sources_digest()), encoding="utf-8"
+    )
 
 
 def _cannot_answer(case: str, tmp_path: Path, monkeypatch) -> tuple[str, str, TextIO | None]:
@@ -692,7 +694,9 @@ def test_the_review_servers_status_serves_the_binarys_answer_and_the_not_checked
     fake.parent.mkdir()
     fake.write_text("#!/bin/sh\ncat > /dev/null\necho 'not json'\n", encoding="utf-8")
     fake.chmod(0o755)
-    fake.with_name(".ams-sweep.sources").write_text(sweep_binary.sources_digest() + "\n", encoding="utf-8")
+    crate_build.record_path(fake).write_text(
+        crate_build.record_text(fake, sweep_binary.sources_digest()), encoding="utf-8"
+    )
     for patch, remedy in (
         ({"stamp": str(stale)}, status.BUILD_REMEDY),
         ({"lock": str(lock_path)}, status.BUSY_REMEDY),

@@ -32,14 +32,14 @@ CRATE_PROTOCOL_FILES = (
     "sweep-rs/src/pyform.rs",
     "sweep-rs/src/store_lock.rs",
 )
-# The modules the server's /status runs beside `status.py`, under `review_dir`'s parent: the table-diff components' computation (`status.table_diff_inputs`: the fingerprint, the current snapshot's record and the accept sweep's record), what git says of the pointer (`snapshot.git_facts`), and the sweep binary's staleness check and spawn (`sweep_binary.require_current`, which hashes the HarfBuzz pin through `harfbuzz_source`, and `snapshot_exec.run`, which reads the answer). The rows themselves are the sweep binary's, which /status spawns afresh each time, so the digest leaves the crate to the binary's own staleness check. `STATUS_TOOL_MODULES` names the two of them under `review_dir`'s parent's `tools/`. engine/test_landing.py walks `status.py`'s imports and keeps the two lists and their reasoned exceptions exact.
+# The modules the server's /status runs beside `status.py`, under `review_dir`'s parent: the table-diff components' computation (`status.table_diff_inputs`: the fingerprint, the current snapshot's record and the accept sweep's record), what git says of the pointer (`snapshot.git_facts`), and the sweep binary's staleness check and spawn (`sweep_binary.require_current`, which hashes the binary and its sources through `crate_build` and the HarfBuzz pin through `harfbuzz_source`, and `snapshot_exec.run`, which reads the answer). The rows themselves are the sweep binary's, which /status spawns afresh each time, so the digest leaves the crate to the binary's own staleness check. `STATUS_TOOL_MODULES` names those under `review_dir`'s parent's `tools/`. engine/test_landing.py walks `status.py`'s imports and keeps the two lists and their reasoned exceptions exact.
 STATUS_MODULES = (
     "pipeline/fingerprint.py",
     "review/snapshot.py",
     "review/snapshot_exec.py",
     "review/sweep_record.py",
 )
-STATUS_TOOL_MODULES = ("harfbuzz_source.py", "sweep_binary.py")
+STATUS_TOOL_MODULES = ("crate_build.py", "harfbuzz_source.py", "sweep_binary.py")
 # The modules the server answers its other routes from, under `review_dir`: the kerning view's routes and the block writer they write through. They take no part in the land, but a server running an older copy of one, or of a module one runs, would answer the app with it until the cycle restarted it, so the digest covers them and the trees they run (`served_paths`).
 SERVED_MODULES = ("kern_routes.py", "kern_writer.py")
 REPORT_NAME = "land-report.json"

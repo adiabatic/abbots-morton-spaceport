@@ -1,8 +1,8 @@
 """Build and spawn `ams-sweep` (`engine/sweep-rs`), the Rust binary of the font-versus-settlement sweeps, of the review corpus build, of the accepted snapshot and the accept's sweep, and of the `data-expect` pin checker. Its `main.rs` lists the subcommands and what each reads and writes. This module is the build-and-spawn half every caller of the binary shares; the callers hold their subcommands' requests and answers: `engine/tools/sweep_run_exec.py` the sweep driver's, `engine/tools/sweep_exec.py` `shape`'s, `engine/review/review_corpus.py` the review corpus build's, `engine/review/snapshot_exec.py` the snapshot's take, load and install and the accept's sweep, and `engine/tools/pins_exec.py` the pin checker's `check-pins`, `check-texts` and `parse-glyph-names`.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait on a build (the review server's readiness check), gives up after `lock_timeout` seconds with `SweepBusyError`. A caller that starts the binary with a `subprocess.Popen` of its own, as the artifact cycle starts the land (`artifact_cycle._do_land`), holds the lock shared for that spawn through `spawn_held`. A build stamps the binary with the digest of what it was built from (`sources_digest`, `stamp_path`), so a caller that must build nothing (a dry run, the review server) asks `require_current` whether the binary on disk is the one its sources build, and refuses with `SweepStaleError`, naming `make sweep-build`, when it is not. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait on a build (the review server's readiness check), gives up after `lock_timeout` seconds with `SweepBusyError`. A caller that starts the binary with a `subprocess.Popen` of its own, as the artifact cycle starts the land (`artifact_cycle._do_land`), holds the lock shared for that spawn through `spawn_held`. `cargo_build` builds through `crate_build.build`, which never takes a source's modification time for its content, and leaves a record beside the binary of the binary and of what it was built from (`sources_digest`, `stamp_path`), so a caller that must build nothing (a dry run, the review server) asks `require_current` whether the binary on disk is the one its sources build, and refuses with `SweepStaleError`, naming `make sweep-build`, when it is not. `cargo_build` fetches the HarfBuzz source first (`harfbuzz_source.ensure_source`), which reaches the network only when the tree that `uv.lock` pins is not already unpacked. `run` runs the binary to completion and returns its stdout.
 
-The module imports no pipeline or review code, only the standard library and the leaf `harfbuzz_source`, so the review corpus build and the root conftest can import it without importing the sweeps' pipeline code. It is in the corpus's `review_code` component (`fingerprint.review_code_paths`) and in gate:make-test's closure (`artifact_cycle.MAKE_TEST_ENGINE_FILES`) with the crate it builds.
+The module imports no pipeline or review code, only the standard library and the leaves `harfbuzz_source` and `crate_build`, so the review corpus build and the root conftest can import it without importing the sweeps' pipeline code. It is in the corpus's `review_code` component (`fingerprint.review_code_paths`) and in gate:make-test's closure (`artifact_cycle.MAKE_TEST_ENGINE_FILES`) with the crate it builds.
 
 Run as `uv run python -m engine.tools.sweep_binary` (`make sweep-build`) to build the binary with cargo's output on the terminal.
 """
@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import subprocess
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from engine.tools import harfbuzz_source
+from engine.tools import crate_build, harfbuzz_source
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "sweep-rs" / "Cargo.toml"
@@ -26,6 +25,8 @@ LOCK_PATH = MANIFEST.parent / "target" / ".ams-sweep-relink.lock"
 # How long a build, the first run after it, or a `run` call is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
+# The crate and the repository's crates it links, which a build has cargo forget when the binary is not the one the sources build (`crate_build.build`).
+PACKAGES = ("ams-sweep", "ams-kernel")
 # What the binary is built from, as paths under the repository root, which `sources_digest` hashes beside the HarfBuzz pin `uv.lock` names: the crate's manifest, lock, build script and sources, the kernel crate's manifest and sources, which it links by path, and the glyph-name map its pin grammar embeds (`engine/sweep-rs/src/expect.rs`).
 SOURCE_FILES = (
     "engine/sweep-rs/Cargo.toml",
@@ -50,7 +51,7 @@ class SweepRunError(RuntimeError):
 
 
 class SweepStaleError(SweepRunError):
-    """The sweep binary is missing, or no build here stamped it with its sources as they stand (`require_current`)."""
+    """The sweep binary is missing, or no build here recorded it as built from its sources as they stand (`require_current`)."""
 
 
 class SweepBusyError(SweepRunError):
@@ -91,39 +92,26 @@ class _RelinkLock:
 def sources_digest(root: Path | None = None) -> str:
     """The digest of what the binary is built from under `root`, the repository root by default: each path of `SOURCE_FILES` and each file under `SOURCE_TREES` with its content's sha256, a missing one as `-`, and the HarfBuzz pin `uv.lock` names (`harfbuzz_source.locked_pin`), whose version and hash the build script reads."""
     root = REPO_ROOT if root is None else root
-    paths = [root / name for name in SOURCE_FILES] + sorted(
-        path for tree in SOURCE_TREES for path in (root / tree).rglob("*") if path.is_file()
-    )
-    digest = hashlib.sha256()
-    for path in paths:
-        try:
-            with path.open("rb") as handle:
-                content = hashlib.file_digest(handle, "sha256").hexdigest()
-        except OSError:
-            content = "-"
-        digest.update(f"{path.relative_to(root).as_posix()}\t{content}\n".encode())
     try:
         pin = harfbuzz_source.locked_pin(root / "uv.lock")
-        digest.update(f"harfbuzz\t{pin.version}\t{pin.sha256}\n".encode())
+        harfbuzz = f"harfbuzz\t{pin.version}\t{pin.sha256}"
     except harfbuzz_source.HarfBuzzSourceError:
-        digest.update(b"harfbuzz\tunpinned\n")
-    return digest.hexdigest()
+        harfbuzz = "harfbuzz\tunpinned"
+    return crate_build.digest(
+        root, crate_build.source_paths(root, SOURCE_FILES, SOURCE_TREES), extra=(harfbuzz,)
+    )
 
 
 def stamp_path() -> Path:
-    """The file beside the binary that `cargo_build` writes `sources_digest` into once a build succeeds."""
-    return BINARY.with_name(f".{BINARY.name}.sources")
+    """The file beside the binary that `cargo_build` writes its record into once a build succeeds (`crate_build.record_text`)."""
+    return crate_build.record_path(BINARY)
 
 
 def require_current() -> None:
-    """Return when the binary on disk is the one its sources build, as the stamp a build left beside it says (`stamp_path`), and raise `SweepStaleError`, naming `make sweep-build`, when it is missing, unstamped, stamped with what does not read as text, or stamped from other sources. Runs no cargo, for a caller that must build nothing."""
+    """Return when the binary on disk is the one its sources build, as the record a build left beside it says (`stamp_path`), and raise `SweepStaleError`, naming `make sweep-build`, when it is missing or has no record, or when the record does not read as text or names other sources or another binary. Runs no cargo, for a caller that must build nothing."""
     if not BINARY.is_file():
         raise SweepStaleError(f"no sweep binary at {BINARY}; run `make sweep-build`")
-    try:
-        stamped = stamp_path().read_text(encoding="utf-8").strip()
-    except OSError, UnicodeDecodeError:
-        stamped = None
-    if stamped != sources_digest():
+    if not crate_build.current(BINARY, stamp_path(), sources_digest()):
         raise SweepStaleError(
             f"the sweep binary at {BINARY} is not the one its sources build; run `make sweep-build`"
         )
@@ -151,9 +139,7 @@ def _finish_first_exec_scan() -> None:
 
 
 def cargo_build(*, capture: bool = True) -> None:
-    """Fetch the pinned HarfBuzz source if it is not unpacked, then build the binary in release mode, holding the relink lock exclusively through the build and the new binary's first run, and stamp the binary with the digest of its sources as they stood before the build started (`stamp_path`), so an edit made while cargo ran leaves the stamp behind. With `capture` false, cargo writes to this process's stdout and stderr as it runs."""
-    arguments = ["cargo", "build", "--release", "--manifest-path", str(MANIFEST)]
-    sources = sources_digest()
+    """Fetch the pinned HarfBuzz source if it is not unpacked, then build the binary in release mode (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run, and leave the record that says which binary it is and what it was built from (`stamp_path`). With `capture` false, cargo writes to this process's stdout and stderr as it runs."""
     try:
         with _RelinkLock(fcntl.LOCK_EX):
             try:
@@ -162,17 +148,26 @@ def cargo_build(*, capture: bool = True) -> None:
                 raise SweepBuildError(
                     f"the sweep binary's HarfBuzz source is not available: {error}"
                 ) from None
-            finished = subprocess.run(arguments, capture_output=capture, timeout=TIMEOUT)
-            if finished.returncode == 0:
-                _finish_first_exec_scan()
-                stamp_path().write_text(sources + "\n", encoding="utf-8")
+            finished = crate_build.build(
+                manifest=MANIFEST,
+                binary=BINARY,
+                record=stamp_path(),
+                packages=PACKAGES,
+                sources=sources_digest,
+                paths=lambda: crate_build.source_paths(REPO_ROOT, (*SOURCE_FILES, "uv.lock"), SOURCE_TREES),
+                first_run=_finish_first_exec_scan,
+                capture=capture,
+                timeout=TIMEOUT,
+            )
+    except (crate_build.SourcesMovedError, crate_build.NoBinaryError) as error:
+        raise SweepBuildError(f"the sweep binary did not build: {error}") from None
     except FileNotFoundError:
         raise SweepBuildError(
             "no cargo on PATH — install the Rust toolchain (https://rustup.rs) to build the sweep binary"
         ) from None
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
         raise SweepBuildError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(arguments)}"
+            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:

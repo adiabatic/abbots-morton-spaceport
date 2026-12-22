@@ -26,7 +26,7 @@ from engine.review import landing
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
 from engine.tools import console
-from engine.tools import cycle_paths, green_record
+from engine.tools import crate_build, cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
 from engine.tools import sweep_binary, write_meter
@@ -2767,7 +2767,7 @@ CONFTEST_LEAVES = (
 
 
 def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports():
-    """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the modules of the root conftest's import closure under engine/ that the closures of its leaves (`CONFTEST_LEAVES`) leave out, which are the module that names the fonts and the pin checker's runner, binary leaf and source fetch, and the sweep crate's manifest, lock and build script beside its sources (`MAKE_TEST_ENGINE_TREES`). A module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
+    """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the modules of the root conftest's import closure under engine/ that the closures of its leaves (`CONFTEST_LEAVES`) leave out, which are the module that names the fonts and the pin checker's runner, binary leaf, its build and source fetch, and the sweep crate's manifest, lock and build script beside its sources (`MAKE_TEST_ENGINE_TREES`). A module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
     graph = ac.contracts.ImportGraph(REPO_ROOT)
     closure = set(graph.closure("conftest.py"))
     leaves = set().union(*(graph.closure(leaf) for leaf in CONFTEST_LEAVES))
@@ -7837,7 +7837,7 @@ def _require_current_recording(monkeypatch, held: list[bool]) -> None:
 
 
 def _stale_stamp(monkeypatch, tmp_path) -> Path:
-    """Point the sweep binary's stamp at a scratch file that names other sources, so the binary on disk reads as stale without touching the checkout's own stamp, and return the file; a build writes it as it writes the real one."""
+    """Point the sweep binary's stamp at a scratch file that names other sources, so the binary on disk reads as stale without touching the checkout's own stamp, and return the file."""
     stamp = tmp_path / "ams-sweep.sources"
     stamp.write_text("sources as they stood before an edit\n", encoding="utf-8")
     monkeypatch.setattr(sweep_binary, "stamp_path", lambda: stamp)
@@ -7858,15 +7858,16 @@ def _land_with(spawned: list[str], capsys) -> tuple[ac.CycleReport, dict | None,
 def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs(
     monkeypatch, tmp_path, capsys, _sweep_binary
 ):
-    """In a driver that has already built the binary once, as a live pass's has by the land, `ensure_built` does nothing more, so a binary that has gone stale since, what it is built from having moved while the pass ran, is rebuilt at the land by `cargo_build` itself, here for real, saying so; the land then runs. Both reads of the stamp, before the build and after it, hold the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it."""
+    """In a driver that has already built the binary once, as a live pass's has by the land, `ensure_built` does nothing more, so a binary that has gone stale since, what it is built from having moved while the pass ran, is rebuilt at the land by `cargo_build` itself, here a stand-in that records the binary as built from the sources on disk, saying so; the land then runs. Both reads of the stamp, before the build and after it, hold the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it."""
     assert sweep_binary._BUILT
     stamp = _stale_stamp(monkeypatch, tmp_path)
-    real_build = sweep_binary.cargo_build
     builds: list[str] = []
 
-    def build(**options):
+    def build(**_options):
         builds.append("cargo_build")
-        real_build(**options)
+        stamp.write_text(
+            crate_build.record_text(sweep_binary.BINARY, sweep_binary.sources_digest()), encoding="utf-8"
+        )
 
     monkeypatch.setattr(sweep_binary, "cargo_build", build)
     held: list[bool] = []
@@ -7874,7 +7875,7 @@ def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs
     spawned: list[str] = []
     report, _landed, out = _land_with(spawned, capsys)
     assert builds == ["cargo_build"] and spawned == ["land"] and held == [True, True]
-    assert stamp.read_text(encoding="utf-8").strip() == sweep_binary.sources_digest()
+    assert crate_build.current(sweep_binary.BINARY, stamp, sweep_binary.sources_digest())
     assert "the sweep binary is not the one its sources build; rebuilding it before the land" in out
     assert not report.land_status.startswith("FAILED (the sweep binary")
 

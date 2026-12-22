@@ -114,7 +114,7 @@ def _argv_strings(argv: object) -> list[str] | None:
 
 
 def crate_child(argv: object) -> Crate | None:
-    """The crate of `CRATES` a spawned command is the binary of, or the `cargo build` of, whose manifests are all that crate's, or None. A test that spawns either has traced inputs once the crate's inputs (`Crate.inputs`) are added to its closure, which `closure_of` does for every crate its entry names."""
+    """The crate of `CRATES` a spawned command is the binary of, or the `cargo build` or `cargo clean` of, whose manifests are all that crate's, or None. A test that spawns any of them has traced inputs once the crate's inputs (`Crate.inputs`) are added to its closure, which `closure_of` does for every crate its entry names."""
     strings = _argv_strings(argv)
     if strings is None:
         return None
@@ -122,7 +122,7 @@ def crate_child(argv: object) -> Crate | None:
     for crate in CRATES:
         if head == crate.binary:
             return crate
-    if head != "cargo" or len(strings) < 2 or strings[1] != "build":
+    if head != "cargo" or len(strings) < 2 or strings[1] not in ("build", "clean"):
         return None
     manifests = [
         arg.replace(os.sep, "/") for flag, arg in zip(strings, strings[1:]) if flag == "--manifest-path"

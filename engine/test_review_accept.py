@@ -974,13 +974,16 @@ def test_the_remake_environment_shares_this_checkouts_caches_and_python_without_
     )
 
 
-# A stand-in for `cargo build --release --manifest-path <manifest>` under `CARGO_TARGET_DIR`: it writes the manifest's binary where cargo writes it, `<CARGO_TARGET_DIR>/release/<binary>`, as a program that answers a run with no arguments with exit 2, as each crate's binary answers its first run.
+# A stand-in for `cargo build --release --manifest-path <manifest>` under `CARGO_TARGET_DIR`: it writes the manifest's binary where cargo writes it, `release/<binary>` under `--target-dir` when that is given and under `CARGO_TARGET_DIR` when it is not, as a program that answers a run with no arguments with exit 2, as each crate's binary answers its first run.
 FAKE_CARGO = """\
 import os, stat, sys, tomllib
 from pathlib import Path
 manifest = Path(sys.argv[sys.argv.index("--manifest-path") + 1])
 name = tomllib.loads(manifest.read_text())["bin"][0]["name"]
-binary = Path(os.environ["CARGO_TARGET_DIR"]) / "release" / name
+if sys.argv[1] == "clean":
+    sys.exit()
+named = sys.argv[sys.argv.index("--target-dir") + 1] if "--target-dir" in sys.argv else None
+binary = Path(named or os.environ["CARGO_TARGET_DIR"]) / "release" / name
 binary.parent.mkdir(parents=True, exist_ok=True)
 binary.write_text("#!/bin/sh\\nexit 2\\n")
 binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
@@ -990,7 +993,7 @@ binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
 def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_cargo_builds_it(
     monkeypatch, tmp_path
 ):
-    """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, which the remake's build runs, and the sweep crate's, which its snapshot take runs (`ams-sweep snapshot-take`), each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, the sweep crate's HarfBuzz source is taken as fetched, and the tree's build itself is not run. The sweep binary's build stamps it with its sources, so a caller that must build nothing finds it current until a source moves (`sweep_binary.require_current`)."""
+    """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, which the remake's build runs, and the sweep crate's, which its snapshot take runs (`ams-sweep snapshot-take`), each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, the sweep crate's HarfBuzz source is taken as fetched, and the tree's build itself is not run. The sweep binary's build records its sources, so a caller that must build nothing finds it current until a source moves (`sweep_binary.require_current`)."""
     from engine.pipeline import build_exec, kernel_exec, spec_exec
     from engine.tools import sweep_binary
 
@@ -1018,7 +1021,6 @@ def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_car
         monkeypatch.setattr(module, "REPO_ROOT", tree)
         module.cargo_build()
         assert module.BINARY.resolve() == (cargo_target / "release" / module.BINARY.name).resolve()
-    assert sweep_binary.stamp_path().read_text(encoding="utf-8").strip() == sweep_binary.sources_digest()
     sweep_binary.require_current()
     source = tree / "engine" / "sweep-rs" / "src" / "main.rs"
     source.parent.mkdir(parents=True)

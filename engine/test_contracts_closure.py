@@ -118,6 +118,18 @@ class TestHermeticChildren:
                 ["cargo", "build", "--release", "--manifest-path", str(sweep_binary.MANIFEST)],
                 "engine/sweep-rs/",
             ),
+            (
+                [
+                    "cargo",
+                    "clean",
+                    "--release",
+                    "--manifest-path",
+                    str(sweep_binary.MANIFEST),
+                    "-p",
+                    "ams-sweep",
+                ],
+                "engine/sweep-rs/",
+            ),
             ([str(build_exec.BINARY), "explain", "/scratch/spec.json", "E650"], "engine/build-rs/"),
             (
                 ["cargo", "build", "--release", "--manifest-path", str(build_exec.MANIFEST)],
