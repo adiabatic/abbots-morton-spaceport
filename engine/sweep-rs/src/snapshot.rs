@@ -981,6 +981,13 @@ fn stage_and_install(
             stamps.len()
         ));
     }
+    if stamps[0] == windows::UNNAMED_INPUTS {
+        return Err(format!(
+            "{}'s tables were built from sources no fingerprint names (they are stamped {}), as a scratch build's are, so no snapshot is taken of them",
+            display(tables),
+            stamps[0]
+        ));
+    }
     let font = fs::read(tables.join(FONT_NAME))
         .map_err(|error| format!("{}: {error}", display(&tables.join(FONT_NAME))))?;
     write_file(&staging.join(FONT_NAME), &font)?;

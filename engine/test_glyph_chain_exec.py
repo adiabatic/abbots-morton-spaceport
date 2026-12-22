@@ -24,7 +24,9 @@ from engine.pipeline import (
     glyph_chain_exec,
     kern,
     kernel_exec,
+    minting,
     run_build,
+    table_build_exec,
 )
 from engine.pipeline import table as table_module
 from engine.pipeline.model import (
@@ -93,10 +95,10 @@ def builds(tmp_path_factory) -> dict[str, Path]:
     built: dict[str, Path] = {}
     for name, spec in (("mini", fixtures.mini_spec()), ("kernable", kernable_spec())):
         built[name] = root / name
-        run_build.build_tables(spec, built[name], inputs=STAMP)
+        table_build_exec.build_tables(spec, built[name], inputs=STAMP)
     marked = load_marked(root / "marked-sources")
     built["marked"] = root / "marked"
-    run_build.build_tables(marked, built["marked"], inputs=STAMP, configs=MARKED_CONFIGS)
+    table_build_exec.build_tables(marked, built["marked"], inputs=STAMP, configs=MARKED_CONFIGS)
     return built
 
 
@@ -150,9 +152,9 @@ def _resolves_as_the_review_server_does(
 
 
 def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain) -> None:
-    """The answer's records, group by group and in order, are the ones the Python minting gives over the same tables (`run_build.mint_cell_glyphs`, `mint_raw_glyphs`, `mint_cosmetic_glyphs`, `mint_variation_glyphs`, `namer_dot_glyphs`), which the conformance sweep (`run_build_gates.run_font_conformance`), the review server's kern routes, the scratch build and the compile's and read-back's tests mint from, while the build compiles the crate's."""
-    cells = run_build.mint_cell_glyphs(spec, _tables(build))
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    """The answer's records, group by group and in order, are the ones the Python minting gives over the same tables (`minting.mint_cell_glyphs`, `mint_raw_glyphs`, `mint_cosmetic_glyphs`, `mint_variation_glyphs`, `namer_dot_glyphs`), which the conformance sweep (`run_build_gates.run_font_conformance`), the review server's kern routes, the scratch build and the compile's and read-back's tests mint from, while the build compiles the crate's."""
+    cells = minting.mint_cell_glyphs(spec, _tables(build))
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cells)
     variation = fixtures.mint_variation_glyphs(spec, cells)
     groups = chain.glyphs
@@ -171,11 +173,6 @@ def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_ex
     assert chain.summary["variation_sequences"] == list(variation.report)
 
 
-def test_the_fixtures_key_raw_glyphs_under_the_build_s_raw_stance():
-    """`fixtures.RAW_STANCE` restates `run_build.RAW_STANCE`, which the crate's minting keys raw glyphs under too, so the fixtures' cosmetic copies are keyed as the build's are."""
-    assert fixtures.RAW_STANCE == run_build.RAW_STANCE
-
-
 def _gates_as_python_does(
     spec: ResolvedSpec,
     build: Path,
@@ -183,7 +180,7 @@ def _gates_as_python_does(
     resolution: kern.KernResolution,
     allow: Collection[str] = (),
 ) -> None:
-    """The answer's findings, in report order, are the ones the Python defect gates find over the same tables, records and kerned breaks (`defects.run_gates`), which the scratch build runs (`run_build._run_defect_gates`) while the build runs the crate's."""
+    """The answer's findings, in report order, are the ones the Python defect gates find over the same tables, records and kerned breaks (`defects.run_gates`)."""
     report = defects.run_gates(
         spec,
         _tables(build),

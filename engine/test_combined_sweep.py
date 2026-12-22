@@ -15,7 +15,7 @@ from engine.pipeline import (
     glyph_chain_exec,
     kernel_exec,
     kernel_io,
-    run_build,
+    minting,
     table,
 )
 from engine.pipeline.labels import spec_alphabet
@@ -50,9 +50,9 @@ def tables_together(spec, configs, directory: Path) -> dict[str, tuple]:
 def build(spec, configs, directory: Path) -> SimpleNamespace:
     """A build of the mini alphabet whose one settlement lookup is folded from `configs`' tables, without a kern lookup: the font and the settlement configurations' tables the facts are written over, under `directory`, and the spec with ss06's redrawing (`_redrawn`)."""
     tables = tables_together(spec, configs, directory / "kernel")
-    cells = run_build.mint_cell_glyphs(spec, tables)
+    cells = minting.mint_cell_glyphs(spec, tables)
     spec = _redrawn(spec, cells)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cells)
     glyphs = {**cells, **bare, **copies, **cosmetic}
     plan = emit_gsub.emit_gsub(

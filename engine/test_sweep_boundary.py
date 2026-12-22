@@ -37,7 +37,7 @@ from engine.pipeline import (
     glyph_chain_exec,
     kern,
     kernel_exec,
-    run_build,
+    minting,
 )
 from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES
 from engine.pipeline.model import (
@@ -245,9 +245,9 @@ def build_mini(directory: Path) -> SimpleNamespace:
         config: kernel_exec.build_tables(spec, conform.features_for_config(config))
         for config in TABLE_CONFIGS
     }
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
     spec = _redrawn(spec, cell_glyphs)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
     assert cosmetic and set(substitutions) == {"ss06"}
     dots = glyph_chain_exec.namer_dot_glyphs()
@@ -298,8 +298,8 @@ def build_leaky(directory: Path) -> SimpleNamespace:
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
     }
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     curs_glyphs = {**cell_glyphs, **bare, **copies}
     glyphs = {**curs_glyphs, **glyph_chain_exec.namer_dot_glyphs()}
     plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)

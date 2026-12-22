@@ -2792,7 +2792,7 @@ def classify_engine_suite_output(stdout: str, returncode: int, check: str) -> Ch
     )
 
 
-# The failure reason for a run_build that left a summary missing, except a full build whose records name the gate that stopped it (`_gate_that_stopped_a_full_build`) and a child that reported its red (`_reported_red`). The cycle's failure list and the timings journal's check line both use it, so the two record the same text.
+# The failure reason for a run_build that left a summary missing, except a child that reported its red (`_reported_red`). The cycle's failure list and the timings journal's check line both use it, so the two record the same text.
 _NO_SUMMARIES_REASONS = ("run_build did not write both summary files",)
 
 BUILD_GATES_ONLY_STEP = "build:gates-only"
@@ -2840,56 +2840,6 @@ def _reported_red(stdout: str, check: str) -> CheckResult | None:
     return CheckResult(check=check, outcome="red", status=status, failures=list(failures), failed_ids=[])
 
 
-def _replay_record_mtime() -> int | None:
-    """Return the modification time of the string replay's record, which run_build writes beside its summaries (`run_build.REPLAY_SUMMARY`), or None when there is none."""
-    from engine.pipeline import run_build
-
-    try:
-        return (
-            cycle_paths.BUILD_SUMMARY_FILES["pipeline"].with_name(run_build.REPLAY_SUMMARY).stat().st_mtime_ns
-        )
-    except OSError:
-        return None
-
-
-def _gate_that_stopped_a_full_build(missing: list[str], replay_before: int | None) -> CheckResult | None:
-    """Return the red of the gate that stopped a full build the cycle spawned, read from the records it wrote, or None when they do not say what stopped it: the string replay's record did not move during the spawn or does not parse with a boolean `pass` (the next paragraph says why either returns None even when the summaries name a gate), the summaries name no gate, or a summary it reads does not parse to an object, as a child killed mid-write leaves it. `missing` lists the summaries the build did not write, and `replay_before` is `_replay_record_mtime` from before the spawn.
-
-    A string replay that found the tables incomplete fails the build at the join after the Manual-pin gate (`run_build.TableGates.join`), and the child reports it in place of any glyph-chain failure (`run_build.run`) and any defect or pin failure (`run_build.full_run`). When the pin gate has written its summary by then, no summary is missing, and the cycle files the red the child reported (`_reported_red`) from its nonzero exit. The replay writes its record whether it passed or failed, and the record outlives the build, since the next build narrows its walk against it, so a record is this build's own only when its modification time moved during the spawn. One that moved and carries `pass` false is filed under the child's message for it. A replay that returns always writes its record, because a full build passes it the tables' stamp (`run_build.run_replay_strings`), and a child that exits on its own after starting the table-only branch has waited for that branch to end (`run_build.run`, `run_build.full_run`). So a record that did not move, or one that moved but does not parse with a boolean `pass`, tells nothing about this build's replay: the child stopped before its tables were built, which leaves no pipeline summary; or its replay raised before or during the record's write, and the child exited with that error, or with the packing's failure ahead of it, which no record holds; or the child was killed before that write finished. Either way, however the child exited, this returns None, so the cycle files the red the child reported, if it reported one (`_reported_red`), rather than name a gate the child did not report.
-
-    Otherwise a full build writes pipeline_summary.json after the compile and the read-back, and exits on defect errors before the Manual-pin gate writes manual_pins_summary.json, so a missing pin summary beside a pipeline summary names the defect gate. The cycle deleted both before the spawn, so every summary read here is that build's own. A gates-only child keeps the build's pipeline_summary.json, whose defect fields a refusal before its defect gate leaves stale, so its summaries are never read this way, and the cycle files the red the child reported instead. The table-only branch's other failures (the packing, the witnesses, the shipped order) leave no record this reads; when one comes ahead of a red this names in serial order (`run_build.TableGates.first_red`: the packing ahead of the replay, any of them ahead of a defect or pin red), the child exits with that failure instead, which its replayed log shows.
-    """
-    from engine.pipeline import run_build
-    from engine.pipeline.run_build_gates import manual_pin_gate_failure
-
-    files = cycle_paths.BUILD_SUMMARY_FILES
-    if _replay_record_mtime() in (None, replay_before):
-        return None
-    replay = run_build.read_replay_record(files["pipeline"].parent)
-    if replay is None or not isinstance(replay.get("pass"), bool):
-        return None
-    if not replay["pass"]:
-        return CheckResult(
-            check="build",
-            outcome="red",
-            status="FAILED",
-            failures=[f"the string replay found the tables incomplete: {replay.get('error')}"],
-            failed_ids=[],
-        )
-    pipeline = None if "pipeline" in missing else _summary_object(files["pipeline"])
-    if pipeline is None:
-        return None
-    failure = _defect_gate_failure(pipeline)
-    if failure is None and "manual_pins" not in missing:
-        manual_pins = _summary_object(files["manual_pins"])
-        if manual_pins is None:
-            return None
-        failure = manual_pin_gate_failure(manual_pins)
-    if failure is None:
-        return None
-    return CheckResult(check="build", outcome="red", status="FAILED", failures=[failure], failed_ids=[])
-
-
 def _do_run_build(
     report: CycleReport,
     *,
@@ -2911,11 +2861,10 @@ def _do_run_build(
 
     With `kern_only`, the child is `run_build --kern-only`, which recompiles the font over the tables on disk after an edit that moved only runes' kern blocks. No summary is deleted before the spawn: the child runs its glyph chain beside engine/out/build and replaces the font, the kern files and `pipeline_summary.json` only once read-back and the kern inventory's position check have passed, deleting that summary first and writing it last (`run_build._publish_kern_only`), and it keeps the Manual-pin summary, whose inputs the edit did not move. So a child that fails before it publishes leaves the prior font beside the summaries that describe it, and its nonzero exit files a red whatever those summaries say, while the next pass can plan a kern-only rebuild again; a child whose edit the defect gates reject has published the rejected font beside a summary that says so, over a marked green, and the pass after a fix or a revert is a kern-only rebuild; a child overtaken before it publishes (`OVERTAKEN_STATUS`) is filed under the red it reported, not under what the summaries say of an earlier build, and leaves the green record as it was; a child killed while it publishes leaves no pipeline summary, which is filed as a missing summary and makes the next pass rebuild. Its green rests on a prior green build with only kern lines moved since (`kern_only_rebuild`), tables stamped before and after the child runs, as a gates-only rerun's does, and a Stage A record matching the sources before and after it (`stage_a_current`). It spawns as `BUILD_KERN_ONLY_STEP`.
 
-    Every path, the skip included, records a check line in the timings journal, because a skip is an evaluation of this build's summaries. The child records none of its own, because it inherits CYCLE_RUN_ENV; it prints the result it would have recorded on a `console.CHECK` line instead. A full build whose records name what stopped it (a string replay that found the tables incomplete, the defect gate or the Manual-pin gate; `_gate_that_stopped_a_full_build` says when they do) is recorded red with that failure. Any other child that left a summary missing, or exited nonzero despite passing summaries, is recorded with the red it reported (`_reported_red`), a refusal before any gate included, and one that reported none with `_NO_SUMMARIES_REASONS` or its exit code. When every summary is present, one that does not parse to an object is recorded red naming the file (`_unreadable_summary_red`), on the skip path too. A run that left a summary missing is filed as above even when another summary does not parse, so a gates-only child killed while it rewrote pipeline_summary.json keeps `_NO_SUMMARIES_REASONS`. The cycle's failure list gets the same text in every case.
+    Every path, the skip included, records a check line in the timings journal, because a skip is an evaluation of this build's summaries. The child records none of its own, because it inherits CYCLE_RUN_ENV; it prints the result it would have recorded on a `console.CHECK` line instead. Any child that left a summary missing, or exited nonzero despite passing summaries, is recorded with the red it reported (`_reported_red`): for a full build whose run did not pass, that run's first red (`run_build_exec.Red.text`), whichever summaries it removed; for one stopped at the defect gate or the Manual-pin gate, that gate's failure; for one whose run gave no answer, what ended it; and for any child, a refusal before any gate. One that reported none, as a child killed outright does, is recorded with `_NO_SUMMARIES_REASONS` or its exit code. When every summary is present, one that does not parse to an object is recorded red naming the file (`_unreadable_summary_red`), on the skip path too. A run that left a summary missing is filed as above even when another summary does not parse, so a gates-only child killed while it rewrote pipeline_summary.json keeps `_NO_SUMMARIES_REASONS`. The cycle's failure list gets the same text in every case.
     """
     step = BUILD_GATES_ONLY_STEP if gates_only else BUILD_KERN_ONLY_STEP if kern_only else "build"
     result: _StepResult | None = None
-    replay_before: int | None = None
     gates_only_eligible = False
     if skip:
         emit.step_skipped("build", f"{skip_note}; evaluating the gate from the recorded summaries")
@@ -2929,8 +2878,6 @@ def _do_run_build(
                 and tables_stamped()
                 and (gates_only or stage_a_current(ROOT))
             )
-        if not gates_only and not kern_only:
-            replay_before = _replay_record_mtime()
         for name, path in cycle_paths.BUILD_SUMMARY_FILES.items():
             if kern_only or (gates_only and name == "pipeline"):
                 continue
@@ -2952,10 +2899,7 @@ def _do_run_build(
         if unreadable:
             stopped = _unreadable_summary_red("build", unreadable)
         elif result is not None:
-            if not gates_only and not kern_only:
-                stopped = _gate_that_stopped_a_full_build(missing, replay_before)
-            if stopped is None:
-                stopped = reported
+            stopped = reported
         if stopped is None:
             for name in missing:
                 emit.note(

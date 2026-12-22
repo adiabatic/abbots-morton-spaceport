@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import defects, emit_gpos, fingerprint, kern, spec_load
+from engine.pipeline import defects, emit_gpos, fingerprint, kern, minting, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
@@ -868,9 +868,8 @@ class MarkedTree:
 @pytest.fixture
 def minted(monkeypatch):
     """Mint the test's cells as engine/test_kern.py realizes them, since the handed tables' heads list no reachable cells."""
-    from engine.pipeline import run_build
 
-    monkeypatch.setattr(run_build, "mint_cell_glyphs", lambda spec, _built: realized(spec, CELLS))
+    monkeypatch.setattr(minting, "mint_cell_glyphs", lambda spec, _built: realized(spec, CELLS))
 
 
 def live(reply: dict) -> dict[tuple[str, str], int]:

@@ -38,15 +38,14 @@ from engine.pipeline import (
     after_tables_exec,
     build_exec,
     conform,
-    defects,
     fingerprint,
-    glyph_chain_exec,
     kern,
     kernel_exec,
     kernel_io,
     ligature_outgoing_check,
     row_delta,
     run_build,
+    run_build_exec,
     run_build_gates,
     spec_load,
 )
@@ -248,47 +247,29 @@ def _edited(edit: Callable[[dict[str, Any]], None] | None) -> Iterator[None]:
 
 
 def request_document(case: Case, directory: Path, work: Path) -> dict[str, Any]:
-    """The binary's request for the build `python_side` makes of `case` into `directory`, its dump at `work`'s `spec.json`."""
-    spec, spec_path = case.spec, work / "spec.json"
-    tables = tables_parity.request_document(
-        spec, spec_path, directory, work / "claims", case.stamp, force=case.force
-    )
-    gates = gates_parity.gates_request(
-        spec, spec_path, directory, case.stamp, case.structure, case.runes, None
-    )
-    after = after_tables_exec.request_document(
-        spec,
-        directory,
-        conform.SETTLEMENT_CONFIGS,
-        case.stamp,
-        directory,
-        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
-        allow=defects.read_allow(run_build.CONTACT_ALLOW_YAML),
-        commit=run_build.head_commit(),
-        inventory=True,
-        # A path has the order and its contexts asked for; the run hands them over itself.
-        ship="in memory",
-    )
-    after["ship"] = None
-    seconds = tables["seconds"]
-    return {
-        "format": REQUEST_FORMAT,
-        "outgoing": {
-            "format": gates_parity.OUTGOING_FORMAT,
-            "kernel": tables["kernel"],
-            "relink_lock": tables["relink_lock"],
-            "spec": str(spec_path),
-            "runes": str(spec_load.DEFAULT_RUNES_DIR),
-            "configs": list(conform.ACCEPTANCE_CONFIGS),
-            "threads": THREADS,
-            "modes": gates["modes"],
-            "seconds": {**seconds, "kernel": min(kernel_exec.TIMEOUT, WATCH_SECONDS)},
-        },
-        "tables": tables,
-        "gates": gates,
-        "after_tables": after,
-        "seconds": {"chain": WATCH_SECONDS},
-    }
+    """The binary's request for the build `python_side` makes of `case` into `directory`, as `run_build.full_run` writes it (`run_build.run_request`), with the harness's widths, its fold claims and the case's stamps in place of this machine's, the cycle's and the sources', and each limit no longer than the harness's watch."""
+    with (
+        tables_parity._claims(work / "claims"),
+        harness.replaced(run_build, "replay_structure_stamp", lambda _spec: case.structure),
+        harness.replaced(fingerprint, "rune_digests", lambda _root: dict(case.runes)),
+        harness.replaced(run_build_exec, "core_bound_threads", lambda _count: 1),
+        harness.replaced(run_build_exec, "outgoing_threads", lambda: THREADS),
+    ):
+        request = run_build.run_request(
+            case.spec,
+            directory,
+            case.stamp,
+            commit=run_build.head_commit(),
+            kernel_threads=THREADS,
+            replay_threads=gates_parity.REPLAY_THREADS,
+            fresh_tables=case.force,
+        )
+    for section in (request["outgoing"], request["tables"], request["gates"], request):
+        section["seconds"] = {
+            name: min(limit, WATCH_SECONDS) if name != "grace" else limit
+            for name, limit in section["seconds"].items()
+        }
+    return request
 
 
 def _summary(path: Path) -> str:
@@ -474,7 +455,6 @@ def write_request(case: Case, directory: Path, work: Path) -> dict[str, Any]:
     """Write the request over `case` under `work`, its dump beside it, and return it."""
     work.mkdir(parents=True, exist_ok=True)
     (work / "claims").mkdir(exist_ok=True)
-    (work / "spec.json").write_bytes(kernel_io.spec_bytes(case.spec))
     with _edited(case.edit):
         request = request_document(case, directory, work)
     (work / "request.json").write_text(json.dumps(request))

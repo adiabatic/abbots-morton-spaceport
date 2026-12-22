@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT))
 
-from engine.pipeline import (  # noqa: E402
+from engine.pipeline import (
     compile_exec,
     conform,
     emit_gpos,
@@ -39,8 +39,8 @@ from engine.pipeline import (  # noqa: E402
     glyph_facts,
     kern,
     kernel_exec,
+    minting,
     readback_exec,
-    run_build,
     spec_load,
 )
 from engine.tools import gsub_rules  # noqa: E402
@@ -83,8 +83,8 @@ def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
     }
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     variation = fixtures.mint_variation_glyphs(spec, cell_glyphs)
     dots = glyph_chain_exec.namer_dot_glyphs()
     glyph_files = compile_exec.font_data()[0]

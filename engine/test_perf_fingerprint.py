@@ -121,15 +121,15 @@ def test_windows_rows_held_as_a_base_and_segments_fingerprint_as_their_folded_fo
     tmp_path, monkeypatch, capsys
 ):
     """A tree whose windows rows are a base and segments fingerprints as the tree a from-scratch build of the same tables leaves, so the bar's `tables` block reads the same across any segment or fold. A configuration with a head is hashed as its materialized rows stream (`table.materialized_table_digest`), with no `Window` row built, to the `table_digest` of the table those rows read into. A head whose recorded digest is not the one its materialized rows give stops the fingerprint naming the configuration, and the script exits 1 without writing its document."""
-    from engine.pipeline import conform, fingerprint, fixtures, run_build, spec_load
-    from engine.pipeline import table as table_module
+    from engine.pipeline import conform, fingerprint, fixtures, spec_load, table_build_exec
+    from engine.pipeline import table as table_module, table_build_exec
 
     spec = fixtures.mini_spec()
     narrow = spec_load.narrowed(spec, ("qsTea", "qsMay", "qsIt"))
     held, scratch = (tmp_path / name / "engine" / "out" / "build" for name in ("held", "scratch"))
-    run_build.build_tables(narrow, held, inputs="fp")
-    run_build.build_tables(spec, held, inputs="fp")
-    run_build.build_tables(spec, scratch, inputs="fp")
+    table_build_exec.build_tables(narrow, held, inputs="fp")
+    table_build_exec.build_tables(spec, held, inputs="fp")
+    table_build_exec.build_tables(spec, scratch, inputs="fp")
     assert all(table_module.windows_head(held, config).segments for config in conform.SETTLEMENT_CONFIGS)
     with monkeypatch.context() as streaming:
         streaming.setattr(table_module, "read_materialized_windows", None)

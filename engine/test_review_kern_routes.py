@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import kern, kern_inventory, kernel_exec, spec_load
+from engine.pipeline import kern, kern_inventory, kernel_exec, minting, spec_load
 from engine.review import kern_routes, store_lock
 from engine.test_kern import (
     LIGATURE_BARE,
@@ -90,9 +90,8 @@ def no_kernel(monkeypatch):
 @pytest.fixture
 def minted(monkeypatch):
     """Mint the test's cells the way engine/test_kern.py realizes them, since the handed tables have no decision table to read reachable cells from."""
-    from engine.pipeline import run_build
 
-    monkeypatch.setattr(run_build, "mint_cell_glyphs", mint)
+    monkeypatch.setattr(minting, "mint_cell_glyphs", mint)
 
 
 class TestTheBlocks:
@@ -796,7 +795,7 @@ spec = tests.spec_load.load_spec(root / "alphabet" / "runes", root / "alphabet" 
 built = tests.RowTables(tables(spec, tests.ROWS))
 kern_routes.KernRoutes.tables = lambda self: (built, "the-stamp", None)
 kern_routes.KernRoutes._source_inputs = lambda self: "the-stamp"
-run_build.mint_cell_glyphs = tests.mint
+minting.mint_cell_glyphs = tests.mint
 original = kern_routes.KernRoutes.__init__
 def init(self, *args, **kwargs):
     original(self, *args, **kwargs)

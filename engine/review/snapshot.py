@@ -337,15 +337,16 @@ def git_facts(repo_root: Path = REPO_ROOT) -> dict:
 
 
 def tables_stamp(tables_dir: Path, configs: Sequence[str] = SETTLED_CONFIGS) -> str | None:
-    """The tables' stamp of the build in `tables_dir`: the `inputs` stamp every configuration's windows head records (`table.windows_head`, which reads the head and not the head file), or None when a head does not read or two disagree. The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
+    """The tables' stamp of the build in `tables_dir`: the `inputs` stamp every configuration's windows head records, or None when a head or the head file it records does not read (`table.read_head_line`), as after a table build that stopped once its kernel had started, when two disagree, or when it is the stamp of sources no fingerprint names (`table.UNNAMED_INPUTS`). The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
     stamps: set[object] = set()
     for config in configs:
         try:
-            stamps.add(table.windows_head(Path(tables_dir), config).stamps.get(table.INPUTS_STAMP))
+            head, _line = table.read_head_line(Path(tables_dir), config)
         except OSError, ValueError:
             return None
+        stamps.add(head.stamps.get(table.INPUTS_STAMP))
     found = stamps.pop() if len(stamps) == 1 else None
-    return found if isinstance(found, str) else None
+    return found if isinstance(found, str) and found != table.UNNAMED_INPUTS else None
 
 
 def _relative(path: Path, repo_root: Path) -> str:

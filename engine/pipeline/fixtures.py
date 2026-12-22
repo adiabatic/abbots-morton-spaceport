@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from engine.pipeline import geometry, surface
+from engine.pipeline import geometry, minting, surface
 from engine.pipeline.model import (
     Bitmap,
     BoundaryToken,
@@ -53,8 +53,6 @@ from engine.pipeline.settle import cell_label
 
 PIXEL = 50
 INK_X_OFFSET = 1
-# `run_build.RAW_STANCE`, the stance every raw glyph is keyed under, which this module restates so that the tests importing it do not import the build's driver; engine/test_glyph_chain_exec.py checks that the two agree.
-RAW_STANCE = "cmap"
 
 
 def _prov(file: str, path: str) -> Provenance:
@@ -1393,15 +1391,15 @@ def prospect_spec() -> ResolvedSpec:
 def mint_cosmetic_glyphs(
     spec: ResolvedSpec, cell_glyphs: Mapping[CellId, GlyphRecord]
 ) -> tuple[dict[CellId, GlyphRecord], dict[str, dict[str, str]]]:
-    """Return the cosmetic copies and, for each cosmetic set, the map from cell glyph to copy that its lookup substitutes (`emit_gsub`), as the build crate mints them for the build. A copy (`model.cosmetic_copies`) is its cell's record under the copy's name with the cosmetic record's drawing: the cell has no anchor, so neither has the copy, and `spec_load` holds the drawing to its stance's width and `y_offset`, so the copy keeps the cell's advance. Copies are keyed under the synthetic `RAW_STANCE`, after the cell's own adjustments, then the feature and the copy's name, so no cosmetic record or settled-cell reader takes one for a cell, and a locked cell's copy keeps the `locked` adjustment that gives it the cell's coverage-only cursive registrations (`emit_gpos.cursive_registrations`)."""
+    """Return the cosmetic copies and, for each cosmetic set, the map from cell glyph to copy that its lookup substitutes (`emit_gsub`), as the build crate mints them for the build. A copy (`model.cosmetic_copies`) is its cell's record under the copy's name with the cosmetic record's drawing: the cell has no anchor, so neither has the copy, and `spec_load` holds the drawing to its stance's width and `y_offset`, so the copy keeps the cell's advance. Copies are keyed under the synthetic `minting.RAW_STANCE`, after the cell's own adjustments, then the feature and the copy's name, so no cosmetic record or settled-cell reader takes one for a cell, and a locked cell's copy keeps the `locked` adjustment that gives it the cell's coverage-only cursive registrations (`emit_gpos.cursive_registrations`)."""
     names = {cell: record.name for cell, record in cell_glyphs.items()}
     copies: dict[CellId, GlyphRecord] = {}
     substitutions: dict[str, dict[str, str]] = {}
     for copy_name, (cell, record) in sorted(cosmetic_copies(spec, names).items()):
         source = cell_glyphs[cell]
-        copies[CellId(cell.rune, RAW_STANCE, None, None, (*cell.adjustments, record.feature, copy_name))] = (
-            replace(source, name=copy_name, bitmap=record.bitmap.rows, y_offset=record.bitmap.y_offset)
-        )
+        copies[
+            CellId(cell.rune, minting.RAW_STANCE, None, None, (*cell.adjustments, record.feature, copy_name))
+        ] = replace(source, name=copy_name, bitmap=record.bitmap.rows, y_offset=record.bitmap.y_offset)
         substitutions.setdefault(record.feature, {})[source.name] = copy_name
     return copies, substitutions
 
@@ -1503,7 +1501,7 @@ def emitted_context_tsv(spec: ResolvedSpec, config: str, decision) -> str:
         if not relevant:
             continue
         own = frozenset(relevant) & features
-        states = {rune_name: frozenset(), **emit_gsub.marker_states(rune_name, relevant)}
+        states = {rune_name: frozenset(), **minting.marker_states(rune_name, relevant)}
         for glyph, state in states.items():
             if state != own:
                 foreign |= {glyph, locked_glyph_name(glyph)}

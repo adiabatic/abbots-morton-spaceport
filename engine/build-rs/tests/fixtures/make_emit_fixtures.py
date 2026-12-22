@@ -8,7 +8,7 @@ The fixtures (`FIXTURES`), each a spec dump, the request's fields the dump leave
 
 The goldens (`goldens`), under `golden/emit/<fixture>/` beside `fixtures/`: the texts `emit.rs` names but `behavior_classes.json`, and each configuration's context, written by the Python emitters over the crate's glyph chain (`glyph_chain_exec.run`) with the request the command-line test writes (`python_texts`: the GSUB text, the `curs` and kern texts, the plan as `readback_exec.plan_text` writes it from the Python objects, and the shipped order and contexts as the test fixtures write them, `fixtures.emitted_order_tsv` and `fixtures.emitted_context_tsv`), and `golden/emit/units/hand.fea`, the feature text `hand_fea` writes over hand-made tables of the pipeline's mini fixture, which `emit_gsub.rs`'s unit tests hold the crate to. `behavior_classes.json` has no Python writer, so its goldens are the crate's own, rewritten as `emit.rs`'s module docs say, and this writer leaves them as they are.
 
-Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_emit_fixtures.py` writes the goldens over the checked-in inputs, `behavior_classes.json` left as it is; `--tables` first builds every fixture's tables again through the kernel (`run_build.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand. `engine/test_emit_fixtures.py` holds the checked-in goldens to what `goldens` and `hand_fea` write over the checked-in inputs.
+Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_emit_fixtures.py` writes the goldens over the checked-in inputs, `behavior_classes.json` left as it is; `--tables` first builds every fixture's tables again through the kernel (`table_build_exec.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand. `engine/test_emit_fixtures.py` holds the checked-in goldens to what `goldens` and `hand_fea` write over the checked-in inputs.
 """
 
 from __future__ import annotations
@@ -36,8 +36,9 @@ from engine.pipeline import (
     fixtures,
     glyph_chain_exec,
     readback_exec,
-)  # noqa: E402
-from engine.pipeline import kernel_io, run_build, spec_load  # noqa: E402
+    table_build_exec,
+)
+from engine.pipeline import kernel_io, spec_load
 from engine.pipeline import table as table_module  # noqa: E402
 from engine.pipeline.model import (
     CellId,
@@ -159,7 +160,7 @@ def stage(fixture: Fixture, directory: Path) -> None:
 
 
 def read_tables(build: Path, configs: tuple[str, ...]) -> dict[str, tuple]:
-    """Each configuration's decision table, read through its windows head (`table.read_windows_head`), and its join table, as `run_build.build_tables` hands them to the emitters."""
+    """Each configuration's decision table, read through its windows head (`table.read_windows_head`), and its join table, as `table_build_exec.build_tables` hands them to the emitters."""
     return {
         config: (
             table_module.read_windows_head(build, config)[1],
@@ -271,7 +272,7 @@ def build_tables(fixture: Fixture, scratch: Path) -> None:
             spec, runes={**spec.runes, "qsTea": dataclasses.replace(tea, policy=policy)}
         )
     build = scratch / f"tables-{fixture.name}"
-    run_build.build_tables(spec, build, inputs=fixture.stamp)
+    table_build_exec.build_tables(spec, build, inputs=fixture.stamp)
     for config in fixture.configs:
         line = gzip.decompress((build / f"windows-{config}.head.json.gz").read_bytes()).decode()
         if fixture.name == "narrowed":

@@ -972,16 +972,15 @@ def _installed(home: Path, digest: str) -> bool:
 
 
 def build_sources(out: Path) -> None:
-    """Build what a snapshot is taken from into `out` from this tree's sources: run_build's table build (`run_build.build_tables`), stamped with `run_build.tables_inputs` as a full run stamps them, and its glyph chain over the tables (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside them, the build crate's binary built first (`build_exec.ensure_built`), before the table build."""
-    from engine.pipeline import run_build
+    """Build what a snapshot is taken from into `out` from this tree's sources, as a full run builds it: its tables (`table_build_exec.write_tables`), stamped with `run_build.tables_inputs`, and what the glyph chain makes over them (`run_build._run_glyph_chain`), which writes Senior-Regular.otf and kern.tsv beside them. Both binaries are built first."""
+    from engine.pipeline import conform, run_build, table_build_exec
     from engine.pipeline.spec_load import load_default_spec
 
     out.mkdir(parents=True, exist_ok=True)
     inputs = run_build.tables_inputs()
     spec = load_default_spec()
-    run_build.build_exec.ensure_built()
-    tables, _digests = run_build.build_tables(spec, out, inputs=inputs)
-    run_build._run_glyph_chain(spec, tables, out, None, inputs)
+    table_build_exec.write_tables(spec, out, inputs)
+    run_build._run_glyph_chain(spec, conform.SETTLEMENT_CONFIGS, out, None, inputs)
 
 
 def main(argv: list[str] | None = None) -> int:

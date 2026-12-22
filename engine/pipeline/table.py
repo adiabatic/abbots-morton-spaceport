@@ -247,6 +247,8 @@ WINDOWS_COLUMN_LINE = ("\t".join(WINDOWS_COLUMNS) + "\n").encode()
 WINDOWS_MARKER = f"# {WINDOWS_FORMAT}\t".encode()
 # The stamps a windows output's head carries (`read_windows_head`).
 INPUTS_STAMP = "inputs"
+# The inputs stamp of tables built from sources no fingerprint names, a scratch build's or a test's. A build's own is a SHA-256 in hexadecimal digits (`run_build.tables_inputs`), so it is never this, and what takes a build's stamp from its heads refuses this one: `engine.review.snapshot.tables_stamp`, and `ams-sweep snapshot-take`, whose `windows::UNNAMED_INPUTS` it is.
+UNNAMED_INPUTS = "unnamed-sources"
 TABLE_DIGEST_STAMP = "table_digest"
 HEAD_FILE_STAMP = "head_file"
 

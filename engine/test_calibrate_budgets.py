@@ -470,8 +470,8 @@ def test_the_unmeasured_lane_is_reported_and_never_checked(tmp_path, capsys):
 
 
 def test_a_footprint_pool_no_constant_books_is_reported_and_never_checked(tmp_path, capsys):
-    """run_build's own process records its peak footprint under a unit of its own, and only its own row reads it. No constant books it, so `--check` passes at any reading and the row reports the figure."""
-    name = "build-parent"
+    """A build's own process has its peak footprint recorded under a unit of its own, and only its own row reads it. No constant books it, so `--check` passes at any reading and the row reports the figure."""
+    name = "build-driver"
     assert _unit(name).constant is None
     assert [unit.name for unit in cb.UNITS if name in unit.pool_units] == [name]
     path = _journal(tmp_path, [_pool(name, [40_000_000_000])])

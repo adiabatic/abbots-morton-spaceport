@@ -1,21 +1,13 @@
-"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the table build, what the JSON line reports, the two errors raised before the spec is loaded, what read-back is handed to compute the intent from, and the summary a read-back refusal leaves. Every later stage is stubbed; `engine/test_kernel_exec.py` tests a narrowed build against the crate."""
+"""Tests for how `engine/tools/scratch_build.py` handles `--configs` and the out dir: which configurations reach the build and what the JSON line reports, the two errors raised before the spec is loaded, and one build of the mini fixture whole and one narrowed, into the files a build leaves. `engine/test_kernel_exec.py` tests a narrowed table build against the crate."""
 
 import json
 from types import SimpleNamespace
-from typing import Any, cast
 
 import pytest
 
-from engine.pipeline import (
-    compile_exec,
-    conform,
-    emit_gpos,
-    emit_gsub,
-    glyph_chain_exec,
-    kern,
-    readback_exec,
-    run_build,
-)
+from engine.pipeline import after_tables_exec, conform, run_build, table_build_exec
+from engine.review import snapshot
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.tools import scratch_build
 
 
@@ -36,7 +28,7 @@ def test_an_unknown_configuration_is_refused_before_anything_is_resolved(monkeyp
         raise Reached
 
     monkeypatch.setattr(scratch_build, "load_spec", never)
-    monkeypatch.setattr(run_build, "build_tables", never)
+    monkeypatch.setattr(scratch_build, "build_font", never)
     with pytest.raises(SystemExit) as refused:
         scratch_build.main(["glyph_data/runes", str(tmp_path), "--configs", "ss99"])
     assert "ss99" in str(refused.value)
@@ -56,7 +48,7 @@ def test_every_build_is_refused_under_the_live_table_directory(monkeypatch, tmp_
         scratch_build.scratch_out_dir(str(scratch_build.BUILD_OUT))
     assert scratch_build.scratch_out_dir(str(tmp_path)) == tmp_path.resolve()
     monkeypatch.setattr(scratch_build, "load_spec", never)
-    monkeypatch.setattr(run_build, "build_tables", never)
+    monkeypatch.setattr(scratch_build, "build_font", never)
     for narrowing in ([], ["--configs", "default"]):
         with pytest.raises(SystemExit, match="engine/out/build"):
             scratch_build.main(["glyph_data/runes", str(scratch_build.BUILD_OUT), *narrowing])
@@ -73,60 +65,43 @@ def test_every_build_is_refused_under_the_live_table_directory(monkeypatch, tmp_
 def test_the_build_takes_the_configurations_the_request_names_and_the_line_reports_them(
     monkeypatch, tmp_path, capsys, narrowing, build
 ):
-    """The list `request_configs` returns is the one passed to the table build, and the JSON line reports it beside the defect gate's errors."""
-    seen = {}
-
-    def build_tables(spec, out_dir, *, configs, **rest):
-        seen["build"] = list(configs)
-        return {}, {}
-
-    def verify(font, plan, **rest):
-        seen["intent"] = rest["intent_sources"]
-        return SimpleNamespace(summary="{}\n", report={"pass": True})
-
-    _stub_stages(monkeypatch, tmp_path, build_tables, verify)
-    scratch_build.main(["glyph_data/runes", str(tmp_path / "out"), *narrowing])
-    assert seen["build"] == build
-    assert seen["intent"] == readback_exec.intent_sources([], {}, whole=False)
-    line = json.loads(capsys.readouterr().out)
-    assert line == {"configs": build, "defect_errors": []}
-
-
-def test_a_font_the_crate_refuses_leaves_a_summary_that_says_so(monkeypatch, tmp_path):
-    """A font the read-back crate refuses leaves a `readback_summary.json` that does not pass and names the refusal in place of any earlier summary, and the refusal stops the build."""
-
-    def refuse(*args, **rest):
-        raise readback_exec.ReadbackRunError("Senior-Regular.otf: its cmap is of version 1")
-
-    _stub_stages(monkeypatch, tmp_path, lambda *args, **rest: ({}, {}), refuse)
-    out = tmp_path / "out"
-    out.mkdir()
-    (out / "readback_summary.json").write_text('{\n  "pass": true\n}\n')
-    with pytest.raises(readback_exec.ReadbackRunError, match="version 1"):
-        scratch_build.build_font(cast(Any, SimpleNamespace(runes={})), out, ["default"])
-    report = json.loads((out / "readback_summary.json").read_text())
-    assert (report["pass"], report["refused"], report["font"]) == (
-        False,
-        "Senior-Regular.otf: its cmap is of version 1",
-        str(out / "Senior-Regular.otf"),
+    """The list `request_configs` returns is the one both stages are given, over one directory and one stamp, and the last line printed reports it beside the defect gate's errors."""
+    out = (tmp_path / "out").resolve()
+    seen = []
+    monkeypatch.setattr(scratch_build, "BUILD_OUT", tmp_path / "build")
+    monkeypatch.setattr(scratch_build, "load_spec", lambda *args: "the spec")
+    monkeypatch.setattr(
+        table_build_exec,
+        "write_tables",
+        lambda spec, directory, inputs, *, configs: seen.append((spec, directory, inputs, configs)),
     )
 
+    def after_tables(spec, tables_dir, configs, inputs, out_dir, **rest):
+        assert out_dir == tables_dir
+        seen.append((spec, tables_dir, inputs, configs))
+        return SimpleNamespace(summary={"defect_errors": ["E-CONTACT qsAh~qsBay: ink"]})
 
-def _stub_stages(monkeypatch, tmp_path, build_tables, verify) -> None:
-    """Stubs every stage of a scratch build: the table build is `build_tables` and the read-back `verify`, and the compile returns the path it is given."""
-    monkeypatch.setattr(scratch_build, "BUILD_OUT", tmp_path / "build")
-    monkeypatch.setattr(scratch_build, "load_spec", lambda *args: SimpleNamespace(runes={}))
-    monkeypatch.setattr(run_build, "build_tables", build_tables)
-    monkeypatch.setattr(run_build, "mint_cell_glyphs", lambda spec, tables: {})
-    monkeypatch.setattr(run_build, "mint_raw_glyphs", lambda spec: ({}, {}, {}))
-    monkeypatch.setattr(glyph_chain_exec, "namer_dot_glyphs", lambda: {})
-    monkeypatch.setattr(run_build, "_run_defect_gates", lambda *args: SimpleNamespace(errors=()))
-    monkeypatch.setattr(emit_gsub, "emit_gsub", lambda *args, **rest: SimpleNamespace(fea_text=""))
-    monkeypatch.setattr(emit_gpos, "emit_gpos", lambda *args, **rest: "")
-    monkeypatch.setattr(emit_gpos, "cursive_registrations", lambda *args, **rest: {})
-    monkeypatch.setattr(compile_exec, "build_font", lambda glyphs, fea, path, fea_path=None: path)
-    monkeypatch.setattr(readback_exec, "plan_text", lambda *args: "")
-    monkeypatch.setattr(readback_exec, "verify", verify)
-    monkeypatch.setattr(kern, "run_stage", lambda *args, **rest: None)
-    monkeypatch.setattr(kern, "write_classes", lambda *args, **rest: None)
-    monkeypatch.setattr(emit_gpos, "kern_plan", lambda *args, **rest: None)
+    monkeypatch.setattr(after_tables_exec, "run", after_tables)
+    scratch_build.main(["glyph_data/runes", str(out), *narrowing])
+    assert seen == [("the spec", out, table_build_exec.UNNAMED_INPUTS, build)] * 2
+    line = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert line == {"configs": build, "defect_errors": ["E-CONTACT qsAh~qsBay: ink"]}
+
+
+@pytest.mark.parametrize("configs", [list(conform.SETTLEMENT_CONFIGS), ["default"], ["ss03"]])
+def test_a_scratch_build_leaves_what_a_build_leaves(tmp_path, configs):
+    """A scratch build of the mini fixture, whole or narrowed, leaves its configurations' tables, both fonts, the feature text and passing summaries, and no table-reuse record, and its stamp is one no fingerprint gives, so no reader of the live build takes its tables for current."""
+    summary = scratch_build.build_font(kernable_spec(), tmp_path / "out", configs)
+    out = tmp_path / "out"
+    assert summary == json.loads((out / after_tables_exec.PIPELINE_SUMMARY).read_text())
+    assert summary["configs"] == configs
+    assert sorted(path.name for path in out.glob("settlement-*.tsv")) == sorted(
+        f"settlement-{config}.tsv" for config in configs
+    )
+    for name in (after_tables_exec.REGULAR_FONT, after_tables_exec.BOLD_FONT, after_tables_exec.FEA_FILE):
+        assert (out / name).stat().st_size > 0
+    assert json.loads((out / after_tables_exec.READBACK_SUMMARY).read_text())["pass"] is True
+    assert not (out / run_build.TABLE_REUSE_FILENAME).exists()
+    assert len(run_build.tables_inputs()) == 64
+    assert run_build.serialized_tables(out, run_build.tables_inputs()) is None
+    assert snapshot.tables_stamp(out, configs) is None

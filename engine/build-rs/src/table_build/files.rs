@@ -144,6 +144,14 @@ pub fn part_from_links(directory: &Path, configs: &[String]) -> Result<(), Strin
     Ok(())
 }
 
+/// Deletes the head file of each of `configs`, which the build does just before its kernel starts. The kernel writes the settlement and join tables in place, so from then until a configuration's commit the tables on disk are no build's, and a head without the head file it records reads as missing tables. The head and its parts stay, for the build's own segment and for the next one's.
+pub fn withdraw_head_files(directory: &Path, configs: &[String]) -> Result<(), String> {
+    for config in configs {
+        remove(&windows_parts::windows_head_file(directory, config))?;
+    }
+    Ok(())
+}
+
 /// `run_build._reuse_files`: every table file `configs` have on disk under `directory`.
 fn reuse_files(directory: &Path, configs: &[String]) -> Result<Vec<String>, String> {
     let names = names_in(directory)?;

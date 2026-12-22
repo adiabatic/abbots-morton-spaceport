@@ -97,6 +97,7 @@ pub fn ask(
         wake: &wake,
         limits: question.limits,
         findings: question.findings,
+        starting: None,
     };
     let payloads = Payloads {
         configs: &[],

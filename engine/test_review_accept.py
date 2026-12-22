@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.pipeline import fingerprint, fixtures, run_build
+from engine.pipeline import fingerprint, fixtures, table_build_exec
 from engine.review import accept, accept_sweep, snapshot, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -39,7 +39,7 @@ READY = ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True)
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     out = tmp_path_factory.mktemp("accept-build")
-    run_build.build_tables(SPEC, out, inputs="fp-accept")
+    table_build_exec.build_tables(SPEC, out, inputs="fp-accept")
     shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
     return out
@@ -226,7 +226,7 @@ def _swap_font(tables: Path) -> None:
 
 def _swap_tables(tables: Path) -> None:
     """Puts the tables of a build stamped from other sources in the build's place."""
-    run_build.build_tables(SPEC, tables, inputs="fp-landed")
+    table_build_exec.build_tables(SPEC, tables, inputs="fp-landed")
 
 
 @pytest.mark.parametrize("swap", [_swap_font, _swap_tables])

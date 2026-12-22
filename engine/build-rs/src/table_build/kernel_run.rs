@@ -62,6 +62,8 @@ pub struct Call<'a> {
     pub scratch_beside_default: u64,
     pub modes: &'a [String],
     pub limits: Limits,
+    /// Run just before the kernel starts ([`Child::starting`]).
+    pub starting: &'a dyn Fn() -> Result<(), String>,
 }
 
 /// One configuration's answer: its table digest and the bytes the kernel wrote of its payload.
@@ -279,6 +281,8 @@ pub struct Child<'a, 'w> {
     pub limits: Limits,
     /// Phrases of the stderr of an exit that is not 0 which make it an answer ([`Ended::finding`]).
     pub findings: &'a [&'a str],
+    /// Run once the child's binary is checked and its lock held, just before it starts; an error starts nothing.
+    pub starting: Option<&'a dyn Fn() -> Result<(), String>>,
 }
 
 /// The payloads a child writes into pipes: each one's configuration, its pipe and what takes it.
@@ -383,6 +387,7 @@ pub fn run(
         wake: &wake,
         limits: call.limits,
         findings: &[],
+        starting: Some(call.starting),
     };
     let payloads = Payloads {
         configs: call.configs,
@@ -432,6 +437,7 @@ pub fn execute(
         wake,
         limits,
         findings,
+        starting,
     } = child;
     let Payloads {
         configs,
@@ -461,6 +467,9 @@ pub fn execute(
         || {
             #[cfg(test)]
             hook::reached(hook::Moment::Spawning);
+            if let Some(starting) = starting {
+                starting().map_err(Failure::Error)?;
+            }
             let ends: Vec<BorrowedFd<'_>> = theirs.iter().map(|end| end.as_fd()).collect();
             #[allow(clippy::zombie_processes)]
             // the child is reaped by its pid, once its exit is seen

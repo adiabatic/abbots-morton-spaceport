@@ -1,6 +1,6 @@
 """The memory series: measure what the table build holds in memory, takes in CPU time and writes to disk on the whole alphabet, the spec `spec_load.load_default_spec` loads, once a run.
 
-The step is one `build-tables` over the configurations named (every settlement configuration unless `--configs` narrows them) on the whole alphabet, at the flags a bare run_build derives on this machine (`bare_flags`, as `run_build.build_tables` derives them with nothing beside the build: the width and how many deltas start from scratch beside `default`), unless `--kernel-threads` or `--scratch-beside-default` states one.
+The step is one `build-tables` over the configurations named (every settlement configuration unless `--configs` narrows them) on the whole alphabet, at the flags a bare run_build derives on this machine (`bare_flags`, as `table_build_exec.request_document` derives them with nothing beside the build: the width and how many deltas start from scratch beside `default`), unless `--kernel-threads` or `--scratch-beside-default` states one.
 
 The step's build writes no file. Each configuration's windows payload goes through a pipe the crate inherits, named to it as `--windows=<config>=/dev/fd/<number>`, and is counted as it arrives (`scan`, through `kernel_exec.stream_payloads`, in `run_piped`), so it stands at no path; the bytes counted must be the bytes the crate answers it wrote (`counts`). The settlement and joins paths are symbolic links to the null device, which the crate opens with `File::create`, which does not truncate it. The crate's stdout and stderr come back through pipes. The `--inputs` stamp is `STAMP_PREFIX` and the rune count, so the same alphabet hashes the same from run to run.
 
@@ -42,7 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, NamedTuple
 
-from engine.pipeline import conform, kernel_exec, kernel_io, run_build, spec_load, table
+from engine.pipeline import conform, kernel_exec, kernel_io, spec_load, table, table_build_exec
 from engine.pipeline.model import ResolvedSpec
 from engine.review import store_lock
 from engine.tools import artifact_cycle, memory_budget, peak_rss, write_meter
@@ -119,9 +119,9 @@ def bare_flags(
     threads: int | None = None,
     scratch: int | None = None,
 ) -> Flags:
-    """The flags a bare run_build builds `configs` at on this machine, derived as `run_build.build_tables` derives them with nothing beside the build, each replaced by the one stated. A stated width is capped at the configuration count and the cores, as run_build caps it."""
+    """The flags a bare run_build builds `configs` at on this machine, derived as `table_build_exec.request_document` derives them with nothing beside the build, each replaced by the one stated. A stated width is capped at the configuration count and the cores, as run_build caps it."""
     from_scratch = "default" not in configs
-    width = run_build._table_build_threads(threads, len(configs), from_scratch=from_scratch)
+    width = table_build_exec.table_build_threads(threads, len(configs), from_scratch=from_scratch)
     if scratch is None:
         scratch = kernel_exec.deltas_from_scratch(width, configs=len(configs), from_scratch=from_scratch)
     return Flags(width, scratch)
@@ -152,9 +152,8 @@ def route(out_dir: Path, configs: Sequence[str]) -> None:
     """Make `out_dir`, which must not exist, with each configuration's settlement and joins paths linked to the null device. The windows payloads need nothing here: each goes through a pipe the crate inherits (`run_piped`), so it stands at no path."""
     out_dir.mkdir(parents=True)
     for config in configs:
-        settlement, joins = run_build.config_table_files(out_dir, config)[:2]
-        settlement.symlink_to(os.devnull)
-        joins.symlink_to(os.devnull)
+        for name in (f"settlement-{config}.tsv", f"joins-{config}.tsv"):
+            (out_dir / name).symlink_to(os.devnull)
 
 
 def _vm_stat() -> str | None:

@@ -12,10 +12,10 @@ from engine.pipeline import (
     compile_exec,
     emit_gpos,
     fixtures,
-    glyph_chain_exec,
     geometry,
+    glyph_chain_exec,
+    minting,
     readback_exec,
-    run_build,
 )
 from engine.pipeline.fixtures import mini_spec
 from engine.pipeline.model import CellId, CellPlan, GlyphRecord
@@ -299,7 +299,7 @@ def _cmap14_sequences(font) -> dict[int, dict[int, str]]:
 def full(tmp_path_factory):
     """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over a rune FEA that substitutes nothing: once with the glyph files and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `build_family` builds from the same glyph files, is built beside them."""
     spec = load_default_spec()
-    bare, _copies, _ss10 = run_build.mint_raw_glyphs(spec)
+    bare, _copies, _ss10 = minting.mint_raw_glyphs(spec)
     variation = fixtures.mint_variation_glyphs(spec, {})
     glyphs = {**bare, **variation.glyphs, **glyph_chain_exec.namer_dot_glyphs()}
     directory = tmp_path_factory.mktemp("full-font")

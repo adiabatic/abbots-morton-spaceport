@@ -402,7 +402,7 @@ def run_gates_only(out_dir: Path = run_build.OUT_DIR) -> None:
     console.warn(f"run_build: green, but this pass recorded no green — {why}")
 
 
-# The directory this invocation has begun to write under and holds no Stage A record for: set where the record is deleted before the first write (`_retract_stage_a`), and cleared where this run writes its own (`_settle_stage_a`) and as `main` starts. A record found there meanwhile is another run's (`_withdraw_overwritten_green`).
+# The directory this invocation has begun to write under and holds no Stage A record for: set where the record is deleted before the first write (`_retract_stage_a`), and cleared where this run writes its own (`_settle_stage_a`), where a run that changed nothing puts the record back (`run_build._put_back`) and as `main` starts. A record found there meanwhile is another run's (`_withdraw_overwritten_green`).
 _writing_under: Path | None = None
 
 

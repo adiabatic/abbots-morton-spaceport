@@ -42,7 +42,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 from engine.pipeline import (
     build_exec,
@@ -52,6 +51,7 @@ from engine.pipeline import (
     emit_gpos,
     kern,
     kern_inventory,
+    minting,
     output_sink,
     spec_load,
 )
@@ -541,9 +541,10 @@ class KernRoutes:
     def _table_paths(self) -> list[Path]:
         paths: list[Path] = []
         for config in conform.SETTLEMENT_CONFIGS:
-            # The windows head records its head file's size and sha256, so a new head file comes with a new head.
+            # A table build deletes the head file before its kernel writes a join table, and puts a new one in place just before the head that records it.
             paths += [
                 table_module.windows_head_path(self.build_out, config),
+                table_module.windows_head_file(self.build_out, config),
                 self.build_out / f"joins-{config}.tsv",
             ]
         return paths
@@ -620,11 +621,10 @@ class KernRoutes:
         if tables is None or spec is None:
             live = {"values": [], "error": {"message": tables_error or spec_error or "", "issues": []}}
         else:
-            from engine.pipeline import run_build
 
             try:
-                glyphs = run_build.mint_cell_glyphs(spec, tables)
-                _bare, _copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+                glyphs = minting.mint_cell_glyphs(spec, tables)
+                _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
                 self._resolved = (glyphs, ss10_copies, None)
                 resolution = kern.resolve(spec, tables, glyphs, ss10_copies, cargo=False)
                 self._resolved = (glyphs, ss10_copies, resolution)

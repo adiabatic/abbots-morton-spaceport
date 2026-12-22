@@ -15,9 +15,9 @@ from engine.pipeline import (
     kern,
     kernel_exec,
     kernel_io,
+    minting,
     model,
     readback_exec,
-    run_build,
     spec_load,
 )
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_spec
@@ -134,7 +134,7 @@ def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
     cells = sorted(
         (
             cell
-            for cell in run_build.mint_cell_glyphs(base, tables)
+            for cell in minting.mint_cell_glyphs(base, tables)
             if cell.entry is None
             and cell.exit is None
             and not cell.adjustments
@@ -168,8 +168,8 @@ def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
 def built(tmp_path_factory):
     spec, target = _redrawn_spec()
     tables: dict[str, tuple] = {"default": kernel_exec.build_tables(spec, frozenset())}
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
     dots = glyph_chain_exec.namer_dot_glyphs()
     curs_glyphs = {**cell_glyphs, **bare, **copies, **cosmetic}

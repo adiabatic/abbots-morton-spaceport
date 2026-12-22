@@ -20,11 +20,11 @@
 //!
 //! 1. The reuse check ([`files::reusable_tables`]), when there is a key. A hit re-stamps every head file's line in memory; a miss says why.
 //! 2. The record is deleted, so a build that does not end leaves none, and then the table files of configurations there are not.
-//! 3. On a miss, the plan of each configuration's route ([`crate::windows_parts::route_of`], [`crate::windows_parts::claim_folds`]), and the kernel's run. The answer's digest and byte count for each configuration are held to what its reader received.
+//! 3. On a miss, the plan of each configuration's route ([`crate::windows_parts::route_of`], [`crate::windows_parts::claim_folds`]), and the kernel's run, just before which every configuration's head file is deleted ([`files::withdraw_head_files`]). The answer's digest and byte count for each configuration are held to what its reader received.
 //! 4. Each configuration's head line is read and held to its form, its configuration and its stamp, its settlement table to the head line's count of rules, and its join table to its form.
 //! 5. The commits, one configuration after another in `configs`' order.
 //!
-//! Any failure, a panic of the building thread among them, gives up every route that is not committed ([`crate::windows_parts::Route::discard`]) and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The exception is the one [`crate::windows_parts`] states: a process that ends between a commit's two renames, or whose second one is refused, leaves that configuration a head file its head does not record, which reads as missing tables until the next build. The kernel writes the settlement and join tables in place as it finishes each, one that has another name as well being deleted first ([`files::part_from_links`]), so a run that fails or is stopped after that may leave new ones beside previous heads, as `run_build.build_tables` does; the missing record makes the next build run the kernel. A stop signal does what [`watch`] states: before the check that comes ahead of the last commit it commits nothing more, and after it the run ends as one no signal reached.
+//! Any failure, a panic of the building thread among them, gives up every route that is not committed ([`crate::windows_parts::Route::discard`]) and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The kernel writes the settlement and join tables in place as it finishes each, one that has another name as well being deleted first ([`files::part_from_links`]), so once it has started the tables on disk are no build's until the commits. So a run that fails or is stopped from then on leaves each configuration it did not commit its previous head and parts without the head file that head records, which every reader takes for missing tables, whatever stamp the head carries: `run_build --gates-only`, `--kern-only` and `--conform-only`, the review server's kern routes, `make replay-deep`, `snapshot-take` and the table diff. The rows still read through the head, so the next build writes a segment beside them, and the missing record makes it run the kernel. A process that ends between a commit's two renames, or whose second one is refused, leaves that configuration as good as uncommitted, with a head file its head does not record ([`crate::windows_parts`]). A run that fails before its kernel starts leaves the head files too. A stop signal does what [`watch`] states: before the check that comes ahead of the last commit it commits nothing more, and after it the run ends as one no signal reached.
 //!
 //! # The lines
 //!
@@ -722,6 +722,7 @@ fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<
                 scratch_beside_default: request.scratch_beside_default,
                 modes: &request.modes,
                 limits: request.limits,
+                starting: &|| files::withdraw_head_files(directory, &request.configs),
             };
             let ran = kernel_run::run(&call, takers, run.counts, run.watch)?;
             for (answer, taken) in ran.answers.into_iter().zip(ran.taken) {

@@ -21,8 +21,8 @@ from engine.pipeline import (
     glyph_chain_exec,
     kern,
     kernel_exec,
+    minting,
     readback_exec,
-    run_build,
     spec_load,
 )
 from engine.pipeline.model import KernBlock, KernFollower, KernRecord, VariationSelector
@@ -40,8 +40,8 @@ def _compiled(spec, font_path):
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
     }
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     dots = glyph_chain_exec.namer_dot_glyphs()
     curs_glyphs = {**cell_glyphs, **bare, **copies}
     gsub_plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
@@ -236,8 +236,8 @@ def kerned(tmp_path_factory):
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
     }
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     dots = glyph_chain_exec.namer_dot_glyphs()
     sources = {
         name: copy
@@ -304,8 +304,8 @@ def full(tmp_path_factory):
     tables: dict[str, tuple] = {
         config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
     }
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     variation = fixtures.mint_variation_glyphs(spec, cell_glyphs)
     dots = glyph_chain_exec.namer_dot_glyphs()
     eligible = {

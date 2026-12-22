@@ -26,7 +26,9 @@ from engine.pipeline import (
     kern_inventory,
     kernel_exec,
     kernel_io,
+    minting,
     row_delta,
+    table_build_exec,
 )
 from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable, JoinTable
@@ -138,7 +140,7 @@ def written(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("kern-inventory")
     spec, out = kernable_spec(), root / "out"
     out.mkdir()
-    tables, _digests = run_build.build_tables(spec, root / "tables", inputs=STAMP)
+    tables, _digests = table_build_exec.build_tables(spec, root / "tables", inputs=STAMP)
     after_tables_exec.run(
         spec,
         root / "tables",
@@ -254,10 +256,9 @@ def test_a_check_that_cannot_be_made_fails_with_its_message(written, tmp_path, m
 
 
 def test_the_check_s_copies_are_the_glyph_chain_s(mini):
-    """The position check names each letter's ss10 copy as the build's minting does (`run_build.mint_raw_glyphs`, which the glyph chain's minting is held to)."""
-    from engine.pipeline import run_build
+    """The position check names each letter's ss10 copy as the build's minting does (`minting.mint_raw_glyphs`, which the glyph chain's minting is held to)."""
 
-    assert check_inventory_exec.letter_copies(mini.spec) == run_build.mint_raw_glyphs(mini.spec)[2]
+    assert check_inventory_exec.letter_copies(mini.spec) == minting.mint_raw_glyphs(mini.spec)[2]
 
 
 def test_a_check_answer_outside_its_specification_is_refused(tmp_path, monkeypatch):

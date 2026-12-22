@@ -552,11 +552,6 @@ struct HeadRules {
     certificates: Vec<Vec<String>>,
 }
 
-/// A windows head's `inputs` stamp, the head read and checked as [`read_head`] reads it, for the build's tables' stamp ([`crate::review_corpus::tables_stamp`]).
-pub(crate) fn head_inputs(head_path: &str) -> Result<String, String> {
-    head_document(head_path).map(|(_, inputs)| inputs)
-}
-
 /// A windows head read and checked as the module docstring says ([`crate::windows::read_head`]): its stamps and its `inputs` stamp.
 fn head_document(head_path: &str) -> Result<(Map<String, Value>, String), String> {
     crate::windows::read_head(head_path).map(|head| (head.stamps, head.inputs))
@@ -1269,7 +1264,7 @@ fn push_join_entry(out: &mut Vec<u8>, entry: &JoinEntry<'_, '_>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::windows::HEAD_FORMAT;
     use sha2::Digest as _;
@@ -1636,7 +1631,7 @@ mod tests {
     }
 
     /// A build's windows head and head file for `config`, stamped `inputs`, whose head line holds `line`'s keys after `config` and `inputs`, as `run_build` and `row_delta` write them.
-    fn head(directory: &Path, config: &str, inputs: &str, line: &str) -> (String, String) {
+    pub fn head(directory: &Path, config: &str, inputs: &str, line: &str) -> (String, String) {
         let packed = gzip::pack(
             format!("{WINDOWS_MARKER}{{\"config\":\"{config}\",\"inputs\":\"{inputs}\",{line}}}\n")
                 .as_bytes(),

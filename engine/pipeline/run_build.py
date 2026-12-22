@@ -35,9 +35,9 @@ import time
 import zlib
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterator, Mapping, Protocol, Sequence
+from typing import Callable, Iterable, Iterator, Mapping, NoReturn, Protocol, Sequence
 
 
 from engine.pipeline import (
@@ -46,31 +46,23 @@ from engine.pipeline import (
     compile_exec,
     conform,
     defects,
-    emit_gsub,
     fingerprint,
-    geometry,
     glyph_chain_exec,
-    kern,
     kern_inventory,
     kernel_exec,
     kernel_io,
     output_sink,
     readback_exec,
     row_delta,
+    run_build_exec,
     spec_load,
-    surface,
+    table_build_exec,
 )
 from engine.pipeline import table as table_module
-from engine.pipeline.after_tables_exec import BOLD_FONT, FEA_FILE, REGULAR_FONT, ShippedOrder
+from engine.pipeline.after_tables_exec import BOLD_FONT, REGULAR_FONT, ShippedOrder
 from engine.pipeline.model import (
-    CellId,
-    GlyphRecord,
     ResolvedSpec,
-    locked_glyph_name,
-    relevant_marker_features,
-    ss10_copy_name,
 )
-from engine.pipeline.settle import cell_label
 from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
 from engine.tools import console
@@ -79,7 +71,6 @@ from engine.tools.memory_budget import usable_cores
 from engine.tools.peak_rss import (
     ReapedPeaks,
     footprint_token,
-    peak_footprint_self_bytes,
     peak_rss_self_bytes,
     process_peak_rss_bytes,
     rss_token,
@@ -88,8 +79,6 @@ from engine.tools.peak_rss import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = REPO_ROOT / "engine" / "out" / "build"
 CONTACT_ALLOW_YAML = REPO_ROOT / "engine" / "contact-allow.yaml"
-
-RAW_STANCE = glyph_chain_exec.RAW_STANCE
 
 
 def memo_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
@@ -980,73 +969,6 @@ def _pack_windows(source: PayloadSource, directory: Path, name: str, head: bytes
     return row_delta.write_part(directory, name, fill, gzip_name="")
 
 
-def mint_cell_glyphs(
-    spec: ResolvedSpec, tables: Mapping[str, DecisionTable | tuple[DecisionTable, ...]]
-) -> dict[CellId, GlyphRecord]:
-    """Return the glyph record of every settled cell the tables reach whose rune the spec models, named by its cell label, in label order, as the build crate mints them for the build (`engine/build-rs/src/mint.rs`, which engine/test_glyph_chain_exec.py holds these minting functions to): the conformance sweep, the review server's kern routes, the deep sweep and the scratch build mint them here."""
-    cells: set[CellId] = set()
-    for entry in tables.values():
-        decision = entry[0] if isinstance(entry, (tuple, list)) else entry
-        cells.update(cell for cell in decision.reachable_cells() if cell.rune in spec.runes)
-    glyphs: dict[CellId, GlyphRecord] = {}
-    for cell in sorted(cells, key=lambda c: cell_label(spec, c)):
-        plan = surface.resolve_cell(spec, cell)
-        name = cell_label(spec, cell)
-        if len(name.encode()) > geometry.MAX_GLYPH_NAME_BYTES:
-            raise RuntimeError(f"cell label {name!r} exceeds {geometry.MAX_GLYPH_NAME_BYTES} bytes")
-        glyphs[cell] = geometry.realize(spec, plan, name=name)
-    return glyphs
-
-
-def mint_raw_glyphs(
-    spec: ResolvedSpec,
-) -> tuple[dict[CellId, GlyphRecord], dict[CellId, GlyphRecord], dict[str, str]]:
-    """Return the bare cmap glyphs, the marker, locked and ss10 copies, and the map from raw name to ss10 copy name for the ss10 input substitution lookup. Raw glyphs are keyed under the synthetic `RAW_STANCE` so they never collide with a reachable settled cell that happens to be the isolated cell. Only letter runes with a code point get ss10 copies: ligature runes never appear in a cmap buffer, and boundary tokens are not runes. Every rune and every marker copy gets a locked copy, the ZWNJ lock's output for it, whether or not the rune has an entry."""
-    bare: dict[CellId, GlyphRecord] = {}
-    copies: dict[CellId, GlyphRecord] = {}
-    ss10_copies: dict[str, str] = {}
-    for rune_name, rune in spec.runes.items():
-        isolated = geometry.isolated_cell(spec, rune_name)
-        record = geometry.realize(spec, surface.resolve_cell(spec, isolated), name=rune_name)
-        stripped = replace(record, entry=None, exit=None, entry_curs_only=None, safety_checks=())
-        key = CellId(rune_name, RAW_STANCE, None, None, ())
-        bare[key] = stripped
-
-        if not rune.sequence and rune.codepoint is not None:
-            copy_name = ss10_copy_name(rune_name)
-            copies[CellId(rune_name, RAW_STANCE, None, None, ("ss10",))] = replace(stripped, name=copy_name)
-            ss10_copies[rune_name] = copy_name
-
-        live_names = [rune_name]
-        for marker_name in emit_gsub.marker_states(rune_name, relevant_marker_features(spec, rune_name)):
-            copies[CellId(marker_name, RAW_STANCE, None, None, ())] = replace(stripped, name=marker_name)
-            live_names.append(marker_name)
-        for raw_name in live_names:
-            copy_name = locked_glyph_name(raw_name)
-            copies[CellId(rune_name, RAW_STANCE, None, None, ("locked", raw_name))] = replace(
-                stripped, name=copy_name
-            )
-    return bare, copies, ss10_copies
-
-
-def _run_defect_gates(
-    spec: ResolvedSpec,
-    tables: Mapping[str, tuple],
-    cell_glyphs: Mapping[CellId, GlyphRecord],
-    kerned: kern.KernResolution | None = None,
-) -> defects.DefectReport:
-    """Run the Python defect gates (`defects.run_gates`) over one build's tables and minted glyphs, under the reviewed allow-list, with every break a kern record moves placed at its kerned offset (`kerned`, the kern stage's resolution): what `engine/tools/scratch_build.py` runs over a candidate's build. The build, `--kern-only` and `--gates-only` run the crate's gates (`_run_glyph_chain`, `crate_glyph_chain`)."""
-    allow = defects.read_allow(CONTACT_ALLOW_YAML)
-    return defects.run_gates(
-        spec,
-        tables,
-        cell_glyphs,
-        allow=allow,
-        kern=kerned.member_values() if kerned is not None else None,
-        extra_records=kerned.realized if kerned is not None else None,
-    )
-
-
 def crate_glyph_chain(
     spec: ResolvedSpec, tables_dir: Path, configs: Sequence[str], inputs: str
 ) -> glyph_chain_exec.Ran:
@@ -1319,7 +1241,7 @@ def _record_after_tables(peaks: ReapedPeaks) -> None:
 
 def _run_glyph_chain(
     spec: ResolvedSpec,
-    tables: Mapping[str, tuple],
+    configs: Iterable[str],
     out_dir: Path,
     commit: str | None,
     inputs: str,
@@ -1329,13 +1251,14 @@ def _run_glyph_chain(
     ready: Callable[[str], None] | None = None,
     ship: Callable[[ShippedOrder | None], None] | None = None,
 ) -> after_tables_exec.Answer:
-    """Run everything a build does once its tables are written, over those of `tables`' configurations under `tables_dir` (`out_dir` when None), whose windows heads carry the stamp `inputs`, writing what it makes under `out_dir`: one process of the build crate (`ams-build after-tables`, through `after_tables_exec.run`; engine/build-rs/src/after_tables.rs specifies each phase, the order of the writes and which of them each refusal comes before), started once `ready` has returned for each configuration, so a build waits for each configuration's windows head to be committed (`Packing.wait`). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). `ship` is called with the shipped order once the compile has ended, while read-back goes on, for the shipped-order walks, or with None by a run that hands none over (`after_tables_exec`).
+    """Run everything a build does once its tables are written, over those of `configs` under `tables_dir` (`out_dir` when None), whose windows heads carry the stamp `inputs`, writing what it makes under `out_dir`: one process of the build crate (`ams-build after-tables`, through `after_tables_exec.run`; engine/build-rs/src/after_tables.rs specifies each phase, the order of the writes and which of them each refusal comes before), started once `ready` has returned for each configuration, so a build waits for each configuration's windows head to be committed (`Packing.wait`). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). `ship` is called with the shipped order once the compile has ended, while read-back goes on, for the shipped-order walks, or with None by a run that hands none over (`after_tables_exec`).
 
     The process's `[phase]`, `[t]` and `[warn]` lines are printed as it writes them, and its `[t] readback` line is kept for run_build's check line (`_build_phase_lines`): it carries `commit`, the commit `run` took before the build read its inputs, and the settlement lookup's figures, and comes before a failed read-back raises, so a build that falls through the headroom floor still records its figures. It reads the spec and the tables and writes nothing the table-only branch reads; `kern_only_run` runs it alone over the tables on disk into a directory of its own, with no `ship`. Raises the exception of each class the crate refuses with (`after_tables_exec.REFUSED`), and `after_tables_exec.AfterTablesRunError` for a run that gives no answer.
     """
+    configs = list(configs)
     allow = defects.read_allow(CONTACT_ALLOW_YAML)
     if ready is not None:
-        for config in tables:
+        for config in configs:
             ready(config)
 
     def say(line: str) -> None:
@@ -1346,7 +1269,7 @@ def _run_glyph_chain(
     return after_tables_exec.run(
         spec,
         out_dir if tables_dir is None else tables_dir,
-        list(tables),
+        configs,
         inputs,
         out_dir,
         namer_dots=glyph_chain_exec.namer_dot_glyphs(),
@@ -1366,6 +1289,8 @@ REPLAY_SUMMARY = "replay_summary.json"
 REPLAY_POOL_UNIT = "replay-walk"
 # The pool unit a bare run records its own process's peak footprint under (`full_run`), which the build-parent row of `make job-costs` reports without a constant.
 PARENT_POOL_UNIT = "build-parent"
+# The pool unit a bare run records its `ams-build run` process's peak footprint under (`_record_pools`), which the build-driver row of `make job-costs` reports without a constant.
+DRIVER_POOL_UNIT = "build-driver"
 # The pool unit a bare run records its after-tables process's resident peak under (`_record_after_tables`), which the after-tables row of `make job-costs` reports without a constant.
 AFTER_TABLES_POOL_UNIT = "after-tables"
 RUNE_LABEL_PREFIX = "glyph_data/runes/"
@@ -1638,6 +1563,78 @@ def _printed_summary(summary: Mapping) -> dict:
     return {key: value for key, value in summary.items() if key != "unmatched_allows"}
 
 
+@dataclass(frozen=True)
+class _TakenBack:
+    """What a full build took back before it started its run (`_take_back`): whether it put the mark on the green record, and the Stage A record's bytes, or None where there was none."""
+
+    marked: bool
+    stage_a: bytes | None
+
+
+def _take_back(out_dir: Path) -> _TakenBack:
+    """Take back what vouches for the files under `out_dir` before a run that may replace them: mark the green record as one whose files are being replaced (`green_record.mark_artifacts_replaced`), and delete the Stage A record (`run_build_gates._retract_stage_a`). It comes before the run starts, because the run may end with no answer, killed outright, over files it had begun to replace. Return what `_put_back` needs."""
+    from engine.pipeline import run_build_gates
+    from engine.tools import cycle_paths
+    from engine.tools.green_record import REPLACED_KEY, mark_artifacts_replaced, read_green_record
+
+    record = read_green_record(cycle_paths.BUILD_GREEN)
+    try:
+        stage_a = (Path(out_dir) / fingerprint.STAGE_A_FILENAME).read_bytes()
+    except FileNotFoundError:
+        stage_a = None
+    mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
+    run_build_gates._retract_stage_a(out_dir)
+    return _TakenBack(record is not None and REPLACED_KEY not in record, stage_a)
+
+
+def _put_back(out_dir: Path, taken: _TakenBack) -> None:
+    """Put back what `_take_back` took, for a run that answered that it changed nothing under `out_dir`: the mark off the green record, unless an earlier run had put it there, and the Stage A record as it was, which is then no other run's to the red this run settles (`run_build_gates._withdraw_overwritten_green`)."""
+    from engine.pipeline import run_build_gates
+    from engine.tools import cycle_paths
+    from engine.tools.green_record import restore_artifacts
+
+    if taken.stage_a is not None:
+        output_sink.replace_output(Path(out_dir) / fingerprint.STAGE_A_FILENAME, taken.stage_a.decode())
+    if taken.marked:
+        restore_artifacts(cycle_paths.BUILD_GREEN)
+    run_build_gates._writing_under = None
+
+
+def _record_pools(answer: run_build_exec.Answer) -> None:
+    """Record what the processes of a run held, one observation a pool (`cycle_timings.record_pool`): under `REPLAY_POOL_UNIT`, for a replay that walked any text, its kernel's resident peak divided by the walks it ran at once, since they are threads of that one process and no figure per walk exists; and under `DRIVER_POOL_UNIT`, for a run that passed, the peak footprint of the build's own process, or its resident peak where the footprint does not read."""
+    replay, driver = answer.peaks.get("replay"), answer.peaks.get("driver")
+    if replay and replay["resident"] is not None:
+        record_pool(
+            REPLAY_POOL_UNIT,
+            width=replay["walks"],
+            worker_peaks={"per walk": replay["resident"] // replay["walks"]},
+            controller_peak_bytes=peak_rss_self_bytes(),
+        )
+    if answer.red is not None or not driver:
+        return
+    footprint = driver["footprint"]
+    peak = driver["resident"] if footprint is None else footprint
+    if peak is not None:
+        record_pool(
+            DRIVER_POOL_UNIT,
+            width=1,
+            worker_peaks={"driver": peak},
+            controller_peak_bytes=peak_rss_self_bytes(),
+            worker_reading="resident" if footprint is None else "footprint",
+        )
+
+
+def _settle_table_reuse(out_dir: Path, spec: ResolvedSpec, lines: Mapping[str, str], pending: object) -> None:
+    """Have the build crate write the table-reuse record of the run that answered `pending`, once every gate has passed (`table_build_exec.settle`), under the key as it is now but for the dump's line, which is the run's own `lines`. A run with nothing to settle, and one whose code moved while it ran, leaves no record. A settle that fails leaves none either, with a warning, and never turns the green run red: a missing record costs one run of the kernel."""
+    if pending is None:
+        return
+    current = table_reuse_lines(lines["spec"], conform.SETTLEMENT_CONFIGS, memo_structure_stamp(spec))
+    try:
+        table_build_exec.settle(out_dir, current, pending)
+    except build_exec.RunError as error:
+        console.warn(f"run_build: green, but the table-reuse record was not written: {error}")
+
+
 def full_run(
     *,
     started: float,
@@ -1646,7 +1643,17 @@ def full_run(
     scratch_beside_default: int | None = None,
     fresh_tables: bool = False,
 ) -> None:
-    """Run a bare `python -m engine.pipeline.run_build` once `run_build_gates.main` has parsed its command line: the run_build key and the Stage A values, both taken before the run reads any of what they cover, so an edit saved while it reads moves the key by the time the green is settled; the build crate's build (`build_exec.ensure_built`, before any process the build fans out to, so its compile after an edit to that crate or the kernel it links runs beside none of them and fails before the tables are touched), `run_ligature_outgoing`; immediately before the run's first write, the build's, the mark on the green record that the files it vouches for are being replaced (`green_record.mark_artifacts_replaced`, in a cycle's child too; a red over the build-side inputs of an unmarked green, only gate-side ones having moved, takes the mark back, since the build is deterministic and wrote that green's files again) and the deletion of the Stage A record (`run_build_gates._retract_stage_a`); the build (`run`), which reuses the tables on disk instead of running the crate when the table-reuse record allows it and `fresh_tables` (`--fresh-tables`) does not ask for the crate (`build_tables`), the defect exit, the Manual-pin gate, the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`), and the join of the table-only branch, then the record of this process's own peak footprint (`PARENT_POOL_UNIT`, one reading, `peak_rss.peak_footprint_self_bytes`), then the build gate, the Stage A record and the table-reuse record once that gate passes (`run_build_gates._settle_stage_a`, `settle_table_reuse`), the green record and the check line (timed from `started`). A run that goes red anywhere writes no table-reuse record, so the run after it, a fix's or a revert's, runs the crate. Whatever the after-tables run refuses (`after_tables_exec.REFUSED`: a kern record's authoring error, a glyph file, a stage, the compile, the compiled font, a read-back that does not pass, a Manual page) is recorded red and exits with its message (`failure_text`), with no traceback; a binary that cannot answer at all (`after_tables_exec.AfterTablesRunError`, `kernel_exec.KernelRunError`) is no error of the sources, and propagates with its traceback for `run_build_gates.main` to record. The gates it calls are in engine/pipeline/run_build_gates.py, outside the tables' stamp, but this function stays here, inside it: `--gates-only` never runs it, so a build-side check added here must restamp the tables rather than earn a green without running."""
+    """Run a bare `python -m engine.pipeline.run_build` once `run_build_gates.main` has parsed its command line. The build itself is one process of the build crate (`ams-build run`, through `run_build_exec.run`); what surrounds it is here, in this order:
+
+    1. The run_build key and the Stage A values, both taken before the run reads any of what they cover, so an edit saved while it reads moves the key by the time the green is settled.
+    2. The spec, both binaries (`table_build_exec.ensure_built`, so a compile after an edit to a crate runs beside no process of the build and fails before anything is touched), and the request, whose table-reuse key and record are taken here. `fresh_tables` (`--fresh-tables`) asks for the kernel whatever the table-reuse record says.
+    3. The mark on the green record and the deletion of the Stage A record (`_take_back`), before the binary starts, in a cycle's child too. A run may be killed outright once it has begun to replace files, and then nothing else says so.
+    4. The run. One that answers that it changed nothing, a red of the outgoing check, has both put back (`_put_back`). One that gives no answer, an exit other than 0, leaves both as they are, and its `RunBuildError` propagates with its traceback for `run_build_gates.main` to record, as does a stage that failed without finding anything. Any other red is recorded with its message and exits with it.
+    5. Over a run that passed, the gates that stay here: the defect gate over its summary, the Manual-pin gate and the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`), then the build gate (`artifact_cycle.evaluate_run_build_gate`).
+    6. Once they pass, the Stage A record (`run_build_gates._settle_stage_a`), the table-reuse record (`_settle_table_reuse`), the green record and the check line, timed from `started`.
+
+    A red of the gates here, over inputs that differ from an unmarked green's only on the gate side, takes the mark back: every stage of the run passed and the build is deterministic, so the files on disk are that green's again. A red of the run's own never does, since a run that does not pass has removed summaries, and perhaps `kern-classes.json`, that the green's build left. A run that goes red anywhere writes no table-reuse record, so the run after it, a fix's or a revert's, runs the kernel. The gates it calls are in engine/pipeline/run_build_gates.py, outside the tables' stamp, but this function stays here, inside it: `--gates-only` never runs it, so a build-side check added here must restamp the tables rather than earn a green without running.
+    """
     from engine.pipeline import run_build_gates
     from engine.tools.artifact_cycle import (
         _defect_gate_failure,
@@ -1657,7 +1664,7 @@ def full_run(
         run_build_skip_fingerprint,
     )
     from engine.tools.cycle_paths import BUILD_GREEN
-    from engine.tools.green_record import mark_artifacts_replaced, restore_artifacts
+    from engine.tools.green_record import restore_artifacts
 
     def run_build_key() -> str:
         return run_build_skip_fingerprint(REPO_ROOT)
@@ -1667,97 +1674,115 @@ def full_run(
         gates_only_rerun(read_green_record(BUILD_GREEN), run_build_skip_files(REPO_ROOT)) is not None
     )
 
-    def settle_red() -> None:
+    def stop_red(failure: str, see: str = "") -> NoReturn:
+        run_build_gates._settle_build_red(before, run_build_key)
+        run_build_gates._record_cli_check(run_build_gates._failed_check("build", failure), started)
+        raise SystemExit(f"{failure}{see}")
+
+    def stop_gate_red(failure: str, see: str = "") -> NoReturn:
         if rebuilds_green and run_build_key() == before:
             restore_artifacts(BUILD_GREEN)
-        run_build_gates._settle_build_red(before, run_build_key)
+        stop_red(failure, see)
 
     stage = fingerprint.stage_a(REPO_ROOT)
     inputs = tables_inputs()
+    commit = head_commit()
+    console.phase("spec_load")
+    start = time.perf_counter()
     spec = load_default_spec()
-    reuse = TableReuse(force=fresh_tables)
-    build_exec.ensure_built()
-    gates: TableGates | None = None
-    defect_failure: str | None = None
-    try:
-        run_ligature_outgoing(spec)
-        mark_artifacts_replaced(BUILD_GREEN)
-        run_build_gates._retract_stage_a(OUT_DIR)
-        console.phase("run_total")
-        start = time.perf_counter()
-        summary, gates = run(
-            spec=spec,
-            inputs=inputs,
-            kernel_threads=kernel_threads,
-            replay_threads=replay_threads,
-            scratch_beside_default=scratch_beside_default,
-            reuse=reuse,
-        )
-        console.timing("run_total", time.perf_counter() - start, rss_token(process_peak_rss_bytes()))
-        console.say(json.dumps(_printed_summary(summary), indent=2))
-        defect_failure = _defect_gate_failure(summary)
-        if defect_failure is not None:
-            raise SystemExit(defect_failure)
-        console.phase("run_manual_pin_gate")
-        start = time.perf_counter()
-        pin_gate = run_build_gates.run_manual_pin_gate(spec=spec)
-        console.timing("run_manual_pin_gate", time.perf_counter() - start)
-        console.say(json.dumps(pin_gate, indent=2))
-        pin_failure = run_build_gates.manual_pin_gate_failure(pin_gate)
-        if pin_failure is not None:
-            raise SystemExit(f"{pin_failure}; see manual_pins_summary.json")
-        console.phase("kern_inventory_check")
-        start = time.perf_counter()
-        inventory_failure = run_build_gates.kern_inventory_check_failure(OUT_DIR, inputs, spec)
-        console.timing("kern_inventory_check", time.perf_counter() - start)
-        if inventory_failure is not None:
-            raise SystemExit(inventory_failure)
-        gates.join()
-    except (
-        SystemExit,
-        conform.WitnessError,
-        *after_tables_exec.REFUSED,
-    ) as error:
-        red = gates.first_red() if gates is not None else None
-        failure: BaseException = error if red is None else red
-        settle_red()
-        run_build_gates._record_cli_check(
-            run_build_gates._failed_check("build", failure_text(failure)), started
-        )
-        if red is None and defect_failure is not None:
-            raise SystemExit(f"{defect_failure}; see pipeline_summary.json")
-        if isinstance(failure, SystemExit):
-            raise failure
-        raise SystemExit(failure_text(failure))
-    finally:
-        if gates is not None:
-            gates.close()
-    record_pool(
-        PARENT_POOL_UNIT,
-        width=1,
-        worker_peaks={"parent": peak_footprint_self_bytes()},
-        controller_peak_bytes=peak_rss_self_bytes(),
-        worker_reading="footprint",
+    console.timing("spec_load", time.perf_counter() - start)
+    table_build_exec.ensure_built()
+    request = run_request(
+        spec,
+        OUT_DIR,
+        inputs,
+        commit=commit,
+        kernel_threads=kernel_threads,
+        replay_threads=replay_threads,
+        scratch_beside_default=scratch_beside_default,
+        fresh_tables=fresh_tables,
     )
+    taken = _take_back(OUT_DIR)
+    console.phase("run_total")
+    start = time.perf_counter()
+    answer = run_build_exec.run(request)
+    console.timing("run_total", time.perf_counter() - start, rss_token(process_peak_rss_bytes()))
+    _build_phase_lines.extend(answer.lines)
+    if not answer.replaced:
+        _put_back(OUT_DIR, taken)
+    _record_pools(answer)
+    red = answer.red
+    if red is not None:
+        if not red.finding:
+            raise run_build_exec.RunBuildError(red.message)
+        stop_red(red.text)
+    summary = answer.summary
+    assert summary is not None
+    console.say(json.dumps(_printed_summary(summary), indent=2))
+    defect_failure = _defect_gate_failure(summary)
+    if defect_failure is not None:
+        stop_gate_red(defect_failure, "; see pipeline_summary.json")
+    console.phase("run_manual_pin_gate")
+    start = time.perf_counter()
+    pin_gate = run_build_gates.run_manual_pin_gate(spec=spec)
+    console.timing("run_manual_pin_gate", time.perf_counter() - start)
+    console.say(json.dumps(pin_gate, indent=2))
+    pin_failure = run_build_gates.manual_pin_gate_failure(pin_gate)
+    if pin_failure is not None:
+        stop_gate_red(f"{pin_failure}; see manual_pins_summary.json")
+    console.phase("kern_inventory_check")
+    start = time.perf_counter()
+    inventory_failure = run_build_gates.kern_inventory_check_failure(OUT_DIR, inputs, spec)
+    console.timing("kern_inventory_check", time.perf_counter() - start)
+    if inventory_failure is not None:
+        stop_gate_red(inventory_failure)
     gate = evaluate_run_build_gate(summary, pin_gate)
-    if gate.ok:
-        run_build_gates._settle_stage_a(OUT_DIR, stage)
-        settle_table_reuse(OUT_DIR, reuse, spec)
-        run_build_gates._settle_green(
-            BUILD_GREEN,
-            before,
-            True,
-            run_build_key,
-            "build",
-            files_of=lambda: run_build_skip_files(REPO_ROOT),
-        )
-    else:
-        settle_red()
-    run_build_gates._record_cli_check(gate, started)
     if not gate.ok:
-        raise SystemExit(
-            "; ".join(gate.failures) + "; see pipeline_summary.json and manual_pins_summary.json"
-        )
+        stop_gate_red("; ".join(gate.failures), "; see pipeline_summary.json and manual_pins_summary.json")
+    run_build_gates._settle_stage_a(OUT_DIR, stage)
+    _settle_table_reuse(OUT_DIR, spec, request["tables"]["reuse"]["lines"], answer.pending)
+    run_build_gates._settle_green(
+        BUILD_GREEN,
+        before,
+        True,
+        run_build_key,
+        "build",
+        files_of=lambda: run_build_skip_files(REPO_ROOT),
+    )
+    run_build_gates._record_cli_check(gate, started)
+
+
+def run_request(
+    spec: ResolvedSpec,
+    out_dir: Path,
+    inputs: str,
+    *,
+    commit: str | None,
+    kernel_threads: int | None = None,
+    replay_threads: int | None = None,
+    scratch_beside_default: int | None = None,
+    fresh_tables: bool = False,
+) -> dict:
+    """The request of a full build of `spec` into `out_dir`, stamped `inputs` (`run_build_exec.request_document`), with the stamps, the digests and the reviewed allow-list (`CONTACT_ALLOW_YAML`) of the sources on disk. The table-reuse key and the build's record are computed here, before the run starts, so an edit made while the kernel runs cannot give either a tree the build did not run."""
+    dump = kernel_exec._spec_dump(spec)
+    width = table_build_exec.table_build_threads(kernel_threads)
+    record = table_build_record(spec, width)
+    lines = table_reuse_lines(row_delta.file_sha256(dump), conform.SETTLEMENT_CONFIGS, record.structure)
+    return run_build_exec.request_document(
+        spec,
+        dump,
+        out_dir,
+        inputs,
+        record=asdict(record),
+        reuse=table_build_exec.Reuse(lines, force=fresh_tables),
+        structure=replay_structure_stamp(spec),
+        runes=fingerprint.rune_digests(REPO_ROOT),
+        allow=defects.read_allow(CONTACT_ALLOW_YAML),
+        commit=commit,
+        kernel_threads=kernel_threads,
+        replay_width=replay_threads,
+        scratch_beside_default=scratch_beside_default,
+    )
 
 
 def failure_text(error: BaseException) -> str:

@@ -676,7 +676,7 @@ fn windows_head(new: &str, config: &str) -> PathBuf {
     Path::new(new).join(format!("windows-{config}.tsv.gz.head"))
 }
 
-/// The build's tables' stamp (`snapshot.tables_stamp`): the `inputs` stamp every configuration's windows head records, or none when a head is missing or two differ. A head that is there and does not read as the table diff reads one ([`crate::table_diff::head_inputs`]) is refused, where `snapshot.tables_stamp` reads some such heads and takes others as no stamp.
+/// The build's tables' stamp (`snapshot.tables_stamp`): the `inputs` stamp every configuration's windows head records, or none when a head is missing, when the head file it records is, as after a table build that stopped once its kernel had started, when two heads differ, or when the stamp is that of sources no fingerprint names ([`crate::windows::UNNAMED_INPUTS`]). A head that is there and does not read ([`crate::windows::read_head`]) is refused, where `snapshot.tables_stamp` reads some such heads and takes others as no stamp.
 pub(crate) fn tables_stamp(new: &str) -> Result<Option<String>, String> {
     let mut stamps: BTreeSet<String> = BTreeSet::new();
     for config in SETTLED_CONFIGS {
@@ -684,9 +684,14 @@ pub(crate) fn tables_stamp(new: &str) -> Result<Option<String>, String> {
         if !head.exists() {
             return Ok(None);
         }
-        stamps.insert(crate::table_diff::head_inputs(&head.to_string_lossy())?);
+        let read = crate::windows::read_head(&head.to_string_lossy())?;
+        if crate::windows::head_file(Path::new(new), config, &read).is_err() {
+            return Ok(None);
+        }
+        stamps.insert(read.inputs);
     }
-    Ok((stamps.len() == 1).then(|| stamps.pop_first().expect("one stamp")))
+    let only = (stamps.len() == 1).then(|| stamps.pop_first().expect("one stamp"));
+    Ok(only.filter(|stamp| stamp != crate::windows::UNNAMED_INPUTS))
 }
 
 // ---------------------------------------------------------------- the snapshot and the sweep record
@@ -1935,6 +1940,29 @@ mod tests {
             SweepRecord::applicable(Some(&record(Value::from(3u64), "window-diff/2")), key(2)),
             Ok(None)
         ));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// The stamp is the one every head records. It is none once one head file is gone, as a table build deletes them just before its kernel starts, none when two heads differ, and none for a scratch build's.
+    #[test]
+    fn a_stamp_is_given_only_for_whole_heads_of_named_sources() {
+        let directory = scratch("stamps");
+        let new = directory.to_string_lossy().into_owned();
+        let stamp_all = |inputs: &str| {
+            for config in SETTLED_CONFIGS {
+                crate::table_diff::tests::head(&directory, config, inputs, "\"rules\":[]");
+            }
+        };
+        stamp_all("stamp-1");
+        assert_eq!(tables_stamp(&new), Ok(Some("stamp-1".to_owned())));
+        let head_file = directory.join(crate::windows::head_file_name(SETTLED_CONFIGS[1]));
+        std::fs::remove_file(head_file).expect("a head file");
+        assert_eq!(tables_stamp(&new), Ok(None));
+        stamp_all("stamp-1");
+        crate::table_diff::tests::head(&directory, SETTLED_CONFIGS[1], "stamp-2", "\"rules\":[]");
+        assert_eq!(tables_stamp(&new), Ok(None));
+        stamp_all(crate::windows::UNNAMED_INPUTS);
+        assert_eq!(tables_stamp(&new), Ok(None));
         let _ = std::fs::remove_dir_all(&directory);
     }
 

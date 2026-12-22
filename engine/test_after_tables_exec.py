@@ -34,6 +34,7 @@ from engine.pipeline import (
     kern_inventory,
     kernel_exec,
     run_build,
+    table_build_exec,
 )
 from engine.pipeline import table as table_module
 from engine.pipeline.after_tables_exec import AfterTablesRunError, ShippedOrder
@@ -49,7 +50,7 @@ READ_BACK_FILES = {"readback_summary.json", "kern-classes.json", "Senior.glyph-f
 @pytest.fixture(scope="module")
 def build(tmp_path_factory) -> Path:
     directory = tmp_path_factory.mktemp("after-tables-exec") / "build"
-    run_build.build_tables(kernable_spec(), directory, inputs=STAMP)
+    table_build_exec.build_tables(kernable_spec(), directory, inputs=STAMP)
     return directory
 
 

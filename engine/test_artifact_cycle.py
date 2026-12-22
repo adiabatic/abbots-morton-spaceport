@@ -7335,10 +7335,23 @@ def test_do_run_build_records_a_red_when_no_summaries_were_written(monkeypatch, 
     assert line["failures"] == ac._run_build_reasons(None)
 
 
-@pytest.mark.parametrize("stopped_at", ["defects", "pins", "after-the-pins", "killed-mid-write"])
-def test_do_run_build_names_the_gate_that_stopped_a_full_build(monkeypatch, tmp_path, capsys, stopped_at):
-    """A full build exits at the defect gate before the Manual-pin gate writes its summary, so the summary it wrote names the gate that failed, and the cycle files the red under that gate's failure rather than as a run that did not complete; a red pin gate is read from the two summaries it leaves. Every child first rewrites a passing string replay record, as a real build whose replay returned before it stopped does. A build that stopped after a passing pin gate and a passing replay leaves both summaries passing, so the cycle files its nonzero exit, and one killed while it wrote a summary leaves one that does not parse and keeps the missing-summaries reason; neither child prints a `[check]` line here."""
-    from engine.pipeline import run_build
+@pytest.mark.parametrize(
+    ("stopped_at", "failure"),
+    [
+        ("replay", "the string replay found the tables incomplete: default: qsPea qsTea"),
+        ("failed", "RunBuildError: the kernel exited 1 on build-tables: ss03: a rule never fires"),
+        ("no answer", "RunBuildError: the build binary was killed by signal 9 on run: "),
+        ("defects", "1 defect-gate error(s): E-CONTACT qsAh~qsBay: ink collision"),
+        ("pins", "Manual-pin gate failed (1 disagreements)"),
+        ("inventory", "1 kern inventory text(s) disagree with HarfBuzz"),
+        ("killed", None),
+        ("killed mid-write", None),
+        ("silent", "build gate: exited 1 despite passing summaries"),
+    ],
+)
+def test_do_run_build_files_what_a_full_build_reported(monkeypatch, tmp_path, capsys, stopped_at, failure):
+    """A full build reports the red it stopped on, its run's first red or one of the gates after the run, on its `[check]` line, and the cycle files that text, whichever summaries the build left: none when its run did not pass, the pipeline's alone at the defect gate, and both past it. The replay's record outlives the build, so an earlier build's failure in it is never filed. A child killed before it reported leaves a summary missing and keeps the reason for that, and one that exited nonzero over passing summaries and said nothing is filed under its exit."""
+    from engine.pipeline import run_build, run_build_gates
 
     files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
@@ -7346,28 +7359,30 @@ def test_do_run_build_names_the_gate_that_stopped_a_full_build(monkeypatch, tmp_
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
     ac.record_green(green, "fp-live")
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    (tmp_path / run_build.REPLAY_SUMMARY).write_text(
+        json.dumps({"pass": False, "error": "an earlier build's"})
+    )
     timings = CycleTimings(tmp_path / "timings.ndjson")
+    passed_run = stopped_at in ("defects", "pins", "inventory", "silent")
 
     def child(name, argv, **kwargs):
-        (tmp_path / run_build.REPLAY_SUMMARY).write_text(json.dumps({"pass": True, "error": None}))
-        if stopped_at == "killed-mid-write":
+        assert not any(path.exists() for path in files.values())
+        if stopped_at == "killed mid-write":
             files["pipeline"].write_text('{"defect_errors": ["E-CONT')
+        if passed_run:
+            errors = ["E-CONTACT qsAh~qsBay: ink collision"] if stopped_at == "defects" else []
+            files["pipeline"].write_text(json.dumps({"defect_errors": errors}))
+        if passed_run and stopped_at != "defects":
+            red = stopped_at == "pins"
+            pins = {"pass": not red, "disagreements": ["x"] * red, "pins_in_scope": 143, "replayed": 143}
+            files["manual_pins"].write_text(json.dumps(pins))
+        if stopped_at.startswith("killed"):
             return _step(name, -9)
-        defect_errors = ["E-CONTACT qsAh~qsBay: ink collision"] if stopped_at == "defects" else []
-        files["pipeline"].write_text(json.dumps({"defect_errors": defect_errors}))
-        if stopped_at != "defects":
-            failed = stopped_at == "pins"
-            files["manual_pins"].write_text(
-                json.dumps(
-                    {
-                        "pass": not failed,
-                        "disagreements": ["x"] if failed else [],
-                        "pins_in_scope": 143,
-                        "replayed": 143,
-                    }
-                )
-            )
-        return _step(name, 1)
+        if stopped_at == "silent":
+            return _step(name, 1)
+        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
+        run_build_gates._record_cli_check(run_build_gates._failed_check("build", failure), 0.0)
+        return _step(name, 1, stdout=capsys.readouterr().out)
 
     gate = ac._do_run_build(
         ac.CycleReport(),
@@ -7382,72 +7397,11 @@ def test_do_run_build_names_the_gate_that_stopped_a_full_build(monkeypatch, tmp_
 
     assert not green.exists()
     (line,) = ct.load_checks(timings.path)
-    out = capsys.readouterr().out
-    if stopped_at == "killed-mid-write":
-        assert gate is None
-        assert (line["outcome"], line["status"]) == ("red", "FAILED (no summaries)")
-        assert line["failures"] == ac._run_build_reasons(None)
-        assert "did not complete" in out
-        return
-    expected = {
-        "defects": ["1 defect-gate error(s): E-CONTACT qsAh~qsBay: ink collision"],
-        "pins": ["Manual-pin gate failed (1 disagreements)"],
-        "after-the-pins": ["build gate: exited 1 despite passing summaries"],
-    }[stopped_at]
-    assert gate is not None and not gate.ok
-    assert gate.failures == expected == ac._run_build_reasons(gate)
-    assert (line["check"], line["outcome"], line["status"], line["failures"]) == (
-        "build",
-        "red",
-        "FAILED (exit 1)" if stopped_at == "after-the-pins" else "FAILED",
-        expected,
-    )
-    assert "did not complete" not in out
-
-
-@pytest.mark.parametrize("replay", ["failed", "passed", "raised", "truncated"])
-def test_do_run_build_files_a_failed_string_replay_as_the_child_reports_it(monkeypatch, tmp_path, replay):
-    """A string replay that found the tables incomplete fails a full build at the join after the Manual-pin gate, and the child reports it in place of the defect gate's failure, so the cycle files the red under the child's message from the replay's record, not under the defect gate, while a record whose walk passed leaves the defect gate the summaries name. A replay that returns always rewrites its record, so a record left unmoved means the replay raised or the child was killed before it returned, and one a failed or interrupted write left empty does not parse. Neither says what the child reported, and this child prints no `[check]` line, as one killed before it reported prints none, so the cycle keeps the missing-summaries reason rather than blame the defect gate."""
-    from engine.pipeline import run_build
-
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    record = tmp_path / run_build.REPLAY_SUMMARY
-    record.write_text(json.dumps({"pass": False, "error": "an earlier build's disagreement"}))
-    os.utime(record, ns=(0, 0))
-    timings = CycleTimings(tmp_path / "timings.ndjson")
-
-    def child(name, argv, **kwargs):
-        files["pipeline"].write_text(json.dumps({"defect_errors": ["E-CONTACT qsAh~qsBay: ink collision"]}))
-        if replay == "truncated":
-            record.write_text("")
-        elif replay != "raised":
-            failed = replay == "failed"
-            record.write_text(
-                json.dumps({"pass": not failed, "error": "default: qsPea qsTea" if failed else None})
-            )
-        return _step(name, 1)
-
-    gate = ac._do_run_build(
-        ac.CycleReport(),
-        spawn=child,
-        emit=ac._Emitter(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        timings=timings,
-    )
-
-    defect = ["1 defect-gate error(s): E-CONTACT qsAh~qsBay: ink collision"]
-    status, expected = {
-        "failed": ("FAILED", ["the string replay found the tables incomplete: default: qsPea qsTea"]),
-        "passed": ("FAILED", defect),
-        "raised": ("FAILED (no summaries)", list(ac._NO_SUMMARIES_REASONS)),
-        "truncated": ("FAILED (no summaries)", list(ac._NO_SUMMARIES_REASONS)),
-    }[replay]
-    assert (gate is None) == (replay in ("raised", "truncated"))
+    expected = list(ac._NO_SUMMARIES_REASONS) if failure is None else [failure]
+    assert (gate is None) == (failure is None)
     assert ac._run_build_reasons(gate) == expected
-    (line,) = ct.load_checks(timings.path)
-    assert (line["outcome"], line["status"], line["failures"]) == ("red", status, expected)
+    assert (line["check"], line["outcome"], line["failures"]) == ("build", "red", expected)
+    assert ("did not complete" in capsys.readouterr().out) == (failure is None)
 
 
 @pytest.mark.parametrize("stopped_at", ["defects", "pins", "refused", "killed"])

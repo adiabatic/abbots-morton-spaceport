@@ -1,0 +1,390 @@
+"""How the pipeline runs the two subcommands of `ams-build` that start kernels and replace a build's files: `build_exec.follow`, which runs either to its end, `table_build_exec` over `build-tables` and `run_build_exec` over `run`. A shell script stands in for the binary, so what is held here is this side of the boundary: the lines handed on as they come, the message of a run that fails, a run that is stopped and one that has to be killed, the answers taken and the ones refused, and the widths the requests ask for. The binary's side is its own tests' (`engine/build-rs/tests/run_build.rs`, `engine/build-rs/tests/table_build.rs`); `engine/test_run_build_green.py` holds what `run_build.full_run` does with an answer."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import threading
+import time
+
+import pytest
+
+from engine.pipeline import build_exec, conform, fixtures, kernel_exec, run_build_exec, table_build_exec
+from engine.tools import memory_budget
+
+DIGEST = "a" * 64
+
+
+@pytest.fixture
+def stand_in(monkeypatch, tmp_path):
+    """Puts a shell script in the binary's place, whose text each call replaces."""
+    path = tmp_path / "ams-build"
+    monkeypatch.setattr(build_exec, "BINARY", path)
+
+    def put(script: str) -> None:
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+
+    return put
+
+
+def follow(say=lambda _line: None, *, timeout=30.0, grace=5.0, env=None):
+    return build_exec.follow(["run", "request.json"], say=say, timeout=timeout, grace=grace, env=env)
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_follow_hands_each_line_on_as_it_comes_and_keeps_the_error_message(stand_in, tmp_path):
+    """A line reaches `say` while the run is still going: the stand-in waits for the file the first line's `say` writes. The lines from the one that starts with the binary's name on are the message, whatever the status."""
+    seen = tmp_path / "seen"
+    stand_in(
+        f"echo '[phase] one' >&2\nwhile [ ! -e {seen} ]; do sleep 0.02; done\n"
+        "echo '[t] two 1.0s' >&2\necho \"$@\"\necho 'ams-build: it broke' >&2\necho '[t] of the message' >&2\nexit 101"
+    )
+    lines: list[str] = []
+
+    def say(line: str) -> None:
+        lines.append(line)
+        seen.touch()
+
+    ran = follow(say)
+    assert lines == ["[phase] one", "[t] two 1.0s"]
+    assert (ran.status, ran.stdout, ran.message) == (
+        101,
+        b"run request.json\n",
+        "it broke\n[t] of the message",
+    )
+    stand_in("echo $GIVEN")
+    assert follow(env={"GIVEN": "this"}).stdout == b"this\n"
+    stand_in("kill -KILL $$")
+    assert follow().status == -signal.SIGKILL
+
+
+def test_follow_reads_more_than_a_pipe_holds_from_both_streams(stand_in):
+    """Neither stream waits for the other to be read."""
+    stand_in(
+        "i=0; while [ $i -lt 3000 ]; do echo '[t] a line of some fifty characters, to fill the pipe' >&2; echo \"an answer's line of some fifty characters as well....\"; i=$((i+1)); done"
+    )
+    lines: list[str] = []
+    ran = follow(lines.append)
+    assert (len(lines), ran.stdout.count(b"\n"), ran.status) == (3000, 3000, 0)
+
+
+def test_follow_stops_a_run_past_its_limit_and_kills_one_that_does_not_stop(stand_in, tmp_path):
+    """The stop is a SIGTERM, which a run answers in its own time within the grace; one that ignores it is killed. Either way nothing is left running."""
+    pid, stopped = tmp_path / "pid", tmp_path / "stopped"
+    stand_in(f"echo $$ >{pid}\ntrap 'touch {stopped}; exit 143' TERM\nwhile :; do sleep 0.05; done")
+    with pytest.raises(build_exec.RunError, match="gave no answer within 1 seconds on run"):
+        follow(timeout=1.0)
+    assert stopped.exists() and not alive(int(pid.read_text()))
+    stand_in(f"echo $$ >{pid}\ntrap '' TERM\nwhile :; do sleep 0.05; done")
+    began = time.monotonic()
+    with pytest.raises(build_exec.RunError):
+        follow(timeout=1.0, grace=0.5)
+    assert time.monotonic() - began < 10 and not alive(int(pid.read_text()))
+
+
+def test_follow_stops_a_run_whose_lines_cannot_be_said(stand_in, tmp_path):
+    """The exception `say` raises is the call's, and the run is stopped, not waited out."""
+    pid = tmp_path / "pid"
+    stand_in(f"echo $$ >{pid}\necho '[phase] one' >&2\nwhile :; do sleep 0.05; done")
+
+    def say(_line: str) -> None:
+        raise ValueError("the terminal is gone")
+
+    with pytest.raises(ValueError, match="the terminal is gone"):
+        follow(say)
+    assert not alive(int(pid.read_text()))
+
+
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_follow_passes_a_stop_of_this_process_on(stand_in, tmp_path, name):
+    """A stop that reaches this process alone stops the run too, and is a `KeyboardInterrupt` here."""
+    pid, stopped = tmp_path / "pid", tmp_path / "stopped"
+    stand_in(f"trap 'touch {stopped}; exit 143' TERM\necho $$ >{pid}\nwhile :; do sleep 0.05; done")
+
+    def stop() -> None:
+        while not pid.exists() or not pid.read_text().strip():
+            time.sleep(0.02)
+        os.kill(os.getpid(), getattr(signal, name))
+
+    thread = threading.Thread(target=stop, daemon=True)
+    thread.start()
+    with pytest.raises(KeyboardInterrupt):
+        follow()
+    thread.join(5)
+    assert stopped.exists() and not alive(int(pid.read_text()))
+
+
+def table_answer(**changes) -> dict:
+    entry = {
+        "config": "default",
+        "digest": DIGEST,
+        "route": "base",
+        "reason": "first",
+        "wrote": "base",
+        "windows_bytes": 3,
+    }
+    answer = {
+        "format": table_build_exec.ANSWER_FORMAT,
+        "reused": False,
+        "why": "no record",
+        "configs": [entry, {**entry, "config": "ss03"}],
+        "lines": ["[t] kernel_build_tables 1.0s"],
+        "kernel": None,
+        "driver": None,
+        "pending": {"any": "thing"},
+    }
+    return {**answer, **changes}
+
+
+def answering(document: object) -> str:
+    return f"cat <<'END'\n{json.dumps(document)}\nEND"
+
+
+def test_a_table_build_decodes_its_answer_and_refuses_any_other(stand_in):
+    """The digests by configuration, the check line's lines and the record to settle. An answer over other tables, one of another form and a run that exits 1 raise, the last with the binary's message."""
+    request = {"configs": ["default", "ss03"], "seconds": {"kernel": 5.0}}
+    stand_in(answering(table_answer()))
+    answer = table_build_exec.build(request, say=lambda _line: None)
+    assert answer == table_build_exec.Answer(
+        False,
+        {"default": DIGEST, "ss03": DIGEST},
+        ("[t] kernel_build_tables 1.0s",),
+        {"any": "thing"},
+    )
+    first = table_answer()["configs"][0]
+    for other in (
+        table_answer(configs=[first]),
+        table_answer(configs=[first, {**first, "config": "ss03", "digest": "short"}]),
+        table_answer(format="ams-table-build/2"),
+        {**table_answer(), "more": 1},
+        dict(reversed(table_answer().items())),
+    ):
+        stand_in(answering(other))
+        with pytest.raises(table_build_exec.TableBuildError):
+            table_build_exec.build(request, say=lambda _line: None)
+    stand_in("echo 'ams-build: the kernel exited 1 on build-tables: it broke' >&2; exit 1")
+    with pytest.raises(
+        table_build_exec.TableBuildError, match="exited 1 on build-tables: the kernel exited 1"
+    ):
+        table_build_exec.build(request, say=lambda _line: None)
+
+
+def test_a_settle_says_whether_it_recorded(stand_in, tmp_path):
+    answer = {"format": table_build_exec.SETTLE_ANSWER_FORMAT, "recorded": True, "why": None}
+    for recorded in (True, False):
+        stand_in(answering({**answer, "recorded": recorded}))
+        assert table_build_exec.settle(tmp_path, {"spec": "s"}, {}, say=lambda _line: None) is recorded
+    stand_in(answering({"recorded": True}))
+    with pytest.raises(table_build_exec.TableBuildError):
+        table_build_exec.settle(tmp_path, {"spec": "s"}, {}, say=lambda _line: None)
+
+
+def run_answer(red: dict | None = None, **changes) -> dict:
+    stages = dict.fromkeys(run_build_exec.STAGES, "passed")
+    if red is not None:
+        stages[red["stage"]] = "failed" if red["class"] is None else "refused"
+    answer = {
+        "format": run_build_exec.ANSWER_FORMAT,
+        "red": red,
+        "stages": stages,
+        "replaced": red is None or red["stage"] != "outgoing",
+        "summary": {"configs": []} if red is None else None,
+        "outgoing": None,
+        "tables": None,
+        "lines": ["[t] kernel_build_tables 1.0s"],
+        "phases": [],
+        "peaks": {},
+        "pending": {"any": "thing"} if red is None else None,
+    }
+    return {**answer, **changes}
+
+
+def red_of(stage: str, name: str | None, **changes) -> dict:
+    return {
+        "stage": stage,
+        "class": name,
+        "bucket": None,
+        "message": "it is wrong",
+        "issues": None,
+        **changes,
+    }
+
+
+def decoded(document: object) -> run_build_exec.Answer:
+    return run_build_exec.decode_answer(f"{json.dumps(document)}\n".encode())
+
+
+def test_a_runs_answer_is_taken_passed_or_red():
+    """A pass has its summary and its record to settle. A red has its stage and message; it is a finding when it names a class, whose name goes before the message for the classes whose messages do not say what refused."""
+    passed = decoded(run_answer())
+    assert passed.red is None and passed.replaced and passed.summary == {"configs": []}
+    assert (passed.lines, passed.pending) == (("[t] kernel_build_tables 1.0s",), {"any": "thing"})
+    outgoing = decoded(run_answer(red_of("outgoing", "SettlementError", bucket="b")))
+    assert not outgoing.replaced and outgoing.red is not None
+    assert (outgoing.red.finding, outgoing.red.bucket, outgoing.red.text) == (True, "b", "it is wrong")
+    chain = decoded(run_answer(red_of("glyph_chain", "GlyphChainError"))).red
+    assert chain is not None and chain.text == "GlyphChainError: it is wrong"
+    kern = decoded(run_answer(red_of("glyph_chain", "KernError", issues=[["code", "text"]]))).red
+    assert kern is not None and kern.issues == (("code", "text"),)
+    failed = decoded(run_answer(red_of("replay", None))).red
+    assert failed is not None and not failed.finding
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        run_answer(format="ams-run-build/2"),
+        run_answer(replaced=False),
+        run_answer(summary=None),
+        run_answer(stages={"outgoing": "passed"}),
+        run_answer(stages={**dict.fromkeys(run_build_exec.STAGES, "passed"), "replay": "failed"}),
+        run_answer(red_of("outgoing", "SettlementError"), replaced=True),
+        run_answer(red_of("tables", None), replaced=False),
+        run_answer(red_of("tables", None), pending={"any": "thing"}),
+        run_answer(red_of("tables", None), summary={"configs": []}),
+        run_answer(red_of("tables", None), stages=dict.fromkeys(run_build_exec.STAGES, "passed")),
+        run_answer(red_of("tables", None, message=None)),
+        {**run_answer(), "more": 1},
+        [],
+    ],
+)
+def test_an_answer_of_another_form_is_refused(answer):
+    with pytest.raises(run_build_exec.RunBuildError):
+        decoded(answer)
+
+
+@pytest.fixture
+def request_over_the_mini(monkeypatch, tmp_path):
+    """A run's request over the mini fixture, written with every width this machine's."""
+    dump = tmp_path / "spec.json"
+    dump.write_text("{}")
+
+    def written(**changes) -> dict:
+        given = {
+            "record": {"structure": "s"},
+            "reuse": table_build_exec.Reuse({"spec": "s"}),
+            "structure": "s",
+            "runes": {},
+            "allow": (),
+            "commit": None,
+        }
+        return run_build_exec.request_document(
+            fixtures.mini_spec(), dump, tmp_path / "build", "stamp", **{**given, **changes}
+        )
+
+    return written
+
+
+def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_over_the_mini):
+    """An exit of 1, a panic's 101, a stop's 128 and its number, a kill, and an exit of 0 with no answer. A run that answers gets the allocator environment of the kernel's verbs."""
+    request = request_over_the_mini()
+    for script, said in (
+        ("echo 'ams-build: no room' >&2; exit 1", "exited 1 on run: no room"),
+        ("exit 101", "exited 101 on run"),
+        ("echo 'ams-build: stopped by SIGTERM' >&2; exit 143", "exited 143 on run: stopped by SIGTERM"),
+        ("kill -KILL $$", "was killed by signal 9 on run"),
+        ("exit 0", "docs do not specify"),
+    ):
+        stand_in(script)
+        with pytest.raises(run_build_exec.RunBuildError, match=said):
+            run_build_exec.run(request, say=lambda _line: None)
+    stand_in(f"env | grep '^MallocLargeCache' >&2\n{answering(run_answer())}")
+    lines: list[str] = []
+    assert run_build_exec.run(request, say=lines.append).red is None
+    assert lines == [
+        f"{name}={value}"
+        for name, value in (kernel_exec._allocator_environment() or {}).items()
+        if name == "MallocLargeCache"
+    ]
+
+
+def test_the_parts_of_a_request_agree(request_over_the_mini):
+    """Each part names the same kernel, dump, directory, configurations, stamp and modes, which the binary refuses to find otherwise."""
+    request = request_over_the_mini()
+    outgoing, tables, gates, after = (
+        request[name] for name in ("outgoing", "tables", "gates", "after_tables")
+    )
+    for key in ("kernel", "relink_lock", "spec"):
+        assert outgoing[key] == tables[key] == gates[key]
+    assert tables["directory"] == gates["directory"]
+    assert tables["configs"] == gates["configs"] == list(conform.SETTLEMENT_CONFIGS)
+    assert outgoing["configs"] == list(conform.ACCEPTANCE_CONFIGS)
+    assert tables["inputs"] == gates["inputs"] == after["chain"]["inputs"] == "stamp"
+    assert after["ship"] is None and gates["shipped"] is None
+    assert (
+        after["chain"]["emit"]["answered"] == ["emitted_order", "plan"] and after["chain"]["emit"]["contexts"]
+    )
+
+
+class TestWidths:
+    @pytest.fixture(autouse=True)
+    def _machine(self, monkeypatch):
+        """Forty cores, and none of the variables that state a width."""
+        for module in (run_build_exec, table_build_exec):
+            monkeypatch.setattr(module, "usable_cores", lambda: 40)
+        for name in ("AMS_LIGATURE_OUTGOING_THREADS", "AMS_REPLAY_THREADS", "AMS_KERNEL_THREADS"):
+            monkeypatch.delenv(name, raising=False)
+
+    def test_the_outgoing_checks_width_is_memory_capped_at_the_cores(self, monkeypatch):
+        worker = run_build_exec.LIGATURE_OUTGOING_WORKER_BYTES
+        roomy = 1 << 45
+        assert run_build_exec.outgoing_threads(total_bytes=roomy) == 40
+        assert (
+            run_build_exec.outgoing_threads(total_bytes=memory_budget.RESERVE_FLOOR_BYTES + 3 * worker) == 3
+        )
+        assert run_build_exec.outgoing_threads(total_bytes=1) == 1
+        monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "50")
+        assert run_build_exec.outgoing_threads(total_bytes=1) == 50
+        monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "0")
+        assert run_build_exec.outgoing_threads() == 1
+        monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "many")
+        with pytest.raises(RuntimeError, match="is not a width"):
+            run_build_exec.outgoing_threads()
+
+    def test_the_replays_width_is_its_own(self, monkeypatch):
+        """With none stated it is `kernel_exec.replay_threads_default`'s, and `AMS_KERNEL_THREADS` does not move it. A stated one is capped at the configurations and the cores."""
+        count = len(conform.SETTLEMENT_CONFIGS)
+        monkeypatch.setenv("AMS_KERNEL_THREADS", "1")
+        assert run_build_exec.replay_threads(None) == min(kernel_exec.replay_threads_default(), count)
+        assert run_build_exec.replay_threads(99) == count
+        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 2)
+        assert run_build_exec.replay_threads(99) == 2
+        assert run_build_exec.replay_threads(1) == 1
+
+    def test_a_core_bound_stage_takes_a_thread_a_configuration(self, monkeypatch):
+        monkeypatch.setenv("AMS_KERNEL_THREADS", "1")
+        assert run_build_exec.core_bound_threads(6) == 6
+        monkeypatch.setattr(run_build_exec, "usable_cores", lambda: 2)
+        assert [run_build_exec.core_bound_threads(count) for count in (6, 1, 0)] == [2, 1, 1]
+
+    def test_the_table_builds_width_is_the_kernels(self, monkeypatch):
+        """A stated width is capped at the configurations and the cores; otherwise the kernel's memory-derived one is asked for the configurations built, and for whether each is enumerated from scratch."""
+        asked = []
+
+        def derived(**given):
+            asked.append(given)
+            return 3
+
+        monkeypatch.setattr(kernel_exec, "kernel_threads_default", derived)
+        count = len(conform.SETTLEMENT_CONFIGS)
+        assert table_build_exec.table_build_threads(None) == 3
+        assert table_build_exec.table_build_threads(None, 2, from_scratch=True) == 3
+        assert asked == [{"configs": count, "from_scratch": False}, {"configs": 2, "from_scratch": True}]
+        assert table_build_exec.table_build_threads(99) == count
+        monkeypatch.setattr(table_build_exec, "usable_cores", lambda: 2)
+        assert table_build_exec.table_build_threads(99) == 2
+
+    def test_the_request_states_the_widths(self, request_over_the_mini):
+        request = request_over_the_mini(kernel_threads=1, replay_width=2, scratch_beside_default=1)
+        assert (request["tables"]["threads"], request["tables"]["scratch_beside_default"]) == (1, 1)
+        count = len(conform.SETTLEMENT_CONFIGS)
+        assert request["gates"]["threads"] == {"replay": 2, "witnesses": count, "walks": count}

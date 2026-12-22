@@ -1,6 +1,6 @@
 """Tests for the units of the table-diff corpus, which the sweep binary builds (`ams-sweep review-corpus`, `engine/sweep-rs/src/review_units.rs`), through `build.build_table_diff`: the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the glyph and kern units, the zero-unit corpus of an empty diff and of a machine with no snapshot, and the table-diff contract predicates over the corpus written. The crate's unit tests hold the parts these units are made of: the merge, the fold, the identity, the substitutions and the ink comparison.
 
-Every corpus here is built from real builds of the pipeline's mini fixture spec (`fixtures.mini_spec`): its tables and windows heads from `run_build.build_tables`, and its font compiled from them as the readback tests compile one, without the kern stage, whose ss10 rule the mini ·May does not meet. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
+Every corpus here is built from real builds of the pipeline's mini fixture spec (`fixtures.mini_spec`): its tables and windows heads from `table_build_exec.build_tables`, and its font compiled from them as the readback tests compile one, without the kern stage, whose ss10 rule the mini ·May does not meet. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
 """
 
 import dataclasses
@@ -12,7 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import compile_exec, emit_gpos, emit_gsub, fixtures, glyph_chain_exec, run_build
+from engine.pipeline import (
+    compile_exec,
+    emit_gpos,
+    emit_gsub,
+    fixtures,
+    glyph_chain_exec,
+    minting,
+    table_build_exec,
+)
 from engine.review import build, snapshot, sweep_record, unit_ids
 from engine.review.enrich import LETTERS
 
@@ -36,9 +44,9 @@ def _mini_build(
 ) -> Path:
     """Build `spec`'s tables and windows heads into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the features `fea` gives for the font's glyph names, and an empty kern table beside it."""
     out.mkdir(parents=True, exist_ok=True)
-    tables, _digests = run_build.build_tables(spec, out, inputs=inputs)
-    cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
+    tables, _digests = table_build_exec.build_tables(spec, out, inputs=inputs)
+    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
     curs = {**cell_glyphs, **bare, **copies}
     plan = emit_gsub.emit_gsub(
         spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies, namer_midword=midword

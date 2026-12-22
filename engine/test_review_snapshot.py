@@ -1,6 +1,6 @@
 """Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the sweep binary, which takes, checks and installs it (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the guard certificates, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The crate's own tests (`engine/sweep-rs/tests/snapshot.rs` and the unit tests in `engine/sweep-rs/src/snapshot.rs`) cover the format's every refusal and a snapshot Python took (`engine/sweep-rs/tests/fixtures/snapshot/golden/python-snapshot/`).
 
-The build directory is a real table build of the pipeline's mini fixture spec (`run_build.build_tables`, which writes the tables and each configuration's windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
+The build directory is a real table build of the pipeline's mini fixture spec (`table_build_exec.build_tables`, which writes the tables and each configuration's windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
 
 import gzip
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, fixtures, run_build, witness
+from engine.pipeline import conform, fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
 from engine.tools import sweep_binary
@@ -62,7 +62,7 @@ def certificates(directory: Path, config: str) -> list[dict]:
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     out = tmp_path_factory.mktemp("snapshot-build")
-    run_build.build_tables(SPEC, out, inputs="fp-snapshot")
+    table_build_exec.build_tables(SPEC, out, inputs="fp-snapshot")
     shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
     return out
@@ -121,7 +121,7 @@ def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(buil
     shutil.copytree(built, moving)
     taken = snapshot.take(moving, tmp_path / "home", spec=SPEC)
     rows = list(table_module.materialized_windows(taken.windows, "ss04"))
-    run_build.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
+    table_build_exec.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
     assert table_module.windows_head(moving, "ss04").stamps[table_module.INPUTS_STAMP] == "fp-later"
     assert snapshot.load(taken.directory).record == taken.record
     assert list(table_module.materialized_windows(taken.windows, "ss04")) == rows
@@ -235,7 +235,7 @@ def _tree(home: Path) -> list[str]:
 def test_take_refuses_a_build_missing_a_head_or_holding_two_builds_heads_or_a_home_whose_current_names_nothing(
     built, tmp_path
 ):
-    """Each refusal leaves the home as it was: a build missing a windows head, one whose heads carry two builds' stamps, one with no font, and a home whose `current` names no snapshot directory's name, which a take that read it as none would answer by deleting every snapshot the home holds. A `current` that names a snapshot that is gone is no refusal: the take goes ahead, makes its snapshot current and deletes nothing, since nothing says what the lost name kept."""
+    """Each refusal leaves the home as it was: a build missing a windows head, one whose heads carry two builds' stamps, one stamped as a scratch build is (`table.UNNAMED_INPUTS`), one with no font, and a home whose `current` names no snapshot directory's name, which a take that read it as none would answer by deleting every snapshot the home holds. A `current` that names a snapshot that is gone is no refusal: the take goes ahead, makes its snapshot current and deletes nothing, since nothing says what the lost name kept."""
     home = tmp_path / "home"
     missing = tmp_path / "missing"
     shutil.copytree(built, missing)
@@ -245,9 +245,14 @@ def test_take_refuses_a_build_missing_a_head_or_holding_two_builds_heads_or_a_ho
     assert _tree(home) == []
     mixed = tmp_path / "mixed"
     shutil.copytree(built, mixed)
-    run_build.build_tables(SPEC, mixed, inputs="fp-other", configs=["ss04"])
+    table_build_exec.build_tables(SPEC, mixed, inputs="fp-other", configs=["ss04"])
     with pytest.raises(snapshot.SnapshotError, match="2 tables' stamps"):
         snapshot.take(mixed, home, spec=SPEC)
+    unnamed = tmp_path / "unnamed"
+    shutil.copytree(built, unnamed)
+    table_build_exec.build_tables(SPEC, unnamed)
+    with pytest.raises(snapshot.SnapshotError, match="sources no fingerprint names"):
+        snapshot.take(unnamed, home, spec=SPEC)
     no_font = tmp_path / "no-font"
     shutil.copytree(built, no_font)
     (no_font / "Senior-Regular.otf").unlink()
@@ -537,9 +542,19 @@ def test_tables_stamp_is_the_stamp_every_head_records_or_none(built, tmp_path):
     assert snapshot.tables_stamp(built) == "fp-snapshot"
     mixed = tmp_path / "mixed"
     shutil.copytree(built, mixed)
-    run_build.build_tables(SPEC, mixed, inputs="fp-other", configs=["ss04"])
+    table_build_exec.build_tables(SPEC, mixed, inputs="fp-other", configs=["ss04"])
     assert snapshot.tables_stamp(mixed) is None
     assert snapshot.tables_stamp(tmp_path / "nothing") is None
+    table_build_exec.build_tables(SPEC, mixed)
+    assert (
+        table_module.windows_head(mixed, "default").stamps[table_module.INPUTS_STAMP]
+        == table_module.UNNAMED_INPUTS
+    )
+    assert snapshot.tables_stamp(mixed) is None
+    stopped = tmp_path / "stopped"
+    shutil.copytree(built, stopped)
+    table_module.windows_head_file(stopped, "ss05").unlink()
+    assert snapshot.tables_stamp(stopped) is None
 
 
 def test_the_settled_configurations_match_the_builds():

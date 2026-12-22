@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from engine.pipeline import emit_gsub, surface
+from engine.pipeline import minting, surface
 from engine.pipeline.model import CellId, cosmetic_copy_name, locked_glyph_name, ss10_copy_name
 from engine.pipeline.settle import cell_label
 from engine.pipeline.spec_load import load_default_spec
@@ -61,7 +61,7 @@ def test_raw_glyphs_and_their_copies_parse_as_raw(spec):
     for rune in spec.runes:
         for name, locked in ((rune, False), (locked_glyph_name(rune), True), (ss10_copy_name(rune), False)):
             expected.append((name, rune, locked, None))
-        for marker, active in emit_gsub.marker_states(rune, ("ss03", "ss05")).items():
+        for marker, active in minting.marker_states(rune, ("ss03", "ss05")).items():
             for name, locked in ((marker, False), (locked_glyph_name(marker), True)):
                 expected.append((name, rune, locked, frozenset(active)))
     for (name, rune, locked, active), parsed in zip(expected, _parsed([name for name, *_ in expected])):

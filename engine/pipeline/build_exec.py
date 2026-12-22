@@ -12,11 +12,15 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from engine.pipeline import kernel_exec
+from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "build-rs" / "Cargo.toml"
@@ -197,6 +201,91 @@ def run(arguments: Sequence[str], *, timeout: float = TIMEOUT) -> bytes:
         errors = finished.stderr.decode(errors="replace").strip()
         raise RunError(f"the build binary exited {finished.returncode} on {arguments[0]}: {errors}")
     return finished.stdout
+
+
+# The start of the line a failed run ends its stderr with.
+ERROR_PREFIX = "ams-build: "
+
+
+@dataclass(frozen=True)
+class Followed:
+    """A run `follow` waited out: its exit status, its stdout, the message it ended its stderr with, less the binary's name, or nothing, and the reaped process's peaks."""
+
+    status: int
+    stdout: bytes
+    message: str
+    peaks: ReapedPeaks
+
+
+def follow(
+    arguments: Sequence[str],
+    *,
+    say: Callable[[str], None],
+    timeout: float,
+    grace: float,
+    env: Mapping[str, str] | None = None,
+) -> Followed:
+    """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (engine/build-rs/src/run_build.rs, **Stops**), and is killed only when it is still there `grace` seconds later.
+
+    It is stopped when it has not ended within `timeout` seconds, which raises `RunError`; when `say` raises, whose exception is raised here; and when this process is told to stop, by a SIGINT, a SIGTERM or a SIGHUP, each of which raises `KeyboardInterrupt` in the main thread for the length of the call (`kernel_exec._stop_signals_interrupt`), so a stop that reaches this process alone leaves no build running.
+    """
+    failures: list[BaseException] = []
+    held: list[str] = []
+    answered: list[bytes] = []
+
+    def read_stdout(stream: IO[bytes]) -> None:
+        answered.append(stream.read())
+
+    def read_stderr(stream: IO[bytes]) -> None:
+        for raw in stream:
+            line = raw.decode(errors="replace").rstrip("\n")
+            if held or line.startswith(ERROR_PREFIX):
+                held.append(line)
+                continue
+            if failures:
+                continue
+            try:
+                say(line)
+            except BaseException as error:
+                failures.append(error)
+                process.terminate()
+
+    with kernel_exec._stop_signals_interrupt():
+        process = spawn(arguments, stdin=subprocess.DEVNULL, env=env)
+        assert process.stdout is not None and process.stderr is not None
+        streams = ((read_stdout, process.stdout), (read_stderr, process.stderr))
+        readers = [threading.Thread(target=read, args=(stream,), daemon=True) for read, stream in streams]
+        try:
+            deadline = time.monotonic() + timeout
+            for reader in readers:
+                reader.start()
+            for reader in readers:
+                reader.join(max(0.0, deadline - time.monotonic()))
+            if not exited_by(process, deadline) or any(reader.is_alive() for reader in readers):
+                raise RunError(
+                    f"the build binary gave no answer within {timeout:.0f} seconds on {arguments[0]}"
+                )
+            peaks = reap_peaks_bytes(process)
+            if process.returncode is None:
+                process.wait()
+        except BaseException:
+            process.terminate()
+            if not exited_by(process, time.monotonic() + grace):
+                process.kill()
+            process.wait()
+            raise
+        finally:
+            for reader, (_read, stream) in zip(readers, streams):
+                if reader.ident is not None:
+                    reader.join(grace)
+                if not reader.is_alive():
+                    stream.close()
+    if failures:
+        raise failures[0]
+    assert process.returncode is not None
+    return Followed(
+        process.returncode, answered[0], "\n".join(held).strip().removeprefix(ERROR_PREFIX), peaks
+    )
 
 
 HELP_FLAGS = frozenset(("-h", "--help"))

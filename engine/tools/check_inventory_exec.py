@@ -21,7 +21,7 @@ class CheckRunError(sweep_binary.SweepRunError):
 
 
 def letter_copies(spec: ResolvedSpec) -> dict[str, str]:
-    """Each letter's ss10 copy name, for the letters the glyph chain gives a copy: the runes with a code point, which leaves out the ligatures (the third part of `run_build.mint_raw_glyphs`, which engine/test_kern_inventory.py holds equal)."""
+    """Each letter's ss10 copy name, for the letters the glyph chain gives a copy: the runes with a code point, which leaves out the ligatures (the third part of `minting.mint_raw_glyphs`, which engine/test_kern_inventory.py holds equal)."""
     return {
         name: ss10_copy_name(name)
         for name, rune in spec.runes.items()

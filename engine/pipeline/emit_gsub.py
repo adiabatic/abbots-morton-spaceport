@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Collection, Iterable, Mapping
 
 from engine.pipeline import kernel_exec
+from engine.pipeline.minting import marker_states
 from engine.pipeline.model import (
     MARKER_TAG_SEPARATOR,
     CellId,
@@ -113,15 +114,6 @@ class _ClassRegistry:
 
 def _fea_safe(label: str) -> str:
     return "".join(ch if (ch.isalnum() or ch in "._") else "_" for ch in label)
-
-
-def marker_states(rune_name: str, features: tuple[str, ...]) -> dict[str, frozenset[str]]:
-    """Each marker glyph name of the rune, mapped to the set of features it stands for: one entry per non-empty subset of `features`."""
-    states: dict[str, frozenset[str]] = {}
-    for mask in range(1, 1 << len(features)):
-        active = frozenset(feature for index, feature in enumerate(features) if mask & (1 << index))
-        states[marker_glyph_name(rune_name, active)] = active
-    return states
 
 
 def _marker_lookups(

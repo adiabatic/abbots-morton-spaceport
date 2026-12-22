@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import kern, manual_pins, run_build, spec_load
+from engine.pipeline import kern, manual_pins, minting, run_build, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
 from engine.tools import fault_kit, pins_exec, write_meter
@@ -660,8 +660,8 @@ def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
     spec = spec_load.narrowed(store_spec, alphabet)
     assert spec.narrowed
     tables, _digests = run_build.build_tables(spec)
-    _bare, _copies, ss10_copies = run_build.mint_raw_glyphs(spec)
-    resolution = kern.resolve(spec, tables, run_build.mint_cell_glyphs(spec, tables), ss10_copies)
+    _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
+    resolution = kern.resolve(spec, tables, minting.mint_cell_glyphs(spec, tables), ss10_copies)
     assert resolution.pairs
 
 

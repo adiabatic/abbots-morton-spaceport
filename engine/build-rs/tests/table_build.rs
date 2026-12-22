@@ -135,13 +135,20 @@ fn ended(mut child: Child) -> Output {
     child.wait_with_output().expect("read")
 }
 
-/// The heads, head files, parts and record of the last build, by name: what a build that fails leaves as it was, the record apart. The settlement and join tables are the kernel's to write in place.
+/// The heads, head files and parts of the last build, by name: what a build that fails before its kernel starts leaves as it was. The settlement and join tables are the kernel's to write in place.
 fn heads(stand: &Stand) -> BTreeMap<String, Vec<u8>> {
     stand
         .files()
         .into_iter()
         .filter(|(name, _)| name.starts_with("windows-"))
         .collect()
+}
+
+/// What a build whose kernel started and that commits nothing leaves of the last build's: [`heads`] without the head files, so that no reader takes the tables on disk for the last build's.
+fn withdrawn(stand: &Stand) -> BTreeMap<String, Vec<u8>> {
+    let mut left = heads(stand);
+    left.retain(|name, _| !name.ends_with(".head.json.gz"));
+    left
 }
 
 /// Holds the sizes the `[t] pack_windows[…]` lines print to the files on disk, over as many of them as `packed` that name a part: the part just written, the head's last, and the head file.
@@ -333,12 +340,12 @@ fn the_builds_write_a_base_then_a_head_then_a_segment() {
     assert!(!stand.alive());
 }
 
-/// A build with no stamp writes the settlement and join tables, reads every payload to its end, and commits no head; a build with no key hands over no record, and either deletes the one that is there and the tables of a configuration there is not.
+/// A build with no stamp writes the settlement and join tables, reads every payload to its end, and commits no head, which leaves the last build's heads without their head files; a build with no key hands over no record, and either deletes the one that is there and the tables of a configuration there is not.
 #[test]
 fn a_build_with_no_stamp_commits_no_head() {
     let stand = stand("unstamped");
     green(&stand, "stamp-1");
-    let before = heads(&stand);
+    let before = withdrawn(&stand);
     std::fs::write(stand.tables.join("joins-ss99.tsv"), "").expect("writable");
     std::fs::write(stand.tables.join("windows-ss99.tsv.gz.3.base"), "").expect("writable");
     std::fs::write(stand.tables.join("kern.tsv"), "another's").expect("writable");
@@ -947,7 +954,7 @@ fn a_stray_of_another_case_costs_the_live_configuration_nothing() {
     }
 }
 
-/// Every way the kernel can go wrong, with the message that names it: each fails the build, leaves the previous heads and their files, no file of the pass, no record and no child, and the next build runs.
+/// Every way the kernel can go wrong, with the message that names it: each fails the build, leaves the previous heads and parts without their head files, no file of the pass, no record and no child, and the next build runs and writes a segment beside them.
 #[test]
 fn a_kernel_that_goes_wrong_leaves_the_previous_heads() {
     // A script at a point of the stand-in, and what the run's message holds.
@@ -988,7 +995,7 @@ fn a_kernel_that_goes_wrong_leaves_the_previous_heads() {
     for (place, (point, script, refusal)) in cases.iter().enumerate() {
         let stand = stand(&format!("wrong-{place}"));
         green(&stand, "stamp-1");
-        let before = heads(&stand);
+        let before = withdrawn(&stand);
         stand.serve("stamp-2", &[ONE_ROW], &[ONE_ROW]);
         let mut request = stand.request("stamp-2");
         request["reuse"]["force"] = json!(true);
@@ -1040,7 +1047,7 @@ fn a_payload_cut_short_is_told_by_its_count() {
         if !first {
             green(&stand, "stamp-1");
         }
-        let before = heads(&stand);
+        let before = withdrawn(&stand);
         stand.serve("stamp-2", &[ONE_ROW, ONE_ROW], &[ONE_ROW, ONE_ROW]);
         // The answer counts the whole payload, and the pipe is given one row less.
         stand.at("payloads", "cat() { case $1 in *.base | *.segment) sed '$d' \"$1\" ;; *) command cat \"$@\" ;; esac; }");
@@ -1062,7 +1069,7 @@ fn a_payload_cut_short_is_told_by_its_count() {
 fn a_reader_that_stops_kills_the_kernel() {
     let stand = stand("reader");
     green(&stand, "stamp-1");
-    let before = heads(&stand);
+    let before = withdrawn(&stand);
     stand.serve("stamp-2", &[ONE_ROW], &[ONE_ROW]);
     stand.at("payloads", "chmod a-w \"$out\"");
     stand.at("answer", "exec sleep 60");
@@ -1122,7 +1129,7 @@ fn a_kernel_that_does_not_end_is_killed_at_its_limit() {
     ] {
         let stand = stand(name);
         green(&stand, "stamp-1");
-        let before = heads(&stand);
+        let before = withdrawn(&stand);
         stand.serve("stamp-2", &[ONE_ROW], &[ONE_ROW]);
         stand.at(point, script);
         let mut request = stand.request("stamp-2");
@@ -1206,7 +1213,7 @@ fn a_stop_the_run_was_started_ignoring_ends_nothing() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
 }
 
-/// Each stop signal, while the kernel runs and in the middle of a payload, kills and reaps the kernel, leaves the previous heads and no file of the pass, and exits with 128 and its number.
+/// Each stop signal, while the kernel runs and in the middle of a payload, kills and reaps the kernel, leaves the previous heads without their head files and no file of the pass, and exits with 128 and its number.
 #[test]
 fn a_stop_mid_crate_leaves_the_previous_heads_and_no_child() {
     for (name, code) in [("TERM", 143), ("INT", 130), ("HUP", 129)] {
@@ -1225,7 +1232,7 @@ fn a_stop_mid_crate_leaves_the_previous_heads_and_no_child() {
         ] {
             let stand = stand(&format!("stop-{name}-{point}"));
             green(&stand, "stamp-1");
-            let before = heads(&stand);
+            let before = withdrawn(&stand);
             stand.serve("stamp-2", &[ONE_ROW], &[ONE_ROW]);
             stand.at(point, script);
             let mut request = stand.request("stamp-2");
@@ -1414,7 +1421,7 @@ fn two_stops_at_once_end_the_run_as_one() {
 fn a_pipe_in_place_of_a_file_is_refused() {
     let stand = stand("pipes");
     green(&stand, "stamp-1");
-    let before = heads(&stand);
+    let before = withdrawn(&stand);
     stand.serve("stamp-2", &[ONE_ROW], &[ONE_ROW]);
     let mut request = stand.request("stamp-2");
     request["reuse"]["force"] = json!(true);

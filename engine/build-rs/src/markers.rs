@@ -1,4 +1,4 @@
-//! The marker copies (`model.relevant_marker_features`, `model.marker_glyph_name`, `emit_gsub.marker_states`, `model.locked_glyph_name`), which glyph minting names ([`crate::mint`]) and the GSUB emission substitutes and renames into ([`crate::emit_gsub`]).
+//! The marker copies (`model.relevant_marker_features`, `model.marker_glyph_name`, `minting.marker_states`, `model.locked_glyph_name`), which glyph minting names ([`crate::mint`]) and the GSUB emission substitutes and renames into ([`crate::emit_gsub`]).
 //!
 //! A rune's marker features are the sets its unlocks name and each set one of its own policy records is gated on that no rune's unlock names, sorted. A marker copy stands for a non-empty subset of them, `<rune>.<the subset's features sorted, joined by _>` (`qsTea.ss03_ss05`), the subsets in mask order (bit `k` for the `k`th feature), and every raw glyph has a locked copy, `<name>.noentry`.
 
@@ -61,7 +61,7 @@ pub fn marker_glyph_name(rune: &str, active: &[&str]) -> String {
     format!("{rune}.{}", sorted.join("_"))
 }
 
-/// `emit_gsub.marker_states`: each marker copy of the rune with the features it stands for, one for each non-empty subset of `features` in mask order.
+/// `minting.marker_states`: each marker copy of the rune with the features it stands for, one for each non-empty subset of `features` in mask order.
 pub fn marker_states(rune: &str, features: &[String]) -> Vec<(String, Vec<String>)> {
     (1usize..(1 << features.len()))
         .map(|mask| {
