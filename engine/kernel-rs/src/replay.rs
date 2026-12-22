@@ -1237,14 +1237,20 @@ mod tests {
         }
     }
 
-    /// The third slot of `qsPea` before `qsTea` and `qsMay` is live only after `qsMay`, through the `left:` of a resolve `qsTea` holds, so the table answers `qsMay qsPea qsTea qsMay qsIt` right only where the liveness probe replays that left.
+    /// The third slot of `qsPea` before `qsTea` and `qsMay` is live only after `qsMay`, through the `left:` of a resolve `qsTea` holds, so the table answers `qsMay qsPea qsTea qsMay qsIt` right only where the liveness probe replays that left. Where the resolves name the state of the junction before `qsPea`, the probe and the engine must read the same one.
     #[test]
     fn a_slot_opened_by_the_left_of_another_rune_s_resolve_is_in_the_table() {
-        let index = crate::liveness::tests::foreign_resolve_spec();
-        let (rules, _) = folded_with_classes(&index);
-        replay(&index, &rules)
-            .walk_texts(TextSet::all(5))
-            .unwrap_or_else(|error| panic!("{error}"));
+        use crate::liveness::tests::{foreign_resolve_spec, joined_resolve_spec};
+        for index in [
+            foreign_resolve_spec(),
+            joined_resolve_spec("baseline"),
+            joined_resolve_spec("none"),
+        ] {
+            let (rules, _) = folded_with_classes(&index);
+            replay(&index, &rules)
+                .walk_texts(TextSet::all(5))
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
     }
 
     /// Where a record's `then:` stands behind a condition that a boundary meets, the table answers every text as the engine does, each text settled afresh: with the memos kept, a window's first text would answer for the texts that differ from it only past the boundary.

@@ -4113,7 +4113,7 @@ impl<'i> Engine<'i> {
         ))
     }
 
-    /// Every resolve that settles the conflict between `own`, a prefer the current position gathered, and `theirs`, one the follower's position gathered: a `resolve:` on either record's rune that names the other record in `against:`, whose own `when:` does not definitely refuse this window. Unknown deep slots count as matching, as they do for refusals and unlocks. Every resolve's `when:` reads the current letter's window and its `pick:` constrains the current letter's cell.
+    /// Every resolve that settles the conflict between `own`, a prefer the current position gathered, and `theirs`, one the follower's position gathered: a `resolve:` on either record's rune that names the other record in `against:`, whose own `when:` does not definitely refuse this window. Unknown deep slots count as matching, as they do for refusals and unlocks. Every resolve's `when:` reads the current letter's window, with the junction the letter before committed as what a `left:` reads for `joined_at:`, and its `pick:` constrains the current letter's cell.
     ///
     /// At a doubled letter both records are one rune's, or, over the every-set spec, those of two copies of one letter, which its rune file writes as one rune's. Only the current position's holds the resolve then: its `against:` names its own letter and the record the follower's position gathered, so it never matches a record at its own position.
     fn apply_resolution(
@@ -4124,6 +4124,7 @@ impl<'i> Engine<'i> {
         slots: Slots,
     ) -> Result<Vec<&'i PolicyRecord>, SettleError> {
         let index = self.index();
+        let committed = left.settled.as_ref().and_then(|settled| settled.junction);
         let mut matches: Vec<&'i PolicyRecord> = Vec::new();
         for (holder, other) in [(own, theirs), (theirs, own)] {
             if index.bare(holder.owner) == index.bare(other.owner) && holder.at != Position::Current
@@ -4144,8 +4145,14 @@ impl<'i> Engine<'i> {
                 {
                     continue;
                 }
-                let verdict =
-                    self.when_matches(Some(holder.owner), &resolve.when, left, None, None, slots)?;
+                let verdict = self.when_matches(
+                    Some(holder.owner),
+                    &resolve.when,
+                    left,
+                    committed,
+                    None,
+                    slots,
+                )?;
                 if verdict != Some(false) {
                     matches.push(resolve);
                 }
@@ -9937,6 +9944,85 @@ mod tests {
                 Some(fixtures::sym(&index, "baseline")),
                 "t{against}"
             );
+        }
+    }
+
+    /// A resolve's `left: joined_at:` reads the junction the letter before committed, and a class it names is one of its own rune's groups, whichever of the two runes holds it: `qsMay` is in the `near` of `qsTea`, which holds the resolve, and not in the one of `qsPea`.
+    #[test]
+    fn a_resolve_reads_the_junction_before_it_and_its_own_rune_s_groups() {
+        let ends = |exit: bool| {
+            let low = object(&[row("baseline", &[("unjoined", "\"safe\"")])]);
+            let exits = if exit { low.as_str() } else { "{}" };
+            surface(&low, exits, &[])
+        };
+        let before_tea = before(&["qsTea"]);
+        let resolve = |joined_at: &str, exit: &str| {
+            let left = fixtures::condition(&[
+                ("joined_at", &quoted(joined_at)),
+                ("klass", &fixtures::names(&["near"])),
+            ]);
+            pointed_record(
+                "resolve",
+                "qsTea",
+                0,
+                &[
+                    ("against", &fixtures::seq(&["\"qsPea\"", "null"])),
+                    ("pick", &fixtures::map(&[("exit", &quoted(exit))])),
+                    ("when", &fixtures::when(&[("left", &left)])),
+                ],
+            )
+        };
+        let tea_policy = fixtures::policy(&[
+            (
+                "prefer",
+                &fixtures::seq(&[&entered_at(0, "baseline", false)]),
+            ),
+            (
+                "resolve",
+                &fixtures::seq(&[&resolve("baseline", "baseline"), &resolve("none", "none")]),
+            ),
+            (
+                "groups",
+                &fixtures::map(&[("near", &fixtures::names(&["qsMay"]))]),
+            ),
+        ]);
+        let pea_policy = fixtures::policy(&[
+            (
+                "prefer",
+                &fixtures::seq(&[&favoring(0, None, Some("none"), &before_tea)]),
+            ),
+            (
+                "groups",
+                &fixtures::map(&[("near", &fixtures::names(&["qsTea"]))]),
+            ),
+        ]);
+        let index = spec_of(&[
+            letter("qsPea", &[stance("stroke", &ends(true))], &pea_policy),
+            letter("qsTea", &[stance("hook", &ends(false))], &tea_policy),
+            letter("qsMay", &[stance("base", &ends(true))], &plain_policy()),
+        ]);
+        let low = fixtures::sym(&index, "baseline");
+        for junction in [Some(low), None] {
+            let may = Settled {
+                cell: CellId {
+                    rune: fixtures::sym(&index, "qsMay"),
+                    stance: fixtures::sym(&index, "base"),
+                    entry: None,
+                    exit: junction,
+                    adjustments: Vec::new(),
+                },
+                junction,
+                extension: 0,
+            };
+            let mut engine = Engine::new(&index, no_features());
+            let trace = engine
+                .transition_trace(
+                    &LeftContext::letter(&index, may),
+                    letter_token(&index, "qsPea"),
+                    Slots::pair(letter_token(&index, "qsTea"), EDGE),
+                )
+                .expect("one of the resolves reads the window");
+            assert_eq!(trace.settled.junction, junction);
         }
     }
 

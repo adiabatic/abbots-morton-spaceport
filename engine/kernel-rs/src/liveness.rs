@@ -1865,6 +1865,16 @@ pub(crate) mod tests {
 
     /// A spec in which one left alone opens a third slot, through resolves another rune holds. `qsPea` prefers its baseline exit before `qsTea`, `qsTea` prefers its x-height entry before `qsMay` then `qsIt`, and `qsTea`'s two resolves settle that collision at the x-height after `qsMay` and at the baseline after anything else. So only after `qsMay` does the `qsIt` past `qsMay` move the cell `qsPea` settles in.
     pub(crate) fn foreign_resolve_spec() -> SpecIndex {
+        resolves_after_may(None)
+    }
+
+    /// [`foreign_resolve_spec`] with three changes: `qsMay` and `qsIt` join `qsPea` at the baseline; `qsPea` leaves only where it is entered, so that no other left opens the slot; and the resolves name `qsMay` where the junction before `qsPea` is in the state `joined_at`, which after `qsMay` it always is for `baseline` and never for `none`.
+    pub(crate) fn joined_resolve_spec(joined_at: &str) -> SpecIndex {
+        resolves_after_may(Some(&fixtures::quote(joined_at)))
+    }
+
+    /// The spec of [`foreign_resolve_spec`], or with `joined_at` the one of [`joined_resolve_spec`], whose resolves name that state.
+    fn resolves_after_may(joined_at: Option<&str>) -> SpecIndex {
         let on = |side: &str, families: &[&str]| fixtures::when(&[(side, &chain(families))]);
         let resolve = |left: &str, pick: &str| {
             fixtures::record(&[
@@ -1874,7 +1884,10 @@ pub(crate) mod tests {
                 ("pick", &fixtures::map(&[("exit", pick)])),
             ])
         };
-        let may = chain(&["qsMay"]);
+        let may = fixtures::condition(&[
+            ("family", &fixtures::names(&["qsMay"])),
+            ("joined_at", joined_at.unwrap_or("null")),
+        ]);
         let not_may = fixtures::condition(&[("except_", &fixtures::seq(&[&may]))]);
         let pea_prefers = prefer(
             "qsPea",
@@ -1896,11 +1909,22 @@ pub(crate) mod tests {
         );
         let both = object(&[safe("baseline"), safe("x-height")]);
         let low = object(&[safe("baseline")]);
+        let unentered = r#"{"never":[{"entry":"none","exit":"baseline"},{"entry":"none","exit":"x-height"}],"only":null}"#;
+        let pea_pairings: &[(&str, &str)] = if joined_at.is_some() {
+            &[("pairings", unentered)]
+        } else {
+            &[]
+        };
+        let before_pea = if joined_at.is_some() {
+            low.as_str()
+        } else {
+            "{}"
+        };
         let never = r#"{"never":[{"entry":"baseline","exit":"baseline"}],"only":null}"#;
         spec_of(&[
             letter(
                 "qsPea",
-                &[stance("stroke", &surface("{}", &both, &[]))],
+                &[stance("stroke", &surface(before_pea, &both, pea_pairings))],
                 &fixtures::policy(&[("prefer", &fixtures::seq(&[&pea_prefers]))]),
             ),
             letter(
@@ -1922,12 +1946,12 @@ pub(crate) mod tests {
             ),
             letter(
                 "qsIt",
-                &[stance("solo", &surface("{}", "{}", &[]))],
+                &[stance("solo", &surface("{}", before_pea, &[]))],
                 &plain_policy(),
             ),
             letter(
                 "qsMay",
-                &[stance("plain", &surface(&low, "{}", &[]))],
+                &[stance("plain", &surface(&low, before_pea, &[]))],
                 &plain_policy(),
             ),
         ])
