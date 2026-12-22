@@ -293,7 +293,7 @@ fn the_cases_refuse_and_answer_where_they_should() {
     assert_eq!(over["advances"]["space"], 250);
 }
 
-/// A read-back whose request carries the sources answers the summary of one that carries the intent computed from them, with the intent after it; the intent is computed before the font is read, so a refusal of the sources comes before a font that does not read.
+/// A read-back whose request carries the sources answers what one that carries the intent computed from them does, with the intent after it, and what the sources alone say of the font: its ink, its Latin features and the values of its other tables. The intent is computed before the font is read, so a refusal of the sources comes before a font that does not read.
 #[test]
 fn a_request_with_the_sources_reads_back_as_one_with_their_intent() {
     let fixtures = fixtures();
@@ -305,10 +305,24 @@ fn a_request_with_the_sources_reads_back_as_one_with_their_intent() {
     held.remove("intent_sources");
     held.insert("intent".to_owned(), computed["intent"].clone());
     let given = answer(&run(&root, &with_intent), name);
-    assert_eq!(given["summary"], computed["summary"]);
     assert!(given.get("intent").is_none());
-    let report: Value =
-        serde_json::from_str(computed["summary"].as_str().expect("a summary")).expect("JSON");
+    let summary = |answer: &Value| -> Value {
+        serde_json::from_str(answer["summary"].as_str().expect("a summary")).expect("JSON")
+    };
+    let (report, given) = (summary(&computed), summary(&given));
+    let mut shared = report["checked"].as_object().expect("an object").clone();
+    for detail in ["ink", "latin", "table_values"] {
+        assert!(shared.remove(detail).is_some(), "{detail}");
+    }
+    let mut held = given["checked"].as_object().expect("an object").clone();
+    let more = shared
+        .remove("intent_divergences")
+        .expect("a count")
+        .as_u64();
+    assert!(more > held.remove("intent_divergences").expect("a count").as_u64());
+    assert_eq!(shared, held);
+    let lines = |report: &Value| report["divergences"].as_array().expect("a list").clone();
+    assert!(lines(&report).starts_with(&lines(&given)));
     assert_eq!(
         report["checked"]["advances"],
         computed["intent"]["advances"]

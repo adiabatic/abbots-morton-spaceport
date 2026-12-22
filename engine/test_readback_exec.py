@@ -318,5 +318,6 @@ def test_the_red_line_names_the_intent_s_rules_when_an_intent_line_diverges():
         assert readback.divergence_message(plain, "the scratch font", "out/readback_summary.json") == first
     crate = ENGINE / "build-rs" / "src"
     assert f'"{readback.INTENT_NOTE}"' in (crate / "after_tables" / "read_back.rs").read_text()
-    assert (crate / "readback_intent" / "senior.rs").is_file()
+    for name in ("senior", "ink", "latin", "face"):
+        assert (crate / "readback_intent" / f"{name}.rs").is_file() and f"{name}.rs" in readback.INTENT_NOTE
     assert "engine/build-rs/src/readback_intent/senior.rs" in readback.INTENT_NOTE

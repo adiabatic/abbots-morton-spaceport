@@ -37,13 +37,21 @@ impl<'a> Bold<'a> {
             cff,
         })
     }
+
+    pub fn advances(&self) -> &[u16] {
+        &self.advances
+    }
+
+    pub fn cff(&self) -> &Cff<'a> {
+        &self.cff
+    }
 }
 
 /// A band of an outline: its bottom, its top, and its filled x intervals.
-type Band = (i64, i64, Vec<(i64, i64)>);
+pub type Band = (i64, i64, Vec<(i64, i64)>);
 
 /// The outline's bands, or the message of a segment no pixel outline draws.
-fn filled_bands(name: &str, ops: &[PathOp]) -> Result<Vec<Band>, String> {
+pub fn filled_bands(name: &str, ops: &[PathOp]) -> Result<Vec<Band>, String> {
     let mut edges: Vec<(i64, i64, i64, i64)> = Vec::new();
     let mut start: Option<(i64, i64)> = None;
     let mut current: Option<(i64, i64)> = None;
@@ -135,7 +143,7 @@ fn overstruck(bands: Vec<Band>, overstrike: i64) -> Vec<Band> {
 }
 
 /// Runs of adjacent bands with equal intervals joined, empty bands left out.
-fn coalesced(bands: Vec<Band>) -> Vec<Band> {
+pub fn coalesced(bands: Vec<Band>) -> Vec<Band> {
     let mut joined: Vec<Band> = Vec::new();
     for (bottom, top, intervals) in bands {
         if intervals.is_empty() {

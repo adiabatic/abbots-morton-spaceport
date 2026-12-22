@@ -6,10 +6,10 @@ use std::collections::HashMap;
 
 use crate::pyjson::{Json, indented};
 use crate::readback::{self, PlanSource};
-use crate::readback_intent::{IntentSources, RawIntent};
+use crate::readback_intent::{self, IntentSources};
 
 /// The line [`divergence_message`] adds when a divergence holds the font to the build's intent, so an author who changed a compile's rule on purpose learns where the other statement of the rule lives. `readback.INTENT_NOTE` is the same line for a scratch build.
-pub const INTENT_NOTE: &str = "the summary's advance, glyphs, cmap and GDEF lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs computes by its own statement of the compile's rules";
+pub const INTENT_NOTE: &str = "the summary's advance, glyphs, cmap, GDEF, ink, Latin kern, ccmp, mark and tables lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs, and ink.rs, latin.rs and face.rs beside it, compute by their own statement of the compile's rules";
 /// The settlement lookup's size figures a report gives, in the order the `[t] readback` line carries them, under the names the timings journal reads them by (`cycle_timings.READBACK_TOKENS`): each token's name and the path of its figure under the report's `checked`. They are the format-2 and format-3 subtable counts of the lookup's outer and nested lookups together, the subtable-offset headroom of the GSUB's tightest lookup, the GSUB lookup count, the merged rule count, and the largest packed group's rule bytes. A figure the report lacks, as when the font has no settlement lookup, is left out.
 const FIGURES: [(&str, &[&str]); 6] = [
     ("settle_format2", &["settle_subtable_formats", "format2"]),
@@ -26,10 +26,11 @@ const FIGURES: [(&str, &[&str]); 6] = [
     ),
 ];
 
-/// One glyph record the glyph chain minted, as a compile request carries it (`compile_exec.glyph_entries`), less its `y_offset`, which the intent does not read: its name, its bitmap's rows, top first, and its `advance_width`.
+/// One glyph record the glyph chain minted, as a compile request carries it (`compile_exec.glyph_entries`): its name, its bitmap's rows, top first, its `y_offset` and its `advance_width`.
 pub struct Glyph<'a> {
     pub name: &'a str,
     pub bitmap: &'a [String],
+    pub y_offset: i64,
     pub advance_width: Option<i64>,
 }
 
@@ -47,9 +48,14 @@ impl Sources {
     ) -> Self {
         let codepoints: HashMap<String, Option<i64>> = rune_codepoints.into_iter().collect();
         Sources(IntentSources::of_records(
-            glyphs
-                .into_iter()
-                .map(|glyph| (glyph.name, glyph.bitmap, glyph.advance_width)),
+            glyphs.into_iter().map(|glyph| {
+                (
+                    glyph.name,
+                    glyph.bitmap,
+                    glyph.y_offset,
+                    glyph.advance_width,
+                )
+            }),
             codepoints,
             glyph_files,
             glyph_names,
@@ -63,8 +69,8 @@ impl Sources {
     }
 }
 
-/// A computed intent, not yet read as read-back reads a given one.
-pub struct Computed(serde_json::Value);
+/// A computed intent, not yet read as read-back reads a given one, and its details.
+pub struct Computed(readback_intent::Computed);
 
 /// What one read-back reads beside the intent: the compiled Regular's path and Bold's, the plan's text as the emission wrote it, the chain's variation sequences in its order, the glyph-facts sidecar's text and the spec's runes.
 pub struct Subject<'a> {
@@ -101,7 +107,7 @@ fn member<'j>(value: &'j Json, key: &str) -> Option<&'j Json> {
 /// Reads `subject` back against the intent `computed`: the sidecar's glyphs and the intent are read as a read-back request's are, then the fonts from their files ([`readback::verify`]). An error is read-back's refusal of the sidecar, the intent, a font or the plan, with its message.
 pub fn read_back(subject: &Subject<'_>, computed: &Computed) -> Result<Outcome, String> {
     let named = readback::sidecar_glyphs(subject.facts)?;
-    let intent = RawIntent::parse(&computed.0)?;
+    let intent = computed.0.intent()?;
     let verdict = readback::verify(&readback::Subject {
         font: subject.font,
         bold: subject.bold,
@@ -112,6 +118,7 @@ pub fn read_back(subject: &Subject<'_>, computed: &Computed) -> Result<Outcome, 
         variation_sequences: subject.variation_sequences,
         coverage: Some((&named, subject.runes)),
         intent: Some(&intent),
+        details: Some(&computed.0.details),
     })?;
     let report = &verdict.report;
     let checked = member(report, "checked");

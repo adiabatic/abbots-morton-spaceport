@@ -81,7 +81,7 @@
     }
   },
   "divergences": [
-    "foreign lookups: GPOS lookup 0 kerns rune-owned pairs such as periodcentered|qsIt, which only the plan's kern lookup may"
+    "foreign lookups: GPOS lookup 0 kerns rune-owned pairs such as periodcentered|qsIt, which only the plan's kern lookup may: Quikscript text holds both glyphs, so a Latin kern rule of glyph_data/ that takes in the two respaces it; leave one of them out of the rule (`except_left` and `except_right` do)"
   ],
   "divergence_count": 1
 }

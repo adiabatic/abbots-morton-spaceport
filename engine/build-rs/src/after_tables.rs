@@ -929,6 +929,7 @@ fn font_glyphs(minted: &Minted) -> Vec<read_back::Glyph<'_>> {
         let glyph = read_back::Glyph {
             name: &record.name,
             bitmap: &record.bitmap,
+            y_offset: record.y_offset,
             advance_width: record.advance_width,
         };
         match at.get(cell) {

@@ -168,13 +168,17 @@ pub fn check_cursive(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, 
     Ok(Json::Object(counts))
 }
 
-/// The `kern` lookups after every `curs` lookup and those before every one, the ones among them a divergence when `report`.
-fn kern_partition(ctx: &mut Ctx, gpos: &Layout, report: bool) -> (Vec<u16>, Vec<u16>) {
+/// The `kern` lookups after every `curs` lookup and those before every one, the ones among them a divergence when `report`. In a font with no `curs` lookup they are the plan's when it plans a kern, and the Latin ones otherwise.
+fn kern_partition(ctx: &mut Ctx, gpos: &Layout, plan: &Plan, report: bool) -> (Vec<u16>, Vec<u16>) {
     let indices = Indices::of(gpos);
     let curs = indices.get("curs");
     let kern = indices.get(KERN_FEATURE).to_vec();
     let (Some(first), Some(last)) = (curs.iter().min(), curs.iter().max()) else {
-        return (kern, Vec::new());
+        return if plan.kern.is_empty() {
+            (Vec::new(), kern)
+        } else {
+            (kern, Vec::new())
+        };
     };
     let planned: Vec<u16> = kern.iter().copied().filter(|index| index > last).collect();
     let latin: Vec<u16> = kern.iter().copied().filter(|index| index < first).collect();
@@ -193,6 +197,11 @@ fn kern_partition(ctx: &mut Ctx, gpos: &Layout, report: bool) -> (Vec<u16>, Vec<
         ));
     }
     (planned, latin)
+}
+
+/// The Latin lookups of `kern` ([`kern_partition`]).
+pub fn latin_kern(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Vec<u16> {
+    kern_partition(ctx, gpos, plan, false).1
 }
 
 /// The x-advance a single-adjustment lookup gives each glyph, the first subtable to cover a glyph giving it, or none unless every subtable is one that sets the x-advance alone.
@@ -271,7 +280,7 @@ type Relation = HashMap<(Sym, Sym), i64>;
 /// The kern lookup gives exactly the plan's (first glyph, second glyph) to value relation, adjacent and across one ZWNJ, and cannot move a join.
 pub fn check_kern(ctx: &mut Ctx, gpos: &Layout, plan: &Plan) -> Result<Json, String> {
     let stage = "kern";
-    let (kern_indices, _latin) = kern_partition(ctx, gpos, false);
+    let (kern_indices, _latin) = kern_partition(ctx, gpos, plan, false);
     if plan.kern.is_empty() {
         if !kern_indices.is_empty() {
             ctx.diverge(format!(
@@ -714,7 +723,7 @@ fn moved_pairs(ctx: &mut Ctx, pair: &Pair) -> Vec<(Vec<Sym>, Vec<Sym>)> {
             let firsts = class_sets(ctx, first, Some(covered));
             let all = ctx.all;
             let seconds = class_sets(ctx, second, Some(all));
-            for (class1, class2) in moving {
+            for (class1, class2, ..) in moving {
                 let lead = firsts.get(class1).map_or_else(Vec::new, |set| {
                     intersect(ctx.sets.get(*set), ctx.sets.get(covered))
                 });
@@ -760,7 +769,7 @@ fn single_movers(lookup: &Lookup) -> Option<Vec<Sym>> {
     Some(moved)
 }
 
-/// No foreign GPOS lookup moves a pair of two rune-owned glyphs.
+/// No foreign GPOS lookup moves a pair of two rune-owned glyphs, `space` and the ZWNJ among them, which stand between runes as well as between Latin letters: a Latin rule that kerns a rune before `space`, or `space` before itself, would respace Quikscript text.
 fn check_foreign_gpos(
     ctx: &mut Ctx,
     gpos: &Layout,
@@ -799,7 +808,7 @@ fn check_foreign_gpos(
                         let follow = ctx.sorted(seconds.into_iter().filter(owns));
                         if let (Some(lead), Some(follow)) = (lead.first(), follow.first()) {
                             ctx.diverge(format!(
-                                "{stage}: GPOS lookup {index} kerns rune-owned pairs such as {}|{}, which only the plan's kern lookup may",
+                                "{stage}: GPOS lookup {index} kerns rune-owned pairs such as {}|{}, which only the plan's kern lookup may: Quikscript text holds both glyphs, so a Latin kern rule of glyph_data/ that takes in the two respaces it; leave one of them out of the rule (`except_left` and `except_right` do)",
                                 ctx.name(*lead),
                                 ctx.name(*follow)
                             ));
@@ -917,7 +926,7 @@ pub fn check_foreign(ctx: &mut Ctx, font: &Font<'_>, plan: &Plan) -> Result<Json
     }
     if let Some(gpos) = &font.gpos {
         let indices = Indices::of(gpos);
-        let (planned_kern, latin_kern) = kern_partition(ctx, gpos, true);
+        let (planned_kern, latin_kern) = kern_partition(ctx, gpos, plan, true);
         let mut plan_roots: Vec<u16> = indices.get("curs").to_vec();
         plan_roots.extend(&planned_kern);
         let mut foreign_roots = latin_kern.clone();
@@ -1122,6 +1131,8 @@ mod tests {
             kind: MarkKind::Mark,
             marks: Vec::new(),
             bases: Vec::new(),
+            mark_anchors: Vec::new(),
+            base_anchors: Vec::new(),
         };
         assert_eq!(subtable.kind(), "MarkMarkPos");
     }

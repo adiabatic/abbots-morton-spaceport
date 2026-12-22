@@ -4,11 +4,13 @@
 //!
 //! # The glyph files
 //!
-//! Each file holds `---`-separated documents. A document that is empty or null is passed over, and any other is a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. The files merge in the order given, and a file's documents in theirs, as the compile merges them. Within a file the last document that holds a `metadata` key decides the file's metadata, and one whose `metadata` is null or an empty mapping leaves the file with none, so the file does not replace an earlier file's; the last file that has one gives the font's. `glyphs` merge by key, a later record replacing an earlier one in the earlier one's place. `kerning` and `kern_groups` are not read.
+//! Each file holds `---`-separated documents. A document that is empty or null is passed over, and any other is a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. The files merge in the order given, and a file's documents in theirs, as the compile merges them. Within a file the last document that holds a `metadata` key decides the file's metadata, and one whose `metadata` is null or an empty mapping leaves the file with none, so the file does not replace an earlier file's; the last file that has one gives the font's. `glyphs` and the Latin `kerning` rules merge by key, a later record or rule replacing an earlier one in the earlier one's place. `kern_groups` is not read.
 //!
-//! A glyph record is null or a mapping, of which the intent reads `bitmap` (a list of strings, rows top first), `y_offset`, `top_mark_y` and `bottom_mark_y` (integers), `advance_width`, `base`, `top` and `bottom` (glyph names), `is_mark` (a boolean) and `base_y_adjust` (a base glyph name to an integer number of pixels); every other key is passed over. A bitmap keeps the identity of the YAML node it was read from ([`BitmapId`]), which an alias (`*GRAVE`) shares with its anchor (`&GRAVE`), so a composite finds a combining mark's `base_y_adjust` through the spacing accent whose bitmap the mark aliases.
+//! A glyph record is null or a mapping, of which the intent reads `bitmap` (a list of strings, rows top first, `#` an inked pixel and any other character a blank one), `y_offset`, `top_mark_y`, `bottom_mark_y`, `top_mark_x` and `bottom_mark_x` (integers), `advance_width`, `base`, `top` and `bottom` (glyph names), `is_mark` (a boolean), `base_x_adjust` and `base_y_adjust` (a base glyph name to an integer number of pixels), `mark_base_x_adjust` and `mark_base_y_adjust` (a base glyph name to a number of pixels) and `kerning` (a list of Latin kern rule names); every other key is passed over. A bitmap keeps the identity of the YAML node it was read from ([`BitmapId`]), which an alias (`*GRAVE`) shares with its anchor (`&GRAVE`), so a composite finds a combining mark's adjustments through the spacing accent whose bitmap the mark aliases.
 //!
-//! The metadata's `pixel_size`, an integer, is the one field of it the intent reads.
+//! A Latin kern rule is a mapping, of which the intent reads the selectors ([`KernRule`]), each a list of strings but `right_group`, a string, and `value`, an integer it must hold; every other key is passed over.
+//!
+//! The metadata must hold `pixel_size`, an integer, which every rule of the intent reads. The fields the tables beside the glyphs are written from ([`Metadata`]) are read where it gives them, and [`super::face`] reports each it needs and the metadata leaves out: `font_name`, `version` (a float), `units_per_em`, `ascender`, `descender`, `cap_height`, `x_height` and `copyright_year` (integers), and the names (strings).
 //!
 //! A document that is a list or a scalar is refused here, and by the compile in the same words ([`crate::font_data`]), so a build whose glyph file holds one stops before it compiles a font.
 //!
@@ -20,7 +22,7 @@
 //!
 //! Each of these naming the file by its path as the request gives it: a document that is no mapping of a glyph file's keys (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`) and a glyph-name map that is no mapping (`<path>: the glyph-name map is no mapping`). A glyph record that is neither null nor a mapping, and an `advance_width` that is a scalar other than an integer, are kept as they were read ([`Entry::Other`], [`Advance::Other`]) for [`super::senior`] to refuse among the merged records alone.
 //!
-//! With `<path>:<line>: <message>`, what no glyph file holds: what the YAML reader refuses (a tag, a leading-zero integer, a directive, an alias to another document's anchor and the rest its module docs list, and any text that is not YAML), a key a mapping holds twice, a key that is not a string, a value of another type than its key's among the keys read (a null among them, and an `advance_width` that is a list or a mapping), a `glyphs` that is neither null nor a mapping, and a code point that is no integer from 0 to U+10FFFF. After the merge: glyph files that hold no `metadata`, and a `metadata` that is no mapping or holds no integer `pixel_size`. A file that cannot be read is refused with the system's error.
+//! With `<path>:<line>: <message>`, what no glyph file holds: what the YAML reader refuses (a tag, a leading-zero integer, a directive, an alias to another document's anchor and the rest its module docs list, and any text that is not YAML), a key a mapping holds twice, a key that is not a string, a value of another type than its key's among the keys read (a null among them, and an `advance_width` that is a list or a mapping), a `glyphs` or a `kerning` that is neither null nor a mapping, a Latin kern rule with no `value`, and a code point that is no integer from 0 to U+10FFFF. After the merge: glyph files that hold no `metadata`, and a `metadata` that is no mapping or holds no integer `pixel_size`. A file that cannot be read is refused with the system's error.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -64,12 +66,16 @@ pub struct BitmapId {
     pub start: usize,
 }
 
-/// A record's bitmap as the intent reads it: how many rows it has, the width in characters of its widest row, and where it was read, `None` for a record the request carries, whose bitmap no other record shares.
+/// A row's inked pixels, as runs of adjacent columns, each its first column and the one past its last, in ascending order.
+pub type Runs = Vec<(usize, usize)>;
+
+/// A record's bitmap as the intent reads it: how many rows it has, the width in characters of its widest row, each row's inked pixels, top first, and where it was read, `None` for a record the request carries, whose bitmap no other record shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bitmap {
     pub id: Option<BitmapId>,
     pub rows: usize,
     pub width: usize,
+    pub ink: Vec<Runs>,
 }
 
 impl Bitmap {
@@ -83,46 +89,106 @@ impl Bitmap {
                 .map(|row| row.as_ref().chars().count())
                 .max()
                 .unwrap_or(0),
+            ink: rows.iter().map(|row| runs(row.as_ref())).collect(),
         }
     }
 }
 
-/// One glyph record, of a glyph file or of the request: the keys the intent reads, each `None` where the record leaves it out, `is_mark` false.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The inked pixels of a bitmap's row: its `#` characters.
+fn runs(row: &str) -> Runs {
+    let mut found = Runs::new();
+    for (column, character) in row.chars().enumerate() {
+        if character != '#' {
+            continue;
+        }
+        match found.last_mut() {
+            Some((_, end)) if *end == column => *end += 1,
+            _ => found.push((column, column + 1)),
+        }
+    }
+    found
+}
+
+/// One glyph record, of a glyph file or of the request: the keys the intent reads, each `None` where the record leaves it out, `is_mark` false and `kerning` empty.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Record {
     pub bitmap: Option<Bitmap>,
     pub y_offset: Option<i64>,
     pub advance: Advance,
     pub top_mark_y: Option<i64>,
     pub bottom_mark_y: Option<i64>,
+    pub top_mark_x: Option<i64>,
+    pub bottom_mark_x: Option<i64>,
     pub base: Option<String>,
     pub top: Option<String>,
     pub bottom: Option<String>,
     pub is_mark: bool,
+    pub base_x_adjust: Option<Vec<(String, i64)>>,
     pub base_y_adjust: Option<Vec<(String, i64)>>,
+    pub mark_base_x_adjust: Option<Vec<(String, f64)>>,
+    pub mark_base_y_adjust: Option<Vec<(String, f64)>>,
+    pub kerning: Vec<String>,
+}
+
+/// One Latin kern rule: each selector `None` where the rule leaves it out, and the value in pixels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KernRule {
+    pub left: Option<Vec<String>>,
+    pub left_family: Option<Vec<String>>,
+    pub left_stance: Option<Vec<String>>,
+    pub except_left: Option<Vec<String>>,
+    pub right: Option<Vec<String>>,
+    pub right_family: Option<Vec<String>>,
+    pub right_stance: Option<Vec<String>>,
+    pub right_group: Option<String>,
+    pub except_right: Option<Vec<String>>,
+    pub value: i64,
+}
+
+/// The metadata fields the tables beside the glyphs are written from, each `None` where the metadata leaves it out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Metadata {
+    pub font_name: Option<String>,
+    pub version: Option<f64>,
+    pub units_per_em: Option<i64>,
+    pub ascender: Option<i64>,
+    pub descender: Option<i64>,
+    pub cap_height: Option<i64>,
+    pub x_height: Option<i64>,
+    pub copyright: Option<String>,
+    pub copyright_year: Option<i64>,
+    pub manufacturer: Option<String>,
+    pub designer: Option<String>,
+    pub description: Option<String>,
+    pub vendor_url: Option<String>,
+    pub license: Option<String>,
+    pub license_url: Option<String>,
+    pub sample_text: Option<String>,
 }
 
 /// What a glyph file gives a key of its `glyphs`: null, a record, or a value that is neither, named as Python names its type (`list`, `str`, `int`, `float`, `bool`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
     Null,
-    Record(Record),
+    Record(Box<Record>),
     Other(&'static str),
 }
 
 /// A key of the merged `glyphs`: what the last glyph file to hold it gives it, and that file's index.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Held {
     pub entry: Entry,
     pub file: usize,
 }
 
-/// The glyph files as the whole Senior merges them: the files' paths, the glyph records keyed as the files key them (`<name>.prop` for a proportional record), and the metadata's `pixel_size`.
+/// The glyph files as the whole Senior merges them: the files' paths, the glyph records keyed as the files key them (`<name>.prop` for a proportional record), the Latin kern rules by name, the metadata's `pixel_size`, and its other fields.
 #[derive(Clone, Debug)]
 pub struct FontSources {
     pub files: Vec<String>,
     pub glyphs: OrderedMap<Held>,
+    pub kerning: OrderedMap<KernRule>,
     pub pixel_size: i64,
+    pub metadata: Metadata,
 }
 
 impl FontSources {
@@ -142,11 +208,12 @@ impl FontSources {
 /// The glyph-name map: a glyph name to its code point.
 pub type GlyphNames = HashMap<String, u32>;
 
-/// One glyph record the request carries: a glyph the glyph chain minted, under its name. Its `y_offset`, which [`IntentSources::parse`] checks and does not keep, moves its ink alone, and no advance, cmap entry or glyph class follows from it. A `y_offset` reaches an advance only as that of a composite's base with an accent laid over it, at the base's `top_mark_y` or `bottom_mark_y`: a rune record carries neither anchor, so the compile refuses a composite that lays an accent over one, and a composite of a rune alone is as wide as the rune's rows. An accent is laid at the base's anchor, whatever its own `y_offset`. In the glyph classes a `y_offset` says which side a combining mark sits on, and no rune record is a mark. The `rules-rune-offsets` case of `tests/fixtures/intent/cases.json` holds this against the compile.
+/// One glyph record the request carries: a glyph the glyph chain minted, under its name. Its `y_offset` moves its ink ([`super::ink`]), and no advance, cmap entry or glyph class follows from it. A `y_offset` reaches an advance only as that of a composite's base with an accent laid over it, at the base's `top_mark_y` or `bottom_mark_y`: a rune record carries neither anchor, so the compile refuses a composite that lays an accent over one, and a composite of a rune alone is as wide as the rune's rows. An accent is laid at the base's anchor, whatever its own `y_offset`. In the glyph classes a `y_offset` says which side a combining mark sits on, and no rune record is a mark. The `rules-rune-offsets` case of `tests/fixtures/intent/cases.json` holds this against the compile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Minted {
     pub name: String,
     pub bitmap: Bitmap,
+    pub y_offset: i64,
     pub advance: Advance,
 }
 
@@ -163,9 +230,9 @@ pub struct IntentSources {
 }
 
 impl IntentSources {
-    /// The sources of a caller that holds the minted records: each record's name, its bitmap's rows, top first, and its `advance_width`, in the order a request's `glyphs` lists them, with the request's other fields as given.
+    /// The sources of a caller that holds the minted records: each record's name, its bitmap's rows, top first, its `y_offset` and its `advance_width`, in the order a request's `glyphs` lists them, with the request's other fields as given.
     pub fn of_records<'r>(
-        records: impl IntoIterator<Item = (&'r str, &'r [String], Option<i64>)>,
+        records: impl IntoIterator<Item = (&'r str, &'r [String], i64, Option<i64>)>,
         rune_codepoints: HashMap<String, Option<i64>>,
         glyph_files: Option<Vec<String>>,
         glyph_names: String,
@@ -174,9 +241,10 @@ impl IntentSources {
         IntentSources {
             glyphs: records
                 .into_iter()
-                .map(|(name, rows, advance)| Minted {
+                .map(|(name, rows, y_offset, advance)| Minted {
                     name: name.to_owned(),
                     bitmap: Bitmap::of(rows, None),
+                    y_offset,
                     advance: advance.map_or(Advance::Absent, Advance::Whole),
                 })
                 .collect(),
@@ -218,7 +286,7 @@ impl IntentSources {
                 .iter()
                 .map(|row| text(row, &format!("a row of {what}.bitmap")))
                 .collect::<Result<_, _>>()?;
-            integer(&record["y_offset"], &format!("{what}.y_offset"))?;
+            let y_offset = integer(&record["y_offset"], &format!("{what}.y_offset"))?;
             let width = &record["advance_width"];
             let advance = match (width, width.as_i64()) {
                 (Value::Null, _) => Advance::Absent,
@@ -235,6 +303,7 @@ impl IntentSources {
             glyphs.push(Minted {
                 name: text(&record["name"], &format!("{what}.name"))?.to_owned(),
                 bitmap: Bitmap::of(&rows, None),
+                y_offset,
                 advance,
             });
         }
@@ -358,6 +427,43 @@ fn whole(node: &Node, what: &str) -> Result<i64, String> {
     }
 }
 
+/// A number of pixels, whole or not.
+fn number(node: &Node, what: &str) -> Result<f64, String> {
+    match &node.data {
+        NodeData::Scalar {
+            value: Yaml::Int(value),
+            ..
+        } => Ok(*value as f64),
+        NodeData::Scalar {
+            value: Yaml::Float(value),
+            ..
+        } => Ok(*value),
+        _ => Err(at(node, format!("{what} is {}, not a number", kind(node)))),
+    }
+}
+
+fn strings(node: &Node, what: &str) -> Result<Vec<String>, String> {
+    let NodeData::Sequence(items) = &node.data else {
+        return Err(at(node, format!("{what} is {}, not a list", kind(node))));
+    };
+    items
+        .iter()
+        .map(|item| string(item, &format!("an item of {what}")))
+        .collect()
+}
+
+/// A mapping of base glyph names to numbers of pixels, each read by `read`.
+fn by_base<T>(
+    node: &Node,
+    what: &str,
+    read: fn(&Node, &str) -> Result<T, String>,
+) -> Result<Vec<(String, T)>, String> {
+    pairs(node, what)?
+        .into_iter()
+        .map(|(base, pixels)| Ok((base.to_owned(), read(pixels, &format!("{what}[{base:?}]"))?)))
+        .collect()
+}
+
 /// A glyph record's `advance_width`: an integer, or any other scalar but null as Python's `repr` writes it.
 fn advance(node: &Node, what: &str) -> Result<Advance, String> {
     match &node.data {
@@ -403,13 +509,7 @@ fn entry(node: &Node, file: usize, name: &str) -> Result<Entry, String> {
         let what = format!("glyph {name:?}'s `{key}`");
         match key {
             "bitmap" => {
-                let NodeData::Sequence(items) = &value.data else {
-                    return Err(at(value, format!("{what} is {}, not a list", kind(value))));
-                };
-                let rows: Vec<String> = items
-                    .iter()
-                    .map(|item| string(item, &format!("an item of {what}")))
-                    .collect::<Result<_, _>>()?;
+                let rows = strings(value, &what)?;
                 let id = BitmapId {
                     file,
                     start: value.start,
@@ -420,6 +520,8 @@ fn entry(node: &Node, file: usize, name: &str) -> Result<Entry, String> {
             "advance_width" => record.advance = advance(value, &what)?,
             "top_mark_y" => record.top_mark_y = Some(whole(value, &what)?),
             "bottom_mark_y" => record.bottom_mark_y = Some(whole(value, &what)?),
+            "top_mark_x" => record.top_mark_x = Some(whole(value, &what)?),
+            "bottom_mark_x" => record.bottom_mark_x = Some(whole(value, &what)?),
             "base" => record.base = Some(string(value, &what)?),
             "top" => record.top = Some(string(value, &what)?),
             "bottom" => record.bottom = Some(string(value, &what)?),
@@ -437,23 +539,94 @@ fn entry(node: &Node, file: usize, name: &str) -> Result<Entry, String> {
                     }
                 }
             }
-            "base_y_adjust" => {
-                record.base_y_adjust = Some(
-                    pairs(value, &what)?
-                        .into_iter()
-                        .map(|(base, pixels)| {
-                            Ok((
-                                base.to_owned(),
-                                whole(pixels, &format!("{what}[{base:?}]"))?,
-                            ))
-                        })
-                        .collect::<Result<_, String>>()?,
-                )
+            "base_x_adjust" => record.base_x_adjust = Some(by_base(value, &what, whole)?),
+            "base_y_adjust" => record.base_y_adjust = Some(by_base(value, &what, whole)?),
+            "mark_base_x_adjust" => {
+                record.mark_base_x_adjust = Some(by_base(value, &what, number)?);
             }
+            "mark_base_y_adjust" => {
+                record.mark_base_y_adjust = Some(by_base(value, &what, number)?);
+            }
+            "kerning" => record.kerning = strings(value, &what)?,
             _ => {}
         }
     }
-    Ok(Entry::Record(record))
+    Ok(Entry::Record(Box::new(record)))
+}
+
+/// The Latin kern rule a glyph file gives the key `name` of its `kerning`.
+fn kern_rule(node: &Node, name: &str) -> Result<KernRule, String> {
+    let mut rule = KernRule::default();
+    let mut given = None;
+    for (key, value) in pairs(node, &format!("kern rule {name:?}"))? {
+        let what = format!("kern rule {name:?}'s `{key}`");
+        let selector = match key {
+            "left" => &mut rule.left,
+            "left_family" => &mut rule.left_family,
+            "left_stance" => &mut rule.left_stance,
+            "except_left" => &mut rule.except_left,
+            "right" => &mut rule.right,
+            "right_family" => &mut rule.right_family,
+            "right_stance" => &mut rule.right_stance,
+            "except_right" => &mut rule.except_right,
+            "right_group" => {
+                rule.right_group = Some(string(value, &what)?);
+                continue;
+            }
+            "value" => {
+                given = Some(whole(value, &what)?);
+                continue;
+            }
+            _ => continue,
+        };
+        *selector = Some(strings(value, &what)?);
+    }
+    rule.value = given.ok_or_else(|| at(node, format!("kern rule {name:?} has no `value`")))?;
+    Ok(rule)
+}
+
+/// The fields the tables beside the glyphs are written from, of the `metadata` the merge kept; an error is `<line>: <message>`.
+fn other_fields(metadata: &Node) -> Result<Metadata, String> {
+    let mut found = Metadata::default();
+    for (key, value) in pairs(metadata, "`metadata`")? {
+        let what = format!("`metadata.{key}`");
+        let (number, name) = match key {
+            "units_per_em" => (Some(&mut found.units_per_em), None),
+            "ascender" => (Some(&mut found.ascender), None),
+            "descender" => (Some(&mut found.descender), None),
+            "cap_height" => (Some(&mut found.cap_height), None),
+            "x_height" => (Some(&mut found.x_height), None),
+            "copyright_year" => (Some(&mut found.copyright_year), None),
+            "font_name" => (None, Some(&mut found.font_name)),
+            "copyright" => (None, Some(&mut found.copyright)),
+            "manufacturer" => (None, Some(&mut found.manufacturer)),
+            "designer" => (None, Some(&mut found.designer)),
+            "description" => (None, Some(&mut found.description)),
+            "vendor_url" => (None, Some(&mut found.vendor_url)),
+            "license" => (None, Some(&mut found.license)),
+            "license_url" => (None, Some(&mut found.license_url)),
+            "sample_text" => (None, Some(&mut found.sample_text)),
+            "version" => {
+                let NodeData::Scalar {
+                    value: Yaml::Float(version),
+                    ..
+                } = &value.data
+                else {
+                    return Err(at(value, format!("{what} is {}, not a float", kind(value))));
+                };
+                found.version = Some(*version);
+                (None, None)
+            }
+            _ => (None, None),
+        };
+        if let Some(field) = number {
+            *field = Some(whole(value, &what)?);
+        }
+        if let Some(field) = name {
+            *field = Some(string(value, &what)?);
+        }
+    }
+    Ok(found)
 }
 
 /// The font's `pixel_size`, from the `metadata` the merge kept; an error is `<line>: <message>`.
@@ -488,6 +661,7 @@ fn is_glyph_document(root: &Node) -> bool {
 pub fn read_sources(paths: &[String]) -> Result<FontSources, String> {
     let listed = GLYPH_FILE_KEYS.join(", ");
     let mut glyphs: OrderedMap<Held> = OrderedMap::new();
+    let mut kerning: OrderedMap<KernRule> = OrderedMap::new();
     let mut metadata = None;
     for (file, path) in paths.iter().enumerate() {
         let read = std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
@@ -507,11 +681,17 @@ pub fn read_sources(paths: &[String]) -> Result<FontSources, String> {
             for (key, value) in pairs(&root, "a glyph file's document").map_err(located)? {
                 match key {
                     "metadata" => held = Some(Rc::clone(value)),
-                    "glyphs" if is_null(value) => {}
+                    "glyphs" | "kerning" if is_null(value) => {}
                     "glyphs" => {
                         for (name, record) in pairs(value, "`glyphs`").map_err(located)? {
                             let entry = entry(record, file, name).map_err(located)?;
                             glyphs.insert(name.to_owned(), Held { entry, file });
+                        }
+                    }
+                    "kerning" => {
+                        for (name, rule) in pairs(value, "`kerning`").map_err(located)? {
+                            let rule = kern_rule(rule, name).map_err(located)?;
+                            kerning.insert(name.to_owned(), rule);
                         }
                     }
                     _ => {}
@@ -528,11 +708,15 @@ pub fn read_sources(paths: &[String]) -> Result<FontSources, String> {
                 .to_owned(),
         );
     };
-    let pixel_size = pixel_size(&metadata).map_err(|error| format!("{}:{error}", paths[file]))?;
+    let located = |error: String| format!("{}:{error}", paths[file]);
+    let pixel_size = pixel_size(&metadata).map_err(located)?;
+    let metadata = other_fields(&metadata).map_err(located)?;
     Ok(FontSources {
         files: paths.to_vec(),
         glyphs,
+        kerning,
         pixel_size,
+        metadata,
     })
 }
 
@@ -594,7 +778,7 @@ mod tests {
 
     fn record(sources: &FontSources, key: &str) -> Record {
         match &sources.glyphs.get(key).expect("the key").entry {
-            Entry::Record(record) => record.clone(),
+            Entry::Record(record) => Record::clone(record),
             other => panic!("{key} is {other:?}"),
         }
     }
@@ -621,6 +805,71 @@ mod tests {
         assert_eq!(mark.base_y_adjust, Some(vec![("U".to_owned(), -1)]));
         let bitmap = mark.bitmap.unwrap();
         assert_eq!((bitmap.rows, bitmap.width), (2, 2));
+        assert_eq!(bitmap.ink, [vec![(0, 1)], vec![(1, 2)]]);
+    }
+
+    /// Only `#` is ink, and adjacent pixels are one run.
+    #[test]
+    fn a_row_s_ink_is_its_number_signs() {
+        assert_eq!(runs("## #x###"), [(0, 2), (3, 4), (5, 8)]);
+        assert_eq!(runs("  X·"), []);
+        assert_eq!(runs(""), []);
+    }
+
+    /// The mark fields, the Latin kern rules and the metadata's other fields are read as they are given, a later file's rule replacing an earlier one's in its place.
+    #[test]
+    fn the_latin_fields_the_kern_rules_and_the_metadata_are_read() {
+        let (_, paths) = written(
+            "latin",
+            &[
+                (
+                    "a.yaml",
+                    "metadata: {pixel_size: 50, font_name: F, version: 1.5, copyright_year: 2026, sample_text: S, other: [1]}\nglyphs:\n  a: {top_mark_x: 1, bottom_mark_x: -1, kerning: [k, l]}\n  m: {base_x_adjust: {a: 2}, mark_base_x_adjust: {a: 0.5, b: 1}, mark_base_y_adjust: {a: -0.5}}\nkerning:\n  k: {left: [a], right: [b], value: 1, note: x}\n  l: {right_group: sc, value: 2}\n",
+                ),
+                (
+                    "b.yaml",
+                    "kerning:\n  k: {left_family: [a], except_left: [b], right_family: [c], except_right: [d], value: -3}\n---\nkerning:\n",
+                ),
+            ],
+        );
+        let sources = read_sources(&paths).unwrap();
+        let names = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect());
+        let base = record(&sources, "a");
+        assert_eq!((base.top_mark_x, base.bottom_mark_x), (Some(1), Some(-1)));
+        assert_eq!(base.kerning, ["k", "l"]);
+        let mark = record(&sources, "m");
+        assert_eq!(mark.base_x_adjust, Some(vec![("a".to_owned(), 2)]));
+        assert_eq!(
+            mark.mark_base_x_adjust,
+            Some(vec![("a".to_owned(), 0.5), ("b".to_owned(), 1.0)])
+        );
+        assert_eq!(mark.mark_base_y_adjust, Some(vec![("a".to_owned(), -0.5)]));
+        assert_eq!(sources.kerning.keys().collect::<Vec<_>>(), ["k", "l"]);
+        assert_eq!(
+            sources.kerning.get("k"),
+            Some(&KernRule {
+                left_family: names(&["a"]),
+                except_left: names(&["b"]),
+                right_family: names(&["c"]),
+                except_right: names(&["d"]),
+                value: -3,
+                ..KernRule::default()
+            })
+        );
+        assert_eq!(
+            sources.kerning.get("l").unwrap().right_group.as_deref(),
+            Some("sc")
+        );
+        assert_eq!(
+            sources.metadata,
+            Metadata {
+                font_name: Some("F".to_owned()),
+                version: Some(1.5),
+                copyright_year: Some(2026),
+                sample_text: Some("S".to_owned()),
+                ..Metadata::default()
+            }
+        );
     }
 
     /// The files merge in order: a later record replaces an earlier one in its place and takes its file, the last `metadata` is the font's, an empty or null document is passed over, and the keys the intent does not read are too.
@@ -781,6 +1030,37 @@ mod tests {
             ":2: glyph \"a\"'s `base_y_adjust`[\"o\"] is a float, not an integer"
         );
         assert_eq!(
+            refused(
+                "mark-adjust",
+                "glyphs:\n  a: {mark_base_x_adjust: {o: far}}\n"
+            ),
+            ":2: glyph \"a\"'s `mark_base_x_adjust`[\"o\"] is a string, not a number"
+        );
+        assert_eq!(
+            refused("tags", "glyphs:\n  a: {kerning: k}\n"),
+            ":2: glyph \"a\"'s `kerning` is a string, not a list"
+        );
+        assert_eq!(
+            refused("rules", "kerning: [k]\n"),
+            ":1: `kerning` is a list, not a mapping"
+        );
+        assert_eq!(
+            refused("no-value", "kerning:\n  k: {left: [a]}\n"),
+            ":2: kern rule \"k\" has no `value`"
+        );
+        assert_eq!(
+            refused("selector", "kerning:\n  k: {left: a, value: 1}\n"),
+            ":2: kern rule \"k\"'s `left` is a string, not a list"
+        );
+        assert_eq!(
+            refused("whole-version", "metadata: {pixel_size: 50, version: 2}\n"),
+            ":1: `metadata.version` is an integer, not a float"
+        );
+        assert_eq!(
+            refused("ascender", "metadata: {pixel_size: 50, ascender: 1.5}\n"),
+            ":1: `metadata.ascender` is a float, not an integer"
+        );
+        assert_eq!(
             refused("advance-list", "glyphs:\n  a: {advance_width: [6]}\n"),
             ":2: glyph \"a\"'s `advance_width` is a list, not an integer"
         );
@@ -909,8 +1189,10 @@ mod tests {
                 bitmap: Bitmap {
                     id: None,
                     rows: 2,
-                    width: 5
+                    width: 5,
+                    ink: vec![vec![(0, 5)], vec![(0, 1)]],
                 },
+                y_offset: 0,
                 advance: Advance::Absent,
             }
         );

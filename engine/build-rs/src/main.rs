@@ -63,6 +63,7 @@ mod literals;
 mod markers;
 mod mint;
 mod otf;
+mod otf_tables;
 mod outline;
 mod pack_gsub;
 mod peak;

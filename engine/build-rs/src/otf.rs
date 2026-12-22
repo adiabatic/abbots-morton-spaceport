@@ -1,4 +1,4 @@
-//! The font reader read-back ([`crate::readback`]) parses a compiled font with: a thin adapter over read-fonts, which reads the table directory, the GSUB, GPOS and GDEF tables, the cmap, `maxp`, `hhea`, `hmtx` and `OS/2`'s `usMaxContext`, into the decoded tables read-back compares with the plan; [`crate::cff`] reads the glyph order and the outlines. It shares nothing with the font compile, so read-back stays an independent check of what the compile wrote.
+//! The font reader read-back ([`crate::readback`]) parses a compiled font with: a thin adapter over read-fonts, which reads the table directory, the GSUB, GPOS and GDEF tables, the cmap, `maxp`, `hhea`, `hmtx` and `OS/2`'s `usMaxContext`, into the decoded tables read-back compares with the plan; [`crate::cff`] reads the glyph order and the outlines, and [`crate::otf_tables`] the other tables. It shares nothing with the font compile, so read-back stays an independent check of what the compile wrote.
 //!
 //! The reader reads the tables the font compile writes and the lookups the feature compiler writes for the Latin features beside the runes, and refuses, with a message naming it, a table a shaper would read otherwise than the reader does, rather than guess how the shaper would take it. read-fonts reads a table's fixed header when it reads the table and any other field when asked for it, a field past the table's data as 0 and an array past it as empty, so the adapter holds every table it reads whole ([`whole`]), follows an offset only when it is not NULL and lies inside its data ([`follow`]), and checks the format word of a subtable type of one format, which read-fonts does not read ([`format_one`]). Nothing is expanded before its count is bounded by the glyph order or by the table's own bytes.
 //!
@@ -16,7 +16,7 @@
 //! - a `maxp` of a version other than 0.5, the CFF font's; an `hhea` of a version other than 1.0, or that counts no long metric or more than `maxp`'s glyphs; an `hmtx` shorter than its metrics; and an `OS/2` table of a version before 2, which holds no `usMaxContext`, or after 5;
 //! - a GDEF of a version other than 1.0 and 1.2 (1.3 adds an item variation store, which the compile does not write), one that holds an attachment point list or a ligature caret list, which the compile does not write, a mark glyph sets table of a format other than 1 or of more sets than the font has glyphs, and a glyph class or mark attachment class definition or a mark glyph set's coverage that the rules above refuse for any ClassDef or coverage.
 //!
-//! The reader reads no other table and no other part of these: not `head`, `name`, `post` or `gasp`, not `OS/2` past its version and `usMaxContext`, not `hhea` past its version and its count of long metrics, not `hmtx`'s side bearings, and not GDEF past its glyph classes, mark attachment classes and mark glyph sets. It holds a table to what a shaper reads, not to what the build meant: a well-formed table that maps, positions or classes a glyph otherwise than the build intended reads without complaint, and [`crate::readback`]'s module docs say which of those read-back compares with the plan or the build's intent and which it does not check.
+//! The reader reads no other table and no other part of these: `head`, `name`, `post`, `gasp`, the rest of `OS/2` and `hhea`, and `hmtx`'s side bearings are [`crate::otf_tables`]'s, and it does not read GDEF past its glyph classes, mark attachment classes and mark glyph sets. It holds a table to what a shaper reads, not to what the build meant: a well-formed table that maps, positions or classes a glyph otherwise than the build intended reads without complaint, and [`crate::readback`]'s module docs say which of those read-back compares with the plan or the build's intent and which it does not check.
 //!
 //! The decoded tables hold what read-back's messages name: a ClassDef leaves out class 0, a subtable keeps the format its messages give (none for the substitution subtables, whose messages give no format), a contextual subtable is held as the chained-context subtable of no backtrack and no lookahead that matches what it matches, the cmap read-back reads characters through is the full Windows subtable when the font holds one and the BMP subtable otherwise, which map the same, and the format-14 subtable's default sequences are kept beside its others.
 
@@ -115,6 +115,13 @@ impl Glyphs {
     /// The glyph a name names, if read-back has met it.
     pub fn find(&self, name: &str) -> Option<Sym> {
         self.index.get(name).copied()
+    }
+
+    /// The glyph id of the glyph of the order `name` names, or none when the font holds none.
+    pub fn gid_of(&self, name: &str) -> Option<usize> {
+        self.find(name)
+            .and_then(|sym| usize::try_from(sym).ok())
+            .filter(|gid| *gid < self.order)
     }
 
     pub fn name(&self, sym: Sym) -> &str {
@@ -369,7 +376,7 @@ impl Chain {
 /// A pair record of a format-1 pair adjustment: the second glyph and the two values.
 pub type PairRecord = (Sym, Option<Value>, Option<Value>);
 
-/// A pair-adjustment subtable: per first glyph its pair records, or the two ClassDefs and the (first class, second class) pairs whose values move a glyph, which is all read-back reads of a class pair.
+/// A pair-adjustment subtable: per first glyph its pair records, or the two ClassDefs and the (first class, second class) pairs whose values move a glyph, with those values.
 #[derive(Debug)]
 pub enum Pair {
     Glyphs {
@@ -380,9 +387,12 @@ pub enum Pair {
         coverage: Vec<Sym>,
         first: ClassDef,
         second: ClassDef,
-        moving: Vec<(u16, u16)>,
+        moving: Vec<ClassPair>,
     },
 }
+
+/// A class pair whose values move a glyph: its first and second class, and the values its first and its second glyph take.
+pub type ClassPair = (u16, u16, Option<Value>, Option<Value>);
 
 /// Which mark attachment a [`Subtable::MarkPos`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -424,11 +434,13 @@ pub enum Subtable {
         /// One record per covered glyph.
         records: Vec<(Option<Anchor>, Option<Anchor>)>,
     },
-    /// A mark attachment's mark and base (ligature, mark2) coverages, all read-back reads of one.
+    /// A mark attachment's marks and its bases (ligatures, second marks), each in coverage order, with each mark's class and anchor, and each base's anchor for each class, none where it gives the class none. A mark-to-ligature attachment's anchors, which no font of the build holds one of, are read and left out.
     MarkPos {
         kind: MarkKind,
         marks: Vec<Sym>,
         bases: Vec<Sym>,
+        mark_anchors: Vec<(u16, Anchor)>,
+        base_anchors: Vec<Vec<Option<Anchor>>>,
     },
     ContextPos(Chain),
     ChainPos(Chain),
@@ -1007,11 +1019,17 @@ fn anchor(data: FontData<'_>, offset: u32) -> Result<Option<Anchor>, String> {
     )
 }
 
-/// A mark array, held to its coverage: a record for each covered mark, each with an anchor and a class under the attachment's class count.
-fn mark_array(data: FontData<'_>, offset: u32, covered: usize, classes: u16) -> Result<(), String> {
+/// A mark array, held to its coverage: a record for each covered mark, each with an anchor and a class under the attachment's class count, as (class, anchor) pairs.
+fn mark_array(
+    data: FontData<'_>,
+    offset: u32,
+    covered: usize,
+    classes: u16,
+) -> Result<Vec<(u16, Anchor)>, String> {
     let array: MarkArray = follow(data, offset, (), "a mark array")?;
     let records = array.mark_records();
     paired(records.len(), covered, "a mark array's records")?;
+    let mut found = Vec::with_capacity(records.len());
     for record in records {
         if record.mark_class() >= classes {
             return Err(format!(
@@ -1019,19 +1037,22 @@ fn mark_array(data: FontData<'_>, offset: u32, covered: usize, classes: u16) -> 
                 record.mark_class()
             ));
         }
-        if anchor(array.offset_data(), record.mark_anchor_offset().to_u32())?.is_none() {
-            return Err("a mark record has a NULL anchor offset".to_owned());
-        }
+        let anchor = anchor(array.offset_data(), record.mark_anchor_offset().to_u32())?
+            .ok_or("a mark record has a NULL anchor offset")?;
+        found.push((record.mark_class(), anchor));
     }
-    Ok(())
+    Ok(found)
 }
 
 /// Every anchor a base, ligature-component or mark2 record names, any of them NULL, as a class no glyph of the row takes.
-fn anchors(data: FontData<'_>, offsets: &[BigEndian<Nullable<Offset16>>]) -> Result<(), String> {
-    for offset in offsets {
-        anchor(data, offset.get().offset().to_u32())?;
-    }
-    Ok(())
+fn anchors(
+    data: FontData<'_>,
+    offsets: &[BigEndian<Nullable<Offset16>>],
+) -> Result<Vec<Option<Anchor>>, String> {
+    offsets
+        .iter()
+        .map(|offset| anchor(data, offset.get().offset().to_u32()))
+        .collect()
 }
 
 /// How a list of ligatures, in the order a shaper tries them, holds one it never forms.
@@ -1366,6 +1387,8 @@ fn subtable(
                             moving.push((
                                 u16::try_from(class1).expect("a class fits u16"),
                                 u16::try_from(class2).expect("a class fits u16"),
+                                one,
+                                two,
                             ));
                         }
                     }
@@ -1422,7 +1445,7 @@ fn subtable(
             let classes = table.mark_class_count();
             let marks = coverage(data, table.mark_coverage_offset().to_u32(), glyphs)?;
             let bases = coverage(data, table.base_coverage_offset().to_u32(), glyphs)?;
-            mark_array(
+            let mark_anchors = mark_array(
                 data,
                 table.mark_array_offset().to_u32(),
                 marks.len(),
@@ -1436,14 +1459,17 @@ fn subtable(
             )?;
             let rows = array.base_records();
             paired(rows.len(), bases.len(), "a base array's records")?;
+            let mut base_anchors = Vec::with_capacity(rows.len());
             for row in rows.iter() {
                 let row = row.map_err(read("a base record"))?;
-                anchors(array.offset_data(), row.base_anchor_offsets())?;
+                base_anchors.push(anchors(array.offset_data(), row.base_anchor_offsets())?);
             }
             Ok(Subtable::MarkPos {
                 kind: MarkKind::Base,
                 marks,
                 bases,
+                mark_anchors,
+                base_anchors,
             })
         }
         (Table::Gpos, 5) => {
@@ -1453,7 +1479,7 @@ fn subtable(
             let classes = table.mark_class_count();
             let marks = coverage(data, table.mark_coverage_offset().to_u32(), glyphs)?;
             let bases = coverage(data, table.ligature_coverage_offset().to_u32(), glyphs)?;
-            mark_array(
+            let mark_anchors = mark_array(
                 data,
                 table.mark_array_offset().to_u32(),
                 marks.len(),
@@ -1487,6 +1513,8 @@ fn subtable(
                 kind: MarkKind::Ligature,
                 marks,
                 bases,
+                mark_anchors,
+                base_anchors: Vec::new(),
             })
         }
         (Table::Gpos, 6) => {
@@ -1496,7 +1524,7 @@ fn subtable(
             let classes = table.mark_class_count();
             let marks = coverage(data, table.mark1_coverage_offset().to_u32(), glyphs)?;
             let bases = coverage(data, table.mark2_coverage_offset().to_u32(), glyphs)?;
-            mark_array(
+            let mark_anchors = mark_array(
                 data,
                 table.mark1_array_offset().to_u32(),
                 marks.len(),
@@ -1510,14 +1538,17 @@ fn subtable(
             )?;
             let rows = array.mark2_records();
             paired(rows.len(), bases.len(), "a mark2 array's records")?;
+            let mut base_anchors = Vec::with_capacity(rows.len());
             for row in rows.iter() {
                 let row = row.map_err(read("a mark2 record"))?;
-                anchors(array.offset_data(), row.mark2_anchor_offsets())?;
+                base_anchors.push(anchors(array.offset_data(), row.mark2_anchor_offsets())?);
             }
             Ok(Subtable::MarkPos {
                 kind: MarkKind::Mark,
                 marks,
                 bases,
+                mark_anchors,
+                base_anchors,
             })
         }
         _ => Err(unsupported(table, kind)),
@@ -2432,12 +2463,18 @@ mod tests {
             bytes.extend(words(&[1, 50, 60])); // the component's anchor
             bytes
         };
-        let Subtable::MarkPos { kind, marks, bases } =
-            subtable(Table::Gpos, 5, FontData::new(&build(0, 1)), &glyphs).unwrap()
+        let Subtable::MarkPos {
+            kind,
+            marks,
+            bases,
+            mark_anchors,
+            ..
+        } = subtable(Table::Gpos, 5, FontData::new(&build(0, 1)), &glyphs).unwrap()
         else {
             panic!("a mark-to-ligature attachment");
         };
         assert_eq!((kind, marks, bases), (MarkKind::Ligature, vec![1], vec![2]));
+        assert_eq!(mark_anchors, [(0, (100, 200))]);
         let mut device = build(0, 1);
         let last = device.len() - 6;
         device.splice(last..last + 2, 3u16.to_be_bytes());

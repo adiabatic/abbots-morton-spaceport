@@ -1,7 +1,12 @@
-//! Read-back of the font against the build's intent ([`crate::readback`], whose module docs say what each check establishes): the glyphs the font holds and each one's advance, the cmap's mapping of code points to glyphs, and GDEF's glyph classes, mark attachment classes and mark glyph sets, each held to the build's intent, which is computed from the glyph chain's records and the glyph files apart from the font and its compile. A build's intent is computed from its sources ([`sources`], a read-back request's `intent_sources`) by the compile's rules, stated apart from the compile ([`senior`], [`IntentSources::computed`]), and then read as one a request carries itself (`intent`) is, as the requests of the crate's own tests do ([`IntentSources::intent`]).
+//! Read-back of the font against the build's intent ([`crate::readback`], whose module docs say what each check establishes): the glyphs the font holds and each one's advance, the cmap's mapping of code points to glyphs, and GDEF's glyph classes, mark attachment classes and mark glyph sets, and past those the ink, the Latin features and the other tables, each held to the build's intent, which is computed from the glyph chain's records and the glyph files apart from the font and its compile. A build's intent is computed from its sources ([`sources`], a read-back request's `intent_sources`) by the compile's rules, stated apart from the compile ([`senior`], [`IntentSources::computed`]), and then read as one a request carries itself (`intent`) is, as the requests of the crate's own tests do ([`IntentSources::intent`]).
 //!
-//! Each check reports a divergence per glyph or code point, in glyph order or code point order, and a glyph the build makes that the font lacks after the font's own glyphs, in name order.
+//! Each check of the intent reports a divergence per glyph or code point, in glyph order or code point order, and a glyph the build makes that the font lacks after the font's own glyphs, in name order.
+//!
+//! The sources say more than an intent holds, and a request that carries them is checked for the rest too ([`Details`]): the ink ([`ink`]), what the Latin features do ([`latin`]), and the tables beside the glyphs and the layout ([`face`]), whose module docs give the rules and [`check_details`] the order. Each reads the glyph records as [`senior`] merges and names them.
 
+mod face;
+mod ink;
+mod latin;
 mod senior;
 mod sources;
 
@@ -9,8 +14,9 @@ use serde_json::{Map, Value};
 
 use crate::otf::{self, Glyphs, Sym};
 use crate::pyjson::{Json, repr_list};
-use crate::readback::{Ctx, fields, glyph, integer, list, mapping};
+use crate::readback::{Ctx, Font, Plan, fields, glyph, integer, list, mapping};
 
+pub use face::Style;
 pub use sources::IntentSources;
 
 /// The fields of the request's `intent`.
@@ -122,29 +128,87 @@ impl RawIntent {
     }
 }
 
+/// What a build's sources say of its fonts beyond the intent a request carries: each glyph's ink and left side bearing ([`ink`]), what the Latin features do ([`latin`]), and what the tables beside the glyphs and the layout hold ([`face`]).
+#[derive(Debug)]
+pub struct Details {
+    drawings: Vec<ink::Drawing>,
+    latin: latin::Latin,
+    face: face::Face,
+}
+
+/// What the sources give: the intent in the form a request's `intent` carries one, not yet read as one is, and the details.
+#[derive(Debug)]
+pub struct Computed {
+    pub document: Value,
+    pub details: Details,
+}
+
 impl IntentSources {
-    /// The intent computed from these sources, in the form a request's `intent` carries one: the glyph-name map and, for the whole Senior, the glyph files are read ([`sources`]) and the rules applied ([`senior::senior`]). An error is the message `readback.FontSourceError` carries.
-    pub fn computed(&self) -> Result<Value, String> {
+    /// The intent and the details computed from these sources: the glyph-name map and, for the whole Senior, the glyph files are read ([`sources`]) and the rules applied ([`senior::senior`], [`ink::drawings`], [`latin::latin`], [`face::face`]). An error is the message `readback.FontSourceError` carries.
+    pub fn computed(&self) -> Result<Computed, String> {
         let glyph_files = self
             .glyph_files
             .as_deref()
             .map(sources::read_sources)
             .transpose()?;
         let names = sources::read_glyph_names(&self.glyph_names)?;
-        let computed = senior::senior(
+        let files = glyph_files.as_ref();
+        let (computed, details) = senior::senior_with(
             &self.glyphs,
-            glyph_files.as_ref(),
+            files,
             &names,
             &self.rune_codepoints,
             &self.root,
+            |laid| {
+                let drawings = ink::drawings(laid);
+                Details {
+                    latin: latin::latin(
+                        laid,
+                        files.into_iter().flat_map(|files| files.kerning.iter()),
+                    ),
+                    face: face::face(laid, &drawings, files.map(|files| &files.metadata)),
+                    drawings,
+                }
+            },
         )?;
-        Ok(computed.document())
+        Ok(Computed {
+            document: computed.document(),
+            details,
+        })
     }
+}
 
-    /// The intent computed from these sources ([`IntentSources::computed`]) and read as a given intent is ([`RawIntent::parse`]), so what a given intent is refused for, this one is.
+impl Computed {
+    /// The intent read as a given intent is ([`RawIntent::parse`]), so what a given intent is refused for, this one is.
     pub fn intent(&self) -> Result<RawIntent, String> {
-        RawIntent::parse(&self.computed()?)
+        RawIntent::parse(&self.document)
     }
+}
+
+/// Holds the font, `regular`, and Bold, when the build writes one, to the details of the build's intent, `sequences` whether the build has a variation sequence; returns what was checked, by the names the report's `checked` gives them.
+pub fn check_details(
+    ctx: &mut Ctx,
+    font: &Font<'_>,
+    plan: &Plan,
+    regular: &Style<'_, '_>,
+    bold: Option<&Style<'_, '_>>,
+    details: &Details,
+    sequences: bool,
+) -> Result<Vec<(String, Json)>, String> {
+    let ink = ink::check(ctx, font, &details.drawings)?;
+    let latin = latin::check(ctx, font, plan, &details.latin)?;
+    let max_context = face::max_context(&[font.gsub.as_ref(), font.gpos.as_ref()]);
+    let mut tables = Vec::new();
+    for style in [Some(regular), bold].into_iter().flatten() {
+        ink::check_bearings(ctx, style.name, &style.tables.bearings, &details.drawings);
+        let compared = face::check(ctx, style, &details.face, max_context, sequences)?;
+        tables.push((style.name.to_lowercase(), compared));
+    }
+    Ok(vec![
+        ("ink".to_owned(), ink),
+        ("latin".to_owned(), latin),
+        ("table_values".to_owned(), Json::Object(tables)),
+    ])
 }
 
 impl RawIntent {

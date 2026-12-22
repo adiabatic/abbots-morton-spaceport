@@ -1076,11 +1076,9 @@ def test_read_back_s_crate_roster_is_its_module_closure():
         f"beyond the closure {sorted(set(READBACK_CRATE_FILES) - closure)}"
     )
     assert len(READBACK_CRATE_FILES) == len(set(READBACK_CRATE_FILES))
-    assert {
-        "engine/build-rs/src/readback_intent/senior.rs",
-        "engine/build-rs/src/readback_intent/sources.rs",
-    } <= closure
-    assert _crate_submodules(BUILD_CRATE_SOURCES / "readback_intent.rs") == {"senior", "sources"}
+    declared = _crate_submodules(BUILD_CRATE_SOURCES / "readback_intent.rs")
+    assert declared == {"face", "ink", "latin", "senior", "sources"}
+    assert {f"engine/build-rs/src/readback_intent/{name}.rs" for name in declared} <= closure
 
 
 # The one module read-back and the glyph chain both run: the JSON writer.

@@ -102,7 +102,7 @@ pub fn code_point(name: &str, names: &GlyphNames) -> Option<u32> {
 
 /// The records the font is made of, under their glyph names, in their order, a later record of one name replacing an earlier one in its place.
 #[derive(Default)]
-struct Records<'r> {
+pub(super) struct Records<'r> {
     order: Vec<(String, &'r Record)>,
     index: HashMap<String, usize>,
 }
@@ -118,15 +118,30 @@ impl<'r> Records<'r> {
         }
     }
 
-    fn get(&self, name: &str) -> Option<&'r Record> {
+    pub(super) fn get(&self, name: &str) -> Option<&'r Record> {
         self.index.get(name).map(|&position| self.order[position].1)
     }
 
     /// The record of `name` with `.prop` after it when there is one, and of `name` otherwise.
-    fn part(&self, name: &str) -> Option<&'r Record> {
+    pub(super) fn part(&self, name: &str) -> Option<&'r Record> {
         self.get(&format!("{name}{PROPORTIONAL}"))
             .or_else(|| self.get(name))
     }
+
+    /// Every glyph's name and record, in order.
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&str, &'r Record)> {
+        self.order
+            .iter()
+            .map(|(name, record)| (name.as_str(), *record))
+    }
+}
+
+/// The font's records as [`senior`] lays them out, which [`super::ink`], [`super::latin`] and [`super::face`] compute the rest of what the build means from: the records under their glyph names, the glyph name each proportional key gives, a pixel's size in font units, and the intent.
+pub(super) struct Laid<'r> {
+    pub records: &'r Records<'r>,
+    pub renamed: &'r HashMap<String, String>,
+    pub pixel: i128,
+    pub computed: &'r Computed,
 }
 
 fn rows(record: &Record) -> usize {
@@ -252,6 +267,7 @@ struct Merged<'r> {
 }
 
 /// The intent for the Senior Regular compiled from the rune records `minted` and, for the whole font, `sources`, as the module docs give it: `names` is the glyph-name map, `rune_codepoints` maps each modeled rune's name to its rune file's code point, `None` for a rune of no code point, and `root` is the checkout the glyph files lie under, which a refusal names them relative to.
+#[cfg(test)]
 pub fn senior(
     minted: &[Minted],
     sources: Option<&FontSources>,
@@ -259,6 +275,19 @@ pub fn senior(
     rune_codepoints: &HashMap<String, Option<i64>>,
     root: &str,
 ) -> Result<Computed, String> {
+    senior_with(minted, sources, names, rune_codepoints, root, |_| ())
+        .map(|(computed, ())| computed)
+}
+
+/// [`senior`]'s intent, and what `rest` makes of the records it was computed from.
+pub(super) fn senior_with<T>(
+    minted: &[Minted],
+    sources: Option<&FontSources>,
+    names: &GlyphNames,
+    rune_codepoints: &HashMap<String, Option<i64>>,
+    root: &str,
+    rest: impl FnOnce(&Laid<'_>) -> T,
+) -> Result<(Computed, T), String> {
     // Each rune record under its key, with the name the request gives it: a `qs` glyph's name with `.prop` after it, and any other name as it is.
     let mut keyed: Vec<(String, &str, Record)> = Vec::new();
     let mut at_key: HashMap<String, usize> = HashMap::new();
@@ -270,6 +299,7 @@ pub fn senior(
         };
         let record = Record {
             bitmap: Some(rune.bitmap.clone()),
+            y_offset: Some(rune.y_offset),
             advance: rune.advance.clone(),
             ..Record::default()
         };
@@ -453,11 +483,18 @@ pub fn senior(
         };
         advances.push((name.clone(), pixels * pixel));
     }
-    Ok(Computed {
+    let computed = Computed {
         advances,
         cmap,
         glyph_classes: glyph_classes(&records),
-    })
+    };
+    let rest = rest(&Laid {
+        records: &records,
+        renamed: &renamed,
+        pixel,
+        computed: &computed,
+    });
+    Ok((computed, rest))
 }
 
 #[cfg(test)]
@@ -484,6 +521,7 @@ mod tests {
         Minted {
             name: name.to_owned(),
             bitmap: Bitmap::of(rows, None),
+            y_offset: 0,
             advance: advance.map_or(Advance::Absent, Advance::Whole),
         }
     }
@@ -707,6 +745,7 @@ mod tests {
         let rune = Minted {
             name: "a.prop".to_owned(),
             bitmap: Bitmap::of(&["#"], None),
+            y_offset: 0,
             advance: Advance::Other("6.0".to_owned()),
         };
         assert_eq!(
@@ -1044,6 +1083,7 @@ mod tests {
         let rune = Minted {
             name: "qsPea".to_owned(),
             bitmap: Bitmap::of(&["#"], None),
+            y_offset: 0,
             advance: Advance::Other("6.0".to_owned()),
         };
         assert_eq!(

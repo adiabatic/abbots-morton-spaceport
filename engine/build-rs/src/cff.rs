@@ -1,10 +1,10 @@
-//! The CFF reader read-back ([`crate::readback`]) takes a compiled font's glyph order and outlines from: read-fonts reads the `CFF ` table (its header, its INDEXes, the top DICT, the charset and the CharStrings INDEX), and each glyph's Type 2 charstring is drawn through read-fonts' charstring evaluator into a sink that records the pen calls, as `engine/sweep-rs/src/review_outline.rs` draws one for the review corpus.
+//! The CFF reader read-back ([`crate::readback`]) takes a compiled font's glyph order, outlines, charstring widths and top DICT values ([`TopDict`]) from: read-fonts reads the `CFF ` table (its header, its INDEXes, the top DICT, the charset and the CharStrings INDEX), and each glyph's Type 2 charstring is drawn through read-fonts' charstring evaluator into a sink that records the pen calls, as `engine/sweep-rs/src/review_outline.rs` draws one for the review corpus.
 //!
 //! The reader reads the CFF the font compile writes and refuses what else it meets: a CFF of another major version (CFF2), a name INDEX of other than one font, a top DICT INDEX of other than one DICT, a top DICT that does not read or that holds a CID-keyed or variable font's operator (`ROS`, `FDArray`, `FDSelect`, `vstore`), a predefined charset, which the compile never writes, a charset that names no string for a glyph, and a glyph name that is not printable ASCII. A glyph name the charset gives twice is refused with the glyph order ([`crate::otf::Glyphs::new`]).
 //!
 //! A drawing is the sequence of [`PathOp`]s a recording pen records: a `moveTo` at each moving operator, a `lineTo` or `curveTo` at each segment, a `moveTo` to the current point first when a segment comes before any `moveTo` of its contour, and a `closePath` before each later `moveTo` and at the end of the charstring, when a contour is open. The points are the running sums of the operands.
 //!
-//! Before a charstring is drawn it is walked once ([`walk`]), and it is refused when it holds what a charstring of integer operands, the move, line and curve operators and `endchar` does not hold (the compile's writer, [`crate::cff_write`], writes no curve): a fixed-point operand, a hint or hint-mask operator, a subroutine call or `return`, an operator escaped by 12 (the flex and arithmetic operators), an operator the format reserves, an `endchar` with operands past the width (`seac`), anything after `endchar`, more operands than the Type 2 stack holds, and an operator whose operands do not fill its arguments. The review corpus's reader accepts hints and subroutines, which its fixtures draw; read-back draws only the boundary glyphs and, with Bold, the glyphs of a font the compile wrote, and no build's or published font holds either.
+//! Before a charstring is drawn it is walked once ([`walk`]), and it is refused when it holds what a charstring of integer operands, the move, line and curve operators and `endchar` does not hold (the compile's writer, [`crate::cff_write`], writes no curve): a fixed-point operand, a hint or hint-mask operator, a subroutine call or `return`, an operator escaped by 12 (the flex and arithmetic operators), an operator the format reserves, an `endchar` with operands past the width (`seac`), anything after `endchar`, more operands than the Type 2 stack holds, and an operator whose operands do not fill its arguments. The review corpus's reader accepts hints and subroutines, which its fixtures draw; read-back draws only the glyphs of a font the compile wrote, and no build's or published font holds either.
 
 use read_fonts::model::Error;
 use read_fonts::ps::cff::CffFontRef;
@@ -28,10 +28,23 @@ pub enum PathOp {
     ClosePath,
 }
 
-/// The `CFF ` table's font: its glyph names and the charstrings its outlines are drawn from.
+/// What the `CFF ` table says of the font beside its glyphs: the Name INDEX's one name, and the top DICT's `FullName`, `FamilyName`, `FontMatrix` and `FontBBox`, each `None` where the DICT leaves it out. A matrix is its six elements, the scale taken out of them, as read-fonts reads one: `[a, b, c, d, e, f]` over a power of ten.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopDict {
+    pub name: String,
+    pub full_name: Option<String>,
+    pub family_name: Option<String>,
+    pub matrix: Option<([f64; 6], i32)>,
+    pub bounds: Option<[f64; 4]>,
+}
+
+/// The `CFF ` table's font: its glyph names, the charstrings its outlines are drawn from, with the width a charstring that gives none takes and the one it adds to those that do, and its top DICT.
 pub struct Cff<'a> {
     names: Vec<String>,
     charstrings: Index<'a>,
+    default_width: Fixed,
+    nominal_width: Fixed,
+    top: TopDict,
 }
 
 /// The most operands the Type 2 argument stack holds.
@@ -81,6 +94,13 @@ impl<'a> Cff<'a> {
             .top_dicts()
             .get(0)
             .ok_or("its CFF top DICT lies past the table")?;
+        let text = |bytes: Option<&[u8]>| -> Option<String> {
+            bytes.map(|bytes| bytes.iter().map(|byte| char::from(*byte)).collect())
+        };
+        let mut held = TopDict {
+            name: text(table.name(0)).ok_or("its CFF name INDEX lies past the table")?,
+            ..TopDict::default()
+        };
         for entry in dict::entries(top, None) {
             match entry.map_err(|error| format!("its CFF top DICT does not read: {error}"))? {
                 Entry::Ros { .. }
@@ -91,6 +111,20 @@ impl<'a> Cff<'a> {
                         "its CFF top DICT holds a CID-keyed or variable font's operator, which the font compile does not write"
                             .to_owned(),
                     );
+                }
+                Entry::FullName(sid) => held.full_name = text(table.string(sid)),
+                Entry::FamilyName(sid) => held.family_name = text(table.string(sid)),
+                Entry::FontBbox(bounds) => {
+                    held.bounds = Some(bounds.map(|value| f64::from(value.to_bits()) / 65536.0));
+                }
+                Entry::FontMatrix(matrix) => {
+                    held.matrix = Some((
+                        matrix
+                            .matrix
+                            .elements()
+                            .map(|value| f64::from(value.to_bits()) / 65536.0),
+                        matrix.scale,
+                    ));
                 }
                 _ => {}
             }
@@ -132,10 +166,21 @@ impl<'a> Cff<'a> {
                 names.len()
             ));
         }
+        let private = font
+            .subfont(0, &[])
+            .map_err(|error| format!("its CFF Private DICT does not read: {error}"))?;
         Ok(Self {
             names,
             charstrings: font.charstrings().clone(),
+            default_width: private.default_width().unwrap_or(Fixed::ZERO),
+            nominal_width: private.nominal_width(),
+            top: held,
         })
+    }
+
+    /// What the table says of the font beside its glyphs.
+    pub fn top(&self) -> &TopDict {
+        &self.top
     }
 
     /// The glyph order, as the charset names it.
@@ -145,6 +190,11 @@ impl<'a> Cff<'a> {
 
     /// The drawing of the glyph `gid`.
     pub fn outline(&self, gid: usize) -> Result<Vec<PathOp>, String> {
+        self.drawing(gid).map(|(ops, _)| ops)
+    }
+
+    /// The drawing of the glyph `gid`, and the advance width its charstring gives: its own past `nominalWidthX`, or `defaultWidthX` when it gives none.
+    pub fn drawing(&self, gid: usize) -> Result<(Vec<PathOp>, i64), String> {
         let name = &self.names[gid];
         let charstring = self
             .charstrings
@@ -152,12 +202,16 @@ impl<'a> Cff<'a> {
             .ok_or_else(|| format!("the charstring of {name} lies past the end of its INDEX"))?;
         walk(charstring).map_err(|error| format!("the charstring of {name} holds {error}"))?;
         let mut recorder = Recorder::default();
-        evaluate(&Bare, None, charstring, &mut recorder)
+        let width = evaluate(&Bare, None, charstring, &mut recorder)
             .map_err(|error| format!("the charstring of {name} does not draw: {error}"))?;
         if let Some(fault) = recorder.fault {
             return Err(format!("the charstring of {name} draws {fault}"));
         }
-        Ok(recorder.ops)
+        let width = width.map_or(self.default_width, |width| width + self.nominal_width);
+        let width = whole(width).map_err(|_| {
+            format!("the charstring of {name} gives a width that is not a whole number")
+        })?;
+        Ok((recorder.ops, width))
     }
 }
 

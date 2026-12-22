@@ -71,6 +71,16 @@
     "advances": 171,
     "cmap": 13,
     "glyph_classes": 0,
+    "ink": 171,
+    "latin": {
+      "kern_pairs": 0,
+      "ccmp_letters": 0,
+      "mark_attachments": 0
+    },
+    "table_values": {
+      "regular": 73,
+      "bold": 73
+    },
     "intent_divergences": 0,
     "bold": {
       "glyphs": 171,

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Mapping
 
 # The line `divergence_message` adds when a divergence holds the font to the build's intent, so an author who changed a compile's rule on purpose learns where the other statement of the rule lives.
-INTENT_NOTE = "the summary's advance, glyphs, cmap and GDEF lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs computes by its own statement of the compile's rules"
+INTENT_NOTE = "the summary's advance, glyphs, cmap, GDEF, ink, Latin kern, ccmp, mark and tables lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs, and ink.rs, latin.rs and face.rs beside it, compute by their own statement of the compile's rules"
 
 
 class FontSourceError(Exception):
