@@ -12,6 +12,7 @@ pub mod deep_slots;
 pub mod emit;
 pub mod engine;
 pub mod error;
+pub mod every_set;
 pub mod fanout;
 pub mod fiber;
 pub mod fixpoint;

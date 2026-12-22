@@ -192,6 +192,41 @@ fn a_three_letter_ligatures_table_holds_every_text_and_no_other() {
     );
 }
 
+/// `derive-spec` writes a dump the parser takes back, holding a copy of `qsMay` for `ss03`, and exits 1 with the derivation's sentence for a spec it refuses.
+#[test]
+fn a_derived_spec_is_a_dump_and_a_refused_one_says_what_to_write() {
+    let root = scratch("cli-derive");
+    let spec = spec_at(&root);
+    let output = run(&["derive-spec", word(&spec)]);
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    let derived = String::from_utf8(output.stdout).expect("a dump is text");
+    assert!(
+        derived.contains(r#""qsMay@ss03":{"name":"qsMay@ss03""#),
+        "{derived}"
+    );
+    let written = root.join("derived.json");
+    std::fs::write(&written, &derived).expect("the scratch directory takes it");
+    let echo = run(&["spec-echo", word(&written)]);
+    assert_eq!(String::from_utf8_lossy(&echo.stdout), derived);
+
+    let gated = root.join("gated.json");
+    let text = fixtures::mini_dump().replacen(
+        r#""kind":"refuse","when":{"left":null,"right":null,"self_entry":null,"self_exit":null,"word":null,"feature":null}"#,
+        r#""kind":"refuse","when":{"left":null,"right":null,"self_entry":null,"self_exit":null,"word":null,"feature":"ss03"}"#,
+        1,
+    );
+    std::fs::write(&gated, text).expect("the scratch directory takes it");
+    let refused = run(&["derive-spec", word(&gated)]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        stderr_of(&refused)
+            .contains("qsTea's `refuse:` is gated on ss03, which changes only qsMay, so it needs"),
+        "{}",
+        stderr_of(&refused)
+    );
+    assert_eq!(run(&["derive-spec"]).status.code(), Some(2));
+}
+
 /// A clean table build without `--timings` writes its answer lines to stdout and nothing to stderr. `kernel_exec._forward_stderr` relies on this: it treats any stderr on a clean exit without timings as a failure.
 #[test]
 fn a_clean_table_build_says_nothing_but_its_answers() {

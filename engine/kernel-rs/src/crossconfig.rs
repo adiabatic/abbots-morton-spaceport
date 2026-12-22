@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::certificate::{self, Chains};
+use crate::every_set::marker_features;
 use crate::fold::{KeyedRows, LabelRows, NA_LABEL, Rule, boundaryish, open_slot};
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
@@ -42,46 +43,18 @@ pub struct Spellings {
 }
 
 impl Spellings {
-    /// The spellings of the configurations `configs`, each a token and its features, in list order. A rune is a marker rune when some stance of it has an unlock row, whatever the row's own `when:`, or when one of its own policy records is gated on a set no rune's unlock rows name.
+    /// The spellings of the configurations `configs`, each a token and its features, in list order. [`marker_features`] says which runes are marker runes.
     pub fn new<'c>(
         index: &SpecIndex,
         configs: impl IntoIterator<Item = (&'c str, &'c [Sym])>,
     ) -> Self {
-        let unlock_features: HashSet<Sym> = index
-            .runes()
-            .iter()
-            .flat_map(|(_, rune)| rune.stances.iter())
-            .flat_map(|(_, stance)| stance.surface.unlocks.iter())
-            .map(|unlock| unlock.feature)
-            .collect();
-        let mut unlocks: Vec<(String, Vec<String>)> = Vec::new();
-        for (name, rune) in index.runes().iter() {
-            let policy = &rune.policy;
-            let policy_only = [
-                &policy.refuse,
-                &policy.prefer,
-                &policy.extend,
-                &policy.contract,
-                &policy.resolve,
-            ]
+        let unlocks: Vec<(String, Vec<String>)> = marker_features(index)
             .into_iter()
-            .flat_map(|records| records.iter())
-            .filter_map(|record| record.when.feature)
-            .filter(|feature| !unlock_features.contains(feature));
-            let mut features: Vec<String> = rune
-                .stances
-                .iter()
-                .flat_map(|(_, stance)| stance.surface.unlocks.iter())
-                .map(|unlock| unlock.feature)
-                .chain(policy_only)
-                .map(|feature| index.resolve(feature).to_owned())
-                .collect();
-            features.sort();
-            features.dedup();
-            if !features.is_empty() {
-                unlocks.push((index.resolve(*name).to_owned(), features));
-            }
-        }
+            .map(|(rune, features)| {
+                let text = |symbol: Sym| index.resolve(symbol).to_owned();
+                (text(rune), features.into_iter().map(text).collect())
+            })
+            .collect();
         let mut tokens: Vec<String> = Vec::new();
         let mut states: Vec<HashMap<String, String>> = Vec::new();
         let mut sorted_features: Vec<Vec<&str>> = Vec::new();

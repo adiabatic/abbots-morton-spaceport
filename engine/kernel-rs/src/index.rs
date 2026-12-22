@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU16;
 
 use crate::error::SettleError;
+use crate::every_set::{self, Copy, Derived};
 use crate::hash::HashMap;
 use crate::model::{
     BoundaryToken, ResolvedSpec, Rune, ScriptRegistry, Spec, Stance, SurfaceRow, Sym, Table,
@@ -198,11 +199,30 @@ pub struct SpecIndex {
     entry_heights: Vec<Sym>,
     /// The junction-field ordinal table, over the exit side the same way.
     junction_heights: Vec<Sym>,
+    /// What an index of the every-set spec knows of the spec it was derived from, and nothing for any other index.
+    derivation: Option<Derivation>,
+}
+
+/// The original spec's index beside the copies the derived spec holds ([`crate::every_set`]). The two specs share symbols: every name of the original has the same [`Sym`] in both.
+struct Derivation {
+    original: Box<SpecIndex>,
+    copies: HashMap<Sym, Copy>,
 }
 
 impl SpecIndex {
     /// Index one parsed dump, interning the closed vocabulary and the unjoined exit states into its pool on the way.
-    pub fn new(mut spec: Spec) -> Self {
+    pub fn new(spec: Spec) -> Self {
+        Self::build(spec, None)
+    }
+
+    /// The index of the every-set spec derived from this one ([`every_set::derive`]), which keeps an index of the original beside it: the late-formation guard and [`SpecIndex::is_entry_bearing`] are answered from that one.
+    pub fn every_set(&self) -> Result<Self, SettleError> {
+        let Derived { spec, copies } = every_set::derive(self)?;
+        let original = Box::new(Self::new(self.spec.clone()));
+        Ok(Self::build(spec, Some(Derivation { original, copies })))
+    }
+
+    fn build(mut spec: Spec, derivation: Option<Derivation>) -> Self {
         let vocab = Vocab::build(|text| spec.symbols.intern(text));
         let declared_heights: Vec<Sym> = spec
             .root
@@ -256,7 +276,15 @@ impl SpecIndex {
                 order_index: order_indices(rune),
                 groups,
                 entry_strokes: entry_strokes_of(rune),
-                entry_bearing: entry_bearing_of(rune),
+                entry_bearing: entry_bearing_of(
+                    derivation
+                        .as_ref()
+                        .and_then(|derivation| {
+                            let copy = derivation.copies.get(name)?;
+                            derivation.original.rune(copy.bare)
+                        })
+                        .unwrap_or(rune),
+                ),
             });
         }
         let registry = &spec.root.registry;
@@ -318,6 +346,7 @@ impl SpecIndex {
                 .map(|(name, members)| (*name, members.iter().copied().collect()))
                 .collect(),
             group_owner,
+            derivation,
             boundary_tokens: registry
                 .boundary_tokens
                 .iter()
@@ -343,6 +372,28 @@ impl SpecIndex {
     /// The resolved spec, the Rust form of `spec_load`'s output.
     pub fn root(&self) -> &ResolvedSpec {
         &self.spec.root
+    }
+
+    /// The index of the spec the letters are written in: for the every-set spec's index the one it was derived from, and for any other index itself.
+    pub fn original(&self) -> &SpecIndex {
+        self.derivation
+            .as_ref()
+            .map_or(self, |derivation| &derivation.original)
+    }
+
+    /// Whether this is the index of a spec [`SpecIndex::every_set`] derived.
+    pub fn is_every_set(&self) -> bool {
+        self.derivation.is_some()
+    }
+
+    /// The copy a rune's name stands for, or `None` for a rune no set renames, which is every rune outside the every-set spec.
+    pub fn copy(&self, rune: Sym) -> Option<&Copy> {
+        self.derivation.as_ref()?.copies.get(&rune)
+    }
+
+    /// The letter a rune's name stands for: for a marker copy the rune it copies, and any other rune itself.
+    pub fn bare(&self, rune: Sym) -> Sym {
+        self.copy(rune).map_or(rune, |copy| copy.bare)
     }
 
     /// The script-wide vocabulary the runes are read against.

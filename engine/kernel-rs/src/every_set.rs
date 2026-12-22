@@ -1,0 +1,918 @@
+//! The spec behind the table `every-set`: one spec whose alphabet holds a rune for each state of the letters a stylistic set changes, so that one enumeration, with every set on, covers every combination of the sets.
+//!
+//! A letter a set changes is a marker rune: some stance of it has an unlock, or one of its own policy records is gated on a set that no rune's unlock names ([`marker_features`], `model.relevant_marker_features`). The font renames each such letter to a marker copy for the sets that are on before settlement reads it, so after the renames a raw letter carries its sets and nothing else in the window does. [`derive`] writes that down as a spec: each marker rune becomes one rune for each subset of its sets, its copies, the bare rune first for the empty subset. A copy is named `<rune>@<set>_<set>` ([`copy_label`]), and holds the unlocks and the own-rune records of its own sets and no others. Every condition that names a marker rune names all of its copies, and so does every class and group.
+//!
+//! What a set changes on a letter that no set renames is said by the letter on its right. Its record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
+//!
+//! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. Such a window's rows ship and match no text. Each has to settle all the same, so a `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
+//!
+//! The derivation loses one thing: whether a rune's cells after a ZWNJ carry the `locked` adjustment is a question about all of its unlocks, whichever sets they need ([`SpecIndex::is_entry_bearing`]). [`SpecIndex::every_set`] answers it, and the late-formation guard, from the original spec, which it keeps beside the derived one.
+
+use crate::emit;
+use crate::engine;
+use crate::error::SettleError;
+use crate::hash::{HashMap, HashSet};
+use crate::index::SpecIndex;
+use crate::model::{
+    Condition, FamilyInfo, Policy, PolicyRecord, Rune, Spec, Stance, Sym, Table, Unlock, When,
+};
+
+/// The table's name, where a configuration's table has its token. It names no configuration: the sets of the letters differ from row to row.
+pub const TOKEN: &str = "every-set";
+
+/// What stands between a rune's name and its sets in a copy's name.
+pub const COPY_SEPARATOR: char = '@';
+
+/// The code point of the first copy, in the second-to-last private use plane. No text holds one and no glyph has one; each copy has its own so that code that keys on code points tells copies apart.
+const FIRST_COPY_CODEPOINT: i64 = 0xF0000;
+
+/// One copy of a marker rune: the rune it copies and the sets that are on in it, in name order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copy {
+    pub bare: Sym,
+    pub sets: Vec<Sym>,
+}
+
+/// A derived spec and what each of its marker runes' copies stands for, the bare rune among them with no sets.
+#[derive(Clone, Debug)]
+pub struct Derived {
+    pub spec: Spec,
+    pub copies: HashMap<Sym, Copy>,
+}
+
+impl Derived {
+    /// The derived spec in the dump format, as [`emit::emit_spec`] writes it.
+    pub fn dump(&self) -> String {
+        emit::emit_spec(&self.spec)
+    }
+}
+
+/// The five record lists of a policy, in the order the model declares them.
+fn records(policy: &Policy) -> [&Vec<PolicyRecord>; 5] {
+    [
+        &policy.refuse,
+        &policy.prefer,
+        &policy.extend,
+        &policy.contract,
+        &policy.resolve,
+    ]
+}
+
+/// Each marker rune's sets in name order, in the runes' own order: the sets its unlocks name, whatever an unlock's own `when:`, and each set that one of its own policy records is gated on and no rune's unlock names.
+pub fn marker_features(index: &SpecIndex) -> Vec<(Sym, Vec<Sym>)> {
+    let unlocks = |rune: &Rune| -> Vec<Sym> {
+        rune.stances
+            .iter()
+            .flat_map(|(_, stance)| stance.surface.unlocks.iter())
+            .map(|unlock| unlock.feature)
+            .collect()
+    };
+    let unlocked: HashSet<Sym> = index
+        .runes()
+        .iter()
+        .flat_map(|(_, rune)| unlocks(rune))
+        .collect();
+    let mut out = Vec::new();
+    for (name, rune) in index.runes().iter() {
+        let mut features = unlocks(rune);
+        features.extend(
+            records(&rune.policy)
+                .into_iter()
+                .flatten()
+                .filter_map(|record| record.when.feature)
+                .filter(|feature| !unlocked.contains(feature)),
+        );
+        features.sort_by_key(|feature| index.resolve(*feature));
+        features.dedup();
+        if !features.is_empty() {
+            out.push((*name, features));
+        }
+    }
+    out
+}
+
+/// A copy's name: the rune's own for no sets, and otherwise the sets after the separator.
+pub fn copy_label(rune: &str, sets: &[&str]) -> String {
+    if sets.is_empty() {
+        rune.to_owned()
+    } else {
+        format!("{rune}{COPY_SEPARATOR}{}", sets.join("_"))
+    }
+}
+
+/// Every subset of `features`, the smaller first and those of one size in list order, as `itertools.combinations` yields them.
+fn subsets(features: &[Sym]) -> Vec<Vec<Sym>> {
+    let mut all: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut size: Vec<Vec<usize>> = vec![Vec::new()];
+    for _ in 0..features.len() {
+        size = size
+            .iter()
+            .flat_map(|held| {
+                let next = held.last().map_or(0, |last| last + 1);
+                (next..features.len()).map(|at| held.iter().copied().chain([at]).collect())
+            })
+            .collect();
+        all.extend(size.iter().cloned());
+    }
+    all.into_iter()
+        .map(|held| held.into_iter().map(|at| features[at]).collect())
+        .collect()
+}
+
+/// The marker runes and their copies, while a derivation writes conditions over them.
+struct Copies<'a> {
+    index: &'a SpecIndex,
+    features: HashMap<Sym, Vec<Sym>>,
+    copies: HashMap<Sym, Vec<(Vec<Sym>, Sym)>>,
+}
+
+impl Copies<'_> {
+    /// The names with every marker rune's copies in its place.
+    fn expand(&self, names: &[Sym]) -> Vec<Sym> {
+        names
+            .iter()
+            .flat_map(|name| match self.copies.get(name) {
+                Some(copies) => copies.iter().map(|(_, label)| *label).collect(),
+                None => vec![*name],
+            })
+            .collect()
+    }
+
+    fn condition(&self, cond: &mut Condition) {
+        cond.family = self.expand(&cond.family);
+        for excepted in &mut cond.except_ {
+            self.condition(excepted);
+        }
+        if let Some(then) = cond.then.as_deref_mut() {
+            self.condition(then);
+        }
+    }
+
+    fn when(&self, when: &mut When) {
+        for cond in [&mut when.left, &mut when.right].into_iter().flatten() {
+            self.condition(cond);
+        }
+    }
+
+    fn renames(&self, rune: Sym, feature: Sym) -> bool {
+        self.features
+            .get(&rune)
+            .is_some_and(|features| features.contains(&feature))
+    }
+
+    /// Whether the condition's `family:` names only letters `feature` renames, and at least one.
+    fn names_only_renamed(&self, cond: Option<&Condition>, feature: Sym) -> bool {
+        cond.is_some_and(|cond| {
+            !cond.family.is_empty() && cond.family.iter().all(|name| self.renames(*name, feature))
+        })
+    }
+
+    /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on.
+    fn record(&self, owner: Sym, record: &mut PolicyRecord) -> Result<(), SettleError> {
+        let gate = record
+            .when
+            .feature
+            .filter(|feature| !self.renames(owner, *feature));
+        if let Some(feature) = gate
+            && (self.settles_ahead(record)
+                || !self.names_only_renamed(record.when.right.as_ref(), feature))
+        {
+            return Err(self.unsayable(owner, record, feature));
+        }
+        self.when(&mut record.when);
+        if let Some(feature) = gate {
+            record.when.feature = None;
+            let right = record
+                .when
+                .right
+                .as_mut()
+                .expect("a record with a gate to move names its right letter");
+            right.family.retain(|label| {
+                self.copies
+                    .values()
+                    .flatten()
+                    .any(|(state, copy)| copy == label && state.contains(&feature))
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether the record is one of the two kinds that fire on a right slot past the end of what a look ahead reads, a prefer or a resolve, so that no `right:` keeps them from a text without the set's letters.
+    fn settles_ahead(&self, record: &PolicyRecord) -> bool {
+        ["prefer", "resolve"].contains(&self.index.resolve(record.kind))
+    }
+
+    /// The refusal of a record whose gate no copy can carry, saying what to write instead.
+    fn unsayable(&self, owner: Sym, record: &PolicyRecord, feature: Sym) -> SettleError {
+        let index = self.index;
+        let text = |symbol: Sym| index.resolve(symbol);
+        let renamed: Vec<&str> = index
+            .runes()
+            .iter()
+            .filter(|(name, _)| self.renames(*name, feature))
+            .map(|(name, _)| text(*name))
+            .collect();
+        let files: Vec<String> = renamed.iter().map(|name| format!("{name}.yaml")).collect();
+        let (set, kind, owner) = (text(feature), text(record.kind), text(owner));
+        let said = if self.settles_ahead(record) {
+            format!(
+                "and a `{kind}:` gated on a set has to be a record of a letter the set changes: write it in {}, or gate a `refuse:` here whose `right: family:` names those letters",
+                files.join(" or ")
+            )
+        } else if self.names_only_renamed(record.when.left.as_ref(), feature) {
+            format!(
+                "and it names them only in its `left:`, where a letter that has settled keeps no trace of the set: write the record in {} instead, on its `exit:`, with `right: {{family: [{owner}]}}` and `feature: {set}`",
+                files.join(" or ")
+            )
+        } else {
+            "so it needs a `right: family:` that names only those letters".to_owned()
+        };
+        SettleError::Plain(format!(
+            "{}: {owner}'s `{kind}:` is gated on {set}, which changes only {}, {said}",
+            engine::provenance_text(index, record.provenance.as_ref()),
+            renamed.join(", ")
+        ))
+    }
+
+    /// Refuse an unlock whose own `when:` is gated on a set its rune has no copies for.
+    fn unlock(&self, owner: Sym, stance: &Stance, unlock: &Unlock) -> Result<(), SettleError> {
+        let Some(gate) = unlock.when.as_ref().and_then(|when| when.feature) else {
+            return Ok(());
+        };
+        if self.renames(owner, gate) {
+            return Ok(());
+        }
+        let text = |symbol: Sym| self.index.resolve(symbol);
+        Err(SettleError::Plain(format!(
+            "{}: the {} unlock of {}.{} is gated on {} in its `when:`, a set {} has no unlock for: drop that gate",
+            engine::provenance_text(self.index, unlock.provenance.as_ref()),
+            text(unlock.feature),
+            text(owner),
+            text(stance.name),
+            text(gate),
+            text(owner)
+        )))
+    }
+}
+
+/// The spec of the table `every-set`, from the spec the letters are written in, as the module doc describes; or the refusal of a record or a ligature it has no form for. The copies of a rune follow it, and the rest keeps the original's order.
+pub fn derive(index: &SpecIndex) -> Result<Derived, SettleError> {
+    let mut spec = index.spec().clone();
+    let markers = marker_features(index);
+    let mut copies: HashMap<Sym, Vec<(Vec<Sym>, Sym)>> = HashMap::default();
+    for (name, features) in &markers {
+        let rune = index.rune(*name).expect("a marker rune is modeled");
+        if rune.sequence.is_some() {
+            return Err(ligature_refusal(index, rune, features));
+        }
+        let labels = subsets(features)
+            .into_iter()
+            .map(|sets| {
+                let texts: Vec<&str> = sets.iter().map(|set| index.resolve(*set)).collect();
+                let label = copy_label(index.resolve(*name), &texts);
+                (sets, spec.symbols.intern(&label))
+            })
+            .collect();
+        copies.insert(*name, labels);
+    }
+    let over = Copies {
+        index,
+        features: markers.into_iter().collect(),
+        copies,
+    };
+    let mut runes: Table<Rune> = Table::new();
+    for (name, rune) in index.runes().iter() {
+        let mut rune = rune.clone();
+        rewrite(&over, *name, &mut rune)?;
+        let Some(states) = over.copies.get(name) else {
+            runes.push(*name, rune);
+            continue;
+        };
+        for (sets, label) in states {
+            let codepoint = if sets.is_empty() {
+                rune.codepoint
+            } else {
+                let position = i64::try_from(runes.len()).expect("a spec has few runes");
+                Some(FIRST_COPY_CODEPOINT + position)
+            };
+            runes.push(*label, copy_of(&rune, *label, sets, codepoint));
+        }
+    }
+    let registry = &mut spec.root.registry;
+    registry.predicate_classes = mapped(&registry.predicate_classes, |members| {
+        let mut members = over.expand(members);
+        members.sort_by_key(|member| spec.symbols.resolve(*member));
+        members
+    });
+    let mut families: Table<FamilyInfo> = Table::new();
+    for (name, family) in registry.families.iter() {
+        families.push(*name, family.clone());
+        for (_, label) in over.copies.get(name).into_iter().flatten().skip(1) {
+            let codepoint = runes
+                .iter()
+                .find(|(rune, _)| rune == label)
+                .and_then(|(_, rune)| rune.codepoint);
+            families.push(
+                *label,
+                FamilyInfo {
+                    codepoint,
+                    ..family.clone()
+                },
+            );
+        }
+    }
+    registry.families = families;
+    spec.root.runes = runes;
+    let copies = over
+        .copies
+        .iter()
+        .flat_map(|(bare, states)| {
+            states.iter().map(|(sets, label)| {
+                let copy = Copy {
+                    bare: *bare,
+                    sets: sets.clone(),
+                };
+                (*label, copy)
+            })
+        })
+        .collect();
+    Ok(Derived { spec, copies })
+}
+
+fn mapped<T, U>(table: &Table<T>, value: impl Fn(&T) -> U) -> Table<U> {
+    let mut out = Table::new();
+    for (key, held) in table.iter() {
+        out.push(*key, value(held));
+    }
+    out
+}
+
+/// Write one rune's conditions, groups and gated records over the copies, before it is copied itself.
+fn rewrite(over: &Copies<'_>, name: Sym, rune: &mut Rune) -> Result<(), SettleError> {
+    let policy = &mut rune.policy;
+    for list in [
+        &mut policy.refuse,
+        &mut policy.prefer,
+        &mut policy.extend,
+        &mut policy.contract,
+        &mut policy.resolve,
+    ] {
+        for record in list {
+            over.record(name, record)?;
+        }
+    }
+    policy.groups = mapped(&policy.groups, |members| over.expand(members));
+    policy.resolve = policy
+        .resolve
+        .iter()
+        .flat_map(|record| match record.against {
+            Some((rune, id)) if over.copies.contains_key(&rune) => over
+                .expand(&[rune])
+                .into_iter()
+                .map(|label| PolicyRecord {
+                    against: Some((label, id)),
+                    ..record.clone()
+                })
+                .collect(),
+            _ => vec![record.clone()],
+        })
+        .collect();
+    let mut stances: Table<Stance> = Table::new();
+    for (key, stance) in rune.stances.iter() {
+        let mut stance = stance.clone();
+        for unlock in &mut stance.surface.unlocks {
+            if let Some(when) = unlock.when.as_mut() {
+                over.when(when);
+            }
+        }
+        for unlock in &stance.surface.unlocks {
+            over.unlock(name, &stance, unlock)?;
+        }
+        for rows in [&mut stance.surface.entries, &mut stance.surface.exits] {
+            *rows = mapped(rows, |row| {
+                let mut row = row.clone();
+                for cond in &mut row.scope {
+                    over.condition(cond);
+                }
+                row
+            });
+        }
+        stances.push(*key, stance);
+    }
+    rune.stances = stances;
+    Ok(())
+}
+
+/// One copy of a rewritten marker rune: its unlocks and gated records under these sets alone.
+fn copy_of(rune: &Rune, label: Sym, sets: &[Sym], codepoint: Option<i64>) -> Rune {
+    let on = |when: &When| when.feature.is_none_or(|feature| sets.contains(&feature));
+    let mut copy = rune.clone();
+    copy.name = label;
+    copy.codepoint = codepoint;
+    copy.stances = mapped(&rune.stances, |stance| {
+        let mut stance = stance.clone();
+        stance
+            .surface
+            .unlocks
+            .retain(|unlock| sets.contains(&unlock.feature) && unlock.when.as_ref().is_none_or(on));
+        stance
+    });
+    for list in [
+        &mut copy.policy.refuse,
+        &mut copy.policy.prefer,
+        &mut copy.policy.extend,
+        &mut copy.policy.contract,
+        &mut copy.policy.resolve,
+    ] {
+        list.retain(|record| on(&record.when));
+    }
+    copy
+}
+
+/// The refusal of a ligature that a set changes.
+fn ligature_refusal(index: &SpecIndex, rune: &Rune, features: &[Sym]) -> SettleError {
+    let sets: Vec<&str> = features.iter().map(|set| index.resolve(*set)).collect();
+    let letters: Vec<String> = rune
+        .sequence
+        .iter()
+        .flatten()
+        .map(|letter| format!("{}.yaml", index.resolve(*letter)))
+        .collect();
+    SettleError::Plain(format!(
+        "{} is a ligature and changes with {}, but a ligature forms before the font reads which sets are on, so it has one form under all of them: write the change in {}, or take the set off",
+        index.resolve(rune.name),
+        sets.join(", "),
+        letters.join(" or ")
+    ))
+}
+
+/// The small spec the every-set tests are built over, and the record builders they add to it with.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use crate::index::SpecIndex;
+    use crate::index::fixtures::{
+        self, condition, map, names, policy, quote, record, registry, row, rune, seq, stance,
+        surface, when,
+    };
+
+    pub fn family(names: &[&str]) -> String {
+        condition(&[("family", &fixtures::names(names))])
+    }
+
+    fn rows(heights: &[&str]) -> String {
+        let rows: Vec<(&str, String)> = heights
+            .iter()
+            .map(|height| (*height, row(height, &[])))
+            .collect();
+        let rows: Vec<(&str, &str)> = rows.iter().map(|(key, row)| (*key, row.as_str())).collect();
+        map(&rows)
+    }
+
+    /// One unlock row for a set, adding an entry, an exit or neither.
+    pub fn unlock(
+        set: &str,
+        entry: Option<&str>,
+        exit: Option<&str>,
+        gate: Option<&str>,
+    ) -> String {
+        let height = |height: Option<&str>| height.map_or("null".to_owned(), quote);
+        let when = gate.map_or("null".to_owned(), |set| when(&[("feature", &quote(set))]));
+        format!(
+            r#"{{"feature":{},"entry":{},"exit":{},"pairing":null,"when":{when},"why":null,"provenance":["runes.yaml","unlocks"]}}"#,
+            quote(set),
+            height(entry),
+            height(exit),
+        )
+    }
+
+    /// One letter with a single stance of these entries, exits and unlocks, and these policy lists.
+    pub struct Letter<'a> {
+        pub name: &'a str,
+        pub entries: &'a [&'a str],
+        pub exits: &'a [&'a str],
+        pub unlocks: Vec<String>,
+        pub policy: Vec<(&'a str, Vec<String>)>,
+        pub sequence: Option<&'a [&'a str]>,
+    }
+
+    impl<'a> Letter<'a> {
+        pub fn new(name: &'a str, entries: &'a [&'a str], exits: &'a [&'a str]) -> Self {
+            Self {
+                name,
+                entries,
+                exits,
+                unlocks: Vec::new(),
+                policy: Vec::new(),
+                sequence: None,
+            }
+        }
+
+        fn json(&self, position: usize) -> String {
+            let unlocks: Vec<&str> = self.unlocks.iter().map(String::as_str).collect();
+            let surface = surface(&[
+                ("entries", &rows(self.entries)),
+                ("exits", &rows(self.exits)),
+                ("unlocks", &seq(&unlocks)),
+            ]);
+            let lists: Vec<(&str, String)> = self
+                .policy
+                .iter()
+                .map(|(kind, records)| {
+                    let records: Vec<&str> = records.iter().map(String::as_str).collect();
+                    (*kind, seq(&records))
+                })
+                .collect();
+            let lists: Vec<(&str, &str)> = lists
+                .iter()
+                .map(|(kind, list)| (*kind, list.as_str()))
+                .collect();
+            let stances = map(&[("sole", &stance("sole", &[("surface", &surface)]))]);
+            let policy = policy(&lists);
+            let mut fields = vec![("stances", stances.as_str()), ("policy", policy.as_str())];
+            let (codepoint, sequence);
+            match self.sequence {
+                Some(letters) => {
+                    sequence = names(letters);
+                    fields.push(("sequence", &sequence));
+                }
+                None => {
+                    codepoint = (0xE650 + position).to_string();
+                    fields.push(("codepoint", &codepoint));
+                }
+            }
+            rune(self.name, &fields)
+        }
+    }
+
+    /// A policy record of `kind`, from its `when:` fields and its own.
+    pub fn rule(kind: &str, gates: &[(&str, &str)], own: &[(&str, &str)]) -> String {
+        let (kind, when) = (quote(kind), when(gates));
+        let provenance = names(&["qsX.yaml", "policy[0]"]);
+        let mut fields = vec![
+            ("kind", kind.as_str()),
+            ("when", when.as_str()),
+            ("provenance", provenance.as_str()),
+        ];
+        fields.extend_from_slice(own);
+        record(&fields)
+    }
+
+    /// ·Tea with an entry unlock for ss03 and an exit unlock for ss05, and ·It with an exit unlock for ss04.
+    pub fn letters() -> Vec<Letter<'static>> {
+        let mut tea = Letter::new("qsTea", &["baseline"], &["baseline"]);
+        tea.unlocks = vec![
+            unlock("ss03", Some("x-height"), None, None),
+            unlock("ss05", None, Some("x-height"), None),
+        ];
+        let mut it = Letter::new("qsIt", &["baseline", "x-height"], &["baseline"]);
+        it.unlocks = vec![unlock("ss04", None, Some("x-height"), None)];
+        vec![
+            Letter::new("qsPea", &["baseline"], &["x-height"]),
+            tea,
+            Letter::new("qsMay", &["x-height"], &["baseline", "x-height"]),
+            it,
+        ]
+    }
+
+    pub fn dump_of(letters: &[Letter<'_>]) -> String {
+        let runes: Vec<(&str, String)> = letters
+            .iter()
+            .enumerate()
+            .map(|(position, letter)| (letter.name, letter.json(position)))
+            .collect();
+        let runes: Vec<(&str, &str)> = runes
+            .iter()
+            .map(|(name, rune)| (*name, rune.as_str()))
+            .collect();
+        let families: Vec<(&str, String)> = letters
+            .iter()
+            .map(|letter| {
+                let sequence = letter.sequence.map_or("null".to_owned(), names);
+                (
+                    letter.name,
+                    format!(r#"{{"codepoint":null,"sequence":{sequence}}}"#),
+                )
+            })
+            .collect();
+        let families: Vec<(&str, &str)> = families
+            .iter()
+            .map(|(name, info)| (*name, info.as_str()))
+            .collect();
+        let registry = registry(&[
+            ("heights", &map(&[("baseline", "0"), ("x-height", "5")])),
+            (
+                "predicate_classes",
+                &map(&[("shorts", &names(&["qsIt", "qsTea"]))]),
+            ),
+            ("families", &map(&families)),
+        ]);
+        fixtures::dump(&map(&runes), &registry)
+    }
+
+    pub fn index_of(letters: &[Letter<'_>]) -> SpecIndex {
+        fixtures::index_of(&dump_of(letters))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::{Letter, family, index_of, letters, rule, unlock};
+    use super::*;
+    use crate::index::fixtures::{map, names, quote, sym};
+
+    fn refusal(letters: &[Letter<'_>]) -> String {
+        derive(&index_of(letters))
+            .expect_err("the derivation refuses the spec")
+            .to_string()
+    }
+
+    fn rune<'a>(derived: &'a Derived, name: &str) -> &'a Rune {
+        let spec = &derived.spec;
+        spec.root
+            .runes
+            .iter()
+            .find(|(held, _)| spec.symbols.resolve(*held) == name)
+            .map_or_else(
+                || panic!("the derived spec models {name}"),
+                |(_, rune)| rune,
+            )
+    }
+
+    fn texts(derived: &Derived, symbols: &[Sym]) -> Vec<String> {
+        symbols
+            .iter()
+            .map(|symbol| derived.spec.symbols.resolve(*symbol).to_owned())
+            .collect()
+    }
+
+    const TEAS: [&str; 4] = ["qsTea", "qsTea@ss03", "qsTea@ss05", "qsTea@ss03_ss05"];
+
+    #[test]
+    fn each_state_of_a_renamed_letter_is_a_rune_of_its_own_with_its_own_unlocks() {
+        let derived = derive(&index_of(&letters())).expect("the spec derives");
+        let names: Vec<Sym> = derived
+            .spec
+            .root
+            .runes
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(
+            texts(&derived, &names),
+            [&["qsPea"], &TEAS[..], &["qsMay", "qsIt", "qsIt@ss04"]].concat()
+        );
+        let families: Vec<Sym> = derived
+            .spec
+            .root
+            .registry
+            .families
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(families, names, "the registry knows each of them");
+        for (name, unlocks) in
+            TEAS.iter()
+                .zip([vec![], vec!["ss03"], vec!["ss05"], vec!["ss03", "ss05"]])
+        {
+            let rune = rune(&derived, name);
+            let held: Vec<Sym> = rune
+                .stances
+                .iter()
+                .flat_map(|(_, stance)| &stance.surface.unlocks)
+                .map(|unlock| unlock.feature)
+                .collect();
+            assert_eq!(texts(&derived, &held), unlocks, "{name}");
+            assert_eq!(derived.spec.symbols.resolve(rune.name), *name);
+        }
+        let codepoints: HashSet<Option<i64>> = derived
+            .spec
+            .root
+            .runes
+            .iter()
+            .map(|(_, rune)| rune.codepoint)
+            .collect();
+        assert_eq!(
+            codepoints.len(),
+            8,
+            "every rune has a code point of its own"
+        );
+        let (_, shorts) = &derived
+            .spec
+            .root
+            .registry
+            .predicate_classes
+            .iter()
+            .next()
+            .expect("one class");
+        assert_eq!(
+            texts(&derived, shorts),
+            [
+                "qsIt",
+                "qsIt@ss04",
+                "qsTea",
+                "qsTea@ss03",
+                "qsTea@ss03_ss05",
+                "qsTea@ss05"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gate_moves_into_the_right_slot_and_leaves_the_left_naming_every_copy() {
+        let mut letters = letters();
+        letters[2].policy = vec![(
+            "extend",
+            vec![rule(
+                "extend",
+                &[
+                    ("left", &family(&["qsTea"])),
+                    ("right", &family(&["qsTea"])),
+                    ("feature", "\"ss03\""),
+                ],
+                &[("exit", "\"baseline\""), ("by", "1")],
+            )],
+        )];
+        let derived = derive(&index_of(&letters)).expect("the right slot confines it");
+        let when = &rune(&derived, "qsMay").policy.extend[0].when;
+        assert_eq!(when.feature, None);
+        assert_eq!(
+            texts(&derived, &when.left.as_ref().expect("a left").family),
+            TEAS
+        );
+        assert_eq!(
+            texts(&derived, &when.right.as_ref().expect("a right").family),
+            ["qsTea@ss03", "qsTea@ss03_ss05"]
+        );
+    }
+
+    /// The shape ·Utter would write against ·Tea: no glyph ·Tea settles to says whether ss05 was on.
+    #[test]
+    fn a_gate_only_the_left_slot_confines_is_refused_with_what_to_write() {
+        let mut letters = letters();
+        letters[2].policy = vec![(
+            "extend",
+            vec![rule(
+                "extend",
+                &[("left", &family(&["qsTea"])), ("feature", "\"ss05\"")],
+                &[("entry", "\"x-height\""), ("by", "1")],
+            )],
+        )];
+        assert_eq!(
+            refusal(&letters),
+            "qsX.yaml:policy[0]: qsMay's `extend:` is gated on ss05, which changes only qsTea, and it names them only in its `left:`, where a letter that has settled keeps no trace of the set: write the record in qsTea.yaml instead, on its `exit:`, with `right: {family: [qsMay]}` and `feature: ss05`"
+        );
+    }
+
+    #[test]
+    fn a_gate_no_slot_confines_and_a_gated_prefer_of_an_unrenamed_letter_are_refused() {
+        for right in [None, Some(&["qsTea", "qsPea"][..])] {
+            let mut letters = letters();
+            let right = right.map_or("null".to_owned(), family);
+            letters[2].policy = vec![(
+                "refuse",
+                vec![rule(
+                    "refuse",
+                    &[("right", &right), ("feature", "\"ss05\"")],
+                    &[("exit", "\"baseline\"")],
+                )],
+            )];
+            assert_eq!(
+                refusal(&letters),
+                "qsX.yaml:policy[0]: qsMay's `refuse:` is gated on ss05, which changes only qsTea, so it needs a `right: family:` that names only those letters"
+            );
+        }
+        let mut letters = letters();
+        letters[2].policy = vec![(
+            "prefer",
+            vec![rule(
+                "prefer",
+                &[("right", &family(&["qsTea"])), ("feature", "\"ss05\"")],
+                &[
+                    ("mode", "\"absolute\""),
+                    ("cell", &map(&[("exit", "\"baseline\"")])),
+                ],
+            )],
+        )];
+        assert_eq!(
+            refusal(&letters),
+            "qsX.yaml:policy[0]: qsMay's `prefer:` is gated on ss05, which changes only qsTea, and a `prefer:` gated on a set has to be a record of a letter the set changes: write it in qsTea.yaml, or gate a `refuse:` here whose `right: family:` names those letters"
+        );
+    }
+
+    #[test]
+    fn a_renamed_letters_own_gate_picks_the_copies_that_keep_the_record() {
+        let mut letters = letters();
+        letters[1].policy = vec![(
+            "refuse",
+            vec![rule(
+                "refuse",
+                &[("left", &family(&["qsMay"])), ("feature", "\"ss05\"")],
+                &[("exit", "\"baseline\"")],
+            )],
+        )];
+        let derived = derive(&index_of(&letters)).expect("the letter's own set");
+        let held: Vec<usize> = TEAS
+            .iter()
+            .map(|name| rune(&derived, name).policy.refuse.len())
+            .collect();
+        assert_eq!(held, [0, 0, 1, 1]);
+    }
+
+    /// A doubled ·Tea settles its own conflict, and a window may hold two different copies of it.
+    #[test]
+    fn a_resolve_against_a_renamed_letter_names_every_copy_even_from_the_letter_itself() {
+        let resolve = |against: &str| {
+            let against = names(&[against, "theirs"]);
+            vec![(
+                "resolve",
+                vec![rule(
+                    "resolve",
+                    &[],
+                    &[
+                        ("against", &against),
+                        ("pick", &map(&[("exit", "\"baseline\"")])),
+                    ],
+                )],
+            )]
+        };
+        let mut letters = letters();
+        letters[1].policy = resolve("qsTea");
+        letters[2].policy = resolve("qsTea");
+        letters[3].policy = resolve("qsMay");
+        let derived = derive(&index_of(&letters)).expect("the spec derives");
+        for name in TEAS.iter().chain(&["qsMay"]) {
+            let against: Vec<Sym> = rune(&derived, name)
+                .policy
+                .resolve
+                .iter()
+                .map(|record| record.against.expect("each names a record").0)
+                .collect();
+            assert_eq!(texts(&derived, &against), TEAS, "{name}");
+        }
+        assert_eq!(rune(&derived, "qsIt@ss04").policy.resolve.len(), 1);
+    }
+
+    #[test]
+    fn a_ligature_a_set_changes_is_refused_by_name() {
+        let mut letters = letters();
+        let sequence = ["qsPea", "qsMay"];
+        let mut ligature = Letter::new("qsPea_qsMay", &["baseline"], &["baseline"]);
+        ligature.sequence = Some(&sequence);
+        ligature.unlocks = vec![unlock("ss04", Some("x-height"), None, None)];
+        letters.push(ligature);
+        assert_eq!(
+            refusal(&letters),
+            "qsPea_qsMay is a ligature and changes with ss04, but a ligature forms before the font reads which sets are on, so it has one form under all of them: write the change in qsPea.yaml or qsMay.yaml, or take the set off"
+        );
+    }
+
+    #[test]
+    fn an_unlock_gated_on_a_second_set_stands_only_where_both_are_on() {
+        let mut both = letters();
+        both[1]
+            .unlocks
+            .push(unlock("ss03", None, Some("x-height"), Some("ss05")));
+        let derived = derive(&index_of(&both)).expect("both sets are the letter's own");
+        let held: Vec<usize> = TEAS
+            .iter()
+            .map(|name| {
+                let (_, stance) = rune(&derived, name)
+                    .stances
+                    .iter()
+                    .next()
+                    .expect("a stance");
+                stance.surface.unlocks.len()
+            })
+            .collect();
+        assert_eq!(held, [0, 1, 1, 3]);
+        let mut foreign = letters();
+        foreign[1]
+            .unlocks
+            .push(unlock("ss03", None, Some("x-height"), Some("ss04")));
+        assert_eq!(
+            refusal(&foreign),
+            "runes.yaml:unlocks: the ss03 unlock of qsTea.sole is gated on ss04 in its `when:`, a set qsTea has no unlock for: drop that gate"
+        );
+    }
+
+    /// A letter whose only entry comes from an unlock is locked after a ZWNJ under every set, so its bare copy is too.
+    #[test]
+    fn a_copy_bears_an_entry_when_its_letter_does_under_any_set() {
+        let mut letters = letters();
+        letters[1].entries = &[];
+        let index = index_of(&letters);
+        let every = index.every_set().expect("the spec derives");
+        for name in TEAS {
+            assert!(every.is_entry_bearing(sym(&every, name)), "{name}");
+            assert_eq!(every.resolve(every.bare(sym(&every, name))), "qsTea");
+        }
+        assert!(index.is_entry_bearing(sym(&index, "qsTea")));
+        assert_eq!(
+            sym(&index, "qsTea"),
+            sym(&every, "qsTea"),
+            "the two share their symbols"
+        );
+        assert!(every.is_every_set() && !every.original().is_every_set());
+        assert_eq!(quote(every.resolve(sym(&every, "qsPea"))), "\"qsPea\"");
+    }
+}

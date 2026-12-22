@@ -4937,7 +4937,7 @@ fn text_or<'a>(text: &'a str, fallback: &'a str) -> &'a str {
 }
 
 /// A provenance as the notes and the error messages write it. A record with no provenance prints `None`, which also shows that it was authored without a pointer.
-fn provenance_text(index: &SpecIndex, provenance: Option<&Provenance>) -> String {
+pub(crate) fn provenance_text(index: &SpecIndex, provenance: Option<&Provenance>) -> String {
     match provenance {
         Some(provenance) => provenance_pointer(index, provenance),
         None => "None".to_owned(),
