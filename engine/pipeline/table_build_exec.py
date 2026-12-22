@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, conform, kernel_exec
+from engine.pipeline import build_exec, conform, every_set, kernel_exec
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import console, cycle_paths
@@ -108,6 +108,7 @@ def request_document(
         "claims": str(cycle_paths.CYCLE_VAR),
         "configs": list(configs),
         "settlement_configs": list(conform.SETTLEMENT_CONFIGS),
+        **every_set.field(configs),
         "inputs": inputs,
         "threads": threads,
         "scratch_beside_default": scratch_beside_default,
@@ -125,14 +126,21 @@ def ensure_built() -> None:
 
 
 def one_line(
-    stdout: bytes, form: str, keys: Sequence[str], what: str, refuse: type[build_exec.RunError]
+    stdout: bytes,
+    form: str,
+    keys: Sequence[str],
+    what: str,
+    refuse: type[build_exec.RunError],
+    shipping: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """The one line of JSON a run of `what` answered, held to its format and its keys in order. Raises `refuse` for any other."""
+    """The one line of JSON a run of `what` answered, held to its format and its keys in order. `shipping` names the configurations of a run that makes a font over their tables, whose answer is held to what it was asked to ship (`every_set.ships_taken`). Raises `refuse` for any other."""
     text = stdout.decode(errors="replace")
     try:
         answer = json.loads(text)
     except ValueError:
         answer = None
+    if shipping and isinstance(answer, dict):
+        answer = every_set.ships_taken(answer, shipping, refuse)
     if (
         not isinstance(answer, dict)
         or text.count("\n") != 1
@@ -166,7 +174,7 @@ def build(request: Mapping[str, Any], *, say: Callable[[str], None] = console.sa
     stdout = ended_well(ran, "build-tables", TableBuildError)
     answer = one_line(stdout, ANSWER_FORMAT, ANSWER_KEYS, "table_build.rs", TableBuildError)
     entries = answer["configs"]
-    if [entry.get("config") for entry in entries] != list(request["configs"]) or any(
+    if [entry.get("config") for entry in entries] != every_set.tables(request["configs"]) or any(
         tuple(entry) != CONFIG_KEYS or not re.fullmatch(r"[0-9a-f]{64}", entry["digest"]) for entry in entries
     ):
         raise TableBuildError(f"build-tables answered other tables than the ones asked for: {entries!r:.300}")

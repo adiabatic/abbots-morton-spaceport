@@ -17,6 +17,7 @@ from engine.pipeline import (
     after_tables_exec,
     build_exec,
     conform,
+    every_set,
     glyph_chain_exec,
     kernel_exec,
     spec_load,
@@ -205,6 +206,7 @@ def request_document(
             "directory": str(directory),
             "configs": configs,
             "settlement_configs": configs,
+            **every_set.field(configs),
             "inputs": inputs,
             "structure": structure,
             "runes": dict(runes),
@@ -258,7 +260,10 @@ def _decoded_red(red: Any) -> Red | None:
 
 def decode_answer(stdout: bytes) -> Answer:
     """The answer of a run that exited 0, held to run_build.rs's docs: its keys in order; for a pass, every stage passed, a summary, and a directory it changed; for a red, its own stage refused for a finding and failed otherwise, no summary and nothing to settle, and a directory left alone exactly when the red is the outgoing check's. Raises `RunBuildError` for any other."""
-    answer = table_build_exec.one_line(stdout, ANSWER_FORMAT, ANSWER_KEYS, "run_build.rs", RunBuildError)
+    configs = conform.SETTLEMENT_CONFIGS
+    answer = table_build_exec.one_line(
+        stdout, ANSWER_FORMAT, ANSWER_KEYS, "run_build.rs", RunBuildError, shipping=configs
+    )
     red = _decoded_red(answer["red"])
     stages = answer["stages"]
     if (
@@ -273,6 +278,8 @@ def decode_answer(stdout: bytes) -> Answer:
         or not isinstance(answer["peaks"], dict)
     ):
         raise _refuse(stdout.decode(errors="replace"))
+    if red is None:
+        every_set.summary_taken(answer["summary"], configs, RunBuildError)
     return Answer(
         red,
         stages,

@@ -20,6 +20,7 @@ from engine.pipeline import (
     compile_exec,
     emit_gpos,
     emit_gsub,
+    every_set,
     glyph_chain_exec,
     glyph_facts,
     kern,
@@ -149,7 +150,7 @@ def request_document(
     chain = glyph_chain_exec.request_document(
         spec,
         tables_dir,
-        configs,
+        every_set.tables(configs),
         inputs,
         namer_dots=namer_dots,
         allow=allow,
@@ -159,6 +160,7 @@ def request_document(
             "outputs": outputs,
             "answered": ["emitted_order", "plan"] if ship else ["plan"],
             "contexts": ship,
+            **every_set.emission(configs),
         },
         compile={
             "glyph_files": [str(path) for path in glyph_files],
@@ -204,7 +206,8 @@ def _refuse(what: str, value: object) -> AfterTablesRunError:
 
 
 def _decoded_summary(summary: Any, configs: Sequence[str], out_dir: Path) -> dict[str, Any]:
-    if not isinstance(summary, dict) or tuple(summary) != SUMMARY_KEYS:
+    held = isinstance(summary, dict) and every_set.summary_taken(summary, configs, AfterTablesRunError)
+    if not held or tuple(held) != SUMMARY_KEYS:
         raise _refuse("a summary", summary)
     try:
         glyph_chain_exec.decode_summary({key: summary[key] for key in glyph_chain_exec.SUMMARY_KEYS})
@@ -253,6 +256,8 @@ def decode_answer(
         answer = json.loads(text, object_pairs_hook=glyph_chain_exec.unique_fields)
     except ValueError:
         answer = None
+    if isinstance(answer, dict):
+        answer = every_set.ships_taken(answer, configs, AfterTablesRunError)
     if (
         text.count("\n") != 1
         or not text.endswith("\n")

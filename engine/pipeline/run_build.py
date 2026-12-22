@@ -38,6 +38,7 @@ from engine.pipeline import (
     compile_exec,
     conform,
     defects,
+    every_set,
     fingerprint,
     glyph_chain_exec,
     kern_inventory,
@@ -408,7 +409,8 @@ def _settle_table_reuse(out_dir: Path, spec: ResolvedSpec, lines: Mapping[str, s
     """Have the build crate write the table-reuse record of the run that answered `pending`, once every gate has passed (`table_build_exec.settle`), under the key as it is now but for the dump's line, which is the run's own `lines`. A run with nothing to settle, and one whose code moved while it ran, leaves no record. A settle that fails leaves none either, with a warning, and never turns the green run red: a missing record costs one run of the kernel."""
     if pending is None:
         return
-    current = table_reuse_lines(lines["spec"], conform.SETTLEMENT_CONFIGS, memo_structure_stamp(spec))
+    tables = every_set.tables(conform.SETTLEMENT_CONFIGS)
+    current = table_reuse_lines(lines["spec"], tables, memo_structure_stamp(spec))
     try:
         table_build_exec.settle(out_dir, current, pending)
     except build_exec.RunError as error:
@@ -547,7 +549,9 @@ def run_request(
     dump = kernel_exec._spec_dump(spec)
     width = table_build_exec.table_build_threads(kernel_threads)
     record = table_build_record(spec, width)
-    lines = table_reuse_lines(row_delta.file_sha256(dump), conform.SETTLEMENT_CONFIGS, record.structure)
+    lines = table_reuse_lines(
+        row_delta.file_sha256(dump), every_set.tables(conform.SETTLEMENT_CONFIGS), record.structure
+    )
     return run_build_exec.request_document(
         spec,
         dump,

@@ -16,6 +16,7 @@ from engine.pipeline import (
     build_exec,
     conform,
     defects,
+    every_set,
     fixtures,
     glyph_chain_exec,
     kernel_exec,
@@ -508,3 +509,46 @@ class TestTheRealBinaries:
         )
         assert not (directory / after_tables_exec.REGULAR_FONT).exists()
         assert table.read_windows_head(directory, "default")[0] == "stamp"
+
+
+class TestTheTableThatIsNoConfiguration:
+    """`every_set`: nothing of it is in a request or an answer until `every_set.ASKED` is on, and then all of it is, and an answer that does not say what was asked is refused either way."""
+
+    def test_no_request_names_it_while_it_is_not_asked_for(self, request_over_the_mini):
+        assert every_set.ASKED is False
+        assert "every" not in json.dumps(request_over_the_mini())
+        with pytest.raises(run_build_exec.RunBuildError, match="answered that it shipped 'every-set'"):
+            decoded(run_answer(ships=every_set.TABLE))
+        with pytest.raises(run_build_exec.RunBuildError, match="answered that it shipped None"):
+            decoded(run_answer(ships=None))
+        with pytest.raises(run_build_exec.RunBuildError, match="every_set_rules"):
+            decoded(run_answer(summary={"configs": [], "every_set_rules": 4}))
+
+    def test_a_request_that_asks_for_it_asks_for_all_of_it_and_its_answer_says_so(
+        self, monkeypatch, request_over_the_mini
+    ):
+        plain = request_over_the_mini()
+        monkeypatch.setattr(every_set, "ASKED", True)
+        request = request_over_the_mini()
+        assert request["tables"].pop("every_set") is request["gates"].pop("every_set") is True
+        chain = request["after_tables"]["chain"]
+        assert chain["emit"].pop("ships") == every_set.TABLE
+        named = chain["tables"].pop()
+        assert named["config"] == every_set.TABLE
+        assert {Path(named[key]).name for key in ("head", "head_file", "joins")} == {
+            "windows-every-set.tsv.gz.head",
+            "windows-every-set.head.json.gz",
+            "joins-every-set.tsv",
+        }
+        assert request == plain
+        summary = {"configs": [], "every_set_rules": 4}
+        passed = decoded(run_answer(ships=every_set.TABLE, summary=summary))
+        assert passed.red is None and passed.summary == summary
+        for answer in (run_answer(summary=summary), run_answer(ships=every_set.TABLE)):
+            with pytest.raises(run_build_exec.RunBuildError):
+                decoded(answer)
+
+    def test_a_run_over_fewer_tables_is_never_asked_for_it(self, monkeypatch):
+        monkeypatch.setattr(every_set, "ASKED", True)
+        assert every_set.tables(["default"]) == ["default"] and every_set.field(["default"]) == {}
+        assert every_set.tables(conform.SETTLEMENT_CONFIGS) == [*conform.SETTLEMENT_CONFIGS, every_set.TABLE]
