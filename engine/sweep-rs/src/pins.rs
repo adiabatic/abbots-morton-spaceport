@@ -1,6 +1,8 @@
 //! The `data-expect` corpus: the pages that carry pins ([`PIN_PAGES`]), the collector that reads each pin with its text split into runs ([`collect_pins`]), and the split of a pin's tokens among its runs ([`Pin::runs_with_tokens`]). It reads the pages through the scanner [`crate::html`], which reads the HTML the project writes and refuses what the pages do not hold.
 //!
-//! A pin is a `<td>`, `<span>` or `<dd>` element that carries a `data-expect` attribute, or a `data-expect-noncanonically` one when it has no `data-expect`, whose value is not empty or whitespace. A pin inside another pin is part of the outer pin's text and is not collected on its own. The pin's text is split into runs, each a stretch shaped with one font and one feature set: a descendant `<td>`, `<span>` or `<dd>` whose class list holds `force-junior` starts a Junior run, one with a `data-stylistic-set` starts a run with those stylistic sets (`"2 10"` is `ss02` and `ss10`), and each run carries the sets of every descendant still open around it. Text outside every `force-junior` descendant is Senior. The pin's own `data-stylistic-set` turns its sets on for every run ([`Pin::runs_with_tokens`]). An end tag that does not close the innermost open descendant is ignored, so a pin whose element is never closed is not collected. A pin is pending when it carries [`PENDING_ATTRIBUTE`] with a value.
+//! A pin is a `<td>`, `<span>` or `<dd>` element that carries a `data-expect` attribute, or a `data-expect-noncanonically` one when it has no `data-expect`, whose value is not empty or whitespace. A pin inside another pin is part of the outer pin's text and is not collected on its own. The pin's text is split into runs, each a stretch shaped with one font and one feature set: a descendant `<td>`, `<span>` or `<dd>` whose class list holds `force-junior` starts a Junior run, one with a `data-stylistic-set` starts a run with those stylistic sets (`"2 10"` is `ss02` and `ss10`), and each run carries the sets of every descendant still open around it. Text outside every `force-junior` descendant is Senior. The pin's own `data-stylistic-set` turns its sets on for every run ([`Pin::runs_with_tokens`]). A pin is pending when it carries [`PENDING_ATTRIBUTE`] with a value.
+//!
+//! A page is refused, with the line of the element at fault, for what would leave a pin unread: an attribute that begins `data-expect` and is not one of [`EXPECT_ATTRIBUTES`] or [`PENDING_ATTRIBUTE`]; one of those on an element other than a `<td>`, `<span>` or `<dd>`; and a pin that is not closed, which a browser may close where the page does not, so that the pins after it would read as part of its text.
 
 use std::path::Path;
 
@@ -12,6 +14,9 @@ pub const PIN_PAGES: [&str; 2] = ["site/index.html", "site/the-manual.html"];
 
 /// The attribute that marks a pin the engine disagrees with, its value saying why. The checker reports such a pin as an expected failure, and as a failure once it passes.
 pub const PENDING_ATTRIBUTE: &str = "data-expect-pending";
+
+/// The attributes that make an element a pin.
+pub const EXPECT_ATTRIBUTES: [&str; 2] = ["data-expect", "data-expect-noncanonically"];
 
 /// Which font a run shapes with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,7 +182,7 @@ pub fn partition_by_runs(
     Ok(partitioned)
 }
 
-/// One open `<td>`, `<span>` or `<dd>` inside a pin: its tag, whether it is the pin's own element, whether it starts a Junior run, and its `data-stylistic-set`.
+/// One element open inside a pin, or the pin's own: its tag, whether it is the pin's own element, whether it starts a Junior run, and its `data-stylistic-set`. Only a `<td>`, `<span>` or `<dd>` starts a run.
 struct OpenTag {
     tag: String,
     is_pin: bool,
@@ -210,9 +215,36 @@ struct Collector {
     open: Vec<OpenTag>,
     active: Option<PinStart>,
     runs: Vec<Run>,
+    /// The first fault found, with its line. Nothing after it is read.
+    fault: Option<(usize, String)>,
 }
 
+/// The elements a pin is read from, and the ones that start a run inside it.
 const TAGS: [&str; 3] = ["td", "span", "dd"];
+
+/// The elements that hold nothing and have no end tag.
+const VOID: [&str; 13] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
+];
+
+/// What is wrong with the attributes of a `<tag>` whose names begin as a pin's do, if anything is.
+fn attribute_fault(tag: &str, attrs: &[(String, Option<String>)]) -> Option<String> {
+    let (name, _) = attrs.iter().find(|(name, _)| {
+        name.starts_with("data-expect")
+            && !(TAGS.contains(&tag)
+                && (EXPECT_ATTRIBUTES.contains(&name.as_str()) || name == PENDING_ATTRIBUTE))
+    })?;
+    if EXPECT_ATTRIBUTES.contains(&name.as_str()) || name == PENDING_ATTRIBUTE {
+        return Some(format!(
+            "{name} on a <{tag}>, where no pin is read; put it on a <td>, <span> or <dd>"
+        ));
+    }
+    Some(format!(
+        "the attribute {name} is not one a pin has: {}, {} and {PENDING_ATTRIBUTE} are",
+        EXPECT_ATTRIBUTES[0], EXPECT_ATTRIBUTES[1]
+    ))
+}
 
 impl Collector {
     fn current_font(&self) -> RunFont {
@@ -235,6 +267,19 @@ impl Collector {
         features
     }
 
+    /// Records that the pin in hand is still open where `before` comes.
+    fn unclosed(&mut self, before: &str) {
+        let (Some(start), Some(open)) = (self.active.as_ref(), self.open.last()) else {
+            return;
+        };
+        let what = if open.is_pin {
+            format!("the pin's <{}> is not closed", open.tag)
+        } else {
+            format!("the pin holds a <{}> that is not closed", open.tag)
+        };
+        self.fault = Some((start.line, format!("{what} before {before}")));
+    }
+
     fn start_run(&mut self) {
         let run = Run {
             font: self.current_font(),
@@ -255,7 +300,22 @@ fn attribute<'a>(attrs: &'a [(String, Option<String>)], name: &str) -> Option<Op
 
 impl Handler for Collector {
     fn start_tag(&mut self, tag: &str, attrs: &[(String, Option<String>)], line: usize) {
+        if self.fault.is_some() {
+            return;
+        }
+        if let Some(message) = attribute_fault(tag, attrs) {
+            self.fault = Some((line, message));
+            return;
+        }
         if !TAGS.contains(&tag) {
+            if self.active.is_some() && !VOID.contains(&tag) {
+                self.open.push(OpenTag {
+                    tag: tag.to_owned(),
+                    is_pin: false,
+                    junior: false,
+                    stylistic_set: None,
+                });
+            }
             return;
         }
         let expect = attribute(attrs, "data-expect")
@@ -304,13 +364,14 @@ impl Handler for Collector {
     }
 
     fn end_tag(&mut self, tag: &str) {
-        if !TAGS.contains(&tag) {
+        if self.fault.is_some() || VOID.contains(&tag) {
             return;
         }
         let Some(top) = self.open.last() else {
             return;
         };
         if top.tag != tag {
+            self.unclosed(&format!("</{tag}>"));
             return;
         }
         let closed = self.open.pop().expect("the top was just read");
@@ -362,11 +423,18 @@ impl Handler for Collector {
     }
 }
 
-/// The pins of one page's HTML, `page` being its name in messages, in document order, leaving out each element whose expect attribute is empty or whitespace. A page the scanner refuses is an error naming the page and the line.
+/// The pins of one page's HTML, `page` being its name in messages, in document order, leaving out each element whose expect attribute is empty or whitespace. A page the scanner or the collector refuses is an error naming the page and the line.
 pub fn collect_pins(page: &str, html_text: &str) -> Result<Vec<Pin>, String> {
     let mut collector = Collector::default();
-    html::tokenize(html_text, &mut collector)
-        .map_err(|error| format!("{page}:{}: {}", error.line, error.message))?;
+    let scanned = html::tokenize(html_text, &mut collector);
+    // A fault of the collector's comes before the place the scanner stopped at.
+    if collector.fault.is_none() {
+        scanned.map_err(|error| format!("{page}:{}: {}", error.line, error.message))?;
+        collector.unclosed("the page ends");
+    }
+    if let Some((line, message)) = collector.fault {
+        return Err(format!("{page}:{line}: {message}"));
+    }
     Ok(collector
         .cells
         .into_iter()
@@ -492,14 +560,76 @@ mod tests {
         );
     }
 
+    /// What would leave a pin unread refuses the page, at the line of the element at fault.
     #[test]
-    fn an_unclosed_inner_tag_keeps_the_pin_open() {
+    fn a_pin_that_would_go_unread_is_refused_with_its_line() {
+        for (html, message) in [
+            (
+                "\n<td data-expect=\"·Pea\">\n<span>a</td><td data-expect=\"·Tea\">b</td>",
+                "2: the pin holds a <span> that is not closed before </td>",
+            ),
+            (
+                "<p>\n<span data-expect=\"·Pea\">a</p>\n<span data-expect=\"·Tea\">b</span>",
+                "2: the pin's <span> is not closed before </p>",
+            ),
+            (
+                "<tr><td data-expect=\"·Pea\">a<td data-expect=\"·Tea\">b</td></tr>",
+                "1: the pin's <td> is not closed before </tr>",
+            ),
+            (
+                "<span data-expect=\"·Pea\">a",
+                "1: the pin's <span> is not closed before the page ends",
+            ),
+            (
+                "<p>\n<b data-expect=\"·Pea\">a</b></p>",
+                "2: data-expect on a <b>, where no pin is read; put it on a <td>, <span> or <dd>",
+            ),
+            (
+                "<p data-expect-pending=\"why\">a</p>",
+                "1: data-expect-pending on a <p>, where no pin is read; put it on a <td>, <span> or <dd>",
+            ),
+            (
+                "<span data-expects=\"·Pea\">a</span>&bogus;",
+                "1: the attribute data-expects is not one a pin has: data-expect, data-expect-noncanonically and data-expect-pending are",
+            ),
+            (
+                "<span data-expect=\"·Pea\">a<i data-expect-pendin=\"why\"></i></span>",
+                "1: the attribute data-expect-pendin is not one a pin has: data-expect, data-expect-noncanonically and data-expect-pending are",
+            ),
+        ] {
+            assert_eq!(
+                collect_pins("page.html", html),
+                Err(format!("page.html:{message}")),
+                "{html:?}"
+            );
+        }
+    }
+
+    /// An element with no end tag leaves the pin around it whole, and the pins after it read.
+    #[test]
+    fn a_pin_may_hold_any_element_with_no_end_tag() {
+        for tag in [
+            "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source",
+            "track", "wbr",
+        ] {
+            let html =
+                format!("<td data-expect=\"·Pea\">a<{tag}>b</td><td data-expect=\"·Tea\">c</td>");
+            let pins = collect_pins("page.html", &html).expect(tag);
+            let texts: Vec<&str> = pins.iter().map(|pin| pin.text.as_str()).collect();
+            assert_eq!(texts, ["ab", "c"], "{tag}");
+        }
+    }
+
+    /// Elements other than runs, and ones with no end tag, may sit inside a pin.
+    #[test]
+    fn a_pin_may_hold_other_elements() {
         let pins = collect_pins(
             "page.html",
-            "<td data-expect=\"·Pea\"><span>a</td>\n<td data-expect=\"·Tea\">b</td>",
+            "<td data-expect=\"·Pea\"><b>a</b><br>b<br/></td><td data-expect=\"·Tea\">c</td>",
         )
         .expect("the page scans");
-        assert!(pins.is_empty());
+        let texts: Vec<&str> = pins.iter().map(|pin| pin.text.as_str()).collect();
+        assert_eq!(texts, ["ab", "c"]);
     }
 
     /// A page the scanner refuses is an error naming the page and the line.

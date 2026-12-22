@@ -2,6 +2,8 @@
 
 The `data-expect` attribute on `<td>`, `<span>`, and `<dd>` elements in the test corpus HTML files (`PIN_PAGES` in `engine/sweep-rs/src/pins.rs`) describes the expected HarfBuzz shaping output. `Grammar::parse` in `engine/sweep-rs/src/expect.rs` is the grammar's authority, and `engine/sweep-rs/src/pin_check.rs` is the checker. Text is shaped with the Senior Sans font, except text inside a `force-junior` span, which is shaped with the Junior font and checked for glyph identity only.
 
+Only those three elements carry pins. A page is refused, with the line of the element at fault, for an expect attribute on any other element, for an attribute that begins `data-expect` and is none of the ones this document describes, and for a pin whose element is not closed (`engine/sweep-rs/src/pins.rs`).
+
 The `data-expect-noncanonically` attribute has the same syntax and test behavior as `data-expect`. It marks Senior Quikscript joins that are worth testing but do not appear in Read’s manual.
 
 ## Glyph tokens
