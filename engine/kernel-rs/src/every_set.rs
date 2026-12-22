@@ -2,7 +2,7 @@
 //!
 //! A letter a set changes is a marker rune: some stance of it has an unlock, or one of its own policy records is gated on a set that no rune's unlock names ([`marker_features`], `model.relevant_marker_features`). The font renames each such letter to a marker copy for the sets that are on before settlement reads it, so after the renames a raw letter carries its sets and nothing else in the window does. [`derive`] writes that down as a spec: each marker rune becomes one rune for each subset of its sets, its copies, the bare rune first for the empty subset. A copy is named `<rune>@<set>_<set>` ([`copy_label`]), and holds the unlocks and the own-rune records of its own sets and no others. Every condition that names a marker rune names all of its copies, and so does every class and group.
 //!
-//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer belongs to a renamed letter, whose copies carry the gate, because it counts as met where a look ahead has not read the letter on the right. [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
+//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer has such a `right:` too, and is about its letter's exit alone, or it belongs to a renamed letter, whose copies carry the gate: a prefer counts as met where a look ahead has not read the letter on the right, and only one about the exit then changes nothing (`Copies::speaks_ahead`). [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
 //!
 //! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. Such a window's rows ship and match no text. Each has to settle all the same, so a `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
 //!
@@ -16,7 +16,8 @@ use crate::error::SettleError;
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::model::{
-    Condition, FamilyInfo, Policy, PolicyRecord, Rune, Spec, Stance, Sym, Table, Unlock, When,
+    Condition, FamilyInfo, Pairing, Policy, PolicyRecord, Rune, Spec, Stance, Sym, Table, Unlock,
+    When,
 };
 
 /// The table's name, where a configuration's table has its token. It names no configuration: the sets of the letters differ from row to row.
@@ -218,21 +219,23 @@ impl Copies<'_> {
         })
     }
 
-    /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on.
+    /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on. A prefer keeps its gate as well, which every set being on makes true: prefers of two letters are ranked against each other by what their conditions name, a gate included, and the letter across keeps the gates of its own.
     fn record(&self, owner: Sym, record: &mut PolicyRecord) -> Result<(), SettleError> {
         let gate = record
             .when
             .feature
             .filter(|feature| !self.renames(owner, *feature));
         if let Some(feature) = gate
-            && (self.settles_ahead(record)
+            && (self.speaks_ahead(owner, record)
                 || !self.names_only_renamed(record.when.right.as_ref(), feature))
         {
             return Err(self.unsayable(owner, record, feature));
         }
         self.when(&mut record.when);
         if let Some(feature) = gate {
-            record.when.feature = None;
+            if self.index.resolve(record.kind) != "prefer" {
+                record.when.feature = None;
+            }
             let right = record
                 .when
                 .right
@@ -248,43 +251,69 @@ impl Copies<'_> {
         Ok(())
     }
 
-    /// Whether the record is about one side of its letter alone, the exit or the entry, and reads nothing but the letters across that junction, all of them ones `feature` renames: then the letter across can say the same of its own side.
-    fn moves_across(&self, record: &PolicyRecord, side: &str, feature: Sym) -> bool {
-        let text = |symbol: Sym| self.index.resolve(symbol);
-        let only = |cell: &Table<Sym>| cell.iter().all(|(named, _)| text(*named) == side);
+    /// Whether the record is about its letter's entry alone and reads nothing but the letters before it, all of them ones `feature` renames: then the letter before can say it of its own exit.
+    fn moves_across(&self, record: &PolicyRecord, feature: Sym) -> bool {
+        let vocab = self.index.vocab();
+        let only = |cell: &Table<Sym>| cell.iter().all(|(side, _)| *side == vocab.entry);
         let when = &record.when;
-        let (across, other) = if side == "exit" {
-            (&when.right, &when.left)
-        } else {
-            (&when.left, &when.right)
-        };
         let about = match &record.cell {
             Some(cell) => only(cell) && record.over.as_ref().is_none_or(only),
-            None if side == "exit" => record.exit.is_some() && record.entry.is_none(),
             None => record.entry.is_some() && record.exit.is_none(),
         };
-        let family_alone = across.as_ref().is_some_and(|cond| {
-            cond.klass.is_empty()
-                && cond.stance.is_empty()
-                && cond.joined_at.is_none()
-                && cond.stroke.is_none()
+        let family_alone = when.left.as_ref().is_some_and(|cond| {
+            reads_only_the_letter(cond)
+                && cond.klass.is_empty()
                 && cond.is_token.is_none()
                 && cond.except_.is_empty()
                 && cond.then.is_none()
         });
         about
             && family_alone
-            && self.names_only_renamed(across.as_ref(), feature)
+            && self.names_only_renamed(when.left.as_ref(), feature)
             && record.stance.is_none()
-            && other.is_none()
+            && when.right.is_none()
             && when.word.is_none()
             && when.self_entry.is_none()
             && when.self_exit.is_none()
     }
 
-    /// Whether the record is a prefer, the one kind that no `right:` confines. A letter's prospect settles the letters after it with their own right slots unknown past the window, and there an undecided condition of a prefer counts as met (`Engine::prefer_favors`), while a refuse, an extend or a contract needs a definite match. A prefer that names only copies with a set on would so steer the letters before it in a text with no set on and no such letter. An undecided condition of a resolve counts as met too (`Engine::apply_resolution`), but the engine consults a resolve only where the records of two positions collide, the letter's own and the next one's, so the letter on the right is known there, and a `right:` that names only copies with the set on refuses every other letter.
-    fn settles_ahead(&self, record: &PolicyRecord) -> bool {
-        self.index.resolve(record.kind) == "prefer"
+    /// Whether the record can act where the letter on its owner's right is unknown, so that no `right:` confines it. Only a prefer can. A refuse, an extend or a contract needs a definite match, and a resolve is read only where the records of two positions collide, the letter's own and the next one's, which leaves no unknown letter between them (`Engine::apply_resolution`).
+    ///
+    /// A prefer counts as met there (`Engine::follower_cells_favor`), and there is one such place: the letter before the owner settles inside a prospect whose window ends at the owner, so the owner's prefer is read over the owner's cells before an unknown letter. Every one of those cells ends without a join, since a cell joins only a letter that is there (`Engine::candidates_uncached`), so a prefer about the exit alone holds for all of them or for none of them. Held for none it favors no cell of the letter before, and held for all it favors every cell the owner can follow, and either way it narrows nothing (`Engine::apply_prefers`) and the set might as well be off. This takes three things of the record and its letter. The pattern and its `over:` name no entry and no stance. Its conditions read the same whichever cell the letter before takes, so none is on the owner's own entry or on how the letter before is drawn or joined. And a cell of the letter before that does not join the owner leaves the owner some cell, which [`Copies::stands_unjoined`] sees to; one that joins it leaves some by the closure (`Engine::acceptor_exists`). An owner that settles anywhere else has a letter on its right that is known, because a prospect past the window's end is worth nothing (`Engine::prospect`).
+    fn speaks_ahead(&self, owner: Sym, record: &PolicyRecord) -> bool {
+        let vocab = self.index.vocab();
+        if self.index.resolve(record.kind) != "prefer" {
+            return false;
+        }
+        let exit_alone = |cell: &Table<Sym>| cell.iter().all(|(side, _)| *side == vocab.exit);
+        let when = &record.when;
+        !(record.stance.is_none()
+            && record.cell.as_ref().is_some_and(exit_alone)
+            && record.over.as_ref().is_none_or(exit_alone)
+            && when.self_entry.is_none()
+            && when.self_exit.is_none()
+            && when.left.as_ref().is_none_or(reads_only_the_letter)
+            && self.stands_unjoined(owner))
+    }
+
+    /// Whether some stance of the rune has a cell that joins neither neighbor whatever they are: it requires no join, its pairings admit the cell, and no refuse record is about the stance alone.
+    fn stands_unjoined(&self, rune: Sym) -> bool {
+        let none = self.index.vocab().none;
+        let rune = self.index.rune(rune).expect("a record's owner is modeled");
+        let unjoined = |pairing: &Pairing| pairing.entry == none && pairing.exit == none;
+        rune.stances.iter().any(|(name, stance)| {
+            let surface = &stance.surface;
+            surface.require.is_empty()
+                && !surface.pairings.never.iter().any(unjoined)
+                && surface
+                    .pairings
+                    .only
+                    .as_ref()
+                    .is_none_or(|only| only.iter().any(unjoined))
+                && !rune.policy.refuse.iter().any(|record| {
+                    record.stance == Some(*name) && record.entry.is_none() && record.exit.is_none()
+                })
+        })
     }
 
     /// The refusal of a record whose gate no copy can carry, saying what to write instead.
@@ -297,7 +326,18 @@ impl Copies<'_> {
             .filter(|(name, _)| self.renames(*name, feature))
             .map(|(name, _)| text(*name))
             .collect();
-        let files: Vec<String> = renamed.iter().map(|name| format!("{name}.yaml")).collect();
+        let named: Vec<Sym> = [&record.when.left, &record.when.right]
+            .into_iter()
+            .flatten()
+            .flat_map(|cond| cond.family.iter().copied())
+            .collect();
+        let named: Vec<&str> = renamed
+            .iter()
+            .copied()
+            .filter(|name| named.iter().any(|family| text(*family) == *name))
+            .collect();
+        let named = if named.is_empty() { &renamed } else { &named };
+        let files: Vec<String> = named.iter().map(|name| format!("{name}.yaml")).collect();
         let (set, kind, owner) = (text(feature), text(record.kind), text(owner));
         let files = files.join(" or ");
         let named_by_the_left = self.names_only_renamed(record.when.left.as_ref(), feature)
@@ -313,20 +353,18 @@ impl Copies<'_> {
             };
             format!("so it needs a `right: family:` that names only those letters{there}")
         } else if kind == "prefer" && !named_by_the_left {
-            let there = if self.moves_across(record, "exit", feature) {
-                format!(
-                    "write it in {files}, about its `entry:`, with `left: {{family: [{owner}]}}` and `feature: {set}`"
-                )
-            } else {
-                refuse_here.to_owned()
-            };
             format!(
-                "but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on: {there}"
+                "but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on, unless it is about its `exit:` alone: {refuse_here}"
             )
         } else if named_by_the_left {
-            let there = if self.moves_across(record, "entry", feature) {
+            let there = if self.moves_across(record, feature) {
+                let ranked = if kind == "prefer" {
+                    ", which is close and not the same, since it is weighed when the letter before settles and against that letter's other records, so check the pair in longer words"
+                } else {
+                    ""
+                };
                 format!(
-                    "write the record in {files} instead, on its `exit:`, with `right: {{family: [{owner}]}}` and `feature: {set}`"
+                    "write the record in {files} instead, on its `exit:`, with `right: {{family: [{owner}]}}` and `feature: {set}`{ranked}"
                 )
             } else if kind == "prefer" {
                 "take its `feature:` off".to_owned()
@@ -365,6 +403,14 @@ impl Copies<'_> {
             text(owner)
         )))
     }
+}
+
+/// Whether a left condition reads which letter or boundary is there and nothing of how the letter is drawn or joined.
+fn reads_only_the_letter(cond: &Condition) -> bool {
+    cond.stance.is_empty()
+        && cond.joined_at.is_none()
+        && cond.stroke.is_none()
+        && cond.except_.iter().all(reads_only_the_letter)
 }
 
 /// The spec of the table `every-set`, from the spec the letters are written in, as the module doc describes; or the refusal of a record or a ligature it has no form for. The copies of a rune follow it, and the rest keeps the original's order.
@@ -407,7 +453,10 @@ pub fn derive(index: &SpecIndex) -> Result<Derived, SettleError> {
                 let position = i64::try_from(runes.len()).expect("a spec has few runes");
                 Some(FIRST_COPY_CODEPOINT + position)
             };
-            runes.push(*label, copy_of(&rune, *label, sets, codepoint));
+            runes.push(
+                *label,
+                copy_of(&rune, *label, sets, &over.features[name], codepoint),
+            );
         }
     }
     let registry = &mut spec.root.registry;
@@ -616,9 +665,12 @@ fn rewrite(over: &Copies<'_>, name: Sym, rune: &mut Rune) -> Result<(), SettleEr
     Ok(())
 }
 
-/// One copy of a rewritten marker rune: its unlocks and gated records under these sets alone.
-fn copy_of(rune: &Rune, label: Sym, sets: &[Sym], codepoint: Option<i64>) -> Rune {
-    let on = |when: &When| when.feature.is_none_or(|feature| sets.contains(&feature));
+/// One copy of a rewritten marker rune: of what the rune's `own` sets gate, the unlocks and records under these sets alone. A gate on any other set is a prefer's, whose right slot carries it ([`Copies::record`]), so every copy holds that record.
+fn copy_of(rune: &Rune, label: Sym, sets: &[Sym], own: &[Sym], codepoint: Option<i64>) -> Rune {
+    let on = |when: &When| {
+        when.feature
+            .is_none_or(|feature| sets.contains(&feature) || !own.contains(&feature))
+    };
     let mut copy = rune.clone();
     copy.name = label;
     copy.codepoint = codepoint;
@@ -933,7 +985,7 @@ mod tests {
     use super::fixture::{Letter, busy_letters, family, index_of, letters, rule, unlock};
     use super::*;
     use crate::engine::{Engine, EngineModes, Slots};
-    use crate::index::fixtures::{map, names, quote, sym};
+    use crate::index::fixtures::{condition, map, names, quote, sym};
     use crate::types::{EDGE, LeftContext, NAMER_DOT, RightToken, SPACE, Settled, TokenKind, ZWNJ};
     use crate::walk::{Walk, spell_text};
 
@@ -1133,17 +1185,12 @@ mod tests {
         let exit = map(&[("exit", "\"x-height\"")]);
         let entry = map(&[("entry", "\"none\"")]);
         assert_eq!(
-            refused("prefer", &[("mode", "\"absolute\""), ("cell", &exit)]),
-            "qsX.yaml:policy[0]: qsMay's `prefer:` is gated on ss05, which changes only qsTea, but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on: write it in qsTea.yaml, about its `entry:`, with `left: {family: [qsMay]}` and `feature: ss05`"
-        );
-        assert!(
-            refused("prefer", &[("mode", "\"absolute\""), ("cell", &entry)]).ends_with(
-                ": say here what must not join, with a `refuse:` gated on the same set whose `right: family:` names only those letters"
-            )
+            refused("prefer", &[("mode", "\"absolute\""), ("cell", &entry)]),
+            "qsX.yaml:policy[0]: qsMay's `prefer:` is gated on ss05, which changes only qsTea, but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on, unless it is about its `exit:` alone: say here what must not join, with a `refuse:` gated on the same set whose `right: family:` names only those letters"
         );
         assert!(
             refused_under("left", "prefer", &[("mode", "\"absolute\""), ("cell", &entry)]).ends_with(
-                "keeps no trace of the set: write the record in qsTea.yaml instead, on its `exit:`, with `right: {family: [qsMay]}` and `feature: ss05`"
+                "keeps no trace of the set: write the record in qsTea.yaml instead, on its `exit:`, with `right: {family: [qsMay]}` and `feature: ss05`, which is close and not the same, since it is weighed when the letter before settles and against that letter's other records, so check the pair in longer words"
             )
         );
         assert!(
@@ -1167,67 +1214,102 @@ mod tests {
         );
     }
 
-    /// The prefer a refusal moves to the renamed letter's entry settles every text as the refused one did, and over the copies as over the original.
+    /// `busy_letters` with one more prefer of the letter at `at`, about its exit before ·Tea under ss05.
+    fn with_a_prefer(
+        at: usize,
+        conditions: &[(&str, &str)],
+        own: &[(&str, &str)],
+    ) -> Vec<Letter<'static>> {
+        let tea = family(&["qsTea"]);
+        let mut when = vec![("right", tea.as_str()), ("feature", "\"ss05\"")];
+        when.extend_from_slice(conditions);
+        let mut fields = vec![("mode", "\"absolute\"")];
+        fields.extend_from_slice(own);
+        let record = rule("prefer", &when, &fields);
+        let mut letters = busy_letters();
+        match letters[at]
+            .policy
+            .iter_mut()
+            .find(|(kind, _)| *kind == "prefer")
+        {
+            Some((_, records)) => records.push(record),
+            None => letters[at].policy.push(("prefer", vec![record])),
+        }
+        letters
+    }
+
+    /// ·May, which no set renames, and ·It, which another set than the record's does: every copy of ·It holds the record.
     #[test]
-    fn a_prefer_moved_to_the_renamed_letters_entry_says_the_same() {
-        let height = |side: &str| map(&[(side, "\"x-height\"")]);
-        let prefer = |slot: &str, letter: &str, side: &str| {
-            rule(
-                "prefer",
-                &[(slot, &family(&[letter])), ("feature", "\"ss03\"")],
-                &[("mode", "\"absolute\""), ("cell", &height(side))],
-            )
-        };
-        let mut plain = letters();
-        plain[2].exits = &["x-height", "baseline"];
-        let with = |at: usize, record: String| {
-            let mut letters = letters();
-            letters[2].exits = plain[2].exits;
-            letters[at].policy = vec![("prefer", vec![record])];
-            index_of(&letters)
-        };
-        let refused = with(2, prefer("right", "qsTea", "exit"));
-        let moved = with(1, prefer("left", "qsMay", "entry"));
-        let plain = index_of(&plain);
-        assert!(derive(&refused).is_err());
-        let under = |index: &SpecIndex, text: &[&str]| {
-            let set = sym(index, "ss03");
-            let mut walk = Walk::new(index, vec![set], EngineModes::default());
-            let text: Vec<RightToken> = text
-                .iter()
-                .map(|name| {
-                    index
-                        .letter(sym(index, name))
-                        .expect("a letter has a token")
-                })
-                .collect();
-            settled(&mut walk, &text)
-                .expect("the text settles")
-                .into_iter()
-                .flatten()
-                .map(|record| {
-                    record
-                        .junction
-                        .map(|height| index.resolve(height).to_owned())
-                })
-                .collect::<Vec<_>>()
-        };
-        let text = ["qsMay", "qsTea"];
-        assert_ne!(
-            under(&moved, &text),
-            under(&plain, &text),
-            "the prefer does something"
-        );
-        for before in ["qsPea", "qsMay", "qsIt", "qsTea"] {
-            for after in ["qsPea", "qsMay", "qsIt", "qsTea"] {
-                let text = [before, "qsMay", "qsTea", after];
-                assert_eq!(under(&moved, &text), under(&refused, &text), "{text:?}");
+    fn a_gated_prefer_about_the_exit_alone_is_carried_by_its_right_slot() {
+        let none = map(&[("exit", "\"none\"")]);
+        for (at, owners) in [(2, vec!["qsMay"]), (3, vec!["qsIt", "qsIt@ss04"])] {
+            let letters = with_a_prefer(at, &[], &[("cell", &none)]);
+            assert_eq!(settles_as_under_its_sets(&letters, 400), 0);
+            let derived = derive(&index_of(&letters)).expect("the right slot confines it");
+            for owner in owners {
+                let prefers = &rune(&derived, owner).policy.prefer;
+                let when = &prefers.last().expect("the copy holds the prefer").when;
+                assert_eq!(texts(&derived, when.feature.as_slice()), ["ss05"]);
+                assert_eq!(
+                    texts(&derived, &when.right.as_ref().expect("a right").family),
+                    ["qsTea@ss05", "qsTea@ss03_ss05"]
+                );
             }
         }
-        let every = moved.every_set().expect("the moved record derives");
-        assert_eq!(
-            under(&every, &["qsMay", "qsTea@ss03"]),
-            under(&moved, &text)
+    }
+
+    #[test]
+    fn a_gated_prefer_that_could_speak_ahead_is_refused() {
+        let none = map(&[("exit", "\"none\"")]);
+        let refused = |letters: &[Letter<'_>]| {
+            let said = refusal(letters);
+            assert!(
+                said.contains("unless it is about its `exit:` alone"),
+                "{said}"
+            );
+        };
+        let joined = condition(&[("joined_at", "\"baseline\"")]);
+        let excepted = condition(&[("except_", &format!("[{joined}]"))]);
+        for state in [
+            ("self_entry", "\"live\""),
+            ("self_exit", "\"none\""),
+            ("left", joined.as_str()),
+            ("left", excepted.as_str()),
+        ] {
+            refused(&with_a_prefer(2, &[state], &[("cell", &none)]));
+        }
+        let entry = map(&[("entry", "\"none\"")]);
+        refused(&with_a_prefer(2, &[], &[("cell", &none), ("over", &entry)]));
+        refused(&with_a_prefer(
+            2,
+            &[],
+            &[("cell", &none), ("stance", "\"sole\"")],
+        ));
+        let mut never_alone = with_a_prefer(2, &[], &[("cell", &none)]);
+        never_alone[2].policy[0]
+            .1
+            .push(rule("refuse", &[], &[("stance", "\"sole\"")]));
+        refused(&never_alone);
+    }
+
+    /// A set that renames two letters, and a record that names one of them.
+    #[test]
+    fn the_advice_names_only_the_letters_the_record_names() {
+        let mut letters = letters();
+        letters[0].unlocks = vec![unlock("ss05", Some("x-height"), None, None)];
+        letters[2].policy = vec![(
+            "extend",
+            vec![rule(
+                "extend",
+                &[("left", &family(&["qsTea"])), ("feature", "\"ss05\"")],
+                &[("entry", "\"x-height\""), ("by", "1")],
+            )],
+        )];
+        let said = refusal(&letters);
+        assert!(said.contains("which changes only qsPea, qsTea,"), "{said}");
+        assert!(
+            said.contains("write the record in qsTea.yaml instead"),
+            "{said}"
         );
     }
 
