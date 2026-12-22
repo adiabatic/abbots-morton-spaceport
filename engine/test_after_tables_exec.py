@@ -686,15 +686,21 @@ with open(FLAG, "w") as flag:
 """
 
 
-@pytest.mark.parametrize("ending", ["sys.exit(0)", "time.sleep(60)"])
-def test_a_pipe_a_descendant_holds_open_does_not_hold_the_caller(stand_in, monkeypatch, ending):
-    """A descendant that keeps the pipes open keeps their readers waiting after the process itself is dead, and the caller gives up on them."""
+@pytest.mark.parametrize(
+    ("ending", "said"),
+    [
+        ("sys.exit(0)", "ended on after-tables, and something it started still holds its output open"),
+        ("time.sleep(60)", "gave no answer within 10 seconds on after-tables"),
+    ],
+)
+def test_a_pipe_a_descendant_holds_open_does_not_hold_the_caller(stand_in, monkeypatch, ending, said):
+    """A descendant that keeps the pipes open keeps their readers waiting after the process itself is dead, and the caller gives up on them: `DRAIN_SECONDS` after a process that ended by itself, and as long after one it stopped at its limit."""
     monkeypatch.setattr(build_exec, "DRAIN_SECONDS", 2)
     started = time.monotonic()
     try:
         failed = stand_in.fails(f"{DESCENDANT}\n{ending}", timeout=10)
-        assert str(failed) == "the build binary gave no answer within 10 seconds on after-tables"
-        assert time.monotonic() - started < 30
+        assert str(failed) == f"the build binary {said}"
+        assert time.monotonic() - started < (9 if ending == "sys.exit(0)" else 30)
     finally:
         if stand_in.flag.exists():
             os.kill(int(stand_in.flag.read_text()), signal.SIGKILL)

@@ -46,6 +46,10 @@ ANSWER_KEYS = (
     "pending",
 )
 RED_KEYS = ("stage", "class", "bucket", "message", "issues")
+PEAKS_KEYS = ("outgoing", "tables", "replay", "witnesses", "walks", "driver")
+PEAK_KEYS = ("resident", "footprint")
+# What a stage came to, as an answer names it.
+CAME_TO = frozenset({"passed", "refused", "failed", "not run"})
 # The parts of a run, in the order its first red is chosen in.
 STAGES = ("outgoing", "tables", "packing", "replay", "witnesses", "shipped_order", "glyph_chain")
 # The classes of a red whose name goes before its message where a run records it, since their messages do not say what refused.
@@ -242,6 +246,35 @@ def _refuse(answered: object) -> RunBuildError:
     return RunBuildError(f"the build binary answered what run_build.rs does not specify: {answered!r:.300}")
 
 
+def _are_issues(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(issue, list) and len(issue) == 2 and all(isinstance(part, str) for part in issue)
+        for issue in value
+    )
+
+
+def _are_peaks(value: object, *counts: str) -> bool:
+    """Whether `value` holds one process's two peaks in bytes, either null where it did not read, after the counts named."""
+    return (
+        isinstance(value, dict)
+        and tuple(value) == (*counts, *PEAK_KEYS)
+        and all(after_tables_exec.is_count(value[key]) and value[key] > 0 for key in counts)
+        and all(value[key] is None or after_tables_exec.is_count(value[key]) for key in PEAK_KEYS)
+    )
+
+
+def _are_a_runs_peaks(peaks: object) -> bool:
+    return (
+        isinstance(peaks, dict)
+        and tuple(peaks) == PEAKS_KEYS
+        and all(peaks[key] is None or _are_peaks(peaks[key]) for key in ("outgoing", "tables", "witnesses"))
+        and (peaks["replay"] is None or _are_peaks(peaks["replay"], "walks"))
+        and isinstance(peaks["walks"], dict)
+        and all(_are_peaks(walk) for walk in peaks["walks"].values())
+        and _are_peaks(peaks["driver"])
+    )
+
+
 def _decoded_red(red: Any) -> Red | None:
     if red is None:
         return None
@@ -251,15 +284,16 @@ def _decoded_red(red: Any) -> Red | None:
         or red["stage"] not in STAGES
         or not all(red[key] is None or isinstance(red[key], str) for key in ("class", "bucket"))
         or not isinstance(red["message"], str)
-        or not (red["issues"] is None or isinstance(red["issues"], list))
+        or (red["issues"] is not None) is not (red["class"] == "KernError")
+        or not _are_issues(red["issues"] or [])
     ):
         raise _refuse(red)
     issues = None if red["issues"] is None else tuple((code, text) for code, text in red["issues"])
     return Red(red["stage"], red["class"], red["bucket"], red["message"], issues)
 
 
-def decode_answer(stdout: bytes) -> Answer:
-    """The answer of a run that exited 0, held to run_build.rs's docs: its keys in order; for a pass, every stage passed, a summary, and a directory it changed; for a red, its own stage refused for a finding and failed otherwise, no summary and nothing to settle, and a directory left alone exactly when the red is the outgoing check's. Raises `RunBuildError` for any other."""
+def decode_answer(stdout: bytes, directory: Path) -> Answer:
+    """The answer of a run into `directory` that exited 0, held to run_build.rs's docs: its keys in order and what each holds; for a pass, every stage passed, a summary the glyph chain's own run could have answered (`after_tables_exec.decoded_summary`), so that no gate reads a finding that is not there as none, and a directory it changed; for a red, its own stage refused for a finding and failed otherwise, no summary and nothing to settle, and a directory left alone exactly when the red is the outgoing check's. Raises `RunBuildError` for any other."""
     configs = conform.SETTLEMENT_CONFIGS
     answer = table_build_exec.one_line(
         stdout, ANSWER_FORMAT, ANSWER_KEYS, "run_build.rs", RunBuildError, shipping=configs
@@ -269,17 +303,22 @@ def decode_answer(stdout: bytes) -> Answer:
     if (
         not isinstance(stages, dict)
         or tuple(stages) != STAGES
+        or not all(isinstance(came_to, str) and came_to in CAME_TO for came_to in stages.values())
         or answer["replaced"] is not (red is None or red.stage != "outgoing")
         or (red is None and set(stages.values()) != {"passed"})
         or (red is not None and stages[red.stage] != ("refused" if red.finding else "failed"))
         or isinstance(answer["summary"], dict) is not (red is None)
         or (red is not None and answer["pending"] is not None)
         or not isinstance(answer["lines"], list)
-        or not isinstance(answer["peaks"], dict)
+        or not all(isinstance(line, str) for line in answer["lines"])
+        or not _are_a_runs_peaks(answer["peaks"])
     ):
         raise _refuse(stdout.decode(errors="replace"))
     if red is None:
-        every_set.summary_taken(answer["summary"], configs, RunBuildError)
+        try:
+            after_tables_exec.decoded_summary(answer["summary"], configs, directory)
+        except after_tables_exec.AfterTablesRunError as error:
+            raise RunBuildError(f"the build's summary: {error}") from None
     return Answer(
         red,
         stages,
@@ -306,4 +345,6 @@ def run(
             env=kernel_exec._allocator_environment(),
             pass_fds=() if lock is None else (lock,),
         )
-    return decode_answer(table_build_exec.ended_well(ran, "run", RunBuildError))
+    return decode_answer(
+        table_build_exec.ended_well(ran, "run", RunBuildError), Path(request["tables"]["directory"])
+    )

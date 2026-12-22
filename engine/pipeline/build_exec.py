@@ -270,10 +270,11 @@ def follow(
 ) -> Followed:
     """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), and the one that makes the fonts alone (`after-tables`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (engine/build-rs/src/run_build.rs, **Stops**), and is killed only when it is still there `grace` seconds later. The binary inherits the descriptors `pass_fds` names.
 
-    It is stopped when it has not ended within `timeout` seconds, which raises `error`; when `say` raises, whose exception is raised here; and when this process is told to stop, by a SIGINT, a SIGTERM or a SIGHUP, each of which raises `KeyboardInterrupt` in the main thread for the length of the call (`kernel_exec._stop_signals_interrupt`), so a stop that reaches this process alone leaves no build running.
+    It is stopped when it has not ended within `timeout` seconds, which raises `error`, as does a run that has ended while something it started holds its pipes open `DRAIN_SECONDS` later; when `say` raises, whose exception is raised here; and when this process is told to stop, by a SIGINT, a SIGTERM or a SIGHUP, each of which raises `KeyboardInterrupt` in the main thread for the length of the call (`kernel_exec._stop_signals_interrupt`), so a stop that reaches this process alone leaves no build running, one that arrives while a run is being stopped for another reason among them.
     """
     failures: list[BaseException] = []
     held: list[str] = []
+    saying = threading.Event()
     answered: list[bytes] = []
 
     def read_stdout(stream: IO[bytes]) -> None:
@@ -287,10 +288,12 @@ def follow(
                 continue
             if failures:
                 continue
+            saying.set()
             try:
                 say(line)
             except BaseException as raised:
                 failures.append(raised)
+            saying.clear()
 
     readers: dict[IO[bytes], threading.Thread] = {}
     process: subprocess.Popen | None = None
@@ -302,12 +305,26 @@ def follow(
             for read, stream in ((read_stdout, process.stdout), (read_stderr, process.stderr)):
                 readers[stream] = threading.Thread(target=read, args=(stream,), daemon=True)
                 readers[stream].start()
+            drained: float | None = None
             for reader in readers.values():
-                # A step at a time, so a caller whose `say` has failed is not held by a process that does not stop.
-                while reader.is_alive() and not failures and time.monotonic() < deadline:
+                # A step at a time, so a caller whose `say` has failed is not held by a process that does not stop, nor by one that has ended and whose pipes something it started holds open.
+                while (
+                    reader.is_alive()
+                    and not failures
+                    and time.monotonic() < min(deadline, drained or deadline)
+                ):
                     reader.join(min(0.25, max(0.0, deadline - time.monotonic())))
+                    if saying.is_set():
+                        # What a line waits for is this process's own reader, as a terminal its user has paused.
+                        drained = None
+                    elif drained is None and exited_by(process, 0.0):
+                        drained = time.monotonic() + DRAIN_SECONDS
             if failures:
                 raise failures[0]
+            if drained is not None and drained <= time.monotonic() < deadline:
+                raise error(
+                    f"the build binary ended on {arguments[0]}, and something it started still holds its output open"
+                )
             exited = exited_by(process, deadline)
             if not exited or any(reader.is_alive() for reader in readers.values()):
                 raise error(f"the build binary gave no answer within {timeout:.0f} seconds on {arguments[0]}")
@@ -316,10 +333,13 @@ def follow(
                 process.wait()
         except BaseException:
             if process is not None:
-                process.terminate()
-                if not exited_by(process, time.monotonic() + grace):
+                try:
+                    process.terminate()
+                    exited_by(process, time.monotonic() + grace)
+                finally:
+                    # Reached by a stop that lands in the wait above too. A process that has exited is not touched.
                     process.kill()
-                process.wait()
+                    process.wait()
             raise
         finally:
             if process is not None:

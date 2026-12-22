@@ -195,7 +195,7 @@ def request_document(
     }
 
 
-def _is_count(value: Any) -> bool:
+def is_count(value: Any) -> bool:
     return type(value) is int and value >= 0
 
 
@@ -205,7 +205,8 @@ def _refuse(what: str, value: object) -> AfterTablesRunError:
     )
 
 
-def _decoded_summary(summary: Any, configs: Sequence[str], out_dir: Path) -> dict[str, Any]:
+def decoded_summary(summary: Any, configs: Sequence[str], out_dir: Path) -> dict[str, Any]:
+    """The summary of a run over `configs`' tables that wrote into `out_dir`, held to `pipeline_summary.json`'s keys in order and to each one's type. Raises `AfterTablesRunError` for any other."""
     held = isinstance(summary, dict) and every_set.summary_taken(summary, configs, AfterTablesRunError)
     if not held or tuple(held) != SUMMARY_KEYS:
         raise _refuse("a summary", summary)
@@ -215,7 +216,7 @@ def _decoded_summary(summary: Any, configs: Sequence[str], out_dir: Path) -> dic
         raise AfterTablesRunError(f"after-tables answered a summary of another form: {error}") from None
     if (
         summary["configs"] != list(configs)
-        or not all(_is_count(summary[key]) for key in ("gsub_rule_count", "kern_rules"))
+        or not all(is_count(summary[key]) for key in ("gsub_rule_count", "kern_rules"))
         or summary["font"] != str(out_dir / REGULAR_FONT)
         or summary["bold_font"] != str(out_dir / BOLD_FONT)
     ):
@@ -273,14 +274,14 @@ def decode_answer(
             or tuple(phase) != PHASE_KEYS
             or type(phase["seconds"]) not in (int, float)
             or not 0 <= phase["seconds"] < math.inf
-            or not all(phase[key] is None or _is_count(phase[key]) for key in ("resident", "footprint"))
+            or not all(phase[key] is None or is_count(phase[key]) for key in ("resident", "footprint"))
         ):
             raise _refuse("a phase", phase)
     phases = tuple(Phase(**phase) for phase in answer["phases"])
     whole = len(PHASES) if inventory else len(PHASES) - 1
     summary, refused = None, None
     if "summary" in answer:
-        summary = _decoded_summary(answer["summary"], configs, out_dir)
+        summary = decoded_summary(answer["summary"], configs, out_dir)
         ended, after = "a summary", (whole,)
     else:
         refused = _decoded_refusal(answer["refused"])

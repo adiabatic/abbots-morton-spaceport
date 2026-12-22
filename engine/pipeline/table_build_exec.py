@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, conform, every_set, kernel_exec
+from engine.pipeline import build_exec, conform, every_set, glyph_chain_exec, kernel_exec
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import console, cycle_paths
@@ -133,10 +133,10 @@ def one_line(
     refuse: type[build_exec.RunError],
     shipping: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """The one line of JSON a run of `what` answered, held to its format and its keys in order. `shipping` names the configurations of a run that makes a font over their tables, whose answer is held to what it was asked to ship (`every_set.ships_taken`). Raises `refuse` for any other."""
+    """The one line of JSON a run of `what` answered, in UTF-8 and with no field given twice, held to its format and its keys in order. `shipping` names the configurations of a run that makes a font over their tables, whose answer is held to what it was asked to ship (`every_set.ships_taken`). Raises `refuse` for any other."""
     text = stdout.decode(errors="replace")
     try:
-        answer = json.loads(text)
+        answer = json.loads(stdout.decode(), object_pairs_hook=glyph_chain_exec.unique_fields)
     except ValueError:
         answer = None
     if shipping and isinstance(answer, dict):
@@ -153,8 +153,10 @@ def one_line(
 
 
 def ended_well(ran: build_exec.Followed, verb: str, refuse: type[build_exec.RunError]) -> bytes:
-    """The stdout of a run of `verb` that exited 0. Raises `refuse` for one that did not, with the message it ended with."""
+    """The stdout of a run of `verb` that exited 0. Raises `refuse` for one that did not, with the message it ended with, and for one that ended with an error message all the same."""
     if ran.status == 0:
+        if ran.message:
+            raise refuse(f"the build binary wrote an error on a clean {verb} exit: {ran.message}")
         return ran.stdout
     ended = f"was killed by signal {-ran.status}" if ran.status < 0 else f"exited {ran.status}"
     raise refuse(f"the build binary {ended} on {verb}: {ran.message}")

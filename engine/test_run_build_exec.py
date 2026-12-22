@@ -8,6 +8,7 @@ import signal
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -36,6 +37,8 @@ def stand_in(monkeypatch, tmp_path):
     """Puts a shell script in the binary's place, whose text each call replaces."""
     path = tmp_path / "ams-build"
     monkeypatch.setattr(build_exec, "BINARY", path)
+    # Another worker's build of the binary itself holds the real one, for as long as cargo takes.
+    monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
 
     def put(script: str) -> None:
         path.write_text(f"#!/bin/sh\n{script}\n")
@@ -46,6 +49,19 @@ def stand_in(monkeypatch, tmp_path):
 
 def follow(say=lambda _line: None, *, timeout=30.0, grace=5.0, env=None):
     return build_exec.follow(["run", "request.json"], say=say, timeout=timeout, grace=grace, env=env)
+
+
+def starts_first(monkeypatch, flag: Path) -> None:
+    """Has a run's limit counted from when the stand-in has written `flag`, which it does once its trap is set, however long a loaded machine takes to start it."""
+    started = build_exec.spawn
+
+    def spawn(*args, **named):
+        process = started(*args, **named)
+        while not (flag.exists() and flag.read_text().endswith("\n")):
+            time.sleep(0.02)
+        return process
+
+    monkeypatch.setattr(build_exec, "spawn", spawn)
 
 
 def alive(pid: int) -> bool:
@@ -92,18 +108,60 @@ def test_follow_reads_more_than_a_pipe_holds_from_both_streams(stand_in):
     assert (len(lines), ran.stdout.count(b"\n"), ran.status) == (3000, 3000, 0)
 
 
-def test_follow_stops_a_run_past_its_limit_and_kills_one_that_does_not_stop(stand_in, tmp_path):
+def test_follow_stops_a_run_past_its_limit_and_kills_one_that_does_not_stop(stand_in, monkeypatch, tmp_path):
     """The stop is a SIGTERM, which a run answers in its own time within the grace; one that ignores it is killed. Either way nothing is left running."""
     pid, stopped = tmp_path / "pid", tmp_path / "stopped"
-    stand_in(f"echo $$ >{pid}\ntrap 'touch {stopped}; exit 143' TERM\nwhile :; do sleep 0.05; done")
+    stand_in(f"trap 'touch {stopped}; exit 143' TERM\necho $$ >{pid}\nwhile :; do sleep 0.05; done")
+    starts_first(monkeypatch, pid)
     with pytest.raises(build_exec.RunError, match="gave no answer within 1 seconds on run"):
-        follow(timeout=1.0)
+        follow(timeout=1.0, grace=60.0)
     assert stopped.exists() and not alive(int(pid.read_text()))
-    stand_in(f"echo $$ >{pid}\ntrap '' TERM\nwhile :; do sleep 0.05; done")
+    pid.unlink()
+    stand_in(f"trap '' TERM\necho $$ >{pid}\nwhile :; do sleep 0.05; done")
     began = time.monotonic()
     with pytest.raises(build_exec.RunError):
         follow(timeout=1.0, grace=0.5)
-    assert time.monotonic() - began < 10 and not alive(int(pid.read_text()))
+    assert time.monotonic() - began < 60 and not alive(int(pid.read_text()))
+
+
+@pytest.mark.parametrize("why", ["past its limit", "a line that cannot be said"])
+def test_a_stop_while_a_run_is_being_stopped_kills_one_that_does_not_stop(
+    stand_in, monkeypatch, tmp_path, why
+):
+    """The stop lands in the wait a run is given to end in after its SIGTERM, which this one ignores."""
+    pid = tmp_path / "pid"
+    stand_in(f"trap '' TERM\necho '[phase] one' >&2\necho $$ >{pid}\nwhile :; do sleep 0.05; done")
+    starts_first(monkeypatch, pid)
+    waited = build_exec.exited_by
+
+    def stopped_in_the_grace(process, deadline):
+        if deadline - time.monotonic() > 100:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return waited(process, deadline)
+
+    monkeypatch.setattr(build_exec, "exited_by", stopped_in_the_grace)
+
+    def say(_line: str) -> None:
+        if why != "past its limit":
+            raise ValueError("the terminal is gone")
+
+    with pytest.raises(KeyboardInterrupt):
+        follow(say, timeout=1.0, grace=600.0)
+    assert not alive(int(pid.read_text()))
+
+
+def test_a_line_that_is_long_in_the_saying_is_not_taken_for_a_pipe_held_open(stand_in, monkeypatch):
+    """A paused terminal holds a line for as long as its user likes, after the run has ended too."""
+    monkeypatch.setattr(build_exec, "DRAIN_SECONDS", 0.2)
+    stand_in("echo '[phase] one' >&2\necho '[phase] two' >&2")
+    lines: list[str] = []
+
+    def say(line: str) -> None:
+        time.sleep(1.0)
+        lines.append(line)
+
+    assert follow(say).status == 0
+    assert lines == ["[phase] one", "[phase] two"]
 
 
 def test_follow_stops_a_run_whose_lines_cannot_be_said(stand_in, tmp_path):
@@ -203,6 +261,27 @@ def test_a_settle_says_whether_it_recorded(stand_in, tmp_path):
         table_build_exec.settle(tmp_path, {"spec": "s"}, {}, say=lambda _line: None)
 
 
+# What a passing run into the directory `/build` answers of its fonts and of what its processes held.
+SUMMARY: dict[str, Any] = {
+    **dict.fromkeys(after_tables_exec.SUMMARY_KEYS, 3),
+    "configs": list(conform.SETTLEMENT_CONFIGS),
+    "rules_per_config": dict.fromkeys(conform.SETTLEMENT_CONFIGS, 3),
+    **{key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS},
+    "variation_sequences": [],
+    "font": "/build/Senior-Regular.otf",
+    "bold_font": "/build/Senior-Bold.otf",
+}
+HELD = {"resident": 70, "footprint": None}
+PEAKS = {
+    "outgoing": HELD,
+    "tables": None,
+    "replay": {"walks": 2, **HELD},
+    "witnesses": HELD,
+    "walks": {"default": HELD},
+    "driver": HELD,
+}
+
+
 def run_answer(red: dict | None = None, **changes) -> dict:
     stages = dict.fromkeys(run_build_exec.STAGES, "passed")
     if red is not None:
@@ -212,12 +291,12 @@ def run_answer(red: dict | None = None, **changes) -> dict:
         "red": red,
         "stages": stages,
         "replaced": red is None or red["stage"] != "outgoing",
-        "summary": {"configs": []} if red is None else None,
+        "summary": SUMMARY if red is None else None,
         "outgoing": None,
         "tables": None,
         "lines": ["[t] kernel_build_tables 1.0s"],
         "phases": [],
-        "peaks": {},
+        "peaks": PEAKS,
         "pending": {"any": "thing"} if red is None else None,
     }
     return {**answer, **changes}
@@ -235,13 +314,13 @@ def red_of(stage: str, name: str | None, **changes) -> dict:
 
 
 def decoded(document: object) -> run_build_exec.Answer:
-    return run_build_exec.decode_answer(f"{json.dumps(document)}\n".encode())
+    return run_build_exec.decode_answer(f"{json.dumps(document)}\n".encode(), Path("/build"))
 
 
 def test_a_runs_answer_is_taken_passed_or_red():
     """A pass has its summary and its record to settle. A red has its stage and message; it is a finding when it names a class, whose name goes before the message for the classes whose messages do not say what refused."""
     passed = decoded(run_answer())
-    assert passed.red is None and passed.replaced and passed.summary == {"configs": []}
+    assert passed.red is None and passed.replaced and passed.summary == SUMMARY
     assert (passed.lines, passed.pending) == (("[t] kernel_build_tables 1.0s",), {"any": "thing"})
     outgoing = decoded(run_answer(red_of("outgoing", "SettlementError", bucket="b")))
     assert not outgoing.replaced and outgoing.red is not None
@@ -265,9 +344,42 @@ def test_a_runs_answer_is_taken_passed_or_red():
         run_answer(red_of("outgoing", "SettlementError"), replaced=True),
         run_answer(red_of("tables", None), replaced=False),
         run_answer(red_of("tables", None), pending={"any": "thing"}),
-        run_answer(red_of("tables", None), summary={"configs": []}),
+        run_answer(red_of("tables", None), summary=SUMMARY),
         run_answer(red_of("tables", None), stages=dict.fromkeys(run_build_exec.STAGES, "passed")),
         run_answer(red_of("tables", None, message=None)),
+        run_answer(red_of("glyph_chain", "KernError")),
+        run_answer(red_of("glyph_chain", "EmitError", issues=[["code", "text"]])),
+        *(
+            run_answer(red_of("glyph_chain", "KernError", issues=issues))
+            for issues in ([["a"]], [1], [["a", 1]], ["ab"], "ab")
+        ),
+        run_answer(
+            red_of("tables", None),
+            stages={**dict.fromkeys(run_build_exec.STAGES, "passed"), "tables": "failed", "replay": "fine"},
+        ),
+        run_answer(lines=[1]),
+        *(
+            run_answer(peaks={**PEAKS, **peaks})
+            for peaks in (
+                {"driver": None},
+                {"driver": {"resident": "70", "footprint": None}},
+                {"replay": HELD},
+                {"replay": {"walks": 0, **HELD}},
+                {"walks": None},
+                {"more": HELD},
+            )
+        ),
+        *(
+            run_answer(summary={**SUMMARY, **summary})
+            for summary in (
+                {"defect_errors": None},
+                {"configs": ["default"], "rules_per_config": {"default": 3}},
+                {"kern_rules": True},
+                {"font": "/elsewhere/Senior-Regular.otf"},
+                {"more": 1},
+            )
+        ),
+        run_answer(summary={key: value for key, value in SUMMARY.items() if key != "defect_errors"}),
         {**run_answer(), "more": 1},
         [],
     ],
@@ -275,6 +387,25 @@ def test_a_runs_answer_is_taken_passed_or_red():
 def test_an_answer_of_another_form_is_refused(answer):
     with pytest.raises(run_build_exec.RunBuildError):
         decoded(answer)
+
+
+@pytest.mark.parametrize(
+    ("written", "instead"),
+    [
+        (b'"defect_errors": []', b'"defect_errors": ["qsAh"], "defect_errors": []'),
+        (b"kernel_build_tables", b"kernel_build_\xff"),
+        (b"\n", b""),
+        (b"\n", b"\n\n"),
+    ],
+    ids=["a field twice", "not UTF-8", "no line", "two lines"],
+)
+def test_an_answer_that_is_not_one_line_of_plain_json_is_refused(written, instead):
+    """A field given twice would hide its first value, and text that is not UTF-8 is not what the binary wrote."""
+    text = f"{json.dumps(run_answer())}\n".encode()
+    assert run_build_exec.decode_answer(text, Path("/build")).red is None
+    assert text.count(written) == 1
+    with pytest.raises(run_build_exec.RunBuildError):
+        run_build_exec.decode_answer(text.replace(written, instead), Path("/build"))
 
 
 @pytest.fixture
@@ -299,20 +430,23 @@ def request_over_the_mini(monkeypatch, tmp_path):
     return written
 
 
-def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_over_the_mini):
-    """An exit of 1, a panic's 101, a stop's 128 and its number, a kill, and an exit of 0 with no answer. A run that answers gets the allocator environment of the kernel's verbs."""
+def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_over_the_mini, tmp_path):
+    """An exit of 1, a panic's 101, a stop's 128 and its number, a kill, an exit of 0 with no answer, and one with an answer and an error message. A run that answers gets the allocator environment of the kernel's verbs."""
     request = request_over_the_mini()
+    fonts = {key: str(tmp_path / "build" / Path(SUMMARY[key]).name) for key in ("font", "bold_font")}
+    passed = run_answer(summary={**SUMMARY, **fonts})
     for script, said in (
         ("echo 'ams-build: no room' >&2; exit 1", "exited 1 on run: no room"),
         ("exit 101", "exited 101 on run"),
         ("echo 'ams-build: stopped by SIGTERM' >&2; exit 143", "exited 143 on run: stopped by SIGTERM"),
         ("kill -KILL $$", "was killed by signal 9 on run"),
         ("exit 0", "docs do not specify"),
+        (f"{answering(passed)}\necho 'ams-build: it broke' >&2", "an error on a clean run exit: it broke"),
     ):
         stand_in(script)
         with pytest.raises(run_build_exec.RunBuildError, match=said):
             run_build_exec.run(request, say=lambda _line: None)
-    stand_in(f"env | grep '^MallocLargeCache' >&2\n{answering(run_answer())}")
+    stand_in(f"env | grep '^MallocLargeCache' >&2\n{answering(passed)}")
     lines: list[str] = []
     assert run_build_exec.run(request, say=lines.append).red is None
     assert lines == [
@@ -522,7 +656,7 @@ class TestTheTableThatIsNoConfiguration:
         with pytest.raises(run_build_exec.RunBuildError, match="answered that it shipped None"):
             decoded(run_answer(ships=None))
         with pytest.raises(run_build_exec.RunBuildError, match="every_set_rules"):
-            decoded(run_answer(summary={"configs": [], "every_set_rules": 4}))
+            decoded(run_answer(summary={**SUMMARY, "every_set_rules": 4}))
 
     def test_a_request_that_asks_for_it_asks_for_all_of_it_and_its_answer_says_so(
         self, monkeypatch, request_over_the_mini
@@ -541,7 +675,7 @@ class TestTheTableThatIsNoConfiguration:
             "joins-every-set.tsv",
         }
         assert request == plain
-        summary = {"configs": [], "every_set_rules": 4}
+        summary = {**SUMMARY, "every_set_rules": 4}
         passed = decoded(run_answer(ships=every_set.TABLE, summary=summary))
         assert passed.red is None and passed.summary == summary
         for answer in (run_answer(summary=summary), run_answer(ships=every_set.TABLE)):
