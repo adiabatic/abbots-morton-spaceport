@@ -1,5 +1,6 @@
 """What the pages of `site/` do when a reader uses them. Each page test runs the page's own scripts in node over the stand-in for the DOM in `test/site_page.mjs`; how a page looks takes a browser."""
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -39,3 +40,25 @@ def test_only_the_shared_module_touches_the_browsers_storage():
         if path.suffix in {".html", ".js"} and "localStorage" in path.read_text()
     }
     assert users == {"shared.js"}
+
+
+def test_every_stylistic_set_a_page_names_is_one_its_css_turns_on():
+    """The pin checker turns on the sets a `data-stylistic-set` names by reading the attribute, and a browser only by the page's CSS, so a set without its rules is pinned and never shown. The rules cover the README's sets, no more and no fewer, so a set added or dropped there changes them."""
+    readme = (ROOT / "README.md").read_text().split("## Stylistic sets", 1)[1].split("\n## ", 1)[0]
+    known = re.findall(r"^- `ss(\d\d)`:", readme, re.MULTILINE)
+    users = 0
+    for page in sorted(SITE.glob("*.html")):
+        text = page.read_text()
+        css = "".join(re.findall(r"<style>(.*?)</style>", text, re.DOTALL))
+        values = re.findall(r'<[^>]*\sdata-stylistic-set="([^"]*)"', text)
+        named = {number for value in values for number in value.split()}
+        if not named:
+            continue
+        users += 1
+        assert named <= set(known), page.name
+        switches = re.findall(r'\[data-stylistic-set~="(\d+)"\] \{\s*--ss(\d+): 1;\s*\}', css)
+        assert switches == [(number, number) for number in known], page.name
+        applied = re.search(r"\[data-stylistic-set\] \{\s*font-feature-settings:([^;]*);", css)
+        assert applied is not None, page.name
+        assert re.findall(r'"ss(\d+)" var\(--ss(\d+), 0\)', applied[1]) == switches, page.name
+    assert users

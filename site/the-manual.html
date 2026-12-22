@@ -93,28 +93,39 @@
         }
       }
 
+      /* Each number in a `data-stylistic-set` turns its set on by a property of its own, which inherits, so an element gets every set it names and every set around it. */
+      [data-stylistic-set] {
+        font-feature-settings:
+          "ss03" var(--ss03, 0),
+          "ss04" var(--ss04, 0),
+          "ss05" var(--ss05, 0),
+          "ss06" var(--ss06, 0),
+          "ss07" var(--ss07, 0),
+          "ss10" var(--ss10, 0);
+      }
+
       [data-stylistic-set~="03"] {
-        font-feature-settings: "ss03" 1;
+        --ss03: 1;
       }
 
       [data-stylistic-set~="04"] {
-        font-feature-settings: "ss04" 1;
+        --ss04: 1;
       }
 
       [data-stylistic-set~="05"] {
-        font-feature-settings: "ss05" 1;
+        --ss05: 1;
       }
 
       [data-stylistic-set~="06"] {
-        font-feature-settings: "ss06" 1;
+        --ss06: 1;
       }
 
-      [data-stylistic-set~="08"] {
-        font-feature-settings: "ss08" 1;
+      [data-stylistic-set~="07"] {
+        --ss07: 1;
       }
 
       [data-stylistic-set~="10"] {
-        font-feature-settings: "ss10" 1;
+        --ss10: 1;
       }
 
       /*
