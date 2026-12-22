@@ -447,7 +447,7 @@ pub struct EverySetRequest {
 ///
 /// The table `every-set` takes no part in the exchange. It holds every window each configuration does, in letters that name their sets, so no other table's rule can fire on its windows and it needs none of theirs. It runs on a thread of its own in no slot of `workers`, starting before the first configuration, because it takes longer than any of them. Its outcome-partition replay runs on `workers` threads more when the configurations are done by the time it starts, as they are in a whole build, and on its own alone when they are not ([`fold::Parked::finish`]); each holds one decoded block, so the threads add nothing to what the build is booked at.
 ///
-/// A spec the derivation refuses fails the build before any table starts. Otherwise a configuration's failure is the one reported, and stops the table `every-set` at its next worklist item or before its last step; a failure of the table `every-set` alone is reported once the configurations are done. Its messages name the letters and the sets that are on ([`every_set::spoken`]).
+/// A spec the derivation refuses fails the build before any table starts. Otherwise a configuration's failure or panic is the one reported, and stops the table `every-set` at its next worklist item or before its last step; a failure of the table `every-set` alone is reported once the configurations are done. Its messages name the letters and the sets that are on ([`every_set::spoken`]).
 #[allow(clippy::too_many_arguments)]
 pub fn run_tables(
     index: &SpecIndex,
@@ -519,13 +519,20 @@ pub fn run_tables(
                 enumerate_config_tables(run.index, every_set, modes, report, access)
             })
         });
+        let watch = StopEverySet {
+            flag: &stop,
+            board: run.board,
+            armed: true,
+        };
         let configs = run_configs_tables(
             index, configs, modes, outdir, inputs, workers, report, sharing, previous, windows,
         );
         if configs.is_ok() {
+            watch.disarm();
             spare.free.store(true, Ordering::Relaxed);
+        } else {
+            drop(watch);
         }
-        stop_after_a_failure(&configs, &stop, run.board);
         let answer = alone
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -541,11 +548,25 @@ pub fn run_tables(
     })
 }
 
-/// When the configurations `ended` in a failure, stops the table `every-set`: its enumeration by the flag, its later steps by the board.
-fn stop_after_a_failure<T>(ended: &Result<T, String>, stop: &AtomicBool, board: &Board) {
-    if ended.is_err() {
-        stop.store(true, Ordering::Relaxed);
-        board.halt();
+/// Stops the table `every-set` when dropped, its enumeration by the flag and its later steps by the board, unless [`StopEverySet::disarm`] was called first. The configurations' build holds one, so its failure and its panic both stop the table, whose thread the build joins before it reports either.
+struct StopEverySet<'a> {
+    flag: &'a AtomicBool,
+    board: &'a Board,
+    armed: bool,
+}
+
+impl StopEverySet<'_> {
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StopEverySet<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.flag.store(true, Ordering::Relaxed);
+            self.board.halt();
+        }
     }
 }
 
@@ -1339,6 +1360,7 @@ fn holds_exactly(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
 mod tests {
     use super::*;
     use crate::index::fixtures;
+    use std::panic::AssertUnwindSafe;
 
     /// The default modes (the [`EnumerationModes`] default), under which the deep slots enumerate at class grain. The tests below check byte-identity across schedules under these modes.
     const DEFAULT_MODES: EnumerationModes = EnumerationModes {
@@ -2022,6 +2044,40 @@ mod tests {
         std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
     }
 
+    /// A configuration that panics takes the build down with its panic, and the table `every-set` is not carried to its end first: a feature no symbol table holds panics as the configuration starts.
+    #[test]
+    fn a_configuration_that_panics_stops_the_table_every_set() {
+        let index = every_set::fixture::index_of(&every_set::fixture::busy_letters());
+        let root = scratch("fan-out-tables-every-set-panic");
+        let mut other = crate::model::Interner::default();
+        let foreign = (0..10_000)
+            .map(|name| other.intern(&name.to_string()))
+            .last()
+            .expect("ten thousand names were interned");
+        let configs = [Configuration {
+            token: "default",
+            features: vec![foreign],
+        }];
+        let panicked = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            run_tables(
+                &index,
+                &configs,
+                DEFAULT_MODES,
+                &root,
+                INPUTS,
+                1,
+                Report::timed(false),
+                MemoSharing::default(),
+                &[],
+                &[],
+                Some(EverySetRequest::default()),
+            )
+        }));
+        assert!(panicked.is_err(), "the panic is the build's");
+        assert!(!root.join("settlement-every-set.tsv").exists());
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
     /// The table `every-set` replays on its own thread alone while configurations are being built, and on the build's whole width beside it once they are filed.
     #[test]
     fn the_table_every_set_takes_the_threads_the_configurations_give_back() {
@@ -2036,12 +2092,31 @@ mod tests {
         }
     }
 
-    /// A failure among the configurations sets the flag the enumeration reads and refuses the table `every-set` its next slot; a success leaves both alone.
+    /// A failure among the configurations, or a panic, sets the flag the enumeration reads and refuses the table `every-set` its next slot; a success leaves both alone.
     #[test]
     fn a_failed_configuration_stops_the_table_every_set() {
-        for (ended, stopped) in [(Ok(()), false), (Err("default: no".to_owned()), true)] {
+        type End = fn(StopEverySet<'_>);
+        let ends: [(End, bool); 3] = [
+            (|watch| watch.disarm(), false),
+            (|watch| drop(watch), true),
+            (
+                |watch| {
+                    let panicked = std::panic::catch_unwind(AssertUnwindSafe(move || {
+                        let _watch = watch;
+                        std::panic::resume_unwind(Box::new("a configuration panicked"));
+                    }));
+                    assert!(panicked.is_err());
+                },
+                true,
+            ),
+        ];
+        for (end, stopped) in ends {
             let (stop, board) = (AtomicBool::new(false), Board::new(1, 1));
-            stop_after_a_failure(&ended, &stop, &board);
+            end(StopEverySet {
+                flag: &stop,
+                board: &board,
+                armed: true,
+            });
             assert_eq!(stop.load(Ordering::Relaxed), stopped);
             assert_eq!(board.take_slot().is_err(), stopped);
         }
