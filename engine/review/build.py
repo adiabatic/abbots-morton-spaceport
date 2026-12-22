@@ -158,7 +158,7 @@ def build_table_diff(
     accept_method: str = sweep_record.METHOD,
     scan_threads: int | None = None,
 ) -> dict:
-    """Build the table-diff corpus into `out_dir` in the sweep binary (`review_corpus.build_corpus`) and return its manifest: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, each unit one visible change, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (None derives the width, `review_corpus.scan_threads`), the spec `spec`, or the store under `repo_root`, spelling the changed letters. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font. `out_dir` is made first, so a build refused before the binary runs leaves it as a refused build in the binary does. A snapshot or an input the build refuses, and a build the binary cannot finish, end it with `SystemExit` and the message that says why (`review_corpus.CorpusRefusal`). It prints the orphan shards the build deleted, if any, and its summary line (`review_corpus.summary_line`)."""
+    """Build the table-diff corpus into `out_dir` in the sweep binary (`review_corpus.build_corpus`) and return its manifest: the accepted build in `snapshot_dir` (a snapshot, `engine/review/snapshot.py`) against the build in `new_dir`, its tables, windows heads, `Senior-Regular.otf` (or `after_font`), `kern.tsv` and kerning inventory, each unit one visible change, found with `context` letters of context around each changed letter by a candidate scan `scan_threads` threads wide (None derives the width, `review_corpus.scan_threads`), the spec `spec`, or the store under `repo_root`, spelling the changed letters. `sweep_path` is where the accept's sweep writes its record (`engine/review/sweep_record.py`; the command passes the checkout's, and None reads none): when the record there is the one for these inputs, swept by `accept_method` beside this `context`, each configuration's texts it found are candidates beside the certificates. An empty diff gives a corpus with no units, and so does a `snapshot_dir` of None, the build of a machine with no snapshot, whose manifest's `baseline` says no snapshot is present and whose before font is the after font. `out_dir` is made first, so a build refused before the binary runs leaves it as a refused build in the binary does. A snapshot or an input the build refuses, and a build the binary cannot finish, end it with `SystemExit` and the message that says why (`review_corpus.CorpusRefusal`). It prints the orphan shards the build deleted, if any, its summary line (`review_corpus.summary_line`) and what differs between the fonts that no unit shows (`review_corpus.unshown_lines`)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -181,6 +181,8 @@ def build_table_diff(
     if answer.pruned:
         print(f"Pruned {len(answer.pruned)} orphan shard(s): {', '.join(answer.pruned)}", file=sys.stderr)
     console.say(review_corpus.summary_line(answer, sweep_path), file=sys.stderr)
+    for line in review_corpus.unshown_lines(answer):
+        console.say(line, file=sys.stderr)
     return json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
 
 
@@ -306,12 +308,14 @@ def check_manifest(manifest: dict) -> list[str]:
     changes = manifest.get("font_changes")
     need(
         isinstance(changes, dict)
-        and set(changes) == {"glyphs", "kern"}
+        and set(changes) == {"glyphs", "kern", "unshown"}
         and all(
-            isinstance(counts, dict) and all(isinstance(count, int) for count in counts.values())
-            for counts in changes.values()
-        ),
-        "font_changes must map glyphs and kern to counts",
+            isinstance(changes[key], dict) and all(isinstance(count, int) for count in changes[key].values())
+            for key in ("glyphs", "kern")
+        )
+        and isinstance(changes["unshown"], list)
+        and all(isinstance(line, str) and line for line in changes["unshown"]),
+        "font_changes must map glyphs and kern to counts and unshown to a list of lines",
     )
     classes = manifest.get("classes")
     need(isinstance(classes, list), "classes must be a list")
@@ -574,7 +578,7 @@ def check_unit(unit: dict) -> list[str]:
         isinstance(kinds, list) and all(kind in KINDS for kind in kinds),
         f"kinds must name the row buckets and {CONTEXT_KIND} ({', '.join(KINDS)})",
     )
-    # A unit that shows several changes names each in its row key, joined by `; `, and stands in `joins` when any of them is a join row, else in `settlement` when any is a cell change (`merge` in `engine/sweep-rs/src/review_units.rs`); a unit in `glyphs` shows only redrawn glyphs, and one in `kerning` only kern pairs.
+    # A unit that shows several changes names each in its row key, joined by `; `, and stands in `joins` when any of them is a join row, else in `settlement` when any is a cell change (`merge` in `engine/sweep-rs/src/review_units.rs`); a unit in `glyphs` shows only changes of glyphs, characters and pairs outside Quikscript, and one in `kerning` only kern pairs.
     changes = str(unit.get("row_key") or "").split("; ")
     if unit.get("class") in ("joins", "settlement"):
         need(
@@ -588,8 +592,8 @@ def check_unit(unit: dict) -> list[str]:
                 f"a unit in {class_id} names only {prefix.strip()} changes in its row key",
             )
     need(
-        unit.get("kerning") is (unit.get("class") == "kerning"),
-        "kerning must be true exactly on a unit of the kerning class, which is drawn with kerning on",
+        unit.get("kerning") is (unit.get("class") == "kerning" or changes[0].startswith("glyph pairs ")),
+        "kerning must be true exactly on a unit of the kerning class or of pairs outside Quikscript, which is drawn with kerning on",
     )
     return errors
 

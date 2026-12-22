@@ -1,7 +1,7 @@
 """Write the fonts the ink comparison's cargo tests (`engine/sweep-rs/src/review_ink.rs`) read, into `review-ink/` beside this file. Each is a small CFF font of `.notdef` and a few glyphs, each glyph one or more grid rectangles at the advance given here, its left side bearing its own leftmost x, its code points in the Private Use Area from U+E001.
 
 - `marker.otf`: two inked rectangles, ·A (`qsA`) and ·B (`qsB`), the second inset 50 units in its own frame so its origin x is 50; ·C (`qsC`), ·A's outline and advance under another name; and a `space` that draws nothing, mapped from U+0020, standing in for the corpus's inkless markers.
-- `overlap-before.otf` and `overlap-after.otf`: before, ·A's second column is drawn again by ·B's first; after, ·A keeps the column and ·B drops its overlapping half, so both fonts paint the same three columns. `overlap-slid.otf` moves ·B a half pixel (an advance off the grid), and `overlap-torn.otf` gives ·B a half-pixel edge (an outline off the grid).
+- `overlap-before.otf` and `overlap-after.otf`: before, ·A's second column is drawn again by ·B's first; after, ·A keeps the column and ·B drops its overlapping half, so both fonts paint the same three columns in runs as wide. `overlap-wider.otf` is the after font with ·B a column wider. `overlap-slid.otf` moves ·B a half pixel (an advance off the grid), and `overlap-torn.otf` gives ·B a half-pixel edge (an outline off the grid).
 - `tuck-before.otf`, `tuck-after.otf` and `tuck-hole.otf`: ·At's third column (`qsAt`) is drawn again by ·J'ai's first (`qsJai`) before; after, ·At gives that column up and ·J'ai paints it alone. ·Fee (`qsFee`) is a column shorter after, which is the real change, and a plain ·At (`qsAt.plain`) keeps its old drawing on both sides. In the hole font ·J'ai is inset a column, so it no longer reaches the column ·At gives up.
 - `lookups.otf` and `lookups-renumbered.otf`: ·A's entry anchor sits in one cursive lookup and its exit anchor in the next; the renumbered font adds a lookup of ·B's anchors in front of them, so ·A's anchors sit in other lookups and do not move.
 - `anchors.otf` and `anchors-raised.otf`: one `curs` lookup joins ·A's exit, a pixel left of its advance, to ·B's entry at y5 (250 units); the raised font has both anchors 50 units higher, so ·A·B places its glyphs as before.
@@ -42,9 +42,10 @@ HALF_COLUMN: tuple[Contour, ...] = (((0, 0), (50, 0), (50, 150), (0, 150)),)
 RAGGED: tuple[Contour, ...] = (((0, 0), (25, 0), (25, 150), (0, 150)),)
 OVERLAP_CMAP = {0xE001: "qsA", 0xE002: "qsB"}
 OVERLAP_BEFORE: dict[str, Glyph] = {"qsA": (COLUMN, 50), "qsB": (COLUMN, 100)}
-OVERLAP_AFTER: dict[str, Glyph] = {"qsA": (COLUMN, 100), "qsB": (HALF_COLUMN, 100)}
-OVERLAP_SLID: dict[str, Glyph] = {"qsA": (COLUMN, 75), "qsB": (HALF_COLUMN, 100)}
-OVERLAP_TORN: dict[str, Glyph] = {"qsA": (COLUMN, 100), "qsB": (RAGGED, 100)}
+OVERLAP_AFTER: dict[str, Glyph] = {"qsA": (COLUMN, 100), "qsB": (HALF_COLUMN, 50)}
+OVERLAP_WIDER: dict[str, Glyph] = {"qsA": (COLUMN, 100), "qsB": (HALF_COLUMN, 100)}
+OVERLAP_SLID: dict[str, Glyph] = {"qsA": (COLUMN, 75), "qsB": (HALF_COLUMN, 75)}
+OVERLAP_TORN: dict[str, Glyph] = {"qsA": (COLUMN, 100), "qsB": (RAGGED, 50)}
 
 THREE_COLUMNS: tuple[Contour, ...] = (((0, 0), (150, 0), (150, 150), (0, 150)),)
 INSET_TWO_COLUMNS: tuple[Contour, ...] = (((50, 0), (150, 0), (150, 150), (50, 150)),)
@@ -127,6 +128,7 @@ def main() -> None:
     _font(OUT / "marker.otf", MARKER_GLYPHS, MARKER_CMAP)
     _font(OUT / "overlap-before.otf", OVERLAP_BEFORE, OVERLAP_CMAP)
     _font(OUT / "overlap-after.otf", OVERLAP_AFTER, OVERLAP_CMAP)
+    _font(OUT / "overlap-wider.otf", OVERLAP_WIDER, OVERLAP_CMAP)
     _font(OUT / "overlap-slid.otf", OVERLAP_SLID, OVERLAP_CMAP)
     _font(OUT / "overlap-torn.otf", OVERLAP_TORN, OVERLAP_CMAP)
     _font(OUT / "tuck-before.otf", TUCK_BEFORE, TUCK_CMAP)

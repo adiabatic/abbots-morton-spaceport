@@ -13,13 +13,28 @@
   font-style: normal;
 }
 
+@font-face {
+  /* The characters only the other side's font has, drawn as this side's .notdef (`missing_character_font` in engine/review/serve.py). */
+  font-family: "AMS Review Before Missing";
+  src: url("fonts/browser/before-missing.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "AMS Review After Missing";
+  src: url("fonts/browser/after-missing.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+}
+
 :root {
   color-scheme: light dark;
   --font-size: 88px;
   --chrome-font: Seravek, Corbel, "Avenir Next", sans-serif;
   --code-font: Menlo, Consolas, monospace;
-  --before-font: "AMS Review Before", monospace;
-  --after-font: "AMS Review After", monospace;
+  --before-font: "AMS Review Before", "AMS Review Before Missing", monospace;
+  --after-font: "AMS Review After", "AMS Review After Missing", monospace;
   --accent: light-dark(#0066cc, #4a9eff);
   --hot: light-dark(#b35900, #ffb86b);
   --hot-fill: light-dark(rgba(217, 119, 6, 0.16), rgba(255, 184, 107, 0.13));

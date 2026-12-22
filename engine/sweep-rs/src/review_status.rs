@@ -1050,6 +1050,21 @@ fn diff_check(
         thousands(machine),
         thousands(none)
     );
+    let unshown = get(get(Some(manifest), "font_changes"), "unshown")
+        .and_then(Json::as_list)
+        .map_or(0, <[Json]>::len);
+    let detail = if unshown == 0 {
+        detail
+    } else {
+        format!(
+            "{detail} {} between the fonts that no unit shows, which `make review-accept` lists.",
+            if unshown == 1 {
+                "1 difference".to_owned()
+            } else {
+                format!("{} differences", thousands(count(unshown)))
+            }
+        )
+    };
     let due = total > 0 && blank == 0 && rejected == 0;
     row(
         if due { "warn" } else { "ok" },

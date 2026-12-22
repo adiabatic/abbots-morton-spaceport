@@ -986,6 +986,17 @@ fn the_diff_row_counts_each_kind_of_change_and_names_the_accept_once_every_unit_
         said(&status, "diff").2,
         json!("make review-accept ARGS=--apply")
     );
+    let mut manifest = checkout.manifest(7, &HUMAN);
+    manifest["font_changes"] =
+        json!({"glyphs": {}, "kern": {}, "unshown": ["the gasp table is gone"]});
+    checkout.write_manifest(&manifest);
+    let said_so = said(&checkout.status(), "diff").1;
+    assert!(
+        said_so.ends_with(
+            " 1 difference between the fonts that no unit shows, which `make review-accept` lists."
+        ),
+        "{said_so}"
+    );
     assert_eq!(row(&status, "diff")["level"], "warn");
     assert_eq!(status["ready"], true);
 

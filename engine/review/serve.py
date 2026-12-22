@@ -6,7 +6,7 @@ The server keeps running through every artifact-cycle pass. A pass builds its co
 
 The kerning view (`#view=kern`) reads `GET /kern/inventory` and `GET /kern` and writes the rune files under `RUNES_DIR` through `POST /kern` and `POST /kern/undo`, the routes of `engine.review.kern_routes`, which this module imports only inside `main`, so no tool that imports it for its store helpers reaches the kern stage.
 
-The app's fonts come from /fonts/browser/before.otf and /fonts/browser/after.otf, not from the corpus's fonts/ copies: the server serves each corpus font with a private-use stand-in for the namer dot mapped beside the dot (`namer_dot_stand_in_font`), and the app writes the stand-in where a sample has the dot, so Chromium shapes a sample as one run. The corpus copies stay byte-identical to the fonts the units were built from. The preview box draws with /fonts/browser/after-live-kern.otf, the After font with its rune kern lookup rebuilt from the kern values the rune files on disk resolve to (`KernRoutes.live_font`), so a kern edit shows there before a cycle pass builds it.
+The app's fonts come from /fonts/browser/before.otf and /fonts/browser/after.otf, not from the corpus's fonts/ copies: the server serves each corpus font with a private-use stand-in for the namer dot mapped beside the dot (`namer_dot_stand_in_font`), and the app writes the stand-in where a sample has the dot, so Chromium shapes a sample as one run. Behind each stands /fonts/browser/before-missing.otf or after-missing.otf, which draws a character only the other side's font has as the build's own shaping does, as `.notdef` (`missing_character_font`), where the browser would take it from a font of the system. The corpus copies stay byte-identical to the fonts the units were built from. The preview box draws with /fonts/browser/after-live-kern.otf, the After font with its rune kern lookup rebuilt from the kern values the rune files on disk resolve to (`KernRoutes.live_font`), so a kern edit shows there before a cycle pass builds it.
 
 Livereload reloads no tab on a file change: the server registers one watch that ignores its path (`register_dormant_watch`). The cycle and the accept tell open tabs what changed through livereload's /forcereload with an `ams:` path: `ams:corpus/<generated_at>` after a pass's land moved the served corpus, `ams:assets/<static hash>` after an assets refresh, and `ams:store/<snapshot digest>` after an accept emptied the store. The app's livereload plugin (static/reload-plugin.js) hands the path to the app, which saves, waits while the reader types, and reloads at the same URL hash. A tab also moves when a save's reply or /status names a corpus other than the one it loaded.
 
@@ -18,6 +18,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 from engine.review import landing
 from engine.review.store_lock import LockBusy, store_lock
@@ -37,6 +38,7 @@ __all__ = [
     "ServedCorpus",
     "capabilities_payload",
     "missing_autosave_reply",
+    "missing_character_font",
     "namer_dot_stand_in_font",
     "parse_autosave_payload",
     "receive_autosave",
@@ -55,6 +57,7 @@ RETRY_AFTER_S = 1
 NAMER_DOT = 0x00B7
 NAMER_DOT_STAND_IN = 0xF8FF
 BROWSER_FONT_ROUTE = r"/fonts/browser/(before|after)\.otf"
+MISSING_FONT_ROUTE = r"/fonts/browser/(before|after)-missing\.otf"
 LIVE_KERN_FONT_ROUTE = r"/fonts/browser/after-live-kern\.otf"
 STORE_LOCKED = {
     "ok": False,
@@ -95,6 +98,43 @@ def namer_dot_stand_in_font(source: Path | bytes) -> bytes:
         table.cmap[NAMER_DOT_STAND_IN] = glyph
     buffer = io.BytesIO()
     font.save(buffer)
+    return buffer.getvalue()
+
+
+def missing_character_font(source: Path, other: Path) -> bytes:
+    """Return the bytes of a font that draws every character the font at `other` maps and the one at `source` does not as `source`'s `.notdef`, with its advance.
+
+    A browser takes a character a font does not map, or maps to its first glyph, from the next family, so the drawing has a glyph of its own here, and the app names this font after `source`'s.
+    """
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.ttLib import TTFont
+
+    with TTFont(source) as font, TTFont(other) as another:
+        glyphs = font.getGlyphSet()
+        notdef = font.getGlyphName(0)
+        advance = glyphs[notdef].width
+        missing = sorted(set(another.getBestCmap() or {}) - set(font.getBestCmap() or {}))
+        # fontTools declares no types for a table's fields.
+        head: Any = font["head"]
+        line: Any = font["hhea"]
+        builder = FontBuilder(head.unitsPerEm, isTTF=False)
+        names = [".notdef", "missing"]
+        drawn = {}
+        for name in names:
+            pen = T2CharStringPen(advance, None)
+            glyphs[notdef].draw(pen)
+            drawn[name] = pen.getCharString()
+        builder.setupGlyphOrder(names)
+        builder.setupCharacterMap(dict.fromkeys(missing, "missing"))
+        builder.setupCFF("AMSReviewMissing", {}, drawn, {})
+        builder.setupHorizontalMetrics(dict.fromkeys(names, (advance, 0)))
+        builder.setupHorizontalHeader(ascent=line.ascent, descent=line.descent)
+    builder.setupNameTable({"familyName": "AMS Review Missing", "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    buffer = io.BytesIO()
+    builder.save(buffer)
     return buffer.getvalue()
 
 
@@ -321,6 +361,23 @@ def main() -> None:
             self.set_header("Content-Type", "font/otf")
             self.finish(cached[1])
 
+    class MissingFontHandler(RequestHandler):
+        """Serve the font that draws the characters only the other side's font has (`missing_character_font`), made anew for each request, which a browser makes once a sample holds such a character."""
+
+        def set_default_headers(self) -> None:
+            self.set_header("Cache-Control", "no-store")
+
+        async def get(self, side: str) -> None:
+            fonts = {name: REVIEW_DIR / "fonts" / f"{name}.otf" for name in ("before", "after")}
+            source = fonts.pop(side)
+            (other,) = fonts.values()
+            try:
+                body = await IOLoop.current().run_in_executor(None, missing_character_font, source, other)
+            except FileNotFoundError:
+                raise HTTPError(404) from None
+            self.set_header("Content-Type", "font/otf")
+            self.finish(body)
+
     class LiveKernFontHandler(RequestHandler):
         """Serve the corpus's fonts/after.otf with its rune kern lookup rebuilt from the kern values the rune files on disk resolve to and the namer dot's stand-in mapped (`KernRoutes.live_font`), for the app's preview box. `X-AMS-Kern-Values` says whether it carries the live values or the After font's own, and `X-AMS-Kern-Reason`, percent-encoded, why not; a request whose `If-None-Match` names the answer's ETag gets a 304."""
 
@@ -356,6 +413,7 @@ def main() -> None:
                 *kern.handlers(),
                 (LIVE_KERN_FONT_ROUTE, LiveKernFontHandler),
                 (BROWSER_FONT_ROUTE, BrowserFontHandler),
+                (MISSING_FONT_ROUTE, MissingFontHandler),
             ] + super().get_web_handlers(script)
 
     server = ReviewServer()

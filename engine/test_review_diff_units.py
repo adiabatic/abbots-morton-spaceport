@@ -7,6 +7,7 @@ import dataclasses
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -30,17 +31,23 @@ def _without_tea_extension(spec):
     )
 
 
-def _mini_build(spec, out: Path, inputs: str) -> Path:
-    """Build `spec`'s tables and windows heads into `out` and compile its font there, with an empty kern table beside it."""
+def _mini_build(
+    spec, out: Path, inputs: str, *, beside=(), midword=(), fea: Callable[[list[str]], str] = lambda names: ""
+) -> Path:
+    """Build `spec`'s tables and windows heads into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the features `fea` gives for the font's glyph names, and an empty kern table beside it."""
     out.mkdir(parents=True, exist_ok=True)
     tables, _digests = run_build.build_tables(spec, out, inputs=inputs)
     cell_glyphs = run_build.mint_cell_glyphs(spec, tables)
     bare, copies, ss10_copies = run_build.mint_raw_glyphs(spec)
     curs = {**cell_glyphs, **bare, **copies}
-    plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
+    plan = emit_gsub.emit_gsub(
+        spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies, namer_midword=midword
+    )
+    glyphs = {**curs, **glyph_chain_exec.namer_dot_glyphs(), **{record.name: record for record in beside}}
+    names = sorted({record.name for record in glyphs.values()})
     compile_exec.build_font(
-        {**curs, **glyph_chain_exec.namer_dot_glyphs()},
-        plan.fea_text + "\n" + emit_gpos.emit_gpos(curs, spec=spec),
+        glyphs,
+        plan.fea_text + "\n" + emit_gpos.emit_gpos(curs, spec=spec) + "\n" + fea(names),
         out / "Senior-Regular.otf",
     )
     (out / "kern.tsv").write_text("# kern table\n", encoding="utf-8")
@@ -349,7 +356,7 @@ def test_a_drawing_edit_that_leaves_the_tables_is_a_glyph_unit_over_a_certificat
     out, manifest, units = glyph_corpus
     assert build.check_output_dir(out) == []
     assert manifest["table_rows"] == {}
-    assert manifest["font_changes"] == {"glyphs": {"anchors": 1, "metrics": 1}, "kern": {}}
+    assert manifest["font_changes"] == {"glyphs": {"anchors": 1, "metrics": 1}, "kern": {}, "unshown": []}
     (moved,) = [unit for unit in units if unit["row_key"] == f"glyph {MOVED_GLYPH}: anchors"]
     assert moved["class"] == "glyphs" and moved["kinds"] == ["anchors"] and moved["group"] == "qsDay"
     assert moved["kerning"] is False and moved["no_verdict"] is False
@@ -360,14 +367,16 @@ def test_a_drawing_edit_that_leaves_the_tables_is_a_glyph_unit_over_a_certificat
     assert "cursive anchors changed" in moved["summary"]
 
 
-def test_a_glyph_outside_quikscript_is_shown_by_its_code_point_alone_in_its_own_group(glyph_corpus):
-    """The namer dot is in no Quikscript family, so its unit is in the non-Quikscript group, over U+00B7 alone; its wider advance moves no ink in that text, so the unit is machine-approved."""
+def test_a_glyph_outside_quikscript_that_is_wider_is_shown_twice_by_its_code_point_in_its_own_group(
+    glyph_corpus,
+):
+    """The namer dot is in no Quikscript family, so its unit is in the non-Quikscript group, over U+00B7 twice, where its wider advance moves the second dot, which the owner judges."""
     _out, manifest, units = glyph_corpus
     (dot,) = [unit for unit in units if unit["row_key"] == "glyph periodcentered: metrics"]
-    assert dot["codepoints"] == "00B7" and dot["group"] == "non-quikscript"
-    assert "its code point alone" in dot["explain"]
-    assert dot["ink_identical"] is True and dot["cluster"] is None
-    assert dot["id"] not in manifest["human_unit_ids"]
+    assert dot["codepoints"] == "00B7:00B7" and dot["group"] == "non-quikscript"
+    assert "its code point twice" in dot["explain"]
+    assert dot["ink_identical"] is False and dot["picture_identical"] is False
+    assert dot["id"] in manifest["human_unit_ids"]
 
 
 def _kern_table(rows) -> str:
@@ -397,7 +406,7 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     out = tmp_path / "out"
     manifest = build.build_table_diff(out, taken.directory, new, spec=fixtures.mini_spec())
     assert build.check_output_dir(out) == []
-    assert manifest["font_changes"] == {"glyphs": {}, "kern": {"added": 1}}
+    assert manifest["font_changes"] == {"glyphs": {}, "kern": {"added": 1}, "unshown": []}
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["section"], meta["no_verdict"]) == ("kerning", "no-review-needed", True)
     (unit,) = json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))

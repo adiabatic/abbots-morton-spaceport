@@ -69,7 +69,7 @@
  "machine_approved": {
   "units": 3,
   "rows": 7,
-  "method": "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u2014 the placed ink is identical under every config, so only glyph names differ.",
+  "method": "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u2014 the placed ink is identical and the runs are as wide under every config, so only glyph names differ.",
   "by_class": {
    "glyphs": 2,
    "kerning": 1
@@ -78,12 +78,12 @@
    "ink_identical": {
     "units": 3,
     "rows": 3,
-    "method": "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u2014 the placed ink is identical under every config, so only glyph names differ."
+    "method": "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u2014 the placed ink is identical and the runs are as wide under every config, so only glyph names differ."
    },
    "picture_identical": {
     "units": 0,
     "rows": 0,
-    "method": "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u2014 both fonts paint exactly the same pixels under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement."
+    "method": "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u2014 both fonts paint exactly the same pixels in runs as wide under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement."
    }
   }
  },
@@ -97,16 +97,17 @@
    "added": 2,
    "changed": 1,
    "removed": 1
-  }
+  },
+  "unshown": []
  },
  "classes": [
   {
    "id": "glyphs",
    "title": "Glyphs",
-   "summary": "A glyph draws differently than in the accepted build: its outline, its advance and sidebearing, or its cursive anchors moved, with the tables unchanged.",
+   "summary": "A glyph draws differently than in the accepted build, appeared or went; a character has another glyph; or a pair outside Quikscript is placed or composed differently, with the tables unchanged.",
    "section": "open-questions",
    "no_verdict": false,
-   "why": "Each unit is one glyph both fonts have whose drawing differs, shown in the shortest certificate that settles to it, else its code point alone, else a kerning-inventory text that holds it. Glyphs outside Quikscript are listed under the group non-quikscript.",
+   "why": "Each unit is one glyph whose drawing differs or that only one font has, shown in the shortest certificate that settles to it, else its code point alone, else a kerning-inventory text that holds it, else its letters under the stylistic set that draws it; one character the two fonts give different glyphs; what a stylistic set does to one character; up to eight pairs of characters outside Quikscript that are placed or composed differently, drawn with kerning on; or up to eight texts of three characters in which a rule outside the letters' settling, such as the namer dot's, draws the middle one differently. Glyphs outside Quikscript are listed under the group non-quikscript.",
    "unit_count": 3,
    "row_count": 3,
    "machine_approved_count": 2,

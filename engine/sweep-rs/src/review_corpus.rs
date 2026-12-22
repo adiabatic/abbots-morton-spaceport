@@ -6,7 +6,7 @@
 //!
 //! **Output.** The shards (`units/<class>.json`, each `json.dumps(list, indent=1)` and a newline, staged to `.partial` and renamed), both fonts under `fonts/`, the static app files and, last, `manifest.json`, once every fragment and the manifest's records of them pass the contract check ([`crate::review_check`]); then the `units/*.json` files no class lists are deleted. A corpus that fails the check ends the build with the check's errors, leaving the files written before it and no new manifest. A font or static file already holding the bytes it would get is left in place, and each font and static copy appends what it did to the artifact cycle's counts file for its pass when [`OUTPUT_COUNTS_ENV`] names one, as `output_sink` counts a copy.
 //!
-//! **Answer.** One JSON line, [`ANSWER_FORMAT`]: `{"format", "state": "unspelled"}` when a configuration changed and the request names no spec, which writes nothing, and the caller asks again with the spec; otherwise `{"format", "state": "built", "units", "rows", "batches", "snapshot", "texts", "scan_ms", "threads", "sweep_texts", "pruned"}`: the corpus's totals, the snapshot's digest or null, the texts the scan shaped and its milliseconds, the scan's width, the accept's sweep's texts taken as candidates, and the orphan shards deleted, sorted.
+//! **Answer.** One JSON line, [`ANSWER_FORMAT`]: `{"format", "state": "unspelled"}` when a configuration changed and the request names no spec, which writes nothing, and the caller asks again with the spec; otherwise `{"format", "state": "built", "units", "rows", "batches", "snapshot", "texts", "scan_ms", "threads", "sweep_texts", "pruned", "unshown"}`: the corpus's totals, the snapshot's digest or null, the texts the scan shaped and its milliseconds, the scan's width, the accept's sweep's texts taken as candidates, the orphan shards deleted, sorted, and a line for each difference between the fonts that no unit shows, the manifest's `font_changes.unshown` ([`crate::review_corpus::rest`]).
 //!
 //! **What this refuses.** A sweep record whose key matches but writes its context otherwise than as an integer, which the accept's sweep never writes ([`crate::accept_sweep`]); a snapshot record whose digest, time or configurations are not what a take writes ([`crate::snapshot`]); a snapshot whose certificates and outcomes differ in count where a glyph changed; and what [`crate::review_units`] and [`crate::table_diff`] refuse. A refused input, a file that does not read or write and a corpus that fails its contract check exit 1 with the message that says which.
 
@@ -20,13 +20,16 @@ use sha2::Digest as _;
 
 use crate::pyform::{Json, hex, sha256_hex};
 use crate::review_check::{self, Check};
-use crate::review_fragment::{FragmentMeta, LETTERS, fragment};
-use crate::review_ink::Fonts;
+use crate::review_fragment::{FragmentMeta, LETTERS, fragment, named_glyphs};
+use crate::review_ink::{Fonts, GlyphChange};
 use crate::review_units::{
     Certificate, ConfigCounts, ConfigDiff, Finder, Inventory, InventoryTexts, SETTLED_CONFIGS,
     SpecView, Subject, Text, Unit, certificate_witnesses, config_diff, glyph_units, kern_changes,
     kern_units, merge, read_kern,
 };
+
+mod rest;
+use rest::{Already, GlyphPairs, Rest, code_units, context_units, pair_units, set_units};
 
 /// The value of every request's `format` key, which `review_corpus.REQUEST_FORMAT` writes.
 pub const REQUEST_FORMAT: &str = "ams-review-corpus-request/1";
@@ -72,8 +75,8 @@ const FEATURE_DESCRIPTIONS: [(&str, &str); 6] = [
 ];
 
 /// How each machine check approves a unit, as the manifest's `machine_approved` record states it: ink identity ([`crate::review_ink`]'s placed outlines) and picture identity (its pixel cells).
-const VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u{2014} the placed ink is identical under every config, so only glyph names differ.";
-const PICTURE_VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u{2014} both fonts paint exactly the same pixels under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement.";
+const VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared \u{2014} the placed ink is identical and the runs are as wide under every config, so only glyph names differ.";
+const PICTURE_VERIFICATION_METHOD: &str = "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font \u{2014} both fonts paint exactly the same pixels in runs as wide under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement.";
 
 /// `build._FALLBACK_INDEX` with its commands filled in.
 const FALLBACK_INDEX: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>AMS review corpus (placeholder)</title>\n</head>\n<body>\n<main>\n<h1>AMS review corpus</h1>\n<p>This is the generator's placeholder page: the static app sources were not present under <code>engine/review/static/</code> when this directory was built. The data payload is complete \u{2014} <a href=\"manifest.json\">manifest.json</a> plus the unit shards under <code>units/</code>, and both fonts under <code>fonts/</code>.</p>\n<p>Rebuild with <code>uv run python -m engine.review.build</code>; serve with <code>uv run python -m engine.review.serve</code>.</p>\n</main>\n</body>\n</html>\n";
@@ -106,8 +109,8 @@ const CLASSES: [DiffClass; 5] = [
     DiffClass {
         id: "glyphs",
         title: "Glyphs",
-        summary: "A glyph draws differently than in the accepted build: its outline, its advance and sidebearing, or its cursive anchors moved, with the tables unchanged.",
-        why: "Each unit is one glyph both fonts have whose drawing differs, shown in the shortest certificate that settles to it, else its code point alone, else a kerning-inventory text that holds it. Glyphs outside Quikscript are listed under the group non-quikscript.",
+        summary: "A glyph draws differently than in the accepted build, appeared or went; a character has another glyph; or a pair outside Quikscript is placed or composed differently, with the tables unchanged.",
+        why: "Each unit is one glyph whose drawing differs or that only one font has, shown in the shortest certificate that settles to it, else its code point alone, else a kerning-inventory text that holds it, else its letters under the stylistic set that draws it; one character the two fonts give different glyphs; what a stylistic set does to one character; up to eight pairs of characters outside Quikscript that are placed or composed differently, drawn with kerning on; or up to eight texts of three characters in which a rule outside the letters' settling, such as the namer dot's, draws the middle one differently. Glyphs outside Quikscript are listed under the group non-quikscript.",
         no_verdict: false,
     },
     DiffClass {
@@ -949,13 +952,15 @@ pub(crate) fn sorted_json(value: &Value, out: &mut String) -> Result<(), String>
 
 // ---------------------------------------------------------------- the units
 
-/// What the units' build found beside its units: each configuration's counts, the redrawn glyphs and moved kern pairs by kind, and the scan's texts and time.
+/// What the units' build found beside its units: each configuration's counts, the glyphs that differ and moved kern pairs by kind, what no unit shows ([`Rest::lines`]), the sets that settle nothing and a unit is shown under, with their labels, and the scan's texts and time.
 #[derive(Default)]
 struct Found {
     units: Vec<Unit>,
     counts: Vec<(String, ConfigCounts)>,
     glyphs: BTreeMap<String, usize>,
     kern: BTreeMap<String, usize>,
+    unshown: Vec<String>,
+    sets: Vec<(String, String)>,
     texts: usize,
     scan_ms: u128,
 }
@@ -1058,8 +1063,35 @@ fn find_units(
         finder.scan(workers)?;
         found.scan_ms = started.elapsed().as_millis();
     }
-    let changed_glyphs = fonts.glyph_changes()?;
+    let mut changed_glyphs = fonts.glyph_changes()?;
+    let redrawn = !changed_glyphs.is_empty();
+    let anchors = changed_glyphs
+        .iter()
+        .any(|change| change.differs.contains(&"anchors"));
+    let one_sided = fonts.one_sided()?;
+    for change in changed_glyphs.iter().chain(&one_sided) {
+        for kind in &change.differs {
+            *found.glyphs.entry((*kind).to_owned()).or_default() += 1;
+        }
+    }
+    let lone = !one_sided.is_empty();
+    let named = finder.as_ref().map(Finder::named).unwrap_or_default();
+    changed_glyphs.extend(
+        one_sided
+            .into_iter()
+            .filter(|change| !named.contains(&change.name)),
+    );
+    let rest = if fonts.data(0) == fonts.data(1) {
+        None
+    } else {
+        Some(Rest::open(&fonts)?)
+    };
+    let sets = rest
+        .as_ref()
+        .map(|rest| rest.sets(&universe))
+        .unwrap_or_default();
     let mut extra: Vec<Unit> = Vec::new();
+    let mut renamed: Vec<String> = Vec::new();
     if !changed_glyphs.is_empty() {
         let mut before: Vec<(String, Vec<Certificate>)> = Vec::new();
         for config in &snapshot.configs {
@@ -1067,13 +1099,32 @@ fn find_units(
         }
         let mut certificates = certificate_witnesses(&before, "before");
         certificates.extend(certificate_witnesses(&new_outcomes, "after"));
-        extra.extend(glyph_units(
+        let units = glyph_units(
             &changed_glyphs,
             &fonts,
             &universe,
+            &sets,
             &certificates,
             &inventory_texts,
-        )?);
+        )?;
+        let (units, pairs) = without_renames(units);
+        renamed = pairs;
+        extra.extend(units);
+    }
+    let mut groups: Vec<HashSet<String>> = Vec::new();
+    let mut kerned = GlyphPairs::new();
+    let mut recoded = false;
+    if let Some(rest) = &rest {
+        let codes = code_units(&fonts, &universe)?;
+        recoded = !codes.is_empty();
+        extra.extend(codes);
+        extra.extend(set_units(&fonts, &sets)?);
+        let pairs = pair_units(&fonts, rest, &universe)?;
+        let contexts = context_units(&fonts, rest, &universe)?;
+        extra.extend(pairs.units.into_iter().chain(contexts.units));
+        groups.extend(pairs.groups.into_iter().chain(contexts.groups));
+        // Only a pair shaped with kerning on shows how two glyphs are kerned, so the contexts' pairs are left out.
+        kerned = pairs.pairs;
     }
     let kern_rows = |path: &Path| {
         read_text(path)
@@ -1094,11 +1145,6 @@ fn find_units(
         inventory.as_ref(),
         &new_rows,
     ));
-    for change in &changed_glyphs {
-        for kind in &change.differs {
-            *found.glyphs.entry((*kind).to_owned()).or_default() += 1;
-        }
-    }
     for (change, _, _) in &changed_kern {
         *found.kern.entry(change.bucket().to_owned()).or_default() += 1;
     }
@@ -1110,10 +1156,101 @@ fn find_units(
         }
         None => found.units = merge(extra),
     }
+    if let Some(rest) = &rest {
+        groups.extend(shown_glyphs(&found.units, &fonts)?);
+        let already = Already {
+            rows: found
+                .counts
+                .iter()
+                .any(|(_, counts)| !counts.settlement.is_empty() || !counts.joins.is_empty()),
+            kern_rows: !changed_kern.is_empty(),
+            redrawn: redrawn || lone || recoded,
+            anchors,
+            shown: groups,
+            pairs: kerned,
+            renamed,
+        };
+        found.unshown = rest.lines(&already, &universe)?;
+        let used: Vec<String> = sets
+            .into_iter()
+            .filter(|set| found.units.iter().any(|unit| unit.configs.contains(set)))
+            .collect();
+        found.sets = rest.labels(&used);
+    }
     Ok(Some((found, fonts)))
 }
 
-/// The rows a unit stands for, for its class's `row_count`: each changed table row by configuration, each redrawn glyph and each kern pair.
+/// The units less the pairs of them that are one glyph renamed, each half with no text and drawn as the other, and those pairs as a line names them.
+fn without_renames(units: Vec<Unit>) -> (Vec<Unit>, Vec<String>) {
+    let lone = |unit: &Unit, kind: &str| match &unit.subject {
+        Subject::Glyph(glyph) if unit.text.is_none() && glyph.differs == [kind] => {
+            Some(glyph.clone())
+        }
+        _ => None,
+    };
+    let mut added: Vec<(usize, GlyphChange)> = units
+        .iter()
+        .enumerate()
+        .filter_map(|(at, unit)| lone(unit, "added").map(|glyph| (at, glyph)))
+        .collect();
+    let mut dropped: HashSet<usize> = HashSet::new();
+    let mut renamed = Vec::new();
+    for (at, unit) in units.iter().enumerate() {
+        let Some(old) = lone(unit, "removed") else {
+            continue;
+        };
+        if let Some(twin) = added.iter().position(|(_, new)| new.new == old.old) {
+            let (other, new) = added.remove(twin);
+            dropped.extend([at, other]);
+            renamed.push(format!("{} -> {}", old.name, new.name));
+        }
+    }
+    let kept = units
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| !dropped.contains(at))
+        .map(|(_, unit)| unit)
+        .collect();
+    (kept, renamed)
+}
+
+/// The glyphs each unit shows, as [`Already::shown`] lists them: each member's named glyphs, and under each configuration the glyphs its text's runs hold, with a set that settles nothing also the ones the text holds with it off and the ones its code points have.
+fn shown_glyphs(units: &[Unit], fonts: &Fonts) -> Result<Vec<HashSet<String>>, String> {
+    let mut groups: Vec<HashSet<String>> = Vec::new();
+    let characters = [fonts.characters(0)?, fonts.characters(1)?];
+    for unit in units {
+        for part in unit.parts() {
+            for (name, _) in named_glyphs(&part.subject) {
+                groups.push(HashSet::from([name.to_owned()]));
+            }
+        }
+        let Some(text) = &unit.text else { continue };
+        let mut distinct: BTreeSet<BTreeSet<String>> = BTreeSet::new();
+        for config in &unit.configs {
+            let mut held: BTreeSet<String> = BTreeSet::new();
+            let settles = SETTLED_CONFIGS.contains(&config.as_str());
+            let shaped = [config.as_str(), "default"];
+            for config in &shaped[..if settles { 1 } else { 2 }] {
+                let runs = fonts.runs(text, config, unit.kerning())?;
+                held.extend(
+                    runs.iter()
+                        .flat_map(|run| run.names.iter().map(|&id| fonts.name(id).to_owned())),
+                );
+            }
+            if !settles {
+                held.extend(characters.iter().flat_map(|side| {
+                    text.iter()
+                        .filter_map(|point| side.points.get(point).cloned())
+                }));
+            }
+            distinct.insert(held);
+        }
+        groups.extend(distinct.into_iter().map(|held| held.into_iter().collect()));
+    }
+    Ok(groups)
+}
+
+/// The rows a unit stands for, for its class's `row_count`: each changed table row by configuration, each glyph that differs, each other change of the font and each kern pair.
 fn unit_rows(unit: &Unit, rows: &mut HashSet<(String, &'static str, String)>) {
     for (config, entries) in &unit.rows {
         for entry in entries {
@@ -1124,6 +1261,9 @@ fn unit_rows(unit: &Unit, rows: &mut HashSet<(String, &'static str, String)>) {
         match &part.subject {
             Subject::Glyph(glyph) => {
                 rows.insert(("font".to_owned(), "glyph", glyph.name.clone()));
+            }
+            Subject::Shown(shown) => {
+                rows.insert(("font".to_owned(), "shown", shown.what.clone()));
             }
             Subject::Kern(kern) => {
                 rows.insert((
@@ -1311,6 +1451,13 @@ fn write_corpus(
         FEATURE_DESCRIPTIONS
             .iter()
             .map(|(tag, text)| ((*tag).to_owned(), Json::str(*text)))
+            .chain(
+                found
+                    .sets
+                    .iter()
+                    .filter(|(tag, _)| FEATURE_DESCRIPTIONS.iter().all(|(known, _)| known != tag))
+                    .map(|(tag, text)| (tag.clone(), Json::str(text))),
+            )
             .collect(),
     );
     let batch_value = Json::int(batch_size);
@@ -1590,6 +1737,7 @@ fn write_corpus(
             Json::Map(vec![
                 ("glyphs".into(), counts_of(&found.glyphs)),
                 ("kern".into(), counts_of(&found.kern)),
+                ("unshown".into(), Json::strs(&found.unshown)),
             ]),
         ),
         ("classes".into(), Json::List(classes_meta)),
@@ -1628,6 +1776,7 @@ fn write_corpus(
         ("threads".into(), Json::int(workers)),
         ("sweep_texts".into(), Json::int(sweep_texts)),
         ("pruned".into(), Json::strs(&pruned)),
+        ("unshown".into(), Json::strs(&found.unshown)),
     ]))
 }
 

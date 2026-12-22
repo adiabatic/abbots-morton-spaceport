@@ -6,13 +6,13 @@
 //!
 //! **Outlines.** A glyph's outline is the sequence fontTools' `DecomposingRecordingPen` records from its charstring ([`crate::review_outline`], which says what it refuses): `moveTo`, `lineTo` and `curveTo` with their points, and `closePath`, every point a whole number. An outline is keyed ([`Fonts::shape_key`]) as its shape (the outline moved so its least x and least y are 0) and that origin; an outline with no point is its own shape at the origin, and a glyph that draws nothing has no shape at all and puts down no ink. Two glyphs draw alike when their shapes and origins are equal.
 //!
-//! **Ink.** A run's ink is a piece for each glyph with a shape, in run order: its shape, its x (the pen position, which each glyph's x advance moves, plus the glyph's x offset and its shape's origin x), its y (the y offset plus the origin y), and its origin x. A text's ink is identical under a configuration ([`Fonts::ink_identical`]) when both fonts' pieces, read without their origins, are the same multiset. [`Fonts::config_diff`] gives the ink delta: the identity delta for identical ink; else, where every piece of both runs has a picture (its shape filled on the 50-unit pixel grid under nonzero winding at a placement on the grid, [`rectilinear_cells`]; a shape that draws no point is an empty picture), the pixel delta of the two runs' unions ([`picture_diff`]), with the longest tail of pieces whose after union is the before union moved by whole columns put back and that move the shift; and otherwise the outline delta, the pieces only one run has once the common prefix and the common uniformly shifted suffix are stripped. A delta's digest is `d-` and the first twelve hexadecimal digits of the SHA-1 of its `repr` ([`Delta::digest`]).
+//! **Ink.** A run's ink is a piece for each glyph with a shape, in run order: its shape, its x (the pen position, which each glyph's x advance moves, plus the glyph's x offset and its shape's origin x), its y (the y offset plus the origin y), and its origin x. A text's ink is identical under a configuration ([`Fonts::ink_identical`]) when both fonts' pieces, read without their origins, are the same multiset and their runs are as wide, so an advance that moves nothing in the text itself, a last glyph's, still differs. [`Fonts::config_diff`] gives the ink delta: the identity delta for identical ink; else, where every piece of both runs has a picture (its shape filled on the 50-unit pixel grid under nonzero winding at a placement on the grid, [`rectilinear_cells`]; a shape that draws no point is an empty picture), the pixel delta of the two runs' unions ([`picture_diff`]), with the longest tail of pieces whose after union is the before union moved by whole columns put back and that move the shift; and otherwise the outline delta, the pieces only one run has once the common prefix and the common uniformly shifted suffix are stripped. A delta's digest is `d-` and the first twelve hexadecimal digits of the SHA-1 of its `repr` ([`Delta::digest`]).
 //!
 //! **Pictures.** What one run draws ([`Fonts::picture_digest`]) is the SHA-256 of the `repr` of its ink and its width, the sum of its glyphs' x advances: the sorted grid cells its pieces fill together where every piece has a picture, and otherwise its pieces' shapes, each with its x and y, sorted. A run's glyph names, and which glyph draws which cell, are not in it.
 //!
-//! **Glyph facts.** A glyph's facts are its outline, its `hmtx` advance and left side bearing, and its cursive-attachment records: for each format 1 subtable of every GPOS lookup of type 3, an extension's included, whose lookup the `kern` feature alone does not reach (through the lookups a contextual rule of any format invokes), the entry and exit anchor of each glyph its coverage lists. [`Fonts::glyph_changes`] lists the glyphs both orders name whose outline, metrics or anchors (each glyph's distinct (entry, exit) pairs, without the lookup each sits in, sorted by `repr`) differ, sorted by name, each with the SHA-256 of the `repr` of its facts in each font; two font files with the same bytes have none.
+//! **Glyph facts.** A glyph's facts are its outline, its `hmtx` advance and left side bearing, and its cursive-attachment records: for each format 1 subtable of every GPOS lookup of type 3, an extension's included, whose lookup the `kern` feature alone does not reach (through the lookups a contextual rule of any format invokes), the entry and exit anchor of each glyph its coverage lists. [`Fonts::one_sided`] lists the glyphs one order alone names, as `added` or `removed`, with no digest on the side that lacks it. [`Fonts::glyph_changes`] lists the glyphs both orders name whose outline, metrics or anchors (each glyph's distinct (entry, exit) pairs, without the lookup each sits in, sorted by `repr`) differ, sorted by name, each with the SHA-256 of the `repr` of its facts in each font; two font files with the same bytes have none.
 //!
-//! **The character map.** [`Fonts::cmap_texts`] reads each font's best character map as `TTFont.getBestCmap` picks it, the first of (3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1) and (0, 0) the font holds, as fontTools decodes its format 4 or 12 subtable (a format 4 subtable's last segment left out, and a code a glyph index array maps to 0 kept, mapped to `.notdef`). A best subtable of any other format, and a glyph id past the order, are errors.
+//! **The character map.** [`Fonts::characters`] and [`Fonts::cmap_texts`] read each font's best character map as `TTFont.getBestCmap` picks it, the first of (3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1) and (0, 0) the font holds, as fontTools decodes its format 4 or 12 subtable (a format 4 subtable's last segment left out, and a code a glyph index array maps to 0 kept, mapped to `.notdef`). A best subtable of any other format, and a glyph id past the order, are errors. A format 14 subtable gives the variation sequences, each with the glyph it names or, for a default one, none ([`Characters::sequences`]). [`Fonts::character_maps`] reads every other subtable, by its platform and encoding, for the comparison of the fonts' tables ([`crate::review_corpus::rest`]).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -263,8 +263,22 @@ pub struct Fonts {
     intern: RefCell<Intern>,
     runs: RefCell<HashMap<RunKey, Rc<[Run; 2]>>>,
     features: RefCell<HashMap<(String, bool), Rc<hb::Features>>>,
-    facts: RefCell<[Option<Rc<HashMap<String, Facts>>>; 2]>,
+    facts: RefCell<[Option<SideFacts>; 2]>,
+    characters: RefCell<[Option<Rc<Characters>>; 2]>,
 }
+
+/// Every glyph's facts in one font, by its name.
+type SideFacts = Rc<HashMap<String, Facts>>;
+
+/// What one font's character map gives: each code point's glyph, and each variation sequence's, none for one that keeps its base's.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Characters {
+    pub points: BTreeMap<u32, String>,
+    pub sequences: BTreeMap<(u32, u32), Option<String>>,
+}
+
+/// A font's character maps but the variation sequences, each by its platform and encoding.
+pub type CharacterMaps = BTreeMap<(u16, u16), BTreeMap<u32, String>>;
 
 /// The features a configuration turns on: none for `default`, else each `+`-joined tag once, in order.
 pub fn features_for(config: &str) -> Vec<String> {
@@ -397,11 +411,17 @@ impl Fonts {
             runs: RefCell::new(HashMap::new()),
             features: RefCell::new(HashMap::new()),
             facts: RefCell::new([None, None]),
+            characters: RefCell::new([None, None]),
         })
     }
 
     pub fn path(&self, side: usize) -> &Path {
         &self.sides[side].path
+    }
+
+    /// One font file's bytes.
+    pub fn data(&self, side: usize) -> &[u8] {
+        &self.sides[side].data
     }
 
     pub fn order(&self, side: usize) -> &[String] {
@@ -482,6 +502,37 @@ impl Fonts {
         ]);
         self.runs.borrow_mut().insert(key, Rc::clone(&runs));
         Ok(runs)
+    }
+
+    /// `text` shaped in both fonts as [`Fonts::runs`] shapes it, and not kept, for a probe of many texts.
+    pub fn shape(&self, text: &[u32], config: &str, kerning: bool) -> Result<[Run; 2], String> {
+        let features = self.features(config, kerning)?;
+        Ok([
+            self.shape_side(0, text, &features)?,
+            self.shape_side(1, text, &features)?,
+        ])
+    }
+
+    /// Where a run places each glyph: its x and y offset, and its advance less the glyph's own.
+    pub fn placement(&self, side: usize, run: &Run) -> Result<Vec<(i64, i64, i64)>, String> {
+        let facts = self.side_facts(side)?;
+        run.names
+            .iter()
+            .zip(&run.positions)
+            .map(|(&name, &(x, y, advance))| {
+                let own = facts
+                    .get(self.name(name))
+                    .and_then(|facts| facts.metrics)
+                    .map_or(0, |(advance, _)| advance);
+                Ok((i64::from(x), i64::from(y), i64::from(advance) - own))
+            })
+            .collect()
+    }
+
+    /// How much wider the new font's run of `text` is than the accepted one's.
+    pub fn width_delta(&self, text: &[u32], config: &str, kerning: bool) -> Result<i64, String> {
+        let runs = self.runs(text, config, kerning)?;
+        Ok(width(&runs[1]) - width(&runs[0]))
     }
 
     /// A glyph's outline in one font.
@@ -573,7 +624,7 @@ impl Fonts {
         Ok([self.run_ink(0, &runs[0])?, self.run_ink(1, &runs[1])?])
     }
 
-    /// Whether both fonts put the same ink in the same places under every configuration.
+    /// Whether both fonts put the same ink in the same places, in runs as wide, under every configuration.
     pub fn ink_identical(
         &self,
         text: &[u32],
@@ -582,14 +633,16 @@ impl Fonts {
     ) -> Result<bool, String> {
         for config in configs {
             let [before, after] = self.ink_pair(text, config, kerning)?;
-            if Self::sorted_pieces(&before) != Self::sorted_pieces(&after) {
+            if Self::sorted_pieces(&before) != Self::sorted_pieces(&after)
+                || self.width_delta(text, config, kerning)? != 0
+            {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    /// Whether every configuration's delta is the identity.
+    /// Whether every configuration's delta is the identity and its runs are as wide.
     pub fn picture_identical(
         &self,
         text: &[u32],
@@ -597,7 +650,9 @@ impl Fonts {
         kerning: bool,
     ) -> Result<bool, String> {
         for config in configs {
-            if !self.config_diff(text, config, kerning)?.is_identity() {
+            if !self.config_diff(text, config, kerning)?.is_identity()
+                || self.width_delta(text, config, kerning)? != 0
+            {
                 return Ok(false);
             }
         }
@@ -662,13 +717,8 @@ impl Fonts {
                 DeltaPart::Outlines(outlines)
             }
         };
-        let width = run
-            .positions
-            .iter()
-            .map(|&(_, _, advance)| i64::from(advance))
-            .sum();
         Ok(sha256_hex(
-            Py::pair(ink.py(), Py::Int(width)).repr()?.as_bytes(),
+            Py::pair(ink.py(), Py::Int(width(run))).repr()?.as_bytes(),
         ))
     }
 
@@ -820,8 +870,76 @@ impl Fonts {
         Ok(changes)
     }
 
+    /// Every glyph one font alone names, sorted by name, each `added` or `removed` and with its facts' digest in the font that has it and an empty one for the other.
+    pub fn one_sided(&self) -> Result<Vec<GlyphChange>, String> {
+        let facts = [self.side_facts(0)?, self.side_facts(1)?];
+        let mut changes = Vec::new();
+        for (side, kind) in ["removed", "added"].into_iter().enumerate() {
+            for (name, held) in facts[side].iter() {
+                if facts[1 - side].contains_key(name) {
+                    continue;
+                }
+                let digest = held.digest()?;
+                let (old, new) = if side == 0 {
+                    (digest, String::new())
+                } else {
+                    (String::new(), digest)
+                };
+                changes.push(GlyphChange {
+                    name: name.clone(),
+                    old,
+                    new,
+                    differs: vec![kind],
+                });
+            }
+        }
+        changes.sort_unstable();
+        Ok(changes)
+    }
+
+    /// What one font's best character map and its variation sequences give, read once.
+    pub fn characters(&self, side: usize) -> Result<Rc<Characters>, String> {
+        if let Some(found) = &self.characters.borrow()[side] {
+            return Ok(Rc::clone(found));
+        }
+        let held = &self.sides[side];
+        let mut found = Characters::default();
+        for (code, gid) in best_cmap(held)? {
+            found.points.insert(code, held.order[gid as usize].clone());
+        }
+        found.sequences = variation_sequences(held)?;
+        let found = Rc::new(found);
+        self.characters.borrow_mut()[side] = Some(Rc::clone(&found));
+        Ok(found)
+    }
+
+    /// Every character map of one font but its variation sequences.
+    pub fn character_maps(&self, side: usize) -> Result<CharacterMaps, String> {
+        let held = &self.sides[side];
+        let shown = held.path.display();
+        let font = FontRef::new(&held.data).map_err(|error| format!("{shown}: {error}"))?;
+        let cmap = font
+            .cmap()
+            .map_err(|error| format!("{shown}: the cmap table: {error}"))?;
+        let mut maps = CharacterMaps::new();
+        for record in cmap.encoding_records() {
+            let subtable = record
+                .subtable(cmap.offset_data())
+                .map_err(|error| format!("{shown}: a cmap subtable: {error}"))?;
+            if matches!(subtable, CmapSubtable::Format14(_)) {
+                continue;
+            }
+            let mut points = BTreeMap::new();
+            for (code, gid) in decoded_cmap(held, &subtable)? {
+                points.insert(code, held.order[gid as usize].clone());
+            }
+            maps.insert((record.platform_id() as u16, record.encoding_id()), points);
+        }
+        Ok(maps)
+    }
+
     /// Every glyph's facts in one font, read once.
-    fn side_facts(&self, side: usize) -> Result<Rc<HashMap<String, Facts>>, String> {
+    fn side_facts(&self, side: usize) -> Result<SideFacts, String> {
         if let Some(found) = &self.facts.borrow()[side] {
             return Ok(Rc::clone(found));
         }
@@ -873,7 +991,7 @@ pub fn spelled(text: &[u32]) -> String {
     parts.join(" ")
 }
 
-/// One glyph both fonts have that draws differently: its name, its facts' digest in each font, and what differs, of `outline`, `metrics` and `anchors`, in that order.
+/// One glyph that draws differently, or that one font alone has: its name, its facts' digest in each font, empty for a font without it, and what differs, of `outline`, `metrics` and `anchors`, in that order, or `added` or `removed` alone.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GlyphChange {
     pub name: String,
@@ -1083,6 +1201,54 @@ fn cursive_anchors(
     Ok(anchors)
 }
 
+/// A run's width, the sum of its advances.
+fn width(run: &Run) -> i64 {
+    run.positions
+        .iter()
+        .map(|&(_, _, advance)| i64::from(advance))
+        .sum()
+}
+
+/// The variation sequences of a font's format 14 subtables: a default one keeps its base's glyph, and any other names its own.
+fn variation_sequences(side: &Side) -> Result<BTreeMap<(u32, u32), Option<String>>, String> {
+    let shown = side.path.display();
+    let font = FontRef::new(&side.data).map_err(|error| format!("{shown}: {error}"))?;
+    let cmap = font
+        .cmap()
+        .map_err(|error| format!("{shown}: the cmap table: {error}"))?;
+    let error = |error: read_fonts::ReadError| format!("{shown}: a cmap subtable: {error}");
+    let mut found = BTreeMap::new();
+    for record in cmap.encoding_records() {
+        let CmapSubtable::Format14(table) = record.subtable(cmap.offset_data()).map_err(error)?
+        else {
+            continue;
+        };
+        for selector in table.var_selector() {
+            let code = selector.var_selector().to_u32();
+            if let Some(ranges) = selector.default_uvs(table.offset_data()) {
+                for range in ranges.map_err(error)?.ranges() {
+                    let start = range.start_unicode_value().to_u32();
+                    for base in start..=start + u32::from(range.additional_count()) {
+                        found.insert((base, code), None);
+                    }
+                }
+            }
+            if let Some(mappings) = selector.non_default_uvs(table.offset_data()) {
+                for mapping in mappings.map_err(error)?.uvs_mapping() {
+                    let gid = mapping.glyph_id();
+                    let name = side.order.get(usize::from(gid)).ok_or_else(|| {
+                        format!(
+                            "{shown}: a variation sequence names glyph {gid}, past the glyph order"
+                        )
+                    })?;
+                    found.insert((mapping.unicode_value().to_u32(), code), Some(name.clone()));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// The best character map's (code, glyph id) pairs, as fontTools decodes it ([`Fonts::cmap_texts`]); a later pair for a code overrides an earlier one.
 fn best_cmap(side: &Side) -> Result<Vec<(u32, u32)>, String> {
     const PREFERENCES: [(u16, u16); 8] = [
@@ -1111,6 +1277,12 @@ fn best_cmap(side: &Side) -> Result<Vec<(u32, u32)>, String> {
     let subtable = record
         .subtable(cmap.offset_data())
         .map_err(|error| format!("{shown}: a cmap subtable: {error}"))?;
+    decoded_cmap(side, &subtable)
+}
+
+/// A format 4 or 12 subtable's (code, glyph id) pairs, by code.
+fn decoded_cmap(side: &Side, subtable: &CmapSubtable<'_>) -> Result<Vec<(u32, u32)>, String> {
+    let shown = side.path.display();
     let mut codes: BTreeMap<u32, u32> = BTreeMap::new();
     match subtable {
         CmapSubtable::Format4(table) => {
@@ -1164,7 +1336,7 @@ fn best_cmap(side: &Side) -> Result<Vec<(u32, u32)>, String> {
         }
         _ => {
             return Err(format!(
-                "{shown}: the best cmap subtable is in a format the review corpus does not read"
+                "{shown}: a cmap subtable the review corpus reads is in a format it does not read"
             ));
         }
     }
@@ -1614,6 +1786,34 @@ mod tests {
             assert_eq!(
                 run_cells(&fonts, side, &OVERLAP_TEXT, "default").as_ref(),
                 Some(&picture)
+            );
+        }
+    }
+
+    /// The same picture in a wider run is a change: what follows ·B lands a column later, so neither check approves it, though the delta is the identity.
+    #[test]
+    fn neither_identity_holds_for_a_run_that_is_wider() {
+        let default = configs(&["default"]);
+        for before in ["overlap-before.otf", "overlap-after.otf"] {
+            let fonts = open(&ink_font(before), &ink_font("overlap-wider.otf"));
+            assert!(
+                fonts
+                    .config_diff(&OVERLAP_TEXT, "default", false)
+                    .expect("shapes")
+                    .is_identity(),
+                "{before}"
+            );
+            assert_eq!(
+                fonts.width_delta(&OVERLAP_TEXT, "default", false),
+                Ok(PIXEL)
+            );
+            assert_eq!(
+                fonts.ink_identical(&OVERLAP_TEXT, &default, false),
+                Ok(false)
+            );
+            assert_eq!(
+                fonts.picture_identical(&OVERLAP_TEXT, &default, false),
+                Ok(false)
             );
         }
     }

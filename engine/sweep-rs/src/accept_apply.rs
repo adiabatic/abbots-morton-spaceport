@@ -410,7 +410,7 @@ fn plan_lines(
         .parent()
         .unwrap_or_else(|| Path::new(""))
         .join(KEPT_STORE);
-    vec![
+    let mut lines = vec![
         sweep_line(request),
         format!(
             "take a snapshot of {} (tables {}) into {}, make it current{kept}",
@@ -434,7 +434,47 @@ fn plan_lines(
             thousands(i64::try_from(records).expect("a count"))
         ),
         "tell the open review tabs to reload onto the empty store, when this checkout's review server listens".to_owned(),
-    ]
+    ];
+    lines.extend(if request.retake && !shows_the_font(request, &corpus.manifest) {
+        vec![
+            "accept whatever differs between the fonts that no unit shows, which this corpus does not list, since it shows another font than the build's".to_owned(),
+        ]
+    } else {
+        unshown_lines(&corpus.manifest)
+    });
+    lines
+}
+
+/// Whether the corpus's after font is the build's, which a retake does not require.
+fn shows_the_font(request: &Request, manifest: &Json) -> bool {
+    let built = std::fs::read(Path::new(&request.tables).join(snapshot::FONT_NAME));
+    built.is_ok_and(|built| shown_build(manifest).font == Some(pyform::sha256_hex(&built)))
+}
+
+/// What the accept says of the differences between the two fonts that no unit of the corpus shows, the manifest's `font_changes.unshown` ([`crate::review_corpus::rest`]): nothing where there is none.
+fn unshown_lines(manifest: &Json) -> Vec<String> {
+    let Some(unshown) = manifest
+        .get("font_changes")
+        .and_then(|changes| changes.get("unshown"))
+        .and_then(Json::as_list)
+    else {
+        return vec![
+            "accept whatever differs between the fonts that no unit shows, which this corpus does not list".to_owned(),
+        ];
+    };
+    if unshown.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "accept with the units {} between the fonts that no unit shows:",
+        if unshown.len() == 1 {
+            "1 difference".to_owned()
+        } else {
+            format!("{} differences", unshown.len())
+        }
+    )];
+    lines.extend(unshown.iter().map(|line| format!("  {}", line.py_str())));
+    lines
 }
 
 /// The dry run's reading: the store's refusal or the verdicts', the retake's span line, and the plan's lines.

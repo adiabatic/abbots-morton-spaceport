@@ -6,16 +6,16 @@
 //! - A join unit is one changed join row ([`JoinChange`]): its left and right cells, and the junction and extension each table gives the pair, none on a side whose table lacks the pair.
 //! - A quiet unit stands for a letter whose settlement rows changed under a configuration where no candidate text shows it settled differently. It is machine-approved when every candidate draws alike in both fonts or differs only where another glyph's name differs, which is that glyph's own change; otherwise it is a human unit over the shortest text whose ink differs with every glyph name alike.
 //! - A provenance unit stands for a letter whose rows differ only in the records they credit, and takes no verdict.
-//! - A glyph unit is one glyph both fonts have that draws differently ([`GlyphChange`]): its decomposed outline, its advance and left side bearing, or its cursive anchors. A bitmap, anchor or advance edit leaves the settlement and join tables as they were, so only this kind shows it. A glyph only one font has is the row diff's to show: a stance rename shows there as removed and added rows whose drawings match, which the ink check approves. The glyphs outside Quikscript count too, a Latin glyph's edit being as visible as a letter's.
+//! - A glyph unit is one glyph that draws differently, or that one font alone has and no cell change, join row or changed text of another unit shows ([`GlyphChange`]): its decomposed outline, its advance and left side bearing, or its cursive anchors. A bitmap, anchor or advance edit leaves the settlement and join tables as they were, so only this kind shows it. A stance rename shows as removed and added rows whose drawings match, which the ink check approves, and a renamed glyph that draws as before and is in no text is counted and not a unit ([`Finder::units`]'s caller, `find_units` in `review_corpus.rs`). A code point's, a set's or a Latin pair's change is a glyph unit too, of its own subject ([`Shown`]). The glyphs outside Quikscript count too, a Latin glyph's edit being as visible as a letter's.
 //! - A kern unit is one facing pair whose kern value moved ([`KernChange`]). It is drawn with kerning on ([`Unit::kerning`]) and takes no verdict: the kerning view (`#view=kern`) is where kern values are authored and judged.
 //!
 //! **Input.** Each configuration whose rows changed comes from the table diff ([`crate::table_diff`]) as its settlement and join entries and both tables' certificates ([`ConfigDiff`], read by [`config_diff`]). [`Finder::add_config`] counts its rows, keeps its settlement entries by letter (an input's base label, the label up to its first dot) and each letter's buckets, and queues its part of the candidate scan: its changed letters in the order their first entry lists them, each with its spelling ([`SpecView::spelled`]) and its rules' certificate texts in either table, shortest first; the accept's sweep's texts under it; and its join rows, each with its cells' spellings and the kerning inventory's shortest text whose run in the new font holds the pair, where the new table holds it. [`Finder::scan`] writes one request (the document [`crate::review_scan`] specifies), reads it as the scan reads every request ([`review_scan::parse_request`]), and runs it in this process ([`review_scan::run`]), its fonts' glyphs drawing alike or not as [`Fonts::unlike`] reads them.
 //!
 //! **The fold** ([`Finder::units`]). The cell changes, in (rune, old, new) order, each folded over the configurations whose candidates showed it ([`cover`]: of the texts the remaining configurations found, the first sixteen by (length, code points), the one that shows the change under the most remaining configurations, the first on a tie; a configuration whose own shortest texts do not hold a text is asked whether the text's two runs show the change); then the quiet letters, by rune, grouped by their text (the unattributed text, or else the first of the quiet certificate, the quiet text, the least certificate and the spelling), the attributed first; then the letters whose rows changed only in the records they credit, by rune, grouped by their shortest new certificate or spelling; then the join rows, by (left, right, `repr` of the old value, `repr` of the new), each folded over the configurations its text holds the pair under, then a unit with no text for the configurations no text was found for. A unit's configurations are listed in the settled configurations' order.
 //!
-//! **Merge** ([`merge`]). Join, settlement and glyph units with one text under one configuration set become one unit, and kern units with one text and configuration set become one among themselves; a quiet or provenance unit and a unit with no text stay as they are. A merged unit's members are ordered by kind (join, settlement, glyph, kern) and then by what each is ([`Subject::key`]); it takes the first member's kind, subject, configurations, text and how its text was found, the union of the members' kinds, sorted, each configuration's rows once each by (table, bucket, label) in the members' order, the first left glyph a member names, and every member's records once each.
+//! **Merge** ([`merge`]). Join, settlement and glyph units with one text under one configuration set become one unit, and kern units with one text and configuration set become one among themselves; a quiet or provenance unit and a unit with no text stay as they are. A merged unit's members are ordered by kind (join, settlement, glyph, kern) and then by what each is ([`Subject::key`]); it takes the first member's kind, subject, configurations, text and how its text was found, the union of the members' kinds, sorted, each configuration's rows once each by (table, bucket, label) in the members' order, the first left glyph a member names, and every member's records once each, and no machine check approves it where none may approve a member ([`Unit::unattributed`]).
 //!
-//! **Glyph units** ([`glyph_units`]), over each glyph [`crate::review_ink::Fonts::glyph_changes`] lists: the first of its side's eight shortest certificates (by length, code points, configuration and side) whose run in its side's font holds the glyph; else a code point either font's character map maps to it, alone, the lowest first, whose run holds it under some configuration; else the first of the kerning inventory's eight shortest texts holding it whose run holds it; listed under every configuration whose run of the text holds it in either font. Else its rune's letters alone under the overlay (`ss10`), when a run of them there holds it; else a unit with no text under every configuration.
+//! **Glyph units** ([`glyph_units`]), over each glyph [`crate::review_ink::Fonts::glyph_changes`] lists: the first of its side's eight shortest certificates (by length, code points, configuration and side) whose run in its side's font holds the glyph; else a code point either font's character map maps to it, alone, the lowest first, whose run holds it under some configuration, written twice where the glyph's advance or bearing differs, so the text shows where the next one lands; else the first of the kerning inventory's eight shortest texts holding it whose run holds it; listed under every configuration whose run of the text holds it in either font. Else, under each set that settles nothing ([`crate::review_corpus::rest::Rest::sets`]), its rune's letters alone, then after a ZWNJ, then the eight shortest certificates of the glyph it is a copy of, its name less the set's suffix, the first whose run under the set holds it; else a unit with no text under every configuration.
 //!
 //! **Kern units** ([`kern_changes`], [`kern_units`]). Two `kern.tsv` tables are diffed by (leading side, following side): every pair whose value differs, a pair one table lacks counting as 0. A changed pair's text is the kerning inventory's witness of its pair where the inventory's pairs are the new table's rows side for side, else its two runes' letters; its configurations are the settled ones its row names, or `default`.
 //!
@@ -43,9 +43,6 @@ const FOLD_CANDIDATES: usize = 16;
 
 /// How many of a glyph's shortest certificates, or kerning-inventory texts, are shaped.
 const GLYPH_TRIES: usize = 8;
-
-/// The overlay configuration, the last a glyph unit's text is looked for under ([`glyph_units`]).
-pub const OVERLAY: &str = "ss10";
 
 /// The kind a substitution unit carries when its letter's own rows did not change, one of the kinds `build.KINDS` admits.
 pub const CONTEXT_KIND: &str = "context";
@@ -642,12 +639,25 @@ impl KernChange {
     }
 }
 
-/// What a unit shows: a cell change, a join row, a glyph, a facing pair, or a letter.
+/// A change of the font that is no glyph's, no table row's and no kern row's, always over a text ([`crate::review_corpus::rest`]): what its row key calls it, each font's side of it, its sentence, the code point its group is of, for a unit that shows a few of many short texts, every text it stands for, and whether it is shaped with kerning on, as a unit of pairs outside Quikscript is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub what: String,
+    pub old: String,
+    pub new: String,
+    pub sentence: String,
+    pub lead: u32,
+    pub texts: Option<String>,
+    pub kerned: bool,
+}
+
+/// What a unit shows: a cell change, a join row, a glyph, another change of the font, a facing pair, or a letter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subject {
     Cell(CellChange),
     Join(JoinChange),
     Glyph(GlyphChange),
+    Shown(Shown),
     Kern(KernChange),
     Letter(String),
 }
@@ -675,6 +685,7 @@ impl Subject {
                 key
             }
             Self::Glyph(glyph) => strs(&["glyph", &glyph.name, &glyph.old, &glyph.new]),
+            Self::Shown(shown) => strs(&["shown", &shown.what, &shown.old, &shown.new]),
             Self::Kern(kern) => {
                 let mut key = strs(&["kern", &kern.leading_side, &kern.following_side]);
                 key.push(kern_value_py(kern.old));
@@ -704,7 +715,7 @@ pub struct Unit {
 }
 
 impl Unit {
-    fn new(
+    pub fn new(
         kind: Kind,
         subject: Subject,
         configs: Vec<String>,
@@ -739,17 +750,22 @@ impl Unit {
 
     /// Whether the unit is shaped, compared and drawn with kerning on.
     pub fn kerning(&self) -> bool {
-        self.kind == Kind::Kern
+        self.kind == Kind::Kern || matches!(&self.subject, Subject::Shown(shown) if shown.kerned)
     }
 }
 
 /// Merges the units that show the same thing, as the module doc's **Merge** paragraph says.
 pub fn merge(units: Vec<Unit>) -> Vec<Unit> {
     let mut groups: Vec<Vec<Unit>> = Vec::new();
-    let mut group_of: HashMap<(Text, Vec<String>, bool), usize> = HashMap::new();
+    let mut group_of: HashMap<(Text, Vec<String>, bool, bool), usize> = HashMap::new();
     for unit in units {
         let key = match (&unit.text, unit.kind.precedence()) {
-            (Some(text), Some(_)) => Some((text.clone(), unit.configs.clone(), unit.kerning())),
+            (Some(text), Some(_)) => Some((
+                text.clone(),
+                unit.configs.clone(),
+                unit.kerning(),
+                unit.kind == Kind::Kern,
+            )),
             _ => None,
         };
         match key {
@@ -811,6 +827,7 @@ pub fn merge(units: Vec<Unit>) -> Vec<Unit> {
         unit.rows = rows;
         unit.left = group.iter().find_map(|member| member.left.clone());
         unit.records = records;
+        unit.unattributed = group.iter().any(|member| member.unattributed);
         unit.members = group;
         merged.push(unit);
     }
@@ -1345,6 +1362,19 @@ impl<'a> Finder<'a> {
         }
     }
 
+    /// Every glyph a unit of a cell change or a join row names, on either side.
+    pub fn named(&self) -> HashSet<String> {
+        let cells = self
+            .substitutions
+            .keys()
+            .flat_map(|cell| [cell.old.clone(), cell.new.clone()]);
+        let joins = self
+            .joins
+            .iter()
+            .flat_map(|(join, _)| [join.left.clone(), join.right.clone()]);
+        cells.chain(joins).collect()
+    }
+
     /// Folds every change found into units and merges them with `extra`, as the module doc's **The fold** and **Merge** paragraphs say.
     pub fn units(&self, extra: Vec<Unit>) -> Result<Vec<Unit>, String> {
         if !self.queued.is_empty() {
@@ -1679,15 +1709,74 @@ fn glyph_configs(
     Ok(held)
 }
 
+/// The sets `name` is a copy under, each with the glyph it is a copy of: its name less the set's suffix.
+fn copied_from<'n>(
+    name: &'n str,
+    sets: &'n [String],
+) -> impl Iterator<Item = (&'n String, &'n str)> {
+    sets.iter().filter_map(move |set| {
+        let source = name.strip_suffix(set.as_str())?.strip_suffix('.')?;
+        Some((set, source))
+    })
+}
+
+/// The first text whose run under a set that settles nothing holds the glyph, with the set and how it was found, as the module doc's **Glyph units** paragraph says.
+fn set_text(
+    fonts: &Fonts,
+    name: &str,
+    sets: &[String],
+    by_outcome: &HashMap<&str, Vec<&OutcomeText>>,
+) -> Result<Option<(String, Text, &'static str)>, String> {
+    let letters = spelling_text(base_label(name));
+    for set in sets {
+        let mut texts: Vec<(Text, &'static str)> = Vec::new();
+        if !letters.is_empty() {
+            texts.push((letters.clone(), "its letters alone under the set"));
+            let mut locked = vec![0x200C];
+            locked.extend(&letters);
+            texts.push((locked, "its letters after a ZWNJ under the set"));
+        }
+        for (_, source) in copied_from(name, std::slice::from_ref(set)) {
+            let mut listed: Vec<&Text> = by_outcome
+                .get(source)
+                .into_iter()
+                .flatten()
+                .map(|certificate| &certificate.text)
+                .collect();
+            listed.sort_by(|left, right| text_order(left, right));
+            listed.dedup();
+            texts.extend(listed.into_iter().take(GLYPH_TRIES).map(|text| {
+                (
+                    text.clone(),
+                    "the shortest certificate of the glyph it is a copy of, under the set",
+                )
+            }));
+        }
+        for (text, found_by) in texts {
+            if !glyph_configs(fonts, &text, name, std::slice::from_ref(set))?.is_empty() {
+                return Ok(Some((set.clone(), text, found_by)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// One unit for each changed glyph, as the module doc's **Glyph units** paragraph says.
 pub fn glyph_units(
     changes: &[GlyphChange],
     fonts: &Fonts,
     universe: &[String],
+    sets: &[String],
     certificates: &[OutcomeText],
     inventory: &InventoryTexts,
 ) -> Result<Vec<Unit>, String> {
-    let wanted: HashSet<&str> = changes.iter().map(|change| change.name.as_str()).collect();
+    let wanted: HashSet<&str> = changes
+        .iter()
+        .flat_map(|change| {
+            let name = change.name.as_str();
+            std::iter::once(name).chain(copied_from(name, sets).map(|(_, source)| source))
+        })
+        .collect();
     let mut by_outcome: HashMap<&str, Vec<&OutcomeText>> = HashMap::new();
     for certificate in certificates {
         if wanted.contains(certificate.outcome.as_str()) {
@@ -1750,7 +1839,20 @@ pub fn glyph_units(
         if found.is_none() {
             for &point in cmap.get(name).map(Vec::as_slice).unwrap_or_default() {
                 if !glyph_configs(fonts, &[point], name, universe)?.is_empty() {
-                    found = Some((vec![point], "its code point alone".to_owned()));
+                    let twice = [point, point];
+                    found = Some(
+                        if change.differs.contains(&"metrics")
+                            && !glyph_configs(fonts, &twice, name, universe)?.is_empty()
+                        {
+                            (
+                                twice.to_vec(),
+                                "its code point twice, since its advance or bearing changed"
+                                    .to_owned(),
+                            )
+                        } else {
+                            (vec![point], "its code point alone".to_owned())
+                        },
+                    );
                     break;
                 }
             }
@@ -1781,20 +1883,16 @@ pub fn glyph_units(
             .map(|kind| (*kind).to_owned())
             .collect();
         let Some((text, found_by)) = found else {
-            let letters = spelling_text(base_label(name));
-            if !letters.is_empty() {
-                let runs = fonts.runs(&letters, OVERLAY, false)?;
-                if id.is_some_and(|id| runs[0].names.contains(&id) || runs[1].names.contains(&id)) {
-                    units.push(Unit::new(
-                        Kind::Glyph,
-                        Subject::Glyph(change.clone()),
-                        vec![OVERLAY.to_owned()],
-                        Some(letters),
-                        differs,
-                        "its letters alone under the overlay",
-                    ));
-                    continue;
-                }
+            if let Some((set, text, found_by)) = set_text(fonts, name, sets, &by_outcome)? {
+                units.push(Unit::new(
+                    Kind::Glyph,
+                    Subject::Glyph(change.clone()),
+                    vec![set],
+                    Some(text),
+                    differs,
+                    found_by,
+                ));
+                continue;
             }
             units.push(Unit::new(
                 Kind::Glyph,
@@ -1802,7 +1900,7 @@ pub fn glyph_units(
                 universe.to_vec(),
                 None,
                 differs,
-                "no text: no certificate, code point, kerning-inventory text or overlay copy holds it",
+                "no text: no certificate, code point, kerning-inventory text or set holds it",
             ));
             continue;
         };
@@ -2392,6 +2490,24 @@ mod tests {
         assert_eq!(merged[1..], [elsewhere, textless, quiet]);
     }
 
+    /// A unit is the owner's whatever it draws once any of its members is.
+    #[test]
+    fn a_merged_unit_is_unattributed_when_any_member_is() {
+        let of = |new: &str, unattributed: bool| {
+            let subject = join("qsIt.a", new, None, Some(("x-height", 0)));
+            let mut one = unit(Kind::Join, subject, &["default"], Some("ab"), &["added"]);
+            one.unattributed = unattributed;
+            one
+        };
+        for (first, second) in [(true, false), (false, true), (false, false)] {
+            let merged = merge(vec![of("qsTea.x", first), of("qsTea.y", second)]);
+            let [one] = &merged[..] else {
+                panic!("{} units", merged.len())
+            };
+            assert_eq!(one.unattributed, first || second);
+        }
+    }
+
     /// Two redrawn glyphs merge with a join row over the same text into one unit in the `joins` class, the join row first, whose summary counts its one picture's members, while the kern units over that text merge only with each other and are drawn with kerning on; the two redrawn glyphs alone are one unit in `glyphs` whose row key names each.
     #[test]
     fn a_glyph_unit_merges_with_a_join_unit_over_the_same_text_and_a_kern_unit_merges_with_neither()
@@ -2466,7 +2582,7 @@ mod tests {
         assert!(merged[1].kerning() && !merged[0].kerning());
         let summary = crate::review_fragment::summary(&merged[0]);
         assert!(
-            summary.contains("1 join row and 2 redrawn glyphs"),
+            summary.contains("1 join row and 2 glyph changes"),
             "{summary}"
         );
         let glyphs = merge(vec![glyph, other]);

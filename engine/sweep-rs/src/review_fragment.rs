@@ -2,9 +2,9 @@
 //!
 //! **The fragment.** A JSON object with exactly the keys [`fragment`] writes, in its order. A unit with a text is shaped in both fonts under each of its configurations, kern-neutral, or with kerning on for a kern unit ([`crate::review_ink::Fonts::runs`]); its `before` and `after` records, its pair band and highlight, its changed positions and boundary marks are read from the runs under its first configuration, its render groups gather the configurations whose runs are the same in both fonts, and its machine checks and cluster come from the ink readings of [`crate::review_ink::Fonts`]. A unit with no text is written by its row key, and takes a cluster of what it is ([`structural_cluster`]) unless it takes no verdict.
 //!
-//! **Identity.** A unit's content key is the SHA-256 of the compact JSON (`json.dumps` with `separators=(",", ":")`) of `table-diff/2`, whether it is shaped with kerning on, its configurations, its code points, what it stands for, and its pictures; its id is `u-` and the key's first 64 bits in base58. A cluster, which units that show the same pixels share as one Queue card, is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, or of what a textless unit is.
+//! **Identity.** A unit's content key is the SHA-256 of the compact JSON (`json.dumps` with `separators=(",", ":")`) of `table-diff/2`, whether it is shaped with kerning on, its configurations, its code points, what it stands for, and its pictures; its id is `u-` and the key's first 64 bits in base58. A cluster, which units that show the same pixels share as one Queue card, is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, or of what a textless unit is. A delta that moves no pixel is followed there by how much wider the new font's run is, or, where it is as wide, by the row key, since what a judge sees there is only what the unit says.
 //!
-//! The pictures are what the owner is shown: under each configuration, in the unit's order, the digest of what each font's run draws ([`crate::review_ink::Fonts::picture_digest`]). So a verdict stays with a unit while its text looks the same in both fonts under the same configurations, whatever its glyphs are called, how its text was found and what else changed, and a text either font draws otherwise is another unit, which nobody has judged. What the unit stands for is empty where its pictures say it all, a join, settlement, glyph or kern unit with a text, since the merge leaves one of those over each text, configuration set and kerning. A quiet or provenance unit names its kind and its letter. A unit with no text has no picture, so it names what each member is ([`crate::review_units::Subject::key`]) and, for the glyphs a member names, the digest of the glyph's facts in each font, null where the font has no such glyph ([`crate::review_ink::Fonts::facts_digest`]).
+//! The pictures are what the owner is shown: under each configuration, in the unit's order, the digest of what each font's run draws ([`crate::review_ink::Fonts::picture_digest`]). So a verdict stays with a unit while its text looks the same in both fonts under the same configurations, whatever its glyphs are called, how its text was found and what else changed, and a text either font draws otherwise is another unit, which nobody has judged. What the unit stands for is empty where its pictures say it all, a join, settlement, glyph or kern unit with a text, since the merge leaves one of those over each text, configuration set and kerning; a unit that shows a few of many short texts names every text it stands for, and the glyphs each composed pair is in both fonts, since its text holds some of them. A quiet or provenance unit names its kind and its letter. A unit with no text has no picture, so it names what each member is ([`crate::review_units::Subject::key`]) and, for the glyphs a member names, the digest of the glyph's facts in each font, null where the font has no such glyph ([`crate::review_ink::Fonts::facts_digest`]).
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -12,8 +12,8 @@ use std::fmt::Write as _;
 use crate::pyform::{Json, Py, sha1_hex, sha256_hex};
 use crate::review_ink::{Fonts, Run};
 use crate::review_units::{
-    CellChange, EDGE, Entry, Kind, SettlementEntry, SettlementKey, Subject, Text, Unit, base_label,
-    cluster_starts, join_value_py, spelling_text, substitutions,
+    CellChange, EDGE, Entry, Kind, SettlementEntry, SettlementKey, Shown, Subject, Text, Unit,
+    base_label, cluster_starts, join_value_py, spelling_text, substitutions,
 };
 
 /// Each Quikscript letter's code point and family (`enrich.LETTERS`), in code point order.
@@ -347,6 +347,7 @@ fn part_label(unit: &Unit) -> String {
             join_value_label(join.new.as_ref())
         ),
         Subject::Glyph(glyph) => format!("glyph {}: {}", glyph.name, glyph.differs.join(", ")),
+        Subject::Shown(shown) => format!("glyph {}: {} -> {}", shown.what, shown.old, shown.new),
         Subject::Kern(kern) => format!(
             "kern {} + {}: {} -> {}",
             kern.leading_side,
@@ -436,11 +437,19 @@ fn part_summary(unit: &Unit) -> String {
             } else {
                 format!(" ({})", glyph.name)
             };
+            match glyph.differs[..] {
+                ["added"] => return format!("{shown}{named} is a glyph the accepted build lacks"),
+                ["removed"] => {
+                    return format!("{shown}{named}, a glyph of the accepted build, is gone");
+                }
+                _ => {}
+            }
             format!(
                 "{shown}{named} is drawn differently than in the accepted build: its {} changed",
                 changed.join(" and ")
             )
         }
+        Subject::Shown(shown) => shown.sentence.clone(),
         Subject::Kern(kern) => format!(
             "{} before {} ({} | {}) is {}, where the accepted build has it {}",
             display(&kern.leading),
@@ -471,7 +480,7 @@ fn part_summary(unit: &Unit) -> String {
 const PART_NOUNS: [(Kind, &str); 4] = [
     (Kind::Join, "join row"),
     (Kind::Settlement, "cell change"),
-    (Kind::Glyph, "redrawn glyph"),
+    (Kind::Glyph, "glyph change"),
     (Kind::Kern, "kern pair"),
 ];
 
@@ -649,6 +658,14 @@ pub fn explain(unit: &Unit) -> String {
                     glyph.new.get(..12).unwrap_or(&glyph.new)
                 ));
             }
+            Subject::Shown(shown) => {
+                lines.push(format!("  before: {}", shown.old));
+                lines.push(format!("  after:  {}", shown.new));
+                if let Some(texts) = &shown.texts {
+                    let which = if shown.kerned { "pair" } else { "text" };
+                    lines.push(format!("  every {which}: {texts}"));
+                }
+            }
             Subject::Kern(kern) => {
                 lines.push(format!("  before: {}", kern_value_text(kern.old)));
                 lines.push(format!("  after:  {}", kern_value_text(kern.new)));
@@ -775,6 +792,13 @@ pub fn group(unit: &Unit) -> Result<String, String> {
                 |family| (*family).to_owned(),
             ));
         }
+        Subject::Shown(shown) => {
+            return Ok(LETTERS
+                .iter()
+                .find(|(code, _)| *code == shown.lead)
+                .map_or(NON_QUIKSCRIPT_GROUP, |(_, family)| *family)
+                .to_owned());
+        }
         Subject::Join(join) => pair(label_families(&join.left), label_families(&join.right)),
         Subject::Kern(kern) => pair(
             label_families(&kern.leading),
@@ -820,7 +844,9 @@ pub fn group(unit: &Unit) -> Result<String, String> {
                 value(kern.new)?
             )
         }
-        Subject::Glyph(_) => unreachable!("a glyph unit's group is returned above"),
+        Subject::Glyph(_) | Subject::Shown(_) => {
+            unreachable!("a glyph unit's group is returned above")
+        }
     };
     Ok(base_label(&named).to_owned())
 }
@@ -836,7 +862,9 @@ pub fn cluster_id(digests: &[String]) -> Result<String, String> {
 pub fn structural_cluster(unit: &Unit) -> Result<String, String> {
     let kind = Py::str(unit.kind.name());
     let shape = match &unit.subject {
-        Subject::Glyph(_) => Py::Tuple(vec![kind, Py::str(group(unit)?), Py::str("no text")]),
+        Subject::Glyph(_) | Subject::Shown(_) => {
+            Py::Tuple(vec![kind, Py::str(group(unit)?), Py::str("no text")])
+        }
         Subject::Cell(cell) => Py::Tuple(vec![kind, Py::str(&cell.old), Py::str(&cell.new)]),
         Subject::Join(join) => Py::Tuple(vec![
             kind,
@@ -857,7 +885,7 @@ pub fn structural_cluster(unit: &Unit) -> Result<String, String> {
 const IDENTITY_FORMAT: &str = "table-diff/2";
 
 /// The glyphs a member names, each with the fonts whose glyph it means: the accepted build's where the member's old side names it, the new build's where its new side does.
-fn named_glyphs(subject: &Subject) -> Vec<(&str, [bool; 2])> {
+pub fn named_glyphs(subject: &Subject) -> Vec<(&str, [bool; 2])> {
     match subject {
         Subject::Cell(cell) => vec![(&cell.old, [true, false]), (&cell.new, [false, true])],
         Subject::Join(join) => {
@@ -865,15 +893,18 @@ fn named_glyphs(subject: &Subject) -> Vec<(&str, [bool; 2])> {
             vec![(&join.left, sides), (&join.right, sides)]
         }
         Subject::Glyph(glyph) => vec![(&glyph.name, [true, true])],
-        Subject::Kern(_) | Subject::Letter(_) => Vec::new(),
+        Subject::Shown(_) | Subject::Kern(_) | Subject::Letter(_) => Vec::new(),
     }
 }
 
-/// What the unit stands for, as its identity says it: nothing for a unit its pictures say, a letter's kind and rune, and each member's key and its glyphs' facts for a unit with no text.
+/// What the unit stands for, as its identity says it: nothing for a unit its pictures say, a letter's kind and rune, every text a unit that shows some of them stands for, and each member's key and its glyphs' facts for a unit with no text.
 fn stands_for(unit: &Unit, fonts: &Fonts, pictured: bool) -> Result<Vec<Json>, String> {
     if pictured {
         return Ok(match &unit.subject {
             Subject::Letter(rune) => vec![Json::str(unit.kind.name()), Json::str(rune)],
+            Subject::Shown(Shown {
+                texts: Some(texts), ..
+            }) => vec![Json::str("pairs"), Json::str(texts)],
             _ => Vec::new(),
         });
     }
@@ -1018,6 +1049,7 @@ fn focus(
                 .position(|&name| fonts.name(name) == glyph.name)
                 .map(|index| glyph_span(run, index, length))
         }),
+        Subject::Shown(_) => Some((0, length - 1)),
         Subject::Kern(kern) => {
             let run = if kern.new.is_some() { after } else { before };
             adjacent(run, &|left, right| {
@@ -1287,7 +1319,16 @@ pub fn fragment(
         if !(ink_identical || picture_identical || no_verdict) {
             let mut digests = Vec::with_capacity(unit.configs.len());
             for config in &unit.configs {
-                digests.push(fonts.config_diff(text, config, kerning)?.digest()?);
+                let delta = fonts.config_diff(text, config, kerning)?;
+                let digest = delta.digest()?;
+                digests.push(if delta.is_identity() {
+                    match fonts.width_delta(text, config, kerning)? {
+                        0 => format!("{digest} {}", label(unit)),
+                        wider => format!("{digest} {wider:+}"),
+                    }
+                } else {
+                    digest
+                });
             }
             cluster = Some(cluster_id(&digests)?);
         }

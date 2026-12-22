@@ -63,6 +63,7 @@ def repo(tmp_path, built):
             "baseline": {"commit": None, "taken_at": None, "digest": None, "present": False},
             "fonts": {"after": {"sha256": fingerprint.file_sha256(built / "Senior-Regular.otf")}},
             "inputs_fingerprint": {"tables": "fp-accept"},
+            "font_changes": {"glyphs": {}, "kern": {}, "unshown": []},
         },
     )
     _store(tmp_path, [(unit, "approve") for unit in HUMAN])
@@ -362,6 +363,47 @@ def test_the_dry_run_prints_what_the_apply_writes_and_writes_nothing(repo, built
     )
     assert "dropping its 2 verdicts" in out and "ERROR" not in out
     _untouched(repo, before)
+
+
+RETAKE = {"retake": True, "stamped": lambda _tables: True}
+
+
+@pytest.mark.parametrize("flags", [{}, {"apply": True}, RETAKE, {"apply": True, **RETAKE}])
+def test_the_accept_prints_what_differs_that_no_unit_shows(repo, built, capsys, flags):
+    """The dry run and the apply, of an accept and of a retake, alike count and print each line of the manifest's `font_changes.unshown`, which the accept takes with the units, and say so where a corpus has no such list; with nothing listed they say nothing of it."""
+    path = repo / "engine" / "out" / "review" / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert _run(repo, built) == 0
+    assert "no unit shows" not in capsys.readouterr().out
+    manifest["font_changes"]["unshown"] = ["the gasp table is gone", "OS/2 version: 3 -> 4"]
+    _write_json(path, manifest)
+    assert _run(repo, built, **flags) == 0
+    out = capsys.readouterr().out
+    assert "accept with the units 2 differences between the fonts that no unit shows:" in out
+    assert "  the gasp table is gone\n" in out and "  OS/2 version: 3 -> 4\n" in out
+
+
+def test_a_retake_over_another_font_than_the_corpus_shows_says_its_lines_are_not_the_builds(
+    repo, built, capsys
+):
+    path = repo / "engine" / "out" / "review" / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["fonts"]["after"]["sha256"] = "0" * 64
+    manifest["font_changes"]["unshown"] = ["the gasp table is gone"]
+    _write_json(path, manifest)
+    assert _run(repo, built, **RETAKE) == 0
+    out = capsys.readouterr().out
+    assert "which this corpus does not list, since it shows another font than the build's" in out
+    assert "the gasp table is gone" not in out
+
+
+def test_the_dry_run_says_when_a_corpus_does_not_list_what_no_unit_shows(repo, built, capsys):
+    path = repo / "engine" / "out" / "review" / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["font_changes"]
+    _write_json(path, manifest)
+    assert _run(repo, built) == 0
+    assert "that no unit shows, which this corpus does not list" in capsys.readouterr().out
 
 
 def test_a_current_that_names_nothing_refuses_the_accept_and_one_that_dangles_is_taken_past(

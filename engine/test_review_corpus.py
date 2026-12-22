@@ -152,7 +152,9 @@ def test_this_checkouts_store_goes_on_the_first_request_as_the_loader_dumps_it(b
 
     def answered(document, width):
         seen.append(Path(document["spec"]).read_bytes())
-        return review_corpus.CorpusAnswer(0, 0, 0, None, 0, 0, width, width, 0, (), ReapedPeaks(None, None))
+        return review_corpus.CorpusAnswer(
+            0, 0, 0, None, 0, 0, width, width, 0, (), (), ReapedPeaks(None, None)
+        )
 
     monkeypatch.setattr(review_corpus, "_ask", answered)
     review_corpus.build_corpus(
@@ -394,6 +396,7 @@ def test_the_answer_is_read_strictly():
         "threads": 2,
         "sweep_texts": 0,
         "pruned": ["a.json", "b.json"],
+        "unshown": ["the gasp table is gone"],
     }
     answer = review_corpus.read_answer(_line(built), _PEAKS, 4)
     assert answer is not None and (answer.units, answer.threads, answer.threads_asked) == (3, 2, 4)
@@ -402,6 +405,9 @@ def test_the_answer_is_read_strictly():
     for wrong in (
         _line({**built, "units": -1}),
         _line({**built, "pruned": ["b.json", "a.json"]}),
+        _line({**built, "unshown": "the gasp table is gone"}),
+        _line({**built, "unshown": [""]}),
+        _line({key: value for key, value in built.items() if key != "unshown"}),
         _line({**built, "extra": 1}),
         _line({**unspelled, "units": 0}),
         _line({**built, "format": "ams-review-corpus-answer/0"}),

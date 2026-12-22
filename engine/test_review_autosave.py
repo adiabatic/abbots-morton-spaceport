@@ -34,6 +34,7 @@ from engine.review.serve import (
     parse_autosave_payload,
     receive_autosave,
     receive_autosave_locked,
+    missing_character_font,
     namer_dot_stand_in_font,
     register_dormant_watch,
     static_headers_for,
@@ -188,6 +189,30 @@ def test_the_namer_dots_stand_in_shapes_as_the_dot_and_changes_nothing_else(tmp_
 def _names(font: Path, text: str) -> tuple[str, ...]:
     """The glyph names HarfBuzz shapes `text` to in `font`."""
     return tuple(glyph["name"] for glyph in Shaper(font).shape(text, frozenset()))
+
+
+def test_a_character_only_one_build_has_is_drawn_as_notdef_on_the_other_side(tmp_path):
+    """The character is on a glyph of its own, since a browser reads a character on the first glyph as one the font lacks and goes on to the system's fonts, and that glyph is the side's `.notdef`; a character both sides have is left to the side's own font."""
+    from fontTools.pens.recordingPen import RecordingPen
+    from fontTools.ttLib import TTFont
+
+    here = _dot_font(tmp_path / "here.otf", {0x00B7: "periodcentered", 0xE650: "qsPea"})
+    there = _dot_font(
+        tmp_path / "there.otf", {0x00B7: "periodcentered", 0xE650: "qsPea", 0x1F600: "qsPea.alt"}
+    )
+    made = tmp_path / "missing.otf"
+    made.write_bytes(missing_character_font(here, there))
+    font = TTFont(made)
+    assert font.getBestCmap() == {0x1F600: "missing"} and font.getGlyphID("missing") != 0
+    drawings = []
+    for path, name in ((here, ".notdef"), (made, "missing")):
+        pen = RecordingPen()
+        glyph = TTFont(path).getGlyphSet()[name]
+        glyph.draw(pen)
+        drawings.append((glyph.width, pen.value))
+    assert drawings[0] == drawings[1]
+    made.write_bytes(missing_character_font(there, here))
+    assert not TTFont(made).getBestCmap()
 
 
 def test_the_namer_dots_stand_in_refuses_a_font_it_cannot_patch(tmp_path):

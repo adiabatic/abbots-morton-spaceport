@@ -520,8 +520,11 @@ pub fn check_unit(unit: &Json) -> Vec<String> {
         }
     }
     need(
-        unit.get("kerning") == Some(&Json::Bool(class == Some("kerning"))),
-        "kerning must be true exactly on a unit of the kerning class, which is drawn with kerning on",
+        unit.get("kerning")
+            == Some(&Json::Bool(
+                class == Some("kerning") || row_key.starts_with("glyph pairs "),
+            )),
+        "kerning must be true exactly on a unit of the kerning class or of pairs outside Quikscript, which is drawn with kerning on",
     );
     errors
 }
