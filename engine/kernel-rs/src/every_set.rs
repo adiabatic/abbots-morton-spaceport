@@ -256,10 +256,9 @@ impl Copies<'_> {
         };
         let own = self.renames(owner, feature);
         if !own {
-            if self.speaks_ahead(owner, record)
-                || !self.names_only_renamed(record.when.right.as_ref(), feature)
-            {
-                return Err(self.unsayable(owner, record, feature));
+            let ahead = self.speaks_ahead(owner, record);
+            if ahead.is_some() || !self.names_only_renamed(record.when.right.as_ref(), feature) {
+                return Err(self.unsayable(owner, record, feature, ahead));
             }
         }
         let listed = specificity::lists_the_next_letter(self.index, &record.when, owner)?;
@@ -329,20 +328,35 @@ impl Copies<'_> {
     /// Whether the record can act where the letter on its owner's right is unknown, so that no `right:` confines it. Only a prefer can. A refuse, an extend or a contract needs a definite match, and a resolve is read only where the records of two positions collide, the letter's own and the next one's, which leaves no unknown letter between them (`Engine::apply_resolution`).
     ///
     /// A prefer counts as met there (`Engine::follower_cells_favor`), and there is one such place: the letter before the owner settles inside a prospect whose window ends at the owner, so the owner's prefer is read over the owner's cells before an unknown letter. Every one of those cells ends without a join, since a cell joins only a letter that is there (`Engine::candidates_uncached`), so a prefer about the exit alone holds for all of them or for none of them. Held for none it favors no cell of the letter before, and held for all it favors every cell the owner can follow, and either way it narrows nothing (`Engine::apply_prefers`) and the set might as well be off. This takes three things of the record and its letter. The pattern and its `over:` name no entry and no stance. Its conditions read the same whichever cell the letter before takes, so none is on the owner's own entry or on how the letter before is drawn or joined. And a cell of the letter before that does not join the owner leaves the owner some cell, which [`Copies::stands_unjoined`] sees to; one that joins it leaves some by the closure (`Engine::acceptor_exists`). An owner that settles anywhere else has a letter on its right that is known, because a prospect past the window's end is worth nothing (`Engine::prospect`).
-    fn speaks_ahead(&self, owner: Sym, record: &PolicyRecord) -> bool {
+    ///
+    /// The answer is what the record would have to be to stay silent there, for the refusal to say, or `None` when it is.
+    fn speaks_ahead(&self, owner: Sym, record: &PolicyRecord) -> Option<String> {
         let vocab = self.index.vocab();
         if self.index.resolve(record.kind) != "prefer" {
-            return false;
+            return None;
         }
         let exit_alone = |cell: &Table<Sym>| cell.iter().all(|(side, _)| *side == vocab.exit);
         let when = &record.when;
-        !(record.stance.is_none()
+        let about_the_exit = record.stance.is_none()
             && record.cell.as_ref().is_some_and(exit_alone)
-            && record.over.as_ref().is_none_or(exit_alone)
-            && when.self_entry.is_none()
-            && when.self_exit.is_none()
-            && when.left.as_ref().is_none_or(reads_only_the_letter)
-            && self.stands_unjoined(owner))
+            && record.over.as_ref().is_none_or(exit_alone);
+        if !about_the_exit {
+            Some("it is about its `exit:` alone".to_owned())
+        } else if when.self_entry.is_some() || when.self_exit.is_some() {
+            Some("its `self:` says nothing of how its own letter is joined".to_owned())
+        } else if !when.left.as_ref().is_none_or(reads_only_the_letter) {
+            Some(
+                "its `left:` says only which letters come before, not how they are drawn or joined"
+                    .to_owned(),
+            )
+        } else if !self.stands_unjoined(owner) {
+            Some(format!(
+                "{} has a stance that can stand with no join on either side, whatever is beside it",
+                self.index.resolve(owner)
+            ))
+        } else {
+            None
+        }
     }
 
     /// Whether some stance of the rune has a cell that joins neither neighbor whatever they are: it requires no join, its pairings admit the cell, and no refuse record is about the stance alone.
@@ -366,7 +380,13 @@ impl Copies<'_> {
     }
 
     /// The refusal of a record whose gate no copy can carry, saying what to write instead.
-    fn unsayable(&self, owner: Sym, record: &PolicyRecord, feature: Sym) -> SettleError {
+    fn unsayable(
+        &self,
+        owner: Sym,
+        record: &PolicyRecord,
+        feature: Sym,
+        ahead: Option<String>,
+    ) -> SettleError {
         let index = self.index;
         let text = |symbol: Sym| index.resolve(symbol);
         let renamed: Vec<&str> = index
@@ -401,9 +421,9 @@ impl Copies<'_> {
                 _ => String::new(),
             };
             format!("so it needs a `right: family:` that names only those letters{there}")
-        } else if kind == "prefer" && !named_by_the_left {
+        } else if let Some(unless) = ahead.as_ref().filter(|_| !named_by_the_left) {
             format!(
-                "but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on, unless it is about its `exit:` alone: {refuse_here}"
+                "but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on, unless {unless}: {refuse_here}"
             )
         } else if named_by_the_left {
             let there = if self.moves_across(record, feature) {
@@ -415,7 +435,7 @@ impl Copies<'_> {
                 format!(
                     "write the record in {files} instead, on its `exit:`, with `right: {{family: [{owner}]}}` and `feature: {set}`{ranked}"
                 )
-            } else if kind == "prefer" {
+            } else if ahead.is_some() {
                 "take its `feature:` off".to_owned()
             } else {
                 "take its `feature:` off, or name those letters in its `right:`".to_owned()
@@ -1248,7 +1268,7 @@ mod tests {
                 "prefer",
                 &[("mode", "\"absolute\""), ("cell", &exit)]
             )
-            .ends_with("keeps no trace of the set: take its `feature:` off")
+            .ends_with("keeps no trace of the set: take its `feature:` off, or name those letters in its `right:`")
         );
         let resolve = |slot: &str, against: &str| {
             let against = names(&[against, "theirs"]);
@@ -1270,8 +1290,11 @@ mod tests {
         own: &[(&str, &str)],
     ) -> Vec<Letter<'static>> {
         let tea = family(&["qsTea"]);
-        let mut when = vec![("right", tea.as_str()), ("feature", "\"ss05\"")];
-        when.extend_from_slice(conditions);
+        let mut when = conditions.to_vec();
+        if !conditions.iter().any(|(slot, _)| *slot == "right") {
+            when.push(("right", tea.as_str()));
+        }
+        when.push(("feature", "\"ss05\""));
         let mut fields = vec![("mode", "\"absolute\"")];
         fields.extend_from_slice(own);
         let record = rule("prefer", &when, &fields);
@@ -1307,38 +1330,54 @@ mod tests {
         }
     }
 
+    /// Each refusal of a prefer another letter's set gates says what is wrong with that one.
     #[test]
-    fn a_gated_prefer_that_could_speak_ahead_is_refused() {
+    fn a_gated_prefer_that_could_speak_ahead_is_refused_with_the_reason() {
         let none = map(&[("exit", "\"none\"")]);
-        let refused = |letters: &[Letter<'_>]| {
+        let refused = |letters: &[Letter<'_>], reason: &str| {
             let said = refusal(letters);
             assert!(
-                said.contains("unless it is about its `exit:` alone"),
+                said.contains(&format!("whichever sets are on, unless {reason}: say here")),
                 "{said}"
             );
         };
         let joined = condition(&[("joined_at", "\"baseline\"")]);
         let excepted = condition(&[("except_", &format!("[{joined}]"))]);
-        for state in [
-            ("self_entry", "\"live\""),
-            ("self_exit", "\"none\""),
-            ("left", joined.as_str()),
-            ("left", excepted.as_str()),
+        let own = "its `self:` says nothing of how its own letter is joined";
+        let before =
+            "its `left:` says only which letters come before, not how they are drawn or joined";
+        for (state, reason) in [
+            (("self_entry", "\"live\""), own),
+            (("self_exit", "\"none\""), own),
+            (("left", joined.as_str()), before),
+            (("left", excepted.as_str()), before),
         ] {
-            refused(&with_a_prefer(2, &[state], &[("cell", &none)]));
+            refused(&with_a_prefer(2, &[state], &[("cell", &none)]), reason);
         }
+        let exit_alone = "it is about its `exit:` alone";
         let entry = map(&[("entry", "\"none\"")]);
-        refused(&with_a_prefer(2, &[], &[("cell", &none), ("over", &entry)]));
-        refused(&with_a_prefer(
-            2,
-            &[],
-            &[("cell", &none), ("stance", "\"sole\"")],
-        ));
+        for own in [
+            [("cell", entry.as_str()), ("over", "null")],
+            [("cell", none.as_str()), ("over", entry.as_str())],
+            [("cell", none.as_str()), ("stance", "\"sole\"")],
+        ] {
+            refused(&with_a_prefer(2, &[], &own), exit_alone);
+        }
         let mut never_alone = with_a_prefer(2, &[], &[("cell", &none)]);
         never_alone[2].policy[0]
             .1
             .push(rule("refuse", &[], &[("stance", "\"sole\"")]));
-        refused(&never_alone);
+        refused(
+            &never_alone,
+            "qsMay has a stance that can stand with no join on either side, whatever is beside it",
+        );
+        for right in ["null".to_owned(), family(&["qsTea", "qsPea"])] {
+            let said = refusal(&with_a_prefer(2, &[("right", &right)], &[("cell", &none)]));
+            assert!(
+                said.ends_with("changes only qsTea, so it needs a `right: family:` that names only those letters"),
+                "{said}"
+            );
+        }
     }
 
     /// Settles every text of up to four of these letters, or a space, under each combination of their sets, over the copies and over the letters as written, and asserts that the two agree.
