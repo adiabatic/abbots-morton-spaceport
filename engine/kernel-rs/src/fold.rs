@@ -3047,7 +3047,7 @@ mod tests {
         );
     }
 
-    /// A parked product's replay keeps the same rows for each rule, and fails with the same words, on any number of threads as the replay of the whole rows does on one: over the table as folded, and over it with one rule or another dropped, swapped with the next of its input, or given another outcome.
+    /// A parked product's replay keeps the same rows for each rule, and fails with the same words, on any number of threads as the replay of the whole rows does on one: over the table as folded, and over it with one rule or another dropped, swapped with the next of its input, or given another outcome, and over it with a rule of every input given another, whose failure names the first letters' rows whichever letter a thread took first.
     #[test]
     fn a_replay_split_by_letter_answers_as_the_whole_one_does() {
         let index = crate::every_set::fixture::index_of(&crate::every_set::fixture::busy_letters());
@@ -3079,6 +3079,13 @@ mod tests {
                 tables.push(swapped);
             }
         }
+        let mut every_letter = rules.clone();
+        for at in 0..rules.len() {
+            if at == 0 || rules[at - 1].input_glyph != rules[at].input_glyph {
+                every_letter[at].outcome = Rc::from("qsNowhere");
+            }
+        }
+        tables.push(every_letter);
         let lefts = &folded.replay_lefts;
         let (mut failed, mut widest) = (0, 0);
         for table in &tables {
