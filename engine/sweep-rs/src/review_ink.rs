@@ -8,6 +8,8 @@
 //!
 //! **Ink.** A run's ink is a piece for each glyph with a shape, in run order: its shape, its x (the pen position, which each glyph's x advance moves, plus the glyph's x offset and its shape's origin x), its y (the y offset plus the origin y), and its origin x. A text's ink is identical under a configuration ([`Fonts::ink_identical`]) when both fonts' pieces, read without their origins, are the same multiset. [`Fonts::config_diff`] gives the ink delta: the identity delta for identical ink; else, where every piece of both runs has a picture (its shape filled on the 50-unit pixel grid under nonzero winding at a placement on the grid, [`rectilinear_cells`]; a shape that draws no point is an empty picture), the pixel delta of the two runs' unions ([`picture_diff`]), with the longest tail of pieces whose after union is the before union moved by whole columns put back and that move the shift; and otherwise the outline delta, the pieces only one run has once the common prefix and the common uniformly shifted suffix are stripped. A delta's digest is `d-` and the first twelve hexadecimal digits of the SHA-1 of its `repr` ([`Delta::digest`]).
 //!
+//! **Pictures.** What one run draws ([`Fonts::picture_digest`]) is the SHA-256 of the `repr` of its ink and its width, the sum of its glyphs' x advances: the sorted grid cells its pieces fill together where every piece has a picture, and otherwise its pieces' shapes, each with its x and y, sorted. A run's glyph names, and which glyph draws which cell, are not in it.
+//!
 //! **Glyph facts.** A glyph's facts are its outline, its `hmtx` advance and left side bearing, and its cursive-attachment records: for each format 1 subtable of every GPOS lookup of type 3, an extension's included, whose lookup the `kern` feature alone does not reach (through the lookups a contextual rule of any format invokes), the entry and exit anchor of each glyph its coverage lists. [`Fonts::glyph_changes`] lists the glyphs both orders name whose outline, metrics or anchors (each glyph's distinct (entry, exit) pairs, without the lookup each sits in, sorted by `repr`) differ, sorted by name, each with the SHA-256 of the `repr` of its facts in each font; two font files with the same bytes have none.
 //!
 //! **The character map.** [`Fonts::cmap_texts`] reads each font's best character map as `TTFont.getBestCmap` picks it, the first of (3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1) and (0, 0) the font holds, as fontTools decodes its format 4 or 12 subtable (a format 4 subtable's last segment left out, and a code a glyph index array maps to 0 kept, mapped to `.notdef`). A best subtable of any other format, and a glyph id past the order, are errors.
@@ -261,6 +263,7 @@ pub struct Fonts {
     intern: RefCell<Intern>,
     runs: RefCell<HashMap<RunKey, Rc<[Run; 2]>>>,
     features: RefCell<HashMap<(String, bool), Rc<hb::Features>>>,
+    facts: RefCell<[Option<Rc<HashMap<String, Facts>>>; 2]>,
 }
 
 /// The features a configuration turns on: none for `default`, else each `+`-joined tag once, in order.
@@ -393,6 +396,7 @@ impl Fonts {
             intern: RefCell::new(Intern::default()),
             runs: RefCell::new(HashMap::new()),
             features: RefCell::new(HashMap::new()),
+            facts: RefCell::new([None, None]),
         })
     }
 
@@ -637,6 +641,45 @@ impl Fonts {
         }
     }
 
+    /// What a run in one font draws, as the module doc's **Pictures.** paragraph says.
+    pub fn picture_digest(&self, side: usize, run: &Run) -> Result<String, String> {
+        let pieces = self.run_ink(side, run)?;
+        let ink = match self.run_pictures(&pieces) {
+            Some(pictures) => {
+                let cells: BTreeSet<(i64, i64)> = pictures
+                    .iter()
+                    .flat_map(|picture| picture.iter().copied())
+                    .collect();
+                DeltaPart::Cells(cells.into_iter().collect())
+            }
+            None => {
+                let intern = self.intern.borrow();
+                let mut outlines: Vec<Outline> = pieces
+                    .iter()
+                    .map(|&(shape, x, y, _)| translate(&intern.values[shape as usize], x, y))
+                    .collect();
+                outlines.sort();
+                DeltaPart::Outlines(outlines)
+            }
+        };
+        let width = run
+            .positions
+            .iter()
+            .map(|&(_, _, advance)| i64::from(advance))
+            .sum();
+        Ok(sha256_hex(
+            Py::pair(ink.py(), Py::Int(width)).repr()?.as_bytes(),
+        ))
+    }
+
+    /// The digest of a glyph's facts in one font, or none where the font has no glyph of that name.
+    pub fn facts_digest(&self, side: usize, name: &str) -> Result<Option<String>, String> {
+        self.side_facts(side)?
+            .get(name)
+            .map(Facts::digest)
+            .transpose()
+    }
+
     fn piece_diff(&self, before: &[Piece], after: &[Piece]) -> Delta {
         let mut start = 0;
         while start < before.len() && start < after.len() && before[start] == after[start] {
@@ -746,7 +789,7 @@ impl Fonts {
         if sha256_hex(&self.sides[0].data) == sha256_hex(&self.sides[1].data) {
             return Ok(Vec::new());
         }
-        let facts = [self.facts(0)?, self.facts(1)?];
+        let facts = [self.side_facts(0)?, self.side_facts(1)?];
         let mut names: Vec<&String> = facts[0]
             .keys()
             .filter(|name| facts[1].contains_key(*name))
@@ -777,7 +820,17 @@ impl Fonts {
         Ok(changes)
     }
 
-    fn facts(&self, side: usize) -> Result<HashMap<String, Facts>, String> {
+    /// Every glyph's facts in one font, read once.
+    fn side_facts(&self, side: usize) -> Result<Rc<HashMap<String, Facts>>, String> {
+        if let Some(found) = &self.facts.borrow()[side] {
+            return Ok(Rc::clone(found));
+        }
+        let facts = Rc::new(self.read_facts(side)?);
+        self.facts.borrow_mut()[side] = Some(Rc::clone(&facts));
+        Ok(facts)
+    }
+
+    fn read_facts(&self, side: usize) -> Result<HashMap<String, Facts>, String> {
         let font_side = &self.sides[side];
         let shown = font_side.path.display();
         let font = FontRef::new(&font_side.data).map_err(|error| format!("{shown}: {error}"))?;
@@ -1887,8 +1940,8 @@ mod tests {
         assert_eq!(found, [("qsB", &["anchors"][..])]);
         let pairs: Vec<AnchorPair> = vec![(Some((50, 100)), None), (None, Some((200, 250)))];
         let facts = [
-            fonts.facts(0).expect("the facts read"),
-            fonts.facts(1).expect("the facts read"),
+            fonts.side_facts(0).expect("the facts read"),
+            fonts.side_facts(1).expect("the facts read"),
         ];
         assert_eq!(facts[0]["qsA"].anchors, pairs);
         assert_eq!(facts[1]["qsA"].anchors, pairs);

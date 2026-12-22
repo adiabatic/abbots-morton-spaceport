@@ -273,7 +273,7 @@ def test_the_land_carries_a_store_the_server_wrote_as_the_server_s_carry_would(b
     landed_orphans = orphan_path(orphans_dir_for(repo["autosave"]), "A").read_bytes()
     assert landed_orphans == orphan_path(orphans_dir_for(autosave), "A").read_bytes()
     reasons = {entry["reason"] for entry in json.loads(landed_orphans)["verdicts"]}
-    assert reasons == {"orphan", "conflict"}
+    assert reasons == {"orphan", "conflict", "skip"}
     assert report(repo)["skips_dropped"] == len(moved.dropped) > 0
     assert moved.cleared and moved.records
 
@@ -288,6 +288,103 @@ def test_the_land_carries_a_store_the_server_wrote_as_the_server_s_carry_would(b
     assert units(repo["autosave"]) == {
         "u-14": record("u-14", "either", "after the land", "2026-09-11T00:00:00Z")
     }
+
+
+def test_a_verdict_set_aside_says_what_its_unit_showed(binary, repo):
+    """The land deletes the corpus a verdict was made on, so a verdict whose unit is gone goes to the orphan document with what that corpus's fragment says the unit showed. A record the document held already stays as it was; a skip's note is kept there too, whether its unit is gone or asked again; and a save made on the old corpus that arrives after the land takes what the unit showed from the land's record."""
+    fragment = {
+        "id": "u-2",
+        "class": "joins",
+        "row_key": "join qsIt + qsDay",
+        "notation": "·It·Day",
+        "codepoints": "E670:E653",
+        "configs": ["default", "ss03+ss05"],
+        "summary": "·It meets ·Day in a break",
+        "explain": "…",
+    }
+    shown = {key: fragment[key] for key in ("notation", "row_key", "codepoints", "configs", "summary")}
+    manifest = json.loads((repo["live"] / "manifest.json").read_text())
+    manifest["classes"] = [{"id": "joins", "shards": ["units/joins.json"]}]
+    write(repo["live"] / "manifest.json", manifest)
+    write(repo["live"] / "units" / "joins.json", [{**fragment, "id": "u-1"}, fragment])
+    noted = record("u-3", "skip", "look again with ss03")
+    plain = record("u-1", "skip")
+    write(
+        repo["autosave"],
+        document("A", [plain, record("u-2", "reject", "a pixel too short"), noted, record("u-9")]),
+    )
+    path = orphan_path(orphans_dir_for(repo["autosave"]), "A")
+    older = {
+        **record("u-old", "approve", "as before"),
+        "reason": "orphan",
+        "recorded_at": "2026-09-01T00:00:00Z",
+    }
+    write(path, document("A", [older]))
+    corpus(repo["next"], "B", ["u-1", "u-3"], marker="new")
+    code, out, err = run_land(land_argv(repo))
+    assert code == 0 and err == ""
+    assert "0 verdicts, 2 orphaned, 2 skips dropped" in out
+    after = {"recorded_at": NOW}
+    assert json.loads(path.read_text())["verdicts"] == [
+        older,
+        {**record("u-2", "reject", "a pixel too short"), "reason": "orphan", "shown": shown, **after},
+        {**noted, "reason": "skip", **after},
+        {**record("u-9"), "reason": "orphan", **after},
+    ]
+    store = VerdictStore(repo["autosave"])
+    served = ServedCorpus("B", frozenset(["u-1", "u-3"]))
+    late = [record("u-2", "reject", "two pixels too short", "2026-09-02T00:00:00Z")]
+    late.append(record("u-1", "skip", "and with ss05", "2026-09-02T00:00:00Z"))
+    assert _post(store, served, "A", sets=late)["orphaned"] == ["u-2"]
+    *_, orphan, skip = json.loads(path.read_text())["verdicts"]
+    assert (orphan["note"], orphan["shown"]) == ("two pixels too short", shown)
+    assert (skip["unit"], skip["note"], skip["reason"]) == ("u-1", "and with ss05", "skip")
+    # The land adds to a document that holds both forms.
+    repo["next"] = repo["live"].with_name("review.next")
+    write(repo["autosave"], document("A", [record("u-1", "approve", "third")]))
+    write(repo["live"] / "manifest.json", {"generated_at": "A", "human_unit_ids": ["u-1"]})
+    corpus(repo["next"], "C", ["u-3"], marker="newer")
+    code, _out, err = run_land(land_argv(repo))
+    assert code == 0 and err == ""
+    assert len(json.loads(path.read_text())["verdicts"]) == 7
+
+
+def test_a_store_a_killed_land_left_behind_takes_what_its_units_showed_from_the_corpus_served(binary, repo):
+    """A land killed between its swap and its write leaves the store on the stamp before the served corpus's. The next land reads the served corpus for the units it still holds; a unit it does not hold is named alone."""
+    fragment = {
+        "id": "u-2",
+        "row_key": "join qsIt + qsDay",
+        "notation": "·It·Day",
+        "codepoints": "E670:E653",
+        "configs": ["default"],
+        "summary": "·It meets ·Day in a break",
+    }
+    write(repo["autosave"], document("A", [record("u-2", "reject", "too short"), record("u-9")]))
+    served = {"generated_at": "B", "human_unit_ids": ["u-2"]}
+    write(repo["live"] / "manifest.json", {**served, "classes": [{"id": "joins", "shards": ["joins.json"]}]})
+    write(repo["live"] / "joins.json", [fragment])
+    corpus(repo["next"], "C", ["u-1"], marker="new")
+    code, _out, err = run_land(land_argv(repo))
+    assert code == 0 and err == ""
+    noted = json.loads(orphan_path(orphans_dir_for(repo["autosave"]), "A").read_text())["verdicts"]
+    assert {entry["unit"]: entry.get("shown", {}).get("notation") for entry in noted} == {
+        "u-2": "·It·Day",
+        "u-9": None,
+    }
+
+
+def test_a_corpus_that_does_not_read_leaves_the_verdicts_set_aside_naming_their_units(binary, repo):
+    manifest = json.loads((repo["live"] / "manifest.json").read_text())
+    write(
+        repo["live"] / "manifest.json",
+        {**manifest, "classes": [{"id": "joins", "shards": ["units/gone.json"]}]},
+    )
+    corpus(repo["next"], "B", ["u-1"], marker="new")
+    code, _out, err = run_land(land_argv(repo))
+    assert code == 0
+    assert "the verdicts this land sets aside name their units alone" in err
+    [orphan] = json.loads(orphan_path(orphans_dir_for(repo["autosave"]), "A").read_text())["verdicts"]
+    assert orphan["unit"] == "u-2" and "shown" not in orphan
 
 
 def test_a_save_while_the_land_holds_the_lock_gets_a_retryable_503_and_lands_when_sent_again(binary, repo):

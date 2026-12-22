@@ -43,7 +43,7 @@ const BUILD_COMMAND: &str = "uv run python -m engine.review.build";
 const SERVE_COMMAND: &str = "uv run python -m engine.review.serve";
 
 /// The floor of `generated_at` ([`generated_at`]). The stamp is the corpus's identity: the app and the server take a verdict store stamped for this corpus as already carried onto it, the land carries the store onto a corpus by unit id only when the stamp moves, and a pass tells the open tabs to move only when the served stamp moves. Bump it whenever a change to this crate re-keys units without changing any input: without the floor the stamp would not move, the land would not carry the store, and the store and an open tab's saves still on the old ids would be taken as carried onto the re-keyed corpus, leaving their verdicts on ids the corpus does not have.
-pub const UNIT_ASSEMBLY_EPOCH: &str = "2026-10-11T08:52:00Z";
+pub const UNIT_ASSEMBLY_EPOCH: &str = "2026-12-22T12:00:00Z";
 
 /// `sweep_record.RECORD_FORMAT` and `sweep_record.NO_FINDS`.
 const SWEEP_FORMAT: &str = "ams-review-accept-sweep/2";

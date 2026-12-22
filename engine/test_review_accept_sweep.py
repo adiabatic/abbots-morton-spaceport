@@ -519,7 +519,7 @@ def _record_for(path: Path, taken, edited, finds, ordinary=0, method=sweep_recor
 
 
 def test_the_build_takes_an_applicable_records_texts_as_candidates_and_makes_units_of_them(builds, tmp_path):
-    """At a corpus-build context of 0 ·Tea's change is shown only in a five-letter certificate. A record that names `·Day·Utter·Tea` under every configuration the change holds under gives the build a shorter candidate, so the change is one unit with the join rows there, the unit a build at context 2 makes, with its id; a second build over the same record writes the same bytes."""
+    """At a corpus-build context of 0 ·Tea's change is shown only in a five-letter certificate. A record that names `·Day·Utter·Tea` under every configuration the change holds under gives the build a shorter candidate, so the change is one unit with the join rows there, the unit a build at context 2 makes; the unit has one id in all three builds, since it shows the same pictures whatever changes it stands for; a second build over the same record writes the same bytes."""
     _accepted, edited, taken, _home = builds
     wide = build.build_table_diff(tmp_path / "wide", taken.directory, edited, spec=EDITED_SPEC, context=2)
     narrow = build.build_table_diff(tmp_path / "narrow", taken.directory, edited, spec=EDITED_SPEC, context=0)
@@ -527,7 +527,8 @@ def test_the_build_takes_an_applicable_records_texts_as_candidates_and_makes_uni
         unit["id"]: unit for unit in _units(tmp_path / "wide", wide) if unit["codepoints"] == "E653:E67A:E652"
     }
     (junction_id,) = junction
-    assert junction_id not in {unit["id"] for unit in _units(tmp_path / "narrow", narrow)}
+    alone = {unit["id"]: unit for unit in _units(tmp_path / "narrow", narrow)}
+    assert "settlement qsTea" not in alone[junction_id]["row_key"]
     path = tmp_path / "accept-sweep.json"
     record = _record_for(path, taken, edited, {config: [(JUNCTION_TEXT, CHANGE)] for config in CHANGED})
     kwargs = {"spec": EDITED_SPEC, "context": 0, "sweep_path": path}

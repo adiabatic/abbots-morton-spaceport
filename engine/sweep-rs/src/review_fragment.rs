@@ -2,7 +2,9 @@
 //!
 //! **The fragment.** A JSON object with exactly the keys [`fragment`] writes, in its order. A unit with a text is shaped in both fonts under each of its configurations, kern-neutral, or with kerning on for a kern unit ([`crate::review_ink::Fonts::runs`]); its `before` and `after` records, its pair band and highlight, its changed positions and boundary marks are read from the runs under its first configuration, its render groups gather the configurations whose runs are the same in both fonts, and its machine checks and cluster come from the ink readings of [`crate::review_ink::Fonts`]. A unit with no text is written by its row key, and takes a cluster of what it is ([`structural_cluster`]) unless it takes no verdict.
 //!
-//! **Identity.** A unit's content key is the SHA-256 of the compact JSON (`json.dumps` with `separators=(",", ":")`) of `table-diff/1`, its members' kinds, what each member is ([`crate::review_units::Subject::key`]), its configurations, its code points and its two runs' glyph names; its id is `u-` and the key's first 64 bits in base58. A cluster, which units that show the same pixels share as one Queue card, is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, or of what a textless unit is.
+//! **Identity.** A unit's content key is the SHA-256 of the compact JSON (`json.dumps` with `separators=(",", ":")`) of `table-diff/2`, whether it is shaped with kerning on, its configurations, its code points, what it stands for, and its pictures; its id is `u-` and the key's first 64 bits in base58. A cluster, which units that show the same pixels share as one Queue card, is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, or of what a textless unit is.
+//!
+//! The pictures are what the owner is shown: under each configuration, in the unit's order, the digest of what each font's run draws ([`crate::review_ink::Fonts::picture_digest`]). So a verdict stays with a unit while its text looks the same in both fonts under the same configurations, whatever its glyphs are called, how its text was found and what else changed, and a text either font draws otherwise is another unit, which nobody has judged. What the unit stands for is empty where its pictures say it all, a join, settlement, glyph or kern unit with a text, since the merge leaves one of those over each text, configuration set and kerning. A quiet or provenance unit names its kind and its letter. A unit with no text has no picture, so it names what each member is ([`crate::review_units::Subject::key`]) and, for the glyphs a member names, the digest of the glyph's facts in each font, null where the font has no such glyph ([`crate::review_ink::Fonts::facts_digest`]).
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
@@ -852,29 +854,68 @@ pub fn structural_cluster(unit: &Unit) -> Result<String, String> {
 }
 
 /// The identity format of a table-diff unit.
-const IDENTITY_FORMAT: &str = "table-diff/1";
+const IDENTITY_FORMAT: &str = "table-diff/2";
+
+/// The glyphs a member names, each with the fonts whose glyph it means: the accepted build's where the member's old side names it, the new build's where its new side does.
+fn named_glyphs(subject: &Subject) -> Vec<(&str, [bool; 2])> {
+    match subject {
+        Subject::Cell(cell) => vec![(&cell.old, [true, false]), (&cell.new, [false, true])],
+        Subject::Join(join) => {
+            let sides = [join.old.is_some(), join.new.is_some()];
+            vec![(&join.left, sides), (&join.right, sides)]
+        }
+        Subject::Glyph(glyph) => vec![(&glyph.name, [true, true])],
+        Subject::Kern(_) | Subject::Letter(_) => Vec::new(),
+    }
+}
+
+/// What the unit stands for, as its identity says it: nothing for a unit its pictures say, a letter's kind and rune, and each member's key and its glyphs' facts for a unit with no text.
+fn stands_for(unit: &Unit, fonts: &Fonts, pictured: bool) -> Result<Vec<Json>, String> {
+    if pictured {
+        return Ok(match &unit.subject {
+            Subject::Letter(rune) => vec![Json::str(unit.kind.name()), Json::str(rune)],
+            _ => Vec::new(),
+        });
+    }
+    let mut members = Vec::new();
+    for part in unit.parts() {
+        let mut facts = Vec::new();
+        for (name, sides) in named_glyphs(&part.subject) {
+            for (side, meant) in sides.into_iter().enumerate() {
+                if meant {
+                    facts.push(Json::opt_str(fonts.facts_digest(side, name)?));
+                }
+            }
+        }
+        members.push((
+            part.subject.key(),
+            Json::List(vec![
+                Json::str(part.kind.name()),
+                Json::from_py(&part.subject.key()),
+                Json::List(facts),
+            ]),
+        ));
+    }
+    members.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(members.into_iter().map(|(_, member)| member).collect())
+}
 
 /// The SHA-256 a unit's id is made from, as the module doc's **Identity** paragraph says.
 pub fn unit_identity(
     unit: &Unit,
+    fonts: &Fonts,
     codepoints: Option<&str>,
-    before_names: &[&str],
-    after_names: &[&str],
-) -> String {
-    let parts = unit.parts();
-    let kinds: BTreeSet<&str> = parts.iter().map(|part| part.kind.name()).collect();
-    let mut subjects: Vec<Py> = parts.iter().map(|part| part.subject.key()).collect();
-    subjects.sort();
+    pictures: &[[String; 2]],
+) -> Result<String, String> {
     let content = Json::List(vec![
         Json::str(IDENTITY_FORMAT),
-        Json::List(kinds.into_iter().map(Json::str).collect()),
-        Json::List(subjects.iter().map(Json::from_py).collect()),
+        Json::Bool(unit.kerning()),
         Json::strs(&unit.configs),
         Json::opt_str(codepoints),
-        Json::strs(before_names),
-        Json::strs(after_names),
+        Json::List(stands_for(unit, fonts, codepoints.is_some())?),
+        Json::List(pictures.iter().map(|pair| Json::strs(pair)).collect()),
     ]);
-    sha256_hex(content.compact().as_bytes())
+    Ok(sha256_hex(content.compact().as_bytes()))
 }
 
 // ---------------------------------------------------------------- the spans
@@ -1114,8 +1155,7 @@ pub fn fragment(
     let (gate, note) = config_badge(&unit.configs, universe);
     let no_verdict = unit.kind.no_verdict();
     let kerning = unit.kerning();
-    let mut before_names: Vec<&str> = Vec::new();
-    let mut after_names: Vec<&str> = Vec::new();
+    let mut pictures: Vec<[String; 2]> = Vec::with_capacity(unit.configs.len());
     let mut before_record = Json::Map(vec![
         ("glyphs".into(), Json::List(Vec::new())),
         ("junctions".into(), Json::List(Vec::new())),
@@ -1143,8 +1183,8 @@ pub fn fragment(
         }
         let first = runs.first().ok_or("a unit with no configuration")?;
         let (before, after) = (&first[0], &first[1]);
-        before_names = names_of(fonts, before);
-        after_names = names_of(fonts, after);
+        let before_names = names_of(fonts, before);
+        let after_names = names_of(fonts, after);
         let junction_list = |junctions: &[String]| Json::strs(junctions);
         before_record = Json::Map(vec![
             ("glyphs".into(), Json::strs(&before_names)),
@@ -1167,7 +1207,7 @@ pub fn fragment(
             ("junctions".into(), junction_list(&after_junctions)),
             ("extensions".into(), Json::List(extensions)),
         ]);
-        let mut groups: Vec<(&[crate::review_ink::Run; 2], Vec<&String>)> = Vec::new();
+        let mut groups: Vec<(&[crate::review_ink::Run; 2], Vec<&String>, [String; 2])> = Vec::new();
         for (config, run) in unit.configs.iter().zip(&runs) {
             let same = |known: &[crate::review_ink::Run; 2]| {
                 known[0].names == run[0].names
@@ -1175,14 +1215,24 @@ pub fn fragment(
                     && known[1].names == run[1].names
                     && known[1].positions == run[1].positions
             };
-            match groups.iter_mut().find(|(known, _)| same(known)) {
-                Some((_, configs)) => configs.push(config),
-                None => groups.push((run, vec![config])),
+            match groups.iter_mut().find(|(known, _, _)| same(known)) {
+                Some((_, configs, drawn)) => {
+                    configs.push(config);
+                    pictures.push(drawn.clone());
+                }
+                None => {
+                    let drawn = [
+                        fonts.picture_digest(0, &run[0])?,
+                        fonts.picture_digest(1, &run[1])?,
+                    ];
+                    pictures.push(drawn.clone());
+                    groups.push((run, vec![config], drawn));
+                }
             }
         }
         render_groups = groups
             .into_iter()
-            .map(|(_, configs)| Json::Map(vec![("configs".into(), Json::strs(&configs))]))
+            .map(|(_, configs, _)| Json::Map(vec![("configs".into(), Json::strs(&configs))]))
             .collect();
         let length = text.len();
         if let Some(span) = focus(fonts, unit, text, before, after)
@@ -1244,7 +1294,7 @@ pub fn fragment(
     } else if !no_verdict {
         cluster = Some(structural_cluster(unit)?);
     }
-    let content_key = unit_identity(unit, codepoint_text.as_deref(), &before_names, &after_names);
+    let content_key = unit_identity(unit, fonts, codepoint_text.as_deref(), &pictures)?;
     let id = unit_id_for(&content_key)?;
     let row_key = label(unit);
     let group = group(unit)?;
@@ -1540,9 +1590,23 @@ mod tests {
         assert!(label_families(EDGE).is_empty());
     }
 
-    /// A unit's identity moves with what the unit shows, its configurations, what it is and its after run's glyph names, and not with how its text was found or the left glyphs a cell change was seen after; a merged unit's identity is not its first member's.
+    /// The frozen mini bundle's font on both sides, for the glyph facts a textless unit's identity reads.
+    fn mini_fonts() -> Fonts {
+        let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../review/fixtures/mini/Senior-Regular.otf");
+        Fonts::open(&font, &font).expect("the mini font opens")
+    }
+
+    /// The identity of a unit over ·Tea whose pictures in the two fonts have these digests.
+    fn identity(fonts: &Fonts, unit: &Unit, before: &str, after: &str) -> String {
+        let pictures = vec![[before.to_owned(), after.to_owned()]; unit.configs.len()];
+        unit_identity(unit, fonts, Some("E652"), &pictures).expect("an identity")
+    }
+
+    /// A unit with a text is what the owner is shown: its identity moves with its configurations and with what either font draws, and not with what the cells it changes are called, how its text was found, the left glyphs a cell change was seen after, or which changes share its picture.
     #[test]
     fn an_identity_moves_with_what_a_unit_shows() {
+        let fonts = mini_fonts();
         let cell = |new: &str| {
             Subject::Cell(CellChange {
                 rune: "qsTea".to_owned(),
@@ -1561,35 +1625,14 @@ mod tests {
                 &["changed"],
             )
         };
-        let identity =
-            |unit: &Unit, after: &str| unit_identity(unit, Some("E652"), &["qsTea.x"], &[after]);
-        let first = identity(&shown, "qsTea.y");
-        for moved in [
-            Unit {
-                configs: strings(&["default", "ss03"]),
-                ..shown.clone()
-            },
-            Unit {
-                subject: cell("qsTea.z"),
-                ..shown.clone()
-            },
-        ] {
-            assert_ne!(identity(&moved, "qsTea.y"), first);
-        }
-        assert_ne!(identity(&shown, "qsTea.z"), first);
-        for evidence in [
-            Unit {
-                found_by: "another search".to_owned(),
-                ..shown.clone()
-            },
-            Unit {
-                lefts: vec![pair("a"), pair("b")],
-                left: Some("b".to_owned()),
-                ..shown.clone()
-            },
-        ] {
-            assert_eq!(identity(&evidence, "qsTea.y"), first);
-        }
+        let first = identity(&fonts, &shown, "old", "new");
+        assert_ne!(identity(&fonts, &shown, "old", "redrawn"), first);
+        assert_ne!(identity(&fonts, &shown, "other", "new"), first);
+        let wider = Unit {
+            configs: strings(&["default", "ss03"]),
+            ..shown.clone()
+        };
+        assert_ne!(identity(&fonts, &wider, "old", "new"), first);
         let joined = unit(
             Kind::Join,
             Subject::Join(JoinChange {
@@ -1602,9 +1645,94 @@ mod tests {
             Some(vec![0xE652]),
             &["added"],
         );
-        let merged = merge(vec![shown, joined]);
+        let merged = merge(vec![shown.clone(), joined]);
         assert_eq!(merged.len(), 1);
-        assert_ne!(identity(&merged[0], "qsTea.y"), first);
+        for alike in [
+            Unit {
+                subject: cell("qsTea.renamed"),
+                ..shown.clone()
+            },
+            Unit {
+                found_by: "another search".to_owned(),
+                ..shown.clone()
+            },
+            Unit {
+                lefts: vec![pair("a"), pair("b")],
+                left: Some("b".to_owned()),
+                ..shown.clone()
+            },
+            merged[0].clone(),
+        ] {
+            assert_eq!(identity(&fonts, &alike, "old", "new"), first);
+        }
+    }
+
+    /// The kinds that do not merge can stand over one text, so each of their identities names its kind and its letter, and none is a merging unit's over the same text and pictures.
+    #[test]
+    fn units_that_do_not_merge_are_told_apart_by_their_letter() {
+        let fonts = mini_fonts();
+        let of = |kind: Kind, subject: Subject| {
+            let made = unit(
+                kind,
+                subject,
+                &["default"],
+                Some(vec![0xE652]),
+                &["changed"],
+            );
+            identity(&fonts, &made, "old", "new")
+        };
+        let letter = |rune: &str| Subject::Letter(rune.to_owned());
+        let cell = Subject::Cell(CellChange {
+            rune: "qsTea".to_owned(),
+            old: "qsTea.x".to_owned(),
+            new: "qsTea.y".to_owned(),
+        });
+        let found = [
+            of(Kind::Settlement, cell),
+            of(Kind::Quiet, letter("qsTea")),
+            of(Kind::Quiet, letter("qsMay")),
+            of(Kind::Provenance, letter("qsTea")),
+        ];
+        assert_eq!(found.iter().collect::<BTreeSet<_>>().len(), found.len());
+    }
+
+    /// A unit with no text has no picture, so its identity names what it is and the facts of the glyphs it names, each in the font whose side names it: a pair of cells the font draws and a pair it lacks are two units, and so are an added and a removed row of one pair.
+    #[test]
+    fn a_textless_identity_holds_its_glyphs_facts() {
+        let fonts = mini_fonts();
+        let value = Some(("x-height".to_owned(), 0));
+        let row = |left: &str, old: bool, new: bool| {
+            unit(
+                Kind::Join,
+                Subject::Join(JoinChange {
+                    left: left.to_owned(),
+                    right: "qsTea.full".to_owned(),
+                    old: value.clone().filter(|_| old),
+                    new: value.clone().filter(|_| new),
+                }),
+                &["default"],
+                None,
+                &["added"],
+            )
+        };
+        let of = |unit: &Unit| unit_identity(unit, &fonts, None, &[]).expect("an identity");
+        let facts = |name: &str| fonts.facts_digest(1, name).expect("the facts read");
+        assert!(facts("qsTea.full").is_some() && facts("qsTea.gone").is_none());
+        let stands = |unit: &Unit| {
+            Json::List(stands_for(unit, &fonts, false).expect("a textless unit reads")).compact()
+        };
+        assert!(
+            stands(&row("qsTea.full", false, true)).contains(&facts("qsTea.full").expect("one"))
+        );
+        assert!(stands(&row("qsTea.gone", false, true)).contains("null"));
+        assert_ne!(
+            of(&row("qsTea.full", false, true)),
+            of(&row("qsTea.full", true, false))
+        );
+        assert_ne!(
+            of(&row("qsTea.full", false, true)),
+            of(&row("qsTea.gone", false, true))
+        );
     }
 
     /// A Queue card's id is `c-` and the first eight hexadecimal digits of the SHA-1 of the `repr` of the sorted distinct delta digests, whatever their order or repeats, a lone digest's tuple written with its trailing comma; a textless unit's card is made of its kind and its old and new values, so an added join row at the x-height with no extension has one card whatever its cells and configurations. The values are Python's `hashlib.sha1` of those `repr`s.

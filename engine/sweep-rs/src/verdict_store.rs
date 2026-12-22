@@ -4,9 +4,9 @@
 //!
 //! **Reading it.** [`parse_store`] reads a store as `verdict_store.read_store_document` does and then `latest_by_unit` and `parse_cleared`: a record is kept when [`well_formed`] holds of it, which is `verdict_store.well_formed` and agrees with every sample of `engine/review/fixtures/verdict-record-samples.json`, a unit that holds several records keeps the one with the greatest `at`, the first among equals, and a unit cleared twice keeps its last tombstone. A record `well_formed` refuses refuses the store with `verdict_store.MalformedStore`'s message ([`Refusal::Malformed`]). What Python reads as no store at all, and so leaves to the next save to write over, the crate refuses with a message of its own ([`Refusal::Unread`]), and so it does some stores the review server reads and serves verdicts from: text that is not a JSON object, a `format` that is not [`EXPORT_FORMAT`], a `manifest_generated_at` that is not a string, `verdicts` that is not a list; and beyond what Python checks, a mapping that holds a key twice, a `cleared` that is not a list of objects holding exactly a string `unit` and a string `at` (Python passes over such an entry and drops it when it writes), and what [`crate::pyform::parse`] refuses. No writer writes any of these, so a store the crate refuses was written by hand or damaged, and nothing here ever writes over it. Every reader that refuses one says what the review server makes of it and what mends it in the same words ([`Refused`]).
 //!
-//! **Carrying it.** [`carry`] is `verdict_store.carry`: a record on one of the corpus's human units stays, a skip among them is dropped and leaves a tombstone at its `at`, or at the time of the carry when its `at` is empty, a record off them goes to the orphans with `reason: orphan`, a skip off them is dropped, and a tombstone stays on those units alone.
+//! **Carrying it.** [`carry`] is `verdict_store.carry`: a record on one of the corpus's human units stays, a skip among them is dropped and leaves a tombstone at its `at`, or at the time of the carry when its `at` is empty, a record off them goes to the orphans with `reason: orphan`, a skip off them is dropped, and a tombstone stays on those units alone. A dropped skip that has a note goes to the orphans too, with `reason: skip`, since the note is kept nowhere else.
 //!
-//! **The orphan documents** are `var/verdict-orphans/<stamp>.json` beside the store ([`orphans_dir_for`], [`orphan_path`]), one per stamp the verdicts were made on, each an `ams-review-verdicts/1` document whose records are `{unit, verdict, note, at, reason, recorded_at}`, a clear having a null verdict. [`OrphanDoc::append`] adds records as `verdict_store.append_orphans` does, passing over one the document holds already, and writes the document with `json.dumps(document, ensure_ascii=False, indent=1)` and a newline through `<name>.tmp`, `exported_at` and each new record's `recorded_at` being the time of the append. The crate rewrites a document only when it reads it whole first ([`read_orphans`]): every record an object holding exactly those six keys in that order, a string unit, note, at, reason and recorded_at and a string or null verdict, which is what every writer writes; Python keeps whatever objects a document holds and starts a document afresh over one that does not read. A stamp that holds a character outside ASCII, which no corpus stamp does, names no document here, since Python's `str.isalnum` and Rust's notion of a letter part ways there. [`summarize_orphans`] counts the records by reason for the readiness check ([`crate::review_status`]), passing over a document or a record that does not read, since it only reports.
+//! **The orphan documents** are `var/verdict-orphans/<stamp>.json` beside the store ([`orphans_dir_for`], [`orphan_path`]), one per stamp the verdicts were made on, each an `ams-review-verdicts/1` document whose records are `{unit, verdict, note, at, reason, recorded_at}`, a clear having a null verdict, with `shown` before `recorded_at` in a record of a unit the land found in the corpus the verdict was made on ([`shown_units`]), which is deleted after the land: `{notation, row_key, codepoints, configs, summary}` as that corpus's fragment has them. A record without it, as every record the review server adds has none unless the document already holds one of the same unit, whose `shown` it takes, stays as it was written. [`OrphanDoc::append`] adds records as `verdict_store.append_orphans` does, passing over one the document holds already, and writes the document with `json.dumps(document, ensure_ascii=False, indent=1)` and a newline through `<name>.tmp`, `exported_at` and each new record's `recorded_at` being the time of the append. The crate rewrites a document only when it reads it whole first ([`read_orphans`]): every record an object holding exactly those six keys in that order, or seven with `shown`, a string unit, note, at, reason and recorded_at and a string or null verdict, which is what every writer writes; Python keeps whatever objects a document holds and starts a document afresh over one that does not read. A stamp that holds a character outside ASCII, which no corpus stamp does, names no document here, since Python's `str.isalnum` and Rust's notion of a letter part ways there. [`summarize_orphans`] counts the records by reason for the readiness check ([`crate::review_status`]), passing over a document or a record that does not read, since it only reports.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -17,14 +17,17 @@ use crate::pyform::{self, Dups, Json};
 /// The store's and the orphan documents' format, `verdict_store.EXPORT_FORMAT`.
 pub const EXPORT_FORMAT: &str = "ams-review-verdicts/1";
 
-/// The reasons an orphan record carries.
+/// The reasons the readiness check counts orphan records by; a dropped skip's note has `skip` ([`carry`]).
 pub const ORPHAN_REASONS: [&str; 2] = ["orphan", "conflict"];
 
 /// How many `[recorded_at, count]` pairs [`summarize_orphans`] keeps a reason.
 pub const ORPHAN_RECENT_CAP: usize = 200;
 
-/// The keys of an orphan record, in the order every writer writes them.
+/// The keys of an orphan record, in the order every writer writes them, but for `shown`, which stands before the last where a record has it.
 const ORPHAN_KEYS: [&str; 6] = ["unit", "verdict", "note", "at", "reason", "recorded_at"];
+
+/// The keys of an orphan record's `shown`, in order: each a string or null, but `configs`, a list of strings.
+const SHOWN_KEYS: [&str; 5] = ["notation", "row_key", "codepoints", "configs", "summary"];
 
 /// One verdict record as the store keeps it, `verdict_store._normalize`'s: its note `""` when the record's is missing or false-valued.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,18 +400,109 @@ pub struct Orphan {
     pub note: String,
     pub at: String,
     pub reason: String,
+    pub shown: Option<ShownUnit>,
+}
+
+/// What a unit's fragment said it showed, as an orphan record keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ShownUnit {
+    pub notation: Option<String>,
+    pub row_key: Option<String>,
+    pub codepoints: Option<String>,
+    pub configs: Vec<String>,
+    pub summary: Option<String>,
+}
+
+impl ShownUnit {
+    /// Reads the fields of `value`, a fragment or an orphan record's `shown`; `None` when one is missing or of another kind.
+    fn read(value: &Json) -> Option<Self> {
+        let text = |key: &str| match value.get(key)? {
+            Json::Null => Some(None),
+            Json::Str(text) => Some(Some(text.clone())),
+            _ => None,
+        };
+        let configs = value.get("configs")?.as_list()?.iter();
+        Some(Self {
+            notation: text("notation")?,
+            row_key: text("row_key")?,
+            codepoints: text("codepoints")?,
+            configs: configs
+                .map(|config| config.as_str().map(str::to_owned))
+                .collect::<Option<Vec<String>>>()?,
+            summary: text("summary")?,
+        })
+    }
+
+    fn json(&self) -> Json {
+        let text = |value: &Option<String>| Json::opt_str(value.as_deref());
+        let configs = self.configs.iter().map(Json::str);
+        let values = [
+            text(&self.notation),
+            text(&self.row_key),
+            text(&self.codepoints),
+            Json::List(configs.collect()),
+            text(&self.summary),
+        ];
+        let keys = SHOWN_KEYS.iter().map(|key| (*key).to_owned());
+        Json::Map(keys.zip(values).collect())
+    }
+}
+
+/// What the corpus at `corpus` shows for each of `units` it holds, read from its shards one at a time.
+pub fn shown_units(
+    corpus: &Path,
+    units: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, ShownUnit>, String> {
+    let read = |path: PathBuf| -> Result<Json, String> {
+        let failed = |error: String| format!("{}: {error}", path.display());
+        let raw = fs::read(&path).map_err(|error| failed(error.to_string()))?;
+        pyform::parse(&raw, Dups::LastWins).map_err(failed)
+    };
+    let manifest = read(corpus.join("manifest.json"))?;
+    let mut found = BTreeMap::new();
+    let classes = manifest.get("classes").and_then(Json::as_list);
+    for class in classes.unwrap_or_default() {
+        let shards = class.get("shards").and_then(Json::as_list);
+        for shard in shards.unwrap_or_default().iter().filter_map(Json::as_str) {
+            let fragments = read(corpus.join(shard))?;
+            for fragment in fragments.as_list().unwrap_or_default() {
+                let id = fragment.get("id").and_then(Json::as_str);
+                if let Some(id) = id.filter(|id| units.contains(id))
+                    && let Some(shown) = ShownUnit::read(fragment)
+                {
+                    found.insert(id.to_owned(), shown);
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 impl Orphan {
     fn json(&self, recorded_at: &str) -> Json {
-        Json::Map(vec![
+        let mut entries = vec![
             ("unit".into(), Json::str(&self.unit)),
             ("verdict".into(), Json::opt_str(self.verdict.as_deref())),
             ("note".into(), Json::str(&self.note)),
             ("at".into(), Json::str(&self.at)),
             ("reason".into(), Json::str(&self.reason)),
-            ("recorded_at".into(), Json::str(recorded_at)),
-        ])
+        ];
+        if let Some(shown) = &self.shown {
+            entries.push(("shown".into(), shown.json()));
+        }
+        entries.push(("recorded_at".into(), Json::str(recorded_at)));
+        Json::Map(entries)
+    }
+
+    /// What tells one record from another, `verdict_store._orphan_key`: everything but what the unit showed.
+    fn key(&self) -> [Option<&str>; 5] {
+        [
+            Some(&self.unit),
+            self.verdict.as_deref(),
+            Some(&self.note),
+            Some(&self.at),
+            Some(&self.reason),
+        ]
     }
 }
 
@@ -438,6 +532,16 @@ pub fn carry(
     for (unit, record) in records {
         let skip = record.verdict == "skip";
         let on = human.contains(&unit);
+        if (skip && !record.note.is_empty()) || !(skip || on) {
+            orphans.push(Orphan {
+                unit: record.unit.clone(),
+                verdict: Some(record.verdict.clone()),
+                note: record.note.clone(),
+                at: record.at.clone(),
+                reason: if skip { "skip" } else { "orphan" }.to_owned(),
+                shown: None,
+            });
+        }
         if on && !skip {
             tombstones.remove(&unit);
             kept.insert(unit, record);
@@ -451,14 +555,6 @@ pub fn carry(
             dropped.push(unit);
         } else if skip {
             dropped.push(unit);
-        } else {
-            orphans.push(Orphan {
-                unit: record.unit,
-                verdict: Some(record.verdict),
-                note: record.note,
-                at: record.at,
-                reason: "orphan".to_owned(),
-            });
         }
     }
     Carried {
@@ -529,8 +625,20 @@ pub fn read_orphans(orphans_dir: &Path, stamp: &str) -> Result<OrphanDoc, String
         let document = pyform::parse(&raw, Dups::Refuse).map_err(&refuse)?;
         let (_, verdicts) = document_head(&document).map_err(|why| refuse(why.to_owned()))?;
         for (index, record) in verdicts.iter().enumerate() {
-            let shaped = record.as_map().filter(|entries| {
-                entries.len() == ORPHAN_KEYS.len()
+            let mut entries = record.as_map().unwrap_or_default().to_vec();
+            let held = entries
+                .iter()
+                .position(|(key, _)| key == "shown")
+                .filter(|at| *at == ORPHAN_KEYS.len() - 1)
+                .map(|at| entries.remove(at).1);
+            let shown = held.as_ref().map(|held| {
+                let keys = held.as_map().unwrap_or_default().iter();
+                let whole = keys.map(|(key, _)| key.as_str()).eq(SHOWN_KEYS);
+                ShownUnit::read(held).filter(|_| whole)
+            });
+            let shaped = Some(entries).filter(|entries| {
+                shown.as_ref().is_none_or(Option::is_some)
+                    && entries.len() == ORPHAN_KEYS.len()
                     && entries.iter().zip(ORPHAN_KEYS).all(|((key, value), name)| {
                         key == name
                             && (matches!(value, Json::Str(_))
@@ -539,7 +647,7 @@ pub fn read_orphans(orphans_dir: &Path, stamp: &str) -> Result<OrphanDoc, String
             });
             let Some(entries) = shaped else {
                 return Err(refuse(format!(
-                    "the record at index {index} of its `verdicts` list is not an object of a string `unit`, a string or null `verdict`, and a string `note`, `at`, `reason` and `recorded_at`, in that order"
+                    "the record at index {index} of its `verdicts` list is not an object of a string `unit`, a string or null `verdict`, and a string `note`, `at`, `reason` and `recorded_at`, in that order, with what the unit showed as `shown` before the last or not at all"
                 )));
             };
             let text = |at: usize| entries[at].1.as_str().unwrap_or_default().to_owned();
@@ -550,6 +658,7 @@ pub fn read_orphans(orphans_dir: &Path, stamp: &str) -> Result<OrphanDoc, String
                     note: text(2),
                     at: text(3),
                     reason: text(4),
+                    shown: shown.flatten(),
                 },
                 text(5),
             ));
@@ -563,20 +672,29 @@ pub fn read_orphans(orphans_dir: &Path, stamp: &str) -> Result<OrphanDoc, String
 }
 
 impl OrphanDoc {
-    /// Adds `entries` the document does not hold yet, recorded at `now`, and returns the document's new bytes, or `None` when every entry was there already, as `verdict_store.append_orphans` decides.
+    /// Adds `entries` the document does not hold yet, recorded at `now`, one that does not say what its unit showed taking that from a record of the unit that does, and returns the document's new bytes, or `None` when every entry was there already, as `verdict_store.append_orphans` decides.
     pub fn append(&mut self, entries: &[Orphan], now: &str) -> Option<Vec<u8>> {
-        let mut seen: HashSet<Orphan> = self.records.iter().map(|(held, _)| held.clone()).collect();
-        let mut added = false;
-        for entry in entries {
-            if !seen.insert(entry.clone()) {
-                continue;
+        let mut shown: BTreeMap<&str, &ShownUnit> = BTreeMap::new();
+        for (held, _) in &self.records {
+            if let Some(what) = &held.shown {
+                shown.entry(&held.unit).or_insert(what);
             }
-            self.records.push((entry.clone(), now.to_owned()));
-            added = true;
         }
-        if !added {
+        let mut seen: HashSet<_> = self.records.iter().map(|(held, _)| held.key()).collect();
+        let mut added = Vec::new();
+        for entry in entries {
+            if seen.insert(entry.key()) {
+                let mut entry = entry.clone();
+                if entry.shown.is_none() {
+                    entry.shown = shown.get(entry.unit.as_str()).map(|what| (*what).clone());
+                }
+                added.push((entry, now.to_owned()));
+            }
+        }
+        if added.is_empty() {
             return None;
         }
+        self.records.extend(added);
         let head = Json::Map(vec![
             ("format".into(), Json::str(EXPORT_FORMAT)),
             ("manifest_generated_at".into(), Json::str(&self.stamp)),
@@ -797,7 +915,7 @@ mod tests {
         );
     }
 
-    /// A carry that keeps, drops and orphans: a verdict on a unit the corpus keeps stays, a skip there leaves a tombstone, one with no `at` at the carry's time, a verdict off it is orphaned, a skip off it dropped, and a tombstone stays on the corpus's units alone.
+    /// A carry that keeps, drops and orphans: a verdict on a unit the corpus keeps stays, a skip there leaves a tombstone, one with no `at` at the carry's time, a verdict off it is orphaned, a skip off it dropped, a dropped skip's note kept with the orphans, and a tombstone stays on the corpus's units alone.
     #[test]
     fn a_carry_keeps_drops_and_orphans_as_python_does() {
         let records = BTreeMap::from([
@@ -806,6 +924,10 @@ mod tests {
             ("u-3".to_owned(), record("u-3", "skip", "", "A3")),
             ("u-6".to_owned(), record("u-6", "skip", "", "")),
             ("u-9".to_owned(), record("u-9", "skip", "", "A9")),
+            (
+                "u-91".to_owned(),
+                record("u-91", "skip", "look again with ss03", "A91"),
+            ),
         ]);
         let cleared = BTreeMap::from([
             ("u-1".to_owned(), "C1".to_owned()),
@@ -829,16 +951,27 @@ mod tests {
                 ("u-6".to_owned(), "NOW".to_owned())
             ])
         );
-        assert_eq!(carried.dropped, vec!["u-3", "u-6", "u-9"]);
+        assert_eq!(carried.dropped, vec!["u-3", "u-6", "u-9", "u-91"]);
         assert_eq!(
             carried.orphans,
-            vec![Orphan {
-                unit: "u-2".into(),
-                verdict: Some("approve".into()),
-                note: String::new(),
-                at: "A2".into(),
-                reason: "orphan".into()
-            }]
+            vec![
+                Orphan {
+                    unit: "u-2".into(),
+                    verdict: Some("approve".into()),
+                    note: String::new(),
+                    at: "A2".into(),
+                    reason: "orphan".into(),
+                    shown: None,
+                },
+                Orphan {
+                    unit: "u-91".into(),
+                    verdict: Some("skip".into()),
+                    note: "look again with ss03".into(),
+                    at: "A91".into(),
+                    reason: "skip".into(),
+                    shown: None,
+                },
+            ]
         );
     }
 
@@ -855,6 +988,7 @@ mod tests {
             note: "cutover proof é".into(),
             at: "2026-11-26T12:17:52Z".into(),
             reason: "orphan".into(),
+            shown: None,
         };
         let bytes = doc
             .append(
@@ -891,6 +1025,55 @@ mod tests {
                 .contains("does not read as its writers write one")
         );
         assert!(orphan_path(&directory, "2026-11-26T12:07:46Zé").is_err());
+    }
+
+    /// A document of records written without what their units showed takes one that says it, the older ones staying as they were; the document reads back whole, a later record of the same unit takes what the unit showed from it, and one whose `shown` is another shape is refused.
+    #[test]
+    fn an_orphan_says_what_its_unit_showed_beside_older_records_that_do_not() {
+        let directory = scratch("shown");
+        let orphan = |unit: &str, note: &str, shown: Option<ShownUnit>| Orphan {
+            unit: unit.into(),
+            verdict: Some("reject".into()),
+            note: note.into(),
+            at: "A".into(),
+            reason: "orphan".into(),
+            shown,
+        };
+        let shown = ShownUnit {
+            notation: Some("·It·Day".into()),
+            row_key: Some("join qsIt + qsDay".into()),
+            codepoints: Some("E670:E653".into()),
+            configs: vec!["default".into(), "ss03+ss05".into()],
+            summary: None,
+        };
+        let mut doc = read_orphans(&directory, "S").unwrap();
+        let old = doc.append(&[orphan("u-old", "x", None)], "1").unwrap();
+        doc.write(&old).unwrap();
+        let mut doc = read_orphans(&directory, "S").unwrap();
+        let new = doc
+            .append(&[orphan("u-new", "y", Some(shown.clone()))], "2")
+            .unwrap();
+        let text = String::from_utf8(new.clone()).unwrap();
+        let kept = String::from_utf8(old).unwrap();
+        let first = &kept[kept.find("  {").unwrap()..kept.rfind("\n ]").unwrap()];
+        assert!(text.contains(first));
+        assert!(text.ends_with(
+            "   \"reason\": \"orphan\",\n   \"shown\": {\n    \"notation\": \"·It·Day\",\n    \"row_key\": \"join qsIt + qsDay\",\n    \"codepoints\": \"E670:E653\",\n    \"configs\": [\n     \"default\",\n     \"ss03+ss05\"\n    ],\n    \"summary\": null\n   },\n   \"recorded_at\": \"2\"\n  }\n ]\n}\n"
+        ));
+        doc.write(&new).unwrap();
+        let mut doc = read_orphans(&directory, "S").unwrap();
+        assert_eq!(doc.records[0].0.shown, None);
+        assert_eq!(doc.records[1].0.shown.as_ref(), Some(&shown));
+        assert!(doc.append(&[orphan("u-new", "y", None)], "3").is_none());
+        doc.append(
+            &[orphan("u-new", "z", None), orphan("u-old", "z", None)],
+            "3",
+        )
+        .unwrap();
+        assert_eq!(doc.records[2].0.shown.as_ref(), Some(&shown));
+        assert_eq!(doc.records[3].0.shown, None);
+        fs::write(&doc.path, text.replace("row_key", "row")).unwrap();
+        assert!(read_orphans(&directory, "S").is_err());
     }
 
     /// The counts by reason, the newest record's document and the recent pairs, newest first.

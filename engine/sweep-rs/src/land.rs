@@ -2,9 +2,9 @@
 //!
 //! **Beside a listening review server.** A corpus-changing pass builds its corpus beside the served one, at `engine/out/review.next`, or promotes a staged one, and the land moves it into place and carries the store onto it in one short section under the store's lock ([`crate::store_lock`]), which the review server takes for each save (`serve.receive_autosave_locked`). A save the server applies before the land takes the lock is in the store the land reads; one made while the land holds it gets a retryable 503 and waits in the tab's outbox; one made after it reaches the carried store, and a tab that saves on the old corpus's stamp has its save carried onto the store by unit id (rule 2 in `engine/review/verdict_store.py`'s docstring). A land killed between the swap and the store's write leaves the new corpus served beside a store on the old stamp, which the next save stamped for the served corpus carries onto it in the same way (rule 3 there), as the next pass's land does. Under the lock a tree is only ever renamed, never deleted.
 //!
-//! **The land.** The alphabet switch refuses it first, as `spec_load.small_alphabet_refusal("the land")` words it: while `AMS_RUNES` is set and `AMS_CYCLE_RUN` is not `fault-kit`, the land prints the refusal on stderr and exits 1. It reads the corpus's manifest (`manifest.json` under `--corpus`): its `generated_at`, the new stamp, and its `human_unit_ids`. It takes the store's lock ([`crate::store_lock`]), waiting without saying so, and then blocks SIGINT, SIGTERM and SIGHUP until the section ends ([`crate::stop_signal::hold_off`]). It reads the store whole ([`crate::verdict_store::read_store`]), which is small: it holds the verdicts made since the last accept, on the served corpus's human units. A store on another stamp than the new one is carried onto it by unit id ([`crate::verdict_store::carry`]): a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped and leaves a tombstone, a verdict off the new corpus's human units goes to the orphan document of the stamp it was made on (`var/verdict-orphans/<stamp>.json`), which no pass refuses over, and a tombstone stays on the new corpus's human units alone. When the carry sends records to the orphan document, that document is read whole, before anything moves; one the carry sends nothing to is neither read nor written. With `--staged` and `--live`, the two trees are swapped ([`exchange_dirs`]) and the swapped-out tree renamed to a discard name beside the live one ([`move_to_discard`]); then the orphan document is written when the carry added to it, and the carried store over the live one. The lock is let go and the signals unblocked, and the swapped-out tree is deleted, or with `--keep-discard` left for the caller, which tells the open tabs to move before it deletes the tree, and named in the report. A store with no file, and one already on the new stamp, as on a promotion of a corpus built for it, are left as they are. `--now=STAMP` is the time every write stamps (`exported_at`, an orphan's `recorded_at`, a skip's tombstone with no `at`), for the tests; without it each is the time of the write, as `verdict_store.now_stamp` gives it.
+//! **The land.** The alphabet switch refuses it first, as `spec_load.small_alphabet_refusal("the land")` words it: while `AMS_RUNES` is set and `AMS_CYCLE_RUN` is not `fault-kit`, the land prints the refusal on stderr and exits 1. It reads the corpus's manifest (`manifest.json` under `--corpus`): its `generated_at`, the new stamp, and its `human_unit_ids`. It takes the store's lock ([`crate::store_lock`]), waiting without saying so, and then blocks SIGINT, SIGTERM and SIGHUP until the section ends ([`crate::stop_signal::hold_off`]). It reads the store whole ([`crate::verdict_store::read_store`]), which is small: it holds the verdicts made since the last accept, on the served corpus's human units. A store on another stamp than the new one is carried onto it by unit id ([`crate::verdict_store::carry`]): a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped and leaves a tombstone, its note, if it has one, going to the orphan document with `reason: skip`, a verdict off the new corpus's human units goes to the orphan document of the stamp it was made on (`var/verdict-orphans/<stamp>.json`), which no pass refuses over, and a tombstone stays on the new corpus's human units alone. When the carry sends records to the orphan document, that document is read whole, before anything moves; one the carry sends nothing to is neither read nor written. The corpus those verdicts were made on is deleted once the land is over, so each record it sends there says what its unit showed, read from the live tree's shards before the swap ([`crate::verdict_store::shown_units`]): the notation, row key, code points, configurations and summary of its fragment. The live tree can be of another stamp than the store, after a land killed between the swap and the store's write, and a unit id names the same unit in every corpus. A land with no swap has no such tree, and a live tree of another stamp may not hold the unit, and a record then names its unit alone; a tree that does not read leaves it so too, with a line on stderr, and stops nothing. With `--staged` and `--live`, the two trees are swapped ([`exchange_dirs`]) and the swapped-out tree renamed to a discard name beside the live one ([`move_to_discard`]); then the orphan document is written when the carry added to it, and the carried store over the live one. The lock is let go and the signals unblocked, and the swapped-out tree is deleted, or with `--keep-discard` left for the caller, which tells the open tabs to move before it deletes the tree, and named in the report. A store with no file, and one already on the new stamp, as on a promotion of a corpus built for it, are left as they are. `--now=STAMP` is the time every write stamps (`exported_at`, an orphan's `recorded_at`, a skip's tombstone with no `at`), for the tests; without it each is the time of the write, as `verdict_store.now_stamp` gives it.
 //!
-//! **What it writes and says.** The report, `land-report.json` under `--run-dir` (`landing.REPORT_NAME`, which the cycle reads), made first, is the report as `json.dumps(report, indent=1)` writes it and a newline, written through `land-report.json.tmp`: `{landed, reason, old_stamp, new_stamp, carried, records, orphaned, skips_dropped, discard, locked_s}`, where `records` counts the verdicts the store holds after the land, `orphaned` those it sent to the orphan document, `skips_dropped` the skips it dropped, `discard` the swapped-out tree left for the caller, and `locked_s` the seconds the lock was held, rounded to three places. Then one line: `landed the corpus and carried the store onto <stamp>: N verdicts, N orphaned, N skips dropped`, or `landed <the corpus|nothing> on <stamp>; the store's N verdicts stay as they are`, and `[t] land-locked <s>s`; an aborted land says `land aborted: <reason>; nothing moved` and exits 1.
+//! **What it writes and says.** The report, `land-report.json` under `--run-dir` (`landing.REPORT_NAME`, which the cycle reads), made first, is the report as `json.dumps(report, indent=1)` writes it and a newline, written through `land-report.json.tmp`: `{landed, reason, old_stamp, new_stamp, carried, records, orphaned, skips_dropped, discard, locked_s}`, where `records` counts the verdicts the store holds after the land, `orphaned` those it sent to the orphan document, a skip's note not counted, `skips_dropped` the skips it dropped, `discard` the swapped-out tree left for the caller, and `locked_s` the seconds the lock was held, rounded to three places. Then one line: `landed the corpus and carried the store onto <stamp>: N verdicts, N orphaned, N skips dropped`, or `landed <the corpus|nothing> on <stamp>; the store's N verdicts stay as they are`, and `[t] land-locked <s>s`; an aborted land says `land aborted: <reason>; nothing moved` and exits 1.
 //!
 //! **What aborts it** with nothing moved, a report naming the reason, and exit 1: a store holding a record `verdict_store.well_formed` refuses; a store this crate does not read ([`crate::verdict_store::Refusal::Unread`]), which the review server takes for no store or reads as a verdict store out of the writers' shape, the reason saying which and what mends it in the words the readiness check's store row uses ([`crate::verdict_store::Refused`]); an orphan document the carry adds records to that does not read whole ([`crate::verdict_store::read_orphans`]); and a manifest that does not read, whose `generated_at` is not a string, or whose `human_unit_ids` is not a list of strings. The cycle reports such a land as its land step's failure, with the reason, and the corpus it built stays beside the served one: the next pass promotes it when it still reproduces that pass's inputs (`artifact_cycle.promotable_corpus`), and otherwise builds a new one, and either lands once the store reads. `--staged` without `--live`, or the reverse, and `--keep-discard` without them are usage errors, exit 2. A failure to read, write or rename once the section has begun exits 1 with the error and writes no report: one between the swap and the store's write leaves the new corpus served beside a store on the old stamp, which the next save carries, as above.
 
@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use crate::pyform::{self, Dups, Json};
 use crate::store_lock;
-use crate::verdict_store::{self, Carried, ReadError, Refusal};
+use crate::verdict_store::{self, Carried, Orphan, ReadError, Refusal};
 
 /// The report's file name under `--run-dir`, `landing.REPORT_NAME`.
 pub const REPORT_NAME: &str = "land-report.json";
@@ -271,6 +271,27 @@ pub fn move_to_discard(tree: &Path, live: &Path) -> PathBuf {
     }
 }
 
+/// Gives each of `orphans` what the corpus at `live` shows for its unit, when that corpus holds it.
+fn say_what_they_showed(orphans: &mut [Orphan], live: &Path) {
+    let units: BTreeSet<&str> = orphans.iter().map(|orphan| orphan.unit.as_str()).collect();
+    match verdict_store::shown_units(live, &units) {
+        Ok(mut shown) => {
+            for orphan in orphans {
+                orphan.shown = shown.remove(&orphan.unit);
+            }
+        }
+        Err(error) => eprintln!(
+            "ams-sweep: land: {error}; the verdicts this land sets aside name their units alone"
+        ),
+    }
+}
+
+/// How many of `orphans` are verdicts whose unit is gone.
+fn orphaned(orphans: &[Orphan]) -> usize {
+    let gone = orphans.iter().filter(|orphan| orphan.reason == "orphan");
+    gone.count()
+}
+
 /// Lands the corpus the plan names, as the module docstring says. An `Err` is a failure once the section has begun, after which no report is written.
 pub fn land(plan: &Plan) -> Result<LandResult, String> {
     let (new_stamp, human) = match read_manifest(&plan.corpus) {
@@ -307,7 +328,7 @@ pub fn land(plan: &Plan) -> Result<LandResult, String> {
     let found_records = found.as_ref().map_or(0, |store| store.records.len());
     let mut moved: Option<(Carried, Option<verdict_store::OrphanDoc>)> = None;
     if let Some(store) = found.filter(|store| store.stamp != new_stamp) {
-        let carried =
+        let mut carried =
             verdict_store::carry(store.records, store.cleared, &human, &mut || now(fixed));
         let mut orphans = None;
         if !carried.orphans.is_empty() {
@@ -321,6 +342,9 @@ pub fn land(plan: &Plan) -> Result<LandResult, String> {
                         "{reason}; the land refuses to add to it, so that it never drops a record kept there"
                     )));
                 }
+            }
+            if let Some((_, live)) = &plan.swap {
+                say_what_they_showed(&mut carried.orphans, live);
             }
         }
         moved = Some((carried, orphans));
@@ -367,7 +391,7 @@ pub fn land(plan: &Plan) -> Result<LandResult, String> {
         records,
         orphaned: moved
             .as_ref()
-            .map_or(0, |(carried, _)| carried.orphans.len()),
+            .map_or(0, |(carried, _)| orphaned(&carried.orphans)),
         skips_dropped: moved
             .as_ref()
             .map_or(0, |(carried, _)| carried.dropped.len()),

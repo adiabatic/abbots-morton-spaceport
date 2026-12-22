@@ -9,11 +9,11 @@ A set may carry `base_at`, the `at` of the record the tab last saw the server ho
 Which stamp a delta carries decides how it is applied. The served corpus (`ServedCorpus`, the served manifest's stamp and human unit ids) is what the caller says the server serves.
 
 1. A delta on the store's stamp is applied last-writer-wins. One marked `replay: true`, which a tab sends from its outbox for saves it could not confirm before it closed, takes rule 2's per-unit test instead.
-2. A delta on another stamp, while the store is on the served corpus, is carried by unit id, because a unit id is a content key and names the same unit on every corpus where its content is unchanged. A set applies when the unit has no verdict and no newer tombstone, when its verdict has the `at` the set names as `base_at`, or when the set's `at` is not older than its verdict's (an equal `at` is the same act, whose note an edit may have changed); a clear applies on the same tests with its own `at`. Anything else is a conflict: the store keeps its state, the incoming set or clear goes to the orphan document with `reason: conflict`, and the reply hands back the unit's verdict. A set on a unit outside the served corpus's human units, and a clear with no `at`, go to the orphan document with `reason: orphan`. A skip is dropped, as the land drops every skip, so the unit is asked again on the served corpus: when the unit has a verdict, the skip clears it under the same tests (a skip that fails them is a conflict), and the reply lists the unit under `dropped`.
+2. A delta on another stamp, while the store is on the served corpus, is carried by unit id, because a unit id is a content key and names the same unit on every corpus where its content is unchanged. A set applies when the unit has no verdict and no newer tombstone, when its verdict has the `at` the set names as `base_at`, or when the set's `at` is not older than its verdict's (an equal `at` is the same act, whose note an edit may have changed); a clear applies on the same tests with its own `at`. Anything else is a conflict: the store keeps its state, the incoming set or clear goes to the orphan document with `reason: conflict`, and the reply hands back the unit's verdict. A set on a unit outside the served corpus's human units, and a clear with no `at`, go to the orphan document with `reason: orphan`. A skip is dropped, as the land drops every skip, so the unit is asked again on the served corpus: when the unit has a verdict, the skip clears it under the same tests (a skip that fails them is a conflict), the reply lists the unit under `dropped`, and a note the skip has goes to the orphan document with `reason: skip`.
 3. A delta stamped for the served corpus while the store is on another stamp first carries the store onto the served corpus by unit id, as the land does (`carry`): its records on the served corpus's human units stay, a skip among them becomes a tombstone at its `at`, the rest go to the orphan document of the stamp they were made on, and its tombstones on those units stay. It invalidates every token, and the delta is then applied under rule 1. A store is left on another corpus than the served one by a land killed between its corpus swap and its store write, or by a first pass, which builds the missing corpus in place and lands no store.
 4. Any other delta on another stamp, one made on neither the store's corpus nor the served one, or one arriving while the served corpus is unknown, gets a 503 with `retry: true`, and nothing is written; the tab keeps the verdicts and saves them again. An unstamped or missing store takes the served corpus's stamp first, or the delta's when the served corpus is unknown.
 
-The orphan documents live in `var/verdict-orphans/` beside the store (`orphans_dir_for`), one per stamp the verdicts were made on (`orphan_path`). Each is an ams-review-verdicts/1 document stamped for that corpus, whose records carry `reason` and `recorded_at` (a clear is a record with a null verdict), so nothing a tab sends or a land carries off is dropped unseen. Every applied delta's reply carries `corpus_stamp` (the store's stamp), `carried` (the units a delta on another stamp changed), `orphaned` (the unit ids sent to the orphan document as orphans), `dropped` (the units whose skip was dropped under rule 2), and `conflicts` (each unit with its verdict, or null when it has none).
+The orphan documents live in `var/verdict-orphans/` beside the store (`orphans_dir_for`), one per stamp the verdicts were made on (`orphan_path`). Each is an ams-review-verdicts/1 document stamped for that corpus, whose records carry `reason` and `recorded_at` (a clear is a record with a null verdict), so nothing a tab sends or a land carries off is dropped unseen; a dropped skip that has a note is one too, with `reason: skip`. A record the land wrote also carries `shown`, the notation, row key, code points, configurations and summary its unit had in the corpus it was made on, which is deleted after the land, and a later record of the same unit takes it (`append_orphans`). Every applied delta's reply carries `corpus_stamp` (the store's stamp), `carried` (the units a delta on another stamp changed), `orphaned` (the unit ids sent to the orphan document as orphans), `dropped` (the units whose skip was dropped under rule 2), and `conflicts` (each unit with its verdict, or null when it has none).
 
 Another writer can replace the file while the server runs, so every request first compares the file's mtime, size and inode with what the store last read or wrote, and reloads on a mismatch (`refresh_if_changed`). A reload onto the same stamp records the units whose record or tombstone moved, so outstanding tokens stay valid and a tab's next sync fetches only those; a reload onto another stamp, or onto a file that is missing or unreadable, invalidates every token. A file holding a verdict record `well_formed` refuses is read as an unreadable one is, so the store serves no verdict from it, but it is never written over: while it stays, every delta `parse_delta_payload` accepts gets a 422 and a GET a 404, both with `reason: store-malformed` and an error naming the file and the first such record, which the app shows the reader, until another writer replaces the file. A delta that changes nothing writes nothing, so the file's bytes and mtime stay as they were. A delta whose write fails is put back, the store reloaded from the file, before the error propagates, so memory never holds a record the file lacks. The orphan document is written before the store, so a delta whose orphan write fails changes nothing.
 """
@@ -224,7 +224,7 @@ def _orphan_key(record: Mapping) -> tuple:
 
 
 def append_orphans(orphans_dir: Path, stamp: str, entries: list[dict]) -> None:
-    """Add `entries` (records with a `reason`) to the orphan document for `stamp`, skipping any the document already holds, so a resent delta adds nothing. The document is rewritten through a temporary file."""
+    """Add `entries` (records with a `reason`) to the orphan document for `stamp`, skipping any the document already holds, so a resent delta adds nothing. An entry takes `shown`, what its unit showed, from a record of the unit that has it, which the land wrote. The document is rewritten through a temporary file."""
     path = orphan_path(orphans_dir, stamp)
     existing = None
     try:
@@ -233,6 +233,10 @@ def append_orphans(orphans_dir: Path, stamp: str, entries: list[dict]) -> None:
         pass
     verdicts = [record for record in existing["verdicts"] if isinstance(record, dict)] if existing else []
     seen = {_orphan_key(record) for record in verdicts}
+    shown: dict[object, object] = {}
+    for record in verdicts:
+        if "shown" in record:
+            shown.setdefault(record.get("unit"), record["shown"])
     recorded_at = now_stamp()
     added = False
     for entry in entries:
@@ -240,7 +244,8 @@ def append_orphans(orphans_dir: Path, stamp: str, entries: list[dict]) -> None:
         if key in seen:
             continue
         seen.add(key)
-        verdicts.append({**entry, "recorded_at": recorded_at})
+        said = {"shown": shown[entry["unit"]]} if entry["unit"] in shown else {}
+        verdicts.append({**entry, **said, "recorded_at": recorded_at})
         added = True
     if not added:
         return
@@ -271,7 +276,7 @@ def _signature(record: Mapping | None) -> tuple | None:
 
 @dataclass(slots=True)
 class Carried:
-    """A store carried onto a corpus by unit id (`carry`): the records and tombstones it keeps, the records it sends to the orphan document, and the units whose skip it dropped."""
+    """A store carried onto a corpus by unit id (`carry`): the records and tombstones it keeps, the records it sends to the orphan document, each with its `reason`, and the units whose skip it dropped."""
 
     records: dict[str, dict]
     cleared: dict[str, str]
@@ -280,13 +285,15 @@ class Carried:
 
 
 def carry(records: Mapping[str, dict], cleared: Mapping[str, str], human_ids: frozenset[str]) -> Carried:
-    """Carry a store's `records` and tombstones `cleared` onto a corpus whose human units are `human_ids`, by unit id: a record on one of them stays, a skip among them is dropped and leaves a tombstone at its `at`, so the unit is asked again and no older save brings back the verdict it replaced, a record off them goes to the orphans with `reason: orphan`, a skip off them is dropped, and a tombstone stays on those units alone. A save stamped for the served corpus carries a store left on another one this way (rule 3 in the module docstring), as the land carries the store onto each new corpus in the sweep binary (`carry` in `engine/sweep-rs/src/verdict_store.rs`)."""
+    """Carry a store's `records` and tombstones `cleared` onto a corpus whose human units are `human_ids`, by unit id: a record on one of them stays, a skip among them is dropped and leaves a tombstone at its `at`, so the unit is asked again and no older save brings back the verdict it replaced, a record off them goes to the orphans with `reason: orphan`, a skip off them is dropped, and a tombstone stays on those units alone. A dropped skip that has a note goes to the orphans too, with `reason: skip`, since the note is kept nowhere else. A save stamped for the served corpus carries a store left on another one this way (rule 3 in the module docstring), as the land carries the store onto each new corpus in the sweep binary (`carry` in `engine/sweep-rs/src/verdict_store.rs`)."""
     kept: dict[str, dict] = {}
     tombstones = {unit: at for unit, at in cleared.items() if unit in human_ids}
     orphans: list[dict] = []
     dropped: list[str] = []
     for unit, record in sorted(records.items()):
         skip = record.get("verdict") == "skip"
+        if skip and note_of(record):
+            orphans.append({**_normalize(record), "reason": "skip"})
         if unit in human_ids and not skip:
             kept[unit] = _normalize(record)
             tombstones.pop(unit, None)
@@ -351,13 +358,23 @@ def file_signature(path: Path) -> tuple[int, int, int] | None:
 
 @dataclass(slots=True)
 class _Plan:
-    """What one delta does, decided before anything is written: the records to set, the clears to apply (unit → the tombstone's `at`), the conflicts and orphans to report, and the units whose skip was dropped."""
+    """What one delta does, decided before anything is written: the records to set, the clears to apply (unit → the tombstone's `at`), the conflicts and orphans to report, the units whose skip was dropped, and the dropped skips that have a note. `aside` is every record the orphan document keeps."""
 
     sets: list[dict] = field(default_factory=list)
     clears: dict[str, str] = field(default_factory=dict)
     conflicts: list[dict] = field(default_factory=list)
     orphans: list[dict] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)
+    skips: list[dict] = field(default_factory=list)
+
+    def drop(self, skip: dict) -> None:
+        self.dropped.append(skip["unit"])
+        if skip["note"]:
+            self.skips.append({**skip, "reason": "skip"})
+
+    @property
+    def aside(self) -> list[dict]:
+        return self.orphans + self.conflicts + self.skips
 
 
 class VerdictStore:
@@ -507,13 +524,13 @@ class VerdictStore:
                 continue
             skip = members is not None and record["verdict"] == "skip"
             if skip and current is None:
-                plan.dropped.append(unit)
+                plan.drop(record)
                 continue
             if tested and not self._admits(unit, record["at"], raw_record.get("base_at")):
                 plan.conflicts.append({**record, "reason": "conflict"})
                 continue
             if skip:
-                plan.dropped.append(unit)
+                plan.drop(record)
                 plan.clears[unit] = record["at"] or now_stamp()
                 continue
             plan.sets.append(record)
@@ -595,9 +612,8 @@ class VerdictStore:
         else:
             plan = self._plan(delta, tested=True, members=served.ids)
             carried = True
-        rejected = plan.orphans + plan.conflicts
-        if rejected:
-            append_orphans(self.orphans_dir, stamp, rejected)
+        if plan.aside:
+            append_orphans(self.orphans_dir, stamp, plan.aside)
         if adopted is not None:
             self.stamp = adopted
         changed = self._apply(plan)
