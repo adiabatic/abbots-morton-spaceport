@@ -17,6 +17,13 @@ make all
 - The variation sequences and the stylistic sets are in the registry, `glyph_data/script.yaml`, the one file in `glyph_data/` that holds no glyphs.
 - [doc/glyph-names.md](doc/glyph-names.md) maps each letter's name to its code point and PostScript name, and [doc/abbreviations.md](doc/abbreviations.md) lists the standard Quikscript abbreviations.
 
+### Adding a stylistic set
+
+Declare the set in `glyph_data/script.yaml`, then gate the joins it adds with an `unlocks:` entry on a stance, or a policy record with `feature:`, in the rune files of the letters it changes. The build makes one table, `every-set`, for every combination of the sets, in which each state of a changed letter is a letter of its own. That has two consequences for the records you write:
+
+- A gated record of a letter that the set does not change needs a `right: family:` that names only letters the set does change, and a gated `prefer:` there has to be about the letter's `exit:` alone. The build refuses any other and says what to write.
+- The table also holds windows that no text does, where one letter stands with the set on beside another with it off. Two ordinary `prefer:` records that never meet in a text can conflict in such a window, and the build then stops, with a message that says “in a window no text holds” and which sets each letter has on. Settle it as any other conflict, with a `resolve:` or a narrower `when:`.
+
 ## Testing
 
 The artifact cycle plans the gates a change needs (`make artifact-cycle ARGS=--dry-run` prints the plan), and a green pass names those outside the cycle that the change still owes. In short: `make test` checks the published fonts, the `data-expect` pins on the site pages among them (`doc/data-expect.md`); `make test-engine` checks the pipeline under `engine/`; and `uv run python -m engine.pipeline.run_build` rebuilds Senior's tables and font after a rune or pipeline edit.
