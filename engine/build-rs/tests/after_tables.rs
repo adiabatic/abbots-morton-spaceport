@@ -601,6 +601,69 @@ fn an_inventory_that_does_not_hold_is_written_anew() {
     }
 }
 
+/// Each settlement flag reaches the engine that settles the inventory's texts, and reaches it as itself. The Manual page holds one word, chosen so that one flag alone settles it differently: four ·May for `--candidacy-prospect`, and ·It·May·May·May for `--follower-prefer-slots-off`, under a spec whose ·May prefers its grounded loop before two more. The tables are the unedited spec's, so that second word's run is refused at the word, whose ·It breaks before a grounded ·May no table holds, and the flag's run gets past it to another text. A run with a word's own flag ends otherwise than one without it, in the inventory or in the refusal, and a run with the other flag ends as one with neither.
+#[test]
+fn each_settlement_flag_settles_the_inventory_s_texts() {
+    const CANDIDACY: &str = "--candidacy-prospect";
+    const SLOTS_OFF: &str = "--follower-prefer-slots-off";
+    for (name, word, prefers, moving, still) in [
+        (
+            "mode-candidacy",
+            "&#xE665;&#xE665;&#xE665;&#xE665;",
+            false,
+            CANDIDACY,
+            SLOTS_OFF,
+        ),
+        (
+            "mode-slots-off",
+            "&#xE670;&#xE665;&#xE665;&#xE665;",
+            true,
+            SLOTS_OFF,
+            CANDIDACY,
+        ),
+    ] {
+        let mut run = Run::whole(name);
+        let page = run.input("page.html");
+        std::fs::write(&page, format!("<p>{word}</p>\n")).expect("writable");
+        run.request["inventory"]["pages"] = json!([{"name": PAGES[0], "path": path_text(&page)}]);
+        if prefers {
+            let path = run.input("spec.json");
+            let mut spec: Value = serde_json::from_str(&read(&path)).expect("JSON");
+            let mut record = spec["runes"]["qsUtter"]["policy"]["prefer"][0].clone();
+            let may = record["when"]["right"].clone();
+            record["when"]["self_entry"] = Value::Null;
+            record["when"]["right"]["then"] = may;
+            record["cell"] = Value::Null;
+            record["stance"] = json!("grounded-loop");
+            record["provenance"] = json!(["glyph_data/runes/qsMay.yaml", "policy.prefer[0]"]);
+            spec["runes"]["qsMay"]["policy"]["prefer"] = json!([record]);
+            std::fs::write(&path, spec.to_string()).expect("writable");
+        }
+        let target = run.out("kern-inventory.json");
+        let ends = |flags: &[&str]| -> Result<String, String> {
+            let _ = std::fs::remove_file(&target);
+            let answered = answer(&run.run(flags));
+            if answered.get("refused").is_none() {
+                return Ok(read(&target));
+            }
+            let (class, message) = refused(&answered);
+            assert_eq!(class, "KernInventoryError");
+            Err(message.to_owned())
+        };
+        let plain = ends(&[]);
+        if prefers {
+            assert_eq!(
+                plain,
+                Err("E670:E665:E665:E665 breaks between qsIt.sole and qsMay.grounded-loop.ex-y0 under default, which no facing pair holds".to_owned())
+            );
+        } else {
+            assert!(plain.is_ok(), "{plain:?}");
+        }
+        assert!(ends(&[still]) == plain, "{name}: {still} moves it");
+        assert!(ends(&[moving]) != plain, "{name}: {moving} is lost");
+    }
+}
+
 /// An inventory stamped for other tables, which the ordinary build finds in place, is passed over without being parsed into memory: with a list of four million numbers in it, which takes 128 MB and more parsed and 8 MB as it lies, the run's resident peak rises from read-back's end to the inventory's by less than half of that, and the inventory is written anew. A damaged one is written anew too.
 #[test]
 fn an_inventory_for_other_tables_is_not_parsed() {
@@ -853,6 +916,76 @@ fn a_refused_compile_leaves_the_emission_s_file_kern_tsv_and_the_shipped_order()
         named(&["behavior_classes.json", "kern.tsv", "shipped-order.bin"])
     );
     assert!(stays);
+}
+
+/// Fonts that cannot be written end the run there and replace neither: over a finished run's outputs, with a letter redrawn and Bold in a directory that takes no new file, which nothing before the write can tell, the refusal names Bold and says why, both fonts and every other file of the earlier run's keep their bytes, no temporary file stays beside Regular, which was staged first, and the leftover stays, since no font replaced the ones it describes. The earlier run's shipped order is gone, as it is once any run starts. Once the directory takes files, the same run writes both fonts anew.
+#[test]
+fn fonts_that_cannot_be_written_end_the_run_and_replace_neither() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut run = Run::whole("refused-font-write");
+    let shelf = run.out("bold");
+    std::fs::create_dir(&shelf).expect("makeable");
+    let bold = shelf.join("Senior-Bold.otf");
+    run.request["chain"]["compile"]["outputs"]["bold"] = json!(path_text(&bold));
+    assert!(run.run(&[]).status.success());
+    let written: Vec<PathBuf> = WRITTEN
+        .iter()
+        .filter(|name| **name != "shipped-order.bin")
+        .map(|name| {
+            if *name == "Senior-Bold.otf" {
+                bold.clone()
+            } else {
+                run.out(name)
+            }
+        })
+        .collect();
+    let held = || -> Vec<Vec<u8>> {
+        written
+            .iter()
+            .map(|path| std::fs::read(path).expect("written"))
+            .collect()
+    };
+    let before = held();
+    let mut files = run.files();
+
+    let store = run.input("store/letters.yaml");
+    let redrawn = read(&store).replace("\"###\", \"# #\"]", "\"# #\", \"###\"]");
+    assert_ne!(redrawn, read(&store));
+    std::fs::write(&store, redrawn).expect("writable");
+    let allow = |mode| {
+        std::fs::set_permissions(&shelf, std::fs::Permissions::from_mode(mode)).expect("ours");
+    };
+    allow(0o555);
+    std::fs::write(run.out(LEFTOVER), "{}\n").expect("writable");
+    let output = run.run(&["--timings"]);
+    allow(0o755);
+    let answered = answer(&output);
+    assert_eq!(
+        refused(&answered),
+        (
+            "GlyphChainError",
+            format!("{}: Permission denied (os error 13)", path_text(&bold)).as_str()
+        )
+    );
+    assert!(phases(&answered).is_empty());
+    for ((path, before), after) in written.iter().zip(&before).zip(held()) {
+        assert!(after == *before, "{} is rewritten", path.display());
+    }
+    files.insert(LEFTOVER.to_owned());
+    files.remove("shipped-order.bin");
+    assert_eq!(run.files(), files);
+    assert_eq!(std::fs::read_dir(&shelf).expect("listable").count(), 1);
+
+    assert_eq!(
+        keys(&answer(&run.run(&[]))),
+        ["format", "phases", "summary"]
+    );
+    let after = held();
+    for ((path, before), after) in written.iter().zip(&before).zip(&after) {
+        if path.extension().is_some_and(|extension| extension == "otf") {
+            assert!(after != before, "{} is not written anew", path.display());
+        }
+    }
 }
 
 /// Glyph files the intent's sources refuse, which the compile wrote fonts from, end the run before read-back: the chain's files stand, the leftover is gone, and no summary is written.
