@@ -11,13 +11,16 @@
 //! The replay that checks the outcome partition also records, for each rule, up to [`crate::certificate::ROW_CAP`] of the replayed rows that first-match it, preferring the rows with the shortest row chains. [`crate::certificate`] completes the chain of one of those rows into a string the rule first-matches at the row's own position. These certificates, one per rule, are written into the windows head beside the rules, and the witness stage settles each one to show that every rule is reachable.
 
 use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::certificate;
 use crate::crossconfig::{ImportedRow, Imports, Spellings};
+use crate::fanout::claim_positions;
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::options::WindowOptions;
@@ -213,6 +216,8 @@ pub struct Folded {
     pub decision: DecisionTable,
     pub joins: JoinTable,
     pub replay_lefts: ReplayLefts,
+    /// How many threads the outcome-partition replay ran on.
+    pub replay_threads: usize,
 }
 
 /// The lefts a first-match-wins replay has to cover, per input glyph.
@@ -649,7 +654,7 @@ pub fn fold_with(
     prepared.fold_inputs(index, &imports, None, &mut folds)?;
     prepared
         .park()?
-        .finish(index, options, folds, &imports, None, None)
+        .finish(index, options, folds, &imports, None, &|| 1, None)
 }
 
 /// One configuration's rows ready to fold: the product after the key-order check, its label-grain expansion with the prospect pass's joint flags written back to the class rows, each input's run of the expansion, and every row's shortest row chain, held as stretches from the search on ([`certificate::ParkedChains`]). Everything here depends on the configuration's own rows only, so it is computed once, before any rows are imported.
@@ -830,48 +835,15 @@ struct OpenBlock {
     fold: Vec<FoldRow>,
 }
 
-impl Parked {
-    /// The configuration's own label-grain rows, read from the blocks.
-    pub fn rows(&self) -> ParkedLabelRows<'_> {
-        ParkedLabelRows { parked: self }
-    }
+/// A parked product's class rows as coded, with the deep-class members and the joint bits their expansion reads ([`Parked::coded`]).
+#[derive(Clone, Copy)]
+struct Coded<'a> {
+    rows: &'a ParkedRows,
+    members: &'a DeepMembers,
+    joints: &'a JointBits,
+}
 
-    pub fn chains(&self) -> &certificate::ParkedChains {
-        &self.chains
-    }
-
-    /// One empty slot per input, for [`Parked::fold_inputs`] to fill.
-    pub fn unfolded(&self) -> Vec<Option<RuleFold>> {
-        self.runs.iter().map(|_| None).collect()
-    }
-
-    /// [`Prepared::fold_inputs`] over the parked product: each input folded is decoded alone, its blocks' class rows and their expansion, and dropped once its rules are folded.
-    pub fn fold_inputs(
-        &self,
-        index: &SpecIndex,
-        imports: &Imports,
-        inputs: Option<&HashSet<Rc<str>>>,
-        folds: &mut [Option<RuleFold>],
-    ) -> Result<(), String> {
-        for (slot, (start, end)) in folds.iter_mut().zip(&self.runs) {
-            let input_glyph = Rc::clone(self.rows().input_glyph(*start));
-            if inputs.is_some_and(|wanted| !wanted.contains(&input_glyph)) {
-                continue;
-            }
-            let first = self.block_of(*start);
-            let mut decoded = OpenBlock::default();
-            self.decode(first..self.block_of(*end - 1) + 1, &mut decoded);
-            let from = *start - decoded.first;
-            let slice = LabelRows::over(
-                &self.product,
-                &decoded.class_rows,
-                &decoded.fold[from..from + (*end - *start)],
-            );
-            *slot = Some(fold_input(index, imports, &input_glyph, slice)?);
-        }
-        Ok(())
-    }
-
+impl Coded<'_> {
     /// The block that holds label-grain row `row`: the last one whose first label-grain row is not past it, since a block none of whose class rows expands shares its first row with the block after it.
     fn block_of(&self, row: usize) -> usize {
         self.rows
@@ -901,7 +873,7 @@ impl Parked {
         }
         expand_into(
             &into.class_rows,
-            &self.members,
+            self.members,
             &self.rows.ranks,
             &mut into.fold,
         );
@@ -912,6 +884,59 @@ impl Parked {
         );
         for (at, row) in into.fold.iter_mut().enumerate() {
             row.set_joint(self.joints.get(into.first + at));
+        }
+    }
+}
+
+impl Parked {
+    /// The configuration's own label-grain rows, read from the blocks.
+    pub fn rows(&self) -> ParkedLabelRows<'_> {
+        ParkedLabelRows { parked: self }
+    }
+
+    pub fn chains(&self) -> &certificate::ParkedChains {
+        &self.chains
+    }
+
+    /// One empty slot per input, for [`Parked::fold_inputs`] to fill.
+    pub fn unfolded(&self) -> Vec<Option<RuleFold>> {
+        self.runs.iter().map(|_| None).collect()
+    }
+
+    /// [`Prepared::fold_inputs`] over the parked product: each input folded is decoded alone, its blocks' class rows and their expansion, and dropped once its rules are folded.
+    pub fn fold_inputs(
+        &self,
+        index: &SpecIndex,
+        imports: &Imports,
+        inputs: Option<&HashSet<Rc<str>>>,
+        folds: &mut [Option<RuleFold>],
+    ) -> Result<(), String> {
+        for (slot, (start, end)) in folds.iter_mut().zip(&self.runs) {
+            let input_glyph = Rc::clone(self.rows().input_glyph(*start));
+            if inputs.is_some_and(|wanted| !wanted.contains(&input_glyph)) {
+                continue;
+            }
+            let coded = self.coded();
+            let first = coded.block_of(*start);
+            let mut decoded = OpenBlock::default();
+            coded.decode(first..coded.block_of(*end - 1) + 1, &mut decoded);
+            let from = *start - decoded.first;
+            let slice = LabelRows::over(
+                &self.product,
+                &decoded.class_rows,
+                &decoded.fold[from..from + (*end - *start)],
+            );
+            *slot = Some(fold_input(index, imports, &input_glyph, slice)?);
+        }
+        Ok(())
+    }
+
+    /// The coded class rows and what expands them, apart from the product's shared texts, so that threads can read them side by side.
+    fn coded(&self) -> Coded<'_> {
+        Coded {
+            rows: &self.rows,
+            members: &self.members,
+            joints: &self.joints,
         }
     }
 
@@ -929,8 +954,9 @@ impl Parked {
                 } else {
                     OpenBlock::default()
                 };
-                let wanted = self.block_of(row);
-                self.decode(wanted..wanted + 1, &mut block);
+                let coded = self.coded();
+                let wanted = coded.block_of(row);
+                coded.decode(wanted..wanted + 1, &mut block);
                 open.push(block);
                 open.len() - 1
             }
@@ -949,11 +975,58 @@ impl Parked {
             - 1]
     }
 
+    /// The outcome-partition replay of the rows `lefts` covers: the rows kept for each rule, as [`first_match_rows_open`] returns them with the chain lengths as ranks, and how many threads it ran on, at most `threads` and no more than there are input letters ([`replay_letters`]).
+    fn first_rows(
+        &self,
+        rules: &[Rule],
+        lefts: &ReplayLefts,
+        threads: usize,
+    ) -> Result<(Vec<Vec<usize>>, usize), String> {
+        let labels = &self.product.labels;
+        let mut letters: Vec<Vec<Range<usize>>> = Vec::new();
+        let mut last_input: Option<Label> = None;
+        for (at, pair) in self.pairs.iter().enumerate() {
+            if lefts
+                .get(&**labels.text(pair.input))
+                .is_some_and(|covered| covered.contains(&**labels.text(pair.left)))
+            {
+                let end = self
+                    .pairs
+                    .get(at + 1)
+                    .map_or(self.joints.rows, |next| next.start as usize);
+                if last_input.replace(pair.input) != Some(pair.input) {
+                    letters.push(Vec::new());
+                }
+                letters
+                    .last_mut()
+                    .expect("the input's list was pushed")
+                    .push(pair.start as usize..end);
+            }
+        }
+        let threads = threads.clamp(1, letters.len().max(1));
+        let first_rows = replay_letters(
+            self.coded(),
+            &self.product.outcomes,
+            &self.chains.lengths(),
+            &IndexedMatcher::new(labels, rules),
+            &letters,
+            threads,
+        )
+        .into_iter()
+        .fold(
+            Tally::over(0..rules.len(), certificate::ROW_CAP),
+            Tally::and,
+        )
+        .first_rows(labels, rules)?;
+        Ok((first_rows, threads))
+    }
+
     /// Finishes the fold from the per-input rule folds: the reachable-cells cross-check, the join fold, the reduced first-match-wins replay over the own rows and every imported row, the deep-class union check, and the certificates, which `report` times as `partition` around the replay. `crossing` names the build's spellings and this configuration's position in them, which a guard rule's certificate needs; it is `None` when nothing is imported.
     ///
     /// An imported row must first-match a rule with its outcome, like an own row, and a rule an imported row first-matches is reached. A rule that only imported rows first-match is a guard rule, whose certificate is completed from one of those rows' chains in the configuration the row is live in ([`certificate::guard_certificate`]).
     ///
-    /// The parked product is read as it stands. The reachable cells, the join fold and the ZWNJ cells come from one forward pass over the class rows: a class row with a label-grain row stands for each of them there, since the settled record, the left and the left's settled record are the class row's, and a class row whose deep class has no member has none. The replay walks only the spans of the lefts it covers, in row order, with each row's chain length from the stretches; the deep-class union check is a second forward pass; and the certificates read the rows the replay kept and the pairs their chains pass through.
+    /// The parked product is read as it stands. The reachable cells, the join fold and the ZWNJ cells come from one forward pass over the class rows: a class row with a label-grain row stands for each of them there, since the settled record, the left and the left's settled record are the class row's, and a class row whose deep class has no member has none. The replay walks only the spans of the lefts it covers, in row order, with each row's chain length from the stretches, one input letter at a time on as many threads as `threads` answers when the replay starts ([`replay_letters`]); the deep-class union check is a second forward pass; and the certificates read the rows the replay kept and the pairs their chains pass through.
+    #[allow(clippy::too_many_arguments)]
     pub fn finish(
         self,
         index: &SpecIndex,
@@ -961,6 +1034,7 @@ impl Parked {
         folds: Vec<Option<RuleFold>>,
         imports: &Imports,
         crossing: Option<(&Spellings, usize)>,
+        threads: &dyn Fn() -> usize,
         report: Option<&mut FoldReporter<'_>>,
     ) -> Result<Folded, String> {
         let rows = self.rows();
@@ -1051,27 +1125,7 @@ impl Parked {
         join_rows.sort();
 
         let started = report.is_some().then(Instant::now);
-        let mut covered: Vec<Range<usize>> = Vec::new();
-        for (at, pair) in self.pairs.iter().enumerate() {
-            if replay_lefts
-                .get(&**labels.text(pair.input))
-                .is_some_and(|lefts| lefts.contains(&**labels.text(pair.left)))
-            {
-                let end = self
-                    .pairs
-                    .get(at + 1)
-                    .map_or(self.joints.rows, |next| next.start as usize);
-                covered.push(pair.start as usize..end);
-            }
-        }
-        let chains = &self.chains;
-        let first_rows = replay(
-            &rows,
-            &rules,
-            &covered,
-            certificate::ROW_CAP,
-            Some(&|row| certificate::Chains::length(chains, row)),
-        )?;
+        let (first_rows, replay_threads) = self.first_rows(&rules, &replay_lefts, threads())?;
         let imported_first = imported_first_rows(&rules, imports, crossing)?;
         assert_reached(&rules, |rule| {
             !first_rows[rule].is_empty() || !imported_first[rule].is_empty()
@@ -1085,7 +1139,7 @@ impl Parked {
             certificate::certify(
                 index,
                 options,
-                chains,
+                &self.chains,
                 &rows,
                 &rules,
                 &first_rows,
@@ -1177,6 +1231,7 @@ impl Parked {
                 rows: join_rows,
             },
             replay_lefts,
+            replay_threads,
         })
     }
 
@@ -1266,9 +1321,10 @@ impl<'a> KeyedRows<'a> for ParkedLabelRows<'a> {
             .partition_point(|block| self.near(block)[..near] < wanted[..near]);
         let low = self
             .parked
+            .coded()
             .fold_start(ahead.saturating_sub(1))
             .clamp(start, end);
-        let high = self.parked.fold_start(ahead + 1).clamp(start, end);
+        let high = self.parked.coded().fold_start(ahead + 1).clamp(start, end);
         search(low, high, |row| self.key(row)[..wanted.len()] < *wanted)
     }
     /// As [`ParkedLabelRows::lower_bound`], from the first block whose near slots are above `wanted`'s: every row from it on is above `wanted`, and every row ahead of the block before it is not, so the answer lies in that one block or at its end.
@@ -1281,9 +1337,10 @@ impl<'a> KeyedRows<'a> for ParkedLabelRows<'a> {
             .partition_point(|block| self.near(block)[..near] <= wanted[..near]);
         let low = self
             .parked
+            .coded()
             .fold_start(ahead.saturating_sub(1))
             .clamp(start, end);
-        let high = self.parked.fold_start(ahead).clamp(start, end);
+        let high = self.parked.coded().fold_start(ahead).clamp(start, end);
         search(low, high, |row| self.key(row)[..wanted.len()] <= *wanted)
     }
 }
@@ -2241,6 +2298,7 @@ const LINEAR_CLASS_MAX: usize = 8;
 
 struct IndexedRule {
     position: usize,
+    outcome: u16,
     slots: [Option<Box<[u16]>>; 5],
 }
 
@@ -2255,6 +2313,7 @@ impl IndexedMatcher {
         let mut by_input: HashMap<u16, Vec<IndexedRule>> = HashMap::default();
         for (position, rule) in rules.iter().enumerate() {
             let input = labels.intern(&rule.input_glyph).0;
+            let outcome = labels.intern(&rule.outcome).0;
             let slots = rule.slots().map(|slot| {
                 slot.as_ref().map(|members| {
                     let mut ids: Vec<u16> = members
@@ -2266,16 +2325,17 @@ impl IndexedMatcher {
                     ids.into_boxed_slice()
                 })
             });
-            by_input
-                .entry(input)
-                .or_default()
-                .push(IndexedRule { position, slots });
+            by_input.entry(input).or_default().push(IndexedRule {
+                position,
+                outcome,
+                slots,
+            });
         }
         Self { by_input }
     }
 
     /// [`first_match`] over one row's six labels, as ids of the pool the matcher was compiled for.
-    fn first_match(&self, key: [Label; 6]) -> Option<usize> {
+    fn first_match(&self, key: [Label; 6]) -> Option<&IndexedRule> {
         let [input, slots @ ..] = key;
         for rule in self.by_input.get(&input.0).map_or(&[][..], Vec::as_slice) {
             if rule.slots.iter().zip(slots).any(|(class, label)| {
@@ -2285,9 +2345,18 @@ impl IndexedMatcher {
             }) {
                 continue;
             }
-            return Some(rule.position);
+            return Some(rule);
         }
         None
+    }
+
+    /// The positions of input `input`'s rules in the table, which lie together, or an empty range at the front for an input with none.
+    fn positions(&self, input: Label) -> Range<usize> {
+        match self.by_input.get(&input.0).map(Vec::as_slice) {
+            Some([first, .., last]) => first.position..last.position + 1,
+            Some([only]) => only.position..only.position + 1,
+            _ => 0..0,
+        }
     }
 }
 
@@ -2441,71 +2510,178 @@ pub fn first_match_rows_open(
             }
         }
     }
-    match dist {
-        Some(dist) => replay(rows, rules, &covered, keep, Some(&|row| dist[row])),
-        None => replay(rows, rules, &covered, keep, None),
+    replay(rows, rules, &covered, keep, dist)
+}
+
+/// What a first-match-wins replay found over some rows, taken in row order: for every rule of `rules`, a range of the table, up to `keep` of the rows that first-match it, those with the lowest rank, rows that tie keeping row order, each beside its rank; how many rows' first match gives another outcome than they settled to; and the first [`NAMED_MISMATCHES`] of those.
+struct Tally {
+    rules: Range<usize>,
+    keep: usize,
+    kept: Vec<Vec<(u32, usize)>>,
+    mismatches: usize,
+    named: Vec<Mismatch>,
+}
+
+/// How many mismatched rows a failed replay names.
+const NAMED_MISMATCHES: usize = 5;
+
+/// A row whose first match, the rule at `rule` or none, gives another outcome than the row settled to.
+struct Mismatch {
+    key: [Label; 6],
+    settled: Label,
+    rule: Option<usize>,
+}
+
+impl Tally {
+    fn over(rules: Range<usize>, keep: usize) -> Self {
+        Self {
+            keep,
+            kept: vec![Vec::new(); rules.len()],
+            rules,
+            mismatches: 0,
+            named: Vec::new(),
+        }
+    }
+
+    /// Matches one row and takes it into account. A row no rule matches keeps its input as its outcome.
+    fn take(
+        &mut self,
+        matcher: &IndexedMatcher,
+        row: usize,
+        key: [Label; 6],
+        settled: Label,
+        rank: impl FnOnce() -> u32,
+    ) {
+        let matched = matcher.first_match(key);
+        if let Some(rule) = matched {
+            let rank = rank();
+            let kept = &mut self.kept[rule.position - self.rules.start];
+            if kept.len() < self.keep || rank < kept.last().expect("a full list has a last").0 {
+                let at = kept.partition_point(|(held, _)| *held <= rank);
+                kept.insert(at, (rank, row));
+                kept.truncate(self.keep);
+            }
+        }
+        if matched.map_or(key[0].0, |rule| rule.outcome) != settled.0 {
+            self.mismatches += 1;
+            if self.named.len() < NAMED_MISMATCHES {
+                self.named.push(Mismatch {
+                    key,
+                    settled,
+                    rule: matched.map(|rule| rule.position),
+                });
+            }
+        }
+    }
+
+    /// This tally with that of `later`, rows all after this one's and rules of its own among this one's.
+    fn and(mut self, later: Tally) -> Self {
+        for (position, kept) in later.rules.zip(later.kept) {
+            self.kept[position - self.rules.start] = kept;
+        }
+        self.mismatches += later.mismatches;
+        self.named.extend(later.named);
+        self.named.truncate(NAMED_MISMATCHES);
+        self
+    }
+
+    /// The rows kept for each rule, or an error naming the first mismatches.
+    fn first_rows(self, labels: &LabelPool, rules: &[Rule]) -> Result<Vec<Vec<usize>>, String> {
+        if self.mismatches > 0 {
+            let named: Vec<String> = self
+                .named
+                .iter()
+                .map(|row| {
+                    let predicted = row
+                        .rule
+                        .map_or(labels.text(row.key[0]), |rule| &rules[rule].outcome);
+                    format!(
+                        "{}: settlement says {}, rules say {predicted}",
+                        key_repr(labels.spelled(&row.key)),
+                        labels.text(row.settled)
+                    )
+                })
+                .collect();
+            return Err(format!(
+                "{} first-match-wins replay mismatches: {}",
+                self.mismatches,
+                named.join("; ")
+            ));
+        }
+        Ok(self
+            .kept
+            .into_iter()
+            .map(|kept| kept.into_iter().map(|(_, row)| row).collect())
+            .collect())
     }
 }
 
-/// The first-match-wins replay of the rows in `covered`, spans in row order, against the ordered rules: for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`, those `dist` ranks lowest where it ranks the rows and otherwise the first, rows that tie keeping row order. A replayed row whose first match gives another outcome than it settled to is an error. The `IndexedMatcher` is built and dropped inside this call, so its build time and memory count toward the `partition` phase.
-fn replay<'a, R: KeyedRows<'a>>(
-    rows: &R,
+/// The first-match-wins replay of the rows in `covered`, spans in row order, against the ordered rules: for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`, those `dist` ranks lowest where it ranks the rows and otherwise the first, rows that tie keeping row order. A replayed row whose first match gives another outcome than it settled to is an error. A parked product's replay is [`replay_letters`].
+fn replay(
+    rows: &LabelRows<'_>,
     rules: &[Rule],
     covered: &[Range<usize>],
     keep: usize,
-    dist: Option<&dyn Fn(usize) -> u32>,
+    dist: Option<&[u32]>,
 ) -> Result<Vec<Vec<usize>>, String> {
     let labels = rows.pool();
     let matcher = IndexedMatcher::new(labels, rules);
-    let mut failures: Vec<String> = Vec::new();
-    let mut count = 0usize;
-    let mut first_rows: Vec<Vec<usize>> = vec![Vec::new(); rules.len()];
-    let mut ranks: Vec<Vec<u32>> = vec![Vec::new(); rules.len()];
+    let mut tally = Tally::over(0..rules.len(), keep);
     for row in covered.iter().cloned().flatten() {
-        let key = rows.ids(row);
-        let mut predicted: &str = labels.text(key[0]);
-        if let Some(position) = matcher.first_match(key) {
-            predicted = &rules[position].outcome;
-            match dist {
-                None => {
-                    if first_rows[position].len() < keep {
-                        first_rows[position].push(row);
-                    }
-                }
-                Some(dist) => {
-                    let rank = dist(row);
-                    let kept = &mut first_rows[position];
-                    let ranked = &mut ranks[position];
-                    if kept.len() < keep || rank < *ranked.last().expect("a full list has a last") {
-                        let at = ranked.partition_point(|held| *held <= rank);
-                        ranked.insert(at, rank);
-                        kept.insert(at, row);
-                        if kept.len() > keep {
-                            ranked.pop();
-                            kept.pop();
-                        }
-                    }
-                }
-            }
-        }
-        let settled: &str = rows.outcome(row);
-        if predicted != settled {
-            count += 1;
-            if failures.len() < 5 {
-                failures.push(format!(
-                    "{}: settlement says {settled}, rules say {predicted}",
-                    key_repr(labels.spelled(&key))
-                ));
-            }
-        }
+        let settled = rows.product.outcomes[rows.base(row).settled.index()];
+        let rank = || dist.map_or(0, |dist| dist[row]);
+        tally.take(&matcher, row, rows.ids(row), settled, rank);
     }
-    if count > 0 {
-        return Err(format!(
-            "{count} first-match-wins replay mismatches: {}",
-            failures.join("; ")
-        ));
+    tally.first_rows(labels, rules)
+}
+
+/// [`replay`] over a parked product, one input letter at a time, on `threads` threads: a tally for each of `letters`, in their order, each letter given as the spans of its rows the replay covers. A row's first match is one of its own input's rules, which lie together in the table, so the letters' tallies share no rule, and the whole replay's answer is theirs joined in order ([`Tally::and`]), whatever the threads.
+///
+/// The threads take the letters with the most rows first, so that none starts a long one last. Each holds the one block it is reading, decoded, a place in the chain stretches, and the rows its letters' rules keep, which the caller holds in the end; all of them read the same coded rows and the same matcher. One thread runs on the caller's own.
+fn replay_letters(
+    coded: Coded<'_>,
+    outcomes: &[Label],
+    lengths: &certificate::ChainLengths<'_>,
+    matcher: &IndexedMatcher,
+    letters: &[Vec<Range<usize>>],
+    threads: usize,
+) -> Vec<Tally> {
+    let one = |spans: &Vec<Range<usize>>| {
+        let mut lengths = lengths.clone();
+        let mut block = OpenBlock::default();
+        let mut tally: Option<Tally> = None;
+        for row in spans.iter().cloned().flatten() {
+            if !(block.first..block.first + block.fold.len()).contains(&row) {
+                let at = coded.block_of(row);
+                coded.decode(at..at + 1, &mut block);
+            }
+            let deep = &block.fold[row - block.first];
+            let base = &block.class_rows[deep.class_row() as usize];
+            let key = [
+                base.input_glyph,
+                base.left,
+                base.right1,
+                base.right2,
+                deep.right3,
+                deep.right4,
+            ];
+            let tally = tally.get_or_insert_with(|| {
+                Tally::over(matcher.positions(base.input_glyph), certificate::ROW_CAP)
+            });
+            let settled = outcomes[base.settled.index()];
+            tally.take(matcher, row, key, settled, || lengths.length(row));
+        }
+        tally.unwrap_or_else(|| Tally::over(0..0, certificate::ROW_CAP))
+    };
+    if threads <= 1 {
+        return letters.iter().map(one).collect();
     }
-    Ok(first_rows)
+    let mut work: Vec<(usize, &Vec<Range<usize>>)> = letters.iter().enumerate().collect();
+    work.sort_by_key(|(_, spans)| Reverse(spans.iter().map(Range::len).sum::<usize>()));
+    let mut tallies = claim_positions(&work, threads, |spans| Ok::<_, Infallible>(one(spans)))
+        .unwrap_or_else(|never| match never {});
+    tallies.sort_by_key(|(letter, _)| *letter);
+    tallies.into_iter().map(|(_, tally)| tally).collect()
 }
 
 /// One rule as an error message names it: the input it rewrites, its five slots in replay order with `any` for an unconstrained one, the outcome it would write, and the first authored pointer that produced it.
@@ -2746,7 +2922,7 @@ mod tests {
         for row in 0..rows.len() {
             assert_eq!(
                 first_match(&by_input, rows.key(row)),
-                indexed.first_match(rows.ids(row)),
+                indexed.first_match(rows.ids(row)).map(|rule| rule.position),
                 "{}",
                 key_repr(rows.key(row))
             );
@@ -2868,6 +3044,57 @@ mod tests {
         assert!(
             message.contains("no replayed row first-matches"),
             "{message}"
+        );
+    }
+
+    /// A parked product's replay keeps the same rows for each rule, and fails with the same words, on any number of threads as the replay of the whole rows does on one: over the table as folded, and over it with one rule or another dropped, swapped with the next of its input, or given another outcome.
+    #[test]
+    fn a_replay_split_by_letter_answers_as_the_whole_one_does() {
+        let index = crate::every_set::fixture::index_of(&crate::every_set::fixture::busy_letters());
+        let product = enumerate_transitions(&index, &[], DEFAULT_MODES).expect("it closes");
+        let folded = fold_product(&index, product.clone()).expect("and folds");
+        let whole = Prepared::new(product.clone(), None).expect("the product prepares");
+        let parked = Prepared::new(product, None)
+            .and_then(Prepared::park)
+            .expect("the product parks");
+        let rows = whole.rows();
+        let dist: Vec<u32> = (0..rows.len())
+            .map(|row| certificate::Chains::length(whole.chains(), row))
+            .collect();
+        let rules = &folded.decision.rules;
+        let mut tables: Vec<Vec<Rule>> = vec![rules.clone()];
+        for at in (0..rules.len()).step_by(rules.len() / 24) {
+            let mut dropped = rules.clone();
+            dropped.remove(at);
+            tables.push(dropped);
+            let mut wrong = rules.clone();
+            wrong[at].outcome = Rc::from("qsNowhere");
+            tables.push(wrong);
+            if rules
+                .get(at + 1)
+                .is_some_and(|next| next.input_glyph == rules[at].input_glyph)
+            {
+                let mut swapped = rules.clone();
+                swapped.swap(at, at + 1);
+                tables.push(swapped);
+            }
+        }
+        let lefts = &folded.replay_lefts;
+        let (mut failed, mut widest) = (0, 0);
+        for table in &tables {
+            let expected =
+                first_match_rows_open(&rows, table, Some(lefts), certificate::ROW_CAP, Some(&dist));
+            failed += usize::from(expected.is_err());
+            for threads in [0, 1, 2, 5, 64] {
+                let split = parked.first_rows(table, lefts, threads);
+                widest = widest.max(split.as_ref().map_or(0, |(_, threads)| *threads));
+                assert_eq!(split.map(|(first, _)| first), expected, "{threads} threads");
+            }
+        }
+        assert!(failed > 24, "{failed} of {} tables fail", tables.len());
+        assert!(
+            (5..64).contains(&widest),
+            "no more threads than letters: {widest}"
         );
     }
 
@@ -3521,7 +3748,7 @@ mod tests {
             let reference = first_match(&by_input, key);
             assert_eq!(
                 reference,
-                indexed.first_match(rows.ids(row)),
+                indexed.first_match(rows.ids(row)).map(|rule| rule.position),
                 "{}",
                 key_repr(key)
             );

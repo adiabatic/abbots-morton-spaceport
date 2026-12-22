@@ -326,6 +326,7 @@ pub fn run_configs_tables(
         previous,
         windows,
         exchange: true,
+        spare: None,
     };
     let default_position = sharing
         .default_memo_sharing
@@ -444,7 +445,7 @@ pub struct EverySetRequest {
 
 /// Builds the configurations' tables ([`run_configs_tables`]) and beside them the table `every-set`, over the spec [`crate::every_set`] derives, with every set on: `settlement-every-set.tsv`, `joins-every-set.tsv` and its window file, the same kinds of file the configurations get.
 ///
-/// The table `every-set` takes no part in the exchange. It holds every window each configuration does, in letters that name their sets, so no other table's rule can fire on its windows and it needs none of theirs. It runs on a thread of its own in no slot of `workers`, starting before the first configuration, because it takes longer than any of them.
+/// The table `every-set` takes no part in the exchange. It holds every window each configuration does, in letters that name their sets, so no other table's rule can fire on its windows and it needs none of theirs. It runs on a thread of its own in no slot of `workers`, starting before the first configuration, because it takes longer than any of them. Its outcome-partition replay runs on `workers` threads more when the configurations are done by the time it starts, as they are in a whole build, and on its own alone when they are not ([`fold::Parked::finish`]); each holds one decoded block, so the threads add nothing to what the build is booked at.
 ///
 /// A spec the derivation refuses fails the build before any table starts. Otherwise a configuration's failure is the one reported, and stops the table `every-set` at its next worklist item or before its last step; a failure of the table `every-set` alone is reported once the configurations are done. Its messages name the letters and the sets that are on ([`every_set::spoken`]).
 #[allow(clippy::too_many_arguments)]
@@ -487,6 +488,10 @@ pub fn run_tables(
     let spellings = Spellings::alone(every_set.token);
     let board = Board::new(1, 1);
     let (parts, paths) = ([request.previous], [request.windows]);
+    let spare = SpareThreads {
+        width: workers,
+        free: AtomicBool::new(false),
+    };
     let run = TableRun {
         index: &derived,
         outdir,
@@ -497,6 +502,7 @@ pub fn run_tables(
         previous: &parts,
         windows: &paths,
         exchange: false,
+        spare: Some(&spare),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let access = MemoAccess {
@@ -506,7 +512,7 @@ pub fn run_tables(
         stop: Some(Arc::clone(&stop)),
         ..MemoAccess::default()
     };
-    let (run, every_set) = (&run, &every_set);
+    let (run, every_set, spare) = (&run, &every_set, &spare);
     let (configs, answer) = std::thread::scope(|scope| {
         let alone = scope.spawn(move || {
             table_thread(run, 0, every_set.token, 0, || {
@@ -516,6 +522,9 @@ pub fn run_tables(
         let configs = run_configs_tables(
             index, configs, modes, outdir, inputs, workers, report, sharing, previous, windows,
         );
+        if configs.is_ok() {
+            spare.free.store(true, Ordering::Relaxed);
+        }
         stop_after_a_failure(&configs, &stop, run.board);
         let answer = alone
             .join()
@@ -540,7 +549,7 @@ fn stop_after_a_failure<T>(ended: &Result<T, String>, stop: &AtomicBool, board: 
     }
 }
 
-/// What every thread of one table build reads: the spec, where to write, the report flags, the build's spellings, the board, and, by listed position, each configuration's previous windows rows and the path its window file goes to when the caller named one. `exchange` says whether the tables take windows from each other, which the table `every-set` does with none.
+/// What every thread of one table build reads: the spec, where to write, the report flags, the build's spellings, the board, and, by listed position, each configuration's previous windows rows and the path its window file goes to when the caller named one. `exchange` says whether the tables take windows from each other, which the table `every-set` does with none. `spare` holds the threads the configurations' tables give back to that one.
 struct TableRun<'a> {
     index: &'a SpecIndex,
     outdir: &'a Path,
@@ -551,6 +560,24 @@ struct TableRun<'a> {
     previous: &'a [Vec<row_merge::PriorPart>],
     windows: &'a [Option<PathBuf>],
     exchange: bool,
+    spare: Option<&'a SpareThreads>,
+}
+
+/// The threads of a build's width once the configurations' tables are written, for the table `every-set` to run its replay on beside its own thread.
+struct SpareThreads {
+    width: usize,
+    free: AtomicBool,
+}
+
+impl SpareThreads {
+    /// How many threads the table `every-set` may run on at this moment, its own among them.
+    fn with_own(&self) -> usize {
+        if self.free.load(Ordering::Relaxed) {
+            self.width.max(1) + 1
+        } else {
+            1
+        }
+    }
 }
 
 /// Why a configuration's thread ended without its tables: its own failure, with the message the run reports, or a halt another configuration's failure caused while this thread waited.
@@ -861,13 +888,19 @@ fn table_thread<'a>(
             folds,
             &imports,
             Some((run.spellings, listed)),
+            &|| run.spare.map_or(1, SpareThreads::with_own),
             if timings { Some(&mut reporter) } else { None },
         )
-        .and_then(|folded| write_tables(run, token, listed, &folded));
+        .and_then(|folded| {
+            write_tables(run, token, listed, &folded).map(|filed| (filed, folded.replay_threads))
+        });
     run.board.give_slot();
     watch.armed = false;
-    let (digest, windows_bytes, windowing) = finished.map_err(fail)?;
+    let ((digest, windows_bytes, windowing), replay_threads) = finished.map_err(fail)?;
     timed.append(&mut fold_lines);
+    if run.report.cache_stats && run.spare.is_some() {
+        timed.push(format!("[c] {token} partition threads={replay_threads}"));
+    }
     if timings {
         timed.push(fold_timing_line(
             &format!("fold.windows[{token}]"),
@@ -1987,6 +2020,20 @@ mod tests {
             "{error}"
         );
         std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// The table `every-set` replays on its own thread alone while configurations are being built, and on the build's whole width beside it once they are filed.
+    #[test]
+    fn the_table_every_set_takes_the_threads_the_configurations_give_back() {
+        for (width, after) in [(0, 2), (1, 2), (4, 5)] {
+            let spare = SpareThreads {
+                width,
+                free: AtomicBool::new(false),
+            };
+            assert_eq!(spare.with_own(), 1);
+            spare.free.store(true, Ordering::Relaxed);
+            assert_eq!(spare.with_own(), after);
+        }
     }
 
     /// A failure among the configurations sets the flag the enumeration reads and refuses the table `every-set` its next slot; a success leaves both alone.

@@ -389,21 +389,18 @@ impl ParkedChains {
 
     /// The stretch row `row` lies in.
     fn stretch(&self, row: usize) -> usize {
-        let past = |at: usize| {
-            self.starts
-                .get(at)
-                .is_none_or(|&start| start as usize > row)
-        };
-        let last = self.last.get();
-        let at = if self.starts[last] as usize <= row && past(last + 1) {
-            last
-        } else if !past(last + 1) && past(last + 2) {
-            last + 1
-        } else {
-            self.starts.partition_point(|&start| start as usize <= row) - 1
-        };
+        let at = stretch_of(&self.starts, self.last.get(), row);
         self.last.set(at);
         at
+    }
+
+    /// The chain lengths alone, for a reader that keeps its own place, as each thread of the fold's replay does.
+    pub fn lengths(&self) -> ChainLengths<'_> {
+        ChainLengths {
+            starts: &self.starts,
+            dists: &self.dists,
+            last: 0,
+        }
     }
 
     /// How many stretches the rows' chains take.
@@ -423,12 +420,45 @@ impl ParkedChains {
     }
 }
 
+/// The stretch of `starts` that row `row` lies in, tried first at `last`, where the last row asked about lay, and at the one after it.
+fn stretch_of(starts: &[u32], last: usize, row: usize) -> usize {
+    let past = |at: usize| starts.get(at).is_none_or(|&start| start as usize > row);
+    if starts[last] as usize <= row && past(last + 1) {
+        last
+    } else if !past(last + 1) && past(last + 2) {
+        last + 1
+    } else {
+        starts.partition_point(|&start| start as usize <= row) - 1
+    }
+}
+
+/// The chain length a stretch's byte holds.
+fn length_of(dist: u8) -> u32 {
+    match dist {
+        PARKED_UNREACHED => UNREACHED,
+        length => u32::from(length),
+    }
+}
+
+/// [`ParkedChains`]' lengths with a place of the reader's own ([`ParkedChains::lengths`]).
+#[derive(Clone)]
+pub struct ChainLengths<'a> {
+    starts: &'a [u32],
+    dists: &'a [u8],
+    last: usize,
+}
+
+impl ChainLengths<'_> {
+    /// [`Chains::length`].
+    pub fn length(&mut self, row: usize) -> u32 {
+        self.last = stretch_of(self.starts, self.last, row);
+        length_of(self.dists[self.last])
+    }
+}
+
 impl Chains for ParkedChains {
     fn length(&self, row: usize) -> u32 {
-        match self.dists[self.stretch(row)] {
-            PARKED_UNREACHED => UNREACHED,
-            length => u32::from(length),
-        }
+        length_of(self.dists[self.stretch(row)])
     }
 
     fn parent(&self, row: usize) -> u32 {
