@@ -276,6 +276,26 @@ def test_wait_with_no_pass_running_reports_the_last_one(tmp_path, monkeypatch):
     assert cc.wait(out=lines.append) == 1
 
 
+def test_wait_after_a_detached_pass_was_killed_reports_it_and_not_the_pass_before(tmp_path):
+    """The pass before went green. The detached one was killed before anyone waited for it, so it recorded nothing, and `make cycle-wait` fails and names its log. Once a later pass finishes, that one is reported."""
+    _summary("2026-12-04T10:00:00Z", "ok", tmp_path)
+    lines: list[str] = []
+    # The marker comment makes `pass_state` take the process for a pass while it lives.
+    command = [sys.executable, "-c", "import time; time.sleep(600)  # artifact_cycle.py"]
+    assert cc.detach([], command=command, out=lines.append) == 0
+    pid = json.loads(cc.detached_record().read_text())["pid"]
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    lines.clear()
+    assert cc.wait(out=lines.append) == 1
+    assert lines == [
+        "No pass is running.",
+        f"The pass ended without recording how; its output is in {cc.detached_log()}.",
+    ]
+    _summary("9999-12-31T00:00:00Z", "ok", tmp_path)
+    assert cc.wait(out=lines.append) == 0
+
+
 def test_a_harness_wait_returns_before_the_harness_cap(monkeypatch):
     seen: list[float | None] = []
     monkeypatch.setattr(cc, "wait", lambda timeout=None: seen.append(timeout) or 0)

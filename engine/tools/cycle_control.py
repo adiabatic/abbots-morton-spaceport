@@ -370,13 +370,29 @@ def last_outcome() -> Outcome | None:
     return None
 
 
-def report(outcome: Outcome | None, out: Callable[[str], object], *, since: str | None = None) -> int:
-    """Print how a pass ended, its closing block first, and return its exit status. When the pass waited for, which ended after `since`, left no outcome or only an older one, it is reported as a failure with the newest run's log."""
+def _unfinished_detached() -> tuple[str, Path] | None:
+    """Return when the last detached pass started and its log, when it recorded no exit status: it was killed, or the machine went down under it. None when it recorded one, or none was started."""
+    record = _read_json(detached_record())
+    if record is None or not isinstance(record.get("pid"), int):
+        return None
+    if _detached_status_for(record["pid"]) is not None:
+        return None
+    return str(record.get("started") or ""), Path(str(record.get("log")))
+
+
+def report(
+    outcome: Outcome | None,
+    out: Callable[[str], object],
+    *,
+    since: str | None = None,
+    log: Path | None = None,
+) -> int:
+    """Print how a pass ended, its closing block first, and return its exit status. When the pass asked about, which ended after `since`, left no outcome or only an older one, it is reported as a failure with `log`, or the newest run's log when none is given."""
     if since is None and (outcome is None or outcome.status is None):
         out("No pass has finished here.")
         return 0
     if outcome is None or outcome.status is None or (since is not None and (outcome.ended or "") < since):
-        latest = cycle_paths.BUILD_LOGS_ROOT / console.LATEST_LINK / console.TERMINAL_LOG
+        latest = log or cycle_paths.BUILD_LOGS_ROOT / console.LATEST_LINK / console.TERMINAL_LOG
         out(f"The pass ended without recording how; its output is in {latest}.")
         return 1
     if outcome.log is not None:
@@ -413,11 +429,12 @@ def wait(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], object] = time.sleep,
 ) -> int:
-    """Wait until no pass runs and the pass lock is free, then report the pass (`report`) and return its exit status, or 124 when `timeout` seconds pass first. With no pass running it reports the last one."""
+    """Wait until no pass runs and the pass lock is free, then report the pass (`report`) and return its exit status, or 124 when `timeout` seconds pass first. With no pass running it reports the last one, which is a detached pass that ended without recording how (`_unfinished_detached`) when nothing has finished since it started."""
     state = pass_state()
     if not state.busy:
         out("No pass is running.")
-        return report(last_outcome(), out)
+        started_at, log = _unfinished_detached() or (None, None)
+        return report(last_outcome(), out, since=started_at, log=log)
     since = _now()
     started = clock()
     shown = started
