@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
+import subprocess
+import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -733,6 +736,40 @@ def _workflow() -> dict:
     # YAML 1.1 reads the bare key `on` as the boolean true.
     document["on"] = document.pop(True, document.get("on"))
     return document
+
+
+def _step(job: str, name: str) -> dict:
+    return next(step for step in _workflow()["jobs"][job]["steps"] if step.get("name") == name)
+
+
+class TestTheReleaseZip:
+    def test_the_zip_holds_the_fonts_the_notes_and_both_licenses_side_by_side(self, tmp_path):
+        """Runs the workflow's zip step over the files its upload step names, laid out as the download step leaves them. The Open Font License asks that each copy of the fonts carry its text, and Mono bundles Departure Mono, whose copyright notice is its own."""
+        fonts = [
+            name
+            for otf in release_fonts.release_font_names()
+            for name in (otf, Path(otf).with_suffix(".woff2").name)
+        ]
+        contents = tmp_path / "release-contents"
+        for pattern in _step("build", "Upload font files for release")["with"]["path"].split():
+            matches = fnmatch.filter([f"fonts/{name}" for name in fonts], pattern)
+            if not matches:
+                assert (REPO_ROOT / pattern).is_file(), pattern
+            for name in matches or [pattern]:
+                (contents / name).parent.mkdir(parents=True, exist_ok=True)
+                (contents / name).write_text(name)
+        subprocess.run(
+            ["bash", "-e", "-c", _step("release", "Create release zip")["run"]],
+            cwd=tmp_path,
+            env={**os.environ, "VERSION": VERSION},
+            check=True,
+            capture_output=True,
+        )
+        with zipfile.ZipFile(tmp_path / f"abbots-morton-spaceport-{VERSION}.zip") as archive:
+            held = [name for name in archive.namelist() if not name.endswith("/")]
+        assert sorted(held) == sorted(
+            [*fonts, "README.md", "FONTLOG.md", "LICENSE-OFL-1.1.txt", "LICENSE.DepartureMono.txt"]
+        )
 
 
 class TestTheWorkflowsRehearsal:

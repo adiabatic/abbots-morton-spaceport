@@ -200,6 +200,8 @@ jobs:
             fonts/*.woff2
             README.md
             FONTLOG.md
+            LICENSE-OFL-1.1.txt
+            reference/LICENSE.DepartureMono.txt
 
   deploy:
     needs: build
@@ -244,8 +246,8 @@ jobs:
       - name: Create release zip
         run: |
           cd release-contents
-          mv fonts/* .
-          rmdir fonts
+          mv fonts/* reference/* .
+          rmdir fonts reference
           zip -r "../abbots-morton-spaceport-$VERSION.zip" .
 
       # The zip goes up by the draft's id, which the build job found; a rerun after a failed publish replaces the zip it attached, and so does a rerun of a rehearsal's release job.
