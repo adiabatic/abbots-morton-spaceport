@@ -541,14 +541,24 @@ def _closure_digest(root: Path, rel: str) -> str:
         return "absent"
 
 
+# The ledger the spec loader holds the checkout's runes to (`spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH`).
+LIGATURE_OMISSIONS_LABEL = "engine/ligature-omissions.yaml"
+# The label of the kernel's semantics modes in the run_build key, there only while one is off.
+SETTLEMENT_MODES_LABEL = "settlement-modes"
+
+
 def run_build_skip_lines(root: Path = ROOT) -> list[str]:
     """Return the per-file `label\\tdigest` lines behind `run_build_skip_fingerprint`: every data input and pipeline module individually (each data input by its prose-insensitive digest, `fingerprint.data_lines`, which leaves out every rune's `kern` block), one line per rune for its `kern` block alone (`fingerprint.kern_lines`, labeled `<rune label>#kern`), one line per file the full font compile reads for its non-Quikscript part (`fingerprint.font_data_lines`, labeled `<label>#font`; glyph_data/punctuation.yaml's, whose data line covers the rest of it, holds only which of its glyphs share a bitmap), the contact allow-list by its own prose-insensitive digest, and uv.lock by its dependency pins (`fingerprint.lock_digest`, which ignores the project's own version block, so a version bump leaves the line unchanged and a fontTools or uharfbuzz bump changes it). The green record stores these lines, so a skip miss can name which input changed, and the pass can check whether every changed label is gate-side (`gate_side_label`) and rerun the gates over the artifacts on disk instead of rebuilding them.
 
     The allow-list is here and in no fingerprint component. Only the defect gate reads it, so a bless must change this key and should not change the corpus's stamp. A missing allow-list contributes no line, as `path_lines` drops a missing file.
 
+    The ledger of right-facing ligature omissions (`LIGATURE_OMISSIONS_LABEL`) has a line of its own and is in no fingerprint component either: the spec loader refuses the runes over it and takes nothing else from it.
+
+    While a semantics mode of the kernel is off (`AMS_SIMULATED_PROSPECT=0`, `AMS_FOLLOWER_PREFER_SLOTS=0` or `AMS_DEEP_CLASSES=0`), a line under `SETTLEMENT_MODES_LABEL` holds the flags that turn it off (`kernel_exec.mode_flags`), so a comparison build's green never covers the default modes, nor the reverse; the label is build-side, so a moved mode rebuilds. With every mode on no line is added. No other variable a build reads changes what it makes: the rest are widths, budgets, limits and records of the run.
+
     While the alphabet switch is set, the lines end with its token (`spec_load.alphabet_lines`), so a green over the whole alphabet never covers a small one, nor the reverse; the label is build-side (`gate_side_label`), so a moved token rebuilds. With the switch unset no line is added.
     """
-    from engine.pipeline import fingerprint, spec_load
+    from engine.pipeline import fingerprint, kernel_exec, spec_load
 
     lines = fingerprint.data_lines(root)
     lines += fingerprint.kern_lines(root)
@@ -556,8 +566,12 @@ def run_build_skip_lines(root: Path = ROOT) -> list[str]:
     allow = root / fingerprint.CONTACT_ALLOW_LABEL
     if allow.is_file():
         lines.append(f"{fingerprint.CONTACT_ALLOW_LABEL}\t{fingerprint.contact_allow_digest(allow)}")
+    lines += fingerprint.path_lines(root, [root / LIGATURE_OMISSIONS_LABEL])
     lines += fingerprint.path_lines(root, fingerprint.pipeline_code_paths(root))
     lines.append(f"uv.lock\t{_lock_line_digest(root / 'uv.lock')}")
+    modes = kernel_exec.mode_flags()
+    if modes:
+        lines.append(f"{SETTLEMENT_MODES_LABEL}\t{' '.join(modes)}")
     lines += spec_load.alphabet_lines()
     return lines
 
@@ -611,13 +625,13 @@ def moved_input_labels(record: dict | None, current: dict[str, str]) -> list[str
 
 
 def gate_side_label(label: str) -> bool:
-    """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed, a cycle can rerun the gates over the tables and font on disk (`run_build --gates-only`) instead of running a kernel fan-out that would produce byte-identical artifacts. Two kinds qualify, and `fingerprint.tables_value` covers neither, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The gate-side code (`fingerprint.gate_side_code`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names, the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`, and the build crate's facts modules, `fingerprint.SWEEP_FACTS_FILES`, the comments beside them saying what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
+    """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed, a cycle can rerun the gates over the tables and font on disk (`run_build --gates-only`) instead of running a kernel fan-out that would produce byte-identical artifacts. Three kinds qualify, and `fingerprint.tables_value` covers neither, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The ligature-omission ledger (`LIGATURE_OMISSIONS_LABEL`) can only make the spec loader refuse the runes, and a gates-only pass loads them through it. The gate-side code (`fingerprint.gate_side_code`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names, the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`, and the build crate's facts modules, `fingerprint.SWEEP_FACTS_FILES`, the comments beside them saying what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
 
     `uv.lock` is not gate-side, although the tables' stamp does not cover it either. It pins uharfbuzz and fontTools, so a bump can change what HarfBuzz does with the compiled font and what the build's checks read of it, and this must never permit reusing a font checked under a different toolchain; the font compile's own toolchain is the build crate's lock, in the tables' stamp. Its line covers only the dependency pins (`fingerprint.lock_digest`), so the project's own version bump leaves the line unchanged and never reaches this question.
     """
     from engine.pipeline import fingerprint
 
-    if label == fingerprint.CONTACT_ALLOW_LABEL:
+    if label in (fingerprint.CONTACT_ALLOW_LABEL, LIGATURE_OMISSIONS_LABEL):
         return True
     return fingerprint.gate_side_code(label)
 
@@ -653,7 +667,7 @@ def kern_only_rebuild(record: dict | None, current: dict[str, str]) -> list[str]
 def gates_only_rerun(record: dict | None, current: dict[str, str]) -> list[str] | None:
     """Return the labels that changed since the last green build when every one is gate-side, and None otherwise. The cycle uses this to plan a gates-only rerun, and the pass uses it to decide whether it may record a green. None means no gates-only rerun in four cases: there is no green record, nothing changed (the plain skip's case), a build-side input changed and the tables must be rebuilt, or the record is marked (`green_record.artifacts_replaced`), so a run since the green replaced the files the gates would check.
 
-    The rerun is sound only with a second check. The prior green shows a completed build over every build-side input its key names passed, and the tables' stamp shows each enumeration's head names the current sources and semantics tokens. Together they are a necessary condition for the tables and Senior-Regular.otf on disk to be that build's, not a sufficient one: the green's key leaves out the semantics tokens, the stamp check reads only each enumeration's head, and neither covers the font's bytes, nor does the Stage A record (`run_build_gates.run_gates_only` says what gets past them). A build that stops without settling its green leaves the prior one marked, so no rerun stands on it. Only a green record vouches for a build: a failed run never vouches for the artifacts it left, even one that went red only at a gate over tables stamped with its own inputs. Nothing `run_build_gates.gates_only_base` reads tells that red apart from a hand build that stamped its tables and then died in the emission, the compile or the read-back, leaving a stale or unverified Senior-Regular.otf beside the previous build's pipeline_summary.json, and the Stage A record cannot tell them apart either: a build and a `--gates-only` pass each delete it before rewriting anything and write it back only once their gates pass, so both leave none. So the build-side inputs a rerun stands on are always the last green's, and when one has moved since, the cycle rebuilds. The plan checks the stamp with the rest of what the rerun reads (`gates_only_base_present`). The cycle records a gates-only child's green on the prior green and on the stamp, checked before and after the child (`tables_stamped` in `_do_run_build`), and a standalone `--gates-only` pass checks the stamp through `run_build_gates.gates_only_base`.
+    The rerun is sound only with a second check. The prior green shows a completed build over every build-side input its key names passed, and the tables' stamp shows each enumeration's head names the current sources and semantics tokens. Together they are a necessary condition for the tables and Senior-Regular.otf on disk to be that build's, not a sufficient one: the stamp check reads only each enumeration's head, and neither covers the font's bytes, nor does the Stage A record (`run_build_gates.run_gates_only` says what gets past them). A build that stops without settling its green leaves the prior one marked, so no rerun stands on it. Only a green record vouches for a build: a failed run never vouches for the artifacts it left, even one that went red only at a gate over tables stamped with its own inputs. Nothing `run_build_gates.gates_only_base` reads tells that red apart from a hand build that stamped its tables and then died in the emission, the compile or the read-back, leaving a stale or unverified Senior-Regular.otf beside the previous build's pipeline_summary.json, and the Stage A record cannot tell them apart either: a build and a `--gates-only` pass each delete it before rewriting anything and write it back only once their gates pass, so both leave none. So the build-side inputs a rerun stands on are always the last green's, and when one has moved since, the cycle rebuilds. The plan checks the stamp with the rest of what the rerun reads (`gates_only_base_present`). The cycle records a gates-only child's green on the prior green and on the stamp, checked before and after the child (`tables_stamped` in `_do_run_build`), and a standalone `--gates-only` pass checks the stamp through `run_build_gates.gates_only_base`.
     """
     moved = moved_input_labels(record, current)
     if moved is None or artifacts_replaced(record):
