@@ -3675,7 +3675,7 @@ impl<'i> Engine<'i> {
     ///
     /// Records are gathered in declaration order, our own rune's at the current position before the follower's at its position, then sorted by how many other applicable records outrank them, so the narrowest applies first. At a doubled letter the follower is our own rune, and its records are gathered a second time at the follower's position, where [`Engine::prefer_favors`] evaluates them one position over as it does any follower's. A record whose favored set does not overlap the survivors is kept out, by the applied records that share no favorite with it or, where it shares one with each, by several together. Two records of one position that keep each other out are settled by specificity, and raise E-AMBIGUOUS where it leaves their order open, unless a record of that position that outranks the one kept out keeps it out too. Specificity never settles a conflict between two positions, because their records compare their conditions in different frames, the follower's one position over: such a pair needs a `resolve:` that names it, and without one it raises E-INCOMPARABLE. Records that keep one out only together ([`Engine::joint_causes`]) need one resolve between them.
     ///
-    /// A resolve's pick narrows the stage's whole survivor set, and overrides every record that applied before it. A record that shares no favorite with an overridden record collides with it all the same, so the order the records are written in does not decide which collisions are found. Resolves whose picks share no candidate raise E-INCOMPARABLE.
+    /// A resolve overrides the two records it settles, for good, and no other record: its pick narrows the stage's whole survivor set, and every other applied record that favors some of what the picks admit applies again over it. A record that shares no favorite with an overridden record collides with it all the same, so the order the records are written in does not decide which collisions are found. Resolves whose picks share no candidate raise E-INCOMPARABLE.
     #[allow(clippy::too_many_arguments)]
     fn apply_prefers(
         &mut self,
@@ -3936,7 +3936,12 @@ impl<'i> Engine<'i> {
             let admitted = picked.as_deref().expect("a resolve picked");
             current.clear();
             current.extend_from_slice(admitted);
-            standing.clear();
+            // The records no resolve overrode are read again over what the picks admit, in the order they applied. Every resolve overrides the held record for good, so the stage ends.
+            let again: Vec<usize> = standing
+                .drain(..)
+                .filter(|other| !overridden.contains(other) && applicable[*other].meets(admitted))
+                .collect();
+            pending.extend(again.into_iter().rev());
         }
         std::mem::swap(survivors, &mut current);
         self.give_cells(current);
@@ -4022,7 +4027,7 @@ impl<'i> Engine<'i> {
     ///
     /// At a doubled letter both records are one rune's, or, over the every-set spec, those of two copies of one letter, which its rune file writes as one rune's. Only the current position's holds the resolve then: its `against:` names its own letter and the record the follower's position gathered, so it never matches a record at its own position.
     ///
-    /// The `pick:` pattern filters the stage's whole survivor set, not the narrowed list, because the resolve overrides both colliding records; [`Engine::apply_prefers`] adds the resolve returned here to the fired set and the notes, so explain output and the dead-policy check both see it. `None` means no resolve covers this conflict, which makes the collision E-INCOMPARABLE. Two matching resolves with different picks, and a pick that admits no survivor, raise E-INCOMPARABLE themselves.
+    /// The `pick:` pattern filters the stage's whole survivor set, not the narrowed list, because the resolve overrides both colliding records; [`Engine::apply_prefers`] then applies the other records again over what it admits, and adds the resolve returned here to the fired set and the notes, so explain output and the dead-policy check both see it. `None` means no resolve covers this conflict, which makes the collision E-INCOMPARABLE. Two matching resolves with different picks, and a pick that admits no survivor, raise E-INCOMPARABLE themselves.
     fn apply_resolution(
         &mut self,
         a: OwnedRecord<'i>,
@@ -9335,6 +9340,26 @@ mod tests {
             ],
         );
         [theirs, resolve]
+    }
+
+    /// A resolve overrides the two records that collided. The record for `half` is no party to the collision and `half` has the exit the pick names, so `half` still wins over the stance `order` puts first.
+    #[test]
+    fn a_resolve_leaves_the_other_records_standing() {
+        let when = before(&["qsTea"]);
+        let half = absolute_prefer("qsPea", 0, &[("stance", "\"half\""), ("when", &when)]);
+        let high = fixtures::map(&[("exit", "\"x-height\"")]);
+        let high = absolute_prefer("qsPea", 1, &[("cell", &high), ("when", &when)]);
+        let [theirs, resolve] = baseline_wins(&fixtures::map(&[("exit", "\"baseline\"")]));
+        let both: &[&str] = &["baseline", "x-height"];
+        let stances = [("full", both), ("half", both)];
+        assert_eq!(
+            settled_in_any_order(&[&half, &high], &|prefers| stances_spec(
+                &stances,
+                "full",
+                [prefers, &[&theirs], &[&resolve]]
+            )),
+            Ok(("half".to_owned(), Some("baseline".to_owned())))
+        );
     }
 
     /// Where each of two agreeing records of `qsPea` collides with each of two of `qsTea`, every resolve overrides its pair for good, so the stage ends, on the pick the resolves share.
