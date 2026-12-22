@@ -461,7 +461,7 @@ fn partition(rows: &LabelRows<'_>, before: impl Fn(&[&str; 6]) -> bool) -> usize
 
 /// One certificate per rule, in rule order. Each is a token stream in the windows vocabulary: rune names for letters, and the three boundary glyph labels for boundaries. `first_rows` is the result of [`crate::fold::first_match_rows`]: the rows each rule first-matched under the replay, shortest chain first.
 ///
-/// The fold has already shown that a replayed row first-matches every rule, so a rule for which no row completes into a certificate means the worklist got a slot restriction wrong, and this returns an error naming the rule. There are two kinds of error, one for each way a row can fail. If no row chain reaches any of the rule's rows, `unreached_rows_error` names the first row and why no chain reaches it: its left before its input, or one of its right slots, that no producer supports, or producers for all of them that lie on no row chain themselves. If a chain reaches a row but no completion of its tail gives a window the rule wins, the slot restrictions held and the constraint search found nothing.
+/// The fold has already shown that a replayed row first-matches every rule, so a rule for which no row completes into a certificate means the worklist got a slot restriction wrong, and this returns an error naming the rule. There are two kinds of error, one for each way a row can fail. If no row chain reaches any of the rule's rows, `unreached_rows_error` names the first row and why no chain reaches it: its left before its input, or one of its right slots, that no producer supports, or producers for all of them that lie on no row chain themselves. If a chain reaches a row but no completion of its tail gives a window the rule wins, `untypable_error` names the rule's record and gives the first such row as an example.
 ///
 /// A rule no own row first-matches is a guard rule, reached only by rows the configuration imported ([`crate::crossconfig`]), and `guard` gives its certificate ([`guard_certificate`]).
 ///
@@ -538,16 +538,74 @@ pub fn certify<'a>(
                 }
             }
             None => {
-                return Err(format!(
-                    "rule {rule_index} ({} -> {}) first-matches {} replayed row(s) but none of them completes into a string it first-matches; the worklist's slot restrictions for those rows do not hold",
-                    rule.input_glyph,
-                    rule.outcome,
-                    first_rows[rule_index].len()
+                let windows = &first_rows[rule_index];
+                return Err(untypable_error(
+                    rule_index,
+                    rule,
+                    windows.len(),
+                    &rows.key(windows[0]),
                 ));
             }
         }
     }
     Ok(certificates)
+}
+
+/// One window as an error message writes it, in the order a text reads: the input, the settled letter or boundary before it, and what follows it up to the end of the window's reach.
+fn window_text(key: &[&str; 6]) -> String {
+    let [input, left, rights @ ..] = key;
+    let rights: Vec<&str> = rights
+        .iter()
+        .map(|label| match *label {
+            EDGE_LABEL => "the end of the text",
+            label => label,
+        })
+        .take_while(|label| *label != NA_LABEL)
+        .collect();
+    let left = match *left {
+        EDGE_LABEL => "the start of the text",
+        left => left,
+    };
+    if rights.is_empty() {
+        format!("{input} after {left}")
+    } else {
+        format!("{input} after {left}, before {}", rights.join(" "))
+    }
+}
+
+/// The error of a rule that answers windows of the table while no text holds any of them. It starts with the record the rule comes from, because that is what an author can edit, and gives the first window as an example.
+fn untypable_error(rule_index: usize, rule: &Rule, windows: usize, example: &[&str; 6]) -> String {
+    format!(
+        "{}: the rule {} -> {} answers {windows} window(s) of the table, and no text holds any of them, for example {}. Ligatures leave no such letters standing together, so the table was built over windows that do not exist: this is a fault of the kernel's window options (rule {rule_index})",
+        record_of(rule),
+        rule.input_glyph,
+        rule.outcome,
+        window_text(example)
+    )
+}
+
+/// The same error for a guard rule, whose windows are other configurations' own: `config` is the one the example is live in.
+pub(crate) fn untypable_guard_error(
+    rule_index: usize,
+    rule: &Rule,
+    windows: usize,
+    example: &[&str; 6],
+    config: &str,
+) -> String {
+    format!(
+        "{}: the rule {} -> {} is in the table for {windows} window(s) of other configurations, and no text holds any of them there, for example {} under {config} (guard rule {rule_index})",
+        record_of(rule),
+        rule.input_glyph,
+        rule.outcome,
+        window_text(example)
+    )
+}
+
+/// The record a rule's first provenance line points at.
+fn record_of(rule: &Rule) -> &str {
+    rule.provenance
+        .first()
+        .map_or("a rule with no record", String::as_str)
 }
 
 /// What [`certify`] calls for a rule no own row first-matches: given the window options and the rule's index, its certificate or the error that fails the build.
@@ -1269,6 +1327,89 @@ mod tests {
                 "{certificate:?}"
             );
         }
+    }
+
+    /// Options that say every ·Tea before a ·Pea forms a ligature, over a table that has rows for the two standing apart, leave the rules of those rows with no text, and the error starts with a record and gives a window in reading order.
+    #[test]
+    fn a_rule_whose_windows_no_text_holds_names_its_record_and_a_window() {
+        let index = fixtures::mini();
+        let mut product =
+            enumerate_transitions(&index, &[], DEFAULT_MODES).expect("the fixpoint closes");
+        let folded = fold_product(&index, product.clone()).expect("and folds");
+        let mut rules = folded.decision.rules.clone();
+        for rule in &mut rules {
+            rule.provenance = vec!["qsTea.yaml:policy.refuse[0]".to_owned()];
+        }
+        let fold_rows = expand(&mut product);
+        let rows = LabelRows::new(&product, &fold_rows);
+        let chains = checked_chains(&rows);
+        let first_rows = first_match_rows(&rows, &rules, None, ROW_CAP, Some(chains.dist()))
+            .expect("the replay the build ran");
+        let mut options = WindowOptions::new(&index).expect("the fixture has valid options");
+        for (lead, _) in index.runes() {
+            for (trail, _) in index.runes() {
+                options.formation_pairs.insert((*lead, *trail));
+            }
+        }
+        let error = certify(
+            &index,
+            &mut options,
+            &chains,
+            &rows,
+            &rules,
+            &first_rows,
+            &mut no_guards,
+        )
+        .expect_err("no two letters stand together under these options");
+        assert!(
+            error.starts_with("qsTea.yaml:policy.refuse[0]: the rule qs"),
+            "{error}"
+        );
+        assert!(
+            error.contains(", and no text holds any of them, for example qs"),
+            "{error}"
+        );
+        assert!(error.contains(" after "), "{error}");
+    }
+
+    #[test]
+    fn a_window_reads_in_the_order_of_a_text_and_stops_at_its_reach() {
+        assert_eq!(
+            window_text(&["qsTea", "qsPea.half", "qsMay", "#EDGE", "#NA", "#NA"]),
+            "qsTea after qsPea.half, before qsMay the end of the text"
+        );
+        assert_eq!(
+            window_text(&[
+                "qsTea.noentry",
+                "uni200C",
+                "qsMay",
+                "qsIt",
+                "qsPea",
+                "qsPea"
+            ]),
+            "qsTea.noentry after uni200C, before qsMay qsIt qsPea qsPea"
+        );
+        let rule = Rule {
+            input_glyph: "qsTea".into(),
+            backtrack: None,
+            look1: None,
+            look2: None,
+            look3: None,
+            look4: None,
+            outcome: "qsTea.full".into(),
+            provenance: Vec::new(),
+            joint: false,
+        };
+        assert_eq!(
+            untypable_guard_error(
+                3,
+                &rule,
+                2,
+                &["qsTea", "#EDGE", "space", "#NA", "#NA", "#NA"],
+                "ss03"
+            ),
+            "a rule with no record: the rule qsTea -> qsTea.full is in the table for 2 window(s) of other configurations, and no text holds any of them there, for example qsTea after the start of the text, before space under ss03 (guard rule 3)"
+        );
     }
 
     /// A rule that no row first-matches fails in the fold's replay with the unreachable-rule message, before certification.

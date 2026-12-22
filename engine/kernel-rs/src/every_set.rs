@@ -8,6 +8,8 @@
 //!
 //! The derivation loses one thing: whether a rune's cells after a ZWNJ carry the `locked` adjustment is a question about all of its unlocks, whichever sets they need ([`SpecIndex::is_entry_bearing`]). [`SpecIndex::every_set`] answers it, and the late-formation guard, from the original spec, which it keeps beside the derived one.
 
+use std::collections::BTreeSet;
+
 use crate::emit;
 use crate::engine;
 use crate::error::SettleError;
@@ -337,6 +339,83 @@ pub fn derive(index: &SpecIndex) -> Result<Derived, SettleError> {
         })
         .collect();
     Ok(Derived { spec, copies })
+}
+
+/// Which sets are on and which are off, as a message says it: `with ss05 on and ss03 off`.
+fn sets_text(on: &BTreeSet<&str>, off: &BTreeSet<&str>) -> String {
+    let listed = |sets: &BTreeSet<&str>| sets.iter().copied().collect::<Vec<_>>().join(", ");
+    match (on.is_empty(), off.is_empty()) {
+        (true, _) => format!("with {} off", listed(off)),
+        (_, true) => format!("with {} on", listed(on)),
+        _ => format!("with {} on and {} off", listed(on), listed(off)),
+    }
+}
+
+/// The sets under which `runes`, raw letters of one window, stand beside each other, or `None` when no set renames any of them. A window of the enumeration may mix the copies of a letter, which no text does, and the note says so and gives each letter's own sets.
+pub fn sets_note(index: &SpecIndex, runes: &[Sym]) -> Option<String> {
+    let mut states: Vec<(&str, BTreeSet<&str>, BTreeSet<&str>)> = Vec::new();
+    for rune in runes {
+        let Some(copy) = index.copy(*rune) else {
+            continue;
+        };
+        let texts = |copy: &Copy| -> BTreeSet<&str> {
+            copy.sets.iter().map(|set| index.resolve(*set)).collect()
+        };
+        let on = texts(copy);
+        let off = index
+            .copies(copy.bare)
+            .into_iter()
+            .filter_map(|other| index.copy(other))
+            .flat_map(texts)
+            .filter(|set| !on.contains(set))
+            .collect();
+        let state = (index.resolve(copy.bare), on, off);
+        if !states.contains(&state) {
+            states.push(state);
+        }
+    }
+    if states.is_empty() {
+        return None;
+    }
+    let on: BTreeSet<&str> = states.iter().flat_map(|(_, on, _)| on).copied().collect();
+    let off: BTreeSet<&str> = states.iter().flat_map(|(_, _, off)| off).copied().collect();
+    if on.is_disjoint(&off) {
+        return Some(sets_text(&on, &off));
+    }
+    let letters: Vec<String> = states
+        .iter()
+        .map(|(rune, on, off)| format!("{rune} {}", sets_text(on, off)))
+        .collect();
+    Some(format!("in a window no text holds: {}", letters.join(", ")))
+}
+
+/// A message about the every-set spec as a reader of the rune files knows its letters: each marker copy's name is its letter's, and the sets that are on in the copies it named follow in parentheses. A message that names no copy comes back as it is, as does every message over another spec.
+pub fn spoken(index: &SpecIndex, message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut named: Vec<Sym> = Vec::new();
+    let part_of_name =
+        |letter: char| letter.is_ascii_alphanumeric() || letter == '_' || letter == COPY_SEPARATOR;
+    let mut rest = message;
+    while !rest.is_empty() {
+        let end = rest
+            .find(|letter| !part_of_name(letter))
+            .unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        match index.sym_of(word).filter(|_| word.contains(COPY_SEPARATOR)) {
+            Some(rune) if index.copy(rune).is_some() => {
+                out.push_str(index.resolve(index.bare(rune)));
+                named.push(rune);
+            }
+            _ => out.push_str(word),
+        }
+        let gap = after.find(part_of_name).unwrap_or(after.len());
+        out.push_str(&after[..gap]);
+        rest = &after[gap..];
+    }
+    if let Some(note) = sets_note(index, &named) {
+        out.push_str(&format!(" ({note})"));
+    }
+    out
 }
 
 fn mapped<T, U>(table: &Table<T>, value: impl Fn(&T) -> U) -> Table<U> {
@@ -719,9 +798,9 @@ pub(crate) mod fixture {
 mod tests {
     use super::fixture::{Letter, busy_letters, family, index_of, letters, rule, unlock};
     use super::*;
-    use crate::engine::EngineModes;
+    use crate::engine::{Engine, EngineModes, Slots};
     use crate::index::fixtures::{map, names, quote, sym};
-    use crate::types::{NAMER_DOT, RightToken, SPACE, Settled, ZWNJ};
+    use crate::types::{EDGE, LeftContext, NAMER_DOT, RightToken, SPACE, Settled, TokenKind, ZWNJ};
     use crate::walk::{Walk, spell_text};
 
     fn refusal(letters: &[Letter<'_>]) -> String {
@@ -1132,5 +1211,89 @@ mod tests {
                 assert_eq!(every.bare(rune), rune, "a settled cell names no set");
             }
         }
+    }
+
+    #[test]
+    fn a_message_names_the_letters_and_the_sets_that_are_on() {
+        let every = index_of(&letters()).every_set().expect("the spec derives");
+        for (message, said) in [
+            (
+                "rows settle to qsTea.sole before qsTea@ss05, in qsTea@ss05.noentry",
+                "rows settle to qsTea.sole before qsTea, in qsTea.noentry (with ss05 on and ss03 off)",
+            ),
+            (
+                "('qsPea', 'qsTea@ss03_ss05', 'qsIt@ss04')",
+                "('qsPea', 'qsTea', 'qsIt') (with ss03, ss04, ss05 on)",
+            ),
+            (
+                "qsTea@ss03 qsTea@ss05",
+                "qsTea qsTea (in a window no text holds: qsTea with ss03 on and ss05 off, qsTea with ss05 on and ss03 off)",
+            ),
+            (
+                "qsTea beside qsMay@elsewhere",
+                "qsTea beside qsMay@elsewhere",
+            ),
+            ("", ""),
+        ] {
+            assert_eq!(spoken(&every, message), said);
+            assert_eq!(spoken(every.original(), message), message);
+        }
+        let note = |names: &[&str]| {
+            sets_note(
+                &every,
+                &names
+                    .iter()
+                    .map(|name| sym(&every, name))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(note(&["qsPea", "qsMay"]), None);
+        assert_eq!(
+            note(&["qsPea", "qsTea"]).as_deref(),
+            Some("with ss03, ss05 off")
+        );
+        assert_eq!(
+            note(&["qsTea@ss05", "qsIt"]).as_deref(),
+            Some("with ss05 on and ss03, ss04 off")
+        );
+        assert!(
+            note(&["qsTea@ss05", "qsTea"])
+                .is_some_and(|note| note.starts_with("in a window no text holds"))
+        );
+    }
+
+    /// The conflict of the doubled ·Tea without the resolve that settles it.
+    #[test]
+    fn a_conflict_between_two_records_names_the_letters_and_the_sets() {
+        let mut letters = busy_letters();
+        letters[1].policy.retain(|(kind, _)| *kind != "resolve");
+        let every = index_of(&letters).every_set().expect("the spec derives");
+        let sets = ["ss03", "ss04", "ss05", "ss07"]
+            .map(|set| sym(&every, set))
+            .to_vec();
+        let message = |second: &str| {
+            let text = ["qsTea@ss05", second]
+                .map(|name| every.letter(sym(&every, name)).expect("a copy has a token"));
+            Engine::new(&every, sets.clone())
+                .transition_trace(
+                    &LeftContext::boundary(TokenKind::Edge),
+                    text[0],
+                    Slots::new(text[1], EDGE, EDGE, EDGE),
+                )
+                .expect_err("nothing settles the conflict")
+                .to_string()
+        };
+        let same = message("qsTea@ss05");
+        assert!(!same.contains(COPY_SEPARATOR), "{same}");
+        assert!(
+            same.contains("  example window: qsTea qsTea (with ss05 on and ss03 off)\n"),
+            "{same}"
+        );
+        assert!(same.contains("glyph_data/runes/qsTea.yaml policy.resolve:\n  - against: {rune: qsTea, id: theirs}\n    when: {right: {family: qsTea}}\n"), "{same}");
+        let mixed = message("qsTea");
+        assert!(
+            mixed.contains("  example window: qsTea qsTea (in a window no text holds: qsTea with ss05 on and ss03 off, qsTea with ss03, ss05 off)\n"),
+            "{mixed}"
+        );
     }
 }

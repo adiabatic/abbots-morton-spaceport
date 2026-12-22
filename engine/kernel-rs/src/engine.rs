@@ -14,6 +14,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::error::SettleError;
+use crate::every_set;
 use crate::hash::{HashMap, HashSet, ShardCeiling};
 use crate::index::{Ordinal, Read, SpecIndex, StanceId};
 use crate::memo::{
@@ -4005,7 +4006,7 @@ impl<'i> Engine<'i> {
         Ok(Some(picked))
     }
 
-    /// The E-INCOMPARABLE message: the two records as [`gathered_text`] writes them, an example window written in rune names, the candidates they conflicted over, and a paste-ready `resolve:` record for the rune that owns the window, whose `against:` names the record the follower's position gathered (at a doubled letter, one of the window rune's own), whichever of the two applied first. Where the two records' pointers can name one file, the header marks that record with its position. All of it, the stub included, must stay as it is, because the author copies the stub into the rune's YAML. A record with no `id:` prints the instruction to give it one instead of an empty field.
+    /// The E-INCOMPARABLE message: the two records as [`gathered_text`] writes them, an example window written in rune names, over the every-set spec the letters' own names with the sets that are on after them ([`every_set::sets_note`]), the candidates they conflicted over, and a paste-ready `resolve:` record for the rune that owns the window, whose `against:` names the record the follower's position gathered (at a doubled letter, one of the window rune's own), whichever of the two applied first. Where the two records' pointers can name one file, the header marks that record with its position. All of it, the stub included, must stay as it is, because the author copies the stub into the rune's YAML. A record with no `id:` prints the instruction to give it one instead of an empty field.
     ///
     /// Three fields treat an empty string as absent, and all three empty values can occur in a dump: a rune named `""` is left out of the example window instead of adding a space, a height named `""` prints `none`, and a record whose `id:` is `""` prints the instruction to give it one. See [`text_or`].
     fn incomparable_message(
@@ -4019,19 +4020,23 @@ impl<'i> Engine<'i> {
     ) -> String {
         let index = self.index();
         let vocab = index.vocab();
+        let spelled = |rune: Sym| index.resolve(index.bare(rune));
         let mut window: Vec<&str> = Vec::new();
         if left.kind == TokenKind::Letter
             && let Some(settled) = left.settled.as_ref()
         {
-            window.push(index.resolve(settled.cell.rune));
+            window.push(spelled(settled.cell.rune));
         }
-        window.push(index.resolve(rune_name));
-        for token in [right.right1, right.right2] {
-            if let Some(rune) = token.rune() {
-                window.push(index.resolve(rune));
-            }
-        }
+        let mut raw = vec![rune_name];
+        raw.extend(
+            [right.right1, right.right2]
+                .iter()
+                .filter_map(|token| token.rune()),
+        );
+        window.extend(raw.iter().map(|rune| spelled(*rune)));
         window.retain(|name| !name.is_empty());
+        let sets =
+            every_set::sets_note(index, &raw).map_or_else(String::new, |note| format!(" ({note})"));
         let cells: Vec<String> = survivors
             .iter()
             .map(|candidate| {
@@ -4053,20 +4058,20 @@ impl<'i> Engine<'i> {
         );
         let mut when_clause = String::new();
         if let Some(follower) = right.right1.rune() {
-            let mut inner = format!("family: {}", index.resolve(follower));
+            let mut inner = format!("family: {}", spelled(follower));
             if let Some(second) = right.right2.rune() {
-                inner.push_str(&format!(", then: {{family: {}}}", index.resolve(second)));
+                inner.push_str(&format!(", then: {{family: {}}}", spelled(second)));
             }
             when_clause = format!("    when: {{right: {{{inner}}}}}\n");
         }
-        let rune_text = index.resolve(rune_name);
+        let rune_text = spelled(rune_name);
         format!(
-            "E-INCOMPARABLE: prefer records at two positions demand different outcomes: {} vs {}.\n  example window: {}\n  conflicted candidates on {rune_text}: {}\n  paste-ready resolve for glyph_data/runes/{rune_text}.yaml policy.resolve:\n  - against: {{rune: {}, id: {against_id}}}\n{when_clause}    pick: {{exit: <the winning cell>}}\n    why: <author rationale, mandatory>",
+            "E-INCOMPARABLE: prefer records at two positions demand different outcomes: {} vs {}.\n  example window: {}{sets}\n  conflicted candidates on {rune_text}: {}\n  paste-ready resolve for glyph_data/runes/{rune_text}.yaml policy.resolve:\n  - against: {{rune: {}, id: {against_id}}}\n{when_clause}    pick: {{exit: <the winning cell>}}\n    why: <author rationale, mandatory>",
             gathered_text(index, rune_name, a),
             gathered_text(index, rune_name, b),
             window.join(" "),
             cells.join(", "),
-            index.resolve(other.owner),
+            spelled(other.owner),
         )
     }
 
@@ -4970,7 +4975,7 @@ fn note_applied(index: &SpecIndex, notes: &mut NoteSink<'_>, record: Option<&Pol
     }
 }
 
-/// The adjustment tokens one side's chosen extend and contract produce. Both records apply, so their pixels add up on the side. The tokens come in grammar order: the side's binding, then the extension, then the contract's trim and, only when the contract has neither a binding nor a trim, its plain contraction. The binding comes first, whichever record names it, because geometry applies tokens in order and the bound drawing is the one the connector arithmetic then lengthens or shortens. A side is drawn only one way, so two records that bind it to different drawings raise E-INCOMPARABLE, and two that bind the same drawing write it once. An extend of zero pixels produces no extension token, while a contract of zero pixels still produces its token: the extension is read for a nonzero value and the contraction for presence.
+/// The adjustment tokens one side's chosen extend and contract produce. Both records apply, so their pixels add up on the side. The tokens come in grammar order: the side's binding, then the extension, then the contract's trim and, only when the contract has neither a binding nor a trim, its plain contraction. The order only spells the cell's label. Geometry (`engine/build-rs/src/geometry.rs`) applies a cell's bindings before its other tokens wherever they stand, so that the connector arithmetic lengthens or shortens the bound drawing, whichever record names the binding and whichever side it is on. A side is drawn only one way, so two records that bind it to different drawings raise E-INCOMPARABLE, and two that bind the same drawing write it once. An extend of zero pixels produces no extension token, while a contract of zero pixels still produces its token: the extension is read for a nonzero value and the contraction for presence.
 fn adjustment_tokens(
     index: &SpecIndex,
     side: Side,

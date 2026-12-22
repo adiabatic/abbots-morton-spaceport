@@ -1108,12 +1108,14 @@ impl Parked {
                             return Ok(certificate);
                         }
                     }
-                    let rule = &rules[rule_index];
-                    Err(format!(
-                        "guard rule {rule_index} ({} -> {}) first-matches only windows another configuration keeps live ({} of them), and none of them completes into a string it first-matches there",
-                        rule.input_glyph,
-                        rule.outcome,
-                        imported_first[rule_index].len()
+                    let windows = &imported_first[rule_index];
+                    let row = &imports.rows()[windows[0]];
+                    Err(certificate::untypable_guard_error(
+                        rule_index,
+                        &rules[rule_index],
+                        windows.len(),
+                        &row.key_text(),
+                        &spellings.tokens()[row.source],
                     ))
                 },
             )?
