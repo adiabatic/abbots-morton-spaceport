@@ -3895,7 +3895,7 @@ impl<'i> Engine<'i> {
 
     /// The resolution against a named record: a conflict between the prefers of two positions resolves without an error when a `resolve:` on either record's rune names the other record in `against:` and its own `when:` does not definitely refuse this window. Unknown deep slots count as matching, as they do for refusals and unlocks. Every resolve's `when:` reads the current letter's window, and its `pick:` constrains the current letter's cell.
     ///
-    /// At a doubled letter both records are one rune's. Only the current position's copy holds the resolve then: its `against:` names its own rune and the record the follower's position gathered, so it never matches a record at its own position.
+    /// At a doubled letter both records are one rune's, or, over the every-set spec, those of two copies of one letter, which its rune file writes as one rune's. Only the current position's holds the resolve then: its `against:` names its own letter and the record the follower's position gathered, so it never matches a record at its own position.
     ///
     /// The `pick:` pattern filters the stage's whole survivor set, not the narrowed list, because the resolve overrides both colliding records. Its provenance is added to the fired set and the notes, so explain output and the dead-policy check both see it. `None` means no resolve covers this conflict, which makes the collision E-INCOMPARABLE. Two matching resolves with different picks, and a pick that admits no survivor, raise E-INCOMPARABLE themselves.
     fn apply_resolution(
@@ -3911,7 +3911,7 @@ impl<'i> Engine<'i> {
         let vocab = index.vocab();
         let mut matches: Vec<OwnedRecord<'i>> = Vec::new();
         for (holder, other) in [(a, b), (b, a)] {
-            if holder.owner == other.owner
+            if index.bare(holder.owner) == index.bare(other.owner)
                 && (holder.at, other.at) != (Position::Current, Position::Follower)
             {
                 continue;
@@ -9641,6 +9641,91 @@ mod tests {
             entering("qsMay", "base"),
             entering("qsIt", "base"),
         ])
+    }
+
+    /// Over the every-set spec a letter can stand before another copy of itself, and its resolve against itself settles that pair as it settles the doubled letter: the resolve that names the current position's record matches nothing there, so it is no second pick.
+    #[test]
+    fn a_doubled_letter_s_resolve_settles_two_copies_of_the_letter() {
+        let pea_beside = |side: &str| {
+            fixtures::when(&[(
+                side,
+                &fixtures::condition(&[("family", &fixtures::names(&["qsPea"]))]),
+            )])
+        };
+        let prefers = [
+            absolute_prefer(
+                "qsPea",
+                0,
+                &[
+                    ("id", "\"after-pea\""),
+                    ("stance", "\"flourish\""),
+                    ("when", &pea_beside("left")),
+                ],
+            ),
+            absolute_prefer(
+                "qsPea",
+                1,
+                &[
+                    ("id", "\"baseline-exit\""),
+                    ("cell", &fixtures::map(&[("exit", "\"baseline\"")])),
+                    ("when", &pea_beside("right")),
+                ],
+            ),
+        ];
+        let resolve = |position: usize, against: &str, stance: &str| {
+            pointed_record(
+                "resolve",
+                "qsPea",
+                position,
+                &[
+                    ("against", &fixtures::seq(&["\"qsPea\"", &quoted(against)])),
+                    ("when", &pea_beside("right")),
+                    ("pick", &fixtures::map(&[("stance", &quoted(stance))])),
+                ],
+            )
+        };
+        let resolves = [
+            resolve(0, "baseline-exit", "stroke"),
+            resolve(1, "after-pea", "flourish"),
+        ];
+        let unlock = r#"{"feature":"ss03","entry":"x-height","exit":null,"pairing":null,"when":null,"why":null,"provenance":["qsPea.yaml","stances.flourish.unlocks[0]"]}"#;
+        let baseline = object(&[row("baseline", &[])]);
+        let pea = letter(
+            "qsPea",
+            &[
+                stance("stroke", &surface(&baseline, &baseline, &[])),
+                stance(
+                    "flourish",
+                    &surface("{}", "{}", &[("unlocks", &fixtures::seq(&[unlock]))]),
+                ),
+            ],
+            &fixtures::policy(&[
+                (
+                    "prefer",
+                    &fixtures::seq(&prefers.each_ref().map(String::as_str)),
+                ),
+                (
+                    "resolve",
+                    &fixtures::seq(&resolves.each_ref().map(String::as_str)),
+                ),
+            ]),
+        );
+        let written = spec_of(&[pea]);
+        let index = written.every_set().expect("the spec derives");
+        for (first, second) in [
+            ("qsPea", "qsPea"),
+            ("qsPea", "qsPea@ss03"),
+            ("qsPea@ss03", "qsPea"),
+        ] {
+            let trace = Engine::new(&index, no_features())
+                .transition_trace(
+                    &LeftContext::boundary(TokenKind::Edge),
+                    letter_token(&index, first),
+                    Slots::pair(letter_token(&index, second), EDGE),
+                )
+                .unwrap_or_else(|error| panic!("{first} {second}: {error}"));
+            assert_eq!(index.resolve(trace.settled.cell.stance), "flourish");
+        }
     }
 
     #[test]
