@@ -11,6 +11,7 @@
 //! - `ams-build glyph-chain <spec> <request> [--timings]` mints the build's glyphs over the tables the request names, runs the kern stage, the defect gates and the glyph-facts sidecar, and, when the request asks for it, the emission of the rune feature text and its read-back plan ([`emit`]), writes the files the request names, and answers on stdout ([`glyph_chain`], whose docs give the request, the files, the answer and its errors). It settles no text, and the late-formation guard the emission asks fixes its own modes, so it takes no mode flag.
 //! - `ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]` builds the kern inventory, `kern-inventory.json`, over the tables the request names, and answers on stdout ([`kern_inventory`], whose docs give the request, the run, the answer and its errors). The crate's command-line tests run it; a build builds its inventory inside `after-tables`.
 //! - `ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` runs in one process what a build runs once its tables are written: the glyph chain with its emission and compile, the chain's other files, read-back of the fonts from their files, and the kern inventory over the cells the chain minted, and answers on stdout ([`after_tables`], whose docs give the request, the run, the lines, the answer and its errors).
+//! - `ams-build build-tables <request> [--timings]` runs one table build: the kernel's `build-tables` process with its pipes, each configuration's windows rows and head file written beside the last build's, or the tables on disk re-stamped when nothing has moved since the last green run; and answers on stdout. `ams-build build-tables --settle <request>` writes the record the next build reuses the tables by, once the caller's run is green ([`table_build`], whose docs give both requests, the run, the rule for a stop signal, the answers and the errors). `engine/tools/table_build_parity.py` holds it to `run_build.build_tables`, which builds the tables itself.
 //!
 //! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
 //!
@@ -27,7 +28,7 @@
 //!
 //! Every text of a run settles before anything is written, so a run writes its answer whole or not at all, and fails on its first error in the order [`settle`] gives. `glyph-chain`'s own errors are its module's ([`glyph_chain`]).
 
-// Unsafe code is denied in every module but [`peak`], which calls the C library for this process's peak memory and allows it there.
+// Unsafe code is denied in every module but the two that call the C library, [`peak`] for this process's peak memory and [`kernel_proc`] for the table build's child process, its pipes and its signals, which allow it there.
 #![deny(unsafe_code)]
 
 mod after_tables;
@@ -55,6 +56,7 @@ mod junior;
 mod kern_compile;
 mod kern_inventory;
 mod kern_stage;
+mod kernel_proc;
 mod latin_fea;
 mod layout;
 mod literals;
@@ -74,11 +76,10 @@ mod readback_settle;
 mod settle;
 mod surface;
 mod sweep_facts;
+mod table_build;
 mod tables;
 mod text;
 mod view;
-// The windows writer has no caller in the binary, so a build of the binary alone finds it unused: it is the library of a table build's driver, which this crate does not hold, and its tests are its callers.
-#[cfg_attr(not(test), allow(dead_code))]
 mod windows_parts;
 
 use std::io::Write;
@@ -88,7 +89,7 @@ use ams_kernel::index::SpecIndex;
 
 use crate::settle::{Modes, Request, Settler};
 
-const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]";
+const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>";
 
 /// How a run ends: an answer on stdout, a usage mistake with the line that names it if any, or an error with its message.
 enum Failure {
@@ -127,6 +128,7 @@ fn main() -> ExitCode {
         }
         "kern-inventory" => return kern_inventory::main(rest),
         "after-tables" => return after_tables::main(rest),
+        "build-tables" => return table_build::main(rest).unwrap_or_else(usage),
         "sweep-facts" => return sweep_facts::main(rest),
         "glyph-chain" => {
             return match plan_glyph_chain(rest).and_then(|plan| run_glyph_chain(&plan)) {

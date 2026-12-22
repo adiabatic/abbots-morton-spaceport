@@ -1,4 +1,4 @@
-//! The writer of a settlement configuration's windows rows and head file, as `engine/pipeline/row_delta.py` and the head-file half of `engine/pipeline/table.py` write them and `run_build.build_tables` drives them: a library for a table build's driver in this crate. No subcommand reaches it; its tests are its callers.
+//! The writer of a settlement configuration's windows rows and head file, as `engine/pipeline/row_delta.py` and the head-file half of `engine/pipeline/table.py` write them and `run_build.build_tables` drives them: the library of this crate's table build driver ([`crate::table_build`]).
 //!
 //! **What is on disk.** `row_delta`'s module docstring states the segment format and `table`'s the head file; in brief, for the output `windows-<config>.tsv.gz` ([`windows_output`]) a directory holds the head `<output>.head`, one JSON document ([`Head::document`]) that names every part with its size and SHA-256 on disk, its rows and their unpacked bytes; the base `<output>.<gen>.base`, a whole payload gzipped; segments `<output>.<gen>.<n>.delta`, each a header line ([`segment_header`]) and the rows that differ, gzipped; and the head file `windows-<config>.head.json.gz`, the payload's head line gzipped, whose name, size and SHA-256 the head's `head_file` stamp records beside the build's `inputs` stamp and the table's `table_digest`.
 //!
@@ -9,14 +9,14 @@
 //! 1. [`route_of`] deletes the staging files a killed writer left ([`remove_staging`]), reads the head ([`read_head`]), deletes the parts it does not list ([`remove_unlisted`]), and opens every part it lists, checking each one's size, SHA-256 and header lines ([`open_parts`], [`parts_read`]). The route is a segment over a head whose parts all read, and otherwise a base: `first` with no head, `unusable` with a head or a part that does not read.
 //! 2. [`claim_folds`] turns the routes whose fold is due ([`fold_due`]) into bases, at most one a pass ([`FoldClaims`]) unless an output is at its overrun ([`fold_forced`]).
 //! 3. [`take_windows`] reads the payload: it stages the head line as the head file under a `.tmp` name ([`stage_head_file`]) and writes the base, or the segment when some row differs, through a `.partial` file renamed to the part's name ([`write_part`]), which no head lists yet.
-//! 4. [`pack_config`] stages the head as a `.partial` file, checks what it is about to publish (below), renames the staged head file into place and then the staged head over the old one. The head's rename is the commit point, and the parts the head does not list, a superseded generation's among them, are deleted after it. [`restamp_config`] is the same commit over a re-stamped head line ([`restamped_head_line`]) for a pass that reuses its tables.
+//! 4. [`pack_config`] stages the head as a `.partial` file, checks what it is about to publish (below), renames the staged head file into place and then the staged head over the old one. The head's rename is the commit point, and the parts the head does not list, a superseded generation's among them, are deleted after it. A pass that reuses its tables stages its re-stamped head line ([`restamped_head_line`]) with [`stage_restamp`] in place of steps 1 to 3 and commits the same way.
 //!
 //! A pass that fails before its commit point is given up with [`Route::discard`], which deletes the files the pass itself created and has not published, each only while its name still names it.
 //!
 //! **A route's states.** A [`Route`] carries one pass of one configuration, once, and [`Route::state`] says how far it is. A call its state does not allow is refused with a message that names the state, and changes nothing.
 //!
-//! - [`RouteState::Planned`], from [`route_of`] or [`Route::restamped`]: [`claim_folds`], [`take_windows`], [`restamp_config`] and `discard`. [`claim_folds`] refuses a route from [`Route::restamped`], which writes no row.
-//! - [`RouteState::Taken`], once [`take_windows`] returns: [`pack_config`] and `discard`. A second payload is refused, so a head never joins one payload's part to another's head line, and so is a fold, since the part is written for the route it was taken under. An empty payload also leaves the route here, with nothing staged, which [`pack_config`] refuses to commit.
+//! - [`RouteState::Planned`], from [`route_of`] or [`Route::restamped`]: [`claim_folds`], [`take_windows`], [`stage_restamp`] and `discard`. [`claim_folds`] refuses a route from [`Route::restamped`], which writes no row.
+//! - [`RouteState::Taken`], once [`take_windows`] or [`stage_restamp`] returns: [`pack_config`] and `discard`. A second payload is refused, so a head never joins one payload's part to another's head line, and so is a fold, since the part is written for the route it was taken under. An empty payload also leaves the route here, with nothing staged, which [`pack_config`] refuses to commit.
 //! - [`RouteState::Failed`], once a take, a commit or a re-stamp fails, for any reason, a panic among them: `discard` alone. A take that fails partway may have staged the head line of rows it never wrote. A commit that is refused is not tried again on the same route, though one refused before its first rename has changed nothing: whatever refused it, a part that is another's or a disk that is full, is the next pass's to plan over.
 //! - [`RouteState::Committed`], from the moment the head is in place, whatever fails after it: nothing, and `discard` deletes nothing.
 //! - [`RouteState::Discarded`]: `discard` alone, which deletes only what an earlier call failed to.
@@ -27,13 +27,13 @@
 //! - It makes its routes after any step that replaces part files, a clone or a restore of the directory among them, since a copy of a part is another file and the commit refuses it.
 //! - It compares [`Taken::received`] with the count the kernel wrote before it calls [`pack_config`]: a payload that ends early reads as a whole one.
 //! - On any error it calls `discard` on every route, which every state allows.
-//! - It reads [`Route::state`] before it takes an error from [`pack_config`] or [`restamp_config`] to mean that nothing is written: a superseded part that cannot be deleted fails the call after the head is in place, and the route is then [`RouteState::Committed`].
+//! - It reads [`Route::state`] before it takes an error from [`pack_config`] to mean that nothing is written: a superseded part that cannot be deleted fails the call after the head is in place, and the route is then [`RouteState::Committed`].
 //!
 //! A writer stopped at any [`Step`] leaves a head that lists only whole parts: the previous head with its parts, or the new one. Both files the commit renames are whole before either moves, so a write that fails, for want of disk space say, leaves the previous head file and head in place, and the two renames are all that lies between the old state and the new. Between them the head file on disk is not the one the head records, so [`read_head_line`] refuses it as `table._head_file_bytes` does and the tables read as a missing build, while the rows still read through the head; the format names one head file a configuration, so the two renames cannot be one. A pass stopped there, or whose second rename fails, leaves the directory so. The next pass removes whatever a stopped one left. Nothing is synced to the disk before a rename, as the Python writer syncs nothing, so the guarantee is against a stopped process, not against a power loss.
 //!
 //! **Staging files.** Every file this module makes is made by [`create_new`], which fails when the name is taken and follows no link. A staging name of the format's, which a killed writer may have left as anything, a link to a part among them, is unlinked first ([`create_staging`]), so nothing is written through it. A write that fails deletes its staging file, and so does a part's, a head's or a claim record's rename; the head file's staging file is the route's from the take on, and stays for `discard` when the commit fails.
 //!
-//! **What a commit checks.** Before either rename, [`pack_config`] holds the directory to what the pass knows of it, and a commit that finds a difference publishes nothing and deletes nothing. The head in place is the one the pass was planned over, which [`take_windows`] checks too, before it stages anything and again once the part's rows are read, just before the part takes its name. Every file the commit publishes is the one the pass knows by that name: the staged head file and the part as this pass wrote them, and each part of the prior head as the plan verified it, or, for a re-stamp, as [`Route::restamped`] found it at the size the head records. A file is known by its device, its inode, its size and the time it was last written ([`FileId`]), since hashing a base again would read gigabytes. So a part that is removed, renamed over, or rewritten is found, and what is not found is a writer that rewrites one in place and leaves its size and its time as they were. The checks and the renames after them are separate calls, so they catch a pass that ran between this one's steps and not one that runs at the same moment: this module takes no lock, and the driver runs one pass over a directory at a time, as the cycle's pass lock has it.
+//! **What a commit checks.** Before either rename, [`pack_config`] holds the directory to what the pass knows of it, and a commit that finds a difference publishes nothing and deletes nothing. The head in place is the one the pass was planned over, which [`take_windows`] checks too, before it stages anything and again once the part's rows are read, just before the part takes its name. Every file the commit publishes is the one the pass knows by that name: the staged head file and the part as this pass wrote them, and each part of the prior head as the plan verified it, or, for a re-stamp, as the reuse check hashed it ([`Route::restamped`]), at the size the head records. A file is known by its device, its inode, its size and the time it was last written ([`FileId`]), since hashing a base again would read gigabytes. So a part that is removed, renamed over, or rewritten is found, and what is not found is a writer that rewrites one in place and leaves its size and its time as they were. The checks and the renames after them are separate calls, so they catch a pass that ran between this one's steps and not one that runs at the same moment: this module takes no lock, and the driver runs one pass over a directory at a time, as the cycle's pass lock has it.
 //!
 //! **The fold claim.** Under a cycle's run ([`CYCLE_RUN_ENV`]) the pass's one fold is claimed in the cycle's directory, which the caller names. The claim record is `row_delta.claim_fold`'s file ([`FOLD_CLAIM_NAME`], `{"run": …, "output": …}`), which a Python writer of the same pass reads and writes; a record of this run decides the claim. Without one, a writer here makes the run's claim by linking a file it has written whole to a name only this run uses (the record's name, a dot and sixteen hexadecimal digits of the run's SHA-256), which fails when the name exists, so of any number of writers here exactly one holds the pass's fold, and the rest read the holder from that file. The holder then writes the record and deletes other runs' claims; a holder stopped before it writes the record leaves that to the next writer here that reads its claim, which writes the record for the holder whenever the record is not this run's. Each writer offers the claim and stages the record under names of its own (the run's claim's name, its process and a count, and the next count where a file has the name, since a killed writer of the same process number may have left its offer linked to the claim) and renames the record whole, so the holder and the writers that write the record for it never share a staging file and a reader finds the record whole at every moment; a writer killed between staging and renaming leaves that file, which the next run's holder deletes with the run's claim. The record of another run is the usual state when a run starts, and the files do not tell an earlier run's record from a later one's, so a writer of an earlier run that is still running when a later run has claimed would write its own run's record back over the later one's, as a late `row_delta.claim_fold` does; the cycle's pass lock keeps two runs from overlapping. `row_delta.claim_fold` reads the record and renames a new one over it, which two Python writers can both do; a Python writer is held to a claim made here once the record is in place.
 //!
@@ -43,6 +43,7 @@
 
 mod gz;
 
+use std::collections::BTreeMap;
 use std::fs::{File, Metadata};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt as _;
@@ -138,7 +139,7 @@ impl std::fmt::Display for Error {
 
 /// Which file a name or a handle leads to and how that file stood: its device and inode, its size, and the time it was last written, in seconds and nanoseconds. The module docstring says what a commit holds by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileId {
+pub struct FileId {
     device: u64,
     inode: u64,
     size: u64,
@@ -681,6 +682,14 @@ pub fn open_parts(directory: &Path, head: &Head, sha256: bool) -> Result<OpenPar
     Ok(OpenParts { handles, files })
 }
 
+/// The SHA-256 of the file at `path`, and which file it was as its read began, so that a write during or after the read shows as another.
+pub fn hashed_file(path: &Path) -> Result<(String, FileId), Error> {
+    let mut file = File::open(path).map_err(|error| Error::io(path, error))?;
+    let found = file.metadata().map_err(|error| Error::io(path, error))?;
+    let digest = sha256_of(&mut file).map_err(|error| Error::io(path, error))?;
+    Ok((digest, FileId::of(&found)))
+}
+
 /// What a write did, as `output_sink` counts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -744,7 +753,8 @@ impl Counts {
     }
 }
 
-fn staging_path(target: &Path) -> PathBuf {
+/// Where a file at `target` is staged: its name with [`STAGING_SUFFIX`] added.
+pub fn staging_path(target: &Path) -> PathBuf {
     let mut name = target.file_name().unwrap_or_default().to_owned();
     name.push(STAGING_SUFFIX);
     target.with_file_name(name)
@@ -817,6 +827,7 @@ impl PartStream {
 }
 
 /// `row_delta.write_part`: writes one part, `name` under `directory`, through its staging file renamed to its name, and returns its [`Part`]. `fill` writes the part's lines into a gzip stream and returns the rows and their unpacked bytes. The gzip header names `gzip_name`, by default the part's own name; an empty `gzip_name` names no file, as a windows base does. A `fill` or a write that fails removes the staging file and leaves no part.
+#[cfg(test)]
 pub fn write_part(
     directory: &Path,
     name: &str,
@@ -1193,6 +1204,21 @@ pub fn remove_staging(directory: &Path, output: &str) -> Result<Vec<String>, Err
     )
 }
 
+/// `output_sink.replace_output(target, text)`: puts `text` at `target` through its staging file, made exclusively and renamed into place, and counts the write. `ready` is asked once the staging file is whole, just before the rename; a refusal of its own, or a write that fails, removes the staging file and leaves `target` as it was.
+pub fn replace_file(
+    target: &Path,
+    text: &str,
+    counts: &Counts,
+    ready: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let staging = staging_path(target);
+    write_staged(&staging, create_staging(&staging)?, text.as_bytes())?;
+    or_unstaged(&staging, ready())?;
+    rename_staged(&staging, target)?;
+    counts.count(Outcome::Written, text.len() as u64);
+    Ok(())
+}
+
 /// A head's document ready for its place, as `output_sink.replace_output(…, keep_if_equal=True)` puts one there: staged whole beside it, or with nothing staged when the head in place already holds the text.
 struct StagedHead {
     target: PathBuf,
@@ -1247,6 +1273,7 @@ impl StagedHead {
 }
 
 /// `row_delta.commit`: puts `head` in place, the commit point, unless the head there already holds its text, and then deletes the parts it does not list, an older generation's and any a failed pass left. Returns the names deleted. It takes `head` at its word, as `row_delta.commit` does; [`pack_config`] checks the files a head lists before it commits.
+#[cfg(test)]
 pub fn commit(directory: &Path, head: &Head, counts: &Counts) -> Result<Vec<String>, Error> {
     let staged = StagedHead::new(directory, &head.output, &head.document()?)?;
     staged.place()?;
@@ -1403,19 +1430,29 @@ pub fn check_windows_header(stream: &mut impl BufRead, name: &str) -> Result<(),
     Ok(())
 }
 
-/// `run_build._parts_read`: whether every open part passes its header check (`run_build._header_checks`), each unpacking only the lines before its rows: the base's head line's marker and its column line ([`check_windows_header`]), and each segment's header line ([`check_segment_header`]). Every handle is left at its start. The plan runs it so that a part an earlier format wrote, which still hashes to its head, routes to a new base and fails no build.
+/// The check of `run_build._header_checks` for one part of `head`, `number` 0 for the base, named `name`, and `n` for segment `n`: reads past the lines before the part's rows in its unpacked `stream` and refuses them unless they are what `head` expects, the base's head line's marker and its column line ([`check_windows_header`]), or a segment's header line ([`check_segment_header`]). The plan runs it over every part ([`parts_read`]) and a driver runs it again as it feeds a part's rows on, so no feed refuses a part the plan let through.
+pub fn strip_header(
+    stream: &mut impl BufRead,
+    head: &Head,
+    number: usize,
+    name: &str,
+) -> Result<(), Error> {
+    if number == 0 {
+        return check_windows_header(stream, name);
+    }
+    let line = read_line(stream, HEADER_LINE_LIMIT).map_err(|error| Error::Io {
+        what: name.to_owned(),
+        error,
+    })?;
+    check_segment_header(&line, &head.output, head.generation, number, &head.merge)
+}
+
+/// `run_build._parts_read`: whether every open part passes its header check (`run_build._header_checks`), each unpacking only the lines before its rows ([`strip_header`]). Every handle is left at its start. The plan runs it so that a part an earlier format wrote, which still hashes to its head, routes to a new base and fails no build.
 pub fn parts_read(opened: &mut OpenParts, head: &Head) -> bool {
     let mut read = true;
     for (number, (handle, part)) in opened.handles.iter_mut().zip(head.parts()).enumerate() {
         let mut stream = BufReader::new(GzReader::new(&mut *handle));
-        let passed = if number == 0 {
-            check_windows_header(&mut stream, &part.name).is_ok()
-        } else {
-            read_line(&mut stream, HEADER_LINE_LIMIT).is_ok_and(|line| {
-                check_segment_header(&line, &head.output, head.generation, number, &head.merge)
-                    .is_ok()
-            })
-        };
+        let passed = strip_header(&mut stream, head, number, &part.name).is_ok();
         drop(stream);
         let rewound = handle.seek(SeekFrom::Start(0)).is_ok();
         read = read && passed && rewound;
@@ -1505,7 +1542,7 @@ pub struct Route {
     pub part: Option<Part>,
     /// The file `part` was written as.
     part_file: Option<FileId>,
-    /// On the segment route, the files of the prior head's parts, as the plan verified them or [`Route::restamped`] found them, with none for a part that is missing.
+    /// On the segment route, the files of the prior head's parts, as the plan verified them or [`Route::restamped`] was given them, with none for a part it was given no file of.
     inherited: Vec<Option<FileId>>,
     /// The head this pass committed, from the moment it is in place ([`pack_config`]). The part the pass wrote is that head's from then on, and [`Route::discard`] deletes nothing.
     pub committed: Option<Head>,
@@ -1532,8 +1569,13 @@ impl Route {
         }
     }
 
-    /// The route of a pass that reuses its tables and re-stamps `prior` ([`restamp_config`]): a segment route that writes no row. A head of another configuration's output is refused. The parts are taken as they are found here, with no hash: the driver has checked the tables it reuses before it makes the route, and the commit refuses a part that has changed since or is not the size `prior` records.
-    pub fn restamped(config: &str, directory: &Path, prior: Head) -> Result<Self, Error> {
+    /// The route of a pass that reuses its tables and re-stamps `prior` ([`stage_restamp`]): a segment route that writes no row. A head of another configuration's output is refused. `found` is the file each part's name led to when the driver hashed it ([`hashed_file`]), and the commit refuses a part that is another file by then, is not among them or is not the size `prior` records.
+    pub fn restamped(
+        config: &str,
+        directory: &Path,
+        prior: Head,
+        found: &BTreeMap<String, FileId>,
+    ) -> Result<Self, Error> {
         let output = windows_output(config);
         if prior.output != output {
             return Err(Error::Value(format!(
@@ -1543,8 +1585,8 @@ impl Route {
         }
         let inherited = prior
             .parts()
-            .map(|part| FileId::at(&directory.join(&part.name)))
-            .collect::<Result<Vec<Option<FileId>>, Error>>()?;
+            .map(|part| found.get(&part.name).copied())
+            .collect();
         Ok(Self {
             prior: Some(prior),
             inherited,
@@ -2064,20 +2106,18 @@ pub fn pack_config(
     Ok((committed, removed))
 }
 
-/// `run_build._restamp_config`: re-stamps one configuration's tables on a pass that reuses them, by staging `line`, its head file's line re-stamped with this build's `inputs` ([`restamped_head_line`]), as the head file and committing its windows head over it as [`pack_config`] does for a build whose rows all came out the same. It is the pass's take and its commit in one call: it takes a route that is [`RouteState::Planned`], and one that fails, wherever it fails before the commit point, is left [`RouteState::Failed`].
-pub fn restamp_config(
-    route: &mut Route,
-    line: &[u8],
-    inputs: &str,
-    table_digest: &str,
-    counts: &Counts,
-) -> Result<(Head, Vec<String>), Error> {
+/// The first half of `run_build._restamp_config`: stages `line`, one configuration's head file line re-stamped with this build's `inputs` ([`restamped_head_line`]), as the head file of a pass that reuses its tables, for [`pack_config`] to commit the windows head over as it does for a build whose rows all came out the same. It is the pass's take: it takes a route that is [`RouteState::Planned`] and leaves it [`RouteState::Taken`], or [`RouteState::Failed`] when the line cannot be written.
+pub fn stage_restamp(route: &mut Route, line: &[u8]) -> Result<(), Error> {
     route.require(RouteState::Planned)?;
     route.state = RouteState::Failed;
     route.staged = Some(stage_head_file(&route.directory, &route.config, line)?);
     route.state = RouteState::Taken;
-    pack_config(route, inputs, table_digest, counts)
+    Ok(())
 }
+
+#[cfg(test)]
+#[allow(unused_imports)] // for `crate::table_build`'s tests
+pub use tests::hook;
 
 #[cfg(test)]
 mod tests {
@@ -2089,7 +2129,6 @@ mod tests {
     //!
     //! **The other direction.** `the_replay_the_environment_names` writes into a directory the environment names, for `engine/test_windows_parts.py`, which builds the mini fixture's tables with the Python writer, has this writer replay the same payloads, and then reads what it wrote with the Python readers and the kernel. With the variable unset the test does nothing.
 
-    use std::collections::BTreeMap;
     use std::io::Cursor;
     use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -2097,7 +2136,17 @@ mod tests {
 
     use super::*;
 
-    pub(super) mod hook {
+    /// [`Route::restamped`] over the parts as they are found here.
+    fn restamped(config: &str, directory: &Path, prior: Head) -> Result<Route, Error> {
+        let found = prior.parts().filter_map(|part| {
+            let file = FileId::at(&directory.join(&part.name)).expect("reads")?;
+            Some((part.name.clone(), file))
+        });
+        let found = found.collect();
+        Route::restamped(config, directory, prior, &found)
+    }
+
+    pub mod hook {
         //! The call the tests make at each [`Step`] a writer on this thread reaches.
 
         use std::cell::RefCell;
@@ -2135,6 +2184,18 @@ mod tests {
 
     /// What a stopped writer panics with.
     struct Stopped;
+
+    /// `run_build._restamp_config` whole: a pass that reuses its tables, staged and committed.
+    fn restamp_config(
+        route: &mut Route,
+        line: &[u8],
+        inputs: &str,
+        table_digest: &str,
+        counts: &Counts,
+    ) -> Result<(Head, Vec<String>), Error> {
+        stage_restamp(route, line)?;
+        pack_config(route, inputs, table_digest, counts)
+    }
 
     /// Keeps a stop out of the test output: the panic hook prints every panic but a [`Stopped`] one.
     fn quiet_stops() {
@@ -2493,7 +2554,7 @@ mod tests {
                     assert_eq!(json!(digest), entry["digest"], "{label}");
                     let line =
                         restamped_head_line(&line, config, &stamped, inputs).expect("a line");
-                    let mut route = Route::restamped(config, &tables, head).expect("a route");
+                    let mut route = restamped(config, &tables, head).expect("a route");
                     let (_, gone) = restamp_config(&mut route, &line, inputs, &digest, &counts)
                         .expect("committed");
                     removed.insert(config, gone);
@@ -3055,7 +3116,7 @@ mod tests {
         let stamped = text_of(&head.stamps[INPUTS_STAMP]).to_owned();
         let digest = text_of(&head.stamps[TABLE_DIGEST_STAMP]).to_owned();
         let line = restamped_head_line(&line, CONFIG, &stamped, inputs).expect("a line");
-        let mut route = Route::restamped(CONFIG, directory, head).expect("a route");
+        let mut route = restamped(CONFIG, directory, head).expect("a route");
         restamp_config(&mut route, &line, inputs, &digest, &Counts::default()).expect("committed");
         true
     }
@@ -3757,7 +3818,7 @@ mod tests {
         // A head made here at the last count has no head after it: the part's name, the head and the segment are each refused.
         let mut last = committed.clone();
         (last.generation, last.content) = (LAST_COUNT, LAST_COUNT);
-        let mut route = Route::restamped(CONFIG, &directory, last.clone()).expect("a route");
+        let mut route = restamped(CONFIG, &directory, last.clone()).expect("a route");
         route.kind = RouteKind::Base;
         route.part = Some(committed.base.clone());
         assert_eq!(
@@ -3787,7 +3848,7 @@ mod tests {
         let left = names(&directory);
         let mut unwritable = committed.clone();
         unwritable.base.size = u64::MAX;
-        let mut route = Route::restamped(CONFIG, &directory, unwritable).expect("a route");
+        let mut route = restamped(CONFIG, &directory, unwritable).expect("a route");
         let restamped = restamped_head_line(&line, CONFIG, "fp-2", "fp-3").expect("a line");
         let refusal = restamp_config(
             &mut route,
@@ -4597,7 +4658,7 @@ mod tests {
             let directory = scratch(&format!("swapped-restamp-{change}"));
             build_pass(&directory, "fp-1", &table(0..9, "a"), None);
             let (head, line) = read_head_line(&directory, CONFIG).expect("a head line");
-            let mut route = Route::restamped(CONFIG, &directory, head).expect("a route");
+            let mut route = restamped(CONFIG, &directory, head).expect("a route");
             make(change, &directory.join(&first));
             let left = contents(&directory);
             match restamp_config(&mut route, &line, "fp-2", "a digest", &Counts::default()) {
@@ -4716,7 +4777,7 @@ mod tests {
         }
         let left = contents(&directory);
         let foreign = windows_head(&directory, "ss03").expect("a head");
-        let refusal = Route::restamped(CONFIG, &directory, foreign).expect_err("refused");
+        let refusal = restamped(CONFIG, &directory, foreign).expect_err("refused");
         assert!(matches!(refusal, Error::Value(_)));
         assert_eq!(
             refusal.to_string(),
@@ -4994,7 +5055,7 @@ mod tests {
             let blocked = directory.join(blocked);
             let mut route = if restamp {
                 let head = windows_head(&directory, CONFIG).expect("a head");
-                Route::restamped(CONFIG, &directory, head).expect("a route")
+                restamped(CONFIG, &directory, head).expect("a route")
             } else {
                 let mut route = planned(&directory, None);
                 take_rows(&mut route, &directory, "fp-2", &grown());
@@ -5024,7 +5085,7 @@ mod tests {
             let line = head_line(CONFIG, "fp-2", &rows);
             let mut route = if restamp {
                 let head = windows_head(&directory, CONFIG).expect("a head");
-                Route::restamped(CONFIG, &directory, head).expect("a route")
+                restamped(CONFIG, &directory, head).expect("a route")
             } else {
                 let mut route = planned(&directory, None);
                 take_rows(&mut route, &directory, "fp-2", &rows);
@@ -5061,7 +5122,7 @@ mod tests {
         std::fs::write(directory.join(&name), bytes).expect("writable");
         let left = contents(&directory);
         let head = windows_head(&directory, CONFIG).expect("a head");
-        let mut route = Route::restamped(CONFIG, &directory, head).expect("a route");
+        let mut route = restamped(CONFIG, &directory, head).expect("a route");
         let line = head_line(CONFIG, "fp-2", &table(0..9, "a"));
         let refusal = restamp_config(&mut route, &line, "fp-2", "a digest", &Counts::default())
             .expect_err("a part of another size");
@@ -5152,7 +5213,7 @@ mod tests {
         assert!(fold_due(&head, SEGMENT_CAP));
         let mut routes = vec![
             planned_segment(&tables),
-            Route::restamped(CONFIG, &tables, head).expect("a route"),
+            restamped(CONFIG, &tables, head).expect("a route"),
         ];
         let refusal = claim_folds(
             &mut routes,

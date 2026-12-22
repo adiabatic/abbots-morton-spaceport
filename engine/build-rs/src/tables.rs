@@ -315,23 +315,23 @@ fn head_line(paths: &TablePaths, inputs: &str) -> Result<String, String> {
     Ok(line)
 }
 
-/// Reads one configuration's tables, as the module docstring says: what its head line holds, and its join table. `inputs` is the stamp the build's heads must carry. With `labels`, it also keeps what the emission reads ([`Shipping`]), its labels interned there.
-pub fn read_table(
-    paths: &TablePaths,
+/// What one head line holds, `line` with its newline: read as it streams and held to the module docstring's form, `config` and the stamp `inputs`, a refusal naming it `name`. `labels` is [`read_table`]'s.
+fn read_line(
+    line: &str,
+    name: &str,
+    config: &str,
     inputs: &str,
     labels: Option<&mut Labels>,
-) -> Result<(Table, JoinTable, Option<Shipping>), String> {
-    let line = head_line(paths, inputs)?;
-    let head_file = paths.head_file.as_str();
+) -> Result<head_line::Line, String> {
     let Some(body) = line.strip_suffix('\n').filter(|body| !body.contains('\n')) else {
-        return Err(format!("{head_file} is not one line"));
+        return Err(format!("{name} is not one line"));
     };
     let Some(payload) = body.strip_prefix(WINDOWS_MARKER) else {
-        return Err(format!("{head_file} is not an ams-windows/3 head line"));
+        return Err(format!("{name} is not an ams-windows/3 head line"));
     };
-    let at = |error: String| format!("{head_file}: the head line {error}");
+    let at = |error: String| format!("{name}: the head line {error}");
     let mut reader = serde_json::Deserializer::from_str(payload);
-    let mut read = serde::Deserializer::deserialize_map(
+    let read = serde::Deserializer::deserialize_map(
         &mut reader,
         head_line::LineVisitor {
             labels,
@@ -340,27 +340,52 @@ pub fn read_table(
     )
     .and_then(|read| reader.end().map(|()| read))
     .map_err(|error| at(format!("does not read: {error}")))?;
-    drop(line);
-    let shipping = read.shipping.take();
     if let Some(missing) = HEAD_LINE_KEYS
         .iter()
         .find(|key| !read.keys.iter().any(|seen| seen == *key))
     {
         return Err(at(format!("has no {missing:?}")));
     }
-    let (Some(found), Some(stamped), Some(cells), Some(rules), Some(cited)) =
-        (read.config, read.inputs, read.cells, read.rules, read.cited)
-    else {
-        unreachable!("every key the head line must hold was read")
-    };
-    if found != paths.config {
-        return Err(at(format!("is {found}'s, not {}'s", paths.config)));
+    let found = read.config.as_deref().unwrap_or_default();
+    if found != config {
+        return Err(at(format!("is {found}'s, not {config}'s")));
     }
+    let stamped = read.inputs.as_deref().unwrap_or_default();
     if stamped != inputs {
         return Err(at(format!(
             "is stamped {stamped:?} where its head records {inputs:?}"
         )));
     }
+    Ok(read)
+}
+
+/// How many rules the head line `line` holds, once it is held to the module docstring's form, `config` and the stamp `inputs`, a refusal naming it `name`: what the table build's driver checks of a payload's head line before it commits a head over it ([`crate::table_build`]).
+pub fn head_line_rules(
+    line: &[u8],
+    name: &str,
+    config: &str,
+    inputs: &str,
+) -> Result<usize, String> {
+    let line = std::str::from_utf8(line)
+        .map_err(|error| format!("{name}: the head line is not UTF-8: {error}"))?;
+    let read = read_line(line, name, config, inputs, None)?;
+    Ok(read.rules.map_or(0, |rules| rules.count))
+}
+
+/// Reads one configuration's tables, as the module docstring says: what its head line holds, and its join table. `inputs` is the stamp the build's heads must carry. With `labels`, it also keeps what the emission reads ([`Shipping`]), its labels interned there.
+pub fn read_table(
+    paths: &TablePaths,
+    inputs: &str,
+    labels: Option<&mut Labels>,
+) -> Result<(Table, JoinTable, Option<Shipping>), String> {
+    let line = head_line(paths, inputs)?;
+    let head_file = paths.head_file.as_str();
+    let mut read = read_line(&line, head_file, &paths.config, inputs, labels)?;
+    drop(line);
+    let shipping = read.shipping.take();
+    let (Some(cells), Some(rules), Some(cited)) = (read.cells, read.rules, read.cited) else {
+        unreachable!("every key the head line must hold was read")
+    };
     let mut seen: HashSet<KernCell> = HashSet::default();
     let cells: Vec<KernCell> = cells
         .into_iter()

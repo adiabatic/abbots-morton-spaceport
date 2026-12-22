@@ -8,7 +8,7 @@ The font compile is the build crate's (`engine/build-rs/src/compile.rs`) and its
 
 `artifact_cycle.GLYPH_CHAIN_CRATE_FILES` is the build crate's half of what the build runs to make the font's feature text, its read-back plan and its shipped order: the conformance sweep's and the deep sweep's keys hash it (`artifact_cycle.COMPILE_CODE_FILES`), and the fault kit's read-back and shipped-order gates cover it. A check holds it to the transitive `crate::` module closure of `engine/build-rs/src/glyph_chain.rs`, read from the sources outside their test modules, comments and literals, so a module the glyph chain comes to reach is in both keys and both gates, and one it stops reaching leaves them. `fault_kit.READBACK_CRATE_FILES` is read-back's half, which holds the compiled font to that plan, and the fault kit's read-back gate covers it too; a check holds it to the closure of `engine/build-rs/src/readback.rs` the same way.
 
-`ams-build after-tables` (`engine/build-rs/src/after_tables.rs`) runs the glyph chain's stages, writes the fonts they compile and reads them back in one process. Its module is in the conformance and deep-sweep keys beside the binary's entry (`artifact_cycle.AFTER_TABLES_CRATE_FILE`), a check holds every module of the crate that calls the compile's writer to those keys, and another holds read-back inside that process as apart from the compile as it is in a process of its own: the run's read-back module reaches read-back's closure alone, and the run names no module of read-back's but through it. A last check holds the crate's unsafe code to its peak-memory module, by every line of every source that holds the keyword or names the lint, test modules included.
+`ams-build after-tables` (`engine/build-rs/src/after_tables.rs`) runs the glyph chain's stages, writes the fonts they compile and reads them back in one process. Its module is in the conformance and deep-sweep keys beside the binary's entry (`artifact_cycle.AFTER_TABLES_CRATE_FILE`), a check holds every module of the crate that calls the compile's writer to those keys, and another holds read-back inside that process as apart from the compile as it is in a process of its own: the run's read-back module reaches read-back's closure alone, and the run names no module of read-back's but through it. Another check holds the crate's unsafe code to its peak-memory module and its table build's process calls, by every line of every source that holds the keyword or names the lint, test modules included. A last pair holds the table build's driver (`engine/build-rs/src/table_build.rs`) apart from the glyph chain, the compile and read-back, so an edit to those is none to it, and holds its copies of the sweep crate's process calls to the sweep crate's text.
 
 `TABLE_BUILD_CODE_MODULES` is the Python half of `run_build.table_build_code_paths`, the code that the table build record's structure stamp (`run_build.memo_structure_stamp`) and its `code` hash. The crate reads nothing but the spec dump and its command line, so the roster is the module-grain import closure of the crate driver and the dump's writer (`kernel_exec`, `kernel_io`), stopping at engine/test_review_code_closure.py's `WIDTH_AND_TELEMETRY_MODULES`, with a check that every module the walk stops at imports only other members. A module the walk reaches that the roster misses could change what the crate reads while the stamp and `code` hold, so two builds of different inputs would pair as the same; a roster entry the walk never reaches moves both on an edit the crate cannot see. A second check holds the paths to the whole crate plus the roster, every one on disk, because `fingerprint.hash_paths` skips a missing file.
 """
@@ -994,18 +994,63 @@ def _unsafe_mentions(text: str) -> list[str]:
     ]
 
 
-def test_the_build_crate_allows_unsafe_code_in_its_peak_module_alone():
-    """The build crate denies unsafe code at its root and allows it in one module, the one that reads this process's peak memory from the C library: no other source of the crate, its test modules included, holds the `unsafe` keyword or names the lint, but for the root's one `deny` line, so neither an `unsafe impl` under an `allow` or an `expect` of the lint nor a block in a test module passes."""
+def test_the_build_crate_allows_unsafe_code_in_its_two_modules_over_the_c_library_alone():
+    """The build crate denies unsafe code at its root and allows it in two modules, the one that reads this process's peak memory from the C library and the one that makes the table build's process, pipe and signal calls: no other source of the crate, its test modules included, holds the `unsafe` keyword or names the lint, but for the root's one `deny` line, so neither an `unsafe impl` under an `allow` or an `expect` of the lint nor a block in a test module passes."""
     root = "#![deny(unsafe_code)]"
     found = {
         path.relative_to(BUILD_CRATE_SOURCES).as_posix(): _unsafe_mentions(path.read_text(encoding="utf-8"))
         for path in BUILD_CRATE_SOURCES.rglob("*.rs")
     }
     assert found.pop("main.rs") == [root]
-    assert "#![allow(unsafe_code)]" in found["peak.rs"] and any(
-        "unsafe {" in line for line in found.pop("peak.rs")
-    )
+    for allowed in ("peak.rs", "kernel_proc.rs"):
+        lines = found.pop(allowed)
+        assert "#![allow(unsafe_code)]" in lines and any("unsafe {" in line for line in lines), allowed
     assert {name: lines for name, lines in found.items() if lines} == {}
+
+
+def test_the_table_build_s_driver_reaches_none_of_the_glyph_chain():
+    """The table build's driver reaches its own modules, the windows writer, the tables' reader and what those read and write by, and neither the glyph chain, the compile, read-back nor the kern inventory: its closure is what decides what a table build writes, so a module of another step in it would run the kernel again for that step's edits."""
+    root = "engine/build-rs/src"
+    closure = _crate_closure("table_build")
+    own = {f"{root}/table_build/{name}.rs" for name in ("files", "kernel_run", "request", "watch")}
+    assert own | {
+        f"{root}/{name}.rs" for name in ("kernel_proc", "table_build", "tables", "windows_parts")
+    } <= (closure)
+    for step in ("glyph_chain", "after_tables", "compile", "emit", "readback", "kern_inventory", "mint"):
+        assert f"{root}/{step}.rs" not in closure, step
+
+
+# The process calls the two crates each hold a copy of.
+PROCESS_CALLS = (
+    "pub struct Shared",
+    "pub fn try_shared",
+    "pub fn default_child_signal",
+    "pub fn kill",
+    "pub fn wait_exit",
+    "pub fn peak_footprint",
+    "fn rusage_info",
+    "pub struct Reaped",
+    "pub fn reap",
+)
+
+
+def _rust_item(source: Path, opening: str) -> str:
+    """The code of the item of `source` that opens with `opening`, through the closing brace in its first column, without its docs."""
+    found = re.findall(
+        rf"^{re.escape(opening)}\b.*?^}}$", source.read_text(encoding="utf-8"), re.DOTALL | re.MULTILINE
+    )
+    assert len(found) == 1, f"{source}: {opening}"
+    return found[0]
+
+
+def test_the_table_build_s_process_calls_are_the_sweep_crate_s():
+    """`engine/build-rs/src/kernel_proc.rs` holds copies of the sweep driver's process calls (`engine/sweep-rs/src/sweep_proc.rs`), since a source the two crates shared would join the sweeps' keys: each copy is the original's text, so a fix to one is made to both."""
+    sweep = REPO_ROOT / "engine" / "sweep-rs" / "src" / "sweep_proc.rs"
+    for opening in PROCESS_CALLS:
+        copy, original = _rust_item(BUILD_CRATE_SOURCES / "kernel_proc.rs", opening), _rust_item(
+            sweep, opening
+        )
+        assert copy == original, opening
 
 
 def test_an_unsafe_item_under_any_attribute_or_in_a_test_module_is_found():
