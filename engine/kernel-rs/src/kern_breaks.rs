@@ -25,6 +25,8 @@ use crate::kern_input::{CellGlyph, KernRequest};
 pub const BREAK: &str = "break";
 /// The registry's name for the ZWNJ boundary token.
 pub const ZWNJ_TOKEN: &str = "zwnj";
+/// The registry's name for the namer dot's boundary token.
+const NAMER_DOT_TOKEN: &str = "namer-dot";
 /// The predicate class whose runes the font lowers the namer dot before.
 pub const SHORTS_CLASS: &str = "shorts";
 /// The namer dot's glyph, which stands beside the cells settled beside the namer dot.
@@ -148,15 +150,36 @@ pub fn overlay_configs(index: &SpecIndex) -> Vec<String> {
 
 /// Whether the spec can settle a letter beside a ZWNJ: its registry has the ZWNJ boundary token and some rune has a code point. A text of one letter and a ZWNJ then settles a cell before the ZWNJ, and a ZWNJ and one letter a cell after it, so every configuration's head lists at least one of each.
 pub fn zwnj_reachable(index: &SpecIndex) -> bool {
+    types_a_letter(index) && has_token(index, ZWNJ_TOKEN)
+}
+
+/// Whether some rune has a code point, so a text can hold a letter.
+fn types_a_letter(index: &SpecIndex) -> bool {
+    index
+        .runes()
+        .iter()
+        .any(|(_, rune)| rune.codepoint.is_some())
+}
+
+/// Whether the registry has the boundary token `token`.
+fn has_token(index: &SpecIndex, token: &str) -> bool {
     index
         .registry()
         .boundary_tokens
         .iter()
-        .any(|(name, _)| index.resolve(*name) == ZWNJ_TOKEN)
-        && index
-            .runes()
-            .iter()
-            .any(|(_, rune)| rune.codepoint.is_some())
+        .any(|(name, _)| index.resolve(*name) == token)
+}
+
+/// The beside lists [`Collection::glyph_breaks`] needs a cell in: the run edge's two when the spec can type a letter, since a text of one letter settles a cell between two edges, and the namer dot's two when the registry has its token as well, since a letter typed after a namer dot and one typed before it settle one each.
+fn glyph_lists_reached(index: &SpecIndex) -> Vec<usize> {
+    let mut reached = Vec::new();
+    if types_a_letter(index) {
+        reached.extend([EDGE_BEFORE, EDGE_AFTER]);
+        if has_token(index, NAMER_DOT_TOKEN) {
+            reached.extend([NAMER_DOT_BEFORE, NAMER_DOT_AFTER]);
+        }
+    }
+    reached
 }
 
 /// Every ordered pair of the kern glyphs `names` that the font can set side by side or across a ZWNJ, as positions in `names`, the registry's order. Settlement reads no punctuation mark but the namer dot, so two marks meet in every text that types them together, a mark beside itself included. The lowered namer dot is drawn only before a letter of a rune in [`SHORTS_CLASS`], so it leads no mark, and it follows every mark.
@@ -178,6 +201,8 @@ pub struct Collection<'r> {
     overlay: Vec<usize>,
     shorts: HashSet<String>,
     reachable: bool,
+    /// The run edge's and the namer dot's beside lists that no configuration can leave empty ([`glyph_lists_reached`]).
+    reached: Vec<usize>,
 }
 
 impl<'r> Collection<'r> {
@@ -258,6 +283,7 @@ impl<'r> Collection<'r> {
             overlay,
             shorts,
             reachable: zwnj_reachable(index),
+            reached: glyph_lists_reached(index),
         };
         for copy in &request.ss10 {
             let rune = collection.rune(copy.source);
@@ -436,7 +462,7 @@ impl<'r> Collection<'r> {
         Ok(breaks)
     }
 
-    /// The breaks beside a kern glyph reached in the ways `reaches` names, as the module docstring says; none for a request with no kern glyph, whatever its heads hold. A configuration handed a join table alone contributes none. Fails on a head that lacks a list of the run edge, the namer dot or the ZWNJ, a label no minted cell carries, or a listed cell with a live side facing its boundary.
+    /// The breaks beside a kern glyph reached in the ways `reaches` names, as the module docstring says; none for a request with no kern glyph, whatever its heads hold. A configuration handed a join table alone contributes none. Fails on a head that lacks a list of the run edge, the namer dot or the ZWNJ, a label no minted cell carries, a listed cell with a live side facing its boundary, or a run edge's or namer dot's list that is empty although the spec can settle a letter there ([`glyph_lists_reached`]); [`Collection::zwnj_breaks`] refuses an empty list of the ZWNJ's.
     pub fn glyph_breaks(&self, reaches: &[Reach]) -> Result<Breaks, String> {
         let mut breaks = Breaks::default();
         let glyphs = &self.request.kern.kern_glyphs;
@@ -481,6 +507,19 @@ impl<'r> Collection<'r> {
                     }
                     lists[key].push(cell);
                 }
+            }
+            let empty: Vec<&str> = self
+                .reached
+                .iter()
+                .filter(|key| lists[**key].is_empty())
+                .map(|key| crate::kern_input::BESIDE_KEYS[*key])
+                .collect();
+            if !empty.is_empty() {
+                return Err(format!(
+                    "{}'s windows head lists no cell in {}, though the alphabet has letters and a letter settles there; the crate's boundary cells (fold::boundary_cells) missed them, and every pair of a letter and a punctuation mark there would go unkerned",
+                    table.config,
+                    empty.join(" or ")
+                ));
             }
             for (position, name) in names.iter().enumerate() {
                 let glyph = self.glyph_cell(position);
@@ -981,7 +1020,14 @@ mod tests {
     #[test]
     fn under_the_overlay_every_letter_meets_every_mark() {
         let world = marked(
-            lists(&[(ZWNJ_BEFORE, &["qsIt"]), (ZWNJ_AFTER, &["qsTea"])]),
+            lists(&[
+                (EDGE_BEFORE, &["qsIt"]),
+                (EDGE_AFTER, &["qsTea"]),
+                (NAMER_DOT_BEFORE, &["qsIt"]),
+                (NAMER_DOT_AFTER, &["qsTea"]),
+                (ZWNJ_BEFORE, &["qsIt"]),
+                (ZWNJ_AFTER, &["qsTea"]),
+            ]),
             &[("qsIt.ss10", IT), ("qsNo.ss10", NO)],
         );
         let collection = world.collection();
@@ -1011,7 +1057,7 @@ mod tests {
         assert_eq!(pairs.len(), 11 + 6);
     }
 
-    /// A request with no kern glyph has no glyph breaks, whatever its heads list; with one, a head that lacks the run edge's list, a label no minted cell carries, and a cell listed beside a boundary with a live side facing it each fail.
+    /// A request with no kern glyph has no glyph breaks, whatever its heads list; with one, a head that lacks the run edge's list, a label no minted cell carries, a cell listed beside a boundary with a live side facing it, and a list with no cell where a letter can settle each fail.
     #[test]
     fn a_head_whose_edge_cells_cannot_be_right_is_named() {
         let mut no_edge: [Option<&[&str]>; 6] = [Some(&[]); 6];
@@ -1044,6 +1090,29 @@ mod tests {
                 .expect_err("live exit"),
             "default: qsIt.ex is in the windows head's namer_dot_before with a live exit; a cell beside a boundary has no live side facing it"
         );
+        assert_eq!(
+            marked(
+                lists(&[(EDGE_BEFORE, &["qsIt"]), (NAMER_DOT_AFTER, &["qsTea"])]),
+                &[]
+            )
+            .collection()
+            .glyph_breaks(&REACHES)
+            .expect_err("two empty lists"),
+            "default's windows head lists no cell in edge_after or namer_dot_before, though the alphabet has letters and a letter settles there; the crate's boundary cells (fold::boundary_cells) missed them, and every pair of a letter and a punctuation mark there would go unkerned"
+        );
+        assert!(
+            World::new(
+                &spec_fixtures::kern_dump(false),
+                &MARKS,
+                vec![(joins("default", &[]), lists(&[]))],
+                &[],
+                &[],
+            )
+            .collection()
+            .glyph_breaks(&[Reach::Zwnj])
+            .is_ok(),
+            "no letter can settle beside a boundary in a spec whose runes have no code point"
+        );
     }
 
     #[test]
@@ -1072,17 +1141,24 @@ mod tests {
     /// The merged map holds the join rows' breaks first, then the ZWNJ's, the overlay's and the kern glyphs', and a break keeps its configurations in the order they reached it, so one that breaks in `ss03`'s rows and across a ZWNJ in `default` lists `ss03` first. Each by-reach map holds only its reach's breaks.
     #[test]
     fn the_merged_breaks_keep_the_order_they_are_found_in() {
+        let across = |before| {
+            lists(&[
+                (ZWNJ_BEFORE, before),
+                (ZWNJ_AFTER, &["qsTea"]),
+                (EDGE_BEFORE, &["qsTea"]),
+                (EDGE_AFTER, &["qsTea"]),
+                (NAMER_DOT_BEFORE, &["qsTea"]),
+                (NAMER_DOT_AFTER, &["qsTea"]),
+            ])
+        };
         let world = World::new(
             &spec_fixtures::kern_dump(true),
             &["period"],
             vec![
-                (
-                    joins("default", &[]),
-                    lists(&[(ZWNJ_BEFORE, &["qsIt"]), (ZWNJ_AFTER, &["qsTea"])]),
-                ),
+                (joins("default", &[]), across(&["qsIt"])),
                 (
                     joins("ss03", &[("qsIt", "qsTea", "break")]),
-                    lists(&[(ZWNJ_BEFORE, &["qsNo"]), (ZWNJ_AFTER, &["qsTea"])]),
+                    across(&["qsNo"]),
                 ),
             ],
             &[],
@@ -1098,8 +1174,13 @@ mod tests {
         let glyph = 6;
         assert_eq!(
             merged[3],
+            ((TEA, glyph), vec![0, 1, 2, 3]),
+            "the run edge's cells beside the period, which the overlay's meets too"
+        );
+        assert_eq!(
+            merged[4],
             ((IT, glyph), vec![0]),
-            "the ZWNJ's cells beside the period"
+            "then the ZWNJ's cells beside the period"
         );
         assert_eq!(collected.word.get((IT, TEA)), Some(&[1][..]));
         assert_eq!(collected.zwnj.get((IT, TEA)), Some(&[0][..]));

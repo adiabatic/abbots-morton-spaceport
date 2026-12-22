@@ -1916,10 +1916,10 @@ pub(crate) mod world {
             let lists = beside([
                 Some(&["qsTea.full"]),
                 Some(&["qsIt.sole"]),
-                Some(&[]),
-                Some(&[]),
-                Some(&[]),
-                Some(&[]),
+                Some(&["qsTea.full"]),
+                Some(&["qsIt.sole"]),
+                Some(&["qsTea.full"]),
+                Some(&["qsIt.sole"]),
             ]);
             let text = request_with(
                 &payload(&["qsIt", "qsNo", "qsTea"], glyphs),

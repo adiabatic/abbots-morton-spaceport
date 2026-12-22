@@ -93,7 +93,14 @@ PERIOD = kern_glyph_cell("period")
 DOT = kern_glyph_cell("periodcentered")
 LOWERED = kern_glyph_cell("periodcentered.lowered")
 TEA_FULL_LOCKED = cell("qsTea", "full", None, None, "locked")
-ZWNJ_CELLS = {"zwnj_before": [IT], "zwnj_after": [TEA_FULL_LOCKED]}
+BESIDE_CELLS = {
+    "zwnj_before": [IT],
+    "zwnj_after": [TEA_FULL_LOCKED],
+    "edge_before": [IT],
+    "edge_after": [IT],
+    "namer_dot_before": [IT],
+    "namer_dot_after": [IT],
+}
 
 
 def write_sources(
@@ -145,10 +152,10 @@ def with_groups(groups: str, punctuation: str = PUNCTUATION) -> str:
 
 
 def built_tables(spec: ResolvedSpec, rows, beside: dict[str, list[CellId]], config: str = "default"):
-    """One configuration's join table beside a decision table whose head lists `beside`, a map from a head key (`table.BESIDE_KEYS`) to the cells settled there. A key it leaves out lists no cell, but for the ZWNJ's two, which list `ZWNJ_CELLS`: the registry has the ZWNJ token, so the stage refuses a head with no cell beside one."""
+    """One configuration's join table beside a decision table whose head lists `beside`, a map from a head key (`table.BESIDE_KEYS`) to the cells settled there. A key it leaves out lists the cells `BESIDE_CELLS` gives it: the registry has the ZWNJ and the namer dot as tokens, so the stage refuses a head with no cell beside a boundary."""
     joins = tables(spec, {config: rows})
     listed: dict[str, frozenset[str]] = {
-        key: frozenset(cell_label(spec, one) for one in beside.get(key, ZWNJ_CELLS.get(key, ())))
+        key: frozenset(cell_label(spec, one) for one in beside.get(key, BESIDE_CELLS[key]))
         for key in table_module.BESIDE_KEYS
     }
     decision = dataclasses.replace(DecisionTable(config=config), **listed)
