@@ -17,7 +17,7 @@ use crate::crossconfig::{self, ForeignRow, Imports, SharedRules, Source, SourceR
 use crate::engine::{EngineModes, GroupedSweeps, MemoCeilings, TraceCeiling};
 use crate::every_set;
 use crate::fixpoint::{self, EnumerationModes, MemoAccess};
-use crate::fold;
+use crate::fold::{self, Rule};
 use crate::hash::HashSet;
 use crate::index::SpecIndex;
 use crate::memo::{
@@ -475,15 +475,9 @@ pub fn run_tables(
         .every_set()
         .map_err(|error| format!("{}: {error}", every_set::TOKEN))?;
     std::fs::create_dir_all(outdir).map_err(|error| format!("{}: {error}", outdir.display()))?;
-    let mut features: Vec<Sym> = every_set::marker_features(index)
-        .into_iter()
-        .flat_map(|(_, features)| features)
-        .collect();
-    features.sort_unstable();
-    features.dedup();
     let every_set = Configuration {
         token: every_set::TOKEN,
-        features,
+        features: every_set::sets_of(index),
     };
     let spellings = Spellings::alone(every_set.token);
     let board = Board::new(1, 1);
@@ -1162,24 +1156,49 @@ fn enumerate_config_tables<'i>(
     })
 }
 
+/// The rules of `<outdir>/settlement-<table>.tsv`.
+fn read_rules(outdir: &Path, table: &str) -> Result<Vec<Rule>, String> {
+    let path = outdir.join(format!("settlement-{table}.tsv"));
+    std::fs::read_to_string(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|text| artifacts::read_settlement_tsv(&text))
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
 /// One configuration's string replay result: the walk's counts, and its cache-stats and timing lines when requested.
 pub struct ReplayAnswer {
     pub report: replay::Report,
     pub timed: Vec<String>,
 }
 
-/// Replays every configuration's persisted rules over `text_set`, at most `workers` at a time. Each configuration reads `<outdir>/settlement-<config>.tsv` back, walks the text set, and checks the rules' first-match result against the engine's own settlement, window by window. The engine gets the enumeration's two engine mode flags but not `deep_classes`, since a replay settles single windows, which have no grain.
+/// Whose rules a string replay holds its configurations to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplayRules {
+    /// Each configuration's own table, `settlement-<config>.tsv`, over every text of the text set.
+    Own,
+    /// The one table `every-set`, `settlement-every-set.tsv`, each configuration over the texts of the text set that name a letter each of its sets changes ([`every_set::text_groups`]).
+    EverySet,
+}
+
+/// Replays every configuration's persisted rules over `text_set`, at most `workers` at a time. With [`ReplayRules::EverySet`] the configurations are any combinations of the sets, no table of their own needed, and a spec with no form for every set is an error before anything is read. Each configuration reads `<outdir>/settlement-<config>.tsv` back, walks the text set, and checks the rules' first-match result against the engine's own settlement, window by window. The engine gets the enumeration's two engine mode flags but not `deep_classes`, since a replay settles single windows, which have no grain.
+#[allow(clippy::too_many_arguments)]
 pub fn run_configs_replay(
     index: &SpecIndex,
     configs: &[Configuration<'_>],
     modes: EnumerationModes,
     outdir: &Path,
+    rules: ReplayRules,
     text_set: replay::TextSet<'_>,
     workers: usize,
     report: Report,
 ) -> Result<Vec<ReplayAnswer>, String> {
+    if rules == ReplayRules::EverySet {
+        index
+            .every_set()
+            .map_err(|error| format!("{}: {error}", every_set::TOKEN))?;
+    }
     claim_all(configs, workers, |config| {
-        run_config_replay(index, config, modes, outdir, text_set, report)
+        run_config_replay(index, config, modes, outdir, rules, text_set, report)
             .map_err(|error| format!("{}: {error}", config.token))
     })
 }
@@ -1190,26 +1209,40 @@ pub fn run_config_replay(
     config: &Configuration<'_>,
     modes: EnumerationModes,
     outdir: &Path,
+    rules: ReplayRules,
     text_set: replay::TextSet<'_>,
     report: Report,
 ) -> Result<ReplayAnswer, String> {
     let token = config.token;
     let started = Instant::now();
-    let settlement = outdir.join(format!("settlement-{token}.tsv"));
-    let text = std::fs::read_to_string(&settlement)
-        .map_err(|error| format!("{}: {error}", settlement.display()))?;
-    let rules = artifacts::read_settlement_tsv(&text)
-        .map_err(|error| format!("{}: {error}", settlement.display()))?;
+    let table = match rules {
+        ReplayRules::Own => token,
+        ReplayRules::EverySet => every_set::TOKEN,
+    };
+    let read = read_rules(outdir, table)?;
     let engine_modes = EngineModes {
         simulated_prospect: modes.simulated_prospect,
         follower_prefer_slots: modes.follower_prefer_slots,
         ..EngineModes::default()
     };
-    let mut walk = replay::Replay::new(index, config.features.clone(), engine_modes, &rules);
+    let features = config.features.clone();
+    let (mut walk, groups) = match rules {
+        ReplayRules::Own => (
+            replay::Replay::new(index, features, engine_modes, &read),
+            Vec::new(),
+        ),
+        ReplayRules::EverySet => (
+            replay::Replay::against_every_set(index, features, engine_modes, &read),
+            every_set::text_groups(index, &config.features)?,
+        ),
+    };
     if report.cache_stats {
         walk.with_cache_stats(token);
     }
-    let walked = walk.walk_texts(text_set)?;
+    let walked = walk.walk_texts(replay::TextSet {
+        groups: &groups,
+        ..text_set
+    })?;
     let elapsed = started.elapsed();
     let mut timed = walk.take_cache_stats();
     if report.timings {
@@ -1255,11 +1288,7 @@ pub fn run_configs_witness(
             .position(|(other, _)| *other == token)
             .expect("a claimed configuration is one of the list");
         let answer = (|| {
-            let settlement = outdir.join(format!("settlement-{token}.tsv"));
-            let text = std::fs::read_to_string(&settlement)
-                .map_err(|error| format!("{}: {error}", settlement.display()))?;
-            let rules = artifacts::read_settlement_tsv(&text)
-                .map_err(|error| format!("{}: {error}", settlement.display()))?;
+            let rules = read_rules(outdir, token)?;
             let certified = witness::read_certificates_at(certificates[receiver])?;
             Ok(witness::check(
                 index,
@@ -1284,6 +1313,35 @@ pub fn run_configs_witness(
             timed,
         })
     })
+}
+
+/// Checks the rules of the table `every-set` against its certificates as [`run_configs_witness`] checks a configuration's, over the spec [`crate::every_set`] derives from `index` with every set on. Its table stands alone, so no certificate of it names another configuration.
+pub fn run_every_set_witness(
+    index: &SpecIndex,
+    modes: EnumerationModes,
+    outdir: &Path,
+    certificates: &Path,
+    report: Report,
+) -> Result<WitnessAnswer, String> {
+    let token = every_set::TOKEN;
+    let derived = index
+        .every_set()
+        .map_err(|error| format!("{token}: {error}"))?;
+    let alone = Configuration {
+        token,
+        features: every_set::sets_of(index),
+    };
+    run_configs_witness(
+        &derived,
+        &[alone],
+        modes,
+        outdir,
+        &[certificates],
+        1,
+        report,
+    )?
+    .pop()
+    .ok_or_else(|| format!("{token}: the check answered nothing"))
 }
 
 /// What [`write_text`] adds to a table's name for the file it writes first.
@@ -2075,6 +2133,216 @@ mod tests {
         }));
         assert!(panicked.is_err(), "the panic is the build's");
         assert!(!root.join("settlement-every-set.tsv").exists());
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// The combinations of the fixtures' sets that have no table of their own.
+    const COMBINATIONS: [&str; 10] = [
+        "ss03+ss04",
+        "ss03+ss07",
+        "ss04+ss05",
+        "ss04+ss07",
+        "ss05+ss07",
+        "ss03+ss04+ss05",
+        "ss03+ss04+ss07",
+        "ss03+ss05+ss07",
+        "ss04+ss05+ss07",
+        "ss03+ss04+ss05+ss07",
+    ];
+
+    /// The configurations `tokens` name, over `index`.
+    fn requested(index: &SpecIndex, tokens: &[&'static str]) -> Vec<Configuration<'static>> {
+        tokens
+            .iter()
+            .map(|token| Configuration {
+                token,
+                features: token
+                    .split('+')
+                    .filter(|set| *set != "default")
+                    .map(|set| index.sym_of(set).expect("the fixture mentions the set"))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// Holds the combinations `tokens` to the table `every-set` under `outdir`, over the texts of up to `max_length` letters.
+    fn held_to_every_set(
+        index: &SpecIndex,
+        tokens: &[&'static str],
+        outdir: &Path,
+        max_length: usize,
+    ) -> Result<Vec<replay::Report>, String> {
+        run_configs_replay(
+            index,
+            &requested(index, tokens),
+            DEFAULT_MODES,
+            outdir,
+            ReplayRules::EverySet,
+            replay::TextSet::all(max_length),
+            2,
+            Report::timed(false),
+        )
+        .map(|answers| answers.into_iter().map(|answer| answer.report).collect())
+    }
+
+    /// The one table answers every combination as the original spec settles it, those with no table of their own among them. A wrong rule that only a text under ss03 and ss04 reaches is found by their combination, whose texts of four letters are the only ones to hold its window, and by no configuration that has a table, in a message that names letters and no copy.
+    #[test]
+    fn a_wrong_answer_only_a_combination_reads_is_found() {
+        const BUILT: [&str; 6] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"];
+        let index = every_set::fixture::index_of(&every_set::fixture::busy_letters());
+        let root = scratch("replay-every-set");
+        beside_every_set(
+            &index,
+            &["default"],
+            &root,
+            1,
+            Some(EverySetRequest::default()),
+        )
+        .expect("the tables build");
+        held_to_every_set(&index, &BUILT, &root, 4).expect("the table answers the six");
+        let whole = held_to_every_set(&index, &COMBINATIONS, &root, 4).expect("and the ten");
+        assert!(whole.iter().all(|report| report.texts > 0));
+
+        let path = root.join("settlement-every-set.tsv");
+        let table = std::fs::read_to_string(&path).expect("the build wrote it");
+        let wrong = "qsPea\t-\tqsTea@ss03\tqsIt@ss04\t-\t-\tqsPea.wrong\t-\tfixture";
+        let mut lines: Vec<&str> = table.lines().collect();
+        lines.insert(2, wrong);
+        std::fs::write(&path, lines.join("\n") + "\n").expect("the scratch table is writable");
+        held_to_every_set(&index, &BUILT, &root, 4).expect("no built configuration reads it");
+        for combination in COMBINATIONS {
+            let reads = combination == "ss03+ss04";
+            match held_to_every_set(&index, &[combination], &root, 4) {
+                Ok(_) => assert!(!reads, "{combination} reads the rule"),
+                Err(error) => {
+                    assert!(reads, "{combination}: {error}");
+                    assert!(error.starts_with(combination), "{error}");
+                    assert!(error.contains("replay disagreement"), "{error}");
+                    assert!(!error.contains('@'), "{error}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// A combination walks the texts that name a letter of each of its sets, and one with no such text, or over a spec with no table for every set, is refused.
+    #[test]
+    fn a_combination_walks_the_texts_that_are_its_own() {
+        let index = every_set::fixture::index_of(&every_set::fixture::busy_letters());
+        let root = scratch("replay-every-set-texts");
+        beside_every_set(
+            &index,
+            &["default"],
+            &root,
+            1,
+            Some(EverySetRequest::default()),
+        )
+        .expect("the tables build");
+        let symbols = replay::alphabet(&index)
+            .expect("the fixture has an alphabet")
+            .len() as u64;
+        let texts = |tokens: &[&'static str]| -> Vec<u64> {
+            held_to_every_set(&index, tokens, &root, 2)
+                .expect("the table answers them")
+                .into_iter()
+                .map(|report| {
+                    assert_eq!(report.texts + report.skipped, symbols + symbols * symbols);
+                    report.texts
+                })
+                .collect()
+        };
+        assert_eq!(texts(&["default"]), [symbols + symbols * symbols]);
+        let one = 1 + 2 * symbols - 1;
+        assert_eq!(texts(&["ss03", "ss03+ss05"]), [one, one]);
+        assert_eq!(texts(&["ss03+ss04", "ss03+ss04+ss05"]), [2, 2]);
+
+        let mut quiet = every_set::fixture::busy_letters();
+        for letter in &mut quiet {
+            letter.unlocks.retain(|unlock| !unlock.contains("ss07"));
+        }
+        quiet[0].unlocks = vec![every_set::fixture::unlock("ss03", None, None, Some("ss07"))];
+        let index = every_set::fixture::index_of(&quiet);
+        let error = held_to_every_set(&index, &["ss03+ss07"], &root, 2)
+            .expect_err("ss07 is no letter's set");
+        assert!(error.contains("ss07"), "{error}");
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// Every rule of the table `every-set` fires on its certificate, which can name copies no text holds together, and a certificate that belongs to another rule is a failure told in letters and sets.
+    #[test]
+    fn the_rules_of_the_table_every_set_fire_on_their_certificates() {
+        let index = every_set::fixture::index_of(&every_set::fixture::busy_letters());
+        let root = scratch("witness-every-set");
+        beside_every_set(
+            &index,
+            &["default"],
+            &root,
+            1,
+            Some(EverySetRequest::default()),
+        )
+        .expect("the tables build");
+        let windows = std::fs::read_to_string(root.join("windows-every-set.tsv"))
+            .expect("the build wrote the windows");
+        let head: serde_json::Value = serde_json::from_str(
+            windows
+                .lines()
+                .next()
+                .and_then(|line| line.split_once('\t'))
+                .expect("a head line")
+                .1,
+        )
+        .expect("the head is JSON");
+        let mut certificates: Vec<String> = head["certificates"]
+            .as_array()
+            .expect("the head lists them")
+            .iter()
+            .map(|tokens| {
+                let tokens: Vec<&str> = tokens
+                    .as_array()
+                    .expect("a certificate is a list")
+                    .iter()
+                    .map(|token| token.as_str().expect("of tokens"))
+                    .collect();
+                tokens.join("\t")
+            })
+            .collect();
+        let held = |certificates: &[String]| {
+            let path = root.join("certificates.tsv");
+            std::fs::write(&path, certificates.join("\n") + "\n").expect("the scratch is writable");
+            run_every_set_witness(&index, DEFAULT_MODES, &root, &path, Report::timed(false))
+                .expect("the check runs")
+                .report
+        };
+        let whole = held(&certificates);
+        assert_eq!(whole.failures, Vec::<String>::new());
+        assert_eq!(
+            (whole.rules, whole.witnessed),
+            (certificates.len(), certificates.len())
+        );
+        let mixes = |certificate: &String| {
+            let copies: HashSet<&str> = certificate
+                .split('\t')
+                .filter(|token| *token == "qsTea" || token.starts_with("qsTea@"))
+                .collect();
+            copies.len() > 1
+        };
+        assert!(
+            certificates.iter().any(mixes),
+            "no certificate mixes copies"
+        );
+
+        let place = certificates
+            .iter()
+            .position(|certificate| certificate.starts_with("qsTea@ss05"))
+            .expect("a rule of ·Tea under ss05");
+        certificates[place] = "qsPea".to_owned();
+        certificates[place + 1] = "qsTea@ss03_ss05\tqsTea@ss05".to_owned();
+        let short = held(&certificates);
+        assert!(!short.failures.is_empty());
+        for failure in &short.failures {
+            assert!(failure.starts_with("every-set rule "), "{failure}");
+            assert!(!failure.contains('@'), "{failure}");
+        }
         std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
     }
 

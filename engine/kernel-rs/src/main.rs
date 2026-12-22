@@ -13,13 +13,13 @@
 //! - `ams-kernel settle-cases <spec> <cases> [--features=a,b,…] [--candidacy-prospect] [--follower-prefer-slots-off]` settles a plain-text case file, or standard input for `-`, through one engine, in file order. Each line of the input is one tab-separated window, as `kernel_exec.case_line` writes it. Each output line is the case line, a tab, and the case result, the whole trace as JSON (`kernel_exec.trace_of` reads it). A window that raises a settlement error gets an ordinary output line, a `{"raise":…,"message":…}` object, and does not change the exit status.
 //! - `ams-kernel guard-sweep <spec> [--config=<token>]` writes the late-formation guard's verdict map, one tab-separated verdict per line. Without `--config=`, each verdict is quantified over the powerset of capability-unlock features, which is the map the font ships. With `--config=`, the map is answered under that one configuration, named by a token in `--configs=` form; `default` names the no-feature configuration, which an empty `--features=` could not. The engine suite compares each configuration's map with the quantified one. The guard fixes its own engine modes, so the two mode flags are a usage error here.
 //! - `ams-kernel build-tables <spec> <outdir> --configs=a,b,… --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N,…] [--windows=<config>=<path>] [--every-set] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]` runs each named configuration's table-build fixpoint and folds its product in memory, writing `<outdir>/settlement-<config>.tsv`, `<outdir>/joins-<config>.tsv`, and the uncompressed `<outdir>/windows-<config>.tsv` under the fingerprint `--inputs=` names, and one `{"config":…,"digest":…,"windows_bytes":…}` line per configuration to stdout in command-line order, where `windows_bytes` is how many bytes the configuration's window file took. `--windows=<config>=<path>`, given at most once a configuration and only for one `--configs=` names, writes that configuration's window file at `<path>` instead of under `<outdir>`. The path may name `/dev/fd/N`, a pipe the process inherits, as `kernel_exec.stream_payloads` hands one, so the payload reaches its reader through no path another process can open, and the reader checks the bytes it received against `windows_bytes`. `--every-set` adds the table `every-set`, one table for every combination of the sets over the spec `derive-spec` prints, written beside the others as `settlement-every-set.tsv`, `joins-every-set.tsv` and `windows-every-set.tsv` and answered on the last line; `--previous=` and `--windows=` may then name it as they name a configuration, and it runs from the start of the build in no slot of `--threads` ([`ams_kernel::fanout::run_tables`]). `default` enumerates first and keeps its trace memo. The other configurations then run as deltas, `--threads` at a time, heaviest first by unlocking-rune count, with `default`'s fold preparation taking one of the worker slots. `--scratch-beside-default=N` starts up to `N` of the heaviest from scratch beside `default` instead, in whole tiers of equal unlocking-rune count and capped at one less than `--threads`, so they read no memo of `default`'s and need not wait for it, and the rest run as deltas once `default` has enumerated. Before any table is written, the configurations exchange the windows each keeps live that another's rules would answer wrongly in the order the font ships ([`ams_kernel::crossconfig`]), so a configuration's tables depend on the set `--configs=` names. Each delta reads `default`'s memo for every window that names none of its own unlocking runes ([`ams_kernel::memo`]) and writes the same tables a from-scratch enumeration writes. `--no-default-memo-sharing` enumerates every configuration from scratch, and a set without `default` does so anyway. Any configuration enumerated from scratch writes the same tables. When some delta reads `default`'s memo, `default` also publishes its deep-slot liveness verdicts there, and a delta served one reruns only the probe's asks that name one of its unlocking runes ([`ams_kernel::liveness`]); `--no-verdict-sharing` runs every probe whole, which writes the same tables. The fourth-slot prospect probe, wherever it runs whole, answers an ask from the transcript an earlier ask of the same probe recorded when the ask's token answers every question in it alike, instead of settling the ask's own window again ([`ams_kernel::liveness`]). `--no-grouped-sweeps` runs every ask in full instead, and `--check-grouped-sweeps` groups the asks and also runs every ask a transcript answered in full, exiting 1 with a message naming the probe and the two tokens when the full ask returns another result or fires a pointer the build had not. All three write the same tables and digests, and the two flags cannot be given together. A memo lives only inside the process: `default` keeps its finished memo while a delta is left to read it, every other configuration releases its own before it drains and sorts its rows, and the build reads no memo file and writes none. Each configuration's engine clears its prospect memo in place once it holds what a table of 2^20 buckets holds, and its candidate memo at 2^22 buckets ([`ams_kernel::fixpoint::TABLE_MEMO_CEILINGS`]); `--prospect-memo-buckets=N` and `--candidates-memo-buckets=N` set other ceilings, each a power of two of at least eight. Each configuration whose memo no delta reads, every delta and `default` once every delta starts from scratch, holds its trace memo's sixteen shards to 2^25 buckets in all, clearing a shard whose next insert would double its table, and stores none of the windows with a concrete third slot and a known fourth ([`ams_kernel::fixpoint::TABLE_TRACE_CEILING`]); `--trace-memo-buckets=N` sets another ceiling, a power of two of at least 128, and `--no-trace-memo-skip` stores those windows too. Any ceiling writes the same tables and digests. While a delta reads it, `default` packs its memo at its release into sorted blocks of 512 records behind fences and a negative filter, and each delta's engine keeps a cache of 455 decoded blocks of it ([`ams_kernel::memo::SnapshotEntries`]); `--snapshot-cache-blocks=N` sets another cache, zero for none, under which a lookup decodes its block in place, and `--no-snapshot-filter` builds no filter. Either writes the same tables and digests. `--previous=<config>=<base>:N,<segment>:N,…`, given at most once a configuration and only for one `--configs=` names, lists that configuration's previous windows rows, its base and then its segments in order, each a path and the rows its head lists: the base's window rows, and each segment's upserts and tombstones, with every header line stripped ([`ams_kernel::row_merge`]). Each path may name `/dev/fd/N`, a pipe the process inherits, as `run_build.build_tables` hands them, and each is opened and read once, front to back, at that configuration's finish. Its `windows-<config>.tsv` then holds its head line and only the rows that differ from the merged previous rows, an upsert for a new key or a changed outcome and a tombstone for a key that is gone, with no column line ([`ams_kernel::artifacts::write_windows`]); a part whose keys do not strictly ascend or whose rows are not the count it names exits 1 naming the part, and the digest is over the table's own rows either way. `run_build.build_tables` gzips the windows payload into the next base or segment of the configuration's windows output and keeps its head line as the output's head file, because the crate has no compressor. The directory is created if needed and nothing in it is deleted, because a build writes into its artifact directory beside other artifacts. `--inputs=` is required because a persisted enumeration is accepted or rejected on the stamp it carries. `<spec>` may name `/dev/fd/N`, a pipe the process inherits from a caller that writes the dump into it, as `kernel_exec.build_table_files` hands it; the spec is read once, front to back, before any output is opened.
-//! - `ams-kernel replay-strings <spec> <outdir> --configs=a,b,… --max-length=N [--families=a,b,…] [--last=U+XXXX] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]` reads each configuration's `<outdir>/settlement-<config>.tsv` and walks every text of length 1 through `N` over the spec's alphabet ([`ams_kernel::replay`]), one last symbol at a time: the texts ending in each symbol are a unit, after which the walk releases its memos, keeping only the windows a later unit can meet. With `--families=`, it walks only the texts that name one of those runes; a ligature is named through its components. With `--last=`, it walks only the texts whose last symbol is the alphabet symbol at that code point, a letter or a boundary token, written as `U+` and four to six uppercase hexadecimal digits; a code point outside the alphabet exits 1. The walks over every symbol partition the texts between them, as a walk's own units do, and `skipped` counts only the texts ending in that symbol that `--families=` leaves out; such a walk is one unit and releases nothing after it. It applies the rules first-match, feeding each settled left forward, and compares every window's rule outcome with this engine's settlement of that window. `run_build` runs it after every table build as the enumeration-completeness check. A clean run writes one `{"config":…,"texts":…,"windows":…,"skipped":…}` line per configuration to stdout. `--memo-windows=N` caps each walk's memos at `N` windows, or at one text's windows when `N` is below the maximum length: before any text that could push them past the cap, the walk releases its memos and its engine's memos. The walk's memory then does not grow with the size of the text set, apart from the settled records and labels it keeps, and `windows` counts window settles instead of distinct windows. A window where the rules and the engine disagree, or that the engine refuses, exits 1 with a message naming the configuration, the window, and the text it was reached in. The maximum length is required because the caller records the depth the walk covered. There is no grain flag, because a replay settles single windows, which have no grain.
+//! - `ams-kernel replay-strings <spec> <outdir> --configs=a,b,… --max-length=N [--rules=every-set] [--families=a,b,…] [--last=U+XXXX] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]` reads each configuration's `<outdir>/settlement-<config>.tsv` and walks every text of length 1 through `N` over the spec's alphabet ([`ams_kernel::replay`]), one last symbol at a time: the texts ending in each symbol are a unit, after which the walk releases its memos, keeping only the windows a later unit can meet. With `--families=`, it walks only the texts that name one of those runes; a ligature is named through its components. With `--last=`, it walks only the texts whose last symbol is the alphabet symbol at that code point, a letter or a boundary token, written as `U+` and four to six uppercase hexadecimal digits; a code point outside the alphabet exits 1. The walks over every symbol partition the texts between them, as a walk's own units do, and `skipped` counts only the texts ending in that symbol that `--families=` leaves out; such a walk is one unit and releases nothing after it. It applies the rules first-match, feeding each settled left forward, and compares every window's rule outcome with this engine's settlement of that window. `run_build` runs it after every table build as the enumeration-completeness check. A clean run writes one `{"config":…,"texts":…,"windows":…,"skipped":…}` line per configuration to stdout. `--memo-windows=N` caps each walk's memos at `N` windows, or at one text's windows when `N` is below the maximum length: before any text that could push them past the cap, the walk releases its memos and its engine's memos. The walk's memory then does not grow with the size of the text set, apart from the settled records and labels it keeps, and `windows` counts window settles instead of distinct windows. A window where the rules and the engine disagree, or that the engine refuses, exits 1 with a message naming the configuration, the window, and the text it was reached in. With `--rules=every-set`, each configuration is any combination of the sets, no table of its own needed, and is held to the one table `<outdir>/settlement-every-set.tsv` instead: the spec at `<spec>`, as the rune files have it, settles its texts with its sets on, the rules read each letter by the copy those sets pick, and only the texts that name a letter each of its sets changes are walked, because any other settles as a smaller combination settles it ([`ams_kernel::every_set::text_groups`]). `skipped` counts the rest. A set that changes no letter, and a spec `derive-spec` refuses, exit 1. The maximum length is required because the caller records the depth the walk covered. There is no grain flag, because a replay settles single windows, which have no grain.
 //! - `ams-kernel replay-emitted <windows> --config=<token> --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,…]] [--timings]` walks one configuration's window enumeration (the plain `ams-windows/3` payload at `<windows>`, or standard input for `-`) against the settlement order the font ships ([`ams_kernel::shipped_order`]). With `--base-rows=`, `<windows>` is a base of the configuration's windows output, whose rows after its head and column lines must be that many, and `--segments=` lists the segments to merge over it in order, each a path, `/dev/fd/N` as `kernel_exec.replay_emitted` hands them, and the rows its head lists, with its header line stripped; the walk reads the base's head and column lines and then the merged rows in key order ([`ams_kernel::row_merge::MergedPayload`]), so it walks what the whole payload holds and answers as it would, and a part whose keys do not strictly ascend or whose rows are not its count exits 1 naming the part. `--segments=` without `--base-rows=` is a usage error. `--order=` holds every configuration's rules in the order the emitter ships them, written as a settlement TSV whose provenance column names the table rules each row was folded from, and `--order-rules=` is how many rules it holds: an order that parses to any other count exits 1 naming both, so an order that ends short at a line boundary is refused instead of walked as a shorter one. `--order=` and `--context=` may name `/dev/fd/N`, a pipe the process inherits from a caller that writes into it, as `kernel_exec.replay_emitted` hands both; the table, the order and the context are each read once, front to back, in that order, before the windows. `--context=` holds the configuration's marker renames, deep classes, and foreign labels (the bare runes, marker copies and locked copies its rows never carry, as `emit_gsub.emitted_context_tsv` lists them), one `rename`, `class`, or `foreign` record per line. `--table=` is the configuration's own settlement TSV, read only to name the table's rule in a disagreement. Each row is renamed through the configuration's marker renames, and the first emitted rule for its input that matches it must give the row's outcome, on the row itself and on every continuation of a `#NA` it leaves open after a letter. A clean run writes one `{"config":…,"rows":…,"checked_per_member":…,"open_rows":…,"continued":…}` line to stdout, where `checked_per_member` counts the rows tried member by member because an emitted lookahead class matched only part of their deep class, `open_rows` the rows that leave a slot open after a letter, and `continued` those whose continuations the walk searched because their deciding rule constrains the open slot or a later one. A row for which the shipped order gives a different outcome exits 1 with a message naming the configuration, the row, the continuation, the emitted rule that fired, and the table's rule; so does a row that carries a foreign label. No spec is read: the tables already hold the settled answers, and the walk checks that the shipped lookup reproduces them.
 //! - `ams-kernel kern-echo <request>` writes a kern request (`kernel_io.kern_request_json`) back from the crate's model plus one newline ([`ams_kernel::kern_input`]), as `spec-echo` writes the dump.
 //! - `ams-kernel resolve-kern <spec> <request> [--timings]` resolves the kern stage's records ([`ams_kernel::kern_pairs`], over [`ams_kernel::kern_breaks`], [`ams_kernel::kern_sides`] and [`ams_kernel::kern_records`]) from the kern request at `<request>`, a file or standard input for `-`, as `kernel_exec.resolve_kern` hands it, and the join table each of its configurations names, each a join TSV at a path the request gives. `<spec>` and every join table path may name `/dev/fd/N`, a pipe the process inherits, and the spec, the request and every join table are read to their ends before anything is checked, so a caller's pipe is drained whatever the answer. The answer is one line: `configs`, `sets` and `breaks`, every break with the configurations that reach it, then `sides`, `leading`, `following` and `pairs`, the sides and the facing pairs `kern.resolve` decodes into a `kern.KernResolution`; or `{"configs":[…],"issues":[[code, message], …]}` with the configurations and the authoring errors `kern.KernError` carries; or `{"internal":…}` with the message `kern.KernInternalError` carries for an invariant the stage rests on that fails. Both error answers leave the exit status 0. A request that does not parse, a join table that does not read, a request that does not fit its spec or its join tables, a request whose cells `settle.cell_label` or `model.parse_adjustment` could not read, and a request with an inventory section exit 1.
 //! - `ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]` builds the kern inventory, `kern-inventory.json` ([`ams_kernel::kern_ladder`], [`ams_kernel::kern_document`]), from a kern request with an inventory section (the Manual's words, each kern glyph's code point and the stamp; [`ams_kernel::kern_input`]), read as `resolve-kern` reads its inputs, as `kernel_exec.kern_inventory` hands them. It collects the breaks and resolves the records as `resolve-kern` does, then finds every facing pair's and joined group's witness text, settling each batch of candidate texts, each read from its code points ([`ams_kernel::texts`]) and formed, labeled and settled front to back, through one settled-window walk per configuration that it keeps for the run ([`ams_kernel::walk`]), and writes the document. With `--settle-answers=<path>`, a file or `/dev/fd/N`, it settles from that canned-answer document (`kernel_io.settle_answers_json`) instead, which is how a test hands it a stand-in settler. The answer is a summary line, `{"texts":…,"pairs":…,"settled":…,"sources":{…}}` with the counts `kern_inventory.InventoryOutcome` reports, then the document's bytes, one line with the file's trailing newline; or one of `resolve-kern`'s two error answers; or `{"inventory_error":…}` with the message `kern_inventory.KernInventoryError` carries. The error answers leave the exit status 0. What makes `resolve-kern` exit 1 makes this exit 1, and so do a request with no inventory section, a canned-answer document that does not parse or lacks an answer the ladder asks for when its `unlisted` is `error`, and a formation question the late-formation guard cannot answer.
 //! - `ams-kernel ligature-outgoing <spec> <request> [--threads=N] [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` checks that each mapped ligature stance keeps the outgoing joins of the trailing-component stance its `outgoing:` declaration maps it to ([`ams_kernel::ligature_outgoing`]), reading the ligature outgoing request at `<request>`, a file or standard input for `-` (the declarations and the configurations to check; [`ams_kernel::outgoing_request`]), as `kernel_exec.ligature_outgoing` hands it. It builds each mapping's two projections, settles every right-hand window under both in process, `--threads` units of one mapping under one configuration at once, and answers one line: `{"mappings":…,"windows":…}` with the counts `run_build.run_ligature_outgoing` logs; `{"mismatch":{…}}` with the first mismatch in the check's order and the fields `ligature_outgoing_check.LigatureOutgoingError`'s message names; or `{"refusal":{…}}` with the first refusal outside `E-UNREACHABLE`: the location fields a mismatch carries, the projection that refused (`actual` or `expected`) and the engine's bucket and message, which `settle.SettleError` carries ([`ams_kernel::ligature_outgoing::answer_line`]). The answer does not depend on `--threads`, and the two verdicts leave the exit status 0. With `--settle-answers=<path>`, a file or `/dev/fd/N`, it reads each window's case result from that canned-answer document (`kernel_io.outgoing_answers_json`) instead of settling it, which is how a test hands it a stand-in settler. A request that does not parse or does not resolve against the spec, a configuration token that is not in `--configs=` form, and a canned-answer document that does not parse or lacks an answer the check reads exit 1.
-//! - `ams-kernel witness-rules <spec> <outdir> --configs=a,b,… --certificates=<config>=<path>… [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` checks that every rule of each configuration's `<outdir>/settlement-<config>.tsv` fires on its certificate ([`ams_kernel::witness`]). `--certificates=<config>=<path>`, given once for every configuration `--configs=` names, is that configuration's certificates as its windows head lists them, a line a rule in rule order with its tokens separated by tabs, and the path may name `/dev/fd/N`, a pipe the process inherits, as `kernel_exec.witness_rules` hands one. It settles each certificate's tokens from the run edge and first-matches the rules at each letter, a guard rule's under the configuration its certificate names, which must be among `--configs=`. It writes one `{"config":…,"rules":…,"witnessed":…,"guards":…,"failures":[…]}` line per configuration to stdout in command-line order: how many rules the table holds, how many fired on their certificates, how many of those are guard rules, and one line for each rule that did not fire, which is part of the answer and leaves the exit status 0. `run_build` runs it on every build beside the string replay.
+//! - `ams-kernel witness-rules <spec> <outdir> --configs=a,b,… --certificates=<config>=<path>… [--every-set] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]` checks that every rule of each configuration's `<outdir>/settlement-<config>.tsv` fires on its certificate ([`ams_kernel::witness`]). `--certificates=<config>=<path>`, given once for every configuration `--configs=` names, is that configuration's certificates as its windows head lists them, a line a rule in rule order with its tokens separated by tabs, and the path may name `/dev/fd/N`, a pipe the process inherits, as `kernel_exec.witness_rules` hands one. It settles each certificate's tokens from the run edge and first-matches the rules at each letter, a guard rule's under the configuration its certificate names, which must be among `--configs=`. `--every-set` checks the table `every-set` too, or alone when `--configs=` is left out, against the certificates `--certificates=every-set=<path>` names, over the spec derived from `<spec>`, and answers it on the last line. It writes one `{"config":…,"rules":…,"witnessed":…,"guards":…,"failures":[…]}` line per configuration to stdout in command-line order: how many rules the table holds, how many fired on their certificates, how many of those are guard rules, and one line for each rule that did not fire, which is part of the answer and leaves the exit status 0. `run_build` runs it on every build beside the string replay.
 //!
 //! Concurrency is per configuration, except in `ligature-outgoing`, which runs at most `--threads` units of one mapping under one configuration at once: one when the flag is absent, and never more than the machine's available parallelism or the number of units. `build-tables` and `replay-strings` run at most `--threads` configurations at once: one when the flag is absent, and never more than the machine's available parallelism or the number of configurations. When the set includes `default` and `--no-default-memo-sharing` is not given, `build-tables` enumerates `default` first, beside the configurations `--scratch-beside-default=` starts from scratch, and then runs the other configurations at that width, with `default`'s fold preparation in one of the worker slots, and holds every configuration's prepared product until the exchange ends. [`ams_kernel::fanout`] explains why the output bytes do not depend on the schedule and why one configuration's worklist stays sequential. Peak memory grows roughly linearly with the width, because each configuration in flight holds its whole working set, so a machine with less memory than cores should pass a smaller `--threads`.
 //!
@@ -49,7 +49,7 @@ use ams_kernel::{
     shipped_order,
 };
 
-const USAGE: &str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel derive-spec <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--every-set] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--families=qsPea,qsTea] [--last=U+E650] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]\n       ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel ligature-outgoing <spec> <request> [--threads=N] [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]";
+const USAGE: &str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel derive-spec <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--every-set] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--rules=every-set] [--families=qsPea,qsTea] [--last=U+E650] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--every-set] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]\n       ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel ligature-outgoing <spec> <request> [--threads=N] [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]";
 
 /// The flags and positionals a command line named, before the subcommand checks its positional count. The three mode flags are written as negations because the default modes turn all three on.
 struct Flags<'a> {
@@ -84,6 +84,7 @@ struct Flags<'a> {
     previous: Vec<(&'a str, &'a str)>,
     windows: Vec<(&'a str, &'a str)>,
     every_set: bool,
+    rules: fanout::ReplayRules,
     certificates: Vec<(&'a str, &'a str)>,
     answers: Option<&'a str>,
     simulated_prospect: bool,
@@ -108,8 +109,12 @@ struct Vocabulary {
     max_length: bool,
     /// `--table=`, `--order=`, and `--context=`, the three files of `replay-emitted`, and `--order-rules=`, the order's rule count, which it requires beside the three and `--config=`; and `--base-rows=` and `--segments=`, the windows' base's row count and the segments merged over it.
     emitted: bool,
-    /// `--previous=`, one configuration's previous windows rows, which only `build-tables` merges against, and `--windows=`, the path one configuration's window file goes to, which only `build-tables` writes; and `--every-set`, which adds the table `every-set` and lets those two name it.
+    /// `--previous=`, one configuration's previous windows rows, which only `build-tables` merges against, and `--windows=`, the path one configuration's window file goes to, which only `build-tables` writes.
     previous: bool,
+    /// `--every-set`, which adds the table `every-set` to the configurations of `build-tables` and `witness-rules` and lets their per-configuration flags name it.
+    every_set: bool,
+    /// `--rules=every-set`, which holds the configurations of `replay-strings` to that table.
+    rules: bool,
     /// `--certificates=`, the path one configuration's rule certificates are read from, which only `witness-rules` reads.
     certificates: bool,
     /// The table build's memo flags. `--no-default-memo-sharing` enumerates every configuration from scratch instead of reading `default`'s finished memo for the windows a configuration shares with it, and `--no-verdict-sharing` reads its windows but has `default` publish no liveness verdicts. `--scratch-beside-default=` names at most how many of the heaviest deltas enumerate from scratch beside `default`, `--prospect-memo-buckets=` and `--candidates-memo-buckets=` set the ceilings on each engine's prospect and candidate memos, and `--trace-memo-buckets=` and `--no-trace-memo-skip` the ceiling on the trace memo of each engine whose memo no other reads, and `--snapshot-cache-blocks=` and `--no-snapshot-filter` how many of `default`'s snapshot's decoded blocks each delta caches and whether the snapshot is packed with a filter, and `--no-grouped-sweeps` and `--check-grouped-sweeps` whether the fourth-slot prospect probes group their sweeps, which they do unless `--no-grouped-sweeps` is given ([`ams_kernel::fanout::MemoSharing`]).
@@ -132,6 +137,8 @@ const CASES_FLAGS: Vocabulary = Vocabulary {
     timings: false,
     max_length: false,
     previous: false,
+    every_set: false,
+    rules: false,
     certificates: false,
     emitted: false,
     memo_flags: false,
@@ -148,6 +155,8 @@ const TABLES_FLAGS: Vocabulary = Vocabulary {
     timings: true,
     max_length: false,
     previous: true,
+    every_set: true,
+    rules: false,
     certificates: false,
     emitted: false,
     memo_flags: true,
@@ -165,6 +174,8 @@ const REPLAY_FLAGS: Vocabulary = Vocabulary {
     timings: true,
     max_length: true,
     previous: false,
+    every_set: false,
+    rules: true,
     certificates: false,
     emitted: false,
     memo_flags: false,
@@ -182,6 +193,8 @@ const GUARD_FLAGS: Vocabulary = Vocabulary {
     timings: false,
     max_length: false,
     previous: false,
+    every_set: false,
+    rules: false,
     certificates: false,
     emitted: false,
     memo_flags: false,
@@ -200,6 +213,8 @@ const WITNESS_FLAGS: Vocabulary = Vocabulary {
     timings: true,
     max_length: false,
     previous: false,
+    every_set: true,
+    rules: false,
     certificates: true,
     emitted: false,
     memo_flags: false,
@@ -218,6 +233,8 @@ const INVENTORY_FLAGS: Vocabulary = Vocabulary {
     timings: true,
     max_length: false,
     previous: false,
+    every_set: false,
+    rules: false,
     certificates: false,
     emitted: false,
     memo_flags: false,
@@ -236,6 +253,8 @@ const KERN_FLAGS: Vocabulary = Vocabulary {
     timings: true,
     max_length: false,
     previous: false,
+    every_set: false,
+    rules: false,
     certificates: false,
     emitted: false,
     memo_flags: false,
@@ -254,6 +273,8 @@ const EMITTED_FLAGS: Vocabulary = Vocabulary {
     timings: true,
     max_length: false,
     previous: false,
+    every_set: false,
+    rules: false,
     certificates: false,
     emitted: true,
     memo_flags: false,
@@ -272,6 +293,8 @@ const OUTGOING_FLAGS: Vocabulary = Vocabulary {
     timings: true,
     max_length: false,
     previous: false,
+    every_set: false,
+    rules: false,
     certificates: false,
     emitted: false,
     memo_flags: false,
@@ -331,6 +354,7 @@ struct ReplayPlan<'a> {
     spec: &'a str,
     outdir: &'a str,
     configs: Vec<ConfigRequest<'a>>,
+    rules: fanout::ReplayRules,
     max_length: usize,
     families: Option<Vec<&'a str>>,
     last: Option<i64>,
@@ -342,12 +366,13 @@ struct ReplayPlan<'a> {
     cache_stats: bool,
 }
 
-/// What a `witness-rules` command line asked for: the spec, the output directory the settlement tables are read from, the configurations with the path each one's certificates are read from, the thread count, the two engine mode flags and `--timings`.
+/// What a `witness-rules` command line asked for: the spec, the output directory the settlement tables are read from, the configurations with the path each one's certificates are read from, the path of the table `every-set`'s when it is checked too, the thread count, the two engine mode flags and `--timings`.
 struct WitnessPlan<'a> {
     spec: &'a str,
     outdir: &'a str,
     configs: Vec<ConfigRequest<'a>>,
     certificates: Vec<&'a str>,
+    every_set: Option<&'a str>,
     threads: Option<usize>,
     simulated_prospect: bool,
     follower_prefer_slots: bool,
@@ -531,6 +556,7 @@ fn scan_flags(rest: &[String], vocabulary: Vocabulary) -> Option<Flags<'_>> {
     let mut previous: Vec<(&str, &str)> = Vec::new();
     let mut windows: Vec<(&str, &str)> = Vec::new();
     let mut every_set = false;
+    let mut rules = fanout::ReplayRules::Own;
     let mut certificates: Vec<(&str, &str)> = Vec::new();
     let mut answers: Option<&str> = None;
     let mut simulated_prospect = true;
@@ -659,8 +685,15 @@ fn scan_flags(rest: &[String], vocabulary: Vocabulary) -> Option<Flags<'_>> {
                 return None;
             }
             windows.push((token, path));
-        } else if vocabulary.previous && argument == "--every-set" {
+        } else if vocabulary.every_set && argument == "--every-set" {
             every_set = true;
+        } else if vocabulary.rules
+            && let Some(table) = argument.strip_prefix("--rules=")
+        {
+            if table != every_set::TOKEN || rules == fanout::ReplayRules::EverySet {
+                return None;
+            }
+            rules = fanout::ReplayRules::EverySet;
         } else if vocabulary.certificates
             && let Some(named) = argument.strip_prefix("--certificates=")
         {
@@ -786,6 +819,7 @@ fn scan_flags(rest: &[String], vocabulary: Vocabulary) -> Option<Flags<'_>> {
         previous,
         windows,
         every_set,
+        rules,
         certificates,
         answers,
         simulated_prospect,
@@ -959,6 +993,7 @@ fn plan_replay(rest: &[String]) -> Option<ReplayPlan<'_>> {
         spec,
         outdir,
         configs,
+        rules: flags.rules,
         max_length: flags.max_length?,
         families: flags.families,
         last: flags.last,
@@ -971,7 +1006,7 @@ fn plan_replay(rest: &[String]) -> Option<ReplayPlan<'_>> {
     })
 }
 
-/// Every configuration `--configs=` names needs its `--certificates=`, and one naming any other configuration is a usage error, as are `--cache-stats` and the grain flag, which the check does not read.
+/// Every configuration `--configs=` names needs its `--certificates=`, and so does the table `every-set` when `--every-set` asks for it, which can stand without `--configs=`. One naming any other configuration is a usage error, as are `--cache-stats` and the grain flag, which the check does not read.
 fn plan_witness(rest: &[String]) -> Option<WitnessPlan<'_>> {
     let flags = scan_flags(rest, WITNESS_FLAGS)?;
     if flags.cache_stats || !flags.deep_classes {
@@ -980,25 +1015,34 @@ fn plan_witness(rest: &[String]) -> Option<WitnessPlan<'_>> {
     let [spec, outdir] = flags.positionals.as_slice() else {
         return None;
     };
-    let configs = config_requests(flags.configs?)?;
-    if flags.certificates.len() != configs.len() {
+    let configs = match flags.configs {
+        None if flags.every_set => Vec::new(),
+        named => config_requests(named?)?,
+    };
+    if flags.certificates.len() != configs.len() + usize::from(flags.every_set) {
         return None;
     }
+    let certificates_of = |table: &str| {
+        flags
+            .certificates
+            .iter()
+            .find(|(token, _)| *token == table)
+            .map(|(_, path)| *path)
+    };
     let certificates = configs
         .iter()
-        .map(|config| {
-            flags
-                .certificates
-                .iter()
-                .find(|(token, _)| *token == config.token)
-                .map(|(_, path)| *path)
-        })
+        .map(|config| certificates_of(config.token))
         .collect::<Option<Vec<&str>>>()?;
+    let every_set = match flags.every_set {
+        true => Some(certificates_of(every_set::TOKEN)?),
+        false => None,
+    };
     Some(WitnessPlan {
         spec,
         outdir,
         configs,
         certificates,
+        every_set,
         threads: flags.threads,
         simulated_prospect: flags.simulated_prospect,
         follower_prefer_slots: flags.follower_prefer_slots,
@@ -1609,6 +1653,7 @@ fn replay_strings(plan: &ReplayPlan<'_>) -> Result<(), String> {
     let text_set = ams_kernel::replay::TextSet {
         max_length: plan.max_length,
         families: families.as_deref(),
+        groups: &[],
         last,
         memo_windows: plan.memo_windows,
     };
@@ -1617,6 +1662,7 @@ fn replay_strings(plan: &ReplayPlan<'_>) -> Result<(), String> {
         &resolved,
         modes,
         Path::new(plan.outdir),
+        plan.rules,
         text_set,
         workers,
         report,
@@ -1638,7 +1684,7 @@ fn replay_strings(plan: &ReplayPlan<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs `witness-rules`: checks every named configuration's rules against their certificates ([`fanout::run_configs_witness`]) and writes one JSON line a configuration, in command-line order, a rule that does not fire being part of its configuration's answer and no error.
+/// Runs `witness-rules`: checks every named configuration's rules against their certificates ([`fanout::run_configs_witness`]) and writes one JSON line a configuration, in command-line order, and the table `every-set`'s last, a rule that does not fire being part of its configuration's answer and no error.
 fn witness_rules(plan: &WitnessPlan<'_>) -> Result<(), String> {
     let report = fanout::Report::timed(plan.timings);
     let mut clock = Timings::new(report);
@@ -1663,7 +1709,7 @@ fn witness_rules(plan: &WitnessPlan<'_>) -> Result<(), String> {
         .min(fanout::available_threads())
         .min(resolved.len());
     let certificates: Vec<&Path> = plan.certificates.iter().map(Path::new).collect();
-    let answers = fanout::run_configs_witness(
+    let mut answers = fanout::run_configs_witness(
         &index,
         &resolved,
         modes,
@@ -1673,8 +1719,21 @@ fn witness_rules(plan: &WitnessPlan<'_>) -> Result<(), String> {
         report,
     )
     .map_err(|error| format!("{}: {error}", plan.spec))?;
+    let mut tokens: Vec<&str> = plan.configs.iter().map(|config| config.token).collect();
+    if let Some(certificates) = plan.every_set {
+        tokens.push(every_set::TOKEN);
+        let answer = fanout::run_every_set_witness(
+            &index,
+            modes,
+            Path::new(plan.outdir),
+            Path::new(certificates),
+            report,
+        )
+        .map_err(|error| format!("{}: {error}", plan.spec))?;
+        answers.push(answer);
+    }
     let mut lines: Vec<String> = Vec::with_capacity(answers.len());
-    for (config, answer) in plan.configs.iter().zip(answers) {
+    for (token, answer) in tokens.into_iter().zip(answers) {
         let failures: Vec<String> = answer
             .report
             .failures
@@ -1683,7 +1742,7 @@ fn witness_rules(plan: &WitnessPlan<'_>) -> Result<(), String> {
             .collect();
         lines.push(format!(
             "{{\"config\":{},\"rules\":{},\"witnessed\":{},\"guards\":{},\"failures\":[{}]}}",
-            json_string(config.token),
+            json_string(token),
             answer.report.rules,
             answer.report.witnessed,
             answer.report.guards,
@@ -2363,6 +2422,49 @@ mod tests {
             ])
             .is_none()
         );
+    }
+
+    /// `--rules=every-set` holds a replay to the one table and names no other, and `witness-rules` takes the table beside its configurations or alone, with its certificates.
+    #[test]
+    fn the_checks_of_the_table_every_set_are_asked_for_by_name() {
+        let rules = |words: &[&str]| {
+            let mut arguments = owned(&["spec.json", "out", "--configs=default", "--max-length=4"]);
+            arguments.extend(owned(words));
+            plan_replay(&arguments).map(|plan| plan.rules)
+        };
+        assert_eq!(rules(&[]), Some(fanout::ReplayRules::Own));
+        assert_eq!(
+            rules(&["--rules=every-set"]),
+            Some(fanout::ReplayRules::EverySet)
+        );
+        for refused in ["--rules=", "--rules=default", "--rules=own"] {
+            assert_eq!(rules(&[refused]), None, "{refused}");
+        }
+        assert_eq!(rules(&["--rules=every-set", "--rules=every-set"]), None);
+
+        let witnessed = |words: &[&str]| {
+            let mut arguments = owned(&["spec.json", "out"]);
+            arguments.extend(owned(words));
+            plan_witness(&arguments)
+                .map(|plan| (plan.configs.len(), plan.every_set.map(str::to_owned)))
+        };
+        let (own, every) = ("--certificates=default=a", "--certificates=every-set=b");
+        let table = Some("b".to_owned());
+        assert_eq!(witnessed(&["--configs=default", own]), Some((1, None)));
+        assert_eq!(
+            witnessed(&["--configs=default", own, every, "--every-set"]),
+            Some((1, table.clone()))
+        );
+        assert_eq!(witnessed(&["--every-set", every]), Some((0, table)));
+        for refused in [
+            &["--every-set"][..],
+            &["--every-set", own],
+            &[every],
+            &["--configs=default", own, every],
+            &["--configs=default", own, "--every-set"],
+        ] {
+            assert_eq!(witnessed(refused), None, "{refused:?}");
+        }
     }
 
     /// `--cache-stats` is accepted by the table build and the string replay, independently of `--timings`; the case replay rejects it.

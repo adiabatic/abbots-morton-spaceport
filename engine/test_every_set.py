@@ -139,3 +139,79 @@ def test_a_table_short_of_the_rules_for_one_copy_is_caught(spec, built, tmp_path
     for config, agrees in (("default", True), ("ss05", False)):
         walked = walk(built, tmp_path, config, rows, context_of(spec, built, config))
         assert (walked.returncode == 0) is agrees, f"{config}: {walked.stderr[:2000]}"
+
+
+BUILT = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07")
+UNBUILT = [config for config in COMBINATIONS if config not in BUILT]
+
+
+def replay(spec, tables, configs) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            str(kernel_exec.BINARY),
+            "replay-strings",
+            str(kernel_exec._spec_dump(spec)),
+            str(tables),
+            "--rules=every-set",
+            f"--configs={','.join(configs)}",
+            "--max-length=4",
+            "--threads=2",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=kernel_exec.TIMEOUT,
+    )
+
+
+def test_the_original_spec_agrees_with_the_one_table_under_every_combination(spec, built):
+    """Each combination's texts settle over the rune files as written, and the one table gives every letter the same cell."""
+    walked = replay(spec, built, COMBINATIONS)
+    assert walked.returncode == 0, walked.stderr[:2000]
+    answers = {answer["config"]: answer for answer in map(json.loads, walked.stdout.splitlines())}
+    assert list(answers) == COMBINATIONS
+    assert all(answer["texts"] > 0 and answer["windows"] > 0 for answer in answers.values())
+    assert answers["ss03+ss04+ss07"]["texts"] < answers["ss03+ss04"]["texts"] < answers["default"]["texts"]
+
+
+def test_a_rule_only_a_combination_needs_is_found_missing(spec, built, tmp_path):
+    """·Owe's rule before ·Fee and ·Tea's copy for ss03 is the only one that lets ss07 and ss03 act together. No configuration with a table of its own misses it."""
+    lines = (built / f"settlement-{TOKEN}.tsv").read_text().splitlines(keepends=True)
+    needed = [
+        line
+        for line in lines[2:]
+        if (cells := line.split("\t"))[0] == "qsOwe@ss07"
+        and cells[2] == "qsFee"
+        and "qsTea@ss03" in cells[3].split(" ")
+    ]
+    assert needed
+    (tmp_path / f"settlement-{TOKEN}.tsv").write_text("".join(line for line in lines if line not in needed))
+    assert replay(spec, tmp_path, BUILT).returncode == 0
+    walked = replay(spec, tmp_path, UNBUILT)
+    assert walked.returncode != 0
+    assert "replay disagreement" in walked.stderr
+    assert "@" not in walked.stderr
+
+
+def test_every_rule_of_the_one_table_fires_on_its_certificate(spec, built, tmp_path):
+    """The certificates are settled over the spec derived from the rune files, where one text can hold two copies of ·Tea."""
+    certificates = head_of(built, TOKEN)["certificates"]
+    listed = tmp_path / "certificates.tsv"
+    listed.write_text("".join("\t".join(tokens) + "\n" for tokens in certificates))
+    checked = subprocess.run(
+        [
+            str(kernel_exec.BINARY),
+            "witness-rules",
+            str(kernel_exec._spec_dump(spec)),
+            str(built),
+            "--every-set",
+            f"--certificates={TOKEN}={listed}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=kernel_exec.TIMEOUT,
+    )
+    assert checked.returncode == 0, checked.stderr[:2000]
+    (answer,) = map(json.loads, checked.stdout.splitlines())
+    assert answer["config"] == TOKEN
+    assert answer["failures"] == []
+    assert answer["witnessed"] == answer["rules"] == len(certificates)

@@ -2,12 +2,15 @@
 //!
 //! The walk forms ligatures and keys each window as [`crate::walk`] describes, the conformance sweep's way. A rule's input slot reads the formed token's raw label, or after a ZWNJ the ZWNJ lock's locked name, and its other five slots read the window's key.
 //!
+//! A walk can hold a combination of the stylistic sets to the table `every-set` ([`Replay::against_every_set`], [`crate::every_set`]) instead of to a table of its own. The original spec settles its texts with the combination's sets on, and only the lookup in the rules reads a letter under its copy's name, so the derivation that produced the table has no part in what it is held to. Its text set takes a group of letters for each of its sets ([`crate::every_set::text_groups`]) and leaves out the texts a smaller combination answers for.
+//!
 //! The walk is partitioned by last symbol. With no last symbol given, each symbol of the alphabet in turn is a unit: the texts ending in it, lengths 1 through the maximum, in the order a walk narrowed to that symbol walks them. Within a unit each window key is settled once and every later occurrence is a memo lookup, and after each unit the walk releases its memo and its engine's memos, so it holds one unit's memos at a time. A window whose key can recur in a text ending in another symbol stays in a side memo that the unit releases leave alone, so no window is settled twice and a walk's window count is its count of distinct windows. The key alone decides that at the window's first settle ([`crate::walk::Walk::crosses`]): a window crosses units when a boundary in its rights, or four letters there, leave room for another raw token within the maximum length, a superset of the windows that do cross. When the text set sets a ceiling, the walk also clears its memos, the side memo with them, before any text that could exceed it. A window met again after a ceiling release is settled again with the same result, because every memo here is a pure cache and a left label names one left state. A miss costs one engine call in the same process, with no batched round trip and no shaper, which is why walking every text is affordable here and not in Python. The cost still grows with the number of distinct raw windows, which is the alphabet size to the power of the maximum length, so each build walks to the conformance sweep's maximum length (`run_build.REPLAY_MAX_LENGTH`) and deeper walks belong to the periodic sweep. Under the window locality rule, a rune edit needs only the texts naming an edited family or a rune whose records read one, so `run_build` passes those families and the walk skips every other text. A walk can also be narrowed to the texts ending in one alphabet symbol ([`TextSet::last`]), one unit with no unit release, which is how the deep replay (`engine/tools/deep_replay.py`) runs in units of one configuration and one last symbol.
 
 use std::rc::Rc;
 
 use crate::engine::{CacheSize, EngineModes};
-use crate::fixpoint::resident_kb;
+use crate::every_set;
+use crate::fixpoint::{locked_glyph_name, resident_kb};
 use crate::fold::Rule;
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
@@ -15,7 +18,7 @@ use crate::model::Sym;
 use crate::types::{RightToken, TokenKind};
 use crate::walk::{Labels, Walk, WindowKey, spell_text, spell_window};
 
-/// One configuration's walk totals: the texts walked, the window settles made and checked, and the texts the family filter left out. `windows` counts each distinct window once, unit releases and the side memo notwithstanding, on a walk that never releases its memos under a ceiling, and again each time a window is met after a ceiling release.
+/// One configuration's walk totals: the texts walked, the window settles made and checked, and the texts the families and the groups left out. `windows` counts each distinct window once, unit releases and the side memo notwithstanding, on a walk that never releases its memos under a ceiling, and again each time a window is met after a ceiling release.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub texts: u64,
@@ -26,12 +29,14 @@ pub struct Report {
 /// How many disagreements a walk names before it stops: enough to show a pattern while keeping the error message short.
 const NAMED_DISAGREEMENTS: usize = 5;
 
-/// The texts one walk covers and the ceiling on its memos. The texts are every text of length 1 through `max_length` over the alphabet, narrowed to the texts ending in `last` when a symbol is given, and to the texts naming one of `families` when a set is given. With no `last`, the walk takes the texts one last symbol at a time, a unit each, in alphabet order.
+/// The texts one walk covers and the ceiling on its memos. The texts are every text of length 1 through `max_length` over the alphabet, narrowed to the texts ending in `last` when a symbol is given, to the texts naming one of `families` when a set is given, and to the texts naming a rune of each of `groups`. With no `last`, the walk takes the texts one last symbol at a time, a unit each, in alphabet order.
 #[derive(Clone, Copy, Debug)]
 pub struct TextSet<'a> {
     pub max_length: usize,
     pub families: Option<&'a [Sym]>,
-    /// The alphabet symbol every walked text ends in, or `None` for every last symbol. The walks over each symbol of the alphabet partition the texts between them, as the deep sweep's units do (`run_build_gates.sweep_units`) and as a walk with no `last` takes its units. A text the narrowing leaves out is not walked and not counted, so `skipped` counts only the texts ending in `last` that the family filter leaves out.
+    /// The groups a text names a rune of each of, a combination's sets' own ([`every_set::text_groups`]). None of them leaves nothing out.
+    pub groups: &'a [Vec<Sym>],
+    /// The alphabet symbol every walked text ends in, or `None` for every last symbol. The walks over each symbol of the alphabet partition the texts between them, as the deep sweep's units do (`run_build_gates.sweep_units`) and as a walk with no `last` takes its units. A text the narrowing leaves out is not walked and not counted, so `skipped` counts only the texts ending in `last` that the families and the groups leave out.
     pub last: Option<RightToken>,
     /// The most windows the walk keeps memoized, its memo and its side memo together, or one text's windows when the ceiling is below the maximum length. A text of `length` raw tokens settles at most `length` new windows, because formation only merges tokens, so before any text that could push the walk's memos past the ceiling, the walk releases them and its engine's memos. `None` never releases under a ceiling; the unit releases happen either way.
     pub memo_windows: Option<usize>,
@@ -43,6 +48,7 @@ impl<'a> TextSet<'a> {
         Self {
             max_length,
             families: None,
+            groups: &[],
             last: None,
             memo_windows: None,
         }
@@ -53,6 +59,7 @@ impl<'a> TextSet<'a> {
         Self {
             max_length,
             families: Some(families),
+            groups: &[],
             last: None,
             memo_windows: None,
         }
@@ -205,6 +212,8 @@ impl RuleIndex {
 pub struct Replay<'i> {
     walk: Walk<'i>,
     rules: RuleIndex,
+    /// For a walk held to the table `every-set`, the raw and the locked label of each letter whose copy the walk's sets pick, with the label the table's rules call it by. Empty for a walk held to its own configuration's table.
+    copies: HashMap<u32, u32>,
     /// In tests, every window the walk has settled, in the order it settled them: the six labels a rule reads at it and its record's id.
     #[cfg(test)]
     settled: Vec<([u32; 6], crate::types::SettledId)>,
@@ -232,6 +241,7 @@ impl<'i> Replay<'i> {
         Self {
             walk,
             rules,
+            copies: HashMap::default(),
             #[cfg(test)]
             settled: Vec::new(),
             disagreements: Vec::new(),
@@ -240,6 +250,29 @@ impl<'i> Replay<'i> {
             units: 0,
             cache_stats: None,
         }
+    }
+
+    /// A walk of the texts as `index`, the spec as it is written, settles them under `features`, over `rules`, the table `every-set`'s, whose input and right slots name a letter by its copy for those sets. A left slot and an outcome name a settled cell, which every copy shares.
+    pub fn against_every_set(
+        index: &'i SpecIndex,
+        features: Vec<Sym>,
+        modes: EngineModes,
+        rules: &[Rule],
+    ) -> Self {
+        let copies = every_set::copies_under(index, &features);
+        let mut replay = Self::new(index, features, modes, rules);
+        let labels = &mut replay.walk.labels;
+        for (rune, copy) in copies {
+            let raw = index.resolve(rune);
+            for (raw, copy) in [
+                (raw.to_owned(), copy.clone()),
+                (locked_glyph_name(raw), locked_glyph_name(&copy)),
+            ] {
+                let (raw, copy) = (labels.intern(&raw), labels.intern(&copy));
+                replay.copies.insert(raw, copy);
+            }
+        }
+        replay
     }
 
     /// Turns the `--cache-stats` diagnostic on for this walk, its lines reporting under `config`.
@@ -340,9 +373,12 @@ impl<'i> Replay<'i> {
         if alphabet.is_empty() {
             return Err("the spec models no letter with a code point and no boundary token, so there is nothing to walk".to_owned());
         }
-        let wanted = text_set
+        let wanted: Vec<Vec<bool>> = text_set
             .families
-            .map(|families| wanted_positions(self.walk.index, &alphabet, families));
+            .into_iter()
+            .chain(text_set.groups.iter().map(Vec::as_slice))
+            .map(|runes| wanted_positions(self.walk.index, &alphabet, runes))
+            .collect();
         let units: Vec<usize> = match text_set.last {
             Some(symbol) => vec![
                 alphabet
@@ -365,8 +401,8 @@ impl<'i> Replay<'i> {
                 let free = length - 1;
                 loop {
                     let named = wanted
-                        .as_ref()
-                        .is_none_or(|wanted| positions.iter().any(|position| wanted[*position]));
+                        .iter()
+                        .all(|wanted| positions.iter().any(|position| wanted[*position]));
                     if named {
                         if let Some(ceiling) = text_set.memo_windows
                             && self.walk.memo_windows() > 0
@@ -418,6 +454,7 @@ impl<'i> Replay<'i> {
         let Self {
             walk,
             rules,
+            copies,
             #[cfg(test)]
             settled,
             disagreements,
@@ -429,9 +466,24 @@ impl<'i> Replay<'i> {
         walk.walk_text_with(raw, formed, |labels, fresh| {
             report.windows += 1;
             let [right1, right2, right3, right4] = fresh.rights;
-            let predicted =
-                rules.predict(fresh.input, [fresh.left, right1, right2, right3, right4]);
+            let called = |label: u32| copies.get(&label).copied().unwrap_or(label);
+            let input = called(fresh.input);
+            let predicted = rules.predict(
+                input,
+                [
+                    fresh.left,
+                    called(right1),
+                    called(right2),
+                    called(right3),
+                    called(right4),
+                ],
+            );
             if predicted != fresh.outcome.label && disagreed.insert(fresh.key) {
+                let predicted = if predicted == input {
+                    fresh.input
+                } else {
+                    predicted
+                };
                 disagreements.push(format!(
                     "{} at position {} of {}: settlement says {}, rules say {}",
                     spell_window(index, labels, fresh.rune, fresh.left, fresh.rights),

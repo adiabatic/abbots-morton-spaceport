@@ -102,6 +102,55 @@ pub fn copy_label(rune: &str, sets: &[&str]) -> String {
     }
 }
 
+/// Every set that gives some rune a copy, in symbol order: the features the table `every-set` is built under.
+pub fn sets_of(index: &SpecIndex) -> Vec<Sym> {
+    let mut sets: Vec<Sym> = marker_features(index)
+        .into_iter()
+        .flat_map(|(_, features)| features)
+        .collect();
+    sets.sort_unstable();
+    sets.dedup();
+    sets
+}
+
+/// Each marker rune that is another copy than the bare rune with the sets `features` on, with that copy's name: what the table `every-set` calls the letters of a text the original spec settles under `features`.
+pub fn copies_under(index: &SpecIndex, features: &[Sym]) -> Vec<(Sym, String)> {
+    marker_features(index)
+        .into_iter()
+        .filter_map(|(rune, own)| {
+            let on: Vec<&str> = own
+                .iter()
+                .filter(|feature| features.contains(feature))
+                .map(|feature| index.resolve(*feature))
+                .collect();
+            (!on.is_empty()).then(|| (rune, copy_label(index.resolve(rune), &on)))
+        })
+        .collect()
+}
+
+/// For each of the sets `features`, the runes it gives a copy to, two sets with the same runes sharing one group. A text that names no rune of some group settles as it does without that set, because every record and unlock a set gates reads one of its own letters or [`derive`] refuses the spec, so the texts that name a rune of every group are the ones the combination alone answers for. A set that gives no rune a copy is an error, because no text is its own.
+pub fn text_groups(index: &SpecIndex, features: &[Sym]) -> Result<Vec<Vec<Sym>>, String> {
+    let markers = marker_features(index);
+    let mut groups: Vec<Vec<Sym>> = Vec::new();
+    for feature in features {
+        let group: Vec<Sym> = markers
+            .iter()
+            .filter(|(_, own)| own.contains(feature))
+            .map(|(rune, _)| *rune)
+            .collect();
+        if group.is_empty() {
+            return Err(format!(
+                "{} changes how no letter settles, so no text is a combination's for having it on",
+                index.resolve(*feature)
+            ));
+        }
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    Ok(groups)
+}
+
 /// Every subset of `features`, the smaller first and those of one size in list order, as `itertools.combinations` yields them.
 fn subsets(features: &[Sym]) -> Vec<Vec<Sym>> {
     let mut all: Vec<Vec<usize>> = vec![Vec::new()];
@@ -448,6 +497,30 @@ pub fn sets_note(index: &SpecIndex, runes: &[Sym]) -> Option<String> {
         .map(|(rune, on, off)| format!("{rune} {}", sets_text(on, off)))
         .collect();
     Some(format!("in a window no text holds: {}", letters.join(", ")))
+}
+
+/// `message` with each copy's name written as its letter and the sets it is the letter's copy for, in place: `qsTea with ss05`. It suits a rule, whose slots list several copies of one letter side by side, where [`spoken`]'s one note for the whole message would not say which is which.
+pub fn spoken_in_place(index: &SpecIndex, message: &str) -> String {
+    let mut out = message.to_owned();
+    let mut copies: Vec<(&str, String)> = index
+        .runes()
+        .iter()
+        .filter_map(|(name, _)| index.copy(*name).map(|copy| (*name, copy)))
+        .filter(|(_, copy)| !copy.sets.is_empty())
+        .map(|(name, copy)| {
+            let on: Vec<&str> = copy.sets.iter().map(|set| index.resolve(*set)).collect();
+            let letter = index.resolve(copy.bare);
+            (
+                index.resolve(name),
+                format!("{letter} with {}", on.join(" and ")),
+            )
+        })
+        .collect();
+    copies.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+    for (name, said) in copies {
+        out = out.replace(name, &said);
+    }
+    out
 }
 
 /// A message about the every-set spec as a reader of the rune files knows its letters: each marker copy's name is its letter's, and the sets that are on in the copies it named follow in parentheses. A message that names no copy comes back as it is, as does every message over another spec.
@@ -1375,6 +1448,44 @@ mod tests {
     #[test]
     fn a_text_settles_over_the_copies_as_it_does_under_its_sets() {
         assert_eq!(settles_as_under_its_sets(&busy_letters(), 1500), 0);
+    }
+
+    /// A text that names no letter of one of its combination's sets settles as it does without that set, so leaving it out of the combination's texts ([`text_groups`]) leaves nothing unread.
+    #[test]
+    fn a_text_with_no_letter_of_a_set_settles_as_it_does_without_the_set() {
+        let index = index_of(&busy_letters());
+        let sets: Vec<Sym> = ["ss03", "ss04", "ss05", "ss07"]
+            .map(|set| sym(&index, set))
+            .to_vec();
+        let letters = typed(&index);
+        let mut draws = Draws(3);
+        let mut left_out = 0;
+        for on in subsets(&sets) {
+            for set in &on {
+                let without: Vec<Sym> = on.iter().copied().filter(|other| other != set).collect();
+                let group = text_groups(&index, &[*set]).expect("each set changes a letter");
+                let mut with = Walk::new(&index, on.clone(), EngineModes::default());
+                let mut without = Walk::new(&index, without, EngineModes::default());
+                for _ in 0..200 {
+                    let text = draws.text(&letters);
+                    let names = |token: &RightToken| {
+                        token.rune().is_some_and(|rune| group[0].contains(&rune))
+                    };
+                    if text.iter().any(names) {
+                        continue;
+                    }
+                    left_out += 1;
+                    assert_eq!(
+                        settled(&mut with, &text).ok(),
+                        settled(&mut without, &text).ok(),
+                        "{} for {}",
+                        spell_text(&index, &text),
+                        index.resolve(*set)
+                    );
+                }
+            }
+        }
+        assert!(left_out > 500, "{left_out} texts were compared");
     }
 
     /// ·May and ·Tea demand different joins of ·May·Tea, and ·May's resolve settles it under ss05 alone: the resolve reads the ·Tea on its right, which is known wherever two letters' records collide.

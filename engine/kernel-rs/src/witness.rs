@@ -6,6 +6,8 @@
 //!
 //! A certificate's tokens are rune names and the three boundary labels ([`crate::fixpoint::right_token_label`]). A ligature rune stands for its components, which the walk's formation forms back into it. A guard rule's certificate is `[GUARD_MARKER, source, tokens…]` ([`crate::certificate::guard_certificate`]): the rule exists only because `source`, another configuration, keeps a window live, so its tokens are settled under `source`'s features, each window is spelled in this configuration's labels ([`Spellings::translate`]), and this configuration's rules must fire the rule at some position.
 //!
+//! The table `every-set` is checked over the spec it was folded from, the one [`crate::every_set`] derives, with every set on, so its certificates name copies, and one certificate may name copies of a letter that no text holds together: a rule only such a window reaches is in the table, and has to fire on it. A failure names each copy as its letter and the sets it is for.
+//!
 //! The check is O(rules) walks of a few tokens each, through one walk a configuration and one more for each configuration its guard certificates name, each keeping every window it settles.
 
 use std::path::Path;
@@ -13,6 +15,7 @@ use std::path::Path;
 use crate::certificate::GUARD_MARKER;
 use crate::crossconfig::Spellings;
 use crate::engine::EngineModes;
+use crate::every_set;
 use crate::fold::{Rule, first_match, rule_repr, rules_by_input};
 use crate::hash::HashMap;
 use crate::index::SpecIndex;
@@ -115,16 +118,22 @@ pub fn check(
     let mut walks: HashMap<usize, Walk<'_>> = HashMap::default();
     let mut formed: Vec<RightToken> = Vec::new();
     for (position, (rule, certificate)) in rules.iter().zip(certificates).enumerate() {
-        let named = format!("{config} rule {position} ({})", rule_repr(rule));
+        let failed = |why: String| {
+            format!(
+                "{config} rule {position} ({}): {}",
+                every_set::spoken_in_place(index, &rule_repr(rule)),
+                every_set::spoken(index, &why)
+            )
+        };
         let (source, tokens, guard) = match certificate.split_first() {
             Some((marker, rest)) if marker == GUARD_MARKER => {
                 let source = rest
                     .first()
                     .and_then(|token| configs.iter().position(|(other, _)| other == token));
                 let Some(source) = source else {
-                    report.failures.push(format!(
-                        "{named}: its guard certificate {certificate:?} names no configuration this check was given"
-                    ));
+                    report.failures.push(failed(format!(
+                        "its guard certificate {certificate:?} names no configuration this check was given"
+                    )));
                     continue;
                 };
                 (source, &rest[1..], true)
@@ -134,9 +143,9 @@ pub fn check(
         let raw = match raw_tokens(index, tokens) {
             Ok(raw) => raw,
             Err(error) => {
-                report.failures.push(format!(
-                    "{named}: its certificate {tokens:?} does not render as text ({error})"
-                ));
+                report.failures.push(failed(format!(
+                    "its certificate {tokens:?} does not render as text ({error})"
+                )));
                 continue;
             }
         };
@@ -144,10 +153,10 @@ pub fn check(
             .entry(source)
             .or_insert_with(|| Walk::new(index, configs[source].1.to_vec(), modes));
         if let Err(error) = walk.walk_text(&raw, &mut formed) {
-            report.failures.push(format!(
-                "{named}: the engine refused its certificate {:?} ({error})",
+            report.failures.push(failed(format!(
+                "the engine refused its certificate {:?} ({error})",
                 spell_text(index, &raw)
-            ));
+            )));
             continue;
         }
         let fired: Vec<Option<usize>> = walk
@@ -178,11 +187,11 @@ pub fn check(
                 .iter()
                 .map(|rule| rule.map_or_else(|| "none".to_owned(), |rule| rule.to_string()))
                 .collect();
-            report.failures.push(format!(
-                "{named}: its certificate {:?}{under} fires rules [{}] and never this one",
+            report.failures.push(failed(format!(
+                "its certificate {:?}{under} fires rules [{}] and never this one",
                 spell_text(index, &raw),
                 listed.join(", ")
-            ));
+            )));
         }
     }
     report
