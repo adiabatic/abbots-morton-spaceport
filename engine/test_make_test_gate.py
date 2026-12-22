@@ -130,6 +130,15 @@ def test_the_font_suite_pool_names_itself_in_the_childs_environment(green_store,
     assert ct.POOL_UNIT_ENV not in os.environ
 
 
+def test_the_recorded_suite_ignores_options_left_in_the_environment(green_store, monkeypatch):
+    """A `PYTEST_ADDOPTS="-k …"` exported for a hand run would have the wrapper run a few tests and record a green for all of them."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k one_test")
+    _fingerprints(monkeypatch, ["fp-2", "fp-2"])
+    _, envs = _pytest_stub(monkeypatch, returncode=0)
+    assert mtg.main([]) == 0
+    assert not envs[0]["PYTEST_ADDOPTS"]
+
+
 def test_a_green_run_files_a_green_check(green_store, monkeypatch):
     """The check line uses the name the cycle uses for this check and carries the spawned argv and the elapsed seconds. It has no `run` field because no cycle started this invocation."""
     _fingerprints(monkeypatch, ["fp-2", "fp-2"])

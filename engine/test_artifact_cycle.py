@@ -3423,6 +3423,7 @@ def test_the_engine_suite_names_its_pool_to_its_own_child(monkeypatch):
 
     assert rc == 0
     assert seen["gate:engine-contracts"] == {
+        "PYTEST_ADDOPTS": "",
         "AMS_POOL_UNIT": "engine-contracts",
         "PYTEST_XDIST_AUTO_NUM_WORKERS": str(plan.contracts_workers),
     }

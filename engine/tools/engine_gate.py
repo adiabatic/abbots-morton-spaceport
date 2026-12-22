@@ -8,7 +8,7 @@ A run that spawns the suite holds the machine's gate lock (`artifact_cycle.gate_
 
 AMS_RUN_PYRIGHT is passed to the spawned suite in its environment, and the root conftest runs pyright beside the suite (`engine.tools.pyright_gate`); a pyright failure fails this run through `classify_engine_suite_output`.
 
-AMS_POOL_UNIT (`POOL_UNIT_ENV`) names the contracts pool (`POOL_UNIT`). It makes the suite's xdist controller append a kind:"pool" line with every worker's peak RSS to the cycle-timings journal, which is the figure `make job-costs` reports for this suite. The name is set only in a copy of the environment, so nothing spawned after the suite inherits it.
+AMS_POOL_UNIT (`POOL_UNIT_ENV`) names the contracts pool (`POOL_UNIT`). It makes the suite's xdist controller append a kind:"pool" line with every worker's peak RSS to the cycle-timings journal, which is the figure `make job-costs` reports for this suite. The name is set only in a copy of the environment, so nothing spawned after the suite inherits it. PYTEST_ADDOPTS is emptied there (`artifact_cycle.WHOLE_SUITE_ENV`), so the green covers every test the selection asked for.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ if str(ROOT) not in sys.path:
 
 from engine.tools import contracts_closure
 from engine.tools.artifact_cycle import (
+    WHOLE_SUITE_ENV,
     classify_engine_suite_output,
     contracts_argv,
     gate_lock,
@@ -80,7 +81,7 @@ def _run_selection(run: contracts_closure.ContractsRun) -> int:
     argv = contracts_argv()
     contracts_closure.start_run(run)
     print(f"make test-engine: contracts lane — {run.selection.describe()}")
-    suite_env = {**os.environ, POOL_UNIT_ENV: POOL_UNIT}
+    suite_env = {**os.environ, **WHOLE_SUITE_ENV, POOL_UNIT_ENV: POOL_UNIT}
     started = time.perf_counter()
     try:
         returncode, stdout = _run_suite(argv, suite_env)

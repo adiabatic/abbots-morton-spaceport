@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 from engine.tools import cycle_paths
 from engine.tools.artifact_cycle import (
+    WHOLE_SUITE_ENV,
     gate_lock,
     make_test_closure_fingerprint,
     make_test_skippable,
@@ -100,7 +101,7 @@ def _run(before: str | None, recorded: dict | None) -> int:
     """Run the suite under the gate lock, and record its green when the closure held still while it ran."""
     started = time.perf_counter()
     returncode = subprocess.run(
-        PYTEST_ARGV, cwd=ROOT, env={**os.environ, POOL_UNIT_ENV: POOL_UNIT}
+        PYTEST_ARGV, cwd=ROOT, env={**os.environ, **WHOLE_SUITE_ENV, POOL_UNIT_ENV: POOL_UNIT}
     ).returncode
     _record(make_test_result(returncode), argv=PYTEST_ARGV, elapsed_s=time.perf_counter() - started)
     if returncode != 0:

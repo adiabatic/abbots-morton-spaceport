@@ -269,6 +269,10 @@ def contracts_green() -> Path:
     return cycle_paths.ENGINE_CONTRACTS_GREEN
 
 
+# What a run that records a green sets over its suite's environment. pytest adds PYTEST_ADDOPTS to its command line, so a `-k` or `-x` left there from a hand run would leave tests out, and their green would vouch for the whole suite.
+WHOLE_SUITE_ENV = {"PYTEST_ADDOPTS": ""}
+
+
 def contracts_argv() -> list[str]:
     """Return the contracts suite's argv with its selection and sidecar paths beside the green record. `-n auto` uses the cores available to this process or the cycle's explicit worker override; the suite reports its slowest tests in its own log. `--tb=short` keeps each failure's test name, worker and exception in the step log, and `--show-capture=no` keeps out what the test printed, because the step's output goes through line readers (`console.CycleConsole` and `classify_engine_suite_output`) that judge a line by how it starts, so a captured line would pass for their own. `--code-highlight=no` keeps pygments out of the traceback, because under `FORCE_COLOR` its deprecation warnings on Python 3.15 flood the log."""
     argv = [
@@ -3665,6 +3669,7 @@ def _run_cycle(
                 _spawn_with_env(
                     spawn,
                     {
+                        **WHOLE_SUITE_ENV,
                         "AMS_POOL_UNIT": "engine-contracts",
                         "PYTEST_XDIST_AUTO_NUM_WORKERS": str(plan.contracts_workers),
                     },

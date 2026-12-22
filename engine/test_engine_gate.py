@@ -148,6 +148,15 @@ def test_the_lane_names_its_pool_on_its_own_child(green_store, monkeypatch):
     assert spawned[0][1][rg.POOL_UNIT_ENV] == "engine-contracts"
 
 
+def test_the_lane_ignores_options_left_in_the_environment(green_store, monkeypatch):
+    """A `PYTEST_ADDOPTS="-k …"` exported for a hand run would have the wrapper run a few tests and record a green for the whole lane."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k one_test")
+    _fingerprints(monkeypatch, ["c-1"] * 2)
+    spawned = _suite_stub(monkeypatch, (0, ""))
+    assert rg.main([]) == 0
+    assert not spawned[0][1]["PYTEST_ADDOPTS"]
+
+
 def test_pyright_is_passed_to_the_spawned_lane(green_store, monkeypatch):
     monkeypatch.setenv(rg.PYRIGHT_ENV, "1")
     _fingerprints(monkeypatch, ["c-1"] * 2)
