@@ -2,14 +2,14 @@
 //!
 //! - **The glyphs.** The rune records, each under the key the compile files it by, a `qs` glyph's name with `.prop` after it and any other name as it is, a later record of one key replacing an earlier one, with `space` (7 pixels wide) and `uni200C` (0 wide) when no rune record has their key, as the compile adds them. Each takes its key's proportional name: a key that ends in `.prop`, or holds `.prop.`, names the glyph its key less that `.prop`, in place of the record its plain key names, and every other key names itself. So a `qs` rune record's glyph is named as the record, and the glyph of one the request names `a.prop` is `a`; of two rune records' proportional keys that name one glyph the later in the merged records is kept, as the compile keeps it. In the whole Senior, before them, the glyph-file records under their proportional names, by the same rule; a name a rune record's glyph takes, or a rune record's key less the `.prop` it ends in, is left to the rune record, which stands where a proportional glyph-file record of the glyph's name stood, and a rune record keyed as a glyph-file record the compile keeps takes that record's place in the merged records, before the rune records with no such place, whatever the request's order; and a record that is null, which the compile refuses, is left out, though a null proportional record still takes its name from the plain one. Two proportional keys of glyph-file records that name one glyph are refused, since the compile keeps only the later. `.notdef` is always there.
 //! - **Advances.** `.notdef` is 7 pixels wide and `space` is its record's `advance_width`. Every other glyph draws its bitmap, or, for a composite (a record with `base` and no bitmap row), the canvas its base's own bitmap and its `top` and then its `bottom` accent compose to: a part being the glyph its name with `.prop` after it names when there is one (a `x.prop.prop` key names `x.prop`), each accent sits on the base's `top_mark_y` or `bottom_mark_y`, moved by the `base_y_adjust` of the combining mark whose bitmap is the accent's (one YAML node), and the canvas runs from the lower of the two drawings' bottoms to the higher of their tops, as wide as the wider; a base that is itself a composite gives its own bitmap, which it lacks. A glyph whose drawing has no row is its `advance_width` in pixels, or 7 pixels when it gives none. A drawn glyph is its `advance_width` in pixels, or its drawing's width plus a blank pixel each side, less one pixel, the Senior tightening, for a Quikscript glyph (one whose name before its first `.` starts with `qs` or `uniE6`). An advance is a whole number of pixels: any other `advance_width` is refused.
-//! - **The cmap.** `space` at U+0020, and each glyph at the code point its name stands for ([`code_point`]), a later glyph replacing an earlier one at one code point, but a glyph whose own name is still proportional (it ends in `.prop` or holds `.prop.`, as the glyph of a `x.prop.prop` key does), which is mapped at no code point, as the compile maps none: a rune's bare glyph, which is named as the rune, at the code point its rune file gives it, or at none for a rune of no code point; any other name of one character at that character, `uniXXXX` at U+XXXX, `uXXXXX` past U+FFFF at U+XXXXX, and a name the glyph-name map holds at its code point.
+//! - **The cmap.** `space` at U+0020, and each glyph at the code point its name stands for ([`code_point`]), but a glyph whose own name is still proportional (it ends in `.prop` or holds `.prop.`, as the glyph of a `x.prop.prop` key does), which is mapped at no code point, as the compile maps none: a rune's bare glyph, which is named as the rune, at the code point its rune file gives it, or at none for a rune of no code point; any other name of one character at that character, `uniXXXX` at U+XXXX, `uXXXXX` past U+FFFF at U+XXXXX, and a name the glyph-name map holds at its code point. Two glyphs at one code point are refused, as the compile refuses them.
 //! - **GDEF glyph classes.** Those of the `mark` feature the glyph data gives: each combining mark (`is_mark`) is class 3 (mark), and each glyph that is no mark, draws or gives an advance, and carries a mark anchor (`top_mark_y`, `bottom_mark_y`) of a side some mark sits on (a mark whose `y_offset` is 0 or more sits on top) is class 1 (base). No glyph is classed when there is no mark or no anchored glyph of either side, since no `mark` feature is written then. The feature text holds no `table GDEF` block, so the feature compiler infers the classes from mark classes and mark attachment lookups, and the rune features hold neither; it infers none from a ligature substitution, so no glyph is of class 2.
 //!
 //! A font of runes alone holds the rune records and no glyph-file record, at [`RUNES_ALONE_PIXEL_SIZE`] font units a pixel, and classes nothing.
 //!
 //! # What it refuses
 //!
-//! Each of these with a message naming the glyph and its glyph file relative to the request's `root`, in this order: among the merged glyph-file records in their order, a record that is neither null nor a mapping (`<file>: glyph <key> is a <type>, where a glyph record is a mapping`, the type named as Python names it, `an int`) and a second proportional key of one name (`<file>: glyph <key> and <file>: glyph <key> both name <name> in the proportional fonts, of which the compile keeps only the later; rename one`); then, among the glyph-file records and then the rune records, an `advance_width` that is no integer (`<file>: glyph <key>'s advance_width is <value>, where an advance is a whole number of pixels`, the value as Python's `repr` writes it, and for a rune record `the glyph chain` in the file's place and the record's name in the request in its key's). Data the compile itself refuses, a composite whose base or accent no record names among them, gets no advance here, so the compile's own message stands.
+//! Each of these with a message naming the glyph and its glyph file relative to the request's `root`, in this order: among the merged glyph-file records in their order, a record that is neither null nor a mapping (`<file>: glyph <key> is a <type>, where a glyph record is a mapping`, the type named as Python names it, `an int`) and a second proportional key of one name (`<file>: glyph <key> and <file>: glyph <key> both name <name> in the proportional fonts, of which the compile keeps only the later; rename one`); then, among the glyph-file records and then the rune records, an `advance_width` that is no integer (`<file>: glyph <key>'s advance_width is <value>, where an advance is a whole number of pixels`, the value as Python's `repr` writes it, and for a rune record `the glyph chain` in the file's place and the record's name in the request in its key's); then two glyphs at one code point (`<file>: glyph <key> and <file>: glyph <key> both stand for U+<code>, and the cmap maps a code point to one glyph`, a rune record named the same way). Data the compile itself refuses, a composite whose base or accent no record names among them, gets no advance here, so the compile's own message stands.
 //!
 //! The arithmetic is exact: an advance that does not fit the intent's 16 bits reaches [`super::RawIntent::parse`] as the number it is, which refuses it as it refuses a given intent's.
 
@@ -384,16 +384,23 @@ pub fn senior(
             origins.insert(name, held);
         }
     }
+    // A glyph's record as a refusal names it: its file, or the glyph chain for a rune record, and its key.
+    let placed = |name: &str| -> String {
+        match (origins.get(name), sources) {
+            (Some(origin), Some(sources)) if !origin.minted => format!(
+                "{}: glyph {}",
+                sources.file_of(origin.stated, root),
+                origin.stated
+            ),
+            (Some(origin), _) => format!("the glyph chain: glyph {}", origin.stated),
+            (None, _) => format!("the glyph chain: glyph {name}"),
+        }
+    };
     for (name, record) in &records.order {
         if let Advance::Other(value) = &record.advance {
-            let origin = origins[name.as_str()];
-            let file = match sources {
-                Some(sources) if !origin.minted => sources.file_of(origin.stated, root),
-                _ => "the glyph chain".to_owned(),
-            };
             return Err(format!(
-                "{file}: glyph {}'s advance_width is {value}, where an advance is a whole number of pixels",
-                origin.stated
+                "{}'s advance_width is {value}, where an advance is a whole number of pixels",
+                placed(name)
             ));
         }
     }
@@ -405,8 +412,15 @@ pub fn senior(
             Some(code) => *code,
             None => code_point(name, names).map(i64::from),
         };
-        if let (Some(code), None) = (code, proportional_name(name)) {
-            cmap.insert(code, name.clone());
+        if let (Some(code), None) = (code, proportional_name(name))
+            && let Some(other) = cmap.insert(code, name.clone())
+            && other != *name
+        {
+            return Err(format!(
+                "{} and {} both stand for U+{code:04X}, and the cmap maps a code point to one glyph",
+                placed(&other),
+                placed(name)
+            ));
         }
         if name == ".notdef" {
             continue;
@@ -459,7 +473,7 @@ mod tests {
             ("qsPea", 0xE650),
             ("space", 0x20),
             ("d.alt", 0xF020),
-            ("g.alt", 0xF020),
+            ("g.alt", 0xF021),
         ]
         .into_iter()
         .map(|(name, code)| (name.to_owned(), code))
@@ -562,12 +576,12 @@ mod tests {
         assert_eq!(advance("oacute"), Some(250));
     }
 
-    /// A rune record takes its name from a glyph-file record of it and comes after every glyph-file record, so it is the later glyph at a code point a glyph-file record also stands for, as the compile lays the glyph data out.
+    /// A rune record takes its name from a glyph-file record of it and comes after every glyph-file record, as the compile lays the glyph data out.
     #[test]
     fn a_rune_record_takes_its_name_and_comes_after_the_glyph_files() {
         let computed = intent(
             "rune-takes-name",
-            "  periodcentered: {bitmap: ['####']}\n  uni00B7: {bitmap: ['#']}\n",
+            "  periodcentered: {bitmap: ['####']}\n  uni00B8: {bitmap: ['#']}\n",
             &[minted("periodcentered", &["##"], None)],
             &[],
         )
@@ -576,7 +590,7 @@ mod tests {
             advances(&computed),
             [
                 (".notdef", 350),
-                ("uni00B7", 150),
+                ("uni00B8", 150),
                 ("periodcentered", 200),
                 ("space", 350),
                 ("uni200C", 0),
@@ -585,7 +599,44 @@ mod tests {
         assert_eq!(computed.cmap[&0xB7], "periodcentered");
     }
 
-    /// A rune record is filed under the key the compile files it by and takes that key's proportional name, as a glyph-file record does: a record the request names `a.prop` makes the glyph `a`, and one named `c.prop` or `e.prop` makes `c` or `e` in place of the rune record of the plain name, whichever comes first; `b.prop` makes `b` in place of the glyph-file record `b`; `d.prop.alt` makes `d.alt` in place of the glyph-file record `d.alt.prop`, where that record stood, before the glyph-file record `g.alt` that stands for the same code point, and a composite still names its base by that record's key, and leaves out the glyph-file record whose glyph its key names, `d.prop.alt`; and `space.prop` makes `space`, so no boundary `space` is added. The refusal of a rune record's advance names the record as the request does.
+    /// Two glyphs at one code point are refused, each named by its file and key or by the glyph chain, whichever of them the glyph-name map, a `uni` name, a rune's file or the seed of U+0020 puts there; a rune record in a glyph-file record's place is the one glyph.
+    #[test]
+    fn two_glyphs_at_one_code_point_are_refused() {
+        let pea = [minted("qsPea", &["#"], None)];
+        let refused = |name: &str, glyphs: &str, codepoints: &[(&str, Option<i64>)]| {
+            intent(name, glyphs, &pea, codepoints).unwrap_err()
+        };
+        assert_eq!(
+            refused(
+                "twice-by-rule",
+                "  e.prop: {bitmap: ['#']}\n  uni0065.prop: {bitmap: ['#']}\n",
+                &[]
+            ),
+            "store.yaml: glyph e.prop and store.yaml: glyph uni0065.prop both stand for U+0065, and the cmap maps a code point to one glyph"
+        );
+        assert_eq!(
+            refused(
+                "twice-by-the-rune-file",
+                "  d.alt: {bitmap: ['#']}\n",
+                &[("qsPea", Some(0xF020))]
+            ),
+            "store.yaml: glyph d.alt and the glyph chain: glyph qsPea both stand for U+F020, and the cmap maps a code point to one glyph"
+        );
+        assert_eq!(
+            refused("twice-at-space", "  uni0020: {bitmap: ['#']}\n", &[]),
+            "the glyph chain: glyph space and store.yaml: glyph uni0020 both stand for U+0020, and the cmap maps a code point to one glyph"
+        );
+        let replaced = intent(
+            "one-in-its-place",
+            "  qsPea: {bitmap: ['##']}\n",
+            &pea,
+            &[("qsPea", Some(0xE650))],
+        )
+        .unwrap();
+        assert_eq!(replaced.cmap[&0xE650], "qsPea");
+    }
+
+    /// A rune record is filed under the key the compile files it by and takes that key's proportional name, as a glyph-file record does: a record the request names `a.prop` makes the glyph `a`, and one named `c.prop` or `e.prop` makes `c` or `e` in place of the rune record of the plain name, whichever comes first; `b.prop` makes `b` in place of the glyph-file record `b`; `d.prop.alt` makes `d.alt` in place of the glyph-file record `d.alt.prop`, where that record stood, before the glyph-file record `g.alt`, and a composite still names its base by that record's key, and leaves out the glyph-file record whose glyph its key names, `d.prop.alt`; and `space.prop` makes `space`, so no boundary `space` is added. The refusal of a rune record's advance names the record as the request does.
     #[test]
     fn a_rune_record_takes_its_key_s_proportional_name() {
         let alone = senior(
@@ -649,7 +700,8 @@ mod tests {
                 (0x67, "g"),
                 (0xF0, "uni00F0"),
                 (0x200C, "uni200C"),
-                (0xF020, "g.alt"),
+                (0xF020, "d.alt"),
+                (0xF021, "g.alt"),
             ]
         );
         let rune = Minted {
@@ -698,7 +750,7 @@ mod tests {
         );
     }
 
-    /// `uniXXXX` stands for U+XXXX and `uXXXXX` for U+XXXXX past the BMP alone; a one-character name is its character; any other name is the glyph-name map's; a later glyph replaces an earlier one at one code point; and a rune's bare glyph maps where its rune file says, or nowhere.
+    /// `uniXXXX` stands for U+XXXX and `uXXXXX` for U+XXXXX past the BMP alone; a one-character name is its character; any other name is the glyph-name map's; and a rune's bare glyph maps where its rune file says, or nowhere.
     #[test]
     fn uni_and_u_names_stand_for_their_code_points() {
         let names = names();
@@ -728,7 +780,7 @@ mod tests {
         assert_eq!(code_point("u104500", &names), None);
         let computed = intent(
             "code-points",
-            "  A: {bitmap: ['#']}\n  uni00C0: {bitmap: ['#']}\n  u10450: {bitmap: ['#']}\n  u0041: {bitmap: ['#']}\n  uni00c0: {bitmap: ['#']}\n",
+            "  A: {bitmap: ['#']}\n  uni00C0: {bitmap: ['#']}\n  u10450: {bitmap: ['#']}\n  u0041: {bitmap: ['#']}\n  uni00c1: {bitmap: ['#']}\n",
             &[
                 minted("qsPea", &["#"], None),
                 minted("qsPea_qsTea", &["#"], None),
@@ -748,7 +800,8 @@ mod tests {
                 (0x20, "space"),
                 (0x41, "A"),
                 (0xB7, "periodcentered"),
-                (0xC0, "uni00c0"),
+                (0xC0, "uni00C0"),
+                (0xC1, "uni00c1"),
                 (0x200C, "uni200C"),
                 (0xE651, "qsPea"),
                 (0x10450, "u10450"),

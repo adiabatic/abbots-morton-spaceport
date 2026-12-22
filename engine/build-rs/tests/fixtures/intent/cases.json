@@ -185,8 +185,8 @@
     },
     {
       "name": "rules-rune-after-the-glyph-files",
-      "description": "a rune record takes its name from a glyph-file record of it and comes after every glyph-file record, so it is the later glyph at a code point a glyph-file record also stands for",
-      "store": "glyphs:\n  periodcentered: {bitmap: [\"####\"]}\n  uni00B7: {bitmap: [\"#\"]}\n",
+      "description": "a rune record takes its name from a glyph-file record of it and comes after every glyph-file record",
+      "store": "glyphs:\n  periodcentered: {bitmap: [\"####\"]}\n  uni00B8: {bitmap: [\"#\"]}\n",
       "names": null,
       "glyphs": [
         {
@@ -393,9 +393,9 @@
       }
     },
     {
-      "name": "store-code-points-by-rule-by-the-map-and-twice",
-      "description": "code points by rule, by the map and twice",
-      "store": "\nglyphs:\n  A: {bitmap: [\"#\"]}\n  uni0041: {bitmap: [\"##\"]}\n  uni00C5.prop: {bitmap: [\"###\"]}\n  Aring: {bitmap: [\"#\"]}\n  u1F600: {bitmap: [\"#\"]}\n  exclam: {bitmap: [\"#\"]}\n  exclam.alt: {bitmap: [\"#\"]}\n  dotlessi: {bitmap: [\"#\"]}\n",
+      "name": "store-code-points-by-rule-and-by-the-map",
+      "description": "code points by rule and by the map",
+      "store": "\nglyphs:\n  A: {bitmap: [\"#\"]}\n  uni0042: {bitmap: [\"##\"]}\n  uni00C6.prop: {bitmap: [\"###\"]}\n  Aring: {bitmap: [\"#\"]}\n  u1F600: {bitmap: [\"#\"]}\n  exclam: {bitmap: [\"#\"]}\n  exclam.alt: {bitmap: [\"#\"]}\n  dotlessi: {bitmap: [\"#\"]}\n",
       "names": null,
       "glyphs": [
         {
@@ -551,6 +551,31 @@
       "rune_codepoints": {}
     },
     {
+      "name": "refused-code-point-twice",
+      "description": "refused: two glyph-file records of other names stand for one code point",
+      "store": "glyphs:\n  e.prop: {bitmap: [\"#\"]}\n  uni0065.prop: {bitmap: [\"##\"]}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "refused-code-point-twice-with-a-rune",
+      "description": "refused: a glyph-file record of another name stands for a rune record's code point",
+      "store": "glyphs:\n  periodcentered: {bitmap: [\"####\"]}\n  uni00B7: {bitmap: [\"#\"]}\n",
+      "names": null,
+      "glyphs": [
+        {
+          "name": "periodcentered",
+          "bitmap": [
+            "##"
+          ],
+          "y_offset": 2,
+          "advance_width": null
+        }
+      ],
+      "rune_codepoints": {}
+    },
+    {
       "name": "refused-rune-advance",
       "description": "refused: a rune record's advance is a float, and the refusal names the glyph chain",
       "store": "glyphs:\n  a: {bitmap: [\"#\"]}\n",
@@ -631,9 +656,9 @@
     },
     {
       "name": "rules-proportional-rune-names-over-glyph-files",
-      "description": "rune records take their proportional names in place of the rune and glyph-file records of the plain names, `d.prop.alt` leaves out the glyph-file record its name less a `.prop` names and stands where the glyph-file record `d.alt.prop` stood, before `g.alt` at the one code point both names map to, a composite names its base by the glyph-file key the rune record replaces, and `space.prop` is the font's `space`",
+      "description": "rune records take their proportional names in place of the rune and glyph-file records of the plain names, `d.prop.alt` leaves out the glyph-file record its name less a `.prop` names and stands where the glyph-file record `d.alt.prop` stood, before `g.alt`, a composite names its base by the glyph-file key the rune record replaces, and `space.prop` is the font's `space`",
       "store": "glyphs:\n  b: {bitmap: [\"#\"]}\n  d.alt.prop: {bitmap: [\"#\"]}\n  d.prop.alt.prop: {bitmap: [\"#\"]}\n  uni00F0: {base: d.alt.prop}\n  g: {bitmap: [\"##\"]}\n  g.alt: {bitmap: [\"##\"]}\n",
-      "names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\nd.alt: 0xF020\ng.alt: 0xF020\n",
+      "names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\nd.alt: 0xF020\ng.alt: 0xF021\n",
       "glyphs": [
         {
           "name": "a.prop",

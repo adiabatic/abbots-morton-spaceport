@@ -34,7 +34,7 @@
 //!
 //! # Errors
 //!
-//! A request that is not what these docs describe, a file that cannot be read, a glyph file or glyph-name map [`crate::font_data`] refuses, a font [`crate::assembly`] refuses, a Latin kern rule [`crate::latin_fea`] refuses, a feature file [`crate::layout`] refuses (its first error by line and column), a lookup [`crate::pack_gsub`] refuses, a layout font read-fonts cannot read, and a table that cannot hold what it must exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
+//! A request that is not what these docs describe, a file that cannot be read, a glyph file or glyph-name map [`crate::font_data`] refuses, a font [`crate::assembly`] refuses, a Latin kern rule or a glyph's `kerning` name [`crate::latin_fea`] refuses, a feature file [`crate::layout`] refuses (its first error by line and column), a lookup [`crate::pack_gsub`] refuses, a layout font read-fonts cannot read, and a table that cannot hold what it must exit 1 with `ams-build: ` and a one-line message on stderr, and nothing on stdout.
 
 use std::fmt::Write as _;
 use std::time::Instant;

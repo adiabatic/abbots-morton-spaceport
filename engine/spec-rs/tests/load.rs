@@ -345,6 +345,68 @@ fn every_drawing_has_a_height_class() {
     );
 }
 
+/// A row holds `#` for ink and spaces, in every drawing the loader reads: a stance's, a `bitmaps:` sibling's, `mono`'s, a cosmetic set's and a kern glyph's. Any other character is refused at its row.
+#[test]
+fn a_pixel_is_ink_or_blank_in_every_drawing() {
+    let sibling = MINIMAL_RUNE.replace(
+        "    surface:\n",
+        "    bitmaps:\n      cut: {bitmap: [\"#\", \"#\", \"#\", \"#\", \"#\", \"1\"]}\n    surface:\n",
+    );
+    for (text, path, row) in [
+        (
+            MINIMAL_RUNE.replacen(
+                "    - \"#\"\n    - \"#\"\n",
+                "    - \"#\"\n    - \"$\"\n",
+                1,
+            ),
+            "stances.sole.bitmap[1]",
+            "$",
+        ),
+        (sibling, "stances.sole.bitmaps.cut.bitmap[5]", "1"),
+        (
+            format!(
+                "{MINIMAL_RUNE}mono:\n  bitmap: [\"#####\", \"#####\", \"##.##\", \"#####\", \"#####\", \"#####\"]\n"
+            ),
+            "mono.bitmap[2]",
+            "##.##",
+        ),
+        (
+            format!(
+                "{MINIMAL_RUNE}cosmetic:\n- {{feature: ss06, stance: sole, bitmap: [\"X\", \"#\", \"#\", \"#\", \"#\", \"#\"]}}\n"
+            ),
+            "cosmetic[0].bitmap[0]",
+            "X",
+        ),
+    ] {
+        let issue = it(&text).issue("required pattern");
+        assert_eq!(issue.path, path);
+        assert_eq!(
+            issue.message,
+            format!("'{row}' does not match required pattern '^[# ]*$'")
+        );
+        assert!(issue.file.ends_with("qsIt.yaml") && issue.line.is_some());
+    }
+
+    let registry = format!("{MINIMAL_REGISTRY}kern_glyphs: [period]\n");
+    let store = Store::new(&[("qsIt", MINIMAL_RUNE)], &registry);
+    let glyphs = |last: &str| {
+        let text = format!("glyphs:\n  period.prop:\n    bitmap:\n    - \"#\"\n    - \"{last}\"\n");
+        std::fs::write(store.root.join("punctuation.yaml"), text).unwrap();
+    };
+    glyphs("#");
+    store.spec();
+    glyphs("$");
+    let issue = store.issue("kern glyph");
+    assert_eq!(
+        (issue.path.as_str(), issue.line, issue.message.as_str()),
+        (
+            "glyphs.period.prop.bitmap[1]",
+            Some(5),
+            "the kern glyph 'period' has '$' in its row '$', where a pixel is `#` for ink or a space for blank"
+        )
+    );
+}
+
 #[test]
 fn a_rune_keeps_one_extend_record_per_shape() {
     let repeat = with_policy(

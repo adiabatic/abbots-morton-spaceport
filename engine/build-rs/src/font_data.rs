@@ -5,14 +5,14 @@
 //! A glyph file holds `---`-separated YAML documents, each a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. A document that is empty or null, and an empty mapping, hold nothing and are passed over; a document that is a list or any other scalar is refused, since the glyphs written under a stray `- ` would otherwise be lost from the font without a word. Within a file the last document that holds a `metadata` key decides the file's metadata, and one whose `metadata` is null or empty leaves the file with none, so the file does not replace an earlier file's. The files merge in the order given: the last file's metadata wins, and `glyphs` and the Latin `kerning` rules merge by name across documents and files, a later record replacing an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks (`engine/spec-rs/src/kern.rs`) and no font assembly reads, so they are passed over here.
 //!
 //! - `metadata`: [`Metadata`]'s fields, each a string or an integer as typed there, `version` a float written in `engine/tools/bump_version.py`'s X.YYY form (`17.009`), and `copyright_year` an integer.
-//! - `glyphs`: a glyph name to its record ([`GlyphDef`]), a mapping of `bitmap` (a list of strings, rows top first), `y_offset`, `advance_width`, `top_mark_y`, `bottom_mark_y`, `top_mark_x` and `bottom_mark_x` (integers), `base`, `top` and `bottom` (glyph names, a composite's parts), `is_mark` (a boolean), `base_x_adjust` and `base_y_adjust` (a base glyph name to an integer number of pixels), `mark_base_x_adjust` and `mark_base_y_adjust` (a base glyph name to a number), `kerning` (a list of Latin kern rule names) and `kern`.
+//! - `glyphs`: a glyph name to its record ([`GlyphDef`]), a mapping of `bitmap` (a list of strings, rows top first, `#` for ink and a space for blank), `y_offset`, `advance_width`, `top_mark_y`, `bottom_mark_y`, `top_mark_x` and `bottom_mark_x` (integers), `base`, `top` and `bottom` (glyph names, a composite's parts), `is_mark` (a boolean), `base_x_adjust` and `base_y_adjust` (a base glyph name to an integer number of pixels), `mark_base_x_adjust` and `mark_base_y_adjust` (a base glyph name to a number), `kerning` (a list of Latin kern rule names) and `kern`.
 //! - `kerning`: a Latin kern rule's name to the rule ([`KernRule`]).
 //!
 //! A bitmap keeps the identity of the YAML node it was read from ([`BitmapId`]), so an alias (`*GRAVE`) is the same bitmap as its anchor (`&GRAVE`), as PyYAML builds one list object for both: a composite finds a combining mark's adjustments through the spacing accent whose bitmap the mark aliases ([`crate::assembly`]).
 //!
 //! # What it refuses
 //!
-//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses a document that is a list or a scalar other than null, in the words the build's intent refuses one (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`, [`crate::readback_intent`]), and, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
+//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses a document that is a list or a scalar other than null, in the words the build's intent refuses one (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`, [`crate::readback_intent`]), and, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a bitmap row that holds a character other than `#` and a space, a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
 //!
 //! # The glyph-name map
 //!
@@ -24,6 +24,8 @@ use std::rc::Rc;
 use ams_spec::ordered::OrderedMap;
 use ams_spec::pyvalue::Value;
 use ams_spec::yaml::{Node, NodeData, compose, compose_all};
+
+use crate::outline::stray_pixel;
 
 /// The top-level keys a glyph file's document may hold.
 pub const GLYPH_FILE_KEYS: [&str; 4] = ["metadata", "glyphs", "kerning", "kern_groups"];
@@ -586,9 +588,17 @@ fn glyph_def(node: &Node, file: usize, name: &str) -> Result<GlyphDef, String> {
         let what = format!("glyph {name:?}'s `{key}`");
         match key {
             "bitmap" => {
+                let rows = strings(value, &what)?;
+                if let Some((index, problem)) = stray_pixel(&rows) {
+                    let row = match &value.data {
+                        NodeData::Sequence(items) => items[index].as_ref(),
+                        _ => value,
+                    };
+                    return Err(at(row, format!("{what} {problem}")));
+                }
                 glyph.bitmap = Some(Bitmap {
                     id: BitmapId::File(file, value.start),
-                    rows: Rc::new(strings(value, &what)?),
+                    rows: Rc::new(rows),
                 })
             }
             "y_offset" => glyph.y_offset = Some(integer(value, &what)?),
@@ -772,6 +782,14 @@ mod tests {
         assert_eq!(
             refused("glyphs:\n  a:\n    bitmap: [\"#\", 11]\n"),
             "3: an item of glyph \"a\"'s `bitmap` is an integer, not a string"
+        );
+        assert_eq!(
+            refused("glyphs:\n  a:\n    bitmap:\n      - \"##\"\n      - \"#1\"\n"),
+            "5: glyph \"a\"'s `bitmap` row 1, \"#1\", holds '1', where a pixel is `#` for ink or a space for blank"
+        );
+        assert_eq!(
+            refused("glyphs:\n  a:\n    bitmap: [\"#\\t\"]\n"),
+            "3: glyph \"a\"'s `bitmap` row 0, \"#\\t\", holds '\\t', where a pixel is `#` for ink or a space for blank"
         );
         assert_eq!(
             refused("glyphs:\n  a:\n    shape: round\n"),

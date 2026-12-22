@@ -6,7 +6,7 @@
 //!
 //! # The glyph order and the cmap
 //!
-//! `.notdef` and `space` come first, then every other glyph sorted by the code point its name stands for ([`crate::font_data::resolve_codepoint`]), or failing that its name's before the first `.` and the first `_`, or failing that after every glyph that has one, and then by name. The cmap maps `space` at U+0020 and every glyph but a `.prop` record whose name stands for a code point, a later glyph replacing an earlier one at the same code point. In Mono a Departure Mono glyph stands for the code point Departure Mono's cmap gives it in place of its name's, and no `.prop` record is a glyph of the font.
+//! `.notdef` and `space` come first, then every other glyph sorted by the code point its name stands for ([`crate::font_data::resolve_codepoint`]), or failing that its name's before the first `.` and the first `_`, or failing that after every glyph that has one, and then by name. The cmap maps `space` at U+0020 and every glyph but a `.prop` record whose name stands for a code point. In Mono a Departure Mono glyph stands for the code point Departure Mono's cmap gives it in place of its name's, and no `.prop` record is a glyph of the font. Two glyphs of the font at one code point are refused, since the cmap maps it to one of them and no text would reach the other: a glyph-file record beside another name of its character (`uni0065` beside `e`), two names the glyph-name map gives one code point, or a glyph of another name at U+0020. A record that takes another's name replaces it before the cmap is made, and is not a second glyph.
 //!
 //! # Outlines and metrics
 //!
@@ -14,7 +14,7 @@
 //!
 //! # What it refuses
 //!
-//! Each with its message: a drawn glyph whose rows are not all one width, or in Mono a Quikscript glyph with a row not five pixels wide; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, or whose base lacks the anchor its accent sits on; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
+//! Each with its message: a rune's glyph record whose bitmap holds a character other than `#` and a space (the glyph files' are refused as they are read, [`crate::font_data`]); two glyphs at one code point; an adjustment (`base_x_adjust`, `base_y_adjust`, `mark_base_x_adjust` or `mark_base_y_adjust`) for a base glyph of a name the font has no glyph of, on a record that is a glyph of the font, so in Mono, which draws no `.prop` record, on none of those; a drawn glyph whose rows are not all one width, or in Mono a Quikscript glyph with a row not five pixels wide; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, or whose base lacks the anchor its accent sits on; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -26,7 +26,7 @@ use crate::font_data::{
     Bitmap, BitmapId, FontSources, GlyphDef, GlyphNames, Metadata, base_glyph_name,
     is_proportional_glyph, resolve_codepoint,
 };
-use crate::outline::{Point, Rectangle, parse_row, rectangles, union_contours};
+use crate::outline::{Point, Rectangle, parse_row, rectangles, stray_pixel, union_contours};
 
 /// The font a compile makes: one of the two proportional fonts, or Mono, which bundles Departure Mono's glyphs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,13 +216,14 @@ pub fn proportional_records(glyphs: &OrderedMap<GlyphDef>) -> OrderedMap<GlyphDe
     prepared
 }
 
-/// The glyph order and the cmap, as the module docs' second section gives them: `departure` is each Departure Mono glyph's code point in Mono, and `mono` leaves the `.prop` records out of the glyph order.
+/// The glyph order and the cmap, as the module docs' second section gives them, or an error for two glyphs at one code point: `departure` is each Departure Mono glyph's code point in Mono, `bundled` whether a name is a glyph Mono takes from Departure Mono, which the error says since no glyph file holds it, and `mono` leaves the `.prop` records out of the glyph order.
 fn inventory<'g>(
     glyphs: &'g OrderedMap<GlyphDef>,
     names: &GlyphNames,
     departure: &'g [(String, u32)],
+    bundled: &dyn Fn(&str) -> bool,
     mono: bool,
-) -> (Vec<String>, BTreeMap<u32, String>) {
+) -> Result<(Vec<String>, BTreeMap<u32, String>), String> {
     let mut codepoints: HashMap<&str, u32> = glyphs
         .keys()
         .filter_map(|name| resolve_codepoint(name, names).map(|codepoint| (name, codepoint)))
@@ -262,11 +263,51 @@ fn inventory<'g>(
         if is_proportional_glyph(name) {
             continue;
         }
-        if let Some(&codepoint) = codepoints.get(name) {
-            cmap.insert(codepoint, name.to_owned());
+        if let Some(&codepoint) = codepoints.get(name)
+            && let Some(other) = cmap.insert(codepoint, name.to_owned())
+            && other != name
+        {
+            let clash = format!(
+                "the glyphs '{other}' and '{name}' both stand for U+{codepoint:04X}, and the cmap maps a code point to one glyph"
+            );
+            let (theirs, ours) = match (bundled(&other), bundled(name)) {
+                (true, false) => (other.as_str(), name),
+                (false, true) => (name, other.as_str()),
+                _ => {
+                    return Err(format!(
+                        "{clash}: leave one out, or correct the code point postscript_glyph_names.yaml gives its name"
+                    ));
+                }
+            };
+            return Err(format!(
+                "{clash}: '{theirs}' is Departure Mono's, which Mono takes whole and no glyph file holds, so key the record of '{ours}' as '{ours}.prop', which Junior and Senior draw and Mono does not, or leave it out"
+            ));
         }
     }
-    (order, cmap)
+    Ok((order, cmap))
+}
+
+/// Refuses an adjustment keyed by a name the font has no glyph of, which would move nothing: `glyphs` are the font's records, of which `mono` leaves the `.prop` ones out of the font.
+fn check_adjustments(glyphs: &OrderedMap<GlyphDef>, mono: bool) -> Result<(), String> {
+    fn names<T>(adjustments: &Option<Vec<(String, T)>>) -> impl Iterator<Item = &str> {
+        adjustments.iter().flatten().map(|(name, _)| name.as_str())
+    }
+    let drawn = |name: &str| !mono || !is_proportional_glyph(name);
+    for (name, glyph) in glyphs.iter().filter(|(name, _)| drawn(name)) {
+        let keyed = names(&glyph.base_x_adjust)
+            .map(|base| ("base_x_adjust", base))
+            .chain(names(&glyph.base_y_adjust).map(|base| ("base_y_adjust", base)))
+            .chain(names(&glyph.mark_base_x_adjust).map(|base| ("mark_base_x_adjust", base)))
+            .chain(names(&glyph.mark_base_y_adjust).map(|base| ("mark_base_y_adjust", base)));
+        for (field, base) in keyed {
+            if !(glyphs.contains_key(base) && drawn(base)) {
+                return Err(format!(
+                    "Glyph '{name}' adjusts for the base '{base}' in its `{field}`, and the font has no glyph of that name"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A glyph's pixels: rows top first, each filled or not.
@@ -472,6 +513,11 @@ pub fn assemble(
     bold: bool,
     departure: Option<&Departure>,
 ) -> Result<Assembled, String> {
+    for rune in runes {
+        if let Some((_, problem)) = stray_pixel(&rune.bitmap) {
+            return Err(format!("Glyph '{}' {problem}", rune.name));
+        }
+    }
     let (metadata, data) = glyph_data(variant, runes, sources);
     let glyphs = match (variant, departure) {
         (Variant::Mono, Some(departure)) => mono_records(data, departure),
@@ -485,12 +531,19 @@ pub fn assemble(
         }
     };
     let departure_codepoints = departure.map_or(&[][..], |departure| &departure.codepoints);
+    let bundled: HashSet<&str> = departure
+        .iter()
+        .flat_map(|departure| &departure.glyphs)
+        .map(|(name, _)| name.as_str())
+        .collect();
     let (order, cmap_names) = inventory(
         &glyphs,
         names,
         departure_codepoints,
+        &|name| bundled.contains(name),
         variant == Variant::Mono,
-    );
+    )?;
+    check_adjustments(&glyphs, variant == Variant::Mono)?;
     let pixel_width = metadata.pixel_size;
     let pixel_height = metadata.pixel_size;
     let mono_width = 7 * pixel_width;
@@ -824,11 +877,133 @@ mod tests {
         assert_eq!(font.metadata.version, 17.009);
     }
 
+    /// The sources of one glyph file's `glyphs` mapping, `glyphs` its body, with the metadata of a font of runes alone.
+    fn sources(glyphs: &str) -> FontSources {
+        let file = parse_glyph_file(&format!("glyphs:\n{glyphs}"), 0).unwrap();
+        FontSources {
+            metadata: Metadata::senior_default(),
+            glyphs: file.glyphs,
+            kerning: file.kerning,
+        }
+    }
+
+    /// Two glyphs of the font at one code point are refused, naming both and the code point: a second name of a character, two names the glyph-name map gives one code point, or a glyph beside `space` at U+0020. A record that takes another's name is not a second glyph, and a proportional record's plain name is not one in Mono.
+    #[test]
+    fn two_glyphs_at_one_code_point_are_refused() {
+        let space = "  space.prop: {advance_width: 7}\n";
+        let junior = |glyphs: &str, names: &GlyphNames| {
+            let sources = sources(&format!("{space}{glyphs}"));
+            assemble(Variant::Junior, &[], Some(&sources), names, false, None)
+        };
+        let problem = |one: &str, other: &str, code: &str| {
+            format!(
+                "the glyphs '{one}' and '{other}' both stand for {code}, and the cmap maps a code point to one glyph: leave one out, or correct the code point postscript_glyph_names.yaml gives its name"
+            )
+        };
+        assert_eq!(
+            junior(
+                "  e.prop: {bitmap: ['#']}\n  uni0065.prop: {bitmap: ['#']}\n",
+                &names()
+            )
+            .unwrap_err(),
+            problem("e", "uni0065", "U+0065")
+        );
+        assert_eq!(
+            junior("  uni0020: {bitmap: ['#']}\n", &names()).unwrap_err(),
+            problem("space", "uni0020", "U+0020")
+        );
+        let runes = [
+            rune("qsPea", &six_rows(), 0, None),
+            rune("qsTea", &six_rows(), 0, None),
+        ];
+        let mut one_code = names();
+        one_code.insert("qsTea".to_owned(), 0xE650);
+        assert_eq!(
+            assemble(Variant::Senior, &runes, None, &one_code, false, None).unwrap_err(),
+            problem("qsPea", "qsTea", "U+E650")
+        );
+        let one = junior(
+            "  acute: {bitmap: ['#']}\n  acute.prop: {bitmap: ['##']}\n",
+            &names(),
+        )
+        .unwrap();
+        assert_eq!(one.glyphs[usize::from(one.cmap[&0xB4])].name, "acute");
+
+        let keyed = sources("  acute: {bitmap: ['#']}\n  uni00B4.prop: {bitmap: ['##']}\n").glyphs;
+        let (order, cmap) = inventory(&keyed, &names(), &[], &|_| false, true).unwrap();
+        assert_eq!(order, [".notdef", "space", "acute"]);
+        assert_eq!(cmap[&0xB4], "acute");
+        // A Departure Mono glyph stands where Departure Mono's cmap puts it, whatever its name stands for.
+        let keyed = sources("  uni00B4: {bitmap: ['#']}\n  acute: {bitmap: ['#']}\n").glyphs;
+        let moved = [("acute".to_owned(), 0x2CA)];
+        let (_, cmap) = inventory(&keyed, &names(), &moved, &|name| name == "acute", true).unwrap();
+        assert_eq!((&*cmap[&0xB4], &*cmap[&0x2CA]), ("uni00B4", "acute"));
+        let met = [("acute".to_owned(), 0xB4)];
+        assert_eq!(
+            inventory(&keyed, &names(), &met, &|_| false, true).unwrap_err(),
+            problem("uni00B4", "acute", "U+00B4")
+        );
+        // One of the two is Departure Mono's, before the other in the font or after it.
+        for (first, second) in [("uni00B4", "acute"), ("acute", "uni00B4")] {
+            let keyed = sources(&format!(
+                "  {first}: {{bitmap: ['#']}}\n  {second}: {{bitmap: ['#']}}\n"
+            ))
+            .glyphs;
+            assert_eq!(
+                inventory(&keyed, &names(), &met, &|name| name == "acute", true).unwrap_err(),
+                format!(
+                    "the glyphs '{first}' and '{second}' both stand for U+00B4, and the cmap maps a code point to one glyph: 'acute' is Departure Mono's, which Mono takes whole and no glyph file holds, so key the record of 'uni00B4' as 'uni00B4.prop', which Junior and Senior draw and Mono does not, or leave it out"
+                )
+            );
+        }
+    }
+
+    /// An adjustment for a base the font has no glyph of is refused, naming the mark, the field and the base, whichever field holds it; in Mono only a record that is a glyph of the font is held to it.
+    #[test]
+    fn an_adjustment_for_no_glyph_of_the_font_is_refused() {
+        for (field, by) in [
+            ("base_x_adjust", "1"),
+            ("base_y_adjust", "1"),
+            ("mark_base_x_adjust", "0.5"),
+            ("mark_base_y_adjust", "0.5"),
+        ] {
+            let of = |base: &str| {
+                sources(&format!(
+                    "  space.prop: {{advance_width: 7}}\n  A.prop: {{bitmap: ['#']}}\n  uni0301.prop: {{bitmap: ['#'], is_mark: true, {field}: {{A: {by}, {base}: {by}}}}}\n"
+                ))
+            };
+            let junior = |sources: &FontSources| {
+                assemble(Variant::Junior, &[], Some(sources), &names(), false, None)
+            };
+            assert_eq!(
+                junior(&of("AA")).unwrap_err(),
+                format!(
+                    "Glyph 'uni0301' adjusts for the base 'AA' in its `{field}`, and the font has no glyph of that name"
+                )
+            );
+            // A record's key is not its glyph's name.
+            assert!(junior(&of("A.prop")).is_err());
+            assert!(junior(&of("space")).is_ok());
+            assert_eq!(check_adjustments(&of("AA").glyphs, true), Ok(()));
+        }
+    }
+
     #[test]
     fn what_the_compile_cannot_draw_is_refused_by_name() {
         let refused = |runes: Vec<RuneGlyph>| {
             assemble(Variant::Senior, &runes, None, &names(), false, None).unwrap_err()
         };
+        for stray in ["$ #", "1 #", ". #"] {
+            let mut rows = six_rows();
+            rows[2] = stray;
+            assert_eq!(
+                refused(vec![rune("qsPea", &rows, 0, None)]),
+                format!(
+                    "Glyph 'qsPea' row 2, {stray:?}, holds {:?}, where a pixel is `#` for ink or a space for blank",
+                    stray.chars().next().unwrap()
+                )
+            );
+        }
         assert_eq!(
             refused(vec![rune("qsPea", &["##", "#"], 0, None)]),
             "Glyph 'qsPea' has inconsistent row widths: [2, 1]"

@@ -1,22 +1,23 @@
 --- a/engine/build-rs/src/assembly.rs
 +++ b/engine/build-rs/src/assembly.rs
-@@ -485,12 +485,18 @@
-         }
-     };
-     let departure_codepoints = departure.map_or(&[][..], |departure| &departure.codepoints);
+@@ -536,13 +536,19 @@
+         .flat_map(|departure| &departure.glyphs)
+         .map(|(name, _)| name.as_str())
+         .collect();
 -    let (order, cmap_names) = inventory(
 +    let (order, mut cmap_names) = inventory(
          &glyphs,
          names,
          departure_codepoints,
+         &|name| bundled.contains(name),
          variant == Variant::Mono,
-     );
+     )?;
 +    if variant == Variant::Senior
 +        && let (Some(pea), Some(tea)) = (cmap_names.get(&0xE650).cloned(), cmap_names.get(&0xE652).cloned())
 +    {
 +        cmap_names.insert(0xE650, tea);
 +        cmap_names.insert(0xE652, pea);
 +    }
+     check_adjustments(&glyphs, variant == Variant::Mono)?;
      let pixel_width = metadata.pixel_size;
      let pixel_height = metadata.pixel_size;
-     let mono_width = 7 * pixel_width;

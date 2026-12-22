@@ -380,6 +380,28 @@ pub fn load_kern_glyphs(
         let definition = glyphs.get(&key).expect("the key names a record");
         let where_ = format!("glyphs.{key}");
         let rows = get(definition, "bitmap");
+        let stray = rows
+            .and_then(Value::as_list)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .find_map(|(index, row)| {
+                let row = row.as_str()?;
+                let stray = row.chars().find(|ch| !matches!(ch, '#' | ' '))?;
+                Some((index, row, stray))
+            });
+        if let Some((index, row, stray)) = stray {
+            context.error(
+                &format!("{where_}.bitmap[{index}]"),
+                format!(
+                    "the kern glyph {} has {} in its row {}, where a pixel is `#` for ink or a space for blank",
+                    str_repr(name),
+                    str_repr(&stray.to_string()),
+                    str_repr(row)
+                ),
+            );
+            continue;
+        }
         let drawn = match rows {
             Some(Value::List(rows)) => {
                 let texts: Option<Vec<&str>> = rows.iter().map(Value::as_str).collect();

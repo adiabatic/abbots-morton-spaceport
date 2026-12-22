@@ -1,7 +1,7 @@
 {
   "advances": {
     ".notdef": 350,
-    "uni00B7": 150,
+    "uni00B8": 150,
     "periodcentered": 200,
     "space": 350,
     "uni200C": 0
@@ -14,6 +14,10 @@
     [
       183,
       "periodcentered"
+    ],
+    [
+      184,
+      "uni00B8"
     ],
     [
       8204,

@@ -1007,12 +1007,63 @@ fn what_no_font_is_made_from_is_refused() {
     let mut row = request.clone();
     row["glyphs"][0]["bitmap"] = json!(["#  ", "#  ", "#  ", "###", "  #"]);
     assert!(refused(&row, "refused-rows").contains("Glyph 'qsPea' has 5 rows, expected 6 or 9"));
+    let mut stray = request.clone();
+    stray["glyphs"][0]["bitmap"] = json!(["#  ", "#  ", "#  ", "###", "  #", "  $"]);
+    assert_eq!(
+        refused(&stray, "refused-pixel"),
+        "ams-build: Glyph 'qsPea' row 5, \"  $\", holds '$', where a pixel is `#` for ink or a space for blank\n"
+    );
     let mut selected = request.clone();
     selected["variation_sequences"] = json!([[65025, [[58962, "qsGone"]]]]);
     assert!(refused(&selected, "refused-selector").contains("qsGone"));
     let mut layout = request.clone();
     layout["layout"] = json!({"copy": "tests/fixtures/compile/postscript_glyph_names.yaml"});
     assert!(refused(&layout, "refused-layout").contains("postscript_glyph_names.yaml"));
+}
+
+/// The `mono` case's request with one more glyph file, of the `glyphs` body `glyphs`, written under `target/test-scratch/compile/<directory>-files/`, and its outputs under `<directory>-out/`.
+fn mono_with(glyphs: &str, directory: &str) -> Value {
+    let file = scratch("compile", &format!("{directory}-files")).join("more.yaml");
+    std::fs::write(&file, format!("glyphs:\n{glyphs}")).expect("writable");
+    let out = scratch("compile", &format!("{directory}-out"));
+    let mut request = cases()["mono"].clone();
+    request["glyph_files"]
+        .as_array_mut()
+        .expect("a list")
+        .push(json!(file.to_str().expect("UTF-8")));
+    request["outputs"] = json!({
+        "regular": out.join("R.otf").to_str().expect("UTF-8"),
+        "bold": null
+    });
+    request
+}
+
+/// Compiles `request`, which must succeed.
+fn compiled(request: &Value, directory: &str) {
+    let path = scratch("compile", directory).join("request.json");
+    std::fs::write(&path, request.to_string()).expect("writable");
+    let output = compile(&["compile", path.to_str().expect("UTF-8")]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A plain record at a code point where Mono has a Departure Mono glyph of another name is refused, saying whose the other glyph is; keyed as the message says, it is no glyph of Mono and Mono compiles.
+#[test]
+fn a_glyph_at_a_code_point_departure_mono_draws_is_refused_in_mono() {
+    assert_eq!(
+        refused(
+            &mono_with("  uni0042: {bitmap: ['#']}\n", "mono-shared"),
+            "refused-mono-shared"
+        ),
+        "ams-build: the glyphs 'uni0042' and 'B' both stand for U+0042, and the cmap maps a code point to one glyph: 'B' is Departure Mono's, which Mono takes whole and no glyph file holds, so key the record of 'uni0042' as 'uni0042.prop', which Junior and Senior draw and Mono does not, or leave it out\n"
+    );
+    compiled(
+        &mono_with("  uni0042.prop: {bitmap: ['#']}\n", "mono-keyed"),
+        "mono-keyed",
+    );
 }
 
 /// A feature file the layout cannot be compiled from exits 1 with one line that names the cause, by the feature file's line and column where the feature compiler names one, and writes nothing, the feature file among it: a feature file that is not there, a glyph the font does not hold, a glyph class of no glyphs, and a Latin kern rule that names a glyph the font does not hold.

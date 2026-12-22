@@ -1,7 +1,7 @@
 //! The build's intent as read-back computes it ([`readback_intent`'s modules](../src/readback_intent/senior.rs)) held to the fonts this crate's compile writes, through the two command lines: a store is compiled (`ams-build compile`), and the font it wrote is read back (`ams-build readback`) against the intent computed from the same store (`intent_sources`), with no divergence of the intent's: no glyph the font holds or lacks, no advance, no cmap entry and no GDEF class that differs. The intent restates the compile's rules and reads none of its structures, so this is the one place the two statements meet, and what holds the intent to the compile: `tests/intent.rs` holds it to goldens of its own.
 //!
-//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back. [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: two whose glyph names reach no code point, and one with no mark, whose composite then lacks its accent. A document that is a list, which the intent refuses, is handed to the compile too, to hold that the compile refuses it in the same words.
-//! - [`STORES`] stores from a seeded generator ([`store`]), each a few glyph files of letters, accents, combining marks, composites, Quikscript glyphs and rune records, with proportional keys, aliased bitmaps, mark anchors and adjustments, and, in about one document in twelve, a null or empty `metadata`, in whichever of the store's files the document is: one that sorts after the fixtures' `metadata.yaml` (`store.yaml`, `zzz.yaml`), where the compile keeps that file's metadata and the intent follows it, or the one that sorts before it (`aaa.yaml`), where there is no earlier metadata to keep. A store the compile refuses is passed over, and one the intent refuses is one of two proportional keys of one name, of which the compile keeps the later and the intent refuses both. [`FLOORS`] holds the generator to reaching the rules: how many stores at least compile and hold, class a glyph in GDEF, compose a glyph, and name a rune record's glyph by its proportional name.
+//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back. [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: two whose glyph names reach no code point, and one with no mark, whose composite then lacks its accent. A document that is a list, which the intent refuses, is handed to the compile too, to hold that the compile refuses it in the same words, and so are the cases of two glyphs at one code point, which both refuse.
+//! - [`STORES`] stores from a seeded generator ([`store`]), each a few glyph files of letters, accents, combining marks, composites, Quikscript glyphs and rune records, with proportional keys, aliased bitmaps, mark anchors and adjustments, and, in about one document in twelve, a null or empty `metadata`, in whichever of the store's files the document is: one that sorts after the fixtures' `metadata.yaml` (`store.yaml`, `zzz.yaml`), where the compile keeps that file's metadata and the intent follows it, or the one that sorts before it (`aaa.yaml`), where there is no earlier metadata to keep. A store the compile refuses is passed over, unless it refuses two glyphs at one code point, which the intent must refuse too, and one the intent refuses is one of two proportional keys of one name, of which the compile keeps the later and the intent refuses both. [`FLOORS`] holds the generator to reaching the rules: how many stores at least compile and hold, hold two glyphs at one code point, class a glyph in GDEF, compose a glyph, and name a rune record's glyph by its proportional name.
 //!
 //! Each binary runs with its output in files and is killed past [`PROCESS_SECONDS`].
 
@@ -24,6 +24,8 @@ const FEATURES: &str = "# no rune features\n";
 const PROCESS_SECONDS: u64 = 60;
 /// The prefixes of the divergence lines the intent's checks write.
 const INTENT_LINES: [&str; 4] = ["advance:", "glyphs:", "cmap:", "GDEF:"];
+/// What the compile's and the intent's refusals of two glyphs at one code point both say before the code point.
+const SHARED: &str = "both stand for";
 /// The fixture cases the compile refuses, each with a phrase of its refusal.
 const COMPILE_REFUSES: [(&str, &str); 3] = [
     ("rules-advances", "reach no code point"),
@@ -36,9 +38,10 @@ const COMPILE_REFUSES: [(&str, &str); 3] = [
 /// The seed and the number of the generated stores.
 const SEED: u64 = 0x00D1_5EED;
 const STORES: usize = 300;
-/// The fewest of the generated stores that compile and are held, that class a glyph in GDEF, that hold a composite, and that have a rune record of a proportional name, each well under what the seed gives, so a generator that stops reaching a rule fails here.
+/// The fewest of the generated stores that compile and are held, that both sides refuse for two glyphs at one code point, that class a glyph in GDEF, that hold a composite, and that have a rune record of a proportional name, each well under what the seed gives, so a generator that stops reaching a rule fails here.
 const FLOORS: Floors = Floors {
     held: 120,
+    shared: 5,
     classed: 60,
     composed: 30,
     renamed: 60,
@@ -46,6 +49,7 @@ const FLOORS: Floors = Floors {
 
 struct Floors {
     held: usize,
+    shared: usize,
     classed: usize,
     composed: usize,
     renamed: usize,
@@ -239,6 +243,40 @@ fn a_document_that_is_a_list_is_refused_by_the_compile_and_the_intent_alike() {
     assert_eq!(refused, errors);
 }
 
+/// Two glyphs at one code point are refused by the compile, which writes no font, and by the intent, each naming both glyphs and the code point.
+#[test]
+fn two_glyphs_at_one_code_point_are_refused_by_the_compile_and_the_intent_alike() {
+    let fixtures = intent_fixtures();
+    for (name, glyphs, code) in [
+        ("refused-code-point-twice", ["e", "uni0065"], "U+0065"),
+        (
+            "refused-code-point-twice-with-a-rune",
+            ["uni00B7", "periodcentered"],
+            "U+00B7",
+        ),
+    ] {
+        let case = fixtures["cases"]
+            .as_array()
+            .expect("a list of cases")
+            .iter()
+            .find(|case| case["name"] == name)
+            .expect("the case");
+        let root = scratch("intent-compile", name);
+        let sources = intent_checkout(&fixtures, case, &root);
+        let refused = compile(&root, &sources).expect_err("the compile refuses the glyphs");
+        let font = root.join("Senior-Regular.otf");
+        assert!(!font.exists(), "the compile wrote a font");
+        let errors = read_back(&root, &font, &sources).expect_err("read-back refuses the glyphs");
+        for message in [&refused, &errors] {
+            assert!(
+                message.contains(&format!("{SHARED} {code}"))
+                    && glyphs.iter().all(|glyph| message.contains(glyph)),
+                "{name}: {message}"
+            );
+        }
+    }
+}
+
 /// SplitMix64: a small generator whose sequence the seed fixes.
 struct Rng(u64);
 
@@ -377,6 +415,18 @@ fn written(rng: &mut Rng, key: &str) -> String {
     }
 }
 
+/// The name of a glyph a mark adjusts for, which the compile holds to be a glyph of the font: the glyph of one of the `bases` a composite may be drawn on four times in five, and of any of the store's `keys` so far otherwise, or `None` when there is none.
+fn adjusted(rng: &mut Rng, keys: &[String], bases: &[String]) -> Option<String> {
+    let pool = if !bases.is_empty() && rng.chance(80) {
+        bases
+    } else {
+        keys
+    };
+    let key = pool.get(rng.below(pool.len().max(1)))?;
+    let name = format!("{key}.").replacen(".prop.", ".", 1);
+    Some(name.trim_end_matches('.').to_owned())
+}
+
 /// One store's glyph files, by name, as the module docs describe them.
 fn store(rng: &mut Rng) -> BTreeMap<&'static str, String> {
     let mut files = BTreeMap::new();
@@ -459,20 +509,18 @@ fn store(rng: &mut Rng) -> BTreeMap<&'static str, String> {
                     if rng.chance(50) {
                         let mut adjust: BTreeMap<String, i64> = BTreeMap::new();
                         for _ in 0..rng.below(4) {
-                            let named = rng.below(LETTERS.len() + keys.len().min(2));
-                            let base = match LETTERS.get(named) {
-                                Some(letter) => (*letter).to_owned(),
-                                None => keys[named - LETTERS.len()].clone(),
-                            };
-                            adjust.insert(base, rng.between(-6, 6));
+                            if let Some(base) = adjusted(rng, &keys, &bases) {
+                                adjust.insert(base, rng.between(-6, 6));
+                            }
                         }
                         fields.push(format!("base_y_adjust: {}", json!(adjust)));
                     }
-                    if rng.chance(20) {
-                        fields.push("base_x_adjust: {o: 1}".to_owned());
-                    }
-                    if rng.chance(20) {
-                        fields.push("mark_base_y_adjust: {a: 0.5}".to_owned());
+                    for (field, by) in [("base_x_adjust", "1"), ("mark_base_y_adjust", "0.5")] {
+                        if rng.chance(20)
+                            && let Some(base) = adjusted(rng, &keys, &bases)
+                        {
+                            fields.push(format!("{field}: {{{}: {by}}}", quoted(&base)));
+                        }
                     }
                 }
                 rng.shuffle(&mut fields);
@@ -538,8 +586,8 @@ fn the_intent_holds_the_fonts_the_compile_writes_from_seeded_stores() {
         .expect("a text")
         .to_owned();
     let mut rng = Rng(SEED);
-    let (mut held_stores, mut classed, mut composed, mut renamed, mut refused, mut twice) =
-        (0, 0, 0, 0, 0, 0);
+    let (mut held_stores, mut classed, mut composed, mut renamed) = (0, 0, 0, 0);
+    let (mut refused, mut shared, mut twice) = (0, 0, 0);
     for index in 0..STORES {
         let root = scratch("intent-compile", "seeded");
         let files = store(&mut rng);
@@ -577,9 +625,21 @@ fn the_intent_holds_the_fonts_the_compile_writes_from_seeded_stores() {
             .iter()
             .any(proportional);
         let what = format!("store {index} of seed {SEED:#x}, under {}", root.display());
-        let Ok(font) = compile(&root, &sources) else {
-            refused += 1;
-            continue;
+        let font = match compile(&root, &sources) {
+            Ok(font) => font,
+            Err(errors) => {
+                refused += 1;
+                if errors.contains(SHARED) {
+                    let intents = read_back(&root, &root.join("Senior-Regular.otf"), &sources)
+                        .expect_err("the intent refuses the glyphs too");
+                    assert!(
+                        intents.contains(SHARED) || intents.contains("both name"),
+                        "{what}: the compile refuses it: {errors}and the intent: {intents}"
+                    );
+                    shared += usize::from(intents.contains(SHARED));
+                }
+                continue;
+            }
         };
         match read_back(&root, &font, &sources) {
             Err(errors) => {
@@ -606,13 +666,14 @@ fn the_intent_holds_the_fonts_the_compile_writes_from_seeded_stores() {
         }
     }
     println!(
-        "{STORES} stores: {held_stores} compiled and held ({classed} class a glyph, {composed} compose one, {renamed} rename a rune record), {twice} with two proportional keys of one name, {refused} the compile refuses"
+        "{STORES} stores: {held_stores} compiled and held ({classed} class a glyph, {composed} compose one, {renamed} rename a rune record), {twice} with two proportional keys of one name, {refused} the compile refuses, {shared} of them with two glyphs at one code point"
     );
     assert!(
         held_stores >= FLOORS.held
+            && shared >= FLOORS.shared
             && classed >= FLOORS.classed
             && composed >= FLOORS.composed
             && renamed >= FLOORS.renamed,
-        "the generator reaches too little: {held_stores} held, {classed} classed, {composed} composed, {renamed} renamed"
+        "the generator reaches too little: {held_stores} held, {shared} of two glyphs at one code point, {classed} classed, {composed} composed, {renamed} renamed"
     );
 }

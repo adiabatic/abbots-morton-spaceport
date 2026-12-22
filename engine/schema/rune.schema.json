@@ -35,6 +35,7 @@
     {"required": ["sequence"], "not": {"required": ["codepoint"]}}
   ],
   "$defs": {
+    "pixelRow": {"type": "string", "pattern": "^[# ]*$", "description": "One row of a pixel grid: `#` for ink and space for blank, and no other character."},
     "familyName": {"type": "string", "pattern": "^qs[A-Z][A-Za-z]*(_qs[A-Z][A-Za-z]*)*$"},
     "recordId": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "description": "Optional stable name for this record — kebab-case, unique within the rune — so a resolve's `against:` can point at it (e.g. `plant-word-initial`)."},
     "familyOrList": {
@@ -70,7 +71,7 @@
       "additionalProperties": false,
       "required": ["bitmap"],
       "properties": {
-        "bitmap": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The letter's pixel grid: row strings top to bottom, `#` for ink and space for blank."},
+        "bitmap": {"type": "array", "items": {"$ref": "#/$defs/pixelRow"}, "minItems": 1, "description": "The letter's pixel grid: row strings top to bottom, `#` for ink and space for blank."},
         "y_offset": {"type": "integer", "description": "Shifts this bitmap down by N pixels so a Deep letter reaches below the baseline. Deep letters use `-3`; everything else omits it (defaults to 0). Example: qsMay (a Deep letter) sets `y_offset: -3`."}
       }
     },
@@ -82,7 +83,7 @@
         "outgoing": {"$ref": "#/$defs/outgoing"},
         "motion": {"$ref": "#/$defs/motionName", "description": "The pen-motion this stance is drawn with — must be one of the rune's `ductus` keys. Stances can share a motion."},
         "traits": {"type": "array", "items": {"enum": ["half", "alt"]}, "description": "The stance's design flags — a closed set: `half` (shortened to the x-height) and `alt` (an alternate form). Omit for neither. Anything else that distinguishes a stance lives in named bitmaps or policy groups, not here. Example: qsPea's half stance — `traits: [half]`."},
-        "bitmap": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The letter's pixel grid: row strings top to bottom, `#` for ink and space for blank."},
+        "bitmap": {"type": "array", "items": {"$ref": "#/$defs/pixelRow"}, "minItems": 1, "description": "The letter's pixel grid: row strings top to bottom, `#` for ink and space for blank."},
         "y_offset": {"type": "integer", "description": "Shifts this stance's bitmap down by N pixels so a Deep letter reaches below the baseline. Deep letters use `-3`; everything else omits it (defaults to 0) — the same as `mono`'s `y_offset`."},
         "bitmaps": {
           "description": "Named alternate bitmaps this stance can swap to — each a full pixel redraw, as opposed to the default `bitmap`. Author one when a join needs a different shape that stub or extension arithmetic can't produce. The names are wired up elsewhere: a row's `joined`/`unjoined` binding, a `cells.bitmap`, or a policy record's `bind` all refer to a bitmap by name to pull it in. Example: qsMay's loop stance carries a `pulled-back-stubless` bitmap (the entry stub tucked in), bound by its x-height entry when ·May lands joined there.",
@@ -476,7 +477,7 @@
       "properties": {
         "feature": {"$ref": "#/$defs/featureTag", "description": "The stylistic set that switches the drawing on. The registry must mark it `overlay: cosmetic`."},
         "stance": {"$ref": "#/$defs/motionName", "description": "The stance whose unjoined shape the drawing replaces."},
-        "bitmap": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The replacement pixel grid, as wide as the stance's own `bitmap`, with the same trailing `#` markers at y=5 and y=0."},
+        "bitmap": {"type": "array", "items": {"$ref": "#/$defs/pixelRow"}, "minItems": 1, "description": "The replacement pixel grid, as wide as the stance's own `bitmap`, with the same trailing `#` markers at y=5 and y=0."},
         "y_offset": {"type": "integer", "description": "As on a stance; it must equal the stance's own."}
       }
     },

@@ -209,6 +209,18 @@ fn the_cases_refuse_and_answer_where_they_should() {
             ),
         ),
         (
+            "refused-code-point-twice",
+            format!(
+                "{store}: glyph e.prop and {store}: glyph uni0065.prop both stand for U+0065, and the cmap maps a code point to one glyph"
+            ),
+        ),
+        (
+            "refused-code-point-twice-with-a-rune",
+            format!(
+                "{store}: glyph uni00B7 and the glyph chain: glyph periodcentered both stand for U+00B7, and the cmap maps a code point to one glyph"
+            ),
+        ),
+        (
             "refused-rune-advance",
             "the glyph chain: glyph qsPea's advance_width is 6.0, where an advance is a whole number of pixels".to_owned(),
         ),
@@ -275,8 +287,9 @@ fn the_cases_refuse_and_answer_where_they_should() {
             ".notdef", "d.alt", "uni00F0", "g", "g.alt", "a", "b", "c", "e", "space", "uni200C"
         ]
     );
-    let shared = json!([0xF020, "g.alt"]);
-    assert!(over["cmap"].as_array().expect("pairs").contains(&shared));
+    for mapped in [json!([0xF020, "d.alt"]), json!([0xF021, "g.alt"])] {
+        assert!(over["cmap"].as_array().expect("pairs").contains(&mapped));
+    }
     assert_eq!(over["advances"]["space"], 250);
 }
 

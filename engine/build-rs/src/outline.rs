@@ -12,9 +12,20 @@ pub type Rectangle = (i64, i64, i64, i64);
 /// Unit steps in the compressed grid, in counter-clockwise order, so turning left from step `s` gives step `(s + 1) % 4`.
 const STEPS: [(i64, i64); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
-/// A bitmap row: `#` and `1` are filled, any other character is not.
+/// A bitmap row: `#` is filled and a space is not. The compile refuses a row that holds any other character ([`stray_pixel`]) before it draws one.
 pub fn parse_row(row: &str) -> Vec<bool> {
-    row.chars().map(|ch| ch == '#' || ch == '1').collect()
+    row.chars().map(|ch| ch == '#').collect()
+}
+
+/// The first of `rows` that holds a character other than `#` and a space: its index from the top, and the end of a message that begins with the glyph's name, which gives the row and the character. `None` when every row can be drawn.
+pub fn stray_pixel(rows: &[String]) -> Option<(usize, String)> {
+    rows.iter().enumerate().find_map(|(index, row)| {
+        let stray = row.chars().find(|ch| !matches!(ch, '#' | ' '))?;
+        Some((
+            index,
+            format!("row {index}, {row:?}, holds {stray:?}, where a pixel is `#` for ink or a space for blank"),
+        ))
+    })
 }
 
 /// One rectangle in font units for each filled pixel of `bitmap` (rows top first), with y = 0 at the baseline: `y_offset` is in pixels, so 0 puts the bottom row on the baseline and -3 puts it three pixels below. The rectangles run row by row from the top, each row left to right.
@@ -138,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_bitmap_is_a_rectangle_per_filled_pixel_from_its_bottom_row_up() {
-        let bitmap = grid(&["#.", " 1"]);
+        let bitmap = grid(&["# ", " #"]);
         assert_eq!(
             rectangles(&bitmap, 50, 50, 0),
             vec![(0, 50, 50, 50), (50, 0, 50, 50)]

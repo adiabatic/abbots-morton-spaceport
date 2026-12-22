@@ -9,7 +9,12 @@
 //! - the left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists as written, else every glyph that does not carry the rule's name in its record's `kerning` list; less those `except_left` names by prefix;
 //! - the right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`.
 //!
-//! A rule with no glyph on a side writes no lookup. A rule that names no right side at all is refused, and so is a glyph a `left` or `right` list names that the font does not hold, which the feature compiler would refuse by its line in the text.
+//! A rule with no glyph on a side, because its list is empty or its exceptions take every glyph, writes no lookup. A rule that names no right side at all is refused, and so is a name that reaches nothing, which would leave a kern out of the font, or put one in, without a word:
+//!
+//! - a glyph a `left` or `right` list names that the font does not hold;
+//! - a name in `left_family`, `right_family`, `left_stance` or `right_stance` that no glyph of the font has or starts with, and a `right_group` no glyph's name ends in;
+//! - a name in `except_left` or `except_right` that no glyph of the font has or starts with, unless it starts with `qs`: which Quikscript glyphs a font holds depends on the font and on the alphabet it is built from, and a rule with no left selector kerns them all, so an exception may name one this font lacks;
+//! - a name in a glyph record's `kerning` list that is no rule's.
 //!
 //! # `ccmp`
 //!
@@ -33,6 +38,73 @@ fn matches_prefix(glyph: &str, prefix: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
+/// Refuses the first name in the selectors and exceptions of the rule `tag` that reaches no glyph of the font, as the module docs' first section says.
+fn check_selectors(
+    tag: &str,
+    rule: &KernRule,
+    glyphs: &OrderedMap<GlyphDef>,
+) -> Result<(), String> {
+    for (field, names) in [("left", &rule.left), ("right", &rule.right)] {
+        if let Some(name) = names
+            .iter()
+            .flatten()
+            .find(|name| !glyphs.contains_key(name))
+        {
+            return Err(format!(
+                "the Latin kern rule {tag} names the glyph {name} in its `{field}`, and the font has no glyph of that name"
+            ));
+        }
+    }
+    let reached = |prefix: &str| glyphs.keys().any(|glyph| matches_prefix(glyph, prefix));
+    for (field, names, runes_vary) in [
+        ("left_family", &rule.left_family, false),
+        ("right_family", &rule.right_family, false),
+        ("left_stance", &rule.left_stance, false),
+        ("right_stance", &rule.right_stance, false),
+        ("except_left", &rule.except_left, true),
+        ("except_right", &rule.except_right, true),
+    ] {
+        if let Some(name) = names
+            .iter()
+            .flatten()
+            .find(|name| !(reached(name) || runes_vary && name.starts_with("qs")))
+        {
+            return Err(format!(
+                "the Latin kern rule {tag} names {name} in its `{field}`, and the font has no glyph of that name, with a suffix or without"
+            ));
+        }
+    }
+    if let Some(group) = &rule.right_group
+        && !glyphs
+            .keys()
+            .any(|glyph| glyph.ends_with(&format!(".{group}")))
+    {
+        return Err(format!(
+            "the Latin kern rule {tag} names the `right_group` {group}, and no glyph of the font has a name that ends in .{group}"
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses the first name in a record's `kerning` list that no rule of `kerning` has.
+fn check_carried(
+    kerning: Option<&OrderedMap<KernRule>>,
+    glyphs: &OrderedMap<GlyphDef>,
+) -> Result<(), String> {
+    for (glyph, record) in glyphs.iter() {
+        if let Some(name) = record
+            .kerning
+            .iter()
+            .find(|name| !kerning.is_some_and(|kerning| kerning.contains_key(name)))
+        {
+            return Err(format!(
+                "the glyph {glyph} names {name} in its `kerning`, and there is no Latin kern rule of that name"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The `kern` feature (the module docs' first section), or an error for a rule the docs say is refused.
 pub fn kern_fea(
     kerning: &OrderedMap<KernRule>,
@@ -45,14 +117,6 @@ pub fn kern_fea(
             .filter(|glyph| prefixes.iter().any(|prefix| matches_prefix(glyph, prefix)))
             .collect()
     };
-    let listed = |names: &'_ [String], rule: &str, side: &str| -> Result<(), String> {
-        match names.iter().find(|name| !glyphs.contains_key(name)) {
-            Some(name) => Err(format!(
-                "the Latin kern rule {rule} names the glyph {name} in its `{side}`, and the font has no glyph of that name"
-            )),
-            None => Ok(()),
-        }
-    };
     let mut carriers: HashMap<&str, HashSet<&str>> = HashMap::new();
     for (name, glyph) in glyphs.iter() {
         for rule in &glyph.kerning {
@@ -61,12 +125,12 @@ pub fn kern_fea(
     }
     let mut lines = vec!["feature kern {".to_owned()];
     for (tag, rule) in kerning.iter() {
+        check_selectors(tag, rule, glyphs)?;
         let mut left: Vec<&str> = if let Some(families) = &rule.left_family {
             expand(families)
         } else if let Some(stances) = &rule.left_stance {
             expand(stances)
         } else if let Some(names) = &rule.left {
-            listed(names, tag, "left")?;
             names.iter().map(String::as_str).collect()
         } else {
             let excluded = carriers.get(tag);
@@ -92,7 +156,6 @@ pub fn kern_fea(
         } else if let Some(stances) = &rule.right_stance {
             expand(stances)
         } else if let Some(names) = &rule.right {
-            listed(names, tag, "right")?;
             names.iter().map(String::as_str).collect()
         } else {
             return Err(format!(
@@ -304,12 +367,13 @@ pub fn mark_fea(glyphs: &OrderedMap<GlyphDef>, pixel: i64) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// The Latin features of a font: `kern` when the font has a Latin kern rule, then `ccmp`, then `mark`, a blank line between two, and an empty text when the records give none.
+/// The Latin features of a font: `kern` when the font has a Latin kern rule, then `ccmp`, then `mark`, a blank line between two, and an empty text when the records give none; or an error for a rule or a name the module docs say is refused.
 pub fn latin_fea(
     glyphs: &OrderedMap<GlyphDef>,
     kerning: Option<&OrderedMap<KernRule>>,
     pixel: i64,
 ) -> Result<String, String> {
+    check_carried(kerning, glyphs)?;
     let mut parts: Vec<String> = Vec::new();
     if let Some(kerning) = kerning.filter(|kerning| !kerning.is_empty()) {
         parts.push(kern_fea(kerning, glyphs, pixel)?);
@@ -348,7 +412,7 @@ mod tests {
     #[test]
     fn a_kern_rule_writes_one_lookup_of_two_sorted_classes() {
         let (glyphs, kerning) = store(&format!(
-            "{LETTERS}kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n  f-family:\n    left_family: [f]\n    right_group: sc\n    except_right: [j]\n    value: 2\n  stance:\n    left_stance: [j, a]\n    except_left: [j.sc]\n    right_family: [j, f]\n    except_right: [f.alt]\n    value: -3\n  none-left:\n    left: []\n    right: [a]\n    value: 1\n  none-right:\n    left: [a]\n    right_group: nothing\n    value: 1\n"
+            "{LETTERS}kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n  f-family:\n    left_family: [f]\n    right_group: sc\n    except_right: [j]\n    value: 2\n  stance:\n    left_stance: [j, a]\n    except_left: [j.sc]\n    right_family: [j, f]\n    except_right: [f.alt]\n    value: -3\n  none-left:\n    left: []\n    right: [a]\n    value: 1\n  none-right:\n    left: [a]\n    right_family: [f]\n    except_right: [f]\n    value: 1\n"
         ));
         assert_eq!(
             kern_fea(&kerning, &glyphs, 50).unwrap(),
@@ -379,6 +443,53 @@ mod tests {
             kern_fea(&kerning, &glyphs, 50).unwrap_err(),
             "the Latin kern rule k names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`"
         );
+    }
+
+    /// A name that reaches nothing is refused in every selector and exception and in a glyph's `kerning` list, by the rule or the glyph that holds it; a Quikscript glyph the font lacks may stand in an exception.
+    #[test]
+    fn a_kern_name_that_reaches_nothing_is_refused() {
+        let latin = |rule: &str| {
+            let (glyphs, kerning) = store(&format!(
+                "{LETTERS}kerning:\n  space-for-j:\n    right: [j]\n    value: -1\n{rule}"
+            ));
+            latin_fea(&glyphs, Some(&kerning), 50)
+        };
+        for (field, sides) in [
+            ("left_family", "left_family: [f, zed]\n    right: [j]"),
+            ("right_family", "left: [a]\n    right_family: [zed, j]"),
+            ("left_stance", "left_stance: [zed]\n    right: [j]"),
+            ("right_stance", "left: [a]\n    right_stance: [j, zed]"),
+            ("except_left", "except_left: [a, zed]\n    right: [j]"),
+            (
+                "except_right",
+                "left: [a]\n    right: [j]\n    except_right: [zed]",
+            ),
+        ] {
+            assert_eq!(
+                latin(&format!("  k:\n    {sides}\n    value: 1\n")).unwrap_err(),
+                format!(
+                    "the Latin kern rule k names zed in its `{field}`, and the font has no glyph of that name, with a suffix or without"
+                )
+            );
+        }
+        // `f.al` is no name of `f.alt`'s: a name reaches a glyph whole or up to a dot.
+        assert!(latin("  k:\n    left_stance: [f.al]\n    right: [j]\n    value: 1\n").is_err());
+        assert_eq!(
+            latin("  k:\n    left: [a]\n    right_group: cs\n    value: 1\n").unwrap_err(),
+            "the Latin kern rule k names the `right_group` cs, and no glyph of the font has a name that ends in .cs"
+        );
+        let excepted = latin(
+            "  k:\n    except_left: [qsPea.half]\n    right: [j]\n    except_right: [qsTea]\n    value: 1\n",
+        )
+        .unwrap();
+        assert!(excepted.contains("lookup kern_k {"), "{excepted}");
+
+        let (glyphs, kerning) = store(&format!(
+            "{LETTERS}kerning:\n  space-for-jj:\n    right: [j]\n    value: -1\n"
+        ));
+        let message = "the glyph j names space-for-j in its `kerning`, and there is no Latin kern rule of that name";
+        assert_eq!(latin_fea(&glyphs, Some(&kerning), 50).unwrap_err(), message);
+        assert_eq!(latin_fea(&glyphs, None, 50).unwrap_err(), message);
     }
 
     #[test]
@@ -420,8 +531,9 @@ mod tests {
         assert_eq!(parts.len(), 3);
         assert!(parts[0].starts_with("feature kern {") && parts[0].ends_with("} kern;"));
         assert!(parts[1].starts_with("ccmp {") && parts[2].starts_with("mark {"));
+        let (uncarried, _) = store(&LETTERS.replace("    kerning: [space-for-j]\n", ""));
         assert!(
-            latin_fea(&glyphs, None, 50)
+            latin_fea(&uncarried, None, 50)
                 .unwrap()
                 .starts_with("feature ccmp {")
         );
