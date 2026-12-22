@@ -24,8 +24,12 @@ MAKE_TARGET = re.compile(r"^([A-Za-z0-9_.-]+):")
 
 
 @cache
+def _parsed(source: str) -> ast.Module:
+    return ast.parse(source)
+
+
 def _sources() -> dict[str, ast.Module]:
-    """Every Python file the tree runs outside its tests, by repo-relative path."""
+    """Every Python file the tree runs outside its tests, by repo-relative path. Each call reads them all, so every test's recorded input closure names them; only the parse is kept (`_parsed`)."""
     paths: list[Path] = []
     for top in SOURCE_ROOTS:
         start = ROOT / top
@@ -41,7 +45,7 @@ def _sources() -> dict[str, ast.Module]:
                 for name in sorted(files)
                 if name.endswith(".py") and not name.startswith("test_")
             )
-    return {path.relative_to(ROOT).as_posix(): ast.parse(path.read_text(encoding="utf-8")) for path in paths}
+    return {path.relative_to(ROOT).as_posix(): _parsed(path.read_text(encoding="utf-8")) for path in paths}
 
 
 def _makefile() -> list[str]:
@@ -115,7 +119,6 @@ class _PoolSites(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-@cache
 def _xargs_targets() -> frozenset[str]:
     targets: set[str] = set()
     target = ""

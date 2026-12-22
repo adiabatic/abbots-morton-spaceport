@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -27,6 +28,49 @@ def _write(root: Path, rel: str, text: str = "") -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+
+
+# The cached functions whose read every test depends on already: the root conftest is a global label.
+CACHED_READS_OF_GLOBAL_LABELS = {"engine/tools/artifact_cycle.py:_font_suite_worker_bytes"}
+READ_CALLS = frozenset({"open", "read_text", "read_bytes", "glob", "rglob", "iterdir", "walk", "listdir"})
+
+
+def test_no_cached_function_reads_a_file():
+    """No function under engine/ that keeps its answers for the process opens a file, itself or through another function of its module. The recorder credits a read to the test that makes it. Such a function opens it under the first test that calls it alone, so every other test in that worker records no such input and is skipped after an edit to it. Read on every call and cache the parse by content instead, as `fingerprint._parsed` does."""
+    found = set()
+    engine = REPO_ROOT / "engine"
+    code = [path for path in engine.iterdir() if path.is_dir() and path.name != "out"]
+    assert {engine / "pipeline", engine / "review", engine / "tools"} <= set(code)
+    for path in sorted([*engine.glob("*.py"), *(path for tree in code for path in tree.rglob("*.py"))]):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        cached: set[str] = set()
+        calls: dict[str, set[str]] = {}
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            calls[node.name] = {
+                call.func.id if isinstance(call.func, ast.Name) else call.func.attr
+                for call in ast.walk(node)
+                if isinstance(call, ast.Call) and isinstance(call.func, (ast.Name, ast.Attribute))
+            }
+            decorators = {
+                part.id if isinstance(part, ast.Name) else part.attr
+                for decorator in node.decorator_list
+                for part in ast.walk(decorator)
+                if isinstance(part, (ast.Name, ast.Attribute))
+            }
+            if decorators & {"cache", "lru_cache"}:
+                cached.add(node.name)
+        for name in cached:
+            reached, queue = set(), [name]
+            while queue:
+                current = queue.pop()
+                if current not in reached:
+                    reached.add(current)
+                    queue.extend(calls.get(current, ()))
+            if reached & READ_CALLS:
+                found.add(f"{rel}:{name}")
+    assert found == CACHED_READS_OF_GLOBAL_LABELS
 
 
 class TestHermeticChildren:

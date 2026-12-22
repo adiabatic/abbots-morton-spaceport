@@ -182,9 +182,15 @@ UNITS: tuple[Unit, ...] = (
 )
 
 
+@functools.cache
+def _parsed(source: str) -> ast.Module:
+    """Parse one file's text, once per process for each content. A reader here caches the parse and never the read: the engine suite records which files each test opens (`engine.tools.contracts_closure`), and a test answered from a reader another test had filled would open none, and be skipped after an edit to the file it depends on."""
+    return ast.parse(source)
+
+
 def _module_assignment(source: str, name: str) -> tuple[int, int] | None:
     """Return the integer `source` assigns to `name` at module scope and the line number of that assignment, or None when it assigns none."""
-    for node in ast.parse(source).body:
+    for node in _parsed(source).body:
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == name for target in node.targets
         ):
@@ -192,7 +198,6 @@ def _module_assignment(source: str, name: str) -> tuple[int, int] | None:
     return None
 
 
-@functools.cache
 def _constant_assignment(path: Path, name: str) -> tuple[int, int]:
     """Return the integer `path` assigns to `name` at module scope and the line number of that assignment, parsed with `ast` for the reason the module docstring gives. Only module-level assignments count, so a same-named local inside a function is ignored. A missing name raises, so a renamed constant fails the check instead of going unchecked."""
     found = _module_assignment(path.read_text(encoding="utf-8"), name)
@@ -207,10 +212,9 @@ def _int_constant(path: Path, name: str) -> int:
     return _constant_assignment(path, name)[0]
 
 
-@functools.cache
 def _settlement_config_count(path: Path) -> int:
     """Return the number of settlement configurations `path` defines: the length of its module-scope `SETTLEMENT_CONFIGS` tuple, parsed with `ast` like the constants. The kernel-build row's width takes one parked fold product per settlement configuration off the machine (`kernel_exec.kernel_threads_default`). A missing name or a value that is not a literal tuple raises, because the report would otherwise state a wrong width."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _parsed(path.read_text(encoding="utf-8"))
     for node in tree.body:
         if not isinstance(node, ast.Assign):
             continue
@@ -227,12 +231,11 @@ def _settlement_config_count(path: Path) -> int:
     )
 
 
-@functools.cache
 def _acceptance_config_count(path: Path) -> int:
     """Return the number of acceptance configurations `path` defines: the summed lengths of its module-scope `SETTLEMENT_CONFIGS`, `OVERLAY_CONFIGS` and `COSMETIC_CONFIGS` tuples, which `conform.ACCEPTANCE_CONFIGS` concatenates, parsed with `ast` like the constants. It is the floor of the conformance sweep's cap beside a corpus build (`artifact_cycle._conform_core_cap`). A missing name or a value that is not a literal tuple raises, because the report would otherwise state a wrong width."""
     names = ("SETTLEMENT_CONFIGS", "OVERLAY_CONFIGS", "COSMETIC_CONFIGS")
     lengths: dict[str, int] = {}
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _parsed(path.read_text(encoding="utf-8"))
     for node in tree.body:
         if not isinstance(node, ast.Assign):
             continue

@@ -727,3 +727,14 @@ def test_the_cycle_quotes_the_proposal_of_a_tripped_row_and_never_of_one_that_on
     quoted = [match[1] for line in out.splitlines() if (match := ac._TRIPPED_PROPOSAL.match(line))]
     assert quoted == [_proposal(_block(out, "conform-sweep")).removeprefix("  proposal  : ")]
     assert quoted[0].startswith("CONFORM_SWEEP_UNIT_BYTES at ")
+
+
+def test_a_second_reading_of_a_constant_opens_its_file_again(tmp_path):
+    """The engine suite skips a test whose recorded reads did not change, so a constant answered from another test's reading would hide the file from the test that asked."""
+    source = tmp_path / "widths.py"
+    source.write_text("WORKER_BYTES = 1\nSETTLEMENT_CONFIGS = ('a',)\n")
+    assert cb._int_constant(source, "WORKER_BYTES") == 1
+    assert cb._settlement_config_count(source) == 1
+    source.write_text("WORKER_BYTES = 2\nSETTLEMENT_CONFIGS = ('a', 'b')\n")
+    assert cb._int_constant(source, "WORKER_BYTES") == 2
+    assert cb._settlement_config_count(source) == 2
