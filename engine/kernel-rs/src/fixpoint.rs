@@ -12,12 +12,14 @@ use std::collections::BTreeSet;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::deep_slots::{FourthSlotFilter, ThirdSlotFilter, fourth_slot_inputs, third_slot_inputs};
 use crate::engine::{
     CacheSize, Engine, EngineModes, GroupedSweeps, MemoCeilings, Slots, TraceCeiling,
 };
 use crate::error::SettleError;
+use crate::every_set;
 use crate::fiber::DeepFiberDeriver;
 use crate::hash::{HashMap, HashSet};
 use crate::index::{Ordinal, SpecIndex};
@@ -82,7 +84,7 @@ pub const TABLE_MEMO_CEILINGS: MemoCeilings =
 pub const TABLE_TRACE_CEILING: TraceCeiling =
     TraceCeiling::new(1 << 25, true).expect("a power of two of at least eight buckets a shard");
 
-/// What one enumeration may read before settling a window itself, whether it returns its own memo ([`crate::memo`]), and the ceilings on its engine's memos. The shared memos are consulted in the order given, each through a cache of `snapshot_cache_blocks` decoded blocks the engine keeps for it ([`crate::memo::StoreReader`]), [`SNAPSHOT_CACHE_BLOCKS`] unless the caller sets another. `keep_memo` is set for the configuration other enumerations will read; it returns the snapshot to the caller, packed under `snapshot_packing` ([`crate::memo::SnapshotEntries`]), at the cost of holding it through the drain and the sort. Without it, the enumeration releases its memo at the release point ([`enumerate_for_tables`]). `publish_verdicts` names the unlocking-rune sets of the enumerations that will read that snapshot, each once; when it names any, the enumeration also captures the liveness verdicts its probes compute into the snapshot, published for each set, for those enumerations to be served them ([`crate::liveness`]). It costs a capture per probe, so it is left empty wherever no enumeration reads the snapshot. The two fields also decide whether the engine journals what each evaluation read and fired: only a delta's exclusion over the kept snapshot and a published verdict read a read set, and only a delta replaying the kept snapshot and a published verdict read an own entry's fired delta, so an enumeration with neither journals neither ([`Engine::set_read_journal`], [`Engine::set_delta_journal`]). `memo_ceilings` is [`TABLE_MEMO_CEILINGS`] and `trace_ceiling` [`TABLE_TRACE_CEILING`] unless the caller sets others, which changes no product. The trace ceiling holds the engine's trace memo only when `keep_memo` is not set, so the memo another enumeration reads keeps every window.
+/// What one enumeration may read before settling a window itself, whether it returns its own memo ([`crate::memo`]), and the ceilings on its engine's memos. The shared memos are consulted in the order given, each through a cache of `snapshot_cache_blocks` decoded blocks the engine keeps for it ([`crate::memo::StoreReader`]), [`SNAPSHOT_CACHE_BLOCKS`] unless the caller sets another. `keep_memo` is set for the configuration other enumerations will read; it returns the snapshot to the caller, packed under `snapshot_packing` ([`crate::memo::SnapshotEntries`]), at the cost of holding it through the drain and the sort. Without it, the enumeration releases its memo at the release point ([`enumerate_for_tables`]). `publish_verdicts` names the unlocking-rune sets of the enumerations that will read that snapshot, each once; when it names any, the enumeration also captures the liveness verdicts its probes compute into the snapshot, published for each set, for those enumerations to be served them ([`crate::liveness`]). It costs a capture per probe, so it is left empty wherever no enumeration reads the snapshot. The two fields also decide whether the engine journals what each evaluation read and fired: only a delta's exclusion over the kept snapshot and a published verdict read a read set, and only a delta replaying the kept snapshot and a published verdict read an own entry's fired delta, so an enumeration with neither journals neither ([`Engine::set_read_journal`], [`Engine::set_delta_journal`]). `memo_ceilings` is [`TABLE_MEMO_CEILINGS`] and `trace_ceiling` [`TABLE_TRACE_CEILING`] unless the caller sets others, which changes no product. `stop`, when the caller gives one and sets it, ends the enumeration at its next worklist item with an error. The trace ceiling holds the engine's trace memo only when `keep_memo` is not set, so the memo another enumeration reads keeps every window.
 #[derive(Debug)]
 pub struct MemoAccess {
     pub shared_memos: Vec<SharedMemo>,
@@ -93,6 +95,7 @@ pub struct MemoAccess {
     pub snapshot_packing: SnapshotPacking,
     pub snapshot_cache_blocks: usize,
     pub grouped_sweeps: GroupedSweeps,
+    pub stop: Option<Arc<AtomicBool>>,
 }
 
 impl Default for MemoAccess {
@@ -106,6 +109,7 @@ impl Default for MemoAccess {
             snapshot_packing: SnapshotPacking::default(),
             snapshot_cache_blocks: SNAPSHOT_CACHE_BLOCKS,
             grouped_sweeps: GroupedSweeps::On,
+            stop: None,
         }
     }
 }
@@ -1021,7 +1025,11 @@ fn enumerate_from_seeds<'i>(
         engine.publish_verdicts(access.publish_verdicts);
     }
     engine.set_grouped_sweeps(access.grouped_sweeps);
-    let config = feature_config_token(index, features.iter().copied());
+    let config = if index.is_every_set() {
+        every_set::TOKEN.to_owned()
+    } else {
+        feature_config_token(index, features.iter().copied())
+    };
     let mut options = WindowOptions::new(index).map_err(error_message)?;
     // Either engine mode makes a deep mode set. This is the only place the enumeration combines the two flags.
     let deep_modes = modes.simulated_prospect || modes.follower_prefer_slots;
@@ -1057,6 +1065,13 @@ fn enumerate_from_seeds<'i>(
     }
 
     while let Some(id) = worklist.pop() {
+        if access
+            .stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(Ordering::Relaxed))
+        {
+            return Err("stopped, since another table of this build failed".to_owned());
+        }
         // The check runs at pop time: an item whose id was popped before is skipped.
         let Some(Item {
             left: left_ref,

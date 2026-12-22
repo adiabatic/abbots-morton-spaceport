@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::artifacts;
 use crate::crossconfig::{self, ForeignRow, Imports, SharedRules, Source, SourceRows, Spellings};
 use crate::engine::{EngineModes, GroupedSweeps, MemoCeilings, TraceCeiling};
+use crate::every_set;
 use crate::fixpoint::{self, EnumerationModes, MemoAccess};
 use crate::fold;
 use crate::hash::HashSet;
@@ -26,6 +27,7 @@ use crate::model::Sym;
 use crate::options::WindowOptions;
 use crate::replay;
 use crate::row_merge;
+use crate::rulefold::RuleFold;
 use crate::stream::FixpointProduct;
 use crate::witness;
 
@@ -253,6 +255,7 @@ fn default_access(sharing: &MemoSharing, deltas: &[(usize, DeltaWork<'_>)]) -> M
         snapshot_packing: sharing.snapshot_packing,
         snapshot_cache_blocks: sharing.snapshot_cache_blocks,
         grouped_sweeps: sharing.grouped_sweeps,
+        stop: None,
     }
 }
 
@@ -322,6 +325,7 @@ pub fn run_configs_tables(
         board: &board,
         previous,
         windows,
+        exchange: true,
     };
     let default_position = sharing
         .default_memo_sharing
@@ -405,6 +409,7 @@ pub fn run_configs_tables(
                             snapshot_packing: sharing.snapshot_packing,
                             snapshot_cache_blocks: sharing.snapshot_cache_blocks,
                             grouped_sweeps: sharing.grouped_sweeps,
+                            stop: None,
                         };
                         enumerate_config_tables(index, config, modes, report, access)
                     });
@@ -423,7 +428,119 @@ pub fn run_configs_tables(
     settle_ends(ended, configs.len())
 }
 
-/// What every thread of one table build reads: the spec, where to write, the report flags, the build's spellings, the board, and, by listed position, each configuration's previous windows rows and the path its window file goes to when the caller named one.
+/// What a table build answers: each configuration's tables, in list order, and those of the table `every-set` when the build was asked for it.
+#[derive(Debug)]
+pub struct Tables {
+    pub configs: Vec<TableAnswer>,
+    pub every_set: Option<TableAnswer>,
+}
+
+/// The table `every-set` as a build is asked for it: its previous windows rows, none for a whole window file, and the path that file goes to when the caller names one, as [`run_configs_tables`] takes them for a configuration.
+#[derive(Clone, Debug, Default)]
+pub struct EverySetRequest {
+    pub previous: Vec<row_merge::PriorPart>,
+    pub windows: Option<PathBuf>,
+}
+
+/// Builds the configurations' tables ([`run_configs_tables`]) and beside them the table `every-set`, over the spec [`crate::every_set`] derives, with every set on: `settlement-every-set.tsv`, `joins-every-set.tsv` and its window file, the same kinds of file the configurations get.
+///
+/// The table `every-set` takes no part in the exchange. It holds every window each configuration does, in letters that name their sets, so no other table's rule can fire on its windows and it needs none of theirs. It runs on a thread of its own in no slot of `workers`, starting before the first configuration, because it takes longer than any of them.
+///
+/// A spec the derivation refuses fails the build before any table starts. Otherwise a configuration's failure is the one reported, and stops the table `every-set` at its next worklist item or before its last step; a failure of the table `every-set` alone is reported once the configurations are done. Its messages name the letters and the sets that are on ([`every_set::spoken`]).
+#[allow(clippy::too_many_arguments)]
+pub fn run_tables(
+    index: &SpecIndex,
+    configs: &[Configuration<'_>],
+    modes: EnumerationModes,
+    outdir: &Path,
+    inputs: &str,
+    workers: usize,
+    report: Report,
+    sharing: MemoSharing,
+    previous: &[Vec<row_merge::PriorPart>],
+    windows: &[Option<PathBuf>],
+    every_set: Option<EverySetRequest>,
+) -> Result<Tables, String> {
+    let Some(request) = every_set else {
+        let configs = run_configs_tables(
+            index, configs, modes, outdir, inputs, workers, report, sharing, previous, windows,
+        )?;
+        return Ok(Tables {
+            configs,
+            every_set: None,
+        });
+    };
+    let derived = index
+        .every_set()
+        .map_err(|error| format!("{}: {error}", every_set::TOKEN))?;
+    std::fs::create_dir_all(outdir).map_err(|error| format!("{}: {error}", outdir.display()))?;
+    let mut features: Vec<Sym> = every_set::marker_features(index)
+        .into_iter()
+        .flat_map(|(_, features)| features)
+        .collect();
+    features.sort_unstable();
+    features.dedup();
+    let every_set = Configuration {
+        token: every_set::TOKEN,
+        features,
+    };
+    let spellings = Spellings::alone(every_set.token);
+    let board = Board::new(1, 1);
+    let (parts, paths) = ([request.previous], [request.windows]);
+    let run = TableRun {
+        index: &derived,
+        outdir,
+        inputs,
+        report,
+        spellings: &spellings,
+        board: &board,
+        previous: &parts,
+        windows: &paths,
+        exchange: false,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let access = MemoAccess {
+        memo_ceilings: sharing.memo_ceilings,
+        trace_ceiling: sharing.trace_ceiling,
+        grouped_sweeps: sharing.grouped_sweeps,
+        stop: Some(Arc::clone(&stop)),
+        ..MemoAccess::default()
+    };
+    let (run, every_set) = (&run, &every_set);
+    let (configs, answer) = std::thread::scope(|scope| {
+        let alone = scope.spawn(move || {
+            table_thread(run, 0, every_set.token, 0, || {
+                enumerate_config_tables(run.index, every_set, modes, report, access)
+            })
+        });
+        let configs = run_configs_tables(
+            index, configs, modes, outdir, inputs, workers, report, sharing, previous, windows,
+        );
+        stop_after_a_failure(&configs, &stop, run.board);
+        let answer = alone
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (configs, answer)
+    });
+    let configs = configs?;
+    let answer = settle_ends(vec![(0, answer)], 1)
+        .map_err(|error| every_set::spoken(&derived, &error))?
+        .pop();
+    Ok(Tables {
+        configs,
+        every_set: answer,
+    })
+}
+
+/// When the configurations `ended` in a failure, stops the table `every-set`: its enumeration by the flag, its later steps by the board.
+fn stop_after_a_failure<T>(ended: &Result<T, String>, stop: &AtomicBool, board: &Board) {
+    if ended.is_err() {
+        stop.store(true, Ordering::Relaxed);
+        board.halt();
+    }
+}
+
+/// What every thread of one table build reads: the spec, where to write, the report flags, the build's spellings, the board, and, by listed position, each configuration's previous windows rows and the path its window file goes to when the caller named one. `exchange` says whether the tables take windows from each other, which the table `every-set` does with none.
 struct TableRun<'a> {
     index: &'a SpecIndex,
     outdir: &'a Path,
@@ -433,6 +550,7 @@ struct TableRun<'a> {
     board: &'a Board,
     previous: &'a [Vec<row_merge::PriorPart>],
     windows: &'a [Option<PathBuf>],
+    exchange: bool,
 }
 
 /// Why a configuration's thread ended without its tables: its own failure, with the message the run reports, or a halt another configuration's failure caused while this thread waited.
@@ -699,16 +817,11 @@ fn table_thread<'a>(
     prepared
         .fold_inputs(run.index, &imports, None, &mut folds)
         .map_err(fail)?;
-    let indexed = SourceRows::of(&prepared.rows());
-    run.board.publish(
-        listed,
-        Some(SharedRules::of(
-            run.spellings,
-            listed,
-            &fold::Prepared::rules(&folds),
-        )),
-        None,
-    );
+    let indexed = run.exchange.then(|| SourceRows::of(&prepared.rows()));
+    if run.exchange {
+        let rules = SharedRules::of(run.spellings, listed, &fold::Prepared::rules(&folds));
+        run.board.publish(listed, Some(rules), None);
+    }
     let parked = prepared.park().map_err(fail)?;
     if run.report.cache_stats {
         timed.push(format!(
@@ -722,6 +835,69 @@ fn table_thread<'a>(
     let mut folding = started.elapsed();
     run.board.give_slot();
 
+    if let Some(indexed) = &indexed {
+        exchange_windows(
+            run,
+            listed,
+            token,
+            &parked,
+            indexed,
+            &mut imports,
+            &mut folds,
+            &mut timed,
+        )?;
+    }
+
+    run.board.take_slot()?;
+    let started = Instant::now();
+    let mut fold_lines: Vec<String> = Vec::new();
+    let mut reporter = |phase: &str, elapsed: Duration| {
+        fold_lines.push(fold_timing_line(&format!("fold.{phase}[{token}]"), elapsed));
+    };
+    let finished = parked
+        .finish(
+            run.index,
+            &mut options,
+            folds,
+            &imports,
+            Some((run.spellings, listed)),
+            if timings { Some(&mut reporter) } else { None },
+        )
+        .and_then(|folded| write_tables(run, token, listed, &folded));
+    run.board.give_slot();
+    watch.armed = false;
+    let (digest, windows_bytes, windowing) = finished.map_err(fail)?;
+    timed.append(&mut fold_lines);
+    if timings {
+        timed.push(fold_timing_line(
+            &format!("fold.windows[{token}]"),
+            windowing,
+        ));
+    }
+    folding += started.elapsed();
+    if timings {
+        timed.push(timing_line(&format!("fold[{token}]"), folding));
+    }
+    Ok(TableAnswer {
+        digest,
+        windows_bytes,
+        timed,
+    })
+}
+
+/// One configuration's part in the exchange [`run_configs_tables`] describes, from the rendezvous at which every configuration has parked its product to the end of the rounds: `imports` gains the rows the others send, and `folds` the rules refolded over them.
+#[allow(clippy::too_many_arguments)]
+fn exchange_windows(
+    run: &TableRun<'_>,
+    listed: usize,
+    token: &str,
+    parked: &fold::Parked,
+    indexed: &SourceRows,
+    imports: &mut Imports,
+    folds: &mut [Option<RuleFold>],
+    timed: &mut Vec<String>,
+) -> Result<(), Stop> {
+    let fail = |error: String| Stop::Failed(format!("{token}: {error}"));
     let mut exchanging = Duration::ZERO;
     run.board.meet()?;
     if run.report.cache_stats {
@@ -772,7 +948,7 @@ fn table_thread<'a>(
                 spellings: run.spellings,
                 config: listed,
                 rows: parked.rows(),
-                indexed: &indexed,
+                indexed,
                 chains: parked.chains(),
                 published: &published,
             };
@@ -799,14 +975,14 @@ fn table_thread<'a>(
         } else {
             let wanted: HashSet<Rc<str>> = gained.into_iter().collect();
             parked
-                .fold_inputs(run.index, &imports, Some(&wanted), &mut folds)
+                .fold_inputs(run.index, imports, Some(&wanted), folds)
                 .map_err(fail)?;
             run.board.publish(
                 listed,
                 Some(SharedRules::of(
                     run.spellings,
                     listed,
-                    &fold::Prepared::rules(&folds),
+                    &fold::Prepared::rules(folds),
                 )),
                 Some(refolded),
             );
@@ -822,48 +998,13 @@ fn table_thread<'a>(
         .collect();
     let published: Vec<&SharedRules> = everyone.iter().map(|rules| &**rules).collect();
     crossconfig::one_outcome_per_key(run.spellings, listed, &published).map_err(fail)?;
-    if timings {
+    if run.report.timings {
         timed.push(fold_timing_line(
             &format!("fold.exchange[{token}]"),
             exchanging,
         ));
     }
-
-    run.board.take_slot()?;
-    let started = Instant::now();
-    let mut fold_lines: Vec<String> = Vec::new();
-    let mut reporter = |phase: &str, elapsed: Duration| {
-        fold_lines.push(fold_timing_line(&format!("fold.{phase}[{token}]"), elapsed));
-    };
-    let finished = parked
-        .finish(
-            run.index,
-            &mut options,
-            folds,
-            &imports,
-            Some((run.spellings, listed)),
-            if timings { Some(&mut reporter) } else { None },
-        )
-        .and_then(|folded| write_tables(run, token, listed, &folded));
-    run.board.give_slot();
-    watch.armed = false;
-    let (digest, windows_bytes, windowing) = finished.map_err(fail)?;
-    timed.append(&mut fold_lines);
-    if timings {
-        timed.push(fold_timing_line(
-            &format!("fold.windows[{token}]"),
-            windowing,
-        ));
-    }
-    folding += started.elapsed();
-    if timings {
-        timed.push(timing_line(&format!("fold[{token}]"), folding));
-    }
-    Ok(TableAnswer {
-        digest,
-        windows_bytes,
-        timed,
-    })
+    Ok(())
 }
 
 /// Writes one configuration's three artifact files and returns its table digest, the bytes its window file took, and the time that file's write took. The window file goes to the path the caller named for the configuration (`--windows=`), or to `<outdir>/windows-<config>.tsv` when it named none. The settlement and join tables go through [`write_text`], which leaves a table whose bytes come out the same in place. The window file is the whole enumeration for a configuration with no previous rows, and for one with them the rows that differ, merged by key against its base and segments, which it opens here, inside the finish's slot, each through one buffer of [`row_merge::BUFFER_BYTES`] ([`artifacts::write_windows`]). The digest is over the table's own rows either way.
@@ -1321,8 +1462,11 @@ mod tests {
         counts
     }
 
+    /// Each table's files as [`table_files`] reads them.
+    type Files = Vec<Vec<(String, Vec<u8>)>>;
+
     /// What one width of the table fan-out wrote: every configuration's digest, every configuration's files as [`table_files`] reads them, and every configuration's [`parked_counts`].
-    type Filed = (Vec<String>, Vec<Vec<(String, Vec<u8>)>>, Vec<[u64; 4]>);
+    type Filed = (Vec<String>, Files, Vec<[u64; 4]>);
 
     /// The files one configuration's table build writes, read back as bytes: the three tables.
     fn table_files(outdir: &Path, token: &str) -> Vec<(String, Vec<u8>)> {
@@ -1557,6 +1701,11 @@ mod tests {
 
     /// A spec whose `default` enumeration fails and whose `ss03` one closes: the label collision `fixpoint::tests::one_window_label_reached_from_two_left_states_stops_the_build` builds, where `qsPea.half` exits at two heights at one y, with a refusal of its `floor` exit gated on `ss03`, so under `ss03` it keeps one exit at that y and no two left states share a label.
     fn labels_collide_but_under_ss03() -> SpecIndex {
+        labels_collide(&[])
+    }
+
+    /// [`labels_collide_but_under_ss03`]'s spec with these unlocks on ·Tea.
+    fn labels_collide(tea_unlocks: &[&str]) -> SpecIndex {
         let rows = |heights: &[&str]| {
             let built: Vec<(&str, String)> = heights
                 .iter()
@@ -1569,8 +1718,12 @@ mod tests {
             fixtures::map(&entries)
         };
         let rune = |name: &str, stance: &str, entries: &[&str], exits: &[&str], policy: &str| {
-            let surface =
-                fixtures::surface(&[("entries", &rows(entries)), ("exits", &rows(exits))]);
+            let unlocks = if name == "qsTea" { tea_unlocks } else { &[] };
+            let surface = fixtures::surface(&[
+                ("entries", &rows(entries)),
+                ("exits", &rows(exits)),
+                ("unlocks", &fixtures::seq(unlocks)),
+            ]);
             let stances =
                 fixtures::map(&[(stance, &fixtures::stance(stance, &[("surface", &surface)]))]);
             fixtures::rune(name, &[("stances", &stances), ("policy", policy)])
@@ -1640,6 +1793,206 @@ mod tests {
             ),
         ]);
         fixtures::index_of(&fixtures::dump(&runes, &registry))
+    }
+
+    /// A build with the table `every-set` beside the configurations, over the derivation's own fixture letters.
+    fn beside_every_set(
+        index: &SpecIndex,
+        tokens: &[&'static str],
+        outdir: &Path,
+        workers: usize,
+        request: Option<EverySetRequest>,
+    ) -> Result<Tables, String> {
+        run_tables(
+            index,
+            &configurations_of(index, tokens),
+            DEFAULT_MODES,
+            outdir,
+            INPUTS,
+            workers,
+            Report::timed(true),
+            MemoSharing::default(),
+            &[],
+            &[],
+            request,
+        )
+    }
+
+    /// The table `every-set` has the same bytes at every width, it is answered apart from the configurations, it reports its own phases, and the configurations' files are the ones a build without it writes. Its rules name copies the configurations' tables have no word for, and its files say `every-set`, never the configuration of all the sets.
+    #[test]
+    fn the_table_every_set_is_the_same_at_every_width_and_changes_no_other() {
+        let index = every_set::fixture::index_of(&every_set::fixture::busy_letters());
+        let tokens = ["default", "ss03", "ss05"];
+        let root = scratch("fan-out-tables-every-set");
+        let without = beside_every_set(&index, &tokens, &root.join("without"), 2, None)
+            .expect("the configurations build");
+        assert!(without.every_set.is_none());
+        assert!(!root.join("without/settlement-every-set.tsv").exists());
+        let filed = |outdir: &Path, tokens: &[&str]| -> Files {
+            tokens
+                .iter()
+                .map(|token| table_files(outdir, token))
+                .collect()
+        };
+        let six = filed(&root.join("without"), &tokens);
+        let mut first: Option<(Files, String)> = None;
+        for workers in [1, 2, 8] {
+            let outdir = root.join(format!("at-{workers}"));
+            let asked = Some(EverySetRequest::default());
+            let tables = beside_every_set(&index, &tokens, &outdir, workers, asked)
+                .expect("every table builds");
+            let run = format!("with every-set at {workers} workers");
+            assert_eq!(tables.configs.len(), tokens.len());
+            same_files(&filed(&outdir, &tokens), &six, &run, "a build without it");
+            let answer = tables.every_set.expect("the table was asked for");
+            let phases: Vec<&str> = answer
+                .timed
+                .iter()
+                .filter_map(|line| line.strip_prefix("[t] ")?.split_once('['))
+                .map(|(phase, _)| phase)
+                .collect();
+            assert_eq!(phases.first(), Some(&"enumerate"), "{phases:?}");
+            assert_eq!(phases.last(), Some(&"fold"), "{phases:?}");
+            assert!(!phases.contains(&"fold.exchange"), "{phases:?}");
+            let one = (filed(&outdir, &[every_set::TOKEN]), answer.digest);
+            let Some((files, digest)) = &first else {
+                let text = String::from_utf8(one.0[0][0].1.clone()).expect("a table is text");
+                assert!(text.starts_with("# settlement table, config every-set\n"));
+                assert!(text.contains("qsTea@ss03_ss05"), "{text}");
+                first = Some(one);
+                continue;
+            };
+            same_files(&one.0, files, &run, "one worker");
+            assert_eq!(&one.1, digest);
+        }
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// The table `every-set` writes its window file where its request says.
+    #[test]
+    fn the_table_every_set_files_its_windows_where_it_is_told() {
+        let index = every_set::fixture::index_of(&every_set::fixture::letters());
+        let root = scratch("fan-out-tables-every-set-windows");
+        let asked = |windows: Option<PathBuf>| {
+            Some(EverySetRequest {
+                previous: Vec::new(),
+                windows,
+            })
+        };
+        let plain = root.join("plain");
+        beside_every_set(&index, &["default"], &plain, 1, asked(None)).expect("the tables build");
+        let elsewhere = root.join("rows");
+        let routed = root.join("routed");
+        beside_every_set(
+            &index,
+            &["default"],
+            &routed,
+            1,
+            asked(Some(elsewhere.clone())),
+        )
+        .expect("the tables build");
+        assert!(!routed.join("windows-every-set.tsv").exists());
+        assert_eq!(
+            std::fs::read(&elsewhere).expect("the named path holds the rows"),
+            std::fs::read(plain.join("windows-every-set.tsv")).expect("as the default path does")
+        );
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// A spec with no form for every set fails before a table is started, and a table `every-set` that fails on its own is what the run reports, once the configurations are filed. When a configuration fails too, the run reports the configuration.
+    #[test]
+    fn what_a_run_reports_when_the_table_every_set_fails() {
+        let mut refused = every_set::fixture::letters();
+        let gate = every_set::fixture::family(&["qsTea"]);
+        refused[2].policy = vec![(
+            "refuse",
+            vec![every_set::fixture::rule(
+                "refuse",
+                &[("left", &gate), ("feature", "\"ss05\"")],
+                &[("entry", "\"x-height\"")],
+            )],
+        )];
+        let root = scratch("fan-out-tables-every-set-fails");
+        let asked = || Some(EverySetRequest::default());
+        let error = beside_every_set(
+            &every_set::fixture::index_of(&refused),
+            &["default"],
+            &root,
+            1,
+            asked(),
+        )
+        .expect_err("the record has no form for every set");
+        assert!(error.starts_with("every-set: "), "{error}");
+        assert!(!root.exists(), "no table was started");
+
+        let index = every_set::fixture::index_of(&every_set::fixture::letters());
+        block_settlement(&root, every_set::TOKEN);
+        let error = beside_every_set(&index, &["default"], &root, 1, asked())
+            .expect_err("its table's path is blocked");
+        assert!(error.starts_with("every-set: "), "{error}");
+        table_files(&root, "default");
+
+        block_settlement(&root.join("both"), every_set::TOKEN);
+        block_settlement(&root.join("both"), "default");
+        let error = beside_every_set(&index, &["default"], &root.join("both"), 1, asked())
+            .expect_err("both paths are blocked");
+        assert!(error.starts_with("default: "), "{error}");
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// A failure of the table `every-set` names the letters and the sets that are on: over [`labels_collide_but_under_ss03`], where the configuration of ss03 builds and the text with ss03 off does not.
+    #[test]
+    fn a_failure_of_the_table_every_set_names_letters_and_sets() {
+        let root = scratch("fan-out-tables-every-set-says");
+        let unlock = every_set::fixture::unlock("ss05", None, Some("x-height"), None);
+        let index = labels_collide(&[&unlock]);
+        let asked = Some(EverySetRequest::default());
+        let error = beside_every_set(&index, &["ss03"], &root, 1, asked)
+            .expect_err("a text with ss03 off reaches the collision");
+        assert!(!error.contains('@'), "{error}");
+        assert!(
+            error.starts_with("every-set: window [\"qsTea\"") && error.ends_with(" (with ss05 on)"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+    }
+
+    /// A failure among the configurations sets the flag the enumeration reads and refuses the table `every-set` its next slot; a success leaves both alone.
+    #[test]
+    fn a_failed_configuration_stops_the_table_every_set() {
+        for (ended, stopped) in [(Ok(()), false), (Err("default: no".to_owned()), true)] {
+            let (stop, board) = (AtomicBool::new(false), Board::new(1, 1));
+            stop_after_a_failure(&ended, &stop, &board);
+            assert_eq!(stop.load(Ordering::Relaxed), stopped);
+            assert_eq!(board.take_slot().is_err(), stopped);
+        }
+    }
+
+    /// An enumeration whose stop flag is set ends with an error instead of its product.
+    #[test]
+    fn a_stopped_enumeration_ends_at_its_next_item() {
+        let index = every_set::fixture::index_of(&every_set::fixture::letters());
+        let configs = configurations_of(&index, &["default"]);
+        let run = |stopped: bool| {
+            let access = MemoAccess {
+                stop: Some(Arc::new(AtomicBool::new(stopped))),
+                ..MemoAccess::default()
+            };
+            enumerate_config_tables(
+                &index,
+                &configs[0],
+                DEFAULT_MODES,
+                Report::timed(false),
+                access,
+            )
+            .map(|_| ())
+        };
+        assert_eq!(run(false), Ok(()));
+        let error = run(true).expect_err("the flag stops it");
+        assert!(
+            error.contains("another table of this build failed"),
+            "{error}"
+        );
     }
 
     /// A `default` whose enumeration fails while configurations enumerate from scratch beside it halts the board, so they stop instead of waiting at the rendezvous for it, and the run reports `default`'s error: over [`labels_collide_but_under_ss03`], where `ss03` alone closes, at the width that starts it beside `default`.

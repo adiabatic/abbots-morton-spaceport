@@ -89,6 +89,15 @@ impl Spellings {
         }
     }
 
+    /// The spelling of a table that stands alone and names its marker copies itself, as the table `every-set` does ([`crate::every_set`]): every label is its own canonical form.
+    pub fn alone(token: &str) -> Self {
+        Self {
+            tokens: vec![token.to_owned()],
+            states: vec![HashMap::default()],
+            ranks: vec![0],
+        }
+    }
+
     /// Where the emitter's fold appends a configuration's rules (`emit_gsub._fold_rules`, which visits the configurations sorted by their sorted feature lists): `default` first. Inside one [`bucket`], a rule of a configuration with a lower rank ships first.
     pub fn rank(&self, config: usize) -> usize {
         self.ranks[config]
