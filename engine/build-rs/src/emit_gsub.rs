@@ -1546,7 +1546,7 @@ pub fn behavior_classes(
     Ok(tokens)
 }
 
-/// The shipped order as a settlement TSV the kernel reads (`artifacts::read_settlement_tsv`), which `run_build.run_emitted_order` hands `replay-emitted`: one line a row in the order it ships, its slots as the renamed labels in the rule's own order, its provenance the table rules it folds as `<configuration>#<rule index>`.
+/// The shipped order as a settlement TSV the kernel reads (`artifacts::read_settlement_tsv`), which a build's walks hand `replay-emitted` ([`crate::table_gates`]): one line a row in the order it ships, its slots as the renamed labels in the rule's own order, its provenance the table rules it folds as `<configuration>#<rule index>`.
 pub fn emitted_order_tsv(labels: &Labels, fold: &Fold, tables: &[ConfigTable<'_>]) -> String {
     // The text's length to within the digits of the rule indexes, so the text is allocated once.
     let length: usize = fold

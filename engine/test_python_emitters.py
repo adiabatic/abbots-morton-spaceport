@@ -27,7 +27,7 @@ from engine.pipeline import (
     kernel_exec,
     readback_exec,
 )
-from engine.pipeline import run_build
+from engine.pipeline import table_build_exec
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.test_glyph_chain_exec import _record, _with_kern, kernable_spec
@@ -55,8 +55,8 @@ class Emitted:
 def builds(tmp_path_factory) -> dict[str, Path]:
     root = tmp_path_factory.mktemp("emit-exec")
     built = {"kernable": root / "kernable", "marked": root / "marked"}
-    run_build.build_tables(kernable_spec(), built["kernable"], inputs=STAMP)
-    run_build.build_tables(
+    table_build_exec.build_tables(kernable_spec(), built["kernable"], inputs=STAMP)
+    table_build_exec.build_tables(
         load_marked(root / "marked-sources"), built["marked"], inputs=STAMP, configs=MARKED_CONFIGS
     )
     return built

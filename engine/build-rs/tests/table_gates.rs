@@ -517,6 +517,12 @@ fn a_moved_rune_narrows_the_replay() {
     let given = bench.seen("arguments.replay-strings");
     assert!(given.contains("\n--families=qsOy,qsTea_qsOy\n"), "{given}");
     assert!(lines.contains(&"replay_strings: maximum length 2, 2 families".to_owned()));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("[t] replay_strings ") && line.contains(" scope=narrowed")),
+        "{lines:?}"
+    );
     let record = bench.summary(SUMMARIES[0]).expect("there");
     assert_eq!(record["families"], json!(["qsOy", "qsTea_qsOy"]));
     assert_eq!(record["configs"]["ss03"]["skipped"], 110);

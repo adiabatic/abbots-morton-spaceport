@@ -21,6 +21,7 @@ import pytest
 from engine.pipeline import (
     after_tables_exec,
     build_exec,
+    fixtures,
     glyph_chain_exec,
     kern,
     kern_inventory,
@@ -80,7 +81,7 @@ def write_head(out_dir: Path, config: str, line: str, stamp: str) -> None:
         },
     }
     base = row_delta.Part(row_delta.base_name(output, 0), 0, "", 0, 0)
-    row_delta.commit(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
+    fixtures.put_head(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
 
 
 def write_tables(out_dir: Path, tables: Mapping[str, tuple[DecisionTable, JoinTable]], stamp: str) -> None:

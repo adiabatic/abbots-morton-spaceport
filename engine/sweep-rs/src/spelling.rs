@@ -1,9 +1,9 @@
-//! How a certificate's tokens and a window diff's witness labels spell out as text over the spec ([`Spelling`]): a boundary label is its boundary token's code point, labeled as `table.BOUNDARY_LEFT_LABELS` labels the registry's boundary tokens, and any other token names a rune, whose sequence's members, or the rune itself, give their code points. The table diff's module doc specifies the spelling of a certificate ([`crate::table_diff`]). The table diff, the snapshot's take ([`crate::snapshot`]), the accept's sweep ([`crate::accept_sweep`]) and the targeted sweep ([`crate::sweep_targeted`]) spell with it.
+//! How a certificate's tokens and a window diff's witness labels spell out as text over the spec ([`Spelling`]): a boundary label is its boundary token's code point, labeled as [`BOUNDARY_LEFT_LABELS`] labels the registry's boundary tokens, and any other token names a rune, whose sequence's members, or the rune itself, give their code points. The table diff's module doc specifies the spelling of a certificate ([`crate::table_diff`]). The table diff, the snapshot's take ([`crate::snapshot`]), the accept's sweep ([`crate::accept_sweep`]) and the targeted sweep ([`crate::sweep_targeted`]) spell with it.
 
 use ams_kernel::certificate::GUARD_MARKER;
 use ams_kernel::hash::HashMap;
 
-/// `table.BOUNDARY_LEFT_LABELS`: the label a certificate spells each registry boundary token with.
+/// The label a certificate spells each registry boundary token with.
 const BOUNDARY_LABELS: [(&str, &str); 4] = [
     ("edge", "#EDGE"),
     ("space", "space"),

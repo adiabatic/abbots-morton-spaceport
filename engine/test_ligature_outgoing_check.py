@@ -1,21 +1,21 @@
-"""Tests for `ligature_outgoing_check`, which fails the build when a ligature stance loses a join its trailing component's source stance makes, moves that join to another height, or joins where the source stance yields. The check runs in the crate (`engine/kernel-rs/src/ligature_outgoing.rs`, whose unit tests cover the projections, the windows and the order of the verdict); these tests run it through `validate_ligature_outgoing` on synthetic specs and on copies of the real alphabet edited in memory, and test the Python side: the mappings read from the rune files, the configurations picked, the width, the messages, and the build's timing line."""
+"""Tests for the ligature outgoing check (`ams-build ligature-outgoing`, `engine/build-rs/src/outgoing.rs`), which fails the build when a ligature stance loses a join its trailing component's source stance makes, moves that join to another height, or joins where the source stance yields. The settling is the kernel's (`engine/kernel-rs/src/ligature_outgoing.rs`, whose unit tests cover the projections, the windows and the order of the verdict), and the build crate's tests cover the mappings, the configurations, the messages and the run over a stand-in for the kernel. These tests run both binaries, on synthetic specs and on copies of the real alphabet edited in memory (`check`)."""
 
-import re
-from dataclasses import replace
+import json
+import tempfile
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import pytest
 import yaml
 
-from engine.pipeline import fixtures, kernel_exec, ligature_outgoing_check, run_build, spec_load
-from engine.pipeline.ligature_outgoing_check import (
-    LigatureOutgoingError,
-    OutgoingSummary,
-    checked_configurations,
-    mismatch_message,
-    outgoing_mappings,
-    outgoing_threads,
-    refusal_message,
-    validate_ligature_outgoing,
+from engine.pipeline import (
+    build_exec,
+    fixtures,
+    kernel_exec,
+    kernel_io,
+    run_build_exec,
+    spec_load,
+    table_build_exec,
 )
 from engine.pipeline.model import (
     Condition,
@@ -31,11 +31,74 @@ from engine.pipeline.model import (
     SurfaceRow,
     When,
 )
-from engine.pipeline.settle import EDGE, RightToken, SettleError
-from engine.tools import console, cycle_timings, memory_budget
+from engine.pipeline.settle import EDGE, RightToken
 
 WIDTHS = (1, 4, 16)
 """The crate's widths `_checked` runs a scenario at: one unit at a time, a few, and more than most scenarios have units."""
+
+
+class LigatureOutgoingError(ValueError):
+    """What the check answers of the first window whose junctions differ."""
+
+
+class SettleError(ValueError):
+    """What the check answers of the first window the engine refuses with anything but `E-UNREACHABLE`."""
+
+    def __init__(self, message: str, bucket: str):
+        super().__init__(message)
+        self.bucket = bucket
+
+
+@dataclass(frozen=True)
+class Checked:
+    """What a check that passed counted, and the configurations it visited and left out under the isolated overlay."""
+
+    mappings: int
+    windows: int
+    configurations: tuple[str, ...]
+    overlay_configurations: tuple[str, ...]
+
+
+def check(
+    spec: ResolvedSpec,
+    runes: dict | Path,
+    *,
+    threads: int | None = None,
+    answers: kernel_io.OutgoingAnswers | None = None,
+) -> Checked:
+    """Run the check over `spec` and the rune files `runes`, a directory of them or each one's document by its rune's name, at `threads` units at once, and return what it counted or raise what it found. With `answers` the kernel reads each window's result from those instead of settling it."""
+    table_build_exec.ensure_built()
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch)
+        if isinstance(runes, dict):
+            for name, document in runes.items():
+                (directory / f"{name}.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+        request = run_build_exec.outgoing_request(
+            kernel_exec._spec_dump(spec), directory if isinstance(runes, dict) else runes, threads=threads
+        )
+        path = directory / "request.json"
+        path.write_text(json.dumps(request))
+        arguments = ["ligature-outgoing", str(path)]
+        if answers is not None:
+            canned = directory / "answers.json"
+            canned.write_text(kernel_io.outgoing_answers_json(answers))
+            arguments.append(f"--settle-answers={canned}")
+        lines: list[str] = []
+        ran = build_exec.follow(arguments, say=lines.append, timeout=900, grace=60)
+    assert (ran.status, ran.message, lines) == (0, "", [])
+    answer = json.loads(ran.stdout)
+    refused = answer["refused"]
+    if refused is None:
+        return Checked(
+            answer["mappings"],
+            answer["windows"],
+            tuple(answer["configurations"]),
+            tuple(answer["overlay_configurations"]),
+        )
+    if refused["class"] == "SettleError":
+        raise SettleError(refused["message"], refused["bucket"])
+    assert (refused["class"], refused["bucket"]) == ("LigatureOutgoingError", None)
+    raise LigatureOutgoingError(refused["message"])
 
 
 def _scenario(
@@ -137,19 +200,17 @@ def _conflicting(family: str, file: str, **extra) -> tuple[PolicyRecord, PolicyR
     return prefer(0, "none", "baseline"), prefer(1, "baseline", "none")
 
 
-def _checked(spec: ResolvedSpec, rune_raws: dict) -> OutgoingSummary:
-    """Run the check at each of `WIDTHS`, require the same outcome at each (the summary less the process's peak, or an exception of one type, message and bucket), and return or raise it."""
-    outcomes: list[OutgoingSummary | BaseException] = []
+def _checked(spec: ResolvedSpec, runes: dict | Path) -> Checked:
+    """Run the check at each of `WIDTHS`, require the same outcome at each (the counts, or an exception of one type, message and bucket), and return or raise it."""
+    outcomes: list[Checked | BaseException] = []
     for threads in WIDTHS:
         try:
-            outcomes.append(
-                replace(validate_ligature_outgoing(spec, rune_raws, threads=threads), resident=None)
-            )
+            outcomes.append(check(spec, runes, threads=threads))
         except (LigatureOutgoingError, SettleError) as error:
             outcomes.append(error)
 
     def key(outcome):
-        if isinstance(outcome, OutgoingSummary):
+        if isinstance(outcome, Checked):
             return outcome
         return (type(outcome), str(outcome), getattr(outcome, "bucket", None))
 
@@ -166,12 +227,11 @@ def _windows(spec: ResolvedSpec) -> int:
 
 def test_mapped_outgoing_contract_covers_boundaries_and_the_isolated_overlay():
     spec, raw = _scenario(features={"ss10": FeatureInfo("taste", overlay="isolated")})
-    summary = validate_ligature_outgoing(spec, raw)
+    summary = check(spec, raw)
     assert summary.mappings == 1
     assert summary.configurations == ("default",)
     assert summary.overlay_configurations == ("ss10",)
     assert summary.windows == _windows(spec)
-    assert summary.resident is None or summary.resident > 0
 
 
 def test_unformed_component_internal_left_refusal_cannot_hide_a_lost_join():
@@ -181,14 +241,14 @@ def test_unformed_component_internal_left_refusal_cannot_hide_a_lost_join():
     with pytest.raises(
         LigatureOutgoingError, match=r"AB.stances.joined.outgoing: lost baseline.*B.hook.*right=\[C"
     ):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_guard_yielding_does_not_excuse_a_missing_mapped_exit():
     spec, raw = _scenario(missing=True)
     assert kernel_exec.guard_sweep(spec)[("AB", RightToken("letter", "C"), EDGE)] is True
     with pytest.raises(LigatureOutgoingError, match="lost baseline"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_explicit_surface_exception_accepts_an_intentionally_absent_exit():
@@ -199,12 +259,12 @@ def test_explicit_surface_exception_accepts_an_intentionally_absent_exit():
             "exceptions": {"surface.exits.baseline": "The composite does not carry this stroke."},
         },
     )
-    assert validate_ligature_outgoing(spec, raw).mappings == 1
+    assert check(spec, raw).mappings == 1
 
 
 def test_blanket_outgoing_exception_skips_the_mapping():
     spec, raw = _scenario(missing=True, outgoing={"exception": "The trailing component is redrawn."})
-    summary = validate_ligature_outgoing(spec, raw)
+    summary = check(spec, raw)
     assert (summary.mappings, summary.windows) == (0, 0)
 
 
@@ -213,18 +273,18 @@ def test_lost_join_is_checked_under_capability_features():
         local_refuse=(_refusal(feature="ss03"),), features={"ss03": FeatureInfo("capability")}
     )
     with pytest.raises(LigatureOutgoingError, match="under ss03"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_matching_source_yield_is_preserved():
     spec, raw = _scenario(source_prefer=(_yield("C"),), local_prefer=(_yield("C", stance="joined"),))
-    assert validate_ligature_outgoing(spec, raw).windows == _windows(spec)
+    assert check(spec, raw).windows == _windows(spec)
 
 
 def test_lost_source_yield_is_reported_when_the_ligature_joins():
     spec, raw = _scenario(source_prefer=(_yield("C"),))
     with pytest.raises(LigatureOutgoingError, match=r"lost outgoing yield.*right=\[C"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_deeper_authored_chain_is_in_the_probe_domain():
@@ -239,13 +299,13 @@ def test_deeper_authored_chain_is_in_the_probe_domain():
     )
     spec, raw = _scenario(local_prefer=(preference,))
     with pytest.raises(LigatureOutgoingError, match=r"right=\[C A C edge\]"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_a_boundary_sensitive_local_refusal_is_reported_at_that_boundary():
     spec, raw = _scenario(local_refuse=(_refusal(left=Condition(is_token="zwnj")),))
     with pytest.raises(LigatureOutgoingError, match="left=zwnj"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_explicit_policy_replacement_preserves_the_local_yield():
@@ -257,10 +317,10 @@ def test_explicit_policy_replacement_preserves_the_local_yield():
         "replacements": {"policy.prefer[0]": "policy.prefer[0]"},
     }
     spec, raw = _scenario(source_prefer=(source,), local_prefer=(local,), outgoing=declaration)
-    assert validate_ligature_outgoing(spec, raw).mappings == 1
+    assert check(spec, raw).mappings == 1
     spec, raw = _scenario(source_prefer=(source,), local_prefer=(local,))
     with pytest.raises(LigatureOutgoingError, match=r"lost baseline junction.*right=\[C"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_replacement_local_groups_are_distinct_from_inherited_source_groups():
@@ -292,7 +352,7 @@ def test_replacement_local_groups_are_distinct_from_inherited_source_groups():
         ),
     )
     spec = replace(spec, runes={**spec.runes, "B": source, "AB": ligature})
-    assert validate_ligature_outgoing(spec, raw).mappings == 1
+    assert check(spec, raw).mappings == 1
 
 
 def test_a_join_that_survives_at_another_height_is_reported_as_moved():
@@ -316,16 +376,16 @@ def test_a_join_that_survives_at_another_height_is_reported_as_moved():
     )
     spec = _with_two_height_follower(spec)
     with pytest.raises(LigatureOutgoingError, match=r"moved x-height junction to baseline.*right=\[D"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def test_every_ligature_stance_is_held_to_its_own_inherited_records():
     both = tuple(_yield("C", stance=name) for name in ("joined", "second"))
     spec, raw = _scenario(stances=("joined", "second"), source_prefer=(_yield("C"),), local_prefer=both)
-    assert validate_ligature_outgoing(spec, raw).mappings == 2
+    assert check(spec, raw).mappings == 2
     spec, raw = _scenario(stances=("joined", "second"), source_prefer=(_yield("C"),), local_prefer=both[:1])
     with pytest.raises(LigatureOutgoingError, match=r"AB.stances.second.outgoing: lost outgoing yield"):
-        validate_ligature_outgoing(spec, raw)
+        check(spec, raw)
 
 
 def _canned(spec: ResolvedSpec, result: str) -> list:
@@ -340,7 +400,7 @@ def test_ranking_errors_cannot_pass_as_missing_capability(bucket):
     spec, raw = _scenario()
     refusal = f'{{"raise":"{bucket}","message":"Synthetic ranking fault"}}'
     with pytest.raises(SettleError) as error:
-        validate_ligature_outgoing(spec, raw, answers=_canned(spec, refusal))
+        check(spec, raw, answers=_canned(spec, refusal))
     assert (
         str(error.value)
         == "AB.stances.joined.outgoing: refused as authored under default; left=edge, right=[A A edge edge]: Synthetic ranking fault"
@@ -352,7 +412,7 @@ def test_an_unreachable_window_is_tolerated():
     """A stand-in settler that refuses every window as unreachable leaves nothing to compare, and the check passes over every window."""
     spec, raw = _scenario()
     refusal = '{"raise":"E-UNREACHABLE","message":"Nothing to settle into"}'
-    summary = validate_ligature_outgoing(spec, raw, answers=_canned(spec, refusal))
+    summary = check(spec, raw, answers=_canned(spec, refusal))
     assert summary.windows == _windows(spec)
 
 
@@ -411,145 +471,10 @@ def test_the_first_failure_is_the_same_at_every_width():
         _checked(spec, raw)
 
 
-class TestThePythonSide:
-    """What this module does around the crate: the mappings it reads from the rune files, the configurations it picks, the width, the messages, and the build's timing line."""
-
-    def test_the_mappings_are_each_ligature_stance_without_a_blanket_exception(self):
-        """Every stance of every ligature maps, in the spec's rune and stance order, but one whose declaration is a blanket `exception`; a declaration without a `stance` maps with no source, and the exceptions' keys and the replacements come over as the file states them. Letters map nothing."""
-        spec, _raw = _scenario(stances=("joined", "second", "third"))
-        raw = {
-            "AB": {
-                "stances": {
-                    "joined": {},
-                    "second": {
-                        "outgoing": {
-                            "stance": "hook",
-                            "exceptions": {"surface.exits.baseline": "why", "policy.prefer[0]": "why"},
-                            "replacements": {"policy.prefer[0]": "policy.prefer[1]"},
-                        }
-                    },
-                    "third": {"outgoing": {"exception": "The stroke is redrawn."}},
-                }
-            }
-        }
-        assert outgoing_mappings(spec, raw) == [
-            ligature_outgoing_check.kernel_io.OutgoingMapping("AB", "joined"),
-            ligature_outgoing_check.kernel_io.OutgoingMapping(
-                "AB",
-                "second",
-                source="hook",
-                exceptions=("surface.exits.baseline", "policy.prefer[0]"),
-                replacements=(("policy.prefer[0]", "policy.prefer[1]"),),
-            ),
-        ]
-
-    def test_the_configurations_leave_out_unregistered_cosmetic_and_isolated_ones(self):
-        """Of `conform.ACCEPTANCE_CONFIGS`, the check visits the configurations whose features the spec registers, in that order, less any holding a cosmetic set, and lists those under the isolated overlay apart."""
-        spec, _raw = _scenario(
-            features={
-                "ss03": FeatureInfo("capability"),
-                "ss05": FeatureInfo("capability"),
-                "ss06": FeatureInfo("taste", overlay="cosmetic"),
-                "ss07": FeatureInfo("capability"),
-                "ss10": FeatureInfo("taste", overlay="isolated"),
-            }
-        )
-        assert checked_configurations(spec) == (["default", "ss03", "ss05", "ss03+ss05", "ss07"], ["ss10"])
-
-    def test_each_kind_of_mismatch_has_its_message(self):
-        """A lost yield, a lost junction and a moved junction each name the stance, the source, the configuration, the left and the window."""
-        mismatch = kernel_exec.OutgoingMismatch(
-            "AB", "joined", "B", "hook", "ss03", "zwnj", ("C", "A", "edge", "edge"), None, "baseline"
-        )
-        assert (
-            mismatch_message(mismatch)
-            == "AB.stances.joined.outgoing: lost outgoing yield from B.hook under ss03; left=zwnj, right=[C A edge edge]"
-        )
-        assert mismatch_message(replace(mismatch, expected="baseline", actual=None)).startswith(
-            "AB.stances.joined.outgoing: lost baseline junction from B.hook"
-        )
-        assert mismatch_message(replace(mismatch, expected="x-height", actual="baseline")).startswith(
-            "AB.stances.joined.outgoing: moved x-height junction to baseline from B.hook"
-        )
-
-    def test_each_settlement_has_its_refusal_message(self):
-        """A refusal names the stance, the settlement that refused (the ligature as authored, or with the source stance's outgoing stroke), the configuration, the left and the window, then the engine's message unchanged."""
-        refusal = kernel_exec.OutgoingRefusal(
-            "qsDay_qsEat",
-            "full",
-            "qsEat",
-            "sole",
-            "default",
-            "edge",
-            ("qsAh", "qsAh", "qsAh", "edge"),
-            "actual",
-            "E-AMBIGUOUS",
-            "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: a vs b",
-        )
-        assert (
-            refusal_message(refusal)
-            == "qsDay_qsEat.stances.full.outgoing: refused as authored under default; left=edge, right=[qsAh qsAh qsAh edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: a vs b"
-        )
-        assert (
-            refusal_message(replace(refusal, projection="expected", config="ss03+ss05", left="namer-dot"))
-            == "qsDay_qsEat.stances.full.outgoing: refused with qsEat.sole's outgoing stroke under ss03+ss05; left=namer-dot, right=[qsAh qsAh qsAh edge]: E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: a vs b"
-        )
-
-    def test_the_width_is_the_cores_the_memory_and_the_units_allow_or_the_stated_one(self, monkeypatch):
-        """Unstated, the width is as many workers as the memory left after the reserve books at `LIGATURE_OUTGOING_WORKER_BYTES`, capped at the units and the cores; stated, it is the stated count floored at one, and a value that is not a count raises. Room for three and a half workers past the reserve gives three, below both caps, which a divisor an eighth or more under the constant, or more than a sixth over it, would not."""
-        monkeypatch.delenv("AMS_LIGATURE_OUTGOING_THREADS", raising=False)
-        monkeypatch.setattr(memory_budget, "usable_cores", lambda: 8)
-        roomy = 64_000_000_000
-        assert outgoing_threads(78, total_bytes=roomy) == 8
-        assert outgoing_threads(3, total_bytes=roomy) == 3
-        worker = ligature_outgoing_check.LIGATURE_OUTGOING_WORKER_BYTES
-        floor = memory_budget.RESERVE_FLOOR_BYTES
-        three_and_a_half = floor + 3 * worker + worker // 2
-        assert memory_budget.os_reserve_bytes(total_bytes=three_and_a_half) == floor
-        assert outgoing_threads(78, total_bytes=three_and_a_half) == 3
-        assert outgoing_threads(78, total_bytes=floor + worker - 1) == 1
-        assert outgoing_threads(78, total_bytes=floor) == 1
-        monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "40")
-        assert outgoing_threads(3) == 40
-        monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "0")
-        assert outgoing_threads(3) == 1
-        monkeypatch.setenv("AMS_LIGATURE_OUTGOING_THREADS", "4 GB")
-        with pytest.raises(RuntimeError, match="AMS_LIGATURE_OUTGOING_THREADS"):
-            outgoing_threads(3)
-
-    def test_the_build_logs_the_mappings_the_windows_and_the_process_peak(
-        self, monkeypatch, tmp_path, capsys
-    ):
-        """`run_build.run_ligature_outgoing` checks the spec against the rune files under `spec_load.DEFAULT_RUNES_DIR` and ends its `[t] ligature_outgoing` line with the mappings, the windows and the crate process's peak (`rss_gb=`), which the timings journal reads; with no peak read, the line ends at the windows."""
-        (tmp_path / "AB.yaml").write_text(yaml.safe_dump({"stances": {"joined": {}}}))
-        monkeypatch.setattr(spec_load, "DEFAULT_RUNES_DIR", tmp_path)
-        handed = []
-
-        def validate(spec, rune_raws, **rest):
-            handed.append(rune_raws)
-            return OutgoingSummary(13, 1206816, ("default",), ("ss10",), resident=130_000_000)
-
-        monkeypatch.setattr(ligature_outgoing_check, "validate_ligature_outgoing", validate)
-        spec, _raw = _scenario()
-        run_build.run_ligature_outgoing(spec)
-        assert handed == [{"AB": {"stances": {"joined": {}}}}]
-        lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith(console.TIMING)]
-        assert len(lines) == 1
-        assert re.fullmatch(
-            r"\[t\] ligature_outgoing \d+\.\ds mappings=13 windows=1206816 rss_gb=0\.13", lines[0]
-        )
-        (entry,) = cycle_timings.parse_inner_timings(lines[0])
-        assert entry["label"] == "ligature_outgoing" and entry["rss_gb"] == 0.13
-        assert OutgoingSummary(1, 2, (), ()).tokens() == "mappings=1 windows=2"
-
-
 @pytest.fixture(scope="module")
-def alphabet() -> tuple[ResolvedSpec, dict]:
-    """The real alphabet and its rune files, as `run_build.run_ligature_outgoing` reads them."""
-    spec = spec_load.load_default_spec()
-    paths = sorted(spec_load.DEFAULT_RUNES_DIR.glob("*.yaml"))
-    values = spec_load.yaml_values([path.read_text() for path in paths])
-    return spec, {path.stem: value for path, value in zip(paths, values)}
+def alphabet() -> tuple[ResolvedSpec, Path]:
+    """The real alphabet and its rune files, as a build checks them."""
+    return spec_load.load_default_spec(), spec_load.DEFAULT_RUNES_DIR
 
 
 def _with_stance(spec: ResolvedSpec, rune: str, name: str, **surface) -> ResolvedSpec:
@@ -572,12 +497,12 @@ def _before(family: str, **extra) -> When:
 
 
 class TestTheRealAlphabet:
-    """The check over the real alphabet and over copies of it edited in memory, so each failure is one the real rune files could produce. The real alphabet passes once, at the width a build runs it at (`outgoing_threads`); each edited copy fails at every width of `WIDTHS`."""
+    """The check over the real alphabet and over copies of it edited in memory, so each failure is one the real rune files could produce. The real alphabet passes once, at the width a build runs it at (`run_build_exec.outgoing_threads`); each edited copy fails at every width of `WIDTHS`."""
 
     def test_the_real_alphabet_passes(self, alphabet):
         spec, raws = alphabet
-        summary = validate_ligature_outgoing(spec, raws)
-        assert summary.mappings == len(outgoing_mappings(spec, raws)) > 0
+        summary = check(spec, raws)
+        assert summary.mappings > 0
         assert summary.windows > 0 and "ss10" in summary.overlay_configurations
 
     def test_losing_a_junction_in_the_third_mapping(self, alphabet):

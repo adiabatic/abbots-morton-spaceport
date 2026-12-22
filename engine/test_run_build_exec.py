@@ -1,4 +1,4 @@
-"""How the pipeline runs the two subcommands of `ams-build` that start kernels and replace a build's files: `build_exec.follow`, which runs either to its end, `table_build_exec` over `build-tables` and `run_build_exec` over `run`. A shell script stands in for the binary, so what is held here is this side of the boundary: the lines handed on as they come, the message of a run that fails, a run that is stopped and one that has to be killed, the answers taken and the ones refused, and the widths the requests ask for. The binary's side is its own tests' (`engine/build-rs/tests/run_build.rs`, `engine/build-rs/tests/table_build.rs`); `engine/test_run_build_green.py` holds what `run_build.full_run` does with an answer."""
+"""How the pipeline runs the two subcommands of `ams-build` that start kernels and replace a build's files: `build_exec.follow`, which runs either to its end, `table_build_exec` over `build-tables` and `run_build_exec` over `run`. In most of these tests a shell script stands in for the binary, so what they hold is this side of the boundary: the lines handed on as they come, the message of a run that fails, a run that is stopped and one that has to be killed, the answers taken and the ones refused, and the widths the requests ask for. `TestTheRealBinaries` runs whole builds of the mini fixture. The rest of the binary's side is its own tests' (`engine/build-rs/tests/run_build.rs`, `engine/build-rs/tests/table_build.rs`); `engine/test_run_build_green.py` holds what `run_build.full_run` does with an answer."""
 
 from __future__ import annotations
 
@@ -7,10 +7,24 @@ import os
 import signal
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
-from engine.pipeline import build_exec, conform, fixtures, kernel_exec, run_build_exec, table_build_exec
+from engine.pipeline import (
+    after_tables_exec,
+    build_exec,
+    conform,
+    defects,
+    fixtures,
+    glyph_chain_exec,
+    kernel_exec,
+    run_build,
+    run_build_exec,
+    table,
+    table_build_exec,
+)
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.tools import memory_budget
 
 DIGEST = "a" * 64
@@ -388,3 +402,109 @@ class TestWidths:
         assert (request["tables"]["threads"], request["tables"]["scratch_beside_default"]) == (1, 1)
         count = len(conform.SETTLEMENT_CONFIGS)
         assert request["gates"]["threads"] == {"replay": 2, "witnesses": count, "walks": count}
+
+
+def _files(directory: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in sorted(directory.iterdir()) if path.is_file()}
+
+
+class TestTheRealBinaries:
+    """Builds of the mini fixture by the real binaries, from the request a bare run writes (`run_build.run_request`), which the crate's own tests run over a stand-in for the kernel."""
+
+    @pytest.fixture(scope="class")
+    def builds(self, tmp_path_factory):
+        """A build into an empty directory and its answer, that directory's files, and a second build over them under another stamp, once the first has its table-reuse record as a green run leaves it."""
+        table_build_exec.ensure_built()
+        spec = kernable_spec()
+        directory = tmp_path_factory.mktemp("run") / "build"
+        directory.mkdir()
+
+        def build(inputs: str) -> tuple[dict, run_build_exec.Answer, list[str]]:
+            request = run_build.run_request(spec, directory, inputs, commit="0123abcd")
+            said: list[str] = []
+            return request, run_build_exec.run(request, say=said.append), said
+
+        request, first, said = build("first")
+        files = _files(directory)
+        assert table_build_exec.settle(
+            directory, request["tables"]["reuse"]["lines"], first.pending, say=said.append
+        )
+        _request, second, again = build("second")
+        return spec, directory, (first, said, files), (second, again)
+
+    def test_a_build_makes_what_a_table_build_and_an_after_tables_run_make(self, builds, tmp_path):
+        spec, _directory, (answer, said, files), _second = builds
+        assert answer.red is None and answer.replaced, answer.red
+        apart = tmp_path / "apart"
+        table_build_exec.build_tables(spec, apart, "first")
+        after = after_tables_exec.run(
+            spec,
+            apart,
+            conform.SETTLEMENT_CONFIGS,
+            "first",
+            apart,
+            namer_dots=glyph_chain_exec.namer_dot_glyphs(),
+            allow=defects.read_allow(run_build.CONTACT_ALLOW_YAML),
+            commit="0123abcd",
+            inventory=True,
+            say=lambda _line: None,
+        )
+        assert answer.summary == json.loads(
+            json.dumps(after.summary).replace(json.dumps(str(apart))[1:-1], str(builds[1]))
+        )
+        gates = {"replay_summary.json", "witness_summary.json", "emitted_order_summary.json"}
+        separate = _files(apart)
+        assert set(files) == set(separate) | gates
+        naming_the_directory = {"pipeline_summary.json", "readback_summary.json"}
+        for name, data in separate.items():
+            if name not in naming_the_directory:
+                assert files[name] == data, name
+        assert all(json.loads(files[name])["pass"] is True for name in gates)
+        assert "[phase] readback" in said and any(line.startswith("[t] kernel_build_tables") for line in said)
+
+    def test_a_second_build_of_the_same_sources_reuses_the_tables_and_walks_no_text(self, builds):
+        _spec, directory, (first, _said, before), (second, said) = builds
+        assert second.red is None and second.summary == first.summary
+        (line,) = [line for line in second.lines if line.startswith("[t] kernel_build_tables")]
+        assert "reused=true" in line and not any("enumerate[" in line for line in said)
+        after = _files(directory)
+        moved = {name for name in before if before[name] != after.get(name)}
+        assert {name for name in moved if name.endswith((".otf", ".tsv", ".fea"))} == set()
+        for config in conform.SETTLEMENT_CONFIGS:
+            assert table.read_windows_head(directory, config)[0] == "second"
+        record = json.loads(after["replay_summary.json"])
+        assert record["pass"] is True and record["walked"] is False
+
+    def test_a_build_over_reused_tables_leaves_the_files_of_one_that_makes_them_again(self, builds, tmp_path):
+        """Two builds into one directory, the second under another stamp, whose tables the one reuses and the other's kernel makes again."""
+        spec, reused, _first, (second, _said) = builds
+        made = tmp_path / "made"
+        made.mkdir()
+        for inputs in ("first", "second"):
+            request = run_build.run_request(spec, made, inputs, commit="0123abcd", fresh_tables=True)
+            assert run_build_exec.run(request, say=lambda _line: None).red is None
+        assert second.red is None and request["tables"]["reuse"]["force"]
+        ours, theirs = _files(reused), _files(made)
+        # The record the first build was settled under, which no build writes before its caller's gates have passed.
+        assert set(ours) - set(theirs) <= {run_build.TABLE_REUSE_FILENAME}
+        assert set(theirs) <= set(ours)
+        # The replay's says which texts it walked, and the build over reused tables walked none.
+        differ = {name for name, data in theirs.items() if ours[name] != data}
+        assert differ <= {"pipeline_summary.json", "readback_summary.json", "replay_summary.json"}
+        for name in ("pipeline_summary.json", "readback_summary.json"):
+            assert theirs[name].replace(str(made).encode(), str(reused).encode()) == ours[name], name
+
+    def test_a_red_answers_its_message_and_leaves_the_rest_of_its_build(self, tmp_path):
+        """The mini fixture as it is, whose ·May keeps an exit no unjoined cell may keep, is a red of the glyph chain, by when the tables are in place and hold what they should."""
+        directory = tmp_path / "build"
+        directory.mkdir()
+        spec = fixtures.mini_spec()
+        request = run_build.run_request(spec, directory, "stamp", commit=None, fresh_tables=True)
+        answer = run_build_exec.run(request, say=lambda _line: None)
+        assert answer.red is not None and answer.red.stage == "glyph_chain" and answer.red.finding
+        assert "qsMay" in answer.red.message and answer.replaced
+        assert {name: answer.stages[name] for name in ("outgoing", "tables", "replay", "witnesses")} == (
+            dict.fromkeys(("outgoing", "tables", "replay", "witnesses"), "passed")
+        )
+        assert not (directory / after_tables_exec.REGULAR_FONT).exists()
+        assert table.read_windows_head(directory, "default")[0] == "stamp"

@@ -205,6 +205,8 @@ def run(arguments: Sequence[str], *, timeout: float = TIMEOUT) -> bytes:
 
 # The start of the line a failed run ends its stderr with.
 ERROR_PREFIX = "ams-build: "
+# How long `follow` waits for its readers of a process that has ended, whose pipes close with it unless something else holds them open.
+DRAIN_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -224,10 +226,11 @@ def follow(
     timeout: float,
     grace: float,
     env: Mapping[str, str] | None = None,
+    error: type[RunError] = RunError,
 ) -> Followed:
-    """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (engine/build-rs/src/run_build.rs, **Stops**), and is killed only when it is still there `grace` seconds later.
+    """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), and the one that makes the fonts alone (`after-tables`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (engine/build-rs/src/run_build.rs, **Stops**), and is killed only when it is still there `grace` seconds later.
 
-    It is stopped when it has not ended within `timeout` seconds, which raises `RunError`; when `say` raises, whose exception is raised here; and when this process is told to stop, by a SIGINT, a SIGTERM or a SIGHUP, each of which raises `KeyboardInterrupt` in the main thread for the length of the call (`kernel_exec._stop_signals_interrupt`), so a stop that reaches this process alone leaves no build running.
+    It is stopped when it has not ended within `timeout` seconds, which raises `error`; when `say` raises, whose exception is raised here; and when this process is told to stop, by a SIGINT, a SIGTERM or a SIGHUP, each of which raises `KeyboardInterrupt` in the main thread for the length of the call (`kernel_exec._stop_signals_interrupt`), so a stop that reaches this process alone leaves no build running.
     """
     failures: list[BaseException] = []
     held: list[str] = []
@@ -246,43 +249,50 @@ def follow(
                 continue
             try:
                 say(line)
-            except BaseException as error:
-                failures.append(error)
-                process.terminate()
+            except BaseException as raised:
+                failures.append(raised)
 
+    readers: dict[IO[bytes], threading.Thread] = {}
+    process: subprocess.Popen | None = None
     with kernel_exec._stop_signals_interrupt():
-        process = spawn(arguments, stdin=subprocess.DEVNULL, env=env)
-        assert process.stdout is not None and process.stderr is not None
-        streams = ((read_stdout, process.stdout), (read_stderr, process.stderr))
-        readers = [threading.Thread(target=read, args=(stream,), daemon=True) for read, stream in streams]
         try:
+            process = spawn(arguments, stdin=subprocess.DEVNULL, env=env)
             deadline = time.monotonic() + timeout
-            for reader in readers:
-                reader.start()
-            for reader in readers:
-                reader.join(max(0.0, deadline - time.monotonic()))
-            if not exited_by(process, deadline) or any(reader.is_alive() for reader in readers):
-                raise RunError(
-                    f"the build binary gave no answer within {timeout:.0f} seconds on {arguments[0]}"
-                )
+            assert process.stdout is not None and process.stderr is not None
+            for read, stream in ((read_stdout, process.stdout), (read_stderr, process.stderr)):
+                readers[stream] = threading.Thread(target=read, args=(stream,), daemon=True)
+                readers[stream].start()
+            for reader in readers.values():
+                # A step at a time, so a caller whose `say` has failed is not held by a process that does not stop.
+                while reader.is_alive() and not failures and time.monotonic() < deadline:
+                    reader.join(min(0.25, max(0.0, deadline - time.monotonic())))
+            if failures:
+                raise failures[0]
+            exited = exited_by(process, deadline)
+            if not exited or any(reader.is_alive() for reader in readers.values()):
+                raise error(f"the build binary gave no answer within {timeout:.0f} seconds on {arguments[0]}")
             peaks = reap_peaks_bytes(process)
             if process.returncode is None:
                 process.wait()
         except BaseException:
-            process.terminate()
-            if not exited_by(process, time.monotonic() + grace):
-                process.kill()
-            process.wait()
+            if process is not None:
+                process.terminate()
+                if not exited_by(process, time.monotonic() + grace):
+                    process.kill()
+                process.wait()
             raise
         finally:
-            for reader, (_read, stream) in zip(readers, streams):
-                if reader.ident is not None:
-                    reader.join(grace)
-                if not reader.is_alive():
-                    stream.close()
-    if failures:
-        raise failures[0]
-    assert process.returncode is not None
+            if process is not None:
+                drained = time.monotonic() + DRAIN_SECONDS
+                for stream in (process.stdout, process.stderr):
+                    assert stream is not None
+                    reader = readers.get(stream)
+                    if reader is not None and reader.ident is not None:
+                        reader.join(max(0.0, drained - time.monotonic()))
+                    # A close waits for a read another thread has under way, so a stream something else holds open is left to its reader.
+                    if reader is None or not reader.is_alive():
+                        stream.close()
+    assert process is not None and process.returncode is not None
     return Followed(
         process.returncode, answered[0], "\n".join(held).strip().removeprefix(ERROR_PREFIX), peaks
     )

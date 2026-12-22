@@ -50,7 +50,7 @@ use crate::table_build::{self, Lines, Peaks, REQUEST_LIMIT};
 
 pub const FORMAT: &str = "ams-ligature-outgoing-request/1";
 pub const ANSWER_FORMAT: &str = "ams-ligature-outgoing/1";
-/// The format of the kernel's own request (`kernel_io.OUTGOING_REQUEST_FORMAT`).
+/// The format of the kernel's own request.
 const KERNEL_FORMAT: &str = "ams-outgoing-request/1";
 const VERB: &str = "ligature-outgoing";
 const FIELDS: &[&str] = &[
@@ -64,7 +64,7 @@ const FIELDS: &[&str] = &[
     "modes",
     "seconds",
 ];
-/// The fields that say where a mismatch or a refusal fell (`kernel_exec.OUTGOING_LOCATION_KEYS`), then each one's own.
+/// The fields that say where a mismatch or a refusal fell, then each one's own.
 const MISMATCH_FIELDS: &[&str] = &[
     "ligature",
     "stance",
@@ -184,7 +184,7 @@ fn run_command(asked: &Asked<'_>, watch: &Arc<Watch>) -> Result<(), Failure> {
     table_build::write_answer(&checked.json(), grace)
 }
 
-/// One ligature stance's `outgoing:` declaration, as its rune file states it (`kernel_io.OutgoingMapping`).
+/// One ligature stance's `outgoing:` declaration, as its rune file states it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mapping {
     pub ligature: String,
@@ -288,7 +288,7 @@ fn declared(document: &Yaml, ligature: &str, stance: &str) -> Result<Option<Mapp
     Ok(Some(mapping))
 }
 
-/// `ligature_outgoing_check.outgoing_mappings`: every ligature stance of `spec` but the ones a blanket exception leaves out, in its rune and stance order, each declaration read from the rune file `file` returns the text of, by the rune's name; an error of a file names it as `named` does.
+/// Every ligature stance of `spec` but the ones a blanket exception leaves out, in its rune and stance order, each declaration read from the rune file `file` returns the text of, by the rune's name; an error of a file names it as `named` does.
 pub fn mappings(
     spec: &Spec,
     named: impl Fn(&str) -> String,
@@ -318,7 +318,7 @@ pub fn mappings(
     Ok(mapped)
 }
 
-/// `ligature_outgoing_check.checked_configurations`: of `configs`, in order, the ones the check visits and the ones the isolated overlay keeps from it.
+/// Of `configs`, in order, the ones the check visits and the ones the isolated overlay keeps from it.
 pub fn checked_configurations(spec: &Spec, configs: &[String]) -> (Vec<String>, Vec<String>) {
     let text = |symbol| spec.symbols.resolve(symbol);
     let overlay = |feature: &str| {
@@ -347,7 +347,7 @@ pub fn checked_configurations(spec: &Spec, configs: &[String]) -> (Vec<String>, 
     (visited, overlaid)
 }
 
-/// The kernel's request (`kernel_io.outgoing_request_json`), a line.
+/// The kernel's request, a line.
 fn kernel_request(mapped: &[Mapping], configs: &[String]) -> String {
     let strs = |texts: &[String]| Json::strs(texts.iter().map(String::as_str));
     let mappings = mapped
@@ -381,7 +381,7 @@ fn kernel_request(mapped: &[Mapping], configs: &[String]) -> String {
     compact(&document) + "\n"
 }
 
-/// What the check found of one window: the exception `ligature_outgoing_check` raises for it, its engine's bucket and its message.
+/// What the check found of one window: the kind of finding, named as the answer's `class` spells it, its engine's bucket and its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub class: &'static str,
@@ -431,7 +431,7 @@ fn located<'v>(
     (right.len() == 4 && sent && asked).then_some(found)
 }
 
-/// `ligature_outgoing_check.mismatch_message`: a lost yield where the source does not join, a lost junction where the ligature does not, a moved junction where both join at different heights.
+/// A lost yield where the source does not join, a lost junction where the ligature does not, a moved junction where both join at different heights.
 fn mismatch_message(at: &Located<'_>, expected: Option<&str>, actual: Option<&str>) -> String {
     let kind = match (expected, actual) {
         (None, _) => "lost outgoing yield".to_owned(),
@@ -444,7 +444,7 @@ fn mismatch_message(at: &Located<'_>, expected: Option<&str>, actual: Option<&st
     )
 }
 
-/// `ligature_outgoing_check.refusal_message`: which settlement refused, the ligature as authored or with its source's stroke, then the engine's message unchanged.
+/// Which settlement refused, the ligature as authored or with its source's stroke, then the engine's message unchanged.
 fn refusal_message(at: &Located<'_>, authored: bool, message: &str) -> String {
     let settlement = if authored {
         "as authored".to_owned()
@@ -600,7 +600,7 @@ impl Checked {
     }
 }
 
-/// `run_build.run_ligature_outgoing`: runs the check `request` asks for over the dump `spec`, reading each window's result from the canned `answers` where there are any.
+/// Runs the check `request` asks for over the dump `spec`, reading each window's result from the canned `answers` where there are any.
 pub fn check(
     request: &Request,
     spec: &[u8],
@@ -685,7 +685,7 @@ pub fn check(
     })
 }
 
-/// `ligature_outgoing_check.OutgoingSummary.tokens`.
+/// The tokens of the `[t] ligature_outgoing` line: how many mappings and windows a clean check covered, and its kernel's peak.
 fn tokens(mappings: usize, windows: usize, resident: Option<u64>) -> String {
     let peaks = Peaks {
         resident,
@@ -752,7 +752,7 @@ mod tests {
         ligature_outgoing::answer_line(&verdict) + "\n"
     }
 
-    /// Every synthetic call the Python's own tests make of the check comes out here as it does there, at one worker, at a few and at more than it has units: the mappings read from the rune files, the configurations picked, the request the kernel takes, and its answer turned into the counts or the refusal.
+    /// Every recorded synthetic check comes out as it was recorded, at one worker, at a few and at more than it has units: the mappings read from the rune files, the configurations picked, the request the kernel takes, and its answer turned into the counts or the refusal.
     #[test]
     fn every_case_of_the_pythons_tests_answers_as_the_python_does() {
         let cases: Value = serde_json::from_str(CASES).expect("JSON");

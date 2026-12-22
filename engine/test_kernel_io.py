@@ -472,29 +472,7 @@ class TestTheKernRequest:
         assert text == json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=True)
 
 
-class TestTheLigatureOutgoingRequest:
-    def test_the_request_carries_the_configurations_and_each_declaration(self):
-        """The request names its format, the configurations in the order given and each mapping's ligature, stance, source stance or `null`, exception keys in order and replacements, in canonical JSON."""
-        text = kernel_io.outgoing_request_json(
-            [
-                kernel_io.OutgoingMapping("qsDay_qsEat", "full"),
-                kernel_io.OutgoingMapping(
-                    "qsTea_qsOy",
-                    "sole",
-                    source="sole",
-                    exceptions=("surface.exits.baseline", "policy.prefer[0]"),
-                    replacements=(("policy.prefer[0]", "policy.prefer[1]"),),
-                ),
-            ],
-            ["default", "ss03+ss05"],
-        )
-        assert text == (
-            '{"format":"ams-outgoing-request/1","configs":["default","ss03+ss05"],"mappings":['
-            '{"ligature":"qsDay_qsEat","stance":"full","source":null,"exceptions":[],"replacements":{}},'
-            '{"ligature":"qsTea_qsOy","stance":"sole","source":"sole","exceptions":["surface.exits.baseline","policy.prefer[0]"],'
-            '"replacements":{"policy.prefer[0]":"policy.prefer[1]"}}]}'
-        )
-
+class TestTheLigatureOutgoingAnswers:
     def test_the_canned_answers_hold_a_pair_of_projections_per_configuration(self):
         """The canned-answer document holds, for each mapping and configuration, the actual projection's case results and the expected one's, a list of strings or `null` each."""
         text = kernel_io.outgoing_answers_json([[(["a\tb"], None), (None, [])]])

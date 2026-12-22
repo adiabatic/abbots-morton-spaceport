@@ -32,7 +32,7 @@ fn digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The configuration a table file's name names, `run_build._TABLE_FILE` over ASCII digits: a settlement or join table, a head file or its staging file, a windows head, or a part of its rows, each with or without the staging suffix. `None` for any other name.
+/// The configuration a table file's name names, its digits ASCII: a settlement or join table, a head file or its staging file, a windows head, or a part of its rows, each with or without the staging suffix. `None` for any other name.
 pub fn table_file_config(name: &str) -> Option<&str> {
     let named = |config: &'_ str| !config.is_empty();
     for prefix in ["settlement-", "joins-"] {
@@ -73,7 +73,7 @@ fn names_in(directory: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// `run_build.config_table_files` over the directory's `names`: the names one configuration's table files have, its settlement and join tables, its windows head and head file, the head file's staging name, every part a readable head lists, and every other file named for it, whether or not each is there.
+/// The names one configuration's table files have in a directory that lists `names`: its settlement and join tables, its windows head and head file, the head file's staging name, every part a readable head lists, and every other file named for it, whether or not each is there.
 fn config_table_files(
     directory: &Path,
     names: &[String],
@@ -106,7 +106,7 @@ fn config_table_files(
     Ok(files)
 }
 
-/// `run_build.stale_table_files`: the table files under `directory` named for a configuration `settlement` does not hold, which a build deletes. Only names the directory lists as they are spelled here are among them, and none whose configuration differs from one of `settlement`'s in case alone, which on a volume that folds case may be that configuration's own file; the Python's takes both.
+/// The table files under `directory` named for a configuration `settlement` does not hold, which a build deletes. Only names the directory lists as they are spelled here are among them, and none whose configuration differs from one of `settlement`'s in case alone, which on a volume that folds case may be that configuration's own file.
 pub fn stale_table_files(directory: &Path, settlement: &[String]) -> Result<Vec<PathBuf>, String> {
     let names = names_in(directory)?;
     let stale: BTreeSet<&str> = names
@@ -152,7 +152,7 @@ pub fn withdraw_head_files(directory: &Path, configs: &[String]) -> Result<(), S
     Ok(())
 }
 
-/// `run_build._reuse_files`: every table file `configs` have on disk under `directory`.
+/// Every table file `configs` have on disk under `directory`.
 fn reuse_files(directory: &Path, configs: &[String]) -> Result<Vec<String>, String> {
     let names = names_in(directory)?;
     let mut files = Vec::new();
@@ -176,7 +176,7 @@ pub fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
-/// `run_build.retract_table_reuse`: deletes the table-reuse record, and the staging file a stopped settle left of one.
+/// Deletes the table-reuse record, and the staging file a stopped settle left of one.
 pub fn retract_reuse(directory: &Path) -> Result<(), String> {
     let record = directory.join(REUSE_FILENAME);
     remove(&record)?;
@@ -359,7 +359,7 @@ pub struct Reusable {
     pub found: BTreeMap<String, FileId>,
 }
 
-/// `run_build._reusable_tables`: each configuration's table digest from the table-reuse record under `directory` when its key is `lines`, the table files on disk are the ones it names, each still holds the SHA-256 it records, each windows head records the digest it holds, and each part's SHA-256 is the one its head records; otherwise the reason the kernel runs. The last is this driver's own: a head whose parts are not the ones it lists is one its next reader refuses, whatever the record says. A stop is looked for between two files.
+/// Each configuration's table digest from the table-reuse record under `directory` when its key is `lines`, the table files on disk are the ones it names, each still holds the SHA-256 it records, each windows head records the digest it holds, and each part's SHA-256 is the one its head records; otherwise the reason the kernel runs. The last is this driver's own: a head whose parts are not the ones it lists is one its next reader refuses, whatever the record says. A stop is looked for between two files.
 pub fn reusable_tables(
     directory: &Path,
     lines: &Lines,
@@ -473,7 +473,7 @@ pub fn reusable_tables(
     }))
 }
 
-/// `run_build._restamped_heads`: each configuration's windows head beside its head file's line re-stamped with `inputs`, all of them before a pass that reuses its tables writes anything.
+/// Each configuration's windows head beside its head file's line re-stamped with `inputs`, all of them before a pass that reuses its tables writes anything.
 pub fn restamped_lines(
     directory: &Path,
     configs: &[String],
@@ -578,7 +578,7 @@ impl Pending {
         ])
     }
 
-    /// The record's text: `json.dumps(record, indent=1)` and a newline, as `run_build.settle_table_reuse` writes it.
+    /// The record's text: `json.dumps(record, indent=1)` and a newline.
     pub fn text(&self) -> String {
         pyjson::indented(&self.json(), 1) + "\n"
     }
@@ -591,7 +591,7 @@ pub fn not_the_builds(what: &str) -> String {
     )
 }
 
-/// Why a settle writes no record, as `run_build.settle_table_reuse` words its warning past `run_build: green, but `; or that the record may be written.
+/// Why a settle writes no record, in the words `run_build` puts after `run_build: green, but `; or that the record may be written.
 pub fn settle(directory: &Path, pending: &Pending, current: &Lines) -> Result<(), String> {
     let line = |lines: &Lines, name: &str| line_of(lines, name).to_owned();
     if pending

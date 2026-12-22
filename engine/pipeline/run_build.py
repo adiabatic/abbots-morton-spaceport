@@ -1,10 +1,12 @@
 """The integration driver: runs the full pipeline over the real rune files and writes its artifacts under engine/out/build/.
 
-First, `build_tables` builds the decision and join tables for every settlement configuration (`conform.SETTLEMENT_CONFIGS`) in one kernel-crate process. It enumerates and folds `default` first and each other configuration as a delta over `default`'s memo. As it folds each configuration it checks first-match-wins against the rows, writes the TSVs, writes one certificate per rule built from the table's row chains, and writes the window enumeration stamped with the fingerprint of its sources, as the rows that differ from the previous build's where there is one. `--conform-only` takes its glyph inventory from that enumeration's head file and stops with an error when it is stale or missing. Each configuration's windows head is committed on a background pool once its payload is written. A bare run runs the crate only when its input has moved since the last green run: when the table-reuse record a green run leaves under engine/out/build holds the same key (`table_reuse_lines`: the spec dump, the binary, the crate's sources and the roster, the table build's driver in this file, the configurations and the mode flags) and every table file still has the raw digest it records, the build re-stamps each configuration's head file with this run's sources instead, and its tables are byte for byte what the crate would write (`build_tables`). Every later stage below runs over them as over a build's, the string replay and the shipped-order walk included.
+A bare run is a shell around one process of the build crate, `ams-build run` (engine/build-rs/src/run_build.rs, which specifies it; engine/pipeline/run_build_exec.py, which writes its request and reads its answer). `full_run` takes the stamps and the keys of the sources, takes back what vouches for the build on disk (`_take_back`), runs the process, and then runs the gates that stay its own over what the process made: the defect gate over the findings its summary lists, the Manual-pin gate and the kern inventory's position check (engine/pipeline/run_build_gates.py). Once those pass it records the Stage A record, the table-reuse record and the green.
 
-Two branches then run over the tables. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay (`run_replay_strings`, recorded in `replay_summary.json`), which walks every configuration's stored rules over every text up to `REPLAY_MAX_LENGTH` against the crate's own settlement, then the witness stage (`run_rule_witnesses`, one `witness-rules` crate process over every configuration, recorded in `witness_summary.json`), which settles every certificate and checks that its rule fires. Beside those two it runs the shipped-order walk (`run_emitted_order`) over the shipped order and the label contexts the glyph chain's emission hands it. The glyph chain (`_run_glyph_chain`, on the calling thread) is one process of the build crate (`ams-build after-tables`, engine/build-rs/src/after_tables.rs, through engine/pipeline/after_tables_exec.py), which starts once each configuration's windows head is committed, since the crate reads the tables from the heads, and runs four phases. It mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, and the namer dot pair), runs the kern stage, whose table is `kern.tsv`, runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset (engine/build-rs/src/glyph_chain.rs), and emits GSUB and GPOS (engine/build-rs/src/emit.rs): the rune feature text, the kern lookup among it, `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads, the shipped order and contexts the walk takes, which it hands over while it goes on, and the plan read-back checks the font against. It compiles the font from what it minted and emitted (engine/build-rs/src/compile.rs): the whole Senior Regular, as `make all` ships it (the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's layout tables, so every gate below runs on the bytes that ship. It computes the build's intent for the font from the glyph files (engine/build-rs/src/readback_intent/senior.rs) and reads both written fonts back from their files (engine/build-rs/src/readback.rs): against the emission's plan, against that intent for its glyphs, advances, cmap and GDEF glyph classes, and the glyph-facts sidecar against its glyph order, with the GSUB's uint16 subtable-offset headroom held to its floor and the settlement lookup's largest packed group to its ceiling in the same parse. Once read-back passes it writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and the sidecar, and then keeps or builds `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). Its `[t] readback` line ends with HEAD's short commit id, the settlement lookup's size figures and the process's resident peak so far, so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
+The process checks that each ligature stance keeps its outgoing joins, then builds the decision and join tables for every settlement configuration (`conform.SETTLEMENT_CONFIGS`) in one kernel process. That one enumerates and folds `default` first and each other configuration as a delta over `default`'s memo. As it folds each configuration it checks first-match-wins against the rows, writes the TSVs, writes one certificate per rule built from the table's row chains, and writes the window enumeration stamped with the fingerprint of its sources, as the rows that differ from the previous build's where there is one. `--conform-only` takes its glyph inventory from that enumeration's head file and stops with an error when it is stale or missing. The kernel runs only when its input has moved since the last green run: when the table-reuse record a green run leaves under engine/out/build holds the same key (`table_reuse_lines`) and every table file still has the raw digest it records, the build re-stamps each configuration's head file with this run's sources instead, and its tables are byte for byte what the kernel would write. Every later stage runs over them as over a build's, the string replay and the shipped-order walk included.
 
-`full_run` then runs the Manual-pin gate (engine/pipeline/run_build_gates.py) and joins the table-only branch before it decides the build gate. The join raises the first failure in serial order (the packing, the replay, the witnesses, the shipped order), and any of those is raised in place of a glyph-chain failure, so a failing build reports what a serial build would.
+Two branches then run over the tables. The checks of the tables alone (engine/build-rs/src/table_gates.rs) are the string replay, recorded in `replay_summary.json`, which walks every configuration's stored rules over every text up to `run_build_exec.REPLAY_MAX_LENGTH` against the kernel's own settlement; then the witness stage, recorded in `witness_summary.json`, which settles every certificate and checks that its rule fires; and beside those two the shipped-order walk, recorded in `emitted_order_summary.json`, over the shipped order and the label contexts the emission hands it in memory. The other branch makes the fonts (engine/build-rs/src/after_tables.rs), starting on a configuration once its windows head is committed. It mints the glyphs (settled cells named by their cell labels, the raw cmap glyphs, the marker, locked and ss10 copies, the glyphs the variation sequences select, and the namer dot pair), runs the kern stage, whose table is `kern.tsv`, runs the defect gates under the reviewed allow-list with every kerned break at its kerned offset (engine/build-rs/src/glyph_chain.rs), and emits GSUB and GPOS (engine/build-rs/src/emit.rs): the rune feature text, the kern lookup among it, `behavior_classes.json`, the record key `engine/tools/deep_sweep.py` reads, the shipped order and contexts, and the plan read-back checks the font against. It compiles the font from what it minted and emitted (engine/build-rs/src/compile.rs): the whole Senior Regular, as `make all` ships it (the rune glyphs with the Latin, Shavian, punctuation and symbol glyphs, the metadata, the variation sequences and the Latin `kern`, `ccmp` and `mark` features of glyph_data/), and Bold beside it as `BOLD_FONT`, which shares Regular's layout tables, so every gate below runs on the bytes that ship. It computes the build's intent for the font from the glyph files (engine/build-rs/src/readback_intent/senior.rs) and reads both written fonts back from their files (engine/build-rs/src/readback.rs): against the emission's plan, against that intent for its glyphs, advances, cmap and GDEF glyph classes, and the glyph-facts sidecar against its glyph order, with the GSUB's uint16 subtable-offset headroom held to its floor and the settlement lookup's largest packed group to its ceiling in the same parse. Once read-back passes it writes `kern-classes.json`, the kern lookup's classes the conformance sweep checks shaped breaks against, and the sidecar, and then keeps or builds `kern-inventory.json`, the review app's kerning view's data (engine/pipeline/kern_inventory.py). Its `[t] readback` line ends with HEAD's short commit id, the settlement lookup's size figures and the process's resident peak so far, so the timings journal keeps them for every build and `make cycle-timings ARGS='--by-commit'` lists them.
+
+The process answers the first red in serial order (the outgoing check, the tables, their commits, the replay, the witnesses, the shipped order, the glyph chain), whichever of its branches ended first, so a failing build reports what a serial build would.
 
 Settlement-lookup outcomes are `settle.cell_label` names, so the decision-table rules and the compiled glyph set use the same names. The raw cmap glyph for each rune is the bare rune name, drawn as the isolated cell with no curs anchors. Marker, locked, and ss10 copies reuse that drawing. Under ss10 the ss10 input substitution replaces every letter's cmap glyph with its anchor-free `.ss10` copy before formation, so no ligature forms, nothing settles, each letter keeps its own cluster, and every junction is a break. That is why the overlay configuration (`conform.OVERLAY_CONFIGS`) has no table: read-back checks that the ss10 input substitution covers every letter cmap glyph and that the copies appear in no other stage, and the conformance sweep (gate:conform's exhaustive HarfBuzz sweep) sweeps the overlay at `conform.OVERLAY_MAX_LENGTH`.
 
@@ -15,29 +17,19 @@ Run as `uv run python -m engine.pipeline.run_build`. The entry (`cli`) refuses w
 
 from __future__ import annotations
 
-import ast
-import copy
 import fcntl
 import filecmp
-import functools
 import gc
-import glob
-import gzip
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
-import tempfile
-import threading
 import time
-import zlib
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import asdict, dataclass, field, replace
+from contextlib import contextmanager, suppress
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Mapping, NoReturn, Protocol, Sequence
+from typing import Iterator, Mapping, NoReturn, Sequence
 
 
 from engine.pipeline import (
@@ -59,7 +51,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.pipeline import table as table_module
-from engine.pipeline.after_tables_exec import BOLD_FONT, REGULAR_FONT, ShippedOrder
+from engine.pipeline.after_tables_exec import BOLD_FONT, REGULAR_FONT
 from engine.pipeline.model import (
     ResolvedSpec,
 )
@@ -67,10 +59,7 @@ from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
 from engine.tools import console
 from engine.tools.cycle_timings import record_pool
-from engine.tools.memory_budget import usable_cores
 from engine.tools.peak_rss import (
-    ReapedPeaks,
-    footprint_token,
     peak_rss_self_bytes,
     process_peak_rss_bytes,
     rss_token,
@@ -160,7 +149,7 @@ def table_build_code_paths(root: Path = REPO_ROOT) -> list[Path]:
 
 @dataclass(frozen=True)
 class TableBuildRecord:
-    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the kernel crate's code, which `code` covers too, beside the dumped registry, the rune order, the semantics tokens, the alphabet and the capability features, so under one `code` it moves with the spec, with the mode set, or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_paths`, through `fingerprint.code_file_digest`, which drops whole-line comments and hashes each crate's manifest and lock as raw bytes), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A pass that reuses the tables runs no build and carries no record (`build_tables`)."""
+    """What the timings journal records of a table build into an `out_dir`, so that two builds with the same code and a different alphabet can be paired across an alphabet change: the structure stamp (`memo_structure_stamp`, which hashes the kernel crate's code, which `code` covers too, beside the dumped registry, the rune order, the semantics tokens, the alphabet and the capability features, so under one `code` it moves with the spec, with the mode set, or with an edit to its own code in run_build.py or to `spec_load.capability_features`, which `code` does not cover), the digest of the code the table build runs (`table_build_code_paths`, through `fingerprint.code_file_digest`, which drops whole-line comments and hashes each crate's manifest and lock as raw bytes), the table build's width, and the number of runes in the alphabet. Every build enumerates cold, since none reads a memo an earlier build wrote. `tokens` writes the record as the `key=value` tail of the `[t] kernel_build_tables` line, and `cycle_timings.parse_inner_timings` reads each token back under its key. A run that reuses the tables prints none."""
 
     structure: str
     code: str
@@ -179,7 +168,7 @@ class TableBuildRecord:
 
 
 def table_build_record(spec: ResolvedSpec, width: int, root: Path = REPO_ROOT) -> TableBuildRecord:
-    """Return the `TableBuildRecord` of a build of `spec` at `width`. `build_tables` takes the record before the crate starts, so an edit made while the crate runs cannot give `structure` or `code` a tree the build did not run."""
+    """Return the `TableBuildRecord` of a build of `spec` at `width`. `run_request` takes the record before the run starts, so an edit made while the kernel runs cannot give `structure` or `code` a tree the build did not run."""
     return TableBuildRecord(
         structure=memo_structure_stamp(spec, root),
         code=fingerprint.hash_paths(root, table_build_code_paths(root)),
@@ -188,17 +177,7 @@ def table_build_record(spec: ResolvedSpec, width: int, root: Path = REPO_ROOT) -
     )
 
 
-def _table_build_tail(record: TableBuildRecord | None, peaks: ReapedPeaks) -> str | None:
-    """Return the tail of the `[t] kernel_build_tables` line: the build's `TableBuildRecord` tokens when it has one, then the `build-tables` process's own resident peak and peak footprint (`rss_token`, `footprint_token`), each where it was read. The kernel-build row of `make job-costs` reads the footprint beside the build step's peak."""
-    tokens = [record.tokens()] if record is not None else []
-    if peaks.resident is not None:
-        tokens.append(rss_token(peaks.resident))
-    if peaks.footprint is not None:
-        tokens.append(footprint_token(peaks.footprint))
-    return " ".join(tokens) or None
-
-
-# The phase lines of the build this invocation ran, for its check line: the crate's `[t]` lines, the `kernel_build_tables` line with its `TableBuildRecord` tokens and the `build-tables` process's resident peak and peak footprint, then the `readback` line with the settlement lookup's figures and the commit. A cycle's build step parses the same lines from the output it captured, but a standalone check line has none, so `build_tables` and the glyph chain keep them here, `run_build_gates.main` empties the list when an invocation starts, and `run_build_gates._record_cli_check` parses it.
+# The phase lines of the build this invocation ran, for its check line: the kernel's `[t]` lines, the `kernel_build_tables` line with its `TableBuildRecord` tokens and that process's resident peak and peak footprint, then the `readback` line with the settlement lookup's figures and the commit. A cycle's build step parses the same lines from the output it captured, but a standalone check line has none, so `full_run` keeps the ones the run answers here, and `_run_glyph_chain` its own; `run_build_gates.main` empties the list when an invocation starts, and `run_build_gates._record_cli_check` parses it.
 _build_phase_lines: list[str] = []
 
 
@@ -213,395 +192,8 @@ def head_commit(root: Path = REPO_ROOT) -> str | None:
     return result.stdout.strip() or None
 
 
-def _table_build_threads(
-    kernel_threads: int | None, configs: int = len(conform.SETTLEMENT_CONFIGS), from_scratch: bool = False
-) -> int:
-    """Return the table build's width for a build of `configs` configurations: `kernel_threads`, or the memory-derived `kernel_exec.kernel_threads_default`, which parks one fold product per configuration and books each slot from scratch when `from_scratch` says no configuration shares `default`'s memo, capped at the settlement configuration count and the cores this process may run on. The string replay uses `_replay_threads` instead."""
-    return max(
-        1,
-        min(
-            kernel_threads or kernel_exec.kernel_threads_default(configs=configs, from_scratch=from_scratch),
-            len(conform.SETTLEMENT_CONFIGS),
-            usable_cores(),
-        ),
-    )
-
-
-def _replay_threads(replay_threads: int | None) -> int:
-    """Return the string replay's width, the number of walks that run at once: `replay_threads`, or `kernel_exec.replay_threads_default()` (the machine's memory divided by `REPLAY_PEAK_BYTES`, one walk, with nothing co-resident subtracted), capped at the settlement configuration count and the cores this process may run on, the same three terms as `_table_build_threads`. The replay runs this many walks at once in its one crate process. The replay does not reuse the table build's width because the two stages have different memory costs. The build's width subtracts `default`'s live memo and divides by a delta's peak during enumeration, while each replay walk holds a fraction of a delta and starts after the build process has exited. Where the build's width is below the configuration count, reusing it would split the replay into two rounds. `AMS_REPLAY_THREADS` and `--replay-threads` set this width; `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect it. The caps only narrow a width and never widen one."""
-    return max(
-        1,
-        min(
-            replay_threads or kernel_exec.replay_threads_default(),
-            len(conform.SETTLEMENT_CONFIGS),
-            usable_cores(),
-        ),
-    )
-
-
-def _core_bound_threads(count: int) -> int:
-    """Return the width of a per-configuration pool whose tasks are CPU-bound and hold nothing the memory-derived widths account for: one task per settlement configuration, capped at the cores this process may run on, and at least one. It sizes the packing, whose tasks each commit one configuration's windows head over its staged head file and the part its payload's reader wrote (`_pack_config`), on a pass that reuses the tables first gzipping the configuration's re-stamped head line, megabytes, into that head file (`_restamp_config`), and the shipped-order walks. The window payloads' readers (`_take_windows`) run outside this pool, one a configuration for the crate's whole run (`build_tables`), because each must read its pipe for as long as the crate writes it; each holds a zlib stream and a copy buffer, and `_pack_windows` over the plain `default` enumeration from a `ThreadPoolExecutor` measured 1.26s, 1.22s and 1.30s per task at widths 1, 3 and 5, with maxrss 0.044, 0.054 and 0.062 GB, so it scales flat. A shipped-order walk is one single-threaded crate process that holds the rules and labels and streams the rows, 0.105 GB of child RSS, a small fraction of the table build's peak. `AMS_KERNEL_THREADS` and `--kernel-threads` do not affect these pools: that setting exists to keep the table build out of swap, so a build set to width one narrows the crate's delta round while the packing and the walks still run every configuration at once. The string replay's setting (`_replay_threads`) affects neither pool."""
-    return max(1, min(count, usable_cores()))
-
-
-class Packing:
-    """One table build's packing once its crate has exited cleanly, on a thread pool that can outlive `build_tables`: each configuration's staged head file renamed into place and its windows head committed over the part its payload's reader wrote (`_pack_config`), or, on a pass that reuses the tables, each configuration's re-stamped head line staged as its head file and its windows head committed over it the same way (`_restamp_config`). Each configuration's pack is a future keyed by the configuration's name, so a stage that reads a configuration's rows (`run_emitted_order`'s walks) waits for its own configuration's commit through `wait` instead of for the whole build. `build_tables` opens and closes its own `Packing` when the caller passes none, which blocks until packing finishes. `run` passes one, and the table-only branch closes it after the last walk that reads a committed head. `close` waits for every pack, shuts the pool down, reports `[t] pack_windows_total` (from the first submit to the last pack's completion, since the pool stays open across the kernel run and the walks), and raises the first pack failure."""
-
-    def __init__(self, threads: int) -> None:
-        self._pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="pack-windows")
-        self._futures: dict[str, Future[None]] = {}
-        self._lock = threading.Lock()
-        self._done = 0
-        self._started: float | None = None
-        self._finished: float | None = None
-        self._closed = False
-
-    def submit(self, config: str, task: Callable[[], None], total: int) -> None:
-        def packed() -> None:
-            task()
-            with self._lock:
-                self._done += 1
-                done = self._done
-                self._finished = time.perf_counter()
-            console.progress(done, total, "packed configurations")
-
-        if self._started is None:
-            self._started = time.perf_counter()
-        self._futures[config] = self._pool.submit(packed)
-
-    def wait(self, config: str) -> None:
-        future = self._futures.get(config)
-        if future is not None:
-            future.result()
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        failure: BaseException | None = None
-        for future in self._futures.values():
-            try:
-                future.result()
-            except BaseException as error:
-                if failure is None:
-                    failure = error
-        self._pool.shutdown(wait=True)
-        if self._started is not None and self._finished is not None:
-            console.timing("pack_windows_total", self._finished - self._started)
-        if failure is not None:
-            raise failure
-
-
-SEGMENT_ROUTE = "segment"
-BASE_ROUTE = "base"
-
-
-@dataclass
-class WindowsRoute:
-    """How one configuration's windows rows are written this build, decided from its head before the crate starts (`_plan_windows`), as #618's decisions 74 and 75 settle it, with no size test and no stamp clause:
-
-    - `segment`: the rows that differ from `prior`'s, whose parts stay `opened` so that a thread a part can feed them to the crate (`prior_parts`). A build whose rows all come out the same writes the head file and the head alone.
-    - `base`: the whole payload as the next generation's base, with its `reason`: `first`, no head; `unusable`, a head or a part that does not read, which the cycle reports as `rewritten whole` (`output_sink.note_rewritten`); or `fold`, `prior`'s fold is due and this configuration holds the pass's fold (`row_delta.claim_fold`), or holds `row_delta.FOLD_OVERRUN` segments past its cap (`forced`), so it folds whatever another output did.
-
-    The payload's reader (`_take_windows`) stages the head file at `staged` and writes the base or the segment under its final name, kept in `part`; `_pack_config` commits them. A build that fails deletes them (`discard`).
-    """
-
-    config: str
-    tables_dir: Path
-    route: str
-    reason: str = ""
-    prior: row_delta.Head | None = None
-    opened: row_delta.OpenParts | None = None
-    forced: bool = False
-    staged: Path | None = None
-    part: row_delta.Part | None = None
-
-    @property
-    def output(self) -> str:
-        return table_module.windows_output(self.config)
-
-    def part_name(self) -> str:
-        """The name the payload's reader writes this build's part under: the next segment of `prior`'s generation, or the next generation's base."""
-        if self.route == SEGMENT_ROUTE:
-            assert self.prior is not None
-            return row_delta.segment_name(self.output, self.prior.generation, len(self.prior.segments) + 1)
-        return row_delta.base_name(self.output, 0 if self.prior is None else self.prior.generation + 1)
-
-    def prior_parts(self) -> list[kernel_exec.PriorPart]:
-        """The parts the crate merges this configuration's rows against, base first, each fed from its open handle with its header lines dropped by the same check the plan ran on it (`_header_checks`); none off the segment route.
-
-        Each part gets a feeder thread of its own for the crate's whole run (`kernel_exec._InheritedPipes`). Blocked feeders over six bases with an 8.7 MB head line each add 0.006 GB to their process's footprint, 0.060 GB with sixteen segments a configuration and 0.073 GB at the widest, twenty, about 0.6 MB a feeder, and the freed blocks stay in the footprint once the feeders end. No constant books them, as decision 45 and comment 07 of #618 have it: they sit in run_build's own process beside the payloads' readers, which the build-parent row of `make job-costs` reports.
-        """
-        if self.route != SEGMENT_ROUTE:
-            return []
-        assert self.prior is not None and self.opened is not None
-        return [
-            kernel_exec.PriorPart.gunzipped(part.name, part.rows, handle, check)
-            for part, handle, check in zip(
-                self.prior.parts, self.opened.handles, _header_checks(self.prior), strict=True
-            )
-        ]
-
-    def head(self, stamps: dict) -> row_delta.Head:
-        """The head this build commits: `prior` with the new segment, `prior` alone under this build's stamps when no row differed, or the new base."""
-        if self.route == SEGMENT_ROUTE:
-            assert self.prior is not None
-            if self.part is None:
-                return replace(self.prior, stamps=stamps)
-            return row_delta.with_segment(self.prior, self.part, stamps)
-        assert self.part is not None
-        generation = 0 if self.prior is None else self.prior.generation + 1
-        content = 0 if self.prior is None else self.prior.content + 1
-        return row_delta.Head(self.output, generation, content, stamps, self.part, (), row_delta.MERGE_KEY)
-
-    def note(self, committed: row_delta.Head) -> str:
-        """The tail of `[t] pack_windows[<config>]`: what the build wrote (`wrote=head|segment|base`), a base's reason, whether a fold came at its overrun, the part's rows, their plain bytes (`rows_bytes`) and the part's packed bytes on disk (`packed_bytes`), the head file's packed bytes, which every stamped build writes, and the head's segments after the commit."""
-        wrote = "head" if self.route == SEGMENT_ROUTE and self.part is None else self.route
-        tokens = [f"wrote={wrote}"]
-        if self.route == BASE_ROUTE:
-            tokens.append(f"reason={self.reason}")
-        if self.forced:
-            tokens.append("overrun=true")
-        if self.part is not None:
-            tokens.append(
-                f"rows_written={self.part.rows} rows_bytes={self.part.rows_bytes} packed_bytes={self.part.size}"
-            )
-        tokens.append(f"head_file_bytes={committed.stamps[table_module.HEAD_FILE_STAMP]['size']}")
-        tokens.append(f"segments={len(committed.segments)}")
-        return " ".join(tokens)
-
-    def close(self) -> None:
-        if self.opened is not None:
-            self.opened.close()
-            self.opened = None
-
-    def discard(self) -> None:
-        """Delete what this build staged or wrote under a name no head lists, for a build that failed: the staged head file and the part."""
-        self.close()
-        if self.staged is not None:
-            self.staged.unlink(missing_ok=True)
-        (self.tables_dir / self.part_name()).unlink(missing_ok=True)
-
-
-def _route_of(tables_dir: Path, config: str) -> WindowsRoute:
-    """One configuration's route before any fold is claimed: `segment` over a head whose every part opens, hashes to what the head records and passes its header check; otherwise a base, `first` with no head or `unusable`. Every header check a part's feeder makes runs here first (`_header_checks`, `_parts_read`), so a part an earlier format wrote, which still hashes to its head, routes to a new base instead of failing the build and every build after it. The parts no head lists and the staging files a killed writer left are deleted first (`row_delta.remove_unlisted`, `row_delta.remove_staging`)."""
-    output = table_module.windows_output(config)
-    row_delta.remove_staging(tables_dir, output)
-    try:
-        head = row_delta.read_head(tables_dir, output)
-    except row_delta.HeadError:
-        row_delta.remove_unlisted(tables_dir, output, None)
-        return WindowsRoute(config, tables_dir, BASE_ROUTE, "unusable")
-    row_delta.remove_unlisted(tables_dir, output, head)
-    if head is None:
-        return WindowsRoute(config, tables_dir, BASE_ROUTE, "first")
-    if head.merge != row_delta.MERGE_KEY:
-        return WindowsRoute(config, tables_dir, BASE_ROUTE, "unusable", prior=head)
-    try:
-        opened = row_delta.open_parts(tables_dir, head, sha256=True)
-    except row_delta.HeadError:
-        return WindowsRoute(config, tables_dir, BASE_ROUTE, "unusable", prior=head)
-    if not _parts_read(opened, _header_checks(head)):
-        opened.close()
-        return WindowsRoute(config, tables_dir, BASE_ROUTE, "unusable", prior=head)
-    return WindowsRoute(config, tables_dir, SEGMENT_ROUTE, prior=head, opened=opened)
-
-
-def _header_checks(head: row_delta.Head) -> list[Callable[[gzip.GzipFile], object]]:
-    """Each part's header check, base first: a callable that reads the lines before a part's rows from its decompressed stream and raises unless they are what `head` expects, the base's head line's marker and column line (`table.check_windows_header`) and each segment's header line (`row_delta.check_segment_header`). The plan runs every one before it fixes the route (`_parts_read`), and each part's feeder runs its own again to drop those lines (`WindowsRoute.prior_parts`), so the one list holds every check a feeder makes and no feeder refuses a part the plan let through."""
-
-    def base(stream: gzip.GzipFile) -> None:
-        table_module.check_windows_header(stream, head.base.name)
-
-    def segment(number: int, stream: gzip.GzipFile) -> None:
-        row_delta.check_segment_header(stream.readline(), head.output, head.generation, number, head.merge)
-
-    return [base, *(functools.partial(segment, number) for number in range(1, len(head.segments) + 1))]
-
-
-def _parts_read(opened: row_delta.OpenParts, checks: Sequence[Callable[[gzip.GzipFile], object]]) -> bool:
-    """Whether every open part passes its header check (`_header_checks`), each decompressing only the lines before its rows; every handle is left at its start for its feeder."""
-    for handle, check in zip(opened.handles, checks, strict=True):
-        try:
-            with gzip.GzipFile(fileobj=handle, mode="rb") as stream:
-                check(stream)
-        except OSError, EOFError, ValueError, zlib.error:
-            return False
-        finally:
-            handle.seek(0)
-    return True
-
-
-def _plan_windows(tables_dir: Path, configs: Sequence[str]) -> dict[str, WindowsRoute]:
-    """Decide every configuration's windows route before the crate starts (`WindowsRoute`), and print `[t] windows_plan` with how many take each route (`segment_routes=`, `base_routes=`). Each configuration's head is read and its parts hashed on a thread of its own, since zlib and the hashes release the interpreter lock. Then the pass's fold is claimed (`row_delta.claim_fold`) among the configurations whose fold is due, the one with the most segments first and then in configuration order: the one that holds it folds, and so does any at its overrun (`row_delta.fold_forced`), and the rest write a segment and wait."""
-    started = time.perf_counter()
-    with ThreadPoolExecutor(max_workers=max(1, len(configs)), thread_name_prefix="windows-plan") as pool:
-        routes = dict(zip(configs, pool.map(functools.partial(_route_of, tables_dir), configs)))
-    order = {config: position for position, config in enumerate(configs)}
-    due = sorted(
-        (
-            route
-            for route in routes.values()
-            if route.route == SEGMENT_ROUTE and route.prior is not None and row_delta.fold_due(route.prior)
-        ),
-        key=lambda route: (-len(route.prior.segments) if route.prior is not None else 0, order[route.config]),
-    )
-    for route in due:
-        assert route.prior is not None
-        holds = row_delta.claim_fold(route.output)
-        if holds or row_delta.fold_forced(route.prior):
-            route.close()
-            route.route, route.reason, route.forced = BASE_ROUTE, "fold", not holds
-    counts = {
-        kind: sum(route.route == kind for route in routes.values()) for kind in (SEGMENT_ROUTE, BASE_ROUTE)
-    }
-    console.timing(
-        "windows_plan",
-        time.perf_counter() - started,
-        f"segment_routes={counts[SEGMENT_ROUTE]} base_routes={counts[BASE_ROUTE]}",
-    )
-    return routes
-
-
-def _pack_config(
-    tables_dir: Path, config: str, route: WindowsRoute | None, inputs: str | None, digest: str
-) -> None:
-    """Finish one configuration's packing after the crate's clean exit, once its reader's byte count has matched the crate's and its head line has parsed (`build_tables`), when the build is stamped (`route`): rename the head file its payload's reader staged (`_take_windows`) into place, and commit the windows head over it and the part the reader wrote (`row_delta.commit`, which deletes the generation a fold superseded). The head's stamps are the build's `inputs`, the crate's `digest` over the table's own rows and the head file's name, size and sha256. A base written because a head or a part did not read is counted as `rewritten whole` (`output_sink.note_rewritten`). Prints `[t] pack_windows[<config>]` with what it wrote (`WindowsRoute.note`)."""
-    started = time.perf_counter()
-    if route is None:
-        console.timing(f"pack_windows[{config}]", time.perf_counter() - started)
-        return
-    assert route.staged is not None, f"{config}: the crate exited cleanly without writing its payload"
-    head_file = table_module.windows_head_file(tables_dir, config)
-    os.replace(route.staged, head_file)
-    stamps = {
-        table_module.INPUTS_STAMP: inputs,
-        table_module.TABLE_DIGEST_STAMP: digest,
-        table_module.HEAD_FILE_STAMP: {
-            "name": head_file.name,
-            "size": head_file.stat().st_size,
-            "sha256": row_delta.file_sha256(head_file),
-        },
-    }
-    committed = route.head(stamps)
-    if route.reason == "unusable":
-        output_sink.note_rewritten(route.output)
-    row_delta.commit(tables_dir, committed)
-    console.timing(f"pack_windows[{config}]", time.perf_counter() - started, route.note(committed))
-
-
-class PayloadSource(Protocol):
-    """What a payload's packer reads its stream through: a line, or at most so many bytes."""
-
-    def readline(self) -> bytes: ...
-
-    def read(self, size: int, /) -> bytes: ...
-
-
-class _Counted:
-    """A payload's stream beside the count of the bytes read from it, which `build_tables` checks against the count the crate wrote."""
-
-    def __init__(self, source: PayloadSource) -> None:
-        self._source = source
-        self.received = 0
-
-    def readline(self) -> bytes:
-        line = self._source.readline()
-        self.received += len(line)
-        return line
-
-    def read(self, size: int, /) -> bytes:
-        chunk = self._source.read(size)
-        self.received += len(chunk)
-        return chunk
-
-
-@dataclass(frozen=True)
-class TakenWindows:
-    """What a payload's reader kept of it (`_take_windows`): its head line, and how many bytes the reader received in all."""
-
-    head: bytes
-    received: int
-
-
-def _copy_counting(source: PayloadSource, sink: row_delta.Sink, first: bytes = b"") -> tuple[int, int]:
-    """Copy `first` and then the rest of `source` into `sink` a megabyte at a time, and return the lines and bytes copied."""
-    rows, size = first.count(b"\n"), len(first)
-    sink.write(first)
-    while chunk := source.read(1 << 20):
-        sink.write(chunk)
-        rows += chunk.count(b"\n")
-        size += len(chunk)
-    return rows, size
-
-
-def _take_windows(stream: PayloadSource, route: WindowsRoute | None) -> TakenWindows:
-    """Read one configuration's window payload from its pipe to the end and return its head line, the one line `table.read_windows` reads with `windows=False`, beside the bytes received in all (`TakenWindows`), which `build_tables` checks against the count the crate wrote before anything is committed. With `route`, the build is stamped: the head line is staged as the head file, gzipped as a base is (`_stage_head_file`), and the rest is written as the route says, a segment of the rows that differ, under its header (`row_delta.segment_header`) and only when some row differs, or a base, the whole payload through `_pack_windows`, each under its final name, which no head lists until `_pack_config` commits it. Without it, the rest is read and dropped. An empty stream, from a crate that never opened the pipe, writes nothing."""
-    source = _Counted(stream)
-    head = source.readline()
-    if route is None or not head:
-        while source.read(1 << 20):
-            pass
-        return TakenWindows(head, source.received)
-    route.staged = _stage_head_file(route.tables_dir, route.config, head)
-    if route.route == BASE_ROUTE:
-        route.part = _pack_windows(source, route.tables_dir, route.part_name(), head)
-        return TakenWindows(head, source.received)
-    first = source.read(1 << 20)
-    if first:
-        prior = route.prior
-        assert prior is not None
-
-        def fill(stream: row_delta.Sink) -> tuple[int, int]:
-            stream.write(
-                row_delta.segment_header(
-                    prior.output, prior.generation, len(prior.segments) + 1, row_delta.MERGE_KEY
-                )
-            )
-            return _copy_counting(source, stream, first)
-
-        route.part = row_delta.write_part(route.tables_dir, route.part_name(), fill)
-    return TakenWindows(head, source.received)
-
-
-def _head_file_staging(tables_dir: Path, config: str) -> Path:
-    """The name one configuration's head file is staged under, the head file's with `.tmp` added: every stamped build of the configuration writes it again, and `config_table_files` names it, so neither a killed build nor a configuration that leaves the set leaves it behind."""
-    path = table_module.windows_head_file(tables_dir, config)
-    return path.with_name(path.name + ".tmp")
-
-
-def _stage_head_file(tables_dir: Path, config: str, head: bytes) -> Path:
-    """Write one configuration's head file, its payload's head line gzipped as `_pack_windows` packs a base, under a staging name `_pack_config` renames into place, and return that name (`_head_file_staging`)."""
-    staged = _head_file_staging(tables_dir, config)
-    with (
-        staged.open("wb") as raw,
-        gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0, compresslevel=1) as packed,
-    ):
-        packed.write(head)
-    return staged
-
-
-def _restamp_config(
-    tables_dir: Path, config: str, route: WindowsRoute, line: bytes, inputs: str | None, digest: str
-) -> None:
-    """Re-stamp one configuration's tables on a pass that reuses them (`build_tables`): stage `line`, its head file's line re-stamped with this build's `inputs` (`table.restamped_head_line`), as the head file, and commit its windows head over it through `_pack_config`, which a crate build whose rows all came out the same also takes, so the head file and the head are byte for byte what that build commits."""
-    route.staged = _stage_head_file(tables_dir, config, line)
-    _pack_config(tables_dir, config, route, inputs, digest)
-
-
 TABLE_REUSE_FILENAME = "table-reuse.json"
 TABLE_REUSE_FORMAT = "ams-table-reuse/1"
-
-
-@dataclass
-class TableReuse:
-    """One bare run's dealings with the table-reuse record under its `out_dir` (`table_reuse_lines`): `force`, run_build's `--fresh-tables`, says to run the crate whatever the record says, and `build_tables` leaves what `settle_table_reuse` writes once the whole run has gone green: the record's key as it stood before the crate would start (`lines`), the configurations built (`configs`), each one's table digest (`digests`), and whether the build reused the tables on disk (`reused`). `lines` stays None for a build that keeps no windows, which writes no record."""
-
-    force: bool = False
-    lines: dict[str, str] | None = None
-    configs: tuple[str, ...] = ()
-    digests: dict[str, str] = field(default_factory=dict)
-    reused: bool = False
 
 
 def table_reuse_lines(
@@ -617,7 +209,8 @@ def table_reuse_lines(
     - `configs`, the names of the tables built, in order. A table that is no settlement configuration is named here with them.
     - `modes`, the mode flags the kernel runs under (`kernel_exec.mode_flags`).
 
-    It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams-build build-tables` compares the lines with the record's, and `--settle` takes them again once the run is green (engine/build-rs/src/table_build.rs)."""
+    It leaves out the widths, the schedule and the stamp, which change no table (`memo_structure_stamp` names the tests that show it), and the prior parts the kernel merges against, which change only how the rows that differ are written, never the materialized table. `ams-build build-tables` compares the lines with the record's, and `--settle` takes them again once the run is green (engine/build-rs/src/table_build.rs).
+    """
     return {
         "format": TABLE_REUSE_FORMAT,
         "spec": spec_digest,
@@ -627,335 +220,6 @@ def table_reuse_lines(
         "configs": ",".join(configs),
         "modes": ",".join(kernel_exec.mode_flags()),
     }
-
-
-def retract_table_reuse(out_dir: Path) -> None:
-    """Delete the table-reuse record under `out_dir`. `build_tables` calls it before it writes a table file, the crate's or a re-stamp's, as `run_build_gates._retract_stage_a` deletes the Stage A record before a run's first write, so a build that goes red, is killed, or tears its table set leaves no record, and the next build runs the crate whatever its key."""
-    (Path(out_dir) / TABLE_REUSE_FILENAME).unlink(missing_ok=True)
-
-
-def _reuse_files(tables_dir: Path, configs: Sequence[str]) -> list[Path]:
-    """Every table file the configurations have on disk under `tables_dir` (`config_table_files`): each one's settlement and join tables, its windows head and head file, and every part the head lists, which is all a committed build leaves."""
-    return [path for config in configs for path in config_table_files(tables_dir, config) if path.is_file()]
-
-
-def _reusable_tables(
-    tables_dir: Path, lines: Mapping[str, str], configs: Sequence[str]
-) -> tuple[dict[str, str] | None, str]:
-    """Return each configuration's table digest from the table-reuse record under `tables_dir` when its key is `lines`, the table files on disk are the ones it names, each still holds the raw sha256 it records, and each windows head records the digest it holds; otherwise None, beside the reason the crate runs."""
-    path = tables_dir / TABLE_REUSE_FILENAME
-    try:
-        record = json.loads(path.read_bytes())
-    except FileNotFoundError:
-        return None, "no green build recorded the tables on disk"
-    except OSError, ValueError:
-        return None, f"{path.name} does not read"
-    if not isinstance(record, dict) or record.get("format") != TABLE_REUSE_FORMAT:
-        return None, f"{path.name} is not an {TABLE_REUSE_FORMAT} record"
-    recorded, digests, files = record.get("lines"), record.get("digests"), record.get("files")
-    if not isinstance(recorded, dict) or not isinstance(digests, dict) or not isinstance(files, dict):
-        return None, f"{path.name} does not hold a key, digests and files"
-    moved = sorted(name for name in {*lines, *recorded} if recorded.get(name) != lines.get(name))
-    if moved:
-        return None, f"the key moved since the last green build: {', '.join(moved)}"
-    if set(digests) != set(configs) or not all(isinstance(value, str) for value in digests.values()):
-        return None, f"{path.name} records the digests of other configurations"
-    if {table.name for table in _reuse_files(tables_dir, configs)} != set(files):
-        return None, "the table files on disk are not the ones the last green build left"
-    for name, sha256 in files.items():
-        try:
-            if row_delta.file_sha256(tables_dir / name) != sha256:
-                return None, f"{name} is not the file the last green build left"
-        except OSError:
-            return None, f"{name} does not read"
-    for config in configs:
-        try:
-            head = table_module.windows_head(tables_dir, config)
-        except OSError, ValueError:
-            return None, f"{config}'s windows head does not read"
-        if head.stamps.get(table_module.TABLE_DIGEST_STAMP) != digests[config]:
-            return None, f"{config}'s windows head records another table digest"
-    return {config: digests[config] for config in configs}, ""
-
-
-def _restamped_heads(
-    tables_dir: Path, configs: Sequence[str], inputs: str
-) -> dict[str, tuple[row_delta.Head, bytes]]:
-    """Each configuration's windows head beside its head file's line re-stamped with `inputs`, read through the head (`table.read_head_line`) and re-stamped where the crate writes the stamp (`table.restamped_head_line`), before a pass that reuses the tables writes anything, so a line that does not re-stamp runs the crate instead of failing the build. Raises what those two raise, and `ValueError` for a head that records no stamp."""
-    restamped: dict[str, tuple[row_delta.Head, bytes]] = {}
-    for config in configs:
-        head, line = table_module.read_head_line(tables_dir, config)
-        stamped = head.stamps.get(table_module.INPUTS_STAMP)
-        if not isinstance(stamped, str):
-            raise ValueError(f"{config}'s windows head records no stamp")
-        restamped[config] = head, table_module.restamped_head_line(line, config, stamped, inputs)
-    return restamped
-
-
-def settle_table_reuse(out_dir: Path, reuse: TableReuse, spec: ResolvedSpec, root: Path = REPO_ROOT) -> None:
-    """Write the table-reuse record under `out_dir` once a bare run has gone green (`full_run`), after the table-only branch, the packing included, has been joined: the key the build computed before the crate would start (`reuse.lines`), each configuration's table digest, and the raw sha256 of every table file on disk (`_reuse_files`). A build that keeps no windows wrote no key and gets no record. As `run_build_gates._settle_stage_a` declines a record whose inputs moved while the run ran, this recomputes every line of the key but the spec dump's, which the build hashed from the bytes the crate read, and writes nothing, with a warning, when one has moved. The check catches an edit still on disk at the settle, not one made and reverted while the run was going, and not an edit to the driver between its import and the build's key, the limits `table_build_record`'s stamps share. The record is written through a staging file renamed into place (`output_sink.replace_output`), so a reader finds the whole record or none. A table file or a write that fails leaves no record either, with a warning, and never turns the green run red: a missing record costs only a crate run."""
-    if reuse.lines is None:
-        return
-    current = table_reuse_lines(reuse.lines["spec"], reuse.configs, memo_structure_stamp(spec, root), root)
-    if current != reuse.lines:
-        console.warn(
-            "run_build: green, but the table build's code moved while it ran — table-reuse record not written"
-        )
-        return
-    try:
-        record = {
-            "format": TABLE_REUSE_FORMAT,
-            "lines": reuse.lines,
-            "digests": reuse.digests,
-            "files": {
-                path.name: row_delta.file_sha256(path) for path in _reuse_files(out_dir, reuse.configs)
-            },
-        }
-        output_sink.replace_output(Path(out_dir) / TABLE_REUSE_FILENAME, json.dumps(record, indent=1) + "\n")
-    except OSError as error:
-        console.warn(
-            f"run_build: green, but the table files did not read — table-reuse record not written: {error}"
-        )
-
-
-def build_tables(
-    spec: ResolvedSpec,
-    out_dir: Path | None = None,
-    inputs: str | None = None,
-    kernel_threads: int | None = None,
-    packing: Packing | None = None,
-    configs: Sequence[str] = conform.SETTLEMENT_CONFIGS,
-    scratch_beside_default: int | None = None,
-    reuse: TableReuse | None = None,
-) -> tuple[dict[str, tuple], dict[str, str]]:
-    """Build the decision and join tables for the named settlement configurations, all of them unless `configs` narrows the set, or, given `reuse`, reuse the ones on disk when their input has not moved (the paragraph on `reuse` below). The resolved spec is dumped once, into a pipe one crate `build-tables` process inherits and reads it from (`kernel_exec.build_table_files`), so the dump never reaches the disk. That process enumerates `default`'s fixpoint and folds it, then enumerates each other configuration as a delta over `default`'s finished memo, or from scratch beside `default` (`scratch_beside_default`), prepares its fold as it finishes, and, once every configuration has exchanged the windows the others keep live (`engine/kernel-rs/src/crossconfig.rs`), finishes each fold. The crate writes the settlement TSV, the join TSV and the window payload itself; nothing is folded on the Python side.
-
-    A narrowed set is for `engine/tools/scratch_build.py`, which searches for a record to change. The crate writes only the configurations it is asked for and deletes nothing, so a narrowed build into a directory another build wrote leaves that build's files for the other settlement configurations in place. `scratch_build.scratch_out_dir` keeps such builds out of `engine/out/build`. A narrowed set writes the same windows and join tables as the whole set, but its settlement tables can differ, since it has fewer configurations to import windows from. A set that does not include `default` enumerates each member from scratch, since there is no finished memo to build a delta over, so its width is derived from the from-scratch bound. The build and the artifact cycle ask for the whole set. Overlay configurations get no tables. Any table files named for a configuration outside `conform.SETTLEMENT_CONFIGS`, an overlay configuration's or one that has left the set, are removed first (`stale_table_files`), so a whole-set build leaves only its own tables in the directory.
-
-    Each configuration's windows rows are an output in the segment format, beside a head file (`table`'s module docstring), and a stamped build writes each configuration's rows as its route says (`WindowsRoute`), decided before the crate starts (`_plan_windows`): with no size test and no stamp clause, so an alphabet change and a structure-stamp move write a segment like any other pass (#618's decisions 74 and 75). On the segment route the parts the head lists are opened with their sha256 checked before the crate starts, and a thread a part decompresses each into a pipe the crate inherits, for the crate's whole run, outside the `Packing` pool (`kernel_exec.PriorPart`), so the crate merges the configuration's rows against them at its finish and writes only the rows that differ. The plan raises the descriptor limit first (`kernel_exec.raise_descriptor_limit`), since at six configurations each at a base and twenty segments it holds a part handle, a pipe's write end and, until the crate is spawned, its read end, for each of 126 parts.
-
-    The window payload never reaches the disk as plain text. Each configuration's payload goes through a pipe the crate inherits (`kernel_exec.stream_payloads`), which has no path, so no other process can open it and take bytes from it, and one thread a configuration, outside the `Packing` pool and whatever the crate's width, reads it for the crate's whole run (`_take_windows`): it keeps the head line, stages it as the head file and, when the build is stamped, gzips the rest into the configuration's next segment or base as the crate writes it, at compressor speed, since a packer holds only a zlib stream and a copy buffer and the compressor releases the interpreter lock. A part is written under its final name, which no head lists until the commit, and a part no head lists is deleted by the next build. Each payload's end of file comes with the crate's exit, and a payload the crate never opened is an empty stream, which packs nothing. Nothing is committed that the readers cannot vouch for. Every reader counts the bytes it received, and the crate answers the bytes it wrote of each payload beside its digest (`kernel_exec.TableBuild.windows_bytes`); a configuration whose two counts differ fails the build, naming both. Per configuration, Python then parses the kept head for the rules, the reachable cells and the fired provenance every downstream stage needs, checks its stamp, and parses the join TSV back for the defect gates, on a thread pool at the table build's width, and this call waits for them. Only after the crate's clean exit, with every reader finished, every count matched and every head parsed, is each staged head file renamed into place and each windows head committed over it (`_pack_config`), so a build whose crate or any reader fails, whose payload lost bytes, whose head does not parse, or that is interrupted before then, deletes what it staged and wrote and leaves the previous build's head file, head and parts in place. A reader's failure fails the build, as the cause of the crate's broken pipe when the reader stopped early. The commit (`_pack_config`) runs on a `Packing` pool at `_core_bound_threads` width, one task per configuration up to the cores. When `packing` is passed, the tables are returned as soon as the heads are parsed and the commits submitted, and the caller waits on each commit through `Packing.wait` and closes the pool. Without it, packing finishes before the return.
-
-    No build reads or writes a memo file: `default`'s memo lives only inside the crate's process, so every build that runs the crate enumerates cold. A build with an `out_dir` ends its `[t] kernel_build_tables` line with its `TableBuildRecord`; a caller with no `out_dir` carries no record. Every build's line then carries the `build-tables` process's own resident peak and peak footprint (`_table_build_tail`). Either way the crate's phase lines and that line are kept in `_build_phase_lines` for run_build's check line.
-
-    `reuse`, which only `full_run` passes, lets a stamped build into `out_dir` run no crate when nothing the crate reads, and nothing that decides what this function writes, has moved since the last green run, as the table-reuse record under `out_dir` (`TABLE_REUSE_FILENAME`) says. Before anything is written it computes the record's key (`table_reuse_lines`). When the record holds the same key, the table files on disk are the ones it names, each still has the raw sha256 it records, and each windows head records the table digest the record holds (`_reusable_tables`), the build reads each configuration's head file through its head and re-stamps the line with this build's `inputs` (`_restamped_heads`), and has the `Packing` pool stage it as the head file and commit the head over it (`_restamp_config`), as a crate build whose rows all came out the same commits them, so every table file is byte for byte what the crate would leave; the digests are the record's. A miss of any kind, a head line that does not re-stamp among them, or `reuse.force`, runs the crate, and a console line says why. Every build with an `out_dir` deletes the record (`retract_table_reuse`) after that check and before it writes anything, `stale_table_files`' deletions included, so a build that goes red, is killed, or leaves a torn table set leaves no record, and only a run that goes green writes one again (`settle_table_reuse`). A build that reused the tables ends its `[t] kernel_build_tables` line with `reused=true` in place of its record and the crate's peaks, and the line times the record's check and the head files' reads; it keeps no crate phase lines.
-
-    `out_dir`, when given, receives each configuration's settlement and join tables (`settlement-<config>.tsv`, `joins-<config>.tsv`). The second returned mapping is each configuration's `table.table_digest` as the crate reported it, computed while the window rows are still in memory, which avoids recomputing the fixpoint, and recorded in each windows head. The crate also prints it on stdout, where `engine/tools/memory_series.py` reads it. Both returned mappings are built in `configs` order however the configurations finish, so completion order cannot affect an artifact.
-
-    `inputs` is `tables_inputs` over the sources this spec was loaded from. Passing it with `out_dir` keeps each configuration's window rows and head file beside the TSVs under the stamp that names those sources, where `run_build_gates.run_font_conformance` reads it instead of rebuilding anything. Without it, each reader keeps the head and drops the rest of the payload, and the crate writes every payload whole. A caller building its own spec must omit it, because the fingerprint names the repository's rune files and does not describe tables built from other runes.
-
-    `kernel_threads` is how many worker slots the build runs at once, each enumerating a delta configuration or running `default`'s fold preparation, capped at the configuration count and the cores this process may run on, neither of which is a memory limit. The default it falls back to is the memory limit: `kernel_exec.kernel_threads_default` is the widest width whose `kernel_exec.table_build_booking_bytes` fits this machine's memory, which books what `default`'s finished memo holds, one parked fold product per configuration this build names, and what each slot holds beyond its own parked product. So the cap only narrows a memory-derived width and never widens one.
-
-    `scratch_beside_default` says at most how many of the heaviest deltas the crate enumerates from scratch beside `default` instead of over its memo, so they need not wait for it; the crate takes them in whole tiers of equal unlocking-rune count. The artifact cycle passes the count it derives beside gate:make-test's pytest pool; when it is `None`, `kernel_exec.deltas_from_scratch` derives it at the width the build takes with nothing beside it: as many as fit the memory with each booked at `kernel_exec.SCRATCH_PEAK_BYTES`.
-    """
-    configs = tuple(configs)
-    from_scratch = "default" not in configs
-    threads = _table_build_threads(kernel_threads, len(configs), from_scratch=from_scratch)
-    if scratch_beside_default is None:
-        scratch_beside_default = kernel_exec.deltas_from_scratch(
-            threads, configs=len(configs), from_scratch=from_scratch
-        )
-    kernel_exec.ensure_built()
-    built: dict[str, tuple] = {}
-    digests: dict[str, str] = {}
-    deferred = packing is not None
-    packers = packing if packing is not None else Packing(_core_bound_threads(len(configs)))
-    keep_windows = out_dir is not None and inputs is not None
-    spec_bytes = kernel_io.spec_bytes(spec)
-    with ExitStack() as scratch:
-        tables_dir = (
-            out_dir if out_dir is not None else Path(scratch.enter_context(tempfile.TemporaryDirectory()))
-        )
-        tables_dir.mkdir(parents=True, exist_ok=True)
-        record = table_build_record(spec, threads) if out_dir is not None else None
-        start = time.perf_counter()
-        held: dict[str, str] | None = None
-        restamped: dict[str, tuple[row_delta.Head, bytes]] = {}
-        if reuse is not None and inputs is not None and record is not None:
-            reuse.lines = table_reuse_lines(hashlib.sha256(spec_bytes).hexdigest(), configs, record.structure)
-            reuse.configs = configs
-            held, why = (
-                (None, "--fresh-tables asks for it")
-                if reuse.force
-                else _reusable_tables(tables_dir, reuse.lines, configs)
-            )
-            if held is not None:
-                try:
-                    restamped = _restamped_heads(tables_dir, configs, inputs)
-                except (OSError, ValueError) as error:
-                    held, why = None, f"a head line does not re-stamp: {error}"
-            if held is None:
-                console.say(f"kernel_build_tables: running the crate: {why}")
-        if out_dir is not None:
-            retract_table_reuse(tables_dir)
-        for path in stale_table_files(tables_dir):
-            path.unlink(missing_ok=True)
-
-        routes: dict[str, WindowsRoute] = {}
-        try:
-            if held is not None:
-                kept = {config: TakenWindows(line, len(line)) for config, (_head, line) in restamped.items()}
-                routes = {
-                    config: WindowsRoute(config, tables_dir, SEGMENT_ROUTE, prior=head)
-                    for config, (head, _line) in restamped.items()
-                }
-                digests, timings, tail = held, (), "reused=true"
-            else:
-                if keep_windows:
-                    kernel_exec.raise_descriptor_limit()
-                    routes = _plan_windows(tables_dir, configs)
-                start = time.perf_counter()
-                crate, kept = kernel_exec.stream_payloads(
-                    configs,
-                    lambda config, source: _take_windows(source, routes.get(config)),
-                    lambda payloads: kernel_exec.build_table_files(
-                        spec_bytes,
-                        tables_dir,
-                        list(configs),
-                        inputs=inputs if inputs is not None else kernel_exec.UNSTAMPED_WINDOWS,
-                        threads=threads,
-                        symbols=len(conform.spec_alphabet(spec)),
-                        timings=True,
-                        scratch_beside_default=scratch_beside_default,
-                        previous={config: route.prior_parts() for config, route in routes.items()},
-                        payloads=payloads,
-                    ),
-                )
-                for config in configs:
-                    received, written = kept[config].received, crate.windows_bytes[config]
-                    if received != written:
-                        raise kernel_exec.KernelRunError(
-                            f"{config}: the window payload's reader received {received} bytes where the crate wrote {written}"
-                        )
-                digests, timings, tail = crate.digests, crate.timings, _table_build_tail(record, crate.peaks)
-        except BaseException:
-            for route in routes.values():
-                route.discard()
-            raise
-        finally:
-            for route in routes.values():
-                route.close()
-        line = console.timing("kernel_build_tables", time.perf_counter() - start, tail)
-        _build_phase_lines[:] = [*timings, line]
-
-        def read_one(config: str) -> tuple[str, tuple]:
-            head = kernel_exec.payload_head(
-                kept[config].head, kernel_exec.windows_payload(tables_dir, config)
-            )
-            stamp, decision = table_module.read_windows(head, windows=False)
-            if keep_windows and stamp != inputs:
-                raise ValueError(
-                    f"{config}'s head line is stamped {stamp!r} where the build is stamped {inputs!r}"
-                )
-            joins = table_module.read_join_tsv(tables_dir / f"joins-{config}.tsv")
-            return config, (decision, joins)
-
-        try:
-            try:
-                with ThreadPoolExecutor(max_workers=threads) as heads:
-                    for finished in as_completed([heads.submit(read_one, config) for config in configs]):
-                        config, tables = finished.result()
-                        built[config] = tables
-                        console.progress(len(built), len(configs), "configurations")
-            except BaseException:
-                if held is None:
-                    for route in routes.values():
-                        route.discard()
-                raise
-            if out_dir is not None:
-                for config in configs:
-                    packers.submit(
-                        config,
-                        (
-                            functools.partial(
-                                _restamp_config,
-                                tables_dir,
-                                config,
-                                routes[config],
-                                kept[config].head,
-                                inputs,
-                                digests[config],
-                            )
-                            if held is not None
-                            else functools.partial(
-                                _pack_config, tables_dir, config, routes.get(config), inputs, digests[config]
-                            )
-                        ),
-                        len(configs),
-                    )
-        except BaseException:
-            if not deferred:
-                with suppress(Exception):
-                    packers.close()
-            raise
-        if not deferred:
-            packers.close()
-    if reuse is not None:
-        reuse.digests = {config: digests[config] for config in configs}
-        reuse.reused = held is not None
-    return {config: built[config] for config in configs}, {config: digests[config] for config in configs}
-
-
-_TABLE_FILE = re.compile(
-    r"(?:settlement|joins)-(?P<table>.+)\.tsv"
-    r"|windows-(?P<head_file>.+)\.head\.json\.gz(?:\.tmp)?"
-    r"|windows-(?P<rows>.+)\.tsv\.gz\.(?:head|\d+\.base|\d+\.\d+\.delta)"
-    rf"(?:{re.escape(output_sink.STAGING_SUFFIX)})?"
-)
-
-
-def config_table_files(tables_dir: Path, config: str) -> tuple[Path, ...]:
-    """Return the table files a settlement configuration has under `tables_dir`, named for `config`: its settlement and join tables, its windows head and head file, the head file's staging name, every part a readable head lists, every other part named for it (`row_delta.remove_unlisted` deletes the unlisted ones too) and the staging file a killed writer left of a part or the head (`row_delta.remove_staging` deletes those too)."""
-    tables_dir = Path(tables_dir)
-    output = table_module.windows_output(config)
-    named = [
-        tables_dir / f"settlement-{config}.tsv",
-        tables_dir / f"joins-{config}.tsv",
-        table_module.windows_head_path(tables_dir, config),
-        table_module.windows_head_file(tables_dir, config),
-        _head_file_staging(tables_dir, config),
-    ]
-    try:
-        head = row_delta.read_head(tables_dir, output)
-    except row_delta.HeadError:
-        head = None
-    listed = [tables_dir / part.name for part in head.parts] if head is not None else []
-    stray = sorted(
-        path
-        for path in tables_dir.glob(f"{glob.escape(output)}.*")
-        if _TABLE_FILE.fullmatch(path.name) and path not in named and path not in listed
-    )
-    return (*named, *listed, *stray)
-
-
-def stale_table_files(tables_dir: Path) -> list[Path]:
-    """Return the table files under `tables_dir` named for a configuration outside `conform.SETTLEMENT_CONFIGS`: an overlay configuration, which settles nothing, or one that has left the set since an earlier build wrote its tables, every file `config_table_files` names for it. `build_tables` deletes them, so neither a table nor any part of its windows output outlives the configuration that produced it or stands in for one that settles nothing."""
-    tables_dir = Path(tables_dir)
-    configs = set()
-    for path in tables_dir.iterdir():
-        match = _TABLE_FILE.fullmatch(path.name)
-        if match is not None:
-            configs.add(next(name for name in match.groups() if name is not None))
-    return [
-        path
-        for config in sorted(configs - set(conform.SETTLEMENT_CONFIGS))
-        for path in config_table_files(tables_dir, config)
-        if path.exists()
-    ]
-
-
-def _pack_windows(source: PayloadSource, directory: Path, name: str, head: bytes) -> row_delta.Part:
-    """Gzip a whole payload the kernel writes into a windows base, `name` under `directory` (`row_delta.write_part`), and return its `Part`: `head`, what a reader has already taken from `source`, then the column line, checked, and the rest of `source`, whose lines are the base's rows. The gzip timestamp is zeroed and the header names no file, so two builds of one table are byte-identical whatever the part's name, and so is a payload however its reads are cut. Level 1 is used because the payload is gigabytes of plain TSV per build, written once and read back a few times, and compression time is spent on every build that writes an `out_dir`. The level affects only time, since table identity is taken over the decompressed bytes. `engine/kernel-rs/src/artifacts.rs` also states that the decompressed bytes are the artifact's identity."""
-
-    def fill(stream: row_delta.Sink) -> tuple[int, int]:
-        stream.write(head)
-        columns = source.readline()
-        if columns != table_module.WINDOWS_COLUMN_LINE:
-            raise ValueError(f"{name}: the payload's second line is not the window column line")
-        stream.write(columns)
-        return _copy_counting(source, stream)
-
-    return row_delta.write_part(directory, name, fill, gzip_name="")
 
 
 def crate_glyph_chain(
@@ -973,282 +237,21 @@ def crate_glyph_chain(
     return glyph_chain_exec.run(spec, request)
 
 
-@dataclass
-class _TableGateState:
-    """What the table-only branch leaves for `TableGates`: the exception each stage would have raised in a serial run. The summaries reach their readers as the JSON files each stage writes."""
-
-    pack_red: BaseException | None = None
-    chain_red: BaseException | None = None
-    emitted_red: BaseException | None = None
-
-
-class ShippedHandoff:
-    """Hands the shipped order from the glyph chain, whose emission makes it, to the shipped-order walks on the table-only branch. `give` takes the order, or None when the chain stopped before its emission gave one, and only its first call counts; `take` waits for it and returns it, after which the handoff holds no reference to it, so the order is freed once the walks are done with it."""
-
-    def __init__(self) -> None:
-        self._given = threading.Event()
-        self._lock = threading.Lock()
-        self._order: ShippedOrder | None = None
-
-    def give(self, order: ShippedOrder | None) -> None:
-        with self._lock:
-            if self._given.is_set():
-                return
-            self._order = order
-            self._given.set()
-
-    def take(self) -> ShippedOrder | None:
-        self._given.wait()
-        with self._lock:
-            order, self._order = self._order, None
-        return order
-
-
-def _emitted_order_stage(out_dir: Path, packing: Packing, shipped: ShippedHandoff) -> None:
-    """Walk the shipped order once the glyph chain hands it over, and nothing when the chain stopped before its emission gave one: the chain's own failure is then the build's, or the branch's first failure in its place."""
-    order = shipped.take()
-    if order is None:
-        return
-    console.phase("emitted_order")
-    start = time.perf_counter()
-    emitted = run_emitted_order(order, out_dir, ready=packing.wait)
-    del order
-    console.timing("emitted_order", time.perf_counter() - start)
-    if not emitted["pass"]:
-        raise SystemExit(
-            f"the shipped settlement order answers a row differently from its table: {emitted['error']}"
-        )
-
-
-def _run_table_gates(
-    spec: ResolvedSpec,
-    tables: Mapping[str, tuple],
-    out_dir: Path,
-    inputs: str | None,
-    packing: Packing,
-    replay_threads: int | None,
-    state: _TableGateState,
-    shipped: ShippedHandoff,
-) -> None:
-    """Run the table-only branch on one background thread beside the glyph chain. The string replay runs first, at its own width (`replay_threads`, or the width `_replay_threads` derives from `kernel_exec.REPLAY_PEAK_BYTES`), and the witness stage runs after it, in one crate process this thread waits on (`run_rule_witnesses`), so a table the replay finds incomplete fails on that finding. The `[t] replay_strings` line names the walk's scope, `scope=full` when it walked every text and `scope=narrowed` when `replay_families` narrowed it to the texts of the changed runes (or to none, when nothing changed), before the process's peak (`rss_token`); the timings journal keeps it (`cycle_timings.REPLAY_TOKENS`).
-
-    The witness stage is the crate's (`kernel_exec.witness_rules`): one `witness-rules` process reads every configuration's settlement table from `out_dir` and its certificates from a pipe, and checks the configurations on threads of its own, up to the cores (`_core_bound_threads`), each with its own engine. It writes nothing, and this thread writes `witness_summary.json` once it has answered. Its `[t] rule_witnesses[<config>]` lines are copied to this process's stderr, and the `[t] rule_witnesses` line this thread prints carries the rules it checked, how many fired and how many of those are guard rules, with the process's peak memory (`rss_token`).
-
-    When `inputs` is given, the shipped-order walks run on a thread of their own beside that sequence, once the glyph chain hands them the shipped order (`shipped`), one walk per configuration up to the cores (`_core_bound_threads`, from the configuration count and the cores, not from the build's width), each waiting for its own configuration's pack (`Packing.wait`), which the chain has already waited for. The packing is closed here after the last walk. Nothing is raised from this thread: each stage's exception is stored in `state`, and `TableGates` raises the first one in serial order.
-    """
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="emitted-order") as walks:
-        emitted = (
-            walks.submit(_emitted_order_stage, out_dir, packing, shipped) if inputs is not None else None
-        )
-        try:
-            console.phase("replay_strings")
-            start = time.perf_counter()
-            replay = run_replay_strings(
-                spec,
-                out_dir,
-                inputs,
-                replay_threads=replay_threads,
-                imports=imports_digest(tables),
-            )
-            walked = "every text" if replay["families"] is None else f"{len(replay['families'])} families"
-            scope = "full" if replay["families"] is None else "narrowed"
-            console.timing(
-                "replay_strings",
-                time.perf_counter() - start,
-                f"scope={scope} {rss_token(process_peak_rss_bytes())}",
-            )
-            console.say(f"replay_strings: maximum length {replay['max_length']}, {walked}")
-            if not replay["pass"]:
-                raise SystemExit(f"the string replay found the tables incomplete: {replay['error']}")
-
-            console.phase("rule_witnesses")
-            start = time.perf_counter()
-            witness_summary, witness_peak = run_rule_witnesses(spec, tables, out_dir)
-            checked = witness_summary["configs"].values()
-            console.timing(
-                "rule_witnesses",
-                time.perf_counter() - start,
-                " ".join(
-                    [
-                        *(
-                            f"{count}={sum(record[count] for record in checked)}"
-                            for count in kernel_exec.WITNESS_COUNTS
-                        ),
-                        *([rss_token(witness_peak)] if witness_peak is not None else []),
-                    ]
-                ),
-            )
-            if not witness_summary["pass"]:
-                raise conform.WitnessError(
-                    f"{len(witness_summary['failures'])} rule(s) whose certificate does not fire them; see {out_dir / 'witness_summary.json'}"
-                )
-        except BaseException as error:
-            state.chain_red = error
-        if emitted is not None:
-            try:
-                emitted.result()
-            except BaseException as error:
-                state.emitted_red = error
-    try:
-        packing.close()
-    except BaseException as error:
-        state.pack_red = error
-
-
-class TableGates:
-    """The handle `run` returns for its table-only branch. `join` waits for the whole branch and raises the first failure in serial order (the packing, the replay, the witnesses, the shipped order). `first_red` returns that failure instead, for the paths where the glyph chain has also failed and the branch's failure is raised in its place. Call `close` in a `finally`, so no thread, pool or process outlives the run on an interrupt. It waits for the branch, which shuts the witness stage's pool down before it ends. A Ctrl-C reaches the witness stage's process as well, since that process stays in run_build's process group, so on an interrupt the wait ends as soon as that process does."""
-
-    def __init__(
-        self, packing: Packing, state: _TableGateState, pool: ThreadPoolExecutor, future: Future[None]
-    ) -> None:
-        self._packing = packing
-        self._state = state
-        self._pool = pool
-        self._future = future
-
-    def first_red(self) -> BaseException | None:
-        try:
-            self._future.result()
-        except BaseException as error:
-            return error
-        state = self._state
-        return next(
-            (red for red in (state.pack_red, state.chain_red, state.emitted_red) if red is not None), None
-        )
-
-    def join(self) -> None:
-        red = self.first_red()
-        if red is not None:
-            raise red
-
-    def close(self) -> None:
-        with suppress(Exception):
-            self._future.result()
-        self._pool.shutdown(wait=True)
-        with suppress(Exception):
-            self._packing.close()
-
-
-def run_ligature_outgoing(spec: ResolvedSpec) -> None:
-    """Verify authored outgoing mappings over the loaded spec in the crate's `ligature-outgoing` (`ligature_outgoing_check.validate_ligature_outgoing`), and log the number of mappings and settled windows on the `[t] ligature_outgoing` line, so the build log shows how large a domain the check covered, followed by the crate process's resident peak (`rss_token`) where it was read. Each ligature stance's `outgoing:` declaration is read as its rune file writes it, through the loader's own YAML reader (`spec_load.read_yaml`), since the spec carries the inheritance's result and not the declaration."""
-    from engine.pipeline.ligature_outgoing_check import validate_ligature_outgoing
-
-    console.phase("ligature_outgoing")
-    start = time.perf_counter()
-    paths = sorted(spec_load.DEFAULT_RUNES_DIR.glob("*.yaml"))
-    values = spec_load.yaml_values([path.read_text() for path in paths])
-    rune_raws = {path.stem: value for path, value in zip(paths, values)}
-    summary = validate_ligature_outgoing(spec, rune_raws)
-    console.timing("ligature_outgoing", time.perf_counter() - start, summary.tokens())
-
-
-def run(
-    out_dir: Path = OUT_DIR,
-    spec: ResolvedSpec | None = None,
-    *,
-    inputs: str,
-    kernel_threads: int | None = None,
-    replay_threads: int | None = None,
-    scratch_beside_default: int | None = None,
-    reuse: TableReuse | None = None,
-) -> tuple[dict, TableGates]:
-    """Build the tables, then run two branches over them. The table-only branch (`_run_table_gates`, on one background thread) runs the string replay, the witness stage and the shipped-order walks. The glyph chain (`_run_glyph_chain`: the build crate's one process for the minting, the kern stage, the defect gates, the emission, the compile, read-back and the kern inventory) runs on the calling thread, once each configuration's windows head is committed (`Packing.wait`), since the crate reads the tables from them, hands the walks the shipped order its emission made (`ShippedHandoff`, which is given None once the chain has raised without handing one over, so the walks do not run), and writes `pipeline_summary.json`. Once it has returned, `run` records its process's peak (`_record_after_tables`) and returns its summary with the branch's `TableGates` handle without joining the branch. The caller joins it: `full_run` calls `join` after the Manual-pin gate so the gate covers both branches, and calls `close` in a `finally`. When the glyph chain raises, the branch's first failure is raised in its place if there is one, so a failed replay is reported as incomplete tables and not as whatever the glyph chain made of them.
-
-    `inputs` is `tables_inputs` over the sources `spec` was loaded from, computed before the load so it can only name content the tables are at least as new as. It keeps the window enumeration under `out_dir` for the conformance sweep, the shipped-order walk and the glyph chain, which reads the tables through the windows heads it stamps. `kernel_threads` applies only to the table build, whose per-configuration memory cost that width was derived from, and so does `scratch_beside_default` (`build_tables`). `reuse` reaches the table build too, which reuses the tables on disk instead of running the crate when the table-reuse record allows it, and leaves in it what `full_run` records once the run goes green (`TableReuse`). `replay_threads` applies only to the string replay, whose memory cost is `kernel_exec.REPLAY_PEAK_BYTES` and which derives its own width (`_replay_threads`) when none is given. The packing and the shipped-order walks run one task per configuration up to the cores (`_core_bound_threads`) regardless of either width.
-    """
-    out_dir.mkdir(parents=True, exist_ok=True)
-    commit = head_commit()
-    console.phase("spec_load")
-    start = time.perf_counter()
-    if spec is None:
-        spec = load_default_spec()
-    console.timing("spec_load", time.perf_counter() - start)
-
-    console.phase("build_tables_total")
-    start = time.perf_counter()
-    packing = Packing(_core_bound_threads(len(conform.SETTLEMENT_CONFIGS)))
-    try:
-        tables, _digests = build_tables(
-            spec,
-            out_dir,
-            inputs=inputs,
-            kernel_threads=kernel_threads,
-            packing=packing,
-            scratch_beside_default=scratch_beside_default,
-            reuse=reuse,
-        )
-    except BaseException:
-        with suppress(Exception):
-            packing.close()
-        raise
-    console.timing("build_tables_total", time.perf_counter() - start, rss_token(process_peak_rss_bytes()))
-
-    state = _TableGateState()
-    shipped = ShippedHandoff()
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="table-gates")
-    gates = TableGates(
-        packing,
-        state,
-        pool,
-        pool.submit(
-            _run_table_gates,
-            spec,
-            tables,
-            out_dir,
-            inputs,
-            packing,
-            replay_threads,
-            state,
-            shipped,
-        ),
-    )
-    try:
-        answer = _run_glyph_chain(
-            spec, tables, out_dir, commit, inputs, inventory=True, ready=packing.wait, ship=shipped.give
-        )
-    except BaseException as error:
-        shipped.give(None)
-        red = gates.first_red() if isinstance(error, (Exception, SystemExit)) else None
-        gates.close()
-        if red is not None:
-            raise red
-        raise
-    _record_after_tables(answer.peaks)
-    return answer.summary, gates
-
-
-def _record_after_tables(peaks: ReapedPeaks) -> None:
-    """Record a build's after-tables process as one observation of the `after-tables` pool (`cycle_timings.record_pool`): its resident peak, which the string replay's headroom is argued to hold (`kernel_exec.REPLAY_PEAK_BYTES`), or nothing where it could not be read."""
-    if peaks.resident is not None:
-        record_pool(
-            AFTER_TABLES_POOL_UNIT,
-            width=1,
-            worker_peaks={"process": peaks.resident},
-            controller_peak_bytes=peak_rss_self_bytes(),
-        )
-
-
 def _run_glyph_chain(
     spec: ResolvedSpec,
-    configs: Iterable[str],
+    configs: Sequence[str],
     out_dir: Path,
     commit: str | None,
     inputs: str,
     *,
     tables_dir: Path | None = None,
     inventory: bool = False,
-    ready: Callable[[str], None] | None = None,
-    ship: Callable[[ShippedOrder | None], None] | None = None,
 ) -> after_tables_exec.Answer:
-    """Run everything a build does once its tables are written, over those of `configs` under `tables_dir` (`out_dir` when None), whose windows heads carry the stamp `inputs`, writing what it makes under `out_dir`: one process of the build crate (`ams-build after-tables`, through `after_tables_exec.run`; engine/build-rs/src/after_tables.rs specifies each phase, the order of the writes and which of them each refusal comes before), started once `ready` has returned for each configuration, so a build waits for each configuration's windows head to be committed (`Packing.wait`). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). `ship` is called with the shipped order once the compile has ended, while read-back goes on, for the shipped-order walks, or with None by a run that hands none over (`after_tables_exec`).
+    """Run everything a build does once its tables are written, over those of `configs` under `tables_dir` (`out_dir` when None), whose windows heads carry the stamp `inputs`, writing what it makes under `out_dir`: one process of the build crate (`ams-build after-tables`, through `after_tables_exec.run`; engine/build-rs/src/after_tables.rs specifies each phase, the order of the writes and which of them each refusal comes before). It is handed the namer dot's drawings (`glyph_chain_exec.namer_dot_glyphs`) and the reviewed contact allow-list (`CONTACT_ALLOW_YAML`, read here, so an allow-list that does not read fails before the crate runs). Its phases are the glyph chain with its emission and its compile of Regular and Bold; read-back of the two fonts against the emission's plan and the build's intent, which gives `readback_summary.json`, `kern-classes.json` and the glyph-facts sidecar; and, with `inventory`, the kern inventory, kept or built (engine/pipeline/kern_inventory.py). A whole build makes the same run in its own process (`run_build_exec`), with the shipped-order walks beside it; `kern_only_run` makes it over the tables on disk into a directory of its own, and the accept's remake over the tables it has just written.
 
-    The process's `[phase]`, `[t]` and `[warn]` lines are printed as it writes them, and its `[t] readback` line is kept for run_build's check line (`_build_phase_lines`): it carries `commit`, the commit `run` took before the build read its inputs, and the settlement lookup's figures, and comes before a failed read-back raises, so a build that falls through the headroom floor still records its figures. It reads the spec and the tables and writes nothing the table-only branch reads; `kern_only_run` runs it alone over the tables on disk into a directory of its own, with no `ship`. Raises the exception of each class the crate refuses with (`after_tables_exec.REFUSED`), and `after_tables_exec.AfterTablesRunError` for a run that gives no answer.
+    The process's `[phase]`, `[t]` and `[warn]` lines are printed as it writes them, and its `[t] readback` line is kept for run_build's check line (`_build_phase_lines`): it carries `commit` and the settlement lookup's figures, and comes before a failed read-back raises, so a pass that falls through the headroom floor still records its figures. Raises the exception of each class the crate refuses with (`after_tables_exec.REFUSED`), and `after_tables_exec.AfterTablesRunError` for a run that gives no answer.
     """
-    configs = list(configs)
     allow = defects.read_allow(CONTACT_ALLOW_YAML)
-    if ready is not None:
-        for config in configs:
-            ready(config)
 
     def say(line: str) -> None:
         console.say(line)
@@ -1265,23 +268,15 @@ def _run_glyph_chain(
         allow=allow,
         commit=commit,
         inventory=inventory,
-        ship=ship,
         say=say,
     )
 
 
-# The conformance sweep's maximum length (`conform.SWEEP_MAX_LENGTH`), not one more. The walk's cost is its count of distinct raw windows, and every first-position window of a length-N text is distinct: the alphabet size to the Nth per configuration, each a full settlement, since the engine's trace memo is keyed on the raw slots. So each extra letter of depth multiplies the walk by the alphabet size. Over the whole alphabet, a full replay at maximum length 5 costs every configuration minutes even under the deep replay's memo ceiling (`make cycle-timings ARGS='--by-step'` reports it under `replay-deep`), and even narrowed to one family it would cost more than the conformance sweep run it lets the cycle skip. Checking past this depth is the job of the periodic deep sweep (`make conform-deep`), which settles every text it shapes.
-REPLAY_MAX_LENGTH = conform.SWEEP_MAX_LENGTH
-REPLAY_FORMAT = "ams-replay/1"
 REPLAY_SUMMARY = "replay_summary.json"
-# The pool unit a replay that walked any text records its walks' peaks under: its one crate process's peak over the walks it ran at once (`_record_replay_walk`). The replay-walk row of `make job-costs` holds them against `kernel_exec.REPLAY_PEAK_BYTES`.
+# The pool unit a replay that walked any text records its walks' peaks under: its one crate process's peak over the walks it ran at once (`_record_pools`). The replay-walk row of `make job-costs` holds them against `kernel_exec.REPLAY_PEAK_BYTES`.
 REPLAY_POOL_UNIT = "replay-walk"
-# The pool unit a bare run records its own process's peak footprint under (`full_run`), which the build-parent row of `make job-costs` reports without a constant.
-PARENT_POOL_UNIT = "build-parent"
 # The pool unit a bare run records its `ams-build run` process's peak footprint under (`_record_pools`), which the build-driver row of `make job-costs` reports without a constant.
 DRIVER_POOL_UNIT = "build-driver"
-# The pool unit a bare run records its after-tables process's resident peak under (`_record_after_tables`), which the after-tables row of `make job-costs` reports without a constant.
-AFTER_TABLES_POOL_UNIT = "after-tables"
 RUNE_LABEL_PREFIX = "glyph_data/runes/"
 
 
@@ -1299,12 +294,12 @@ def locality_lines(spec: ResolvedSpec, root: Path = REPO_ROOT) -> list[str]:
 
 def replay_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
     """Return the hash of everything the string replay's result depends on apart from the rune files: `locality_lines` and the maximum length. While it matches the last passing record's, a build walks only the texts naming a rune whose digest changed, closed under `spec_load.rune_closure`. When it differs, the build walks every text."""
-    lines = [*locality_lines(spec, root), f"max_length\t{REPLAY_MAX_LENGTH}"]
+    lines = [*locality_lines(spec, root), f"max_length\t{run_build_exec.REPLAY_MAX_LENGTH}"]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
 def imports_digest(tables: Mapping[str, tuple]) -> str:
-    """Return the hash of every configuration's imported windows (`table.DecisionTable.imports`), the windows the crate's fold took from other configurations (`engine/kernel-rs/src/crossconfig.rs`). They tie one configuration's rules to another's rows, so a rune edit can reshape a configuration's rules for windows whose texts name no edited rune, and `replay_families` walks every text when this hash moves."""
+    """Return the hash of every configuration's imported windows (`table.DecisionTable.imports`), the windows the crate's fold took from other configurations (`engine/kernel-rs/src/crossconfig.rs`). They tie one configuration's rules to another's rows, so a rune edit can reshape a configuration's rules for windows whose texts name no edited rune, and the build's replay (engine/build-rs/src/table_gates/narrow.rs, whose tests hold its digest to this one) and the deep replay walk every text when this hash moves."""
     payload = {
         config: [
             list(row)
@@ -1313,210 +308,6 @@ def imports_digest(tables: Mapping[str, tuple]) -> str:
         for config, entry in sorted(tables.items())
     }
     return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
-
-
-def replay_families(
-    spec: ResolvedSpec,
-    previous: Mapping | None,
-    structure: str,
-    runes: Mapping[str, str],
-    imports: str | None = None,
-) -> list[str] | None:
-    """Return which runes' texts this build's replay must walk, given the last passing replay record, this build's structure stamp, its per-rune digests and its `imports_digest`: None for every text, an empty list when nothing changed, and otherwise the runes whose digest changed plus every rune whose records read one of them (`spec_load.rune_closure`), sorted. Every text is walked when the record is missing, is not a passing record of this format, was walked under another structure stamp or another set of imported windows, or names a rune this spec no longer models. A narrowed walk is valid only by induction: it needs a passing full replay as its base and an unchanged structure stamp and imported windows at every step since. The imported windows are a cross-configuration exception to the window locality rule: a configuration's rules for a pair of letters can change because another configuration's rows did, whatever the texts reaching the pair name."""
-    from engine.pipeline import spec_load
-
-    if (
-        previous is None
-        or previous.get("format") != REPLAY_FORMAT
-        or not previous.get("pass")
-        or previous.get("structure") != structure
-        or previous.get("imports") != imports
-    ):
-        return None
-    recorded = previous.get("runes")
-    if not isinstance(recorded, dict) or recorded.keys() - runes.keys():
-        return None
-    moved = {name for name, digest in runes.items() if recorded.get(name) != digest}
-    if not moved:
-        return []
-    closure = spec_load.rune_closure(spec)
-    edited = {name for name, reads in closure.items() if reads & moved} | (moved & spec.runes.keys())
-    return sorted(edited)
-
-
-def read_replay_record(out_dir: Path) -> dict | None:
-    """The last replay's record under `out_dir`, or None when there is none or it will not parse."""
-    try:
-        record = json.loads((out_dir / REPLAY_SUMMARY).read_text())
-    except OSError, ValueError:
-        return None
-    return record if isinstance(record, dict) else None
-
-
-def run_replay_strings(
-    spec: ResolvedSpec,
-    out_dir: Path,
-    inputs: str | None,
-    replay_threads: int | None = None,
-    configs: Sequence[str] = conform.SETTLEMENT_CONFIGS,
-    imports: str | None = None,
-) -> dict:
-    """Run the enumeration-completeness check every build runs right after its tables are written: the crate's `replay-strings` subcommand (`engine/kernel-rs/src/replay.rs`) over the named configurations' settlement TSVs under `out_dir`, walking every text up to `REPLAY_MAX_LENGTH` and checking each window's first-match rule outcome against the engine's own settlement. `configs` is the whole settlement set unless an unstamped caller narrowed its tables the same way. A narrowed walk with `inputs` raises `ValueError` before it starts, because the record it would write is read back as a passing full-replay base for configurations it never walked.
-
-    On a rune edit only some of the texts are walked. `replay_families` reads the last passing record beside the tables, and while `replay_structure_stamp` and the tables' imported windows (`imports`, the build's `imports_digest`) match, only the texts naming a changed rune, or a rune whose records read one, are walked. A build with no passing record or a changed structure walks everything, and a build where nothing changed walks nothing and carries the record forward. A caller with no stamp (its own spec, whose rune files are not the repository's) walks every text and writes no record.
-
-    Every configuration the walk covers is a thread of one crate process (`kernel_exec.replay_strings`), at the replay's width.
-
-    The record written beside the tables is what the next build's walk is narrowed against, so it carries the structure stamp and every rune digest as well as the counts. It is written whether the walk passed or failed: a disagreement is recorded with the crate's message, and `_run_table_gates` raises it as `SystemExit`. The width is `_replay_threads`: `replay_threads` when given, else the machine's memory divided by `kernel_exec.REPLAY_PEAK_BYTES` (what one configuration's walk holds), capped at the configuration count and the cores, so every text replays in one round on both fleet machines. `_record_replay_walk` records the process's peak, a walk's share of it, as one reading of the `replay-walk` record. A narrowed replay records its one process's peak over the walks it ran at once (`_record_replay_walk`).
-    """
-    configs = tuple(configs)
-    if inputs is not None and set(configs) != set(conform.SETTLEMENT_CONFIGS):
-        raise ValueError(
-            f"a narrowed replay ({', '.join(configs)}) cannot record: the record beside the tables is read back as a green full-replay base for every settlement configuration"
-        )
-    threads = _replay_threads(replay_threads)
-    recordable = inputs is not None
-    structure = replay_structure_stamp(spec) if recordable else None
-    runes = fingerprint.rune_digests(REPO_ROOT) if recordable else {}
-    families = (
-        replay_families(spec, read_replay_record(out_dir), structure, runes, imports)
-        if recordable and structure is not None
-        else None
-    )
-    summary: dict = {
-        "format": REPLAY_FORMAT,
-        "max_length": REPLAY_MAX_LENGTH,
-        "families": families,
-        "walked": families is None or bool(families),
-        "configs": {},
-        "structure": structure,
-        "runes": runes,
-        "imports": imports,
-        "pass": True,
-        "error": None,
-    }
-    if families is None or families:
-        try:
-            summary["configs"] = kernel_exec.replay_strings(
-                spec,
-                out_dir,
-                configs,
-                max_length=REPLAY_MAX_LENGTH,
-                families=families,
-                threads=threads,
-                timings=True,
-                on_peak=functools.partial(_record_replay_walk, walks=min(threads, len(configs))),
-            )
-        except kernel_exec.ReplayDisagreement as error:
-            summary["pass"] = False
-            summary["error"] = str(error)
-    if recordable:
-        (out_dir / REPLAY_SUMMARY).write_text(json.dumps(summary, indent=2) + "\n")
-    return summary
-
-
-def _record_replay_walk(peak: int, *, walks: int) -> None:
-    """Record a replay's walks as one observation of the `replay-walk` pool (`cycle_timings.record_pool`): the crate process's own peak RSS (`kernel_exec.replay_strings`'s `on_peak`) divided by the walks it ran at once. The walks are threads of that one process, so no figure per walk exists."""
-    record_pool(
-        REPLAY_POOL_UNIT,
-        width=walks,
-        worker_peaks={"per walk": peak // walks},
-        controller_peak_bytes=peak_rss_self_bytes(),
-    )
-
-
-def run_rule_witnesses(
-    spec: ResolvedSpec, tables: Mapping[str, tuple | DecisionTable], out_dir: Path
-) -> tuple[dict, int | None]:
-    """Run the witness stage: check that each rule of every configuration's table fires on its own certificate, with the crate's `witness-rules` subcommand (`kernel_exec.witness_rules`, `engine/kernel-rs/src/witness.rs`), which settles each certificate with its own engine and first-matches the rules the build wrote at `out_dir`. This is the reachability half of the checks that fail the build on a rule that can never fire: the crate's fold fails on a rule no replayed row first-matches, and this fails on a rule whose replayed row no string reaches, which is what a wrong slot restriction in the worklist would produce. It runs here, on the tables the build just folded, because the certificates describe those tables; `--gates-only` reuses tables this stage already passed.
-
-    `tables` maps each configuration to its decision table, alone or with its join table, and the stage reads each table's certificates and nothing else of it. One crate process checks every configuration, as many at once as `_core_bound_threads` allows, and its `[t] rule_witnesses[<config>]` lines go to this process's stderr. The summary is written to `witness_summary.json` (`_witness_summary`) and returned beside the crate process's resident peak; a failure is raised at the join, ahead of any glyph-chain failure.
-    """
-    certificates = {
-        config: (entry[0] if isinstance(entry, (tuple, list)) else entry).certificates
-        for config, entry in tables.items()
-    }
-    answers, peaks = kernel_exec.witness_rules(
-        spec, out_dir, certificates, threads=_core_bound_threads(len(certificates)), timings=True
-    )
-    return _witness_summary(out_dir, answers), peaks.resident
-
-
-def _witness_summary(out_dir: Path, records: Mapping[str, dict]) -> dict:
-    """Assemble the witness stage's summary from each configuration's record (`kernel_exec.witness_rules`), in `tables` order, with every configuration's failures in that order and the first 50 of them listed, write it to `witness_summary.json` unless the file already holds its bytes (`output_sink.write_output`), and return it."""
-    failures = [failure for record in records.values() for failure in record["failures"]]
-    summary = {"pass": not failures, "configs": dict(records), "failures": failures[:50]}
-    output_sink.write_output(
-        out_dir / "witness_summary.json", json.dumps(summary, indent=2) + "\n", keep_if_equal=True
-    )
-    return summary
-
-
-EMITTED_ORDER_SUMMARY = "emitted_order_summary.json"
-
-
-def run_emitted_order(
-    shipped: ShippedOrder,
-    out_dir: Path,
-    ready: Callable[[str], None] | None = None,
-) -> dict:
-    """Run the shipped-order stage: replay the settlement order the build ships (every configuration's table folded into one lookup and sorted as `emit_gsub._ordered_settle_rules` sorts it), first match wins, against every row of every configuration's window enumeration. The crate's `replay-emitted` subcommand (`engine/kernel-rs/src/shipped_order.rs`) does this, one process per configuration over the window rows the build just committed under `out_dir`, the base and segments its windows head lists merged by key (`kernel_exec.replay_emitted`), whose count each walk's `[t] emitted_order[<config>]` line gives as `parts=`. The order and the contexts are `shipped`, as the build crate's emission wrote them (`ShippedOrder`), its configurations the ones it holds a context for; the order's rules are counted for the summary's `rules`, and each walk's crate reads the order and its configuration's context from pipes it inherits (`kernel_exec.replay_emitted`), so neither reaches the disk, and every walk's order is written from the one copy. The count goes to the crate beside the order, so a walk whose order ends short fails instead of walking a shorter one. Each row, renamed into the stream its configuration's marker lookups produce, must be matched by the first emitted rule of its input that admits it, with the row's own outcome. A `#NA` after a letter stands for every label in that slot and every later one (`fold::open_slot`, the reading the cross-configuration exchange uses), so for such a row the first match must give the row's outcome on every continuation the configuration's stream can carry, the row's own configuration's rules included. Where an emitted lookahead class admits only part of the row's deep class, which a rule folded from another configuration's fiber partition can do while still giving every member the row's outcome, each member is checked separately. A row matched with a different outcome fails the build, naming the configuration, the row, the continuation of its open slot, the emitted rule that fired and the table's own rule.
-
-    This is the only check of the shipped order that reads the tables. The fold's partition check, the string replay and the witness stage each walk a configuration's rules in that configuration's own order, and read-back compares the font with the plan, not the plan with the tables. Without this stage the shipped order would be checked only by the HarfBuzz conformance sweep, which is keyed on code and behavior classes and skips a rune edit that adds no new rule shape. So this runs on every build, on the tables the build just folded, and a rune edit that reorders the fold without adding a rule shape fails here instead of at the next code change. It costs O(rows) per configuration and settles nothing. Every configuration walks at once up to the cores (`_core_bound_threads`), each in one small single-threaded process that holds the rules and labels and no memo or engine. Its other scratch, the per-row candidate lists and the continuation search's, is reused from row to row and bounded by the largest input's emitted rules and the labels their slots name, so the memory-derived width of the table build and the string replay does not apply to this pool. `ready`, when given, is called with the configuration's name on the walker thread before its head is read; the build passes `Packing.wait`, which has returned for every configuration by the time the order is handed over, since the glyph chain's crate reads every head before its emission makes the order. The walks raise the descriptor limit first (`kernel_exec.raise_descriptor_limit`), since six walks at a base and twenty segments each hold a part handle and a pipe a part beside their order and context pipes.
-    """
-    configs = [config for config in conform.SETTLEMENT_CONFIGS if config in shipped.contexts]
-    threads = _core_bound_threads(len(configs))
-    kernel_exec.raise_descriptor_limit()
-    summary: dict = {"pass": True, "configs": {}, "error": None}
-    # The order's first two lines, its header comment and its column names, are not rules.
-    rules = shipped.order.count(b"\n") - 2
-    summary["rules"] = rules
-
-    def walk_one(config: str) -> tuple[str, dict[str, int]]:
-        started = time.perf_counter()
-        context = shipped.contexts[config]
-        if ready is not None:
-            ready(config)
-        head = table_module.windows_head_path(out_dir, config)
-        try:
-            parts = len(table_module.windows_head(out_dir, config).parts)
-        except (OSError, ValueError) as error:
-            raise kernel_exec.KernelRunError(f"{head}: {error}") from None
-        answer = kernel_exec.replay_emitted(
-            head,
-            config=config,
-            table=out_dir / f"settlement-{config}.tsv",
-            order=shipped.order,
-            order_rules=rules,
-            context=context,
-            timings=True,
-        )
-        console.timing(
-            f"emitted_order[{config}]",
-            time.perf_counter() - started,
-            " ".join([*(f"{key}={answer[key]}" for key in kernel_exec.EMITTED_COUNTS), f"parts={parts}"]),
-        )
-        return config, answer
-
-    with ThreadPoolExecutor(max_workers=threads, thread_name_prefix="emitted-walk") as walkers:
-        futures = [walkers.submit(walk_one, config) for config in configs]
-        for finished in as_completed(futures):
-            try:
-                config, answer = finished.result()
-            except kernel_exec.EmittedOrderDisagreement as error:
-                summary["pass"] = False
-                summary["error"] = str(error)
-                for other in futures:
-                    other.cancel()
-                break
-            summary["configs"][config] = answer
-    summary["configs"] = {
-        config: summary["configs"][config] for config in configs if config in summary["configs"]
-    }
-    output_sink.write_output(
-        out_dir / EMITTED_ORDER_SUMMARY, json.dumps(summary, indent=2) + "\n", keep_if_equal=True
-    )
-    return summary
 
 
 def serialized_tables(out_dir: Path, inputs: str) -> dict[str, DecisionTable] | None:
@@ -1943,7 +734,7 @@ def kern_only_run(*, started: float) -> None:
     try:
         staged = _run_glyph_chain(
             spec,
-            base.tables,
+            list(base.tables),
             staging,
             head_commit(),
             inputs,

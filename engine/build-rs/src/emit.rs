@@ -15,7 +15,7 @@
 //! - `cursive`: the `curs` feature, `emit_gpos.emit_curs`.
 //! - `kern`: the kern lookup, `emit_gpos.emit_kern`, empty when no facing pair has a value other than 0. The rune feature text ([`crate::compile::Quikscript::text`]) is the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; the `.fea` sidecar a build writes beside Senior (`Senior.fea`) is the Latin features, a blank line, that text and a newline.
 //! - `behavior_classes`: `behavior_classes.json`, `{"format": "ams-behavior-classes/1", "classes": [token, …]}` indented by two spaces with a trailing newline, the tokens [`emit_gsub::behavior_classes`] gives and, when the kern lookup has a rule, [`emit_gpos::KERN_BEHAVIOR_CLASSES`], sorted.
-//! - `emitted_order`: the shipped settlement order ([`emit_gsub::emitted_order_tsv`]), which `run_build.run_emitted_order` hands `replay-emitted`.
+//! - `emitted_order`: the shipped settlement order ([`emit_gsub::emitted_order_tsv`]), which a build's walks hand `replay-emitted` ([`crate::table_gates`]).
 //! - `plan`: what read-back checks the compiled font against ([`PLAN_FORMAT`]), one line of compact JSON with a trailing newline, as the next section says.
 //!
 //! # The plan

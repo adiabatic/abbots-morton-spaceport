@@ -83,7 +83,7 @@ pub struct Request {
     pub seconds: Seconds,
 }
 
-/// Parses one request. One that does not name every settlement configuration is refused as `run_build.run_replay_strings` refuses it.
+/// Parses one request. One that does not name every settlement configuration is refused, since its replay's record would stand for the rest.
 pub fn parse(input: &[u8]) -> Result<Request, String> {
     let top = document(input, FORMAT, FIELDS)?;
     let named = configs(&top["configs"], "configs")?;

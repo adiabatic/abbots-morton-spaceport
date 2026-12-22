@@ -28,7 +28,7 @@
 //!
 //! # The lines
 //!
-//! On stderr, each written whole as it happens. `kernel_build_tables: running the crate: <why>` on a miss, and every `[warn]`, come always; with `--timings` come the lines a build through `run_build` prints: `[t] windows_plan`, the kernel's own `[t]` lines once it has ended well, `[t] kernel_build_tables` with the record's tokens and the kernel's peaks, or `reused=true`, `[progress] <n>/<m> configurations`, `[t] pack_windows[<config>]` with what the pass wrote (`run_build.WindowsRoute.note`), `[progress] <n>/<m> packed configurations` and `[t] pack_windows_total`. A build with no stamp has no commit to write a line for.
+//! On stderr, each written whole as it happens. `kernel_build_tables: running the crate: <why>` on a miss, and every `[warn]`, come always; with `--timings` come the lines a build through `run_build` prints: `[t] windows_plan`, the kernel's own `[t]` lines once it has ended well, `[t] kernel_build_tables` with the record's tokens and the kernel's peaks, or `reused=true`, `[progress] <n>/<m> configurations`, `[t] pack_windows[<config>]` with what the pass wrote, `[progress] <n>/<m> packed configurations` and `[t] pack_windows_total`. A build with no stamp has no commit to write a line for.
 //!
 //! # The answer
 //!
@@ -44,7 +44,7 @@
 //!
 //! # A settle
 //!
-//! `ams-build build-tables --settle <request>` writes the table-reuse record of a build whose run has gone green (`run_build.settle_table_reuse`). It reads one JSON object, [`request::SETTLE_FORMAT`], `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again; otherwise, a table file replaced by a link among the reasons, a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. `run_build` hashes the files at the settle alone, so tables changed between its build and its settle are recorded as they are then. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
+//! `ams-build build-tables --settle <request>` writes the table-reuse record of a build whose run has gone green. It reads one JSON object, [`request::SETTLE_FORMAT`], `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again; otherwise, a table file replaced by a link among the reasons, a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. `run_build` hashes the files at the settle alone, so tables changed between its build and its settle are recorded as they are then. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
 //!
 //! # Errors
 //!
@@ -578,7 +578,7 @@ pub fn each<I: Send, T: Send>(
     })
 }
 
-/// `run_build._plan_windows`: every configuration's route, and the pass's fold claimed among them.
+/// Every configuration's route, and the pass's fold claimed among them.
 fn plan_windows(run: &Run<'_>) -> Result<Vec<Route>, Failure> {
     let began = Instant::now();
     let directory = Path::new(&run.request.directory);
@@ -877,7 +877,7 @@ fn commit_all(
     Ok(configs)
 }
 
-/// `run_build.WindowsRoute.note`: what the pass wrote, and the tail of its `[t] pack_windows[<config>]` line.
+/// What the pass wrote, and the tail of its `[t] pack_windows[<config>]` line.
 fn note(route: &Route, head: &Head) -> (&'static str, String) {
     let wrote = match (route.kind, &route.part) {
         (RouteKind::Segment, None) => "head",
@@ -1669,7 +1669,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&stand.root);
     }
 
-    /// A table file's name gives its configuration as `run_build._TABLE_FILE` reads it, and no other file's does.
+    /// A table file's name gives its configuration, and no other file's does.
     #[test]
     fn a_table_file_is_known_by_its_name() {
         for (name, config) in [

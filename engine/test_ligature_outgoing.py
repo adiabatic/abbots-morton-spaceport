@@ -9,8 +9,7 @@ import pytest
 import yaml
 
 from engine.pipeline import model, spec_load
-from engine.pipeline.ligature_outgoing_check import LigatureOutgoingError, validate_ligature_outgoing
-from engine.pipeline.settle import SettleError
+from engine.test_ligature_outgoing_check import LigatureOutgoingError, SettleError, check
 from engine.test_spec_load import MINIMAL_REGISTRY, MINIMAL_RUNE, load_tmp_error, load_tmp_spec
 
 
@@ -49,9 +48,9 @@ def _load(tmp_path: Path, runes: dict) -> model.ResolvedSpec:
 
 
 def _checked_by_the_crate(spec: model.ResolvedSpec, runes: dict) -> None:
-    """Run `validate_ligature_outgoing` over a spec this module loaded, so every shape of declaration these tests load reaches the crate. A mismatch or a refusal is a verdict the check may give on these synthetic runes, so either passes; a `kernel_exec.KernelRunError`, the crate faulting or refusing the request, fails the test."""
+    """Run the check over a spec this module loaded, so every shape of declaration these tests load reaches the crate. A mismatch or a refusal is a verdict the check may give on these synthetic runes, so either passes; a run that ends in any other way fails the test."""
     try:
-        validate_ligature_outgoing(spec, runes)
+        check(spec, runes)
     except LigatureOutgoingError, SettleError:
         pass
 

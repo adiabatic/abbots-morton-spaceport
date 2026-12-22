@@ -9,7 +9,7 @@ from typing import cast
 
 import pytest
 
-from engine.pipeline import conform, model, row_delta, table
+from engine.pipeline import conform, fixtures, model, row_delta, table
 from engine.pipeline.model import ResolvedSpec
 from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import artifact_cycle as ac
@@ -638,7 +638,7 @@ def _write_heads(root, tables: dict[str, table.DecisionTable]) -> None:
             },
         }
         base = row_delta.Part(row_delta.base_name(output, 0), 0, "", 0, 0)
-        row_delta.commit(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
+        fixtures.put_head(out_dir, row_delta.Head(output, 0, 0, stamps, base, (), row_delta.MERGE_KEY))
 
 
 TARGETED_CEILINGS: list[int] = []

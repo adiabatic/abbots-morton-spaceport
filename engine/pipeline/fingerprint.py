@@ -710,7 +710,7 @@ def data_value(repo_root: Path) -> str:
 
 
 def rune_digests(repo_root: Path) -> dict[str, str]:
-    """Return every rune file's `rune_file_digest`, keyed by family name (the file stem, which spec_load checks against the `rune:` field). The string replay narrows its walk on these (`run_build.replay_families`)."""
+    """Return every rune file's `rune_file_digest`, keyed by family name (the file stem, which spec_load checks against the `rune:` field). The string replay narrows its walk on these (`engine/build-rs/src/table_gates/narrow.rs`)."""
     paths = rune_paths(Path(repo_root))
     _read_loader_files(paths)
     return {path.stem: rune_file_digest(path) for path in paths if path.is_file()}

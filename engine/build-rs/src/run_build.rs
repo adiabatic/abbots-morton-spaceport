@@ -25,9 +25,9 @@
 //!
 //! # The first red
 //!
-//! A run may go red in several places at once. The one it tells is the first in this order, whichever happened first: `outgoing`, `tables`, `packing` (a head that could not be committed), `replay`, `witnesses`, `shipped_order`, `glyph_chain`. It is `run_build`'s order: `TableGates.first_red` puts the packing's before the replay's, and what it returns is raised in place of whatever the glyph chain raised.
+//! A run may go red in several places at once. The one it tells is the first in this order, whichever happened first: `outgoing`, `tables`, `packing` (a head that could not be committed), `replay`, `witnesses`, `shipped_order`, `glyph_chain`.
 //!
-//! The outgoing check's and the tables' come before either branch starts. The packing's gives up both branches: their kernels are killed ([`Watch::end`]), and the glyph chain ends at its next step ([`after_tables::Host::go_on`]). The red of any stage after it gives up nothing but what its own branch had still to do, as `run_build`'s does: after a red replay no witness is asked for, and the walks and the glyph chain go on to their ends, so the font, its feature text, the kern files, the inventory and read-back's report are those of the tables that went red, and a gate run over them by hand (`run_build --conform-only`) says what it finds in this build's font. A glyph chain that ends before it hands the shipped order over leaves no walk to run.
+//! The outgoing check's and the tables' come before either branch starts. The packing's gives up both branches: their kernels are killed ([`Watch::end`]), and the glyph chain ends at its next step ([`after_tables::Host::go_on`]). The red of any stage after it gives up nothing but what its own branch had still to do: after a red replay no witness is asked for, and the walks and the glyph chain go on to their ends, so the font, its feature text, the kern files, the inventory and read-back's report are those of the tables that went red, and a gate run over them by hand (`run_build --conform-only`) says what it finds in this build's font. A glyph chain that ends before it hands the shipped order over leaves no walk to run.
 //!
 //! # What a run that does not pass leaves
 //!
@@ -38,10 +38,10 @@
 //! - After an outgoing red, or a tables red from before the kernel started, it refuses the tables' stamp, unless the sources are the ones of the build before, whose font and tables are then both still there and are what it sweeps. After any other tables red it refuses, for the head files that are gone.
 //! - After a packing red it refuses, for the head that was not committed or for `kern-classes.json`.
 //! - After a red replay, witness or walk it sweeps this run's font, against this run's kern assignment.
-//! - After a glyph chain that went red before both fonts were in place it refuses, where after `run_build`'s it sweeps the earlier font. After one that went red later it sweeps this run's font, against the earlier kern assignment when read-back did not pass, as after `run_build`'s: a kern edit of this build's then reads as a divergence.
+//! - After a glyph chain that went red before both fonts were in place it refuses. After one that went red later it sweeps this run's font, against the earlier kern assignment when read-back did not pass: a kern edit of this build's then reads as a divergence.
 //! - After a stop, and after a run that ended itself (**Stops**), it does what it does after a red at the same point.
 //!
-//! A run killed outright (SIGKILL, a power cut) withdraws nothing, so between its first head and its font it leaves the earlier font, kern assignment and summaries under this run's stamp, as `run_build` does. The mark the caller puts on its green record before the run is what tells of that one.
+//! A run killed outright (SIGKILL, a power cut) withdraws nothing, so between its first head and its font it leaves the earlier font, kern assignment and summaries under this run's stamp. The mark the caller puts on its green record before the run is what tells of that one.
 //!
 //! # Stops
 //!

@@ -1,6 +1,6 @@
 """The decision-table and join-table data model, and the readers and digests for the table artifacts the crate writes.
 
-The crate under `engine/kernel-rs` builds both tables and nothing here folds. `src/fixpoint.rs` enumerates the windows. `src/fold.rs` and `src/rulefold.rs` hold the prospect-divergence pass, the per-input rule fold, and the join fold, and `src/artifacts.rs` writes the settlement TSV, the join TSV, and the windows payload. `run_build.build_tables` reads its rules, reachable cells, and join rows back through `read_windows` and `read_join_tsv`. `engine/test_table.py` replays the crate's rules against its rows on the mini fixture as an independent check of the fold, and `gate:conform` checks that the compiled font agrees with settlement.
+The crate under `engine/kernel-rs` builds both tables and nothing here folds. `src/fixpoint.rs` enumerates the windows. `src/fold.rs` and `src/rulefold.rs` hold the prospect-divergence pass, the per-input rule fold, and the join fold, and `src/artifacts.rs` writes the settlement TSV, the join TSV, and the windows payload. What reads its rules, reachable cells, and join rows back goes through `read_windows` and `read_join_tsv`. `engine/test_table.py` replays the crate's rules against its rows on the mini fixture as an independent check of the fold, and `gate:conform` checks that the compiled font agrees with settlement.
 
 The kernel tabulates settlement over every (settled left, rune, right1, right2) window reachable for one feature configuration, by fixpoint over reachable left states, so the table is exact. Windows that formation makes impossible are left out, except that a ligature's component pair is enumerated where the late-formation guard blocks the ligature. A window with a formed ligature as its input or at right1 is enumerated only where that ligature's guard does not block. A ZWNJ-locked entry-bearing input is enumerated under its locked copy's name (`model.locked_glyph_name`).
 
@@ -12,12 +12,12 @@ A row is joint when either of two conditions holds: the final tiebreak broke a r
 
 The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the fixpoint read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, the windows the table imported from other configurations, which the string replay's narrowing reads, where the crate's exchange expects the emitter to ship each rule (`fold_order`, `buckets`), which `emit_gsub._fold_rules` checks against the order it ships, and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`, the crate's `fold::boundary_cells`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside. Neither digest in this module reads the certificates, the imports, that expectation or the ZWNJ cells: the first three are evidence about the rules, not part of what the rules say, and the ZWNJ cells are a function of the window rows the digests already cover.
 
-Each configuration's windows artifact is held in two files and the segment format (`engine/pipeline/row_delta.py`), all written by `run_build.build_tables`:
+Each configuration's windows artifact is held in two files and the segment format (`engine/pipeline/row_delta.py`), all written by the build crate's table build (`engine/build-rs/src/table_build.rs`):
 
 - The head file, `windows-<config>.head.json.gz` (`windows_head_file`): the payload's head line exactly as the crate writes it, the marker, a tab, the JSON head and a newline, gzipped as a base is, so `read_windows` reads it with `windows=False` as it reads a whole payload.
 - The rows, the output `windows-<config>.tsv.gz` (`windows_output`): a head, `windows-<config>.tsv.gz.head` (`windows_head_path`), which merges its parts by key (`row_delta.MERGE_KEY`), lists a base, a whole payload as the crate wrote it once, its inline head line included, and the segments of the rows that differ that later builds wrote over it. Its stamps are the build's `inputs`, the crate's `table_digest` over the table's own rows and the head file's name, size and sha256, so the head is the single commit point for both files.
 
-`read_windows_head` is the one Python reader of a configuration's head, and the sweep crate's table diff (`engine/sweep-rs/src/table_diff.rs`) and the build crate's glyph chain (`engine/build-rs/src/tables.rs`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`, which also hands a pass that reuses the tables the line it re-stamps, `restamped_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head (`run_build.serialized_tables` and through it the conformance sweep, `--gates-only`, the artifact cycle's stamp checks and the deep tools, `artifact_cycle.tables_imports_digest`, `deep_sweep.targeted_lines`, and the review server's kern routes, which read only the cells (`cells_only`)) goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the crate would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams for `perf_fingerprint` without building the rows.
+`read_windows_head` is the one Python reader of a configuration's head, and the sweep crate's table diff (`engine/sweep-rs/src/table_diff.rs`) and the build crate's glyph chain (`engine/build-rs/src/tables.rs`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head (`run_build.serialized_tables` and through it the conformance sweep, `--gates-only`, the artifact cycle's stamp checks and the deep tools, `artifact_cycle.tables_imports_digest`, `deep_sweep.targeted_lines`, and the review server's kern routes, which read only the cells (`cells_only`)) goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the crate would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams for `perf_fingerprint` without building the rows.
 """
 
 from __future__ import annotations
@@ -37,12 +37,6 @@ from engine.pipeline.model import RIGHT_WINDOW_SLOTS, CellId
 
 EDGE_LABEL = "#EDGE"
 NA_LABEL = "#NA"
-BOUNDARY_LEFT_LABELS = {
-    "edge": EDGE_LABEL,
-    "space": "space",
-    "zwnj": "uni200C",
-    "namer-dot": "periodcentered",
-}
 BOUNDARYISH = {EDGE_LABEL, NA_LABEL, "space", "uni200C", "periodcentered"}
 BOUNDARY_LOOKAHEAD_CLASS = ("uni200C", "space", "periodcentered")
 
@@ -121,7 +115,7 @@ class DecisionTable:
     deep_classes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     certificates: tuple[tuple[str, ...], ...] = (
         ()
-    )  # one token stream per rule, in rule order, built by the crate to make that rule fire (certificate.rs); the crate's `witness-rules` settles each and checks that its rule fires (`run_build.run_rule_witnesses`)
+    )  # one token stream per rule, in rule order, built by the crate to make that rule fire (certificate.rs); the crate's `witness-rules` settles each and checks that its rule fires in the build's witness stage
     imports: tuple[tuple[str, ...], ...] = (
         ()
     )  # the windows the crate imported from other configurations (crossconfig.rs), in key order: six labels, the outcome, and the configuration each is live in
@@ -294,29 +288,12 @@ def _head_file_bytes(out_dir: Path, config: str, head: row_delta.Head) -> bytes:
 
 
 def read_head_line(out_dir: Path, config: str) -> tuple[row_delta.Head, bytes]:
-    """Read one configuration's windows output's head and its head file's line, the payload's head line as the crate wrote it, checking the head file against the name, size and sha256 the head's stamps record before it is decompressed. Raises what `read_windows_head` raises for a head or a head file that is missing, does not read, or is not the one the head records. `read_windows_head` parses the line; `run_build.build_tables` re-stamps it on a pass that reuses the tables (`restamped_head_line`)."""
+    """Read one configuration's windows output's head and its head file's line, the payload's head line as the crate wrote it, checking the head file against the name, size and sha256 the head's stamps record before it is decompressed. Raises what `read_windows_head` raises for a head or a head file that is missing, does not read, or is not the one the head records. `read_windows_head` parses the line; the build crate re-stamps it on a pass that reuses the tables."""
     head = windows_head(out_dir, config)
     raw = _head_file_bytes(out_dir, config, head)
     with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as stream:
         line = stream.readline()
     return head, line
-
-
-def restamped_head_line(line: bytes, config: str, stamped: str, inputs: str) -> bytes:
-    """Return `line`, one configuration's payload head line stamped `stamped`, stamped `inputs` instead: the line the crate writes for the same table under `--inputs={inputs}`, byte for byte. The crate writes the head's keys in a fixed order with `config` and then `inputs` first (`engine/kernel-rs/src/artifacts.rs`), so the stamp has one place in the line, and the line is refused with `ValueError` unless it opens with this format's marker, `config` and `stamped` there, each written as the crate's `json_string` writes it. Each value must be printable ASCII without a quotation mark or a backslash, which that writer and `json.dumps` both write between quotation marks as they are, so the place is found without parsing the megabytes after it."""
-    for value in (config, stamped, inputs):
-        if not value.isascii() or not value.isprintable() or '"' in value or "\\" in value:
-            raise ValueError(f"{value!r} is not a value the head line can be re-stamped with in place")
-
-    def opening(stamp: str) -> bytes:
-        return WINDOWS_MARKER + f'{{"config":"{config}","inputs":"{stamp}",'.encode()
-
-    old = opening(stamped)
-    if not line.startswith(old):
-        raise ValueError(
-            f"the {config} head line does not open with its configuration and the stamp {stamped!r}"
-        )
-    return opening(inputs) + line[len(old) :]
 
 
 def read_windows_head(out_dir: Path, config: str, *, cells_only: bool = False) -> tuple[str, DecisionTable]:
@@ -432,7 +409,7 @@ def _rule_of(row: list) -> Rule:
 
 
 def read_windows(source: Path | IO[str], windows: bool = True) -> tuple[str, DecisionTable]:
-    """Read a whole windows payload back: return the fingerprint of the sources the table was built from, and the table with `Window` rows as its transitions. The crate's `artifacts::write_windows` writes the payload and `run_build.build_tables` gzips it, so the format is defined on both sides and `WINDOWS_FORMAT` is where a mismatch is caught. `windows=False` stops after the head, so a caller that wants only the rules and the reachable cells reads one line and the rest of the gzip stream is never decompressed; the head file `run_build.build_tables` keeps is that one line, gzipped. Raises OSError when the file is missing and ValueError when it is not an enumeration in this format. A caller that must decide whether to trust the artifact compares the returned fingerprint itself. A configuration's table on disk is read through `read_windows_head` or `read_materialized_windows`, which read its head and check what it records.
+    """Read a whole windows payload back: return the fingerprint of the sources the table was built from, and the table with `Window` rows as its transitions. The crate's `artifacts::write_windows` writes the payload and the build crate gzips it, so the format is defined on both sides and `WINDOWS_FORMAT` is where a mismatch is caught. `windows=False` stops after the head, so a caller that wants only the rules and the reachable cells reads one line and the rest of the gzip stream is never decompressed; the head file a build keeps is that one line, gzipped. Raises OSError when the file is missing and ValueError when it is not an enumeration in this format. A caller that must decide whether to trust the artifact compares the returned fingerprint itself. A configuration's table on disk is read through `read_windows_head` or `read_materialized_windows`, which read its head and check what it records.
 
     A path is opened as gzip. An open text stream is read as is, which lets the build read the head line it kept of the plain payload the kernel wrote without compressing it first.
     """

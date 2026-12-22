@@ -12,7 +12,7 @@ The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the seco
 
 The canned-answer document (`settle_answers_json`, format `SETTLE_ANSWERS_FORMAT`) is what `kern-inventory` settles texts from in place of the kernel when a test hands it a stand-in settler's answers.
 
-The ligature outgoing request (`outgoing_request_json`, format `OUTGOING_REQUEST_FORMAT`) is what the crate's `ligature-outgoing` reads beside the dump (`kernel_exec.ligature_outgoing`): each mapped ligature stance's `outgoing:` declaration as its rune file states it (`OutgoingMapping`), which the dump does not carry, and the configurations to check. `engine/kernel-rs/src/outgoing_request.rs` lays it out and parses it, and the same module reads the canned-answer document `ligature-outgoing` settles windows from in place of the kernel (`outgoing_answers_json`, format `OUTGOING_ANSWERS_FORMAT`).
+The canned answers of a ligature outgoing check (`outgoing_answers_json`, format `OUTGOING_ANSWERS_FORMAT`) stand in for a settler in the check's tests: the build crate hands them to the kernel's `ligature-outgoing`, whose request it writes itself (`engine/build-rs/src/outgoing.rs`).
 """
 
 from __future__ import annotations
@@ -322,40 +322,7 @@ def settle_answers_json(answers: Iterable[SettleAnswer], *, unlisted: str) -> st
     )
 
 
-OUTGOING_REQUEST_FORMAT = "ams-outgoing-request/1"
 OUTGOING_ANSWERS_FORMAT = "ams-outgoing-answers/1"
-
-
-@dataclasses.dataclass(frozen=True)
-class OutgoingMapping:
-    """One mapped ligature stance as the ligature outgoing request carries it: the ligature and the stance, by the spec's rune and stance keys; `source`, the trailing component's stance its `outgoing:` declaration names, or None where it names none, which the crate reads as the trailing component's first stance; the declaration's `exceptions` keys, in its order; and its `replacements`, each excepted source policy path with the local record that stands for it."""
-
-    ligature: str
-    stance: str
-    source: str | None = None
-    exceptions: tuple[str, ...] = ()
-    replacements: tuple[tuple[str, str], ...] = ()
-
-
-def outgoing_request_json(mappings: Sequence[OutgoingMapping], configs: Sequence[str]) -> str:
-    """Returns the ligature outgoing request, `{"format": OUTGOING_REQUEST_FORMAT, "configs": [...], "mappings": [...]}`, in the dump's canonical form: the configurations to check, each a token in `--configs=` form, in the order the check visits them, and each mapping (`OutgoingMapping`) as `{"ligature":…,"stance":…,"source":…,"exceptions":[…],"replacements":{…}}`, in the spec's rune and stance order. `engine/kernel-rs/src/outgoing_request.rs` gives the layout."""
-    return json.dumps(
-        {
-            "format": OUTGOING_REQUEST_FORMAT,
-            "configs": list(configs),
-            "mappings": [
-                {
-                    "ligature": mapping.ligature,
-                    "stance": mapping.stance,
-                    "source": mapping.source,
-                    "exceptions": list(mapping.exceptions),
-                    "replacements": dict(mapping.replacements),
-                }
-                for mapping in mappings
-            ],
-        },
-        separators=(",", ":"),
-    )
 
 
 OutgoingAnswers = Sequence[Sequence[tuple[Sequence[str] | None, Sequence[str] | None]]]

@@ -2116,7 +2116,7 @@ def test_every_configuration_replays_in_one_wave_on_both_fleet_machines():
 
 
 def test_replay_threads_budget_cuts_a_stated_width_only_to_the_cap(monkeypatch):
-    """`AMS_REPLAY_THREADS` overrides the memory arithmetic, as `AMS_KERNEL_THREADS` does for the kernel width. The budget only applies the cap that the crate and `run_build._replay_threads` would apply anyway: a stated width above the configuration count is cut to it, and one below passes through."""
+    """`AMS_REPLAY_THREADS` overrides the memory arithmetic, as `AMS_KERNEL_THREADS` does for the kernel width. The budget only applies the cap that the crate would apply anyway: a stated width above the configuration count is cut to it, and one below passes through."""
     from engine.pipeline.conform import SETTLEMENT_CONFIGS
 
     monkeypatch.setenv("AMS_REPLAY_THREADS", "2")
@@ -2159,7 +2159,7 @@ def test_the_replay_plan_line_explains_the_width_it_prints_on_every_route(monkey
 
 
 def test_kernel_threads_budget_never_narrows_a_stated_kernel_width(monkeypatch):
-    """`AMS_KERNEL_THREADS` is set to keep a build out of swap, so it overrides every derivation here. The budget still caps it at the configuration count and the cores, as `run_build._table_build_threads` does, so a stated width at or below that cap passes through unchanged."""
+    """`AMS_KERNEL_THREADS` is set to keep a build out of swap, so it overrides every derivation here. The budget still caps it at the configuration count and the cores, as `table_build_exec.table_build_threads` does, so a stated width at or below that cap passes through unchanged."""
     monkeypatch.setenv("AMS_KERNEL_THREADS", "5")
     assert ac.kernel_threads_budget(ncores=8, total_bytes=MACHINE_44_GB) == 5
 

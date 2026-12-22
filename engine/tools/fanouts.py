@@ -11,10 +11,10 @@ import sys
 from dataclasses import dataclass
 
 KERNEL = "engine/pipeline/kernel_exec.py"
-RUN_BUILD = "engine/pipeline/run_build.py"
 GATES = "engine/pipeline/run_build_gates.py"
 CONFORM = "engine/pipeline/conform.py"
-OUTGOING = "engine/pipeline/ligature_outgoing_check.py"
+RUN_BUILD_EXEC = "engine/pipeline/run_build_exec.py"
+TABLE_BUILD_EXEC = "engine/pipeline/table_build_exec.py"
 CYCLE = "engine/tools/artifact_cycle.py"
 DEEP_REPLAY = "engine/tools/deep_replay.py"
 DEEP_SWEEP = "engine/tools/deep_sweep.py"
@@ -44,12 +44,11 @@ FANOUTS: tuple[Fanout, ...] = (
         width=(
             f"{KERNEL}:kernel_threads_default",
             f"{CYCLE}:kernel_threads_budget",
-            f"{RUN_BUILD}:_table_build_threads",
+            f"{TABLE_BUILD_EXEC}:table_build_threads",
             f"{KERNEL}:table_build_booking_bytes",
             f"{KERNEL}:deltas_from_scratch",
             f"{CYCLE}:scratch_beside_default_budget",
         ),
-        pools=(f"{RUN_BUILD}:build_tables",),
         constants=(
             f"{KERNEL}:DELTA_SLOT_BYTES",
             f"{KERNEL}:FOLD_PREPARATION_BYTES",
@@ -64,11 +63,11 @@ FANOUTS: tuple[Fanout, ...] = (
         flags=(f"{GATES} --kernel-threads",),
     ),
     Fanout(
-        name="the string replay: a walk per settlement configuration, each a thread of one crate process",
+        name="the string replay: a walk per settlement configuration, each a thread of one `replay-strings` process",
         width=(
             f"{KERNEL}:replay_threads_default",
             f"{CYCLE}:replay_threads_budget",
-            f"{RUN_BUILD}:_replay_threads",
+            f"{RUN_BUILD_EXEC}:replay_threads",
         ),
         constants=(f"{KERNEL}:REPLAY_PEAK_BYTES",),
         overrides=("AMS_REPLAY_THREADS",),
@@ -76,8 +75,8 @@ FANOUTS: tuple[Fanout, ...] = (
     ),
     Fanout(
         name="the ligature outgoing check: a unit per mapped ligature stance under one configuration, each a thread of one `ligature-outgoing` crate process, before the table build",
-        width=(f"{OUTGOING}:outgoing_threads",),
-        constants=(f"{OUTGOING}:LIGATURE_OUTGOING_WORKER_BYTES",),
+        width=(f"{RUN_BUILD_EXEC}:outgoing_threads",),
+        constants=(f"{RUN_BUILD_EXEC}:LIGATURE_OUTGOING_WORKER_BYTES",),
         overrides=("AMS_LIGATURE_OUTGOING_THREADS",),
     ),
     Fanout(
@@ -140,26 +139,16 @@ FANOUTS: tuple[Fanout, ...] = (
         overrides=("PYTEST_XDIST_AUTO_NUM_WORKERS",),
     ),
     Fanout(
-        name="the packing behind the table build and the shipped-order walks: a task per settlement configuration",
-        width=(f"{RUN_BUILD}:_core_bound_threads",),
-        pools=(f"{RUN_BUILD}:Packing.__init__", f"{RUN_BUILD}:run_emitted_order"),
+        name="a whole build's rule witnesses, and its shipped-order walks: a unit per settlement configuration, the walks a kernel process each",
+        width=(f"{RUN_BUILD_EXEC}:core_bound_threads",),
     ),
     Fanout(
-        name="the window payloads' readers: a thread per configuration the build names, for the crate's whole run",
-        width=(f"{RUN_BUILD}:_take_windows", f"{KERNEL}:PayloadPipes.__init__"),
+        name="the window payloads' readers of a memory-series step: a thread per configuration it builds, for the crate's whole run",
+        width=(f"{KERNEL}:PayloadPipes.__init__",),
     ),
     Fanout(
-        name="the threads that write a crate's inherited pipes: a feeder per previous windows part, and for each shipped-order walk its order and context writers and a decompressor per part",
-        width=(
-            f"{KERNEL}:_InheritedPipes.start",
-            f"{RUN_BUILD}:WindowsRoute.prior_parts",
-            f"{RUN_BUILD}:run_emitted_order",
-        ),
-    ),
-    Fanout(
-        name="the windows plan: a thread per configuration the build names",
-        width=(f"{RUN_BUILD}:_plan_windows",),
-        pools=(f"{RUN_BUILD}:_plan_windows",),
+        name="the threads that write a crate's inherited pipes: one per input",
+        width=(f"{KERNEL}:_InheritedPipes.start",),
     ),
     Fanout(
         name="the artifact cycle's gate lane: the steps a pass runs beside its build lane",
@@ -180,10 +169,7 @@ FANOUTS: tuple[Fanout, ...] = (
 
 # The module-level `*_BYTES` constants no fan-out's width is divided or booked by, each with what it bounds instead.
 OTHER_BYTES_CONSTANTS: dict[str, str] = {
-    "engine/pipeline/after_tables_exec.py:SHIPPED_LINE_BYTES": "the length of the shipped order's header line",
-    "engine/pipeline/after_tables_exec.py:SHIPPED_TEXT_BYTES": "the byte count the shipped order's header may give one text",
     "engine/pipeline/geometry.py:MAX_GLYPH_NAME_BYTES": "the length of a glyph name",
-    f"{KERNEL}:FEED_CHUNK_BYTES": "the buffer each pipe writer copies through",
     "engine/tools/cycle_timings.py:PASS_WRITE_CEILING_BYTES": "what a cycle pass writes to the SSD",
     "engine/tools/fault_kit.py:WRITE_CAP_BYTES": "what a fault-kit run writes to the SSD",
     "engine/tools/fault_kit.py:WRITE_WATERMARK_BYTES": "what a fault-kit run writes to the SSD",

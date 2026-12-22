@@ -1,4 +1,4 @@
-//! Which texts a build's string replay walks, as `run_build` decides it: the last replay's record ([`read_record`], `run_build.read_replay_record`), the hash of the windows the fold imports across configurations ([`imports_digest`], `run_build.imports_digest`), how many texts a walk takes and leaves out ([`Symbols::split`]), which runes a rune's records read ([`rune_closure`], `spec_load.rune_closure`), and the families whose texts are walked ([`families`], `run_build.replay_families`). A narrowed walk is sound by induction only: it needs a passing full replay as its base and an unchanged structure stamp and imported windows at every step since, so whatever does not read or agree widens the walk to every text.
+//! Which texts a build's string replay walks: the last replay's record ([`read_record`]), the hash of the windows the fold imports across configurations ([`imports_digest`], `run_build.imports_digest`), how many texts a walk takes and leaves out ([`Symbols::split`]), which runes a rune's records read ([`rune_closure`], `spec_load.rune_closure`), and the families whose texts are walked ([`families`]). A narrowed walk is sound by induction only: it needs a passing full replay as its base and an unchanged structure stamp and imported windows at every step since, so whatever does not read or agree widens the walk to every text.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -12,7 +12,7 @@ use crate::pyjson::{Json, compact};
 use crate::table_build::request::{Lines, unique_json};
 use crate::tables::Import;
 
-/// `run_build.REPLAY_FORMAT`.
+/// The form of the replay's record, which a record of another form is not read as.
 pub const REPLAY_FORMAT: &str = "ams-replay/1";
 
 /// Each rune by name, with itself and every rune its records read, however far.

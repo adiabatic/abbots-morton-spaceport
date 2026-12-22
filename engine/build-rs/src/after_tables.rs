@@ -711,7 +711,7 @@ fn remove_stale_order(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The shipped settlement order and each configuration's label context, in table order, as the emission wrote them: what the shipped-order walks read (`after_tables_exec.ShippedOrder`).
+/// The shipped settlement order and each configuration's label context, in table order, as the emission wrote them: what the shipped-order walks read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shipped {
     pub order: String,

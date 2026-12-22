@@ -90,7 +90,7 @@ impl Record {
     }
 }
 
-/// What a build may reuse (`run_build.TableReuse`): the key of this build, and whether to run the kernel whatever the record says.
+/// What a build may reuse: the key of this build, and whether to run the kernel whatever the record says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reuse {
     pub force: bool,
@@ -130,7 +130,7 @@ pub struct Build {
     pub reuse: Option<Reuse>,
 }
 
-/// The record a green run leaves, as a build hands it over to be settled (`run_build.settle_table_reuse`'s `record`).
+/// The record a green run leaves, as a build hands it over to be settled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pending {
     pub lines: Lines,

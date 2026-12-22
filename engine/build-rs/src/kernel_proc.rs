@@ -90,7 +90,7 @@ pub fn exit_now(status: i32) -> ! {
     unsafe { libc::_exit(status) }
 }
 
-/// Raises this process's soft limit on open descriptors to its hard limit, or, where the system refuses that, to `OPEN_MAX` (10240 on macOS, whose hard limit may be infinite and whose kernel takes no infinite soft one); a system that refuses both keeps its limit, and an open past it fails by name. A child inherits the limit. `kernel_exec.raise_descriptor_limit` tries the hard limit alone.
+/// Raises this process's soft limit on open descriptors to its hard limit, or, where the system refuses that, to `OPEN_MAX` (10240 on macOS, whose hard limit may be infinite and whose kernel takes no infinite soft one); a system that refuses both keeps its limit, and an open past it fails by name. A child inherits the limit.
 pub fn raise_descriptor_limit() {
     const OPEN_MAX: libc::rlim_t = 10_240;
     let mut limit = MaybeUninit::<libc::rlimit>::zeroed();

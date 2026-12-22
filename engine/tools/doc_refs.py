@@ -117,10 +117,6 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "kern_inventory.InventoryOutcome",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the counts are the build crate's (`Summary` in engine/build-rs/src/kern_inventory.rs)",
     (
-        "engine/pipeline/kernel_exec.py",
-        "kern_inventory.InventoryOutcome",
-    ): "the note under a constant is a string statement, which `fingerprint.code_file_digest` keeps, so editing it moves `run_build.memo_structure_stamp` and every settlement table is built again; it waits for the next edit to that code; the counts are the build crate's (`Summary` in engine/build-rs/src/kern_inventory.rs)",
-    (
         "engine/kernel-rs/src/kern_input.rs",
         "kern_inventory.inventory_stamp",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate makes the stamp (`Sources::read` in engine/build-rs/src/kern_inventory.rs)",
@@ -168,6 +164,75 @@ HELD_REFERENCES: dict[tuple[str, str], str] = {
         "engine/kernel-rs/src/replay.rs",
         "run_build_gates.sweep_units",
     ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the sweep driver cuts the units (`sweep_units` in engine/sweep-rs/src/sweep_run.rs) and the deep replay its own (`deep_replay.walk_units`)",
+    (
+        "engine/kernel-rs/src/fanout.rs",
+        "run_build.build_tables",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate runs the table build (engine/build-rs/src/table_build.rs)",
+    (
+        "engine/kernel-rs/src/fixpoint.rs",
+        "table.BOUNDARY_LEFT_LABELS",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the sweep crate holds the labels in the same form (`BOUNDARY_LEFT_LABELS` in engine/sweep-rs/src/spelling.rs)",
+    (
+        "engine/kernel-rs/src/ligature_outgoing.rs",
+        "kernel_exec.ligature_outgoing",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate reads the answer (engine/build-rs/src/outgoing.rs)",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "kernel_io.outgoing_request_json",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate writes the request (engine/build-rs/src/outgoing.rs)",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "run_build.build_tables",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate runs the table build (engine/build-rs/src/table_build.rs)",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "kernel_exec.replay_emitted",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate runs the walks (engine/build-rs/src/table_gates.rs)",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "kernel_exec.ligature_outgoing",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate runs the check (engine/build-rs/src/outgoing.rs)",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "run_build.run_ligature_outgoing",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate logs the counts (engine/build-rs/src/outgoing.rs)",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "kernel_exec.witness_rules",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate runs the witness stage (engine/build-rs/src/table_gates.rs)",
+    (
+        "engine/kernel-rs/src/outgoing_request.rs",
+        "kernel_io.outgoing_request_json",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate writes the request (engine/build-rs/src/outgoing.rs)",
+    (
+        "engine/kernel-rs/src/replay.rs",
+        "run_build.REPLAY_MAX_LENGTH",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the constant is `run_build_exec.REPLAY_MAX_LENGTH`",
+    # No module here has this name, so the check takes none of these for a reference: they are listed for the next kernel batch.
+    (
+        "engine/kernel-rs/src/ligature_outgoing.rs",
+        "ligature_outgoing_check.validate_ligature_outgoing",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate runs the check (`check` in engine/build-rs/src/outgoing.rs)",
+    (
+        "engine/kernel-rs/src/ligature_outgoing.rs",
+        "ligature_outgoing_check.checked_configurations",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the function is `checked_configurations` in engine/build-rs/src/outgoing.rs",
+    (
+        "engine/kernel-rs/src/ligature_outgoing.rs",
+        "ligature_outgoing_check.mismatch_message",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the function is `mismatch_message` in engine/build-rs/src/outgoing.rs",
+    (
+        "engine/kernel-rs/src/ligature_outgoing.rs",
+        "ligature_outgoing_check.refusal_message",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the function is `refusal_message` in engine/build-rs/src/outgoing.rs",
+    (
+        "engine/kernel-rs/src/main.rs",
+        "ligature_outgoing_check.LigatureOutgoingError",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the build crate answers the finding under that class (engine/build-rs/src/outgoing.rs)",
+    (
+        "engine/kernel-rs/src/outgoing_request.rs",
+        "ligature_outgoing_check.checked_configurations",
+    ): "the kernel crate takes no edit outside a kernel batch, and its doc comments wait for the next one; the function is `checked_configurations` in engine/build-rs/src/outgoing.rs",
 }
 
 KINDS = ("path", "section", "symbol", "name", "make")

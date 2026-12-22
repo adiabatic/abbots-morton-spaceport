@@ -1,6 +1,6 @@
 """Checks that the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names and the pin checker's files in the sweep crate, `fingerprint.PIN_CHECKER_FILES`) and `run_build.TABLE_DRIVER_CRATE_FILES` match the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes.
 
-`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`), beside the pin checker's files in the sweep crate, which are left out with them. Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that builds and spawns the sweep binary (`BINARY_LEAF`), through which alone Python reaches the crate. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run`, or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
+`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`), beside the pin checker's files in the sweep crate, which are left out with them. Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that builds and spawns the sweep binary (`BINARY_LEAF`), through which alone Python reaches the crate. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run_request` or `run_build._run_glyph_chain` (`BUILD_ENTRIES`), or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
 
 The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run, and the crate's files must be those of the crate whose binary the reached build-and-spawn leaf builds that the checker's subcommands reach in its sources (`checker_module_closure`).
 
@@ -41,7 +41,8 @@ from engine.test_review_code_closure import BUILD_ENTRY_MODULES as CORPUS_ENTRY_
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PIPELINE = REPO_ROOT / "engine" / "pipeline"
 BUILD_DRIVER = PIPELINE / "run_build.py"
-BUILD_ENTRY = "run"
+# The functions of the driver that decide what the build crate makes: the request of a whole build, and the run a `--kern-only` pass and the accept make over tables on disk.
+BUILD_ENTRIES = ("run_request", "_run_glyph_chain")
 TOOLS = REPO_ROOT / "tools"
 TEST_DIR = REPO_ROOT / "test"
 
@@ -283,16 +284,17 @@ def _dotted(node: ast.AST) -> str | None:
 
 
 def _build_entry_reach(tree: ast.Module) -> tuple[set[str], set[str]]:
-    """Return the module-level functions `run` calls, transitively, and every dotted name any of them mentions."""
+    """Return the module-level functions the build entries call, transitively, and every dotted name any of them mentions."""
     functions = {
         node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
-    assert (
-        BUILD_ENTRY in functions
-    ), f"{BUILD_DRIVER.name} no longer defines {BUILD_ENTRY}; BUILD_ENTRY names the wrong function"
+    for entry in BUILD_ENTRIES:
+        assert (
+            entry in functions
+        ), f"{BUILD_DRIVER.name} does not define {entry}; BUILD_ENTRIES names the wrong function"
     reached: set[str] = set()
     mentioned: set[str] = set()
-    queue = [BUILD_ENTRY]
+    queue: list[str] = list(BUILD_ENTRIES)
     while queue:
         name = queue.pop()
         if name in reached:
@@ -309,20 +311,16 @@ def _build_entry_reach(tree: ast.Module) -> tuple[set[str], set[str]]:
     return reached, mentioned
 
 
-def test_the_build_entry_never_names_the_gate_side():
+def test_the_build_entries_never_name_the_gate_side():
     tree = ast.parse(BUILD_DRIVER.read_text(encoding="utf-8"))
     bindings = _gate_side_bindings(tree)
     assert (
         bindings
     ), f"{BUILD_DRIVER.name} binds no gate-side name, so this check would be vacuous; the driver stopped importing the gates it runs"
     reached, mentioned = _build_entry_reach(tree)
-    assert "build_tables" in reached, "the walk from `run` never reached build_tables; the build entry moved"
-    assert (
-        "_run_glyph_chain" in reached
-    ), "the walk from `run` never reached _run_glyph_chain; what a build does once its tables are written has to stay inside this walk"
     offenders = sorted(name for name in mentioned if name.split(".")[0] in bindings)
     assert offenders == [], (
-        f"the build entry `{BUILD_ENTRY}` reaches the gate side through {', '.join(offenders)} (via "
+        f"{' and '.join(BUILD_ENTRIES)} reach the gate side through {', '.join(offenders)} (via "
         f"{', '.join(sorted(reached))}), so a gate-side edit could move a table or the font while the "
         "enumeration's stamp stays put"
     )

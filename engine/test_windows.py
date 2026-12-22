@@ -1,19 +1,26 @@
-"""Tests for the window rows the build writes, which later steps load instead of recomputing the fixpoint: each configuration's head file (`windows-<config>.head.json.gz`) and its rows, held as a base and segments under a windows head (`windows-<config>.tsv.gz.head`, `table`'s module docstring). `run_build.build_tables` reads each payload's head line with `read_windows(windows=False)`, which gives the witness stage its certificates. `run_build.serialized_tables` reads the head files through the one reader, `table.read_windows_head`, to give the conformance sweep and `--gates-only` their glyph inventory. The shipped-order walk (`kernel_exec.replay_emitted`) reads the full rows. The tests cover what the readers read back, the fingerprint guard that decides whether the files on disk can be loaded, keeping the rows out of the build's parent process, the rows that differ written as segments and their materialized form against a from-scratch build's (#618's decision 48), the routes decisions 74 and 75 settle, among them the `first` route a configuration with no head takes whatever single file stands at its output's name, and the contract that every reader of a table's head goes through the one reader.
+"""Tests for the window rows the build writes, which later steps load instead of recomputing the fixpoint: each configuration's head file (`windows-<config>.head.json.gz`) and its rows, held as a base and segments under a windows head (`windows-<config>.tsv.gz.head`, `table`'s module docstring). `run_build.serialized_tables` reads the head files through the one reader, `table.read_windows_head`, to give the conformance sweep and `--gates-only` their glyph inventory. The tests cover what the readers read back, the fingerprint guard that decides whether the files on disk can be loaded, the rows that differ written as segments and their materialized form against a from-scratch build's (#618's decision 48), the routes decisions 74 and 75 settle, among them the `first` route a configuration with no head takes whatever single file stands at its output's name, and the contract that every reader of a table's head goes through the one reader.
 
-Every fixture is a real build's artifact, because the crate writes the payload (`artifacts::write_windows`) and `run_build` packs it. A fixture that needs a different stamp rewrites the build's head file and commits its head over it through `restamp`.
+Every fixture is a real build's artifact, because the crate writes the payload (`artifacts::write_windows`) and the build crate packs it. A fixture that needs a different stamp rewrites the build's head file and commits its head over it through `restamp`.
 """
 
 import ast
 import gzip
-import io
 import json
-import os
 import shutil
 from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, fixtures, kernel_exec, output_sink, row_delta, run_build, spec_load
+from engine.pipeline import (
+    conform,
+    fixtures,
+    kernel_exec,
+    output_sink,
+    row_delta,
+    run_build,
+    spec_load,
+    table_build_exec,
+)
 from engine.pipeline import table as table_module
 
 SPEC = fixtures.mini_spec()
@@ -24,14 +31,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope="module")
 def build_a(tmp_path_factory):
     out_dir = tmp_path_factory.mktemp("windows-a")
-    tables, digests = run_build.build_tables(SPEC, out_dir, inputs="fp-sources")
+    tables, digests = table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
     return out_dir, tables, digests
 
 
 @pytest.fixture(scope="module")
 def build_b(tmp_path_factory):
     out_dir = tmp_path_factory.mktemp("windows-b")
-    run_build.build_tables(SPEC, out_dir, inputs="fp-sources")
+    table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
     return out_dir
 
 
@@ -39,7 +46,7 @@ def build_b(tmp_path_factory):
 def narrow_scratch(tmp_path_factory):
     """`NARROW` built from scratch into an empty directory, the reference a build over earlier rows must materialize to."""
     out_dir = tmp_path_factory.mktemp("windows-narrow")
-    run_build.build_tables(NARROW, out_dir, inputs="fp-narrow")
+    table_build_exec.build_tables(NARROW, out_dir, inputs="fp-narrow")
     return out_dir
 
 
@@ -67,8 +74,20 @@ def _head(out_dir, config) -> row_delta.Head:
     return table_module.windows_head(out_dir, config)
 
 
+def _named_for(out_dir, config) -> list[Path]:
+    """The files of a build that are named for `config` whatever its parts: its tables, its windows head, its head file and the head file's staging name."""
+    head_file = table_module.windows_head_file(out_dir, config)
+    return [
+        out_dir / f"settlement-{config}.tsv",
+        out_dir / f"joins-{config}.tsv",
+        table_module.windows_head_path(out_dir, config),
+        head_file,
+        head_file.with_name(f"{head_file.name}.tmp"),
+    ]
+
+
 def restamp(source, dest, config, inputs, *, commit=True):
-    """Copy one configuration's windows output from `source` to `dest`, its head file rewritten with the head's `inputs` stamp replaced, packed as the build packs it, and, with `commit`, its head committed over it with the new stamps; without, the head stays as it was, as a build that wrote the head file and never committed leaves it."""
+    """Copy one configuration's windows output from `source` to `dest`, its head file rewritten with the head's `inputs` stamp replaced, and, with `commit`, its head committed over it with the new stamps; without, the head stays as it was, as a build that wrote the head file and never committed leaves it."""
     head = _head(source, config)
     dest.mkdir(parents=True, exist_ok=True)
     for part in head.parts:
@@ -80,8 +99,7 @@ def restamp(source, dest, config, inputs, *, commit=True):
     document["inputs"] = inputs
     line = marker + b"\t" + json.dumps(document, separators=(",", ":")).encode() + b"\n"
     head_file = table_module.windows_head_file(dest, config)
-    staged = run_build._stage_head_file(dest, config, line)
-    os.replace(staged, head_file)
+    head_file.write_bytes(gzip.compress(line, 1, mtime=0))
     if commit:
         stamps = {
             **head.stamps,
@@ -92,7 +110,7 @@ def restamp(source, dest, config, inputs, *, commit=True):
                 "sha256": row_delta.file_sha256(head_file),
             },
         }
-        row_delta.commit(
+        fixtures.put_head(
             dest,
             row_delta.Head(
                 head.output, head.generation, head.content, stamps, head.base, head.segments, head.merge
@@ -292,7 +310,7 @@ class TestFingerprintGuard:
 
 
 class TestBuildStageHandoff:
-    """`run_build.build_tables` returns each configuration's enumeration head and join rows, and writes the full enumeration to disk under the stamp of its sources. The window rows never enter the parent process, so the parent holds only what `read_windows(windows=False)` returns."""
+    """`table_build_exec.build_tables` returns each configuration's enumeration head and join rows, and the build it runs writes the full enumeration to disk under the stamp of its sources. The window rows never enter this process, which holds only what `read_windows(windows=False)` returns."""
 
     def test_a_stamped_build_serializes_every_settlement_configuration_and_keeps_none(self, build_a):
         out_dir, tables, digests = build_a
@@ -308,11 +326,6 @@ class TestBuildStageHandoff:
             assert loaded.transitions
             assert _head(out_dir, config).stamps[table_module.TABLE_DIGEST_STAMP] == digests[config]
 
-    def test_an_unstamped_build_leaves_no_enumeration_behind(self, tmp_path):
-        run_build.build_tables(SPEC, tmp_path)
-        assert not list(tmp_path.glob("windows-*"))
-        assert sorted(path.name for path in tmp_path.glob("settlement-*"))
-
     def test_the_overlay_configuration_gets_no_table_and_a_stale_one_is_swept(self, build_a, tmp_path):
         """Nothing settles under an overlay configuration, so the build writes no table for it and removes every file an earlier build left under its name: its tables, its windows head and head file, its parts, and the staging files a killed build left of its head file and its parts."""
         out_dir, _tables, _digests = build_a
@@ -321,15 +334,14 @@ class TestBuildStageHandoff:
         overlay = conform.OVERLAY_CONFIGS[0]
         output = table_module.windows_output(overlay)
         stale = [
-            *run_build.config_table_files(tmp_path, overlay),
+            *_named_for(tmp_path, overlay),
             tmp_path / row_delta.base_name(output, 0),
             tmp_path / row_delta.segment_name(output, 0, 1),
             tmp_path / f"{row_delta.segment_name(output, 0, 2)}{output_sink.STAGING_SUFFIX}",
         ]
         for path in stale:
             path.write_bytes(b"a table an earlier build left behind\n")
-        assert set(stale) <= set(run_build.config_table_files(tmp_path, overlay))
-        run_build.build_tables(SPEC, tmp_path, inputs="fp-sources")
+        table_build_exec.build_tables(SPEC, tmp_path, inputs="fp-sources")
         assert not any(path.exists() for path in stale)
         assert _windows_files(tmp_path) == _windows_files(out_dir)
 
@@ -343,7 +355,7 @@ class TestBuildStageHandoff:
                 shutil.copyfile(source / name, tmp_path / name.replace("ss03", unsettled, 1))
         (tmp_path / f"settlement-{unsettled}.tsv").write_bytes(b"a table an earlier build left behind\n")
         (tmp_path / f"joins-{unsettled}.tsv").write_bytes(b"a table an earlier build left behind\n")
-        stale = [path for path in run_build.config_table_files(tmp_path, unsettled) if path.exists()]
+        stale = [path for path in tmp_path.iterdir() if unsettled in path.name]
         assert {path.name for path in stale} >= {
             table_module.windows_head_path(tmp_path, unsettled).name,
             table_module.windows_head_file(tmp_path, unsettled).name,
@@ -353,7 +365,7 @@ class TestBuildStageHandoff:
         kept = [tmp_path / "settlement-ss03.tsv", tmp_path / "joins-ss03.tsv"]
         for path in kept:
             path.write_bytes(f"{path.name} from another build\n".encode())
-        run_build.build_tables(SPEC, tmp_path, inputs="fp-sources", configs=["default"])
+        table_build_exec.build_tables(SPEC, tmp_path, inputs="fp-sources", configs=["default"])
         assert not any(path.exists() for path in stale)
         assert not [path.name for path in tmp_path.iterdir() if unsettled in path.name]
         for path in kept:
@@ -373,76 +385,55 @@ class TestBuildStageHandoff:
         assert digests[config] == table_module.table_digest(decision, joins)
 
 
-def _packed(payload: bytes, directory: Path, name: str) -> bytes:
-    """`payload` packed as `run_build._pack_windows` packs a whole payload into a base, read back."""
-    source = io.BytesIO(payload)
-    head = source.readline()
-    run_build._pack_windows(source, directory, name, head)
-    return (directory / name).read_bytes()
-
-
 class TestTheSegments:
     """A build over earlier rows writes only the rows that differ, as a segment, and its materialized form is the payload a from-scratch build writes, byte for byte, decompressed and packed (#618's decision 48)."""
 
-    def test_a_segment_build_materializes_to_a_from_scratch_payload_and_so_does_a_fold(
-        self, build_a, narrow_scratch, monkeypatch, tmp_path
-    ):
-        """A build of the whole fixture, a build narrowed to three runes over it, which moves most rows, and a build of the whole fixture again each materialize to what the same spec builds from scratch: the head file's line, the column line and the merged rows, which packed as `_pack_windows` packs them are the from-scratch base's bytes. With the cap at 2, the next narrowed build finds every configuration's fold due, and only one of them holds the pass's fold, the one with the most segments and then the first in configuration order: it writes the materialized form as its next base, the from-scratch base byte for byte, and the rest write a third segment."""
+    def test_a_segment_build_materializes_to_a_from_scratch_payload(self, build_a, narrow_scratch, tmp_path):
+        """A build of the whole fixture, a build narrowed to three runes over it, which moves most rows, and a build of the whole fixture again each materialize to what the same spec builds from scratch: the head file's line, the column line and the merged rows, which are the from-scratch base's bytes, decompressed."""
         whole, _tables, _digests = build_a
         out_dir = tmp_path / "tables"
-        run_build.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
         for spec, reference, segments in ((NARROW, narrow_scratch, 1), (SPEC, whole, 2)):
             inputs = _head(reference, "default").stamps[table_module.INPUTS_STAMP]
-            run_build.build_tables(spec, out_dir, inputs=inputs)
+            table_build_exec.build_tables(spec, out_dir, inputs=inputs)
             for config in conform.SETTLEMENT_CONFIGS:
                 head = _head(out_dir, config)
                 assert (head.generation, len(head.segments)) == (0, segments), config
                 materialized = _materialized(out_dir, config)
                 assert materialized == _materialized(reference, config), config
                 base = _head(reference, config).base
-                assert (
-                    _packed(materialized, tmp_path, f"packed-{config}")
-                    == (reference / base.name).read_bytes()
-                )
+                assert materialized == gzip.decompress((reference / base.name).read_bytes())
                 assert (
                     head.stamps[table_module.TABLE_DIGEST_STAMP]
                     == _head(reference, config).stamps[table_module.TABLE_DIGEST_STAMP]
                 )
-        monkeypatch.setattr(row_delta, "SEGMENT_CAP", 2)
-        run_build.build_tables(NARROW, out_dir, inputs="fp-narrow")
-        first, *rest = conform.SETTLEMENT_CONFIGS
-        folded = _head(out_dir, first)
-        assert (folded.generation, folded.segments) == (1, ())
-        assert (out_dir / folded.base.name).read_bytes() == (
-            narrow_scratch / _head(narrow_scratch, first).base.name
-        ).read_bytes()
-        assert not list(out_dir.glob(f"{table_module.windows_output(first)}.0.*"))
-        for config in rest:
-            assert len(_head(out_dir, config).segments) == 3, config
-        for config in conform.SETTLEMENT_CONFIGS:
-            assert _materialized(out_dir, config) == _materialized(narrow_scratch, config), config
 
     def test_an_alphabet_move_writes_a_segment_whatever_its_size_and_the_next_build_folds(
-        self, tmp_path, capsys
+        self, build_a, tmp_path, capsys
     ):
-        """An alphabet change re-derives every row, and the windows rows still take a segment (#618's decision 74): a build of the whole fixture over the narrowed one's rows writes a segment whose row bytes pass its base's, with no size test (decision 75). Those row bytes make the fold due, so the next build, of the same spec, folds one configuration, the first in configuration order, whose base is then the materialized form, while the rest, whose rows come out the same, write their heads alone and wait."""
+        """An alphabet change re-derives every row, and the windows rows still take a segment (#618's decision 74): a build of the whole fixture over the narrowed one's rows writes a segment whose row bytes pass its base's, with no size test (decision 75). Those row bytes make the fold due, so the next build, of the same spec, folds one configuration, the first in configuration order, whose base is then the materialized form, the from-scratch base's bytes decompressed, while the rest, whose rows come out the same, write their heads alone and wait."""
         out_dir = tmp_path / "tables"
-        run_build.build_tables(NARROW, out_dir, inputs="fp-narrow")
+        table_build_exec.build_tables(NARROW, out_dir, inputs="fp-narrow")
         capsys.readouterr()
-        run_build.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
         assert "wrote=segment" in capsys.readouterr().out
         for config in conform.SETTLEMENT_CONFIGS:
             head = _head(out_dir, config)
             (segment,) = head.segments
             assert segment.rows_bytes > head.base.rows_bytes, config
-            assert row_delta.fold_due(head), config
         first, *rest = conform.SETTLEMENT_CONFIGS
         before = {config: _materialized(out_dir, config) for config in conform.SETTLEMENT_CONFIGS}
-        run_build.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
         output = capsys.readouterr().out
         assert f"pack_windows[{first}]" in output and "wrote=base reason=fold" in output
         assert output.count("wrote=head") == len(rest)
-        assert (_head(out_dir, first).generation, _head(out_dir, first).segments) == (1, ())
+        folded = _head(out_dir, first)
+        assert (folded.generation, folded.segments) == (1, ())
+        whole, _tables, _digests = build_a
+        assert gzip.decompress((out_dir / folded.base.name).read_bytes()) == gzip.decompress(
+            (whole / _head(whole, first).base.name).read_bytes()
+        )
+        assert not list(out_dir.glob(f"{table_module.windows_output(first)}.0.*"))
         for config in rest:
             assert len(_head(out_dir, config).segments) == 1, config
         for config in conform.SETTLEMENT_CONFIGS:
@@ -458,10 +449,10 @@ class TestTheSegments:
         singles = {}
         for config in conform.SETTLEMENT_CONFIGS:
             single = out_dir / table_module.windows_output(config)
-            single.write_bytes(_packed(_materialized(whole, config), tmp_path, f"single-{config}"))
+            single.write_bytes(gzip.compress(_materialized(whole, config), 1))
             singles[config] = (single.read_bytes(), single.stat().st_ino, single.stat().st_mtime_ns)
         capsys.readouterr()
-        run_build.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
         output = capsys.readouterr().out
         configs = len(conform.SETTLEMENT_CONFIGS)
         assert f"segment_routes=0 base_routes={configs}" in output
@@ -478,16 +469,6 @@ class TestTheSegments:
 
 # The functions outside engine/pipeline/table.py, the one Python reader of a configuration's table head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads a configuration's table head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep crate reads a build's head file in a reader of its own (`engine/sweep-rs/src/table_diff.rs`), which makes the same checks and names its own paths, so no Python names the head file to it; the crate's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `glyph_chain_exec.request_document` names it to the build crate's glyph chain, whose reader (`engine/build-rs/src/tables.rs`) makes those checks too and is held to them by that crate's tests.
 HEAD_NAME_READERS = {
-    (
-        "engine/pipeline/run_build.py",
-        "build_tables.read_one",
-    ): "the head line its payload's reader kept from the crate's pipe",
-    (
-        "engine/pipeline/run_build.py",
-        "_pack_config",
-    ): "the head file it renames into place",
-    ("engine/pipeline/run_build.py", "_head_file_staging"): "the name the head file is staged under",
-    ("engine/pipeline/run_build.py", "config_table_files"): "the files it names for a configuration",
     (
         "engine/pipeline/kernel_exec.py",
         "build_tables",
@@ -506,10 +487,6 @@ HEAD_NAME_READERS = {
         "engine/tools/sweep_facts_exec.py",
         "tables_field",
     ): "the head file it names to the build crate's sweep facts, which reads it as the glyph chain does, checked against its head's stamps as `_head_file_bytes` checks it",
-    (
-        "engine/build-rs/tests/fixtures/make_windows_parts_fixtures.py",
-        "refusals",
-    ): "the head file's name and its staging name, which it records for the build crate's windows writer to name the same way",
 }
 
 

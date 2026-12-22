@@ -1,4 +1,4 @@
-//! Reads a windows head file (`table.windows_head_file`) whole into its unpacked bytes: one gzip member (RFC 1952) as `run_build._stage_head_file` writes it through `gzip.GzipFile(filename="", mtime=0)`, a ten-byte header with no flag set, a deflate stream and an eight-byte trailer.
+//! Reads a windows head file (`table.windows_head_file`) whole into its unpacked bytes: one gzip member (RFC 1952) as this crate's windows writer writes it ([`crate::windows_parts`]) and `gzip.GzipFile(filename="", mtime=0)` would: a ten-byte header with no flag set, a deflate stream and an eight-byte trailer.
 //!
 //! The header must carry the gzip magic, the deflate method and no flag: the writer sets none, so a name, a comment, an extra field or a header CRC is refused rather than skipped. The deflate stream is inflated by `miniz_oxide`, and the trailer's CRC-32 and length, modulo 2^32, must be the unpacked bytes'. Anything else refuses the file: an empty file, a truncated member, a stream that does not inflate, and any byte after the trailer, a second member among them.
 //!
@@ -157,7 +157,7 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// `bytes` gzipped as one member with no flag and no time, as `run_build._stage_head_file` frames it, for the tests that write head files.
+/// `bytes` gzipped as one member with no flag and no time, as the windows writer frames it, for the tests that write head files.
 #[cfg(test)]
 pub fn pack(bytes: &[u8]) -> Vec<u8> {
     let mut member = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];

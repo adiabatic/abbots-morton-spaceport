@@ -135,6 +135,21 @@ def core_bound_threads(count: int) -> int:
     return max(1, min(count, usable_cores()))
 
 
+def outgoing_request(spec_path: Path, runes: Path, *, threads: int | None = None) -> dict[str, Any]:
+    """The request of `ams-build ligature-outgoing` (engine/build-rs/src/outgoing.rs), the check that each ligature stance keeps its trailing component's outgoing joins, over the spec's dump at `spec_path` and the rune files under `runes`, at `threads` units at once (`outgoing_threads` when None). It is the first section of a whole build's request; a `--kern-only`, `--gates-only` or `--conform-only` pass does not run the check, and neither does a caller that builds tables alone."""
+    return {
+        "format": OUTGOING_FORMAT,
+        "kernel": str(kernel_exec.BINARY),
+        "relink_lock": str(kernel_exec.LOCK_PATH),
+        "spec": str(spec_path),
+        "runes": str(runes),
+        "configs": list(conform.ACCEPTANCE_CONFIGS),
+        "threads": outgoing_threads() if threads is None else threads,
+        "modes": list(kernel_exec.settlement_flags()),
+        "seconds": limits(kernel=float(kernel_exec.TIMEOUT)),
+    }
+
+
 def request_document(
     spec: ResolvedSpec,
     spec_path: Path,
@@ -178,20 +193,11 @@ def request_document(
         allow=allow,
         commit=commit,
         inventory=True,
-        # A path has the order and its contexts asked for; the run hands them to its walks itself, so the field is null.
-        ship="in memory",
+        ship=True,
     )
     return {
         "format": REQUEST_FORMAT,
-        "outgoing": {
-            "format": OUTGOING_FORMAT,
-            **shared,
-            "runes": str(spec_load.DEFAULT_RUNES_DIR),
-            "configs": list(conform.ACCEPTANCE_CONFIGS),
-            "threads": outgoing_threads(),
-            "modes": modes,
-            "seconds": limits(kernel=float(kernel_exec.TIMEOUT)),
-        },
+        "outgoing": outgoing_request(Path(tables["spec"]), spec_load.DEFAULT_RUNES_DIR),
         "tables": tables,
         "gates": {
             "format": GATES_FORMAT,
@@ -218,7 +224,7 @@ def request_document(
                 walk=float(kernel_exec.TIMEOUT),
             ),
         },
-        "after_tables": {**after, "ship": None},
+        "after_tables": after,
         "seconds": {"chain": CHAIN_SECONDS},
     }
 

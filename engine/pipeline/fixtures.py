@@ -12,18 +12,22 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 `midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as the build crate takes them for a build, for the tests that run the Python emitters over the whole font.
 
-`emitted_order_tsv` and `emitted_context_tsv` write the shipped settlement order and a configuration's label context over tables held in memory, as the build crate writes them from the tables on disk, for the tests that walk an order of their own (engine/test_emitted_order.py).
+`emitted_order_tsv` and `emitted_context_tsv` write the shipped settlement order and a configuration's label context over tables held in memory, as the build crate writes them from the tables on disk, for the tests that hold the two to each other (engine/test_python_emitters.py).
+
+`put_head` puts a windows head in place, for the tests that write an output's parts themselves.
 
 `synthetic_spec` and `prospect_spec` are a different kind of fixture: three and four invented letters with no rendered geometry, each built to isolate one ranking stage that the real records leave unexercised. They live here because the crate has matching fixtures (`ranking_spec` and `prospect_spec` in `engine.rs`) and because several test modules settle them.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
-from engine.pipeline import geometry, minting, surface
+from engine.pipeline import geometry, minting, row_delta, surface
 from engine.pipeline.model import (
     Bitmap,
     BoundaryToken,
@@ -1650,3 +1654,8 @@ def midword_glyphs() -> tuple[str, ...]:
     names = {f"{key}.".replace(".prop.", ".", 1)[:-1] for key in keys}
     glyph_names = yaml.load(names_path.read_text(), Loader=loader)
     return tuple(sorted(name for name in names if _orthodox_letter_or_digit(_code_point(name, glyph_names))))
+
+
+def put_head(directory: Path, head: row_delta.Head) -> None:
+    """Write `head` where the readers of its output find it, in the text the build crate writes a head in (`engine/build-rs/src/windows_parts.rs`)."""
+    row_delta.head_path(directory, head.output).write_text(json.dumps(head.document(), indent=1) + "\n")

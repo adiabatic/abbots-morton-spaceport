@@ -9,7 +9,7 @@
 //! - `configs`: the configurations, in the order the summaries list them; `settlement_configs`: every settlement configuration, which `configs` must name too, since the replay's record is read back as a full replay's base for all of them.
 //! - `inputs`: the stamp every windows head must carry.
 //! - `structure`: the replay's structure stamp (`run_build.replay_structure_stamp`), and `runes`, each rune's digest (`fingerprint.rune_digests`), in the order the record lists them. Every rune of the spec must have one.
-//! - `max_length`: how long a text the replay walks (`run_build.REPLAY_MAX_LENGTH`).
+//! - `max_length`: how long a text the replay walks (`run_build_exec.REPLAY_MAX_LENGTH`).
 //! - `shipped`: the shipped order in the form `after-tables` writes it ([`crate::after_tables::Shipped`]), a file or a pipe, or null for a chain that stopped before its emission made one, which walks nothing and is answered as a stage that did not run. It must hold a context for each of `configs` and no other.
 //! - `threads`: `{"replay", "witnesses", "walks"}`, how many configurations each stage checks at once, and `modes`, the settlement flags. The widths are the caller's to derive.
 //! - `seconds`: `{"replay", "witnesses", "walk", "relink", "grace"}`, how long each stage's kernel and each other wait lasts at most ([`crate::table_build::request::Limits`]).
@@ -27,7 +27,7 @@
 //!
 //! # The lines
 //!
-//! With `--timings`, on stderr as they happen: `[phase]` for each stage as it starts, the kernels' own `[t]` lines, `[t] replay_strings` with the replay's scope, `[t] rule_witnesses` with its counts, `[t] emitted_order[<config>]` with each walk's, and `[t] emitted_order`, as `run_build` prints them.
+//! With `--timings`, on stderr as they happen: `[phase]` for each stage as it starts, the kernels' own `[t]` lines, `[t] replay_strings` with the replay's scope, `[t] rule_witnesses` with its counts, `[t] emitted_order[<config>]` with each walk's, and `[t] emitted_order`.
 //!
 //! # The answer
 //!
@@ -70,11 +70,11 @@ use request::Request;
 
 pub const ANSWER_FORMAT: &str = "ams-table-gates/1";
 pub const PLAN_FORMAT: &str = "ams-table-gates-plan/1";
-/// `run_build.REPLAY_SUMMARY`, the witness stage's summary and `run_build.EMITTED_ORDER_SUMMARY`.
+/// The replay's record (`run_build.REPLAY_SUMMARY`), the witness stage's summary and the shipped-order walks'.
 pub const REPLAY_SUMMARY: &str = "replay_summary.json";
 pub const WITNESS_SUMMARY: &str = "witness_summary.json";
 pub const EMITTED_SUMMARY: &str = "emitted_order_summary.json";
-/// The phrases of a replay's findings, a walk's and none (`kernel_exec.ReplayDisagreement`, `kernel_exec.EmittedOrderDisagreement`).
+/// The phrases of a replay's findings, a walk's and none.
 const REPLAY_FINDINGS: &[&str] = &["replay disagreement", "the engine refused the window"];
 const WALK_FINDINGS: &[&str] = &["shipped-order disagreement"];
 /// How many failures `witness_summary.json` lists across configurations.
@@ -441,7 +441,7 @@ impl Ended {
         }
     }
 
-    /// The first red in the order replay, witnesses, shipped order, which `run_build.TableGates.first_red` raises after the packing's.
+    /// The first red in the order replay, witnesses, shipped order, which a whole build tells after the packing's.
     pub fn first_red(&mut self) -> Option<Red> {
         self.chain.take().or(self.emitted.take())
     }
@@ -924,7 +924,7 @@ impl<'a> Gates<'a> {
         Ok(Ok(counted))
     }
 
-    /// `run_build.run_replay_strings`: the replay and its record. Returns the families it walked and its finding.
+    /// The replay and its record. Returns the families it walked and its finding.
     #[allow(clippy::type_complexity)] // two options, each what the caller tells apart
     fn replay(&self, ended: &mut Ended) -> Result<(Option<Vec<String>>, Option<String>), Failure> {
         let request = self.request;
@@ -1007,7 +1007,7 @@ impl<'a> Gates<'a> {
         Ok(text)
     }
 
-    /// `run_build.run_rule_witnesses`: the witnesses and their summary. Returns the tokens of the stage's line but its peak, and how many rules failed, the summary's listed ones at most.
+    /// The witnesses and their summary. Returns the tokens of the stage's line but its peak, and how many rules failed, the summary's listed ones at most.
     fn witnesses(&self, ended: &mut Ended) -> Result<(Vec<String>, usize), Failure> {
         const VERB: &str = "witness-rules";
         let request = self.request;
@@ -1085,7 +1085,7 @@ impl<'a> Gates<'a> {
         Ok((totals, failed))
     }
 
-    /// `run_build._emitted_order_stage`: the walks, once there is an order to walk, with their lines. Returns whether there was one.
+    /// The walks, once there is an order to walk, with their lines. Returns whether there was one.
     fn emitted_stage(
         &self,
         shipped: impl FnOnce() -> Option<Shipped>,
@@ -1110,7 +1110,7 @@ impl<'a> Gates<'a> {
         }
     }
 
-    /// `run_build.run_emitted_order`: every configuration's walk and their summary. Returns the finding.
+    /// Every configuration's walk and their summary. Returns the finding.
     fn emitted(
         &self,
         shipped: &Shipped,
@@ -1190,7 +1190,7 @@ impl<'a> Gates<'a> {
         Ok(error)
     }
 
-    /// `kernel_exec.replay_emitted`: one configuration's walk of `order` under its `context`, with its line.
+    /// One configuration's walk of `order` under its `context`, with its line.
     fn walk(&self, config: &str, order: &str, rules: u64, context: &str) -> Result<Walk, Failure> {
         const VERB: &str = "replay-emitted";
         let began = Instant::now();

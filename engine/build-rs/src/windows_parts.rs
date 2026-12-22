@@ -1,8 +1,8 @@
-//! The writer of a settlement configuration's windows rows and head file, as `engine/pipeline/row_delta.py` and the head-file half of `engine/pipeline/table.py` write them and `run_build.build_tables` drives them: the library of this crate's table build driver ([`crate::table_build`]).
+//! The writer of a settlement configuration's windows rows and head file, which `engine/pipeline/row_delta.py` and the head-file half of `engine/pipeline/table.py` read: the library of this crate's table build driver ([`crate::table_build`]).
 //!
 //! **What is on disk.** `row_delta`'s module docstring states the segment format and `table`'s the head file; in brief, for the output `windows-<config>.tsv.gz` ([`windows_output`]) a directory holds the head `<output>.head`, one JSON document ([`Head::document`]) that names every part with its size and SHA-256 on disk, its rows and their unpacked bytes; the base `<output>.<gen>.base`, a whole payload gzipped; segments `<output>.<gen>.<n>.delta`, each a header line ([`segment_header`]) and the rows that differ, gzipped; and the head file `windows-<config>.head.json.gz`, the payload's head line gzipped, whose name, size and SHA-256 the head's `head_file` stamp records beside the build's `inputs` stamp and the table's `table_digest`.
 //!
-//! **Held to the Python writer.** Every head document is the text `json.dumps(…, indent=1)` writes and a newline, every part and head file unpacks to the bytes the Python writer's unpack to, and its gzip header is `GzipFile`'s ([`gz`]). The packed bytes are `miniz_oxide`'s and not zlib's, so what differs is each part's and head file's packed bytes, and with them the `size` and `sha256` the head records for each. `engine/build-rs/tests/fixtures/make_windows_parts_fixtures.py` runs scripted passes through the Python writer, and the tests here run the same passes and compare.
+//! **Held to recorded passes.** Every head document is the text `json.dumps(…, indent=1)` writes and a newline, and every gzip header is `GzipFile`'s ([`gz`]). `engine/build-rs/tests/fixtures/windows-parts/` holds scripted passes with what each leaves, recorded from a writer in Python that packed with zlib, and the tests here run the same passes and compare all but the packed bytes, which are `miniz_oxide`'s, and with them the `size` and `sha256` a head records for each part and head file.
 //!
 //! **A pass over one configuration** runs in this order, and [`Step`] names the points between two changes to the directory:
 //!
@@ -29,15 +29,15 @@
 //! - On any error it calls `discard` on every route, which every state allows.
 //! - It reads [`Route::state`] before it takes an error from [`pack_config`] to mean that nothing is written: a superseded part that cannot be deleted fails the call after the head is in place, and the route is then [`RouteState::Committed`].
 //!
-//! A writer stopped at any [`Step`] leaves a head that lists only whole parts: the previous head with its parts, or the new one. Both files the commit renames are whole before either moves, so a write that fails, for want of disk space say, leaves the previous head file and head in place, and the two renames are all that lies between the old state and the new. Between them the head file on disk is not the one the head records, so [`read_head_line`] refuses it as `table._head_file_bytes` does and the tables read as a missing build, while the rows still read through the head; the format names one head file a configuration, so the two renames cannot be one. A pass stopped there, or whose second rename fails, leaves the directory so. The next pass removes whatever a stopped one left. Nothing is synced to the disk before a rename, as the Python writer syncs nothing, so the guarantee is against a stopped process, not against a power loss.
+//! A writer stopped at any [`Step`] leaves a head that lists only whole parts: the previous head with its parts, or the new one. Both files the commit renames are whole before either moves, so a write that fails, for want of disk space say, leaves the previous head file and head in place, and the two renames are all that lies between the old state and the new. Between them the head file on disk is not the one the head records, so [`read_head_line`] refuses it as `table._head_file_bytes` does and the tables read as a missing build, while the rows still read through the head; the format names one head file a configuration, so the two renames cannot be one. A pass stopped there, or whose second rename fails, leaves the directory so. The next pass removes whatever a stopped one left. Nothing is synced to the disk before a rename, so the guarantee is against a stopped process, not against a power loss.
 //!
 //! **Staging files.** Every file this module makes is made by [`create_new`], which fails when the name is taken and follows no link. A staging name of the format's, which a killed writer may have left as anything, a link to a part among them, is unlinked first ([`create_staging`]), so nothing is written through it. A write that fails deletes its staging file, and so does a part's, a head's or a claim record's rename; the head file's staging file is the route's from the take on, and stays for `discard` when the commit fails.
 //!
 //! **What a commit checks.** Before either rename, [`pack_config`] holds the directory to what the pass knows of it, and a commit that finds a difference publishes nothing and deletes nothing. The head in place is the one the pass was planned over, which [`take_windows`] checks too, before it stages anything and again once the part's rows are read, just before the part takes its name. Every file the commit publishes is the one the pass knows by that name: the staged head file and the part as this pass wrote them, and each part of the prior head as the plan verified it, or, for a re-stamp, as the reuse check hashed it ([`Route::restamped`]), at the size the head records. A file is known by its device, its inode, its size and the time it was last written ([`FileId`]), since hashing a base again would read gigabytes. So a part that is removed, renamed over, or rewritten is found, and what is not found is a writer that rewrites one in place and leaves its size and its time as they were. The checks and the renames after them are separate calls, so they catch a pass that ran between this one's steps and not one that runs at the same moment: this module takes no lock, and the driver runs one pass over a directory at a time, as the cycle's pass lock has it.
 //!
-//! **The fold claim.** Under a cycle's run ([`CYCLE_RUN_ENV`]) the pass's one fold is claimed in the cycle's directory, which the caller names. The claim record is `row_delta.claim_fold`'s file ([`FOLD_CLAIM_NAME`], `{"run": …, "output": …}`), which a Python writer of the same pass reads and writes; a record of this run decides the claim. Without one, a writer here makes the run's claim by linking a file it has written whole to a name only this run uses (the record's name, a dot and sixteen hexadecimal digits of the run's SHA-256), which fails when the name exists, so of any number of writers here exactly one holds the pass's fold, and the rest read the holder from that file. The holder then writes the record and deletes other runs' claims; a holder stopped before it writes the record leaves that to the next writer here that reads its claim, which writes the record for the holder whenever the record is not this run's. Each writer offers the claim and stages the record under names of its own (the run's claim's name, its process and a count, and the next count where a file has the name, since a killed writer of the same process number may have left its offer linked to the claim) and renames the record whole, so the holder and the writers that write the record for it never share a staging file and a reader finds the record whole at every moment; a writer killed between staging and renaming leaves that file, which the next run's holder deletes with the run's claim. The record of another run is the usual state when a run starts, and the files do not tell an earlier run's record from a later one's, so a writer of an earlier run that is still running when a later run has claimed would write its own run's record back over the later one's, as a late `row_delta.claim_fold` does; the cycle's pass lock keeps two runs from overlapping. `row_delta.claim_fold` reads the record and renames a new one over it, which two Python writers can both do; a Python writer is held to a claim made here once the record is in place.
+//! **The fold claim.** Under a cycle's run ([`CYCLE_RUN_ENV`]) the pass's one fold is claimed in the cycle's directory, which the caller names. The claim record is one file ([`FOLD_CLAIM_NAME`], `{"run": …, "output": …}`); a record of this run decides the claim. Without one, a writer makes the run's claim by linking a file it has written whole to a name only this run uses (the record's name, a dot and sixteen hexadecimal digits of the run's SHA-256), which fails when the name exists, so of any number of writers exactly one holds the pass's fold, and the rest read the holder from that file. The holder then writes the record and deletes other runs' claims; a holder stopped before it writes the record leaves that to the next writer that reads its claim, which writes the record for the holder whenever the record is not this run's. Each writer offers the claim and stages the record under names of its own (the run's claim's name, its process and a count, and the next count where a file has the name, since a killed writer of the same process number may have left its offer linked to the claim) and renames the record whole, so the holder and the writers that write the record for it never share a staging file and a reader finds the record whole at every moment; a writer killed between staging and renaming leaves that file, which the next run's holder deletes with the run's claim. The record of another run is the usual state when a run starts, and the files do not tell an earlier run's record from a later one's, so a writer of an earlier run that is still running when a later run has claimed would write its own run's record back over the later one's; the cycle's pass lock keeps two runs from overlapping.
 //!
-//! **Stricter than the Python reader.** [`parse_head`] takes only counts where `row_delta.parse_head` takes whatever `int()` takes, and only strings for a part's name and digest; a head, a segment's header and a claim are read with `serde_json`, which refuses what `json.loads` takes and no writer writes (a byte-order mark, `NaN`, a lone surrogate); a number a head or a header is held to must be written as an integer, where Python's `==` also takes `1.0` or `true` for 1; a segment's header line is read up to [`HEADER_LINE_LIMIT`] bytes; a count is at most 2^63 - 1, the highest this writer writes back, and this writer refuses a pass, before it stages anything, whose head would carry a generation or a content past it; a head file is unpacked whole by `crate::gzip`, which refuses a member no writer writes, where `table.read_head_line` reads its first line and no more; and [`GzReader`] refuses a second member or any byte after the first, which Python's reader reads on through, though no writer writes either. Each makes a head, a part or a head file that no writer wrote unusable here. For a part or a head file that costs a new base or a kernel run and nothing else. A head this reader refuses is treated as `run_build._route_of` treats one that does not parse: every part of the output is deleted at the plan, before the new base is written, and the head stays in place until the commit replaces it, so until then a head of that kind that the Python reader does read (one with `"content": 0.0`, say) lists parts that are gone, and a pass stopped in between leaves it so for the next pass to replace. A part's name pattern takes ASCII digits where `\d` takes any decimal digit, so a file named with another script's digits is left where the Python writer deletes it.
+//! **Stricter than the Python reader.** [`parse_head`] takes only counts where `row_delta.parse_head` takes whatever `int()` takes, and only strings for a part's name and digest; a head, a segment's header and a claim are read with `serde_json`, which refuses what `json.loads` takes and no writer writes (a byte-order mark, `NaN`, a lone surrogate); a number a head or a header is held to must be written as an integer, where Python's `==` also takes `1.0` or `true` for 1; a segment's header line is read up to [`HEADER_LINE_LIMIT`] bytes; a count is at most 2^63 - 1, the highest this writer writes back, and this writer refuses a pass, before it stages anything, whose head would carry a generation or a content past it; a head file is unpacked whole by `crate::gzip`, which refuses a member no writer writes, where `table.read_head_line` reads its first line and no more; and [`GzReader`] refuses a second member or any byte after the first, which Python's reader reads on through, though no writer writes either. Each makes a head, a part or a head file that no writer wrote unusable here. For a part or a head file that costs a new base or a kernel run and nothing else. A head this reader refuses is treated as one that does not parse: every part of the output is deleted at the plan, before the new base is written, and the head stays in place until the commit replaces it, so until then a head of that kind that the Python reader does read (one with `"content": 0.0`, say) lists parts that are gone, and a pass stopped in between leaves it so for the next pass to replace. A part's name pattern takes ASCII digits where `\d` takes any decimal digit, so a file named with another script's digits is left where it is.
 //!
 //! **Memory.** A payload streams through: [`take_windows`] holds the head line, megabytes, as the Python reader does, and beyond it the caller's read buffer, a deflate state and one buffer of packed bytes ([`gz`]); [`open_parts`] hashes a part through a fixed buffer.
 
@@ -64,11 +64,11 @@ pub const HEAD_FORMAT: &str = "ams-row-delta-head/1";
 pub const SEGMENT_FORMAT: &str = "ams-row-delta-segment/1";
 /// `row_delta.MERGE_KEY`, the one way parts merge.
 pub const MERGE_KEY: &str = "key";
-/// `row_delta.SEGMENT_CAP`: the segments at which an output's fold is due whatever their size.
+/// The segments at which an output's fold is due whatever their size.
 pub const SEGMENT_CAP: usize = 16;
-/// `row_delta.FOLD_OVERRUN`: the segments past its cap at which an output folds whether or not it holds the pass's fold.
+/// The segments past its cap at which an output folds whether or not it holds the pass's fold.
 pub const FOLD_OVERRUN: usize = 5;
-/// `row_delta.CYCLE_RUN_ENV`: the variable that names the artifact cycle's run, which every process of a pass inherits.
+/// The variable that names the artifact cycle's run, which every process of a pass inherits.
 pub const CYCLE_RUN_ENV: &str = "AMS_CYCLE_RUN";
 /// `output_sink.OUTPUT_COUNTS_ENV`: the variable that names the artifact cycle's counts file for its pass.
 pub const OUTPUT_COUNTS_ENV: &str = "AMS_OUTPUT_COUNTS";
@@ -97,7 +97,7 @@ pub const WINDOWS_MARKER: &[u8] = b"# ams-windows/3\t";
 pub const INPUTS_STAMP: &str = "inputs";
 pub const TABLE_DIGEST_STAMP: &str = "table_digest";
 pub const HEAD_FILE_STAMP: &str = "head_file";
-/// What `run_build._head_file_staging` adds to a head file's name for its staging name.
+/// What is added to a head file's name for its staging name.
 pub const HEAD_FILE_STAGING_SUFFIX: &str = ".tmp";
 /// The most bytes of a segment's first line a header check reads; a header line is about a hundred.
 pub const HEADER_LINE_LIMIT: u64 = 1 << 16;
@@ -499,7 +499,7 @@ impl Head {
             .fold(0, |sum, part| sum.saturating_add(part.rows_bytes))
     }
 
-    /// The head file's text: `json.dumps(head.document(), indent=1)` and a newline, as `row_delta.commit` writes it.
+    /// The head file's text: `json.dumps(head.document(), indent=1)` and a newline.
     pub fn document(&self) -> Result<String, Error> {
         let segments = self
             .segments
@@ -523,7 +523,7 @@ impl Head {
     }
 }
 
-/// `row_delta.with_segment`: `head` with `part` as its next segment, its stamps replaced and its content moved.
+/// `head` with `part` as its next segment, its stamps replaced and its content moved.
 pub fn with_segment(head: &Head, part: Part, stamps: Map<String, Value>) -> Result<Head, Error> {
     let mut segments = head.segments.clone();
     segments.push(part);
@@ -752,7 +752,7 @@ impl Counts {
         self.append(&format!("{}\t{bytes}\n", outcome.name()));
     }
 
-    /// `output_sink.note_rewritten`: counts that `output` was rewritten whole outside a fold or a first build.
+    /// Counts that `output` was rewritten whole outside a fold or a first build.
     pub fn note_rewritten(&self, output: &str) {
         self.append(&format!("rewritten\t{output}\n"));
     }
@@ -787,7 +787,7 @@ fn compared(target: &Path, bytes: &[u8]) -> Outcome {
     }
 }
 
-/// A file that hashes and counts what is written to it, so a writer learns a part's size and SHA-256 without reading it back (`row_delta._Counting`).
+/// A file that hashes and counts what is written to it, so a writer learns a part's size and SHA-256 without reading it back.
 struct Counting {
     file: File,
     digest: sha2::Sha256,
@@ -831,7 +831,7 @@ impl PartStream {
     }
 }
 
-/// `row_delta.write_part`: writes one part, `name` under `directory`, through its staging file renamed to its name, and returns its [`Part`]. `fill` writes the part's lines into a gzip stream and returns the rows and their unpacked bytes. The gzip header names `gzip_name`, by default the part's own name; an empty `gzip_name` names no file, as a windows base does. A `fill` or a write that fails removes the staging file and leaves no part.
+/// Writes one part, `name` under `directory`, through its staging file renamed to its name, and returns its [`Part`]. `fill` writes the part's lines into a gzip stream and returns the rows and their unpacked bytes. The gzip header names `gzip_name`, by default the part's own name; an empty `gzip_name` names no file, as a windows base does. A `fill` or a write that fails removes the staging file and leaves no part.
 #[cfg(test)]
 pub fn write_part(
     directory: &Path,
@@ -883,7 +883,7 @@ fn write_part_file(
     Ok((part, file))
 }
 
-/// `row_delta.segment_header`: a segment's header line, its format, output, generation and number, and how it merges.
+/// A segment's header line, its format, output, generation and number, and how it merges.
 pub fn segment_header(
     output: &str,
     generation: u64,
@@ -937,18 +937,18 @@ pub fn check_segment_header(
     Ok(())
 }
 
-/// `row_delta.fold_due`: whether the writer that finds `head` writes the next generation's base, once it holds the pass's fold. `cap` is the output's segment cap, [`SEGMENT_CAP`] for the windows rows.
+/// Whether the writer that finds `head` writes the next generation's base, once it holds the pass's fold. `cap` is the output's segment cap, [`SEGMENT_CAP`] for the windows rows.
 pub fn fold_due(head: &Head, cap: usize) -> bool {
     !head.segments.is_empty()
         && (head.segment_rows_bytes() >= head.base.rows_bytes || head.segments.len() >= cap)
 }
 
-/// `row_delta.fold_forced`: whether `head` lists [`FOLD_OVERRUN`] segments past its cap, so its writer folds whether or not it holds the pass's fold.
+/// Whether `head` lists [`FOLD_OVERRUN`] segments past its cap, so its writer folds whether or not it holds the pass's fold.
 pub fn fold_forced(head: &Head, cap: usize) -> bool {
     head.segments.len() >= cap.saturating_add(FOLD_OVERRUN)
 }
 
-/// The claim record's text, as `row_delta.claim_fold` writes it.
+/// The claim record's text.
 fn claim_text(run: &str, output: &str) -> String {
     dumps(&Json::Object(vec![
         ("run".to_owned(), Json::str(run)),
@@ -1012,7 +1012,7 @@ fn is_other_run_claim(name: &str, own: &str) -> bool {
 
 static OFFERS: AtomicU64 = AtomicU64::new(0);
 
-/// A pass's fold claims as one process makes them (`row_delta.claim_fold`): under a cycle's run, in the cycle's directory, as the module docstring says; outside one, held here, so the first output to claim holds the fold for this value's life.
+/// A pass's fold claims as one process makes them: under a cycle's run, in the cycle's directory, as the module docstring says; outside one, held here, so the first output to claim holds the fold for this value's life.
 #[derive(Debug)]
 pub struct FoldClaims {
     directory: PathBuf,
@@ -1103,7 +1103,7 @@ impl FoldClaims {
                         pyjson::repr_text(&run)
                     )));
                 };
-                // The holder writes the record once its claim is made. One stopped before that leaves the record to the next writer that reads its claim, so a Python writer of the run finds the holder too. The record of another run is written over, as the module docstring says.
+                // The holder writes the record once its claim is made. One stopped before that leaves the record to the next writer that reads its claim, so every later writer of the run finds the holder in the record. The record of another run is written over, as the module docstring says.
                 if let Some(held) = &holder
                     && read_claim(&record, &run)?.is_none()
                 {
@@ -1133,7 +1133,7 @@ fn all_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// Whether `name` is a base's or a segment's name of `output`, `row_delta._part_pattern` over ASCII digits.
+/// Whether `name` is a base's or a segment's name of `output`, its digits ASCII.
 fn is_part_name(name: &str, output: &str) -> bool {
     let Some(rest) = name
         .strip_prefix(output)
@@ -1149,7 +1149,7 @@ fn is_part_name(name: &str, output: &str) -> bool {
         .is_some_and(|(generation, number)| all_digits(generation) && all_digits(number))
 }
 
-/// `row_delta.remove_matching`: deletes every file under `directory` whose name `matches`, in name order, and returns their names. `step` is reached after each delete.
+/// Deletes every file under `directory` whose name `matches`, in name order, and returns their names. `step` is reached after each delete.
 fn remove_matching(
     directory: &Path,
     matches: impl Fn(&str) -> bool,
@@ -1187,7 +1187,7 @@ fn remove_unlisted_at(
     )
 }
 
-/// `row_delta.remove_unlisted`: deletes every base and segment of `output` under `directory` that `head` does not list, all of them with no head, and returns their names. A staging file is no part and is left.
+/// Deletes every base and segment of `output` under `directory` that `head` does not list, all of them with no head, and returns their names. A staging file is no part and is left.
 pub fn remove_unlisted(
     directory: &Path,
     output: &str,
@@ -1196,7 +1196,7 @@ pub fn remove_unlisted(
     remove_unlisted_at(directory, output, head, Step::UnlistedRemoved)
 }
 
-/// `row_delta.remove_staging`: deletes every staging file of `output`'s parts and head under `directory` and returns their names. Only a writer killed while it filled one leaves it. A writer calls this before it writes anything of `output`, while no other writer of `output` runs.
+/// Deletes every staging file of `output`'s parts and head under `directory` and returns their names. Only a writer killed while it filled one leaves it. A writer calls this before it writes anything of `output`, while no other writer of `output` runs.
 pub fn remove_staging(directory: &Path, output: &str) -> Result<Vec<String>, Error> {
     let head = head_name(output);
     remove_matching(
@@ -1277,7 +1277,7 @@ impl StagedHead {
     }
 }
 
-/// `row_delta.commit`: puts `head` in place, the commit point, unless the head there already holds its text, and then deletes the parts it does not list, an older generation's and any a failed pass left. Returns the names deleted. It takes `head` at its word, as `row_delta.commit` does; [`pack_config`] checks the files a head lists before it commits.
+/// Puts `head` in place, the commit point, unless the head there already holds its text, and then deletes the parts it does not list, an older generation's and any a failed pass left. Returns the names deleted. It takes `head` at its word; [`pack_config`] checks the files a head lists before it commits.
 #[cfg(test)]
 pub fn commit(directory: &Path, head: &Head, counts: &Counts) -> Result<Vec<String>, Error> {
     let staged = StagedHead::new(directory, &head.output, &head.document()?)?;
@@ -1305,7 +1305,7 @@ pub fn windows_head_file(directory: &Path, config: &str) -> PathBuf {
     directory.join(head_file_name(config))
 }
 
-/// `run_build._head_file_staging`: the name one configuration's head file is staged under, which every stamped build of the configuration writes again.
+/// The name one configuration's head file is staged under, which every stamped build of the configuration writes again.
 pub fn head_file_staging(directory: &Path, config: &str) -> PathBuf {
     directory.join(head_file_name(config) + HEAD_FILE_STAGING_SUFFIX)
 }
@@ -1359,7 +1359,7 @@ pub fn read_head_line(directory: &Path, config: &str) -> Result<(Head, Vec<u8>),
     Ok((head, line))
 }
 
-/// `table.restamped_head_line`: `line`, one configuration's head line stamped `stamped`, stamped `inputs` instead, which is the line the kernel writes for the same table under `--inputs=<inputs>`, byte for byte. The kernel writes `config` and then `inputs` first, so the stamp has one place in the line; a line that does not open with this format's marker, `config` and `stamped` there is refused, and so is a value that is not printable ASCII without a quotation mark or a backslash, which JSON writes between quotation marks as it is.
+/// `line`, one configuration's head line stamped `stamped`, stamped `inputs` instead, which is the line the kernel writes for the same table under `--inputs=<inputs>`, byte for byte. The kernel writes `config` and then `inputs` first, so the stamp has one place in the line; a line that does not open with this format's marker, `config` and `stamped` there is refused, and so is a value that is not printable ASCII without a quotation mark or a backslash, which JSON writes between quotation marks as it is.
 pub fn restamped_head_line(
     line: &[u8],
     config: &str,
@@ -1435,7 +1435,7 @@ pub fn check_windows_header(stream: &mut impl BufRead, name: &str) -> Result<(),
     Ok(())
 }
 
-/// The check of `run_build._header_checks` for one part of `head`, `number` 0 for the base, named `name`, and `n` for segment `n`: reads past the lines before the part's rows in its unpacked `stream` and refuses them unless they are what `head` expects, the base's head line's marker and its column line ([`check_windows_header`]), or a segment's header line ([`check_segment_header`]). The plan runs it over every part ([`parts_read`]) and a driver runs it again as it feeds a part's rows on, so no feed refuses a part the plan let through.
+/// The check for one part of `head`, `number` 0 for the base, named `name`, and `n` for segment `n`: reads past the lines before the part's rows in its unpacked `stream` and refuses them unless they are what `head` expects, the base's head line's marker and its column line ([`check_windows_header`]), or a segment's header line ([`check_segment_header`]). The plan runs it over every part ([`parts_read`]) and a driver runs it again as it feeds a part's rows on, so no feed refuses a part the plan let through.
 pub fn strip_header(
     stream: &mut impl BufRead,
     head: &Head,
@@ -1452,7 +1452,7 @@ pub fn strip_header(
     check_segment_header(&line, &head.output, head.generation, number, &head.merge)
 }
 
-/// `run_build._parts_read`: whether every open part passes its header check (`run_build._header_checks`), each unpacking only the lines before its rows ([`strip_header`]). Every handle is left at its start. The plan runs it so that a part an earlier format wrote, which still hashes to its head, routes to a new base and fails no build.
+/// Whether every open part passes its header check, each unpacking only the lines before its rows ([`strip_header`]). Every handle is left at its start. The plan runs it so that a part an earlier format wrote, which still hashes to its head, routes to a new base and fails no build.
 pub fn parts_read(opened: &mut OpenParts, head: &Head) -> bool {
     let mut read = true;
     for (number, (handle, part)) in opened.handles.iter_mut().zip(head.parts()).enumerate() {
@@ -1465,7 +1465,7 @@ pub fn parts_read(opened: &mut OpenParts, head: &Head) -> bool {
     read
 }
 
-/// How a configuration's rows are written this pass (`run_build.SEGMENT_ROUTE`, `BASE_ROUTE`).
+/// How a configuration's rows are written this pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteKind {
     /// The rows that differ from the prior head's, as its next segment; with none, the head alone.
@@ -1483,7 +1483,7 @@ impl RouteKind {
     }
 }
 
-/// Why a route is a base (`run_build.WindowsRoute.reason`).
+/// Why a route is a base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseReason {
     /// No head.
@@ -1528,7 +1528,7 @@ pub enum RouteState {
     Discarded,
 }
 
-/// One configuration's route through a pass (`run_build.WindowsRoute`): how its rows are written, decided from its head before anything is written, and what the pass has staged and written for it.
+/// One configuration's route through a pass: how its rows are written, decided from its head before anything is written, and what the pass has staged and written for it.
 #[derive(Debug)]
 pub struct Route {
     pub config: String,
@@ -1697,7 +1697,7 @@ impl Route {
         Ok(())
     }
 
-    /// `run_build.WindowsRoute.part_name`: the name this pass's part is written under, the next segment of the prior head's generation or the next generation's base.
+    /// The name this pass's part is written under, the next segment of the prior head's generation or the next generation's base.
     pub fn part_name(&self) -> Result<String, Error> {
         Ok(match (self.kind, &self.prior) {
             (RouteKind::Segment, Some(prior)) => {
@@ -1707,7 +1707,7 @@ impl Route {
         })
     }
 
-    /// `run_build.WindowsRoute.head`: the head this pass commits, the prior head with the new segment, the prior head alone under this pass's stamps when no row differed, or the new base.
+    /// The head this pass commits, the prior head with the new segment, the prior head alone under this pass's stamps when no row differed, or the new base.
     pub fn head(&self, stamps: Map<String, Value>) -> Result<Head, Error> {
         match (self.kind, &self.prior, &self.part) {
             (RouteKind::Segment, Some(prior), None) => Ok(Head {
@@ -1746,7 +1746,7 @@ impl Route {
         self.opened = None;
     }
 
-    /// `run_build.WindowsRoute.discard`: gives the pass up and deletes the files it created under names no head lists, the staged head file and the part. Each is deleted only while its name still names the file this pass wrote, so another pass's file under the same name stays, where `run_build`'s deletes whatever has the part's name. The route writes nothing afterward, and a second call deletes only what the first failed to. Once the pass's head is in place ([`Route::committed`]) the part is that head's, and this deletes nothing, whatever failed after the commit point; `run_build`'s driver never discards a route it has committed, and here a route cannot.
+    /// Gives the pass up and deletes the files it created under names no head lists, the staged head file and the part. Each is deleted only while its name still names the file this pass wrote, so another pass's file under the same name stays. The route writes nothing afterward, and a second call deletes only what the first failed to. Once the pass's head is in place ([`Route::committed`]) the part is that head's, and this deletes nothing, whatever failed after the commit point.
     pub fn discard(&mut self) -> Result<(), Error> {
         self.close();
         if self.state == RouteState::Committed {
@@ -1770,7 +1770,7 @@ impl Route {
     }
 }
 
-/// `run_build._route_of`: one configuration's route before any fold is claimed, as step 1 of the module docstring says. A refusal that is no [`Error::Head`], a directory that does not list or a part that does not open among them, fails the pass.
+/// One configuration's route before any fold is claimed, as step 1 of the module docstring says. A refusal that is no [`Error::Head`], a directory that does not list or a part that does not open among them, fails the pass.
 pub fn route_of(directory: &Path, config: &str) -> Result<Route, Error> {
     let output = windows_output(config);
     let unusable = |prior: Option<Head>| Route {
@@ -1816,7 +1816,7 @@ pub fn route_of(directory: &Path, config: &str) -> Result<Route, Error> {
     })
 }
 
-/// The fold half of `run_build._plan_windows`: among `routes`, in configuration order, the ones whose fold is due claim the pass's fold, the one with the most segments first and then in the order given; the one that holds it becomes a base, and so does any at its overrun, and the rest stay segments and wait. A route that is past its plan, or a re-stamp's, is refused before any fold is claimed.
+/// The fold half of the plan: among `routes`, in configuration order, the ones whose fold is due claim the pass's fold, the one with the most segments first and then in the order given; the one that holds it becomes a base, and so does any at its overrun, and the rest stay segments and wait. A route that is past its plan, or a re-stamp's, is refused before any fold is claimed.
 pub fn claim_folds(
     routes: &mut [Route],
     claims: &mut FoldClaims,
@@ -1860,7 +1860,7 @@ pub fn claim_folds(
     Ok(())
 }
 
-/// `run_build._stage_head_file`: writes one configuration's head file, its payload's head line gzipped with no name and no time, under its staging name, which [`pack_config`] renames into place. A write that fails leaves no staging file.
+/// Writes one configuration's head file, its payload's head line gzipped with no name and no time, under its staging name, which [`pack_config`] renames into place. A write that fails leaves no staging file.
 pub fn stage_head_file(
     directory: &Path,
     config: &str,
@@ -1886,7 +1886,7 @@ pub fn stage_head_file(
     })
 }
 
-/// A payload's stream beside the count of the bytes read from it (`run_build._Counted`).
+/// A payload's stream beside the count of the bytes read from it.
 struct Counted<'r, R: BufRead> {
     source: &'r mut R,
     config: &'r str,
@@ -1922,7 +1922,7 @@ impl<R: BufRead> Counted<'_, R> {
         }
     }
 
-    /// `run_build._copy_counting`: copies the rest of the payload into `stream` and returns the lines and bytes copied.
+    /// Copies the rest of the payload into `stream` and returns the lines and bytes copied.
     fn copy(&mut self, stream: &mut PartStream) -> Result<(u64, u64), Error> {
         let (mut rows, mut size) = (0u64, 0u64);
         loop {
@@ -1944,14 +1944,14 @@ impl<R: BufRead> Counted<'_, R> {
     }
 }
 
-/// What a payload's reader kept of it (`run_build.TakenWindows`): its head line, and how many bytes it received in all, which the driver holds to the count the kernel wrote before anything is committed.
+/// What a payload's reader kept of it: its head line, and how many bytes it received in all, which the driver holds to the count the kernel wrote before anything is committed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
     pub head: Vec<u8>,
     pub received: u64,
 }
 
-/// `run_build._pack_windows`: gzips a whole payload into a windows base, `name` in `route`'s directory: `head`, which the reader has already taken, then the column line, checked, and the rest, whose lines are the base's rows. The gzip header names no file, so two builds of one table write one base whatever its name.
+/// Gzips a whole payload into a windows base, `name` in `route`'s directory: `head`, which the reader has already taken, then the column line, checked, and the rest, whose lines are the base's rows. The gzip header names no file, so two builds of one table write one base whatever its name.
 fn pack_windows<R: BufRead>(
     source: &mut Counted<'_, R>,
     route: &Route,
@@ -1974,7 +1974,7 @@ fn pack_windows<R: BufRead>(
     })
 }
 
-/// `run_build._take_windows` for a stamped build: reads one configuration's payload to its end, stages its head line as the head file, and writes the rest as `route` says, a base, or a segment under its header when some row differs, each under its own name, which no head lists until [`pack_config`]. An empty payload, from a kernel that never opened its pipe, writes nothing. A route that is not [`RouteState::Planned`] is refused; one whose take fails, wherever it fails, is left [`RouteState::Failed`]. Refused before anything is staged are a pass whose head would carry a generation or a content this reader refuses and one whose prior head is not the head in place, which is looked at again once the rows are read. Returns the head line and the bytes received.
+/// Reads one configuration's payload to its end, stages its head line as the head file, and writes the rest as `route` says, a base, or a segment under its header when some row differs, each under its own name, which no head lists until [`pack_config`]. An empty payload, from a kernel that never opened its pipe, writes nothing. A route that is not [`RouteState::Planned`] is refused; one whose take fails, wherever it fails, is left [`RouteState::Failed`]. Refused before anything is staged are a pass whose head would carry a generation or a content this reader refuses and one whose prior head is not the head in place, which is looked at again once the rows are read. Returns the head line and the bytes received.
 pub fn take_windows<R: BufRead>(
     payload: &mut R,
     route: &mut Route,
@@ -2045,7 +2045,7 @@ fn take_payload<R: BufRead>(
     })
 }
 
-/// The stamps `run_build._pack_config` commits a head under: the build's `inputs`, the kernel's `table_digest` over the table's own rows, and the head file's name, size and SHA-256. The size and the SHA-256 are `staged`'s, counted and hashed as this writer wrote the staged file, where `run_build._pack_config` stats and hashes the file again once it is renamed into place; they are the same, since [`pack_config`] refuses a staged file that is not the one this writer wrote.
+/// The stamps [`pack_config`] commits a head under: the build's `inputs`, the kernel's `table_digest` over the table's own rows, and the head file's name, size and SHA-256. The size and the SHA-256 are `staged`'s, counted and hashed as this writer wrote the staged file, and they are the renamed file's, since [`pack_config`] refuses a staged file that is not the one this writer wrote.
 pub fn stamps(
     inputs: &str,
     table_digest: &str,
@@ -2063,7 +2063,7 @@ pub fn stamps(
     stamps
 }
 
-/// `run_build._pack_config` for a stamped build: finishes one configuration's pass once the driver vouches for its payload, by renaming the head file its reader staged into place and committing the windows head over it and the part the reader wrote, as [`commit`] does. The head is made and staged whole, and the directory held to what the pass knows of it (the module docstring's "What a commit checks"), before the head file moves, so a head that cannot be made or written, or a file that is not the pass's, fails the commit with the previous head file and head still in place; its `head_file` stamp is of the bytes this writer staged ([`stamps`]). A base written because a head or a part did not read is counted as rewritten whole. It takes a route that is [`RouteState::Taken`] and leaves it [`RouteState::Committed`] from the moment the head is in place, whatever fails after it, and [`RouteState::Failed`] when the commit fails before that. Returns the head committed and the names the commit deleted.
+/// Finishes one configuration's pass once the driver vouches for its payload, by renaming the head file its reader staged into place and committing the windows head over it and the part the reader wrote, as [`commit`] does. The head is made and staged whole, and the directory held to what the pass knows of it (the module docstring's "What a commit checks"), before the head file moves, so a head that cannot be made or written, or a file that is not the pass's, fails the commit with the previous head file and head still in place; its `head_file` stamp is of the bytes this writer staged ([`stamps`]). A base written because a head or a part did not read is counted as rewritten whole. It takes a route that is [`RouteState::Taken`] and leaves it [`RouteState::Committed`] from the moment the head is in place, whatever fails after it, and [`RouteState::Failed`] when the commit fails before that. Returns the head committed and the names the commit deleted.
 pub fn pack_config(
     route: &mut Route,
     inputs: &str,
@@ -2111,7 +2111,7 @@ pub fn pack_config(
     Ok((committed, removed))
 }
 
-/// The first half of `run_build._restamp_config`: stages `line`, one configuration's head file line re-stamped with this build's `inputs` ([`restamped_head_line`]), as the head file of a pass that reuses its tables, for [`pack_config`] to commit the windows head over as it does for a build whose rows all came out the same. It is the pass's take: it takes a route that is [`RouteState::Planned`] and leaves it [`RouteState::Taken`], or [`RouteState::Failed`] when the line cannot be written.
+/// The first half of a pass that reuses its tables: stages `line`, one configuration's head file line re-stamped with this build's `inputs` ([`restamped_head_line`]), as the head file of a pass that reuses its tables, for [`pack_config`] to commit the windows head over as it does for a build whose rows all came out the same. It is the pass's take: it takes a route that is [`RouteState::Planned`] and leaves it [`RouteState::Taken`], or [`RouteState::Failed`] when the line cannot be written.
 pub fn stage_restamp(route: &mut Route, line: &[u8]) -> Result<(), Error> {
     route.require(RouteState::Planned)?;
     route.state = RouteState::Failed;
@@ -2128,11 +2128,9 @@ pub use tests::hook;
 mod tests {
     //! The windows writer's tests.
     //!
-    //! **Against the Python writer.** `tests/fixtures/make_windows_parts_fixtures.py` runs scripted passes through the Python writer and records what it leaves (its module docstring gives the fixture's form); [`sequence`] runs each script through this writer and holds every route, every byte count, every refusal, every deleted name, every head line, every file in the directory, the claim record and the counts lines to the record. What a fixture leaves out is what differs by design: the packed bytes of a part and a head file, so the `size` and `sha256` a head records for each ([`normalized`] replaces exactly those values), the figure of a part's `written` line, and the figure of a head's `changed` or `kept` line, since a head's length moves with the digits of the sizes it records. Those are held instead to the files themselves (every head's parts open under [`open_parts`] with their SHA-256, and every head file reads through [`read_head_line`]) and to this writer's own golden, `tests/golden/windows-parts/<sequence>.json`: each packed file's size and SHA-256 as this writer writes it, which `AMS_BLESS_GOLDEN=1` rewrites, so a change in the packed bytes, a `miniz_oxide` release's among them, shows as a diff.
+    //! **Against the recorded passes.** Each `tests/fixtures/windows-parts/<sequence>.json` is one tables directory taken through scripted passes over hand-made payloads. A pass has its `run`, the changes made to the directory `before` it, its `kind`, `build` or `restamp`, whether it is given up after its payloads are read (`abort`), each configuration's stamp, table digest and both payloads the kernel could write for it, `whole` for a base route and `delta` for a segment route, and `expect`, what a writer in Python left when the file was recorded. The files are kept as recorded, and a pass this writer is to take otherwise is edited by hand. [`sequence`] runs each script through this writer and holds every route, every byte count, every refusal, every deleted name, every head line, every file in the directory, the claim record and the counts lines to the record. What a fixture leaves out is what differs by design: the packed bytes of a part and a head file, so the `size` and `sha256` a head records for each ([`normalized`] replaces exactly those values), the figure of a part's `written` line, and the figure of a head's `changed` or `kept` line, since a head's length moves with the digits of the sizes it records. Those are held instead to the files themselves (every head's parts open under [`open_parts`] with their SHA-256, and every head file reads through [`read_head_line`]) and to this writer's own golden, `tests/golden/windows-parts/<sequence>.json`: each packed file's size and SHA-256 as this writer writes it, which `AMS_BLESS_GOLDEN=1` rewrites, so a change in the packed bytes, a `miniz_oxide` release's among them, shows as a diff.
     //!
     //! **Stopped writers.** [`hook`] is where the tests stop a writer at a [`Step`]: a stop panics out of the pass with no cleanup run, as a kill leaves the directory, and the tests then read the directory as a reader and as the next pass would.
-    //!
-    //! **The other direction.** `the_replay_the_environment_names` writes into a directory the environment names, for `engine/test_windows_parts.py`, which builds the mini fixture's tables with the Python writer, has this writer replay the same payloads, and then reads what it wrote with the Python readers and the kernel. With the variable unset the test does nothing.
 
     use std::io::Cursor;
     use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -2190,7 +2188,7 @@ mod tests {
     /// What a stopped writer panics with.
     struct Stopped;
 
-    /// `run_build._restamp_config` whole: a pass that reuses its tables, staged and committed.
+    /// A pass that reuses its tables, staged and committed.
     fn restamp_config(
         route: &mut Route,
         line: &[u8],
@@ -2261,12 +2259,8 @@ mod tests {
         let path = crate_directory()
             .join("tests/fixtures/windows-parts")
             .join(name);
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            panic!(
-                "{}: {error}; make_windows_parts_fixtures.py writes it",
-                path.display()
-            )
-        });
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let document: Value = serde_json::from_str(&text).expect("a fixture is JSON");
         assert_eq!(document["format"], "ams-windows-parts-fixture/1");
         document
@@ -2343,7 +2337,7 @@ mod tests {
         Ok(unpacked)
     }
 
-    /// The header of the gzip member `raw` opens with, through its name when it has one, as the fixture writer's `_gzip_header` takes it.
+    /// The header of the gzip member `raw` opens with, through its name when it has one, as the fixtures record it.
     fn gzip_header(raw: &[u8]) -> Option<&[u8]> {
         if raw.len() < 10 || raw[..3] != [0x1f, 0x8b, 8] {
             return None;
@@ -2512,7 +2506,7 @@ mod tests {
         );
     }
 
-    /// Runs one fixture's passes through this writer and holds each to what the Python writer did, as the module docstring says.
+    /// Runs one fixture's passes through this writer and holds each to what was recorded of it, as the module docstring says.
     fn sequence(name: &str) {
         let document = fixture(&format!("{name}.json"));
         let directory = scratch(name);
@@ -2749,7 +2743,7 @@ mod tests {
         );
     }
 
-    /// The constants, the names and the texts are the Python modules'.
+    /// The constants, the names and the texts are the ones recorded from the Python modules, which the Python readers hold too.
     #[test]
     fn the_constants_and_the_names_are_the_python_modules() {
         let document = fixture("refusals.json");
@@ -2931,7 +2925,7 @@ mod tests {
         }
     }
 
-    /// The fold is due, and forced, where `row_delta.fold_due` and `fold_forced` say it is.
+    /// The fold is due, and forced, where the recorded cases say it is.
     #[test]
     fn the_fold_is_due_where_the_python_says() {
         let document = fixture("refusals.json");
@@ -4110,7 +4104,7 @@ mod tests {
         assert_eq!(names(&directory), ["rows.0.base"]);
     }
 
-    /// Of two writers of one run racing for its fold, each for another output, one holds it. Writer A reads a claim record another run left and, before it makes this run's claim, writer B makes its own whole; A's claim then finds the run's name taken and answers from B's. Under `row_delta.claim_fold`'s read and rename both would hold it. The record names the holder for the Python writer, and the run's claim is one file, the earlier run's gone.
+    /// Of two writers of one run racing for its fold, each for another output, one holds it. Writer A reads a claim record another run left and, before it makes this run's claim, writer B makes its own whole; A's claim then finds the run's name taken and answers from B's. The record names the holder, and the run's claim is one file, the earlier run's gone.
     #[test]
     fn of_two_writers_racing_for_a_run_s_fold_one_holds_it() {
         let directory = scratch("claim-race");
@@ -4201,7 +4195,7 @@ mod tests {
         assert_eq!(raced.get(), Some(true));
     }
 
-    /// A claim record a Python writer of the run left decides the claim, and no claim of this writer's is made beside it; a record that does not parse, or that another run left, counts as none. A writer stopped once it has made the run's claim and before it writes the record still holds the fold against the writers here.
+    /// A claim record of the run decides the claim, and no claim of this writer's is made beside it; a record that does not parse, or that another run left, counts as none. A writer stopped once it has made the run's claim and before it writes the record still holds the fold against the writers here.
     #[test]
     fn a_claim_record_of_the_run_decides_the_claim() {
         let cycle = scratch("claim-record");
@@ -4267,7 +4261,7 @@ mod tests {
                 .claim("windows-default.tsv.gz", &counts)
                 .expect("claimed")
         );
-        // The writer that read the holder's claim wrote the record the holder did not, for a Python writer of the run to read.
+        // The writer that read the holder's claim wrote the record the holder did not.
         assert_eq!(
             std::fs::read_to_string(&record).expect("a record"),
             "{\"run\": \"run-1\", \"output\": \"windows-ss03.tsv.gz\"}\n"
@@ -4375,7 +4369,7 @@ mod tests {
         );
     }
 
-    /// What a head's stamps hold that `json.dumps` would write its own way is refused, so no head is written that the Python writer would write otherwise.
+    /// What a head's stamps hold that `json.dumps` would write its own way is refused, so every head is the text `json.dumps` gives.
     #[test]
     fn a_head_whose_stamps_hold_a_fraction_is_not_written() {
         let mut stamps = Map::new();
@@ -5292,82 +5286,5 @@ mod tests {
                 Some(("fp-2".to_owned(), rows_of(&grown())))
             );
         }
-    }
-
-    fn copy_directory(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).expect("makeable");
-        for name in names(from) {
-            std::fs::copy(from.join(&name), to.join(&name)).expect("copyable");
-        }
-    }
-
-    /// The other direction's half in this crate, as the module docstring says: under `AMS_WINDOWS_PARTS_REPLAY`, a directory holding `script.json`, it replays the script's passes, each configuration's payload read from the file the script names, into the script's `tables` directory, copies that directory after each pass under `passes/<number>`, makes the script's claims, and writes `done`. The script names each pass's routes as the Python writer took them, which this writer must take too, since a payload is the kernel's for one route.
-    #[test]
-    fn the_replay_the_environment_names() {
-        let Some(directory) = std::env::var_os("AMS_WINDOWS_PARTS_REPLAY") else {
-            return;
-        };
-        let directory = PathBuf::from(directory);
-        let script: Value = serde_json::from_slice(
-            &std::fs::read(directory.join("script.json")).expect("a script"),
-        )
-        .expect("a script is JSON");
-        let tables = directory.join(text_of(&script["tables"]));
-        let cycle = directory.join(text_of(&script["cycle"]));
-        std::fs::create_dir_all(&tables).expect("makeable");
-        let counts = Counts::from_env();
-        let cap = usize::try_from(count_of(&script["cap"])).expect("a cap");
-        for (number, pass) in script["passes"]
-            .as_array()
-            .expect("passes")
-            .iter()
-            .enumerate()
-        {
-            let entries = pass["configs"].as_array().expect("entries");
-            let mut claims = FoldClaims::new(&cycle, pass["run"].as_str());
-            let mut routes: Vec<Route> = entries
-                .iter()
-                .map(|entry| route_of(&tables, text_of(&entry["config"])).expect("a route"))
-                .collect();
-            claim_folds(&mut routes, &mut claims, cap, &counts).expect("claimed");
-            for (entry, route) in entries.iter().zip(&mut routes) {
-                let label = format!("pass {number}, {}", route.config);
-                assert_eq!(json!(route.kind.name()), entry["route"], "{label}");
-                assert_eq!(
-                    json!(route.reason.map_or("", BaseReason::name)),
-                    entry["reason"],
-                    "{label}"
-                );
-                let payload =
-                    File::open(directory.join(text_of(&entry["payload"]))).expect("a payload");
-                let taken = take_windows(
-                    &mut BufReader::with_capacity(1 << 20, payload),
-                    route,
-                    &counts,
-                )
-                .expect("taken");
-                assert_eq!(json!(taken.received), entry["received"], "{label}");
-            }
-            for (entry, route) in entries.iter().zip(&mut routes) {
-                pack_config(
-                    route,
-                    text_of(&entry["inputs"]),
-                    text_of(&entry["digest"]),
-                    &counts,
-                )
-                .expect("committed");
-            }
-            copy_directory(&tables, &directory.join("passes").join(number.to_string()));
-        }
-        for claim in script["claims"].as_array().expect("claims") {
-            let holds = FoldClaims::new(
-                &directory.join(text_of(&claim["cycle"])),
-                claim["run"].as_str(),
-            )
-            .claim(text_of(&claim["output"]), &counts)
-            .expect("claimed");
-            assert_eq!(json!(holds), claim["holds"], "{claim}");
-        }
-        std::fs::write(directory.join("done"), b"").expect("writable");
     }
 }

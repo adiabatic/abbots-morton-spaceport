@@ -1,4 +1,4 @@
-//! A settlement configuration's tables as the glyph chain reads them from a build directory: its windows head, its head file and its join table, which `run_build.build_tables` leaves and `table.read_windows_head` and `table.read_join_tsv` read back.
+//! A settlement configuration's tables as the glyph chain reads them from a build directory: its windows head, its head file and its join table, which a table build leaves ([`crate::table_build`]) and `table.read_windows_head` and `table.read_join_tsv` read back.
 //!
 //! **The windows head** (`table.windows_head_path`) is the segment format's head (`row_delta.Head.document`): one JSON object with exactly the fields `format` (`ams-row-delta-head/1`), `output` (the head's file name less `.head`), `generation` and `content` (counts), `stamps`, `base` and `segments` (each part exactly `row_delta.Part.document`'s fields, named for the output and the generation) and `merge`, which must be `key`. Its stamps must hold `inputs`, the build's stamp, which must be the one the caller names, and `head_file`, exactly `{"name", "size", "sha256"}`. The parts themselves are not read: the glyph chain reads no window row.
 //!
