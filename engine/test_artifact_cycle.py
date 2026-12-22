@@ -5611,7 +5611,7 @@ def test_do_run_build_settles_a_green_only_while_the_build_directory_is_its_chil
             with build_lock.writing(build_out, "the child"):
                 _write_pass_summaries(files)
             if since == "a copy":
-                with build_lock.reading(build_out, "a copy"):
+                with build_lock.reading(build_out):
                     pass
             elif since in ("a build running", "a build killed"):
                 another_build()
@@ -5638,6 +5638,64 @@ def test_do_run_build_settles_a_green_only_while_the_build_directory_is_its_chil
     else:
         assert green_record.artifacts_replaced(record)
         assert "green not recorded" in capsys.readouterr().out
+
+
+def test_a_cycle_whose_build_another_run_deletes_says_so_and_leaves_the_records(monkeypatch, tmp_path):
+    """A hand build that waited behind the cycle's child begins as the child ends and deletes its summaries, which says nothing against the child's build."""
+    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
+    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
+    green = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
+    ac.record_green(green, "fp-live", files={})
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setenv(ct.CYCLE_RUN_ENV, "ours")
+    before = green.read_bytes()
+
+    def child(name, argv, **kwargs):
+        with build_lock.writing(cycle_paths.BUILD_OUT, "the child"):
+            _write_pass_summaries(files)
+        with monkeypatch.context() as by_hand:
+            by_hand.delenv(ct.CYCLE_RUN_ENV)
+            with build_lock.writing(cycle_paths.BUILD_OUT, "a full build"):
+                files["pipeline"].unlink()
+        return _step(name)
+
+    gate = ac._do_run_build(
+        ac.CycleReport(),
+        spawn=child,
+        emit=ac._Emitter(),
+        registry=ac._ChildRegistry(),
+        record=True,
+        fingerprint="fp-live",
+    )
+    assert gate is not None and not gate.ok and gate.status == ct.OVERTAKEN_STATUS
+    assert "another run took engine/out/build" in gate.failures[0]
+    assert green.read_bytes() == before
+
+
+def test_the_child_s_summaries_are_read_while_no_other_run_can_write(monkeypatch, tmp_path):
+    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
+    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
+    read = ac._summary_object
+    held: list[bool] = []
+
+    def reading(path):
+        with build_lock.lock_path(cycle_paths.BUILD_OUT).open("a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(False)
+            except BlockingIOError:
+                held.append(True)
+        return read(path)
+
+    monkeypatch.setattr(ac, "_summary_object", reading)
+
+    def child(name, argv, **kwargs):
+        _write_pass_summaries(files)
+        return _step(name)
+
+    ac._do_run_build(ac.CycleReport(), spawn=child, emit=ac._Emitter(), registry=ac._ChildRegistry())
+    assert held == [True] * len(files)
 
 
 @pytest.mark.parametrize("gates_only", [False, True])

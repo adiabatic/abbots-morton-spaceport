@@ -32,12 +32,13 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.pipeline import table
+from engine.pipeline import build_lock, table
 from engine.review import snapshot_exec
-from engine.tools import sweep_binary
+from engine.tools import cycle_paths, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BUILD_DIR = REPO_ROOT / "engine" / "out" / "build"
@@ -336,6 +337,13 @@ def git_facts(repo_root: Path = REPO_ROOT) -> dict:
     return {"commit": commit, "digest": digest if isinstance(digest, str) else None}
 
 
+def reading(tables_dir: Path) -> AbstractContextManager[None]:
+    """Hold the lock on the build directory as one of its readers (`build_lock.reading`) while the files of the build in `tables_dir` are read, so all of them are one run's. A build in any other directory has no lock: no run that takes one writes there."""
+    if Path(tables_dir).resolve() != cycle_paths.BUILD_OUT.resolve():
+        return nullcontext()
+    return build_lock.reading(tables_dir)
+
+
 def tables_stamp(tables_dir: Path, configs: Sequence[str] = SETTLED_CONFIGS) -> str | None:
     """The tables' stamp of the build in `tables_dir`: the `inputs` stamp every configuration's windows head records, or None when a head or the head file it records does not read (`table.read_head_line`), as after a table build that stopped once its kernel had started, when two disagree, or when it is the stamp of sources no fingerprint names (`table.UNNAMED_INPUTS`). The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
     stamps: set[object] = set()
@@ -382,10 +390,11 @@ def main(argv: list[str] | None = None) -> None:
         if args.command == "take":
             from engine.review import settled_build
 
-            refusal = settled_build.refusal(args.tables)
-            if refusal is not None:
-                raise SnapshotError(f"a snapshot would take the files of no one green build: {refusal}")
-            snapshot = take(args.tables, args.home)
+            with reading(args.tables):
+                refusal = settled_build.refusal(args.tables)
+                if refusal is not None:
+                    raise SnapshotError(f"a snapshot would take the files of no one green build: {refusal}")
+                snapshot = take(args.tables, args.home)
             print("\n".join(describe(snapshot)))
             return
         directory = current(args.home)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -131,7 +132,7 @@ def test_a_run_that_waits_says_so_once_and_one_that_does_not_says_nothing(tmp_pa
     entered = threading.Event()
 
     def second() -> None:
-        with build_lock.reading(build_out, "a copy"):
+        with build_lock.reading(build_out):
             entered.set()
 
     with build_lock.writing(build_out, "a --kern-only pass"):
@@ -162,6 +163,87 @@ def test_a_lock_file_that_does_not_read_is_waited_for_all_the_same(tmp_path, cap
     assert f"[warn] waiting for another run to finish with {build_out}\n" in capsys.readouterr().out
 
 
+def test_readers_hold_it_together_and_a_writer_waits_for_them(tmp_path, capsys):
+    build_out = tmp_path / "build"
+    entered = threading.Event()
+
+    def write() -> None:
+        with build_lock.writing(build_out, "a full build"):
+            entered.set()
+
+    waiter = threading.Thread(target=write, daemon=True)
+    with build_lock.reading(build_out):
+        with build_lock.reading(build_out):
+            assert capsys.readouterr().out == ""
+            waiter.start()
+            said: list[str] = []
+            until(lambda: said.append(capsys.readouterr().out) or "[phase]" in "".join(said), "line")
+        assert not entered.wait(0.3)
+    assert entered.wait(LIMIT)
+    waiter.join(LIMIT)
+    assert "".join(said).startswith(f"[warn] waiting for the runs that read {build_out} to finish with it\n")
+
+
+def test_a_run_that_waited_for_a_file_since_deleted_waits_for_the_one_in_its_place(tmp_path, monkeypatch):
+    """The file is deleted while one build holds it and a second waits, and a third takes the one made in its place. The second goes in only after the third."""
+    build_out = tmp_path / "build"
+    waiting, entered = threading.Event(), threading.Event()
+    waits: list[str] = []
+    monkeypatch.setattr(build_lock.console, "warn", lambda line: (waits.append(line), waiting.set()))
+
+    def second() -> None:
+        with build_lock.writing(build_out, "the second"):
+            entered.set()
+
+    waiter = threading.Thread(target=second, daemon=True)
+    with contextlib.ExitStack() as third:
+        with build_lock.writing(build_out, "the first"):
+            waiter.start()
+            assert waiting.wait(LIMIT)
+            build_lock.lock_path(build_out).unlink()
+            third.enter_context(build_lock.writing(build_out, "the third"))
+            waiting.clear()
+        assert waiting.wait(LIMIT) and not entered.wait(0.3)
+        assert "the first" in waits[0] and "the third" in waits[1]
+    assert entered.wait(LIMIT)
+    waiter.join(LIMIT)
+
+
+def test_a_full_disk_takes_nothing_from_a_run_that_has_finished(tmp_path, monkeypatch):
+    build_out = tmp_path / "build"
+    with build_lock.writing(build_out, "a full build"):
+
+        def full(*_args) -> int:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        monkeypatch.setattr(build_lock.os, "pwrite", full)
+    monkeypatch.undo()
+    assert free(build_out)
+    with build_lock.after(build_out, "ours") as own:
+        assert not own
+
+
+def test_a_writer_killed_as_it_records_itself_leaves_no_empty_file(tmp_path, monkeypatch):
+    """The record is written before the file is cut to its length, so what stands in between holds the writer or does not read, and is no cycle's either way."""
+    build_out = tmp_path / "build"
+    monkeypatch.setenv(CYCLE_RUN_ENV, "ours, by a name longer than any other")
+    with build_lock.writing(build_out, "a full build"):
+        pass
+    monkeypatch.delenv(CYCLE_RUN_ENV)
+
+    def killed(*_args) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(build_lock.os, "ftruncate", killed)
+    with pytest.raises(KeyboardInterrupt):
+        with build_lock.writing(build_out, "by hand"):
+            pytest.fail("the run began")
+    monkeypatch.undo()
+    assert build_lock.lock_path(build_out).stat().st_size
+    with build_lock.after(build_out, "ours, by a name longer than any other") as own:
+        assert not own
+
+
 class TestAfter:
     """What the cycle's run `ours` is answered once its child has exited."""
 
@@ -174,7 +256,7 @@ class TestAfter:
         return tmp_path / "build"
 
     def test_the_directory_is_the_child_s_and_stays_so_while_it_settles(self, build_out):
-        with build_lock.reading(build_out, "a copy"):
+        with build_lock.reading(build_out):
             pass
         with build_lock.after(build_out, "ours") as own:
             assert own and not free(build_out)
@@ -189,26 +271,28 @@ class TestAfter:
         with build_lock.after(build_out, "ours") as own:
             assert not own
 
-    def test_a_copy_is_waited_out_within_a_limit(self, build_out, monkeypatch):
+    def test_a_reader_is_not_waited_for(self, build_out):
+        with build_lock.reading(build_out):
+            began = time.monotonic()
+            with build_lock.after(build_out, "ours") as own:
+                assert own
+            assert time.monotonic() - began < build_lock.SETTLE_SECONDS / 2
+
+    def test_a_writer_that_has_not_recorded_itself_is_waited_for_within_a_limit(self, build_out, monkeypatch):
         monkeypatch.setattr(build_lock, "SETTLE_SECONDS", 0.2)
-        with build_lock.reading(build_out, "a copy"):
+        with build_lock.lock_path(build_out).open("a") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
             with build_lock.after(build_out, "ours") as own:
                 assert not own
-        monkeypatch.setattr(build_lock, "SETTLE_SECONDS", LIMIT)
-        copying = threading.Event()
 
-        def copy() -> None:
-            with build_lock.reading(build_out, "a copy"):
-                copying.set()
-                time.sleep(0.2)
-
-        thread = threading.Thread(target=copy)
-        thread.start()
-        assert copying.wait(LIMIT)
+    @pytest.mark.parametrize("text", ["", '{"writer": {"run": "ours"'])
+    def test_a_file_that_does_not_say_who_wrote_last_is_no_cycle_s(self, build_out, text):
+        """As a writer killed between two halves of its record, or on a full disk, leaves it."""
+        build_lock.lock_path(build_out).write_text(text)
         with build_lock.after(build_out, "ours") as own:
-            assert own
-        thread.join()
+            assert not own
 
     def test_a_directory_no_run_has_taken_is_no_other_run_s(self, tmp_path):
-        with build_lock.after(tmp_path / "never", "ours") as own:
-            assert own
+        for _again in range(2):
+            with build_lock.after(tmp_path / "never", "ours") as own:
+                assert own

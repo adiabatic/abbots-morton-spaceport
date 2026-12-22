@@ -654,17 +654,19 @@ def run(
                 refusal = match_refusal(manifest, tables) or accept_sweep.refusal(manifest, swept)
                 if refusal is not None:
                     raise Refused(refusal)
-            written = accept_apply(
-                spec=spec,
-                store=store,
-                corpus=corpus,
-                tables=tables,
-                home=home,
-                pointer=pointer,
-                retake=retake,
-                swept=swept,
-                checked=checked,
-            )
+            # No run replaces a file of the build while the take reads it; the binary compares the build with the one checked above once more.
+            with snapshot.reading(tables):
+                written = accept_apply(
+                    spec=spec,
+                    store=store,
+                    corpus=corpus,
+                    tables=tables,
+                    home=home,
+                    pointer=pointer,
+                    retake=retake,
+                    swept=swept,
+                    checked=checked,
+                )
     except LockBusy:
         message = store_guards.pass_refusal(store)
     except PartlyWritten as written:

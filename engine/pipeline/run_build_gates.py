@@ -630,7 +630,10 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.conform_only:
-        run_conform_only(args.conform_max_length, jobs, started)
+        from engine.tools import cycle_paths
+
+        with build_lock.reading(cycle_paths.BUILD_OUT):
+            run_conform_only(args.conform_max_length, jobs, time.perf_counter())
         return
 
     with build_lock.writing(run_build.OUT_DIR, "a full build") as lock:

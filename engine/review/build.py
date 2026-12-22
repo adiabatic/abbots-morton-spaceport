@@ -911,14 +911,15 @@ def main(argv: list[str] | None = None) -> None:
                     file=sys.stderr,
                 )
             accepted = named.directory
-        manifest = build_table_diff(
-            args.out,
-            accepted,
-            args.new_dir,
-            batch_size=args.batch_size,
-            sweep_path=REPO_ROOT / sweep_record.RECORD_RELATIVE,
-            scan_threads=args.scan_threads,
-        )
+        with snapshot.reading(args.new_dir):
+            manifest = build_table_diff(
+                args.out,
+                accepted,
+                args.new_dir,
+                batch_size=args.batch_size,
+                sweep_path=REPO_ROOT / sweep_record.RECORD_RELATIVE,
+                scan_threads=args.scan_threads,
+            )
     except snapshot.SnapshotError as error:
         raise SystemExit(f"review.build: {error}") from None
     except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:

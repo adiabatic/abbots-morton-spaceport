@@ -4,6 +4,7 @@ No test here reads the live corpus. The sweep binary builds the corpus, checks t
 """
 
 import copy
+import fcntl
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fingerprint
+from engine.pipeline import build_lock, fingerprint
 from engine.review import shards
 from engine.review import build as review_build
 from engine.review.build import (
@@ -24,6 +25,7 @@ from engine.review.build import (
     check_shards,
     check_unit,
 )
+from engine.tools import cycle_paths
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = REPO_ROOT / "engine" / "review" / "fixtures"
@@ -518,3 +520,27 @@ def test_a_build_against_the_current_snapshot_ends_on_one_line_when_current_name
     )
     review_build.main(["--out", str(tmp_path / "out")])
     assert built == [None]
+
+
+def test_the_corpus_is_built_while_no_run_can_write_the_build(monkeypatch, tmp_path):
+    from engine.review import snapshot
+
+    held: list[bool] = []
+    monkeypatch.setattr(cycle_paths, "BUILD_OUT", tmp_path / "build")
+    monkeypatch.setattr(snapshot, "read_current", lambda *_: snapshot.Current(None, None))
+
+    def built(*_args, **_named):
+        with build_lock.lock_path(tmp_path / "build").open("a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(False)
+            except BlockingIOError:
+                held.append(True)
+        # The conformance sweep of the same cycle reads beside it.
+        with build_lock.reading(tmp_path / "build"):
+            return {"totals": {"units": 0, "rows": 0, "batches": 0}}
+
+    monkeypatch.setattr(review_build, "build_table_diff", built)
+    review_build.main(["--out", str(tmp_path / "out"), "--new", str(tmp_path / "build")])
+    review_build.main(["--out", str(tmp_path / "out"), "--new", str(tmp_path / "elsewhere")])
+    assert held[0] is True and not build_lock.lock_path(tmp_path / "elsewhere").exists()

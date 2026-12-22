@@ -1225,13 +1225,27 @@ def test_conform_only_records_its_own_green(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
     monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
     monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
-    monkeypatch.setattr(
-        run_build_gates, "run_font_conformance", lambda max_length, jobs: {"pass": True, "divergences": 0}
-    )
+    held: list[bool] = []
+
+    def writes_now() -> bool:
+        with build_lock.lock_path(cycle_paths.BUILD_OUT).open("a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return True
+
+    def swept(max_length, jobs):
+        held.append(not writes_now())
+        with build_lock.reading(cycle_paths.BUILD_OUT):
+            return {"pass": True, "divergences": 0}
+
+    monkeypatch.setattr(run_build_gates, "run_font_conformance", swept)
     run_build_gates.main(["--conform-only"])
     record = ac.read_green_record(store)
     assert record is not None
     assert record["fingerprint"] == "fp-conform"
+    assert held == [True] and writes_now()
 
 
 @pytest.mark.parametrize("passed", [True, False])

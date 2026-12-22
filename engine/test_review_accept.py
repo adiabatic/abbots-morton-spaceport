@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.pipeline import fingerprint, fixtures, table_build_exec
+from engine.pipeline import build_lock, fingerprint, fixtures, table_build_exec
 from engine.review import accept, accept_sweep, snapshot, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -361,6 +361,30 @@ def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo
     with pytest.raises(SystemExit, match=UNSETTLED[how]):
         snapshot.main(["take", "--tables", str(tables), "--home", str(repo / "home")])
     assert snapshot.current(repo / "home") is None
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build, monkeypatch, by_hand):
+    tables = green_build[0]
+    held: list[bool] = []
+    where, name = (snapshot, "take") if by_hand else (accept, "accept_apply")
+    real = getattr(where, name)
+
+    def taking(*args, **named):
+        with build_lock.lock_path(tables).open("a") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(False)
+            except BlockingIOError:
+                held.append(True)
+        return real(*args, **({"spec": SPEC} | named))
+
+    monkeypatch.setattr(where, name, taking)
+    if by_hand:
+        snapshot.main(["take", "--tables", str(tables), "--home", str(repo / "home")])
+    else:
+        assert _run(repo, tables, apply=True, retake=True, stamped=lambda _tables: True) == 0
+    assert held == [True] and snapshot.current(repo / "home") is not None
 
 
 @pytest.mark.parametrize("apply", [False, True])
