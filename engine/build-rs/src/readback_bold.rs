@@ -1,6 +1,6 @@
 //! Read-back of Bold against Regular, of the boundary glyphs' ink, and of the glyph-facts sidecar against the glyph order ([`crate::readback`]).
 //!
-//! Bold holds Regular's layout tables and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every glyph as Regular's outline with each filled run widened by the overstrike to the right. An outline is compared as horizontal bands, each with its filled x intervals ([`filled_bands`]): the outline's own y coordinates cut it into bands, and the nonzero winding of the vertical edges at a band's middle gives the intervals; Regular's are widened ([`overstruck`]), and runs of adjacent bands with equal intervals are joined ([`coalesced`]), so outlines cut at different y coordinates compare alike. A boundary glyph's ink is the bounds of its outline's points ([`bounds`]), which no pixel outline draws with a curve.
+//! Bold holds Regular's layout tables and cmap byte for byte, its `usMaxContext`, glyph order and advances, and draws every glyph as Regular's outline with each filled run widened by the overstrike to the right. An outline is compared as horizontal bands, each with its filled x intervals ([`filled_bands`]): the outline's own y coordinates cut it into bands, and the nonzero winding of the vertical edges at a band's middle gives the intervals, of which one with no width is no ink and is left out; Regular's are widened ([`overstruck`]), and runs of adjacent bands with equal intervals are joined ([`coalesced`]), so outlines cut at different y coordinates compare alike. A boundary glyph's ink is the bounds of its outline's points ([`bounds`]), which no pixel outline draws with a curve.
 
 use crate::cff::{Cff, PathOp};
 use crate::otf::{self, Sfnt};
@@ -116,7 +116,7 @@ pub fn filled_bands(name: &str, ops: &[PathOp]) -> Result<Vec<Band>, String> {
             winding += direction;
             if before == 0 && winding != 0 {
                 left = x;
-            } else if before != 0 && winding == 0 {
+            } else if before != 0 && winding == 0 && left < x {
                 intervals.push((left, x));
             }
         }
@@ -313,6 +313,27 @@ mod tests {
             coalesced(filled_bands("g", &stacked).unwrap()),
             [(0, 100, vec![(0, 50)])]
         );
+    }
+
+    /// A path that retraces its own vertical line fills nothing, so widening it gives no ink, by itself or against a square's edge.
+    #[test]
+    fn a_retraced_line_is_no_ink_to_widen() {
+        let line = |x: i64| {
+            vec![
+                PathOp::MoveTo((x, 0)),
+                PathOp::LineTo((x, 50)),
+                PathOp::ClosePath,
+            ]
+        };
+        let bands = filled_bands("g", &line(0)).unwrap();
+        assert_eq!(bands, [(0, 50, vec![])]);
+        assert_eq!(coalesced(overstruck(bands, 25)), []);
+        for x in [0, 25, 50, 100] {
+            let mut ops = line(x);
+            ops.extend(square(0, 0, 50));
+            let bands = filled_bands("g", &ops).unwrap();
+            assert_eq!(overstruck(bands, 25), [(0, 50, vec![(0, 75)])], "{x}");
+        }
     }
 
     /// A diagonal line and a curve are named as Python names them.
