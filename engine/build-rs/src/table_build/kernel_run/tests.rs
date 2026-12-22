@@ -104,60 +104,22 @@ fn a_failure_of_the_run_s_own_is_a_kill_only_of_a_kernel_that_stays() {
     }
 }
 
-/// The judgment of a run of `build-tables` whose ends are `gathered`, and for which an exit that says `disagreement` is a finding.
+/// The judgment of a run of `build-tables` whose ends are `gathered`, and for which the status [`FOUND`] is a finding.
 fn judged(gathered: Gathered, watch: &Watch) -> Result<Ended, Failure> {
     came_to(
         gathered,
         "build-tables",
-        &["disagreement"],
+        true,
         &["ams-kernel".to_owned(), "build-tables".to_owned()],
         watch,
     )
-}
-
-/// A phrase counts where the kernel says it and not where it repeats an argument that holds it, whole, after its flag, or quoted.
-#[test]
-fn a_phrase_of_an_argument_is_no_finding() {
-    let arguments = [
-        "/k/ams-kernel",
-        "replay-emitted",
-        "/a disagreement/tables",
-        "--table=/a disagreement/tables/settlement-ss03.tsv",
-        "--order=/b \"disagreement\"/order",
-        "/c disagreement",
-        "--context=/c disagreement disagreement",
-    ]
-    .map(str::to_owned);
-    let found = |errors: &str| finds(errors, &["disagreement"], &arguments);
-    for errors in [
-        "",
-        "ams-kernel: /a disagreement/tables: no such directory",
-        "ams-kernel: /a disagreement/tables/joins-ss03.tsv: too short",
-        "ams-kernel: /a disagreement/tables/settlement-ss03.tsv: too short",
-        "ams-kernel: --table=/a disagreement/tables/settlement-ss03.tsv: too short",
-        "ams-kernel: \"/b \\\"disagreement\\\"/order\": too short",
-        "ams-kernel: \"/b \\\"disagreement\\\"/order.part\": too short",
-        // The longer of two arguments that begin alike.
-        "ams-kernel: /c disagreement disagreement: too short",
-        // What stood on either side of an argument makes no phrase.
-        "disagree/a disagreement/tablesment",
-    ] {
-        assert!(!found(errors), "{errors}");
-    }
-    for errors in [
-        "1 disagreement(s)",
-        "ams-kernel: /a disagreement/tables: default: 1 disagreement(s)",
-        "ams-kernel: /another disagreement/tables: too short",
-    ] {
-        assert!(found(errors), "{errors}");
-    }
 }
 
 /// A finding is the kernel's own exit over everything it was given: one the run killed, one whose feeder or output failed and one whose wait failed found nothing.
 #[test]
 fn a_finding_is_none_of_a_run_that_went_wrong() {
     let found = || Gathered {
-        exited: Some((1, 1, None)),
+        exited: Some((FOUND, 1, None)),
         stderr: Some(b"a disagreement\n".to_vec()),
         ..Gathered::default()
     };
@@ -169,7 +131,7 @@ fn a_finding_is_none_of_a_run_that_went_wrong() {
         assert_eq!(
             finding(gathered),
             Err(Failure::Error(
-                "the kernel exited 1 on build-tables: a disagreement (and no space)".to_owned()
+                "the kernel exited 3 on build-tables: a disagreement (and no space)".to_owned()
             ))
         );
     }

@@ -19,7 +19,7 @@
 //!
 //! # The run
 //!
-//! Every configuration's head and head file are read first and held to their form, the stamp and each other ([`crate::tables::read_gate_table`]); a table the build never committed fails the run there. So does a settlement table (`settlement-<config>.tsv`) that does not hold the head line's rules, byte for byte as the kernel writes them: the kernels read the rules from it and hold it to no hash, and only the replay holds their outcomes to anything, so an outcome edited there alone would pass every check of a run whose replay has no text to walk. It must still be the same file, unwritten since, when a summary is about to be written ([`Gates::unmoved`]). Then two sequences run at once:
+//! Every configuration's head and head file are read first and held to their form, the stamp and each other ([`crate::tables::read_gate_table`]); a table the build never committed fails the run there. The kernels read the rules from the settlement tables (`settlement-<config>.tsv`), and each is told the hash of the ones its head lines hold (`--settlement-sha256=`), so that one refuses a table of any other bytes before it checks anything: only the replay holds the rules' outcomes to anything, and a run whose replay has no text to walk would otherwise pass one edited there. Two sequences run at once:
 //!
 //! 1. **The replay**, over the texts [`narrow::families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. With `every_set`, a second kernel then replays the combinations of the sets that no configuration is (`--rules=every-set`): it settles each one's texts by the dump, with the sets on, and holds them to the one table, over the texts that name a letter each of its sets changes, since a smaller combination answers for the rest. The record names those combinations, and one that names others is no base for a narrowed walk. **The witnesses** follow a replay that found nothing, that table's certificates among them: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
 //! 2. **The walks**, one a table, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of the tables. The first in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it, and in a whole build its kernel's peaks ([`crate::run_build`]).
@@ -69,7 +69,7 @@ use crate::table_build::ask::{self, Input, Question, Reply};
 use crate::table_build::watch::{self, Failure, Watch};
 use crate::table_build::{self, Lines, Peaks, REQUEST_LIMIT};
 use crate::tables::{self, GateTable, TablePaths};
-use crate::windows_parts::{self, FileId, INPUTS_STAMP};
+use crate::windows_parts::{self, INPUTS_STAMP};
 use request::Request;
 
 pub const ANSWER_FORMAT: &str = "ams-table-gates/1";
@@ -78,9 +78,6 @@ pub const PLAN_FORMAT: &str = "ams-table-gates-plan/1";
 pub const REPLAY_SUMMARY: &str = "replay_summary.json";
 pub const WITNESS_SUMMARY: &str = "witness_summary.json";
 pub const EMITTED_SUMMARY: &str = "emitted_order_summary.json";
-/// The phrases of a replay's findings, a walk's and none.
-const REPLAY_FINDINGS: &[&str] = &["replay disagreement", "the engine refused the window"];
-const WALK_FINDINGS: &[&str] = &["shipped-order disagreement"];
 /// How many failures `witness_summary.json` lists across configurations.
 const LISTED_FAILURES: usize = 50;
 
@@ -230,18 +227,6 @@ pub fn table_paths(directory: &Path, config: &str) -> TablePaths {
 /// The settlement table of one configuration.
 fn settlement_table(directory: &Path, config: &str) -> PathBuf {
     directory.join(format!("settlement-{config}.tsv"))
-}
-
-/// Holds the settlement table at `path` to the rules of its head line, `table`, and returns which file it is.
-fn held_settlement(path: &Path, table: &GateTable) -> Result<FileId, String> {
-    let (digest, file) = windows_parts::hashed_file(path).map_err(|error| error.to_string())?;
-    if digest == table.settlement {
-        return Ok(file);
-    }
-    Err(format!(
-        "{} does not hold the rules its configuration's head line holds: it was written over since the build wrote both",
-        path.display()
-    ))
 }
 
 /// Holds the run to the rule of the module docstring's **The request**, over the request at `request_name`.
@@ -499,8 +484,6 @@ pub struct Gates<'a> {
     combinations: Vec<Combination>,
     /// In the order of the request's tables.
     tables: Vec<GateTable>,
-    /// Each table's settlement table, and which file it was when it was held to its head line.
-    settlements: Vec<(PathBuf, FileId)>,
     watch: &'a Watch,
     log: &'a Log,
     placed: Placed<'a>,
@@ -710,13 +693,17 @@ impl<'a> Gates<'a> {
         };
         drop(index);
         let tables = tables()?;
-        let directory = Path::new(&request.directory);
-        let settlements =
-            table_build::each(request.tables.iter().zip(&tables), |(config, table)| {
-                let path = settlement_table(directory, config);
-                let file = held_settlement(&path, table)?;
-                Ok((path, file))
-            })?;
+        // A kernel that opened a pipe here would wait for a writer until its limit.
+        for config in &request.tables {
+            let path = settlement_table(Path::new(&request.directory), config);
+            let at = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
+            if !std::fs::metadata(&path)
+                .map_err(|error| at(&error))?
+                .is_file()
+            {
+                return Err(at(&"not a regular file").into());
+            }
+        }
         Ok(Self {
             request,
             spec,
@@ -724,24 +711,19 @@ impl<'a> Gates<'a> {
             closure,
             combinations,
             tables,
-            settlements,
             watch,
             log,
             placed,
         })
     }
 
-    /// Fails once a settlement table is another file than the one held to its head line, or was written since: a kernel may have read the rules of either.
-    fn unmoved(&self) -> Result<(), String> {
-        for (path, file) in &self.settlements {
-            if FileId::at(path).map_err(|error| error.to_string())? != Some(*file) {
-                return Err(format!(
-                    "{} was written over while the gates ran, so what they checked is not known",
-                    path.display()
-                ));
-            }
-        }
-        Ok(())
+    /// The flag that has a kernel refuse a settlement table of `config` that does not hold its head line's rules, byte for byte.
+    fn held(&self, config: &str) -> String {
+        let mut tables = self.request.tables.iter().zip(&self.tables);
+        let (_, table) = tables
+            .find(|(named, _)| *named == config)
+            .expect("a table of the request");
+        format!("--settlement-sha256={config}={}", table.settlement)
     }
 
     fn imports(&self) -> String {
@@ -829,7 +811,7 @@ impl<'a> Gates<'a> {
             limits: self.request.seconds.limits(kernel),
             allocator: false,
             timings: true,
-            findings: &[],
+            finds: false,
         }
     }
 
@@ -899,19 +881,18 @@ impl<'a> Gates<'a> {
         Ok(())
     }
 
-    /// Holds one configuration's replay counts to how many texts a walk of `families`, and of a combination's `groups`, takes and leaves out ([`narrow::Symbols::split`]). Any walk meets a text and settles a window. Which texts it took is the kernel's word.
+    /// Holds one configuration's replay counts to how many texts a walk of the ones that name a rune of each of `groups` takes and leaves out ([`narrow::Symbols::split`]). Any walk meets a text and settles a window. Which texts it took is the kernel's word.
     fn counted_texts(
         &self,
         config: &str,
         counts: &[(&'static str, u64)],
-        families: Option<&[String]>,
-        groups: &[Vec<String>],
+        groups: &[&[String]],
     ) -> Result<(), String> {
         let [(_, texts), (_, windows), (_, skipped)] = *counts else {
             unreachable!("three counts were read")
         };
         let longest = self.request.max_length;
-        let split = self.symbols.split(longest, families, groups);
+        let split = self.symbols.split(longest, groups);
         // A combination may have no text of its own among the families', and a longest text shorter than its sets are many has none at all.
         let empty = !groups.is_empty() && texts == 0 && windows == 0;
         if (empty || (texts > 0 && windows > 0)) && split == Some((texts, skipped)) {
@@ -923,7 +904,11 @@ impl<'a> Gates<'a> {
         );
         Err(format!(
             "replay-strings answered {config} with texts={texts} windows={windows} skipped={skipped} on a {} walk, over {} symbols up to length {}, which come to {wanted}",
-            families.map_or("full", |_| "narrowed"),
+            if groups.is_empty() {
+                "full"
+            } else {
+                "narrowed"
+            },
             self.symbols.count(),
             self.request.max_length
         ))
@@ -953,7 +938,7 @@ impl<'a> Gates<'a> {
         };
         let question = Question {
             allocator: true,
-            findings: REPLAY_FINDINGS,
+            finds: true,
             ..self.question(VERB, request.seconds.replay)
         };
         let arguments = |paths: &[String]| {
@@ -964,8 +949,12 @@ impl<'a> Gates<'a> {
                 format!("--max-length={}", request.max_length),
                 format!("--threads={}", request.threads.replay),
             ];
-            if matches!(replayed, Replayed::Combinations) {
-                words.push(format!("--rules={EVERY_SET}"));
+            words.push("--answer-groups".to_owned());
+            match replayed {
+                Replayed::Configs => words.extend(configs.iter().map(|config| self.held(config))),
+                Replayed::Combinations => {
+                    words.extend([format!("--rules={EVERY_SET}"), self.held(EVERY_SET)]);
+                }
             }
             words.extend(request.modes.iter().cloned());
             words.extend(families.map(|families| format!("--families={}", families.join(","))));
@@ -982,13 +971,27 @@ impl<'a> Gates<'a> {
         let answers = ask::json_lines(
             VERB,
             &answer.stdout,
-            &["config", "texts", "windows", "skipped"],
+            &["config", "texts", "windows", "skipped", "symbols", "groups"],
         )?;
         answered_for(VERB, &answers, &configs)?;
         let mut counted = Vec::new();
         for ((config, groups), members) in configs.iter().zip(groups).zip(&answers) {
             let counts = counts_of(VERB, members, &names)?;
-            self.counted_texts(config, &counts, families, groups)?;
+            let groups: Vec<&[String]> = groups.iter().map(Vec::as_slice).chain(families).collect();
+            let read = (&members["symbols"], &members["groups"]);
+            if Some(read)
+                != self
+                    .symbols
+                    .read(&groups)
+                    .as_ref()
+                    .map(|(count, read)| (count, read))
+            {
+                return Err(Failure::Error(format!(
+                    "replay-strings answered {config} for texts that name other letters than it was asked to walk: symbols={} groups={}",
+                    read.0, read.1
+                )));
+            }
+            self.counted_texts(config, &counts, &groups)?;
             counted.push((config.clone(), counts));
         }
         self.log.forward(&answer.lines)?;
@@ -1061,7 +1064,6 @@ impl<'a> Gates<'a> {
         ]);
         let summary = Json::Object(summary);
         self.watch.check()?;
-        self.unmoved()?;
         kern_inventory::put_fresh(
             &self.directory().join(REPLAY_SUMMARY).to_string_lossy(),
             (pyjson::indented(&summary, 2) + "\n").as_bytes(),
@@ -1073,7 +1075,6 @@ impl<'a> Gates<'a> {
     /// Writes a summary that is left in place when it holds the same bytes.
     fn write_summary(&self, name: &'static str, summary: &Json) -> Result<(), Failure> {
         self.watch.check()?;
-        self.unmoved()?;
         kern_inventory::replace_output(
             &self.directory().join(name).to_string_lossy(),
             (pyjson::indented(summary, 2) + "\n").as_bytes(),
@@ -1121,6 +1122,7 @@ impl<'a> Gates<'a> {
                 format!("--configs={}", request.configs.join(",")),
             ];
             words.extend(request.every_set().then(|| format!("--{EVERY_SET}")));
+            words.extend(request.tables.iter().map(|config| self.held(config)));
             let certificates = request.tables.iter().zip(&paths[1..]);
             words.extend(
                 certificates.map(|(config, path)| format!("--certificates={config}={path}")),
@@ -1333,6 +1335,7 @@ impl<'a> Gates<'a> {
                 "-".to_owned(),
                 format!("--config={config}"),
                 format!("--table={}", table.display()),
+                self.held(config),
                 format!("--order={}", paths[0]),
                 format!("--order-rules={rules}"),
                 format!("--context={}", paths[1]),
@@ -1350,7 +1353,7 @@ impl<'a> Gates<'a> {
             words
         };
         let question = Question {
-            findings: WALK_FINDINGS,
+            finds: true,
             ..self.question(VERB, self.request.seconds.walk)
         };
         let watch = self.watch.branch();
@@ -1437,7 +1440,7 @@ mod tests {
             CONFIGS.map(|config| format!("{}\n", row(config))).concat()
         };
         // The texts of up to two of the fixture's twelve symbols.
-        let replayed = |config: &str| json!({"config": config, "texts": 12 + 12 * 12, "windows": 7, "skipped": 0});
+        let replayed = |config: &str| json!({"config": config, "texts": 12 + 12 * 12, "windows": 7, "skipped": 0, "symbols": 12, "groups": []});
         stand.write("answer.replay-strings", &answers(&replayed));
         let fired = |config: &str| json!({"config": config, "rules": 1, "witnessed": 1, "guards": 0, "failures": []});
         stand.write("answer.witness-rules", &answers(&fired));

@@ -168,7 +168,7 @@ def test_a_tag_in_one_table_reaches_the_rows_of_the_configuration_it_names(spec,
 
     wrong = dataclasses.replace(copy, backtrack=rule.backtrack[:1], outcome=f"{rule.input_glyph}.perturbed")
     refused = walked(spec, leading(wrong), directory, "ss03")
-    assert refused.returncode == 1 and "shipped-order disagreement" in refused.stderr
+    assert refused.returncode == 3 and "shipped-order disagreement" in refused.stderr
     assert "ss03" in refused.stderr and ".perturbed" in refused.stderr
 
 

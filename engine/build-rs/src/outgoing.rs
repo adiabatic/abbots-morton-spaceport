@@ -664,7 +664,7 @@ pub fn check(
         limits: request.limits,
         allocator: false,
         timings: false,
-        findings: &[],
+        finds: false,
     };
     let answer = ask::ask(question, inputs, Some(stdin), arguments, watch)?.clean();
     let outcome = decoded(&answer.stdout, &mapped, &configurations, each)?;

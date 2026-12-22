@@ -670,7 +670,7 @@ fn check_sets(run: &Run<'_>) -> Result<(), Failure> {
         limits: request.limits,
         allocator: false,
         timings: false,
-        findings: &[],
+        finds: false,
     };
     let inputs = vec![("the spec".to_owned(), ask::Input::Bytes(run.spec))];
     let answer = ask::ask(question, inputs, None, <[String]>::to_vec, run.watch)?.clean();

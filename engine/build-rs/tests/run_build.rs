@@ -104,8 +104,7 @@ impl Bench {
         bench.put("spec.json", &read(&fixture.join("spec.json")));
         after_tables::sources(&bench.stand.root);
         bench.serve(STAMP, &[]);
-        let line =
-            |config: &str| json!({"config": config, "texts": TEXTS, "windows": 7, "skipped": 0});
+        let line = |config: &str| json!({"config": config, "texts": TEXTS, "windows": 7, "skipped": 0, "symbols": 12, "groups": []});
         bench.put(
             "answer.replay-strings",
             &format!("{}\n{}\n", line("default"), line("ss03")),
@@ -811,7 +810,7 @@ const INCOMPLETE: &str =
 
 /// Has `verb` find `finding` once it has run `after`.
 fn finds(bench: &Bench, verb: &str, after: &str, finding: &str) {
-    bench.hook(verb, &format!("{after}echo '{finding}' >&2\nexit 1\n"));
+    bench.hook(verb, &format!("{after}echo '{finding}' >&2\nexit 3\n"));
 }
 
 /// Has the glyph chain refuse its last phase, long after the shipped order is handed over: a page holds a reference to no character.
@@ -895,7 +894,7 @@ fn the_red_told_is_the_first_in_order() {
     assert!(!bench.table(WITNESS).exists());
 }
 
-/// A settlement table whose first rule settles otherwise than its head line's, or that is written over while the replay reads it, ends the run red: the kernels would check what the table holds, and only the head line tells that it is not what the font was made from. Tables that are reused are held so too, with a replay that has no text to walk.
+/// A settlement table whose first rule settles otherwise than its head line's, ends the run red: only the head line tells what the font was made from, and the kernels are told the hash of the table it gives. Tables that are reused are held so too, by the witnesses where the replay has no text to walk.
 #[test]
 fn a_settlement_table_that_is_not_its_head_line_s_is_a_red() {
     let bench = Bench::new("settlement");
@@ -906,42 +905,26 @@ fn a_settlement_table_that_is_not_its_head_line_s_is_a_red() {
     fields[6] = "qsPea";
     let doctored = whole.replacen(row, &fields.join("\t"), 1);
     assert_ne!(doctored, whole);
-    let differs = "settlement-ss03.tsv does not hold the rules its configuration's head line holds";
-    let held = |red: &Value, said: &str| {
+    bench.put("holds", "");
+    let held = |red: &Value, stage: &str| {
         assert_eq!(
             (&red["stage"], &red["class"]),
-            (&json!("replay"), &Value::Null)
+            (&json!(stage), &Value::Null)
         );
         let message = red["message"].as_str().expect("text");
-        assert!(message.contains(said), "{message}");
-    };
-    let checked = |bench: &Bench| {
-        let started = bench.started();
-        started
-            .iter()
-            .any(|name| name.starts_with("replay-") || name.starts_with("witness-"))
+        assert!(
+            message.contains("settlement-ss03.tsv: it is not the table the caller means"),
+            "{message}"
+        );
     };
     bench.put("ss03.settlement", &doctored);
     let (answer, _) = bench.answer(&request);
-    held(&bench.red_of(&answer), differs);
+    held(&bench.red_of(&answer), "replay");
     assert_eq!(answer["stages"]["witnesses"], "not run");
-    assert_eq!(answer["stages"]["shipped_order"], "not run");
-    assert!(!checked(&bench));
-    assert!(!bench.table(REPLAY).exists());
-
-    bench.put("ss03.settlement", &whole);
-    bench.hook(
-        "replay-strings",
-        &format!(
-            "echo >>'{}'\n",
-            path_text(&bench.table("settlement-ss03.tsv"))
-        ),
-    );
-    held(&bench.red(&request), "was written over while the gates ran");
     assert!(!bench.table(REPLAY).exists());
 
     // A table and a record of its digest that agree, over a replay's record that leaves nothing to walk.
-    bench.hook("replay-strings", "");
+    bench.put("ss03.settlement", &whole);
     let (mut answer, _) = bench.answer(&request);
     assert_eq!(answer["red"], Value::Null);
     std::fs::write(bench.table("settlement-ss03.tsv"), &doctored).expect("writable");
@@ -964,10 +947,10 @@ fn a_settlement_table_that_is_not_its_head_line_s_is_a_red() {
     let settled = bench.command("build-tables", &["--settle", &path]).output();
     assert_eq!(answered(&settled.expect("runs")).0["recorded"], true);
     let (answer, _) = bench.answer(&request);
-    held(&bench.red_of(&answer), differs);
+    held(&bench.red_of(&answer), "witnesses");
     assert_eq!(answer["tables"]["reused"], true);
     assert!(!bench.started().contains(&"build-tables".to_owned()));
-    assert!(!checked(&bench));
+    assert!(!bench.table(WITNESS).exists());
 }
 
 /// Every walk that ends clean tells its peaks, one after the walk that found something among them, though the summary lists only the ones before it.

@@ -18,7 +18,7 @@ fn a_standard_input_nobody_reads_is_told_at_once() {
         },
         allocator: false,
         timings: false,
-        findings: &[],
+        finds: false,
     };
     // More than a pipe holds.
     let rows = vec![b'x'; 1 << 20];

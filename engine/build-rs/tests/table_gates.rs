@@ -114,10 +114,14 @@ impl Bench {
     }
 
     fn replay(&self, texts: u64, skipped: u64) {
+        self.replay_of(texts, skipped, &json!([]));
+    }
+
+    /// Answers a replay that read `groups` as what narrowed it.
+    fn replay_of(&self, texts: u64, skipped: u64, groups: &Value) {
         let line = |config: &str| {
-            format!(
-                "{{\"config\":\"{config}\",\"texts\":{texts},\"windows\":7,\"skipped\":{skipped}}}\n"
-            )
+            let row = json!({"config": config, "texts": texts, "windows": 7, "skipped": skipped, "symbols": 12, "groups": groups});
+            format!("{row}\n")
         };
         self.put("answer.replay-strings", &(line("default") + &line("ss03")));
     }
@@ -237,6 +241,18 @@ impl Bench {
         }
         pids.lines().count()
     }
+}
+
+/// The places of `letters` in the mini fixture's alphabet.
+fn places(letters: &[&str]) -> Vec<usize> {
+    let spec = ams_kernel::parse::parse_spec(MINI).expect("a dump");
+    let index = ams_kernel::index::SpecIndex::new(spec);
+    let alphabet = ams_kernel::replay::alphabet(&index).expect("an alphabet");
+    let named = |place: &usize| {
+        let rune = alphabet[*place].rune().map(|rune| index.resolve(rune));
+        rune.is_some_and(|rune| letters.contains(&rune))
+    };
+    (0..alphabet.len()).filter(named).collect()
 }
 
 /// A digest for each rune of the mini fixture, another one for each of `moved`.
@@ -393,6 +409,12 @@ fn gates_that_pass_write_the_three_summaries() {
             .collect()
     };
     let tables = bench.stand.tables.to_str().expect("Unicode");
+    // Each kernel is told the hash of the settlement tables it reads.
+    let held = |config: &str| {
+        let table = bench.stand.tables.join(format!("settlement-{config}.tsv"));
+        let sum = table_build::sha256(&std::fs::read(table).expect("there"));
+        format!("--settlement-sha256={config}={sum}")
+    };
     let given = arguments("replay-strings");
     assert_eq!(
         given[2..],
@@ -401,31 +423,38 @@ fn gates_that_pass_write_the_three_summaries() {
             "--configs=default,ss03",
             "--max-length=2",
             "--threads=4",
+            "--answer-groups",
+            &held("default"),
+            &held("ss03"),
             "--candidacy-prospect",
             "--timings"
         ]
     );
     let given = arguments("witness-rules");
     assert_eq!(given[2..4], [tables, "--configs=default,ss03"]);
+    let mut rest = given[4..].to_vec();
+    rest.retain(|word| !word.starts_with("--certificates="));
+    let flags = ["--threads=3", "--candidacy-prospect", "--timings"].map(str::to_owned);
     assert_eq!(
-        given[6..],
-        ["--threads=3", "--candidacy-prospect", "--timings"]
+        rest,
+        [&[held("default"), held("ss03")][..], &flags].concat()
     );
     let given = arguments("replay-emitted.ss03");
     assert_eq!(
-        given[1..4],
+        given[1..5],
         [
             "-",
             "--config=ss03",
-            &format!("--table={tables}/settlement-ss03.tsv")
+            &format!("--table={tables}/settlement-ss03.tsv"),
+            &held("ss03")
         ]
     );
     assert_eq!(
-        (&*given[5], &*given[7]),
+        (&*given[6], &*given[8]),
         ("--order-rules=2", "--base-rows=8")
     );
-    assert!(given[8].starts_with("--segments=/dev/fd/") && given[8].ends_with(":1"));
-    assert_eq!(given[9..], ["--timings"]);
+    assert!(given[9].starts_with("--segments=/dev/fd/") && given[9].ends_with(":1"));
+    assert_eq!(given[10..], ["--timings"]);
     assert_eq!(bench.seen("seen.replay-strings.spec"), MINI);
     assert_eq!(bench.seen("seen.witness-rules.spec"), MINI);
     assert_eq!(
@@ -506,12 +535,25 @@ fn a_moved_rune_narrows_the_replay() {
     let mut request = bench.request();
     request["runes"] = digests(&["qsOy"]);
     // Ten symbols are neither ·Tea nor ·Oy, so 10 texts of one symbol and 100 of two name neither rune. A walk that says it took more, fewer or all of the others is no answer.
+    let read =
+        json!([{"families": ["qsOy", "qsTea_qsOy"], "positions": places(&["qsTea", "qsOy"])}]);
     for (texts, skipped) in [(1, 155), (45, 111), (47, 109), (TEXTS, 0)] {
-        bench.replay(texts, skipped);
+        bench.replay_of(texts, skipped, &read);
         let failure = bench.failure(&request);
         assert!(failure.contains("texts=46 skipped=110"), "{failure}");
     }
-    bench.replay(46, 110);
+    // Nor is one that took as many texts as it should but read other letters, or none.
+    let other =
+        json!([{"families": ["qsOy", "qsTea_qsOy"], "positions": places(&["qsTea", "qsIt"])}]);
+    for groups in [&other, &json!([])] {
+        bench.replay_of(46, 110, groups);
+        let failure = bench.failure(&request);
+        assert!(
+            failure.contains("texts that name other letters than it was asked to walk"),
+            "{failure}"
+        );
+    }
+    bench.replay_of(46, 110, &read);
     let (answer, lines) = bench.answer(&request);
     assert_eq!(answer["refused"], Value::Null);
     let given = bench.seen("arguments.replay-strings");
@@ -528,9 +570,14 @@ fn a_moved_rune_narrows_the_replay() {
     assert_eq!(record["configs"]["ss03"]["skipped"], 110);
     assert_eq!(record["runes"], digests(&["qsOy"]));
     // A narrowed walk that met no text checked nothing.
-    bench.replay(0, TEXTS);
+    bench.replay_of(
+        0,
+        TEXTS,
+        &json!([{"families": ["qsIt", "qsOy", "qsTea_qsOy"], "positions": places(&["qsIt", "qsTea", "qsOy"])}]),
+    );
     request["runes"] = digests(&["qsIt"]);
-    assert!(bench.failure(&request).contains("texts=0"));
+    let failure = bench.failure(&request);
+    assert!(failure.contains("texts=0"), "{failure}");
     std::fs::remove_file(bench.stand.tables.join(SUMMARIES[0])).expect("there");
     bench.replay(TEXTS, 0);
     bench.answer(&request);
@@ -580,7 +627,7 @@ fn a_replay_finding_is_recorded_and_stops_the_witnesses() {
         "ams-kernel: x: default: 1 first-match-wins replay disagreement(s) over the swept texts",
         "ams-kernel: x: default: the engine refused the window (qsIt)",
     ] {
-        bench.put("at.replay-strings", &format!("echo '{said}' >&2\nexit 1\n"));
+        bench.put("at.replay-strings", &format!("echo '{said}' >&2\nexit 3\n"));
         std::fs::remove_file(bench.stand.tables.join(SUMMARIES[2])).expect("there");
         let (answer, lines) = bench.answer(&request);
         let message = format!("the string replay found the tables incomplete: {said}");
@@ -644,7 +691,7 @@ fn a_walk_finding_is_the_first_configurations() {
         bench.put(
             &format!("at.replay-emitted.{config}"),
             &format!(
-                "{before}\necho 'ams-kernel: {config}: shipped-order disagreement' >&2\nexit 1\n"
+                "{before}\necho 'ams-kernel: {config}: shipped-order disagreement' >&2\nexit 3\n"
             ),
         );
     };
@@ -696,7 +743,7 @@ fn a_finding_over_an_input_cut_short_is_a_failure() {
     let bench = Bench::new("cut-short");
     bench.put(
         "at.replay-emitted.default",
-        "echo 'shipped-order disagreement' >&2\nexit 1\n",
+        "echo 'shipped-order disagreement' >&2\nexit 3\n",
     );
     let part = bench.stand.tables.join("windows-default.tsv.gz.0.base");
     let mut bytes = std::fs::read(&part).expect("there");
@@ -709,7 +756,7 @@ fn a_finding_over_an_input_cut_short_is_a_failure() {
         if ends_late {
             bench.put(
                 "at.replay-emitted.default",
-                "sleep 1\necho 'shipped-order disagreement' >&2\nexit 1\n",
+                "sleep 1\necho 'shipped-order disagreement' >&2\nexit 3\n",
             );
         }
         let failure = bench.failure(&bench.request());
@@ -737,120 +784,84 @@ fn a_head_of_another_build_fails_its_walk() {
     assert!(bench.summary(SUMMARIES[2]).is_none());
 }
 
-/// A settlement table that does not hold its head line's rules is refused before any kernel reads it, since every kernel would check what it holds and find nothing wrong with it, and so is one that is not there.
+/// A settlement table that does not hold its head line's rules is refused by the kernel that reads it, whether the replay has texts to walk or none, and no summary records a check of it.
 #[test]
 fn a_settlement_table_that_is_not_its_head_line_s_is_refused() {
     let bench = Bench::new("settlement");
+    bench.put("holds", "");
     let path = bench.stand.tables.join("settlement-ss03.tsv");
     let whole = std::fs::read_to_string(&path).expect("there");
     let row = "qsPea\t-\t-\t-\t-\t-\tqsPea\t-\t\n";
-    for doctored in [
-        whole.replace(row, "qsPea\t-\t-\t-\t-\t-\tqsTea\t-\t\n"),
-        whole.replace(row, "qsPea\tqsTea\t-\t-\t-\t-\tqsPea\t-\t\n"),
-        whole.replace(row, ""),
-        whole.clone() + row,
-        whole.replace("config ss03", "config default"),
-        whole.replace('\n', "\r\n"),
-        whole.trim_end().to_owned(),
-    ] {
+    let refused = |doctored: &str| {
         assert_ne!(doctored, whole);
-        std::fs::write(&path, &doctored).expect("writable");
+        std::fs::write(&path, doctored).expect("writable");
         let failure = bench.failure(&bench.request());
         assert!(
-            failure.contains(
-                "settlement-ss03.tsv does not hold the rules its configuration's head line holds"
-            ),
+            failure.contains("settlement-ss03.tsv: it is not the table the caller means"),
             "{failure}"
         );
-        assert!(bench.started().is_empty());
+        failure
+    };
+    for doctored in [
+        whole.replace(row, "qsPea\t-\t-\t-\t-\t-\tqsTea\t-\t\n"),
+        whole.replace(row, "") + "\n",
+    ] {
+        assert!(refused(&doctored).contains("on replay-strings"));
         assert_eq!(bench.summaries(), [false; 3]);
     }
-    std::fs::remove_file(&path).expect("there");
-    let failure = bench.failure(&bench.request());
-    assert!(
-        failure.contains("settlement-ss03.tsv: No such"),
-        "{failure}"
-    );
-    assert!(bench.started().is_empty());
-    std::fs::write(&path, whole).expect("writable");
+    std::fs::write(&path, &whole).expect("writable");
     bench.answer(&bench.request());
-}
-
-/// A settlement table that is written over while a kernel runs, with the same bytes or in place, leaves unknown what the kernel checked, so neither its stage nor a later one records anything.
-#[test]
-fn a_settlement_table_written_over_during_the_run_fails_it() {
-    let bench = Bench::new("settlement-moves");
-    let replaced = "table=\"$here/../tables/settlement-default.tsv\"\ncp \"$table\" \"$here/copy\"\nmv \"$here/copy\" \"$table\"\n";
-    let in_place = "echo >>\"$here/../tables/settlement-ss03.tsv\"\n";
-    for (place, name) in ["replay-strings", "witness-rules", "replay-emitted.ss03"]
-        .into_iter()
-        .enumerate()
-    {
-        for moves in [replaced, in_place] {
-            for summary in SUMMARIES {
-                let _ = std::fs::remove_file(bench.stand.tables.join(summary));
-            }
-            let path = bench.stand.tables.join("settlement-ss03.tsv");
-            let whole = std::fs::read(&path).expect("there");
-            bench.put(&format!("at.{name}"), moves);
-            let failure = bench.failure(&bench.request());
-            assert!(
-                failure.contains("was written over while the gates ran"),
-                "{failure}"
-            );
-            assert!(bench.summary(SUMMARIES[place]).is_none(), "{name}");
-            bench.put(&format!("at.{name}"), "");
-            std::fs::write(&path, whole).expect("writable");
-        }
+    for summary in &SUMMARIES[1..] {
+        std::fs::remove_file(bench.stand.tables.join(summary)).expect("there");
     }
-    bench.answer(&bench.request());
+    assert!(refused(&(whole.clone() + row)).contains("on witness-rules"));
+    assert_eq!(bench.summaries(), [true, false, false]);
+    assert!(!bench.started().contains(&"replay-strings".to_owned()));
 }
 
-/// Tables in a directory whose name reads as a finding are told apart from one: a kernel that fails and names the directory found nothing, so no summary says it did, and one that finds something there is still heard.
+/// Only the status of a finding makes one: a kernel that fails with a finding's words found nothing, so no summary says it did.
 #[test]
-fn a_directory_named_as_a_finding_is_none() {
-    let bench = Bench::new("a replay disagreement, a shipped-order disagreement");
-    // The kernel's third word is the directory, and a walk's is its table.
-    bench.put(
-        "at.replay-strings",
-        "echo \"ams-kernel: $3: too short\" >&2\nexit 1\n",
-    );
-    bench.put(
-        "at.replay-emitted.default",
-        "echo \"ams-kernel: ${4#--table=}: too short\" >&2\nexit 1\n",
-    );
+fn a_finding_is_known_by_its_status() {
+    let bench = Bench::new("status");
+    let says = |status: u8| {
+        for (name, said) in [
+            ("replay-strings", "replay disagreement"),
+            ("replay-emitted.default", "shipped-order disagreement"),
+        ] {
+            let script = format!("echo 'ams-kernel: 1 {said}(s)' >&2\nexit {status}\n");
+            bench.put(&format!("at.{name}"), &script);
+        }
+    };
+    says(1);
     let failure = bench.failure(&bench.request());
     assert!(
         failure.starts_with("ams-build: the kernel exited 1 on replay-strings: "),
         "{failure}"
     );
     assert_eq!(bench.summaries(), [false; 3]);
-    bench.put(
-        "at.replay-strings",
-        "echo \"ams-kernel: $3: default: 1 replay disagreement(s)\" >&2\nexit 1\n",
-    );
+    says(3);
     let (answer, _) = bench.answer(&bench.request());
     assert!(refused(&answer).1.starts_with("the string replay found"));
-    assert_eq!(answer["stages"]["shipped_order"], "failed");
+    assert_eq!(answer["stages"]["shipped_order"], "refused");
 }
 
 /// The first red in the order replay, witnesses, shipped order is the one told, whether it is a finding or a failure.
 #[test]
 fn the_first_red_is_the_one_told() {
     let bench = Bench::new("first-red");
-    let fails = |name: &str| bench.put(&format!("at.{name}"), "echo broken >&2\nexit 3\n");
+    let fails = |name: &str| bench.put(&format!("at.{name}"), "echo broken >&2\nexit 1\n");
     let clean = |name: &str| bench.put(&format!("at.{name}"), "");
     let finds = |name: &str, said: &str| {
         bench.put(
             &format!("at.{name}"),
-            &format!("echo '{said}' >&2\nexit 1\n"),
+            &format!("echo '{said}' >&2\nexit 3\n"),
         );
     };
     fails("replay-strings");
     finds("replay-emitted.default", "shipped-order disagreement");
     assert_eq!(
         bench.failure(&bench.request()),
-        "ams-build: the kernel exited 3 on replay-strings: broken"
+        "ams-build: the kernel exited 1 on replay-strings: broken"
     );
     assert_eq!(bench.summaries(), [false, false, true]);
     finds("replay-strings", "replay disagreement");
@@ -864,13 +875,13 @@ fn the_first_red_is_the_one_told() {
     fails("witness-rules");
     assert_eq!(
         bench.failure(&bench.request()),
-        "ams-build: the kernel exited 3 on witness-rules: broken"
+        "ams-build: the kernel exited 1 on witness-rules: broken"
     );
     clean("witness-rules");
     bench.witness("default", 1, &[]);
     assert_eq!(
         bench.failure(&bench.request()),
-        "ams-build: the kernel exited 3 on replay-emitted: broken"
+        "ams-build: the kernel exited 1 on replay-emitted: broken"
     );
     // A kernel that is killed is a failure whatever it had written.
     bench.put(
@@ -889,7 +900,7 @@ fn an_answer_that_does_not_add_up_is_a_failed_run() {
     bench.segment();
     let replay = |config: &str, texts: &str, windows: u64, skipped: u64| {
         format!(
-            "{{\"config\":\"{config}\",\"texts\":{texts},\"windows\":{windows},\"skipped\":{skipped}}}\n"
+            "{{\"config\":\"{config}\",\"texts\":{texts},\"windows\":{windows},\"skipped\":{skipped},\"symbols\":12,\"groups\":[]}}\n"
         )
     };
     let good = replay("default", "156", 7, 0);
@@ -950,6 +961,10 @@ fn an_answer_that_does_not_add_up_is_a_failed_run() {
             good.clone() + replay("ss03", "156", 7, 0).trim_end(),
         ),
         ("replay-strings", good.clone() + "nothing\n"),
+        (
+            "replay-strings",
+            good.clone() + &replay("ss03", "156", 7, 0).replace("\"symbols\":12", "\"symbols\":13"),
+        ),
         ("witness-rules", sure.clone()),
         ("witness-rules", sure.clone() + &witness(0, 0, 0, "[]")),
         ("witness-rules", sure.clone() + &witness(2, 2, 0, "[]")),
@@ -1484,7 +1499,7 @@ fn the_answer_says_which_stages_ran() {
     std::fs::remove_file(bench.stand.tables.join(SUMMARIES[0])).expect("there");
     bench.put(
         "at.replay-strings",
-        "echo 'string replay disagreement' >&2\nexit 1\n",
+        "echo 'string replay disagreement' >&2\nexit 3\n",
     );
     bench.put("at.replay-emitted.default", "echo broken >&2\nexit 1\n");
     let (answer, _) = bench.answer(&bench.request());

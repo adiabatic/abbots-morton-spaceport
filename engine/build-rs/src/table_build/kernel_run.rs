@@ -6,7 +6,7 @@
 //!
 //! **What ends it early.** A stop signal kills the kernel and wakes every thread ([`Watch`]). A payload's reader or a feeder that fails (a full disk, a payload that is not one) kills the kernel, where `kernel_exec` leaves it to meet its broken pipe: the build is lost either way, and the kernel holds gigabytes. The kill waits a moment ([`SETTLES`]), since a kernel that is ending by itself fails its readers too, and its own exit says more.
 //!
-//! **Which failure is told.** A stop, before anything else. Then a wait for the kernel or a reap of it that failed, by its cause, after which no signal is sent to its pid. Then an exit of the kernel's own that is not 0, with its stderr, and beside it the first reader or feeder that failed, which may be its cause (a pipe the kernel found closed) or its effect (a payload it cut short). Then what the kernel was killed for, with what it had written on stderr. After a clean exit: a feeder that failed, an input whose pipe broke, a reader that failed, a line on stderr that is no `[t]` line, and an answer that is not what was asked ([`parse_answer`]). A verb may name phrases of a finding, an answer the kernel gives by an exit that is not 0 ([`Child::findings`]): such an exit is no failure, unless the run killed the kernel or a feeder failed, since what the kernel found is then of an input cut short. A phrase that stands in an argument, a directory's name say, is no finding where the kernel's message repeats that argument ([`finds`]).
+//! **Which failure is told.** A stop, before anything else. Then a wait for the kernel or a reap of it that failed, by its cause, after which no signal is sent to its pid. Then an exit of the kernel's own that is not 0, with its stderr, and beside it the first reader or feeder that failed, which may be its cause (a pipe the kernel found closed) or its effect (a payload it cut short). Then what the kernel was killed for, with what it had written on stderr. After a clean exit: a feeder that failed, an input whose pipe broke, a reader that failed, a line on stderr that is no `[t]` line, and an answer that is not what was asked ([`parse_answer`]). A verb that checks something may answer with a finding, by an exit status of its own ([`FOUND`], [`Child::finds`]): such an exit is no failure, unless the run killed the kernel or a feeder failed, since what the kernel found is then of an input cut short.
 
 use std::ffi::OsString;
 use std::io::{BufReader, Read as _, Write as _};
@@ -24,6 +24,9 @@ use super::watch::{Failure, Watch};
 use crate::kernel_proc::{self, PipeSink, PipeSource, Shared, Wake};
 use crate::markers::EVERY_SET;
 use crate::windows_parts::{self, Counts, GzReader, Head, Route, Taken};
+
+/// The status the kernel's checks of finished tables exit with when they ran and found the tables wrong.
+pub const FOUND: i32 = 3;
 
 /// `kernel_exec.KERNEL_ALLOCATOR_ENVIRONMENT`, which macOS's allocator reads: the kernel gives the tables it outgrows back to the system as it frees them.
 const ALLOCATOR: (&str, &str) = ("MallocLargeCache", "0");
@@ -281,8 +284,8 @@ pub struct Child<'a, 'w> {
     pub feeds: Vec<(String, Input<'a>, PipeSink<'w>)>,
     pub wake: &'w Wake,
     pub limits: Limits,
-    /// Phrases of the stderr of an exit that is not 0 which make it an answer ([`Ended::finding`]).
-    pub findings: &'a [&'a str],
+    /// Whether an exit with the status [`FOUND`] is an answer ([`Ended::finding`]).
+    pub finds: bool,
     /// Run once the child's binary is checked and its lock held, just before it starts; an error starts nothing.
     pub starting: Option<&'a dyn Fn() -> Result<(), String>>,
 }
@@ -297,7 +300,7 @@ pub struct Payloads<'a, 'r, 'w> {
 
 /// How a child ended that nothing went wrong with.
 pub struct Ended {
-    /// What it found, its stderr, when it exited with a status that is not 0 and one of [`Child::findings`].
+    /// What it found, its stderr, when it exited with the status [`FOUND`] and [`Child::finds`] says that is one.
     pub finding: Option<String>,
     pub stdout: Vec<u8>,
     /// Its stderr, trimmed.
@@ -391,7 +394,7 @@ pub fn run(
         feeds,
         wake: &wake,
         limits: call.limits,
-        findings: &[],
+        finds: false,
         starting: Some(call.starting),
     };
     let payloads = Payloads {
@@ -441,7 +444,7 @@ pub fn execute(
         feeds,
         wake,
         limits,
-        findings,
+        finds,
         starting,
     } = child;
     let Payloads {
@@ -565,7 +568,7 @@ pub fn execute(
         .collect();
     let gathered =
         gathered.map_err(|_| Failure::Error("the wait for the kernel panicked".to_owned()))?;
-    came_to(gathered, verb, findings, &arguments, watch)
+    came_to(gathered, verb, finds, &arguments, watch)
 }
 
 /// Ends the kernel and the threads of a run whose calling thread panicked before its wait was over: kills the kernel, wakes every thread, and returns once each has ended and the kernel is reaped, or after `grace` with what has not ended.
@@ -601,37 +604,11 @@ fn put_down(
     if ended { Ok(()) } else { Err(UNENDED) }
 }
 
-/// Whether `errors`, a kernel's stderr, holds one of `findings` outside what it repeats of `arguments`: a word of the command line, or the value after a flag's `=`, as it stands or as Rust quotes it.
-fn finds(errors: &str, findings: &[&str], arguments: &[String]) -> bool {
-    let says = |text: &str| findings.iter().any(|phrase| text.contains(phrase));
-    let values = arguments
-        .iter()
-        .filter_map(|word| word.split_once('=').map(|(_, value)| value));
-    let mut repeated: Vec<String> = arguments
-        .iter()
-        .map(String::as_str)
-        .chain(values)
-        .filter(|word| says(word))
-        .flat_map(|word| {
-            let quoted = format!("{word:?}");
-            [word.to_owned(), quoted[1..quoted.len() - 1].to_owned()]
-        })
-        .collect();
-    // A longer one may hold a shorter one.
-    repeated.sort_by_key(|word| std::cmp::Reverse(word.len()));
-    let mut left = errors.to_owned();
-    for word in repeated {
-        // A line's end, which no phrase holds, so what stood on either side makes none.
-        left = left.replace(&word, "\n");
-    }
-    says(&left)
-}
-
-/// What a run whose wait is over came to, or the failure the module docstring's **Which failure is told** picks. `arguments` are the words of the kernel's command line, and `findings` the phrases [`Child::findings`] gives.
+/// What a run whose wait is over came to, or the failure the module docstring's **Which failure is told** picks. `arguments` are the words of the kernel's command line, and `finds` is [`Child::finds`].
 fn came_to(
     mut gathered: Gathered,
     verb: &str,
-    findings: &[&str],
+    finds: bool,
     arguments: &[String],
     watch: &Watch,
 ) -> Result<Ended, Failure> {
@@ -654,7 +631,7 @@ fn came_to(
         )));
     }
     let whole = gathered.killed.is_none() && gathered.failures.iter().all(Option::is_none);
-    if returncode > 0 && whole && finds(&errors, findings, arguments) {
+    if finds && returncode == FOUND && whole {
         return Ok(Ended {
             finding: Some(errors.clone()),
             stdout: gathered.stdout.take().unwrap_or_default(),

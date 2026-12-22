@@ -113,26 +113,36 @@ impl Symbols {
         self.count
     }
 
-    /// How many texts of one symbol up to `longest` a replay walks and how many it skips: one narrowed to `families` skips each text that names none of them, a combination of the stylistic sets' skips each that names no rune of one of its `groups` ([`ams_kernel::every_set::text_groups`]), and one with neither skips none. The texts that name a rune of the families and of every group are all of them less those that miss any, counted by inclusion and exclusion. `None` for a name that is no rune, or for more texts than can be counted.
-    pub fn split(
-        &self,
-        longest: u32,
-        families: Option<&[String]>,
-        groups: &[Vec<String>],
-    ) -> Option<(u64, u64)> {
+    /// The places of the symbols that name one of `runes`, or `None` for a name that is no rune.
+    fn places(&self, runes: &[String]) -> Option<BTreeSet<usize>> {
+        let mut named = BTreeSet::new();
+        for rune in runes {
+            named.extend(self.naming.get(rune)?);
+        }
+        Some(named)
+    }
+
+    /// What a replay narrowed to `groups` answers `--answer-groups` with: how many symbols there are, and each group with the places of the symbols that name one of its runes.
+    pub fn read(&self, groups: &[&[String]]) -> Option<(Value, Value)> {
+        let read = groups.iter().map(|runes| {
+            let places = self.places(runes)?;
+            Some(serde_json::json!({"families": runes, "positions": places}))
+        });
+        Some((
+            self.count.into(),
+            read.collect::<Option<Vec<Value>>>()?.into(),
+        ))
+    }
+
+    /// How many texts of one symbol up to `longest` a replay walks and how many it skips: each text that names no rune of one of `groups`, the families it is narrowed to and a combination of the stylistic sets' own ([`ams_kernel::every_set::text_groups`]), and none when there are none. The texts that name a rune of every group are all of them less those that miss any, counted by inclusion and exclusion. `None` for a name that is no rune, or for more texts than can be counted.
+    pub fn split(&self, longest: u32, groups: &[&[String]]) -> Option<(u64, u64)> {
         let texts = |symbols: usize| {
             (1..=longest).try_fold(0u64, |sum, length| {
                 sum.checked_add(u64::try_from(symbols).ok()?.checked_pow(length)?)
             })
         };
-        let mut wanted: Vec<BTreeSet<usize>> = Vec::new();
-        for runes in families.into_iter().chain(groups.iter().map(Vec::as_slice)) {
-            let mut named = BTreeSet::new();
-            for rune in runes {
-                named.extend(self.naming.get(rune)?);
-            }
-            wanted.push(named);
-        }
+        let places = groups.iter().map(|runes| self.places(runes));
+        let wanted: Vec<BTreeSet<usize>> = places.collect::<Option<_>>()?;
         let mut walked = 0i128;
         for missed in 0..1usize.checked_shl(u32::try_from(wanted.len()).ok()?)? {
             let of = |place: usize| missed & (1 << place) != 0;
@@ -244,9 +254,9 @@ mod tests {
         assert_eq!(symbols.count(), 12);
         let split = |longest: u32, families: &[&str]| {
             let families: Vec<String> = families.iter().map(|name| (*name).to_owned()).collect();
-            symbols.split(longest, Some(&families), &[])
+            symbols.split(longest, &[&families])
         };
-        assert_eq!(symbols.split(2, None, &[]), Some((156, 0)));
+        assert_eq!(symbols.split(2, &[]), Some((156, 0)));
         assert_eq!(split(2, &[]), Some((0, 156)));
         // 11 texts of one symbol and 121 of two leave ·It out.
         assert_eq!(split(2, &["qsIt"]), Some((24, 132)));
@@ -256,7 +266,7 @@ mod tests {
         assert_eq!(split(2, &["qsOy", "qsTea_qsOy"]), Some((46, 110)));
         assert_eq!(split(3, &["qsIt", "qsTea_qsOy"]), Some((1065, 819)));
         assert_eq!(split(2, &["qsZoo"]), None);
-        assert_eq!(symbols.split(18, None, &[]), None);
+        assert_eq!(symbols.split(18, &[]), None);
     }
 
     /// A combination's walk takes the texts that hold a letter of each group, narrowed to the families too when there are any: of the twelve symbols' texts, those that are left once each that misses one is taken out.
@@ -268,7 +278,12 @@ mod tests {
             let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
             let families: Option<Vec<String>> = families.map(owned);
             let groups: Vec<Vec<String>> = groups.iter().map(|group| owned(group)).collect();
-            symbols.split(longest, families.as_deref(), &groups)
+            let groups: Vec<&[String]> = families
+                .as_deref()
+                .into_iter()
+                .chain(groups.iter().map(Vec::as_slice))
+                .collect();
+            symbols.split(longest, &groups)
         };
         assert_eq!(split(2, None, &[&["qsIt"]]), Some((24, 132)));
         // ·It·Pea and ·Pea·It.

@@ -26,24 +26,24 @@ pub struct Question<'a> {
     pub allocator: bool,
     /// Whether the arguments ask for `[t]` lines on stderr; without them a clean exit writes nothing there.
     pub timings: bool,
-    /// Phrases of the stderr of a finding, an exit that is an answer.
-    pub findings: &'a [&'a str],
+    /// Whether an exit with the status [`kernel_run::FOUND`] is an answer, a finding.
+    pub finds: bool,
 }
 
 /// What the kernel answered.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
-    /// It exited with a status that is not 0 and one of [`Question::findings`]: its stderr, trimmed.
+    /// It exited with the status [`kernel_run::FOUND`] on a question that may find something: its stderr, trimmed.
     Finding(String),
     Answer(Answer),
 }
 
 impl Reply {
-    /// The answer of a question that names no findings.
+    /// The answer of a question that finds nothing.
     pub fn clean(self) -> Answer {
         match self {
             Self::Answer(answer) => answer,
-            Self::Finding(_) => unreachable!("the question names no finding"),
+            Self::Finding(_) => unreachable!("the question finds nothing"),
         }
     }
 }
@@ -96,7 +96,7 @@ pub fn ask(
         feeds,
         wake: &wake,
         limits: question.limits,
-        findings: question.findings,
+        finds: question.finds,
         starting: None,
     };
     let payloads = Payloads {
