@@ -5,7 +5,7 @@
 //! Parallelism stops at the configuration. A configuration's product depends only on its row set, not on the order the worklist visits windows, because a class-grain row is traced at its fiber's canonical representative. The fixpoint keeps its LIFO worklist order fixed anyway. A configuration's `cited_provenance` is what its one engine fired while tracing its windows. Splitting one configuration's worklist across threads would require the threads to share one engine's memo and fired set to reproduce the sequential result, which would cost what the split was meant to save.
 
 use std::cmp::Reverse;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1232,13 +1232,45 @@ pub fn run_configs_witness(
     })
 }
 
-/// Writes `text` to `path` with [`std::fs::write`], unless `path` is a regular file that already holds exactly those bytes, which it leaves alone, so an unchanged table keeps its inode and modification time. Anything else at the path, a missing file or the null-device links `memory_series.route` puts at both table paths among them, is written with [`std::fs::write`], through the link and never by replacing it.
+/// What [`write_text`] adds to a table's name for the file it writes first.
+const STAGING_SUFFIX: &str = ".partial";
+
+/// Writes `text` to `path`, unless `path` is a regular file that already holds exactly those bytes, which it leaves alone, so an unchanged table keeps its inode and modification time.
+///
+/// Where the path is absent or a regular file, the text goes to a file beside it named with [`STAGING_SUFFIX`], which then takes the path's name, so the path holds the whole of the old text or of the new at every moment, and another hard link to the old file keeps the old text. A process killed before the rename leaves `settlement-<config>.tsv.partial` or `joins-<config>.tsv.partial`, whole or short, and the next write of that table replaces it. Anything else at the path, the null-device links `memory_series.route` puts at both table paths among them, is written through and never replaced.
 fn write_text(path: &Path, text: &str) -> Result<(), String> {
     let fail = |error: std::io::Error| format!("{}: {error}", path.display());
     if holds_exactly(path, text.as_bytes()).map_err(fail)? {
         return Ok(());
     }
-    std::fs::write(path, text).map_err(fail)
+    let replaceable = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata.is_file(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(fail(error)),
+    };
+    if !replaceable {
+        return std::fs::write(path, text).map_err(fail);
+    }
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(STAGING_SUFFIX);
+    let staging = PathBuf::from(staging);
+    write_anew(&staging, text).map_err(|error| format!("{}: {error}", staging.display()))?;
+    std::fs::rename(&staging, path).map_err(|error| {
+        let _ = std::fs::remove_file(&staging);
+        fail(error)
+    })
+}
+
+/// Writes `text` to a new file at `path`, in place of any file or link there, whose other names it leaves alone, and takes the file away again when the write fails.
+fn write_anew(path: &Path, text: &str) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = std::fs::File::create_new(path)?;
+    file.write_all(text.as_bytes()).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 /// Whether `path` is a regular file holding exactly `bytes`. It compares the file's length first and then reads it in chunks into one small buffer on the stack, so it holds no second copy of a table, and it opens nothing but a regular file.
@@ -2182,6 +2214,44 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+        std::fs::remove_dir_all(&outdir).expect("the scratch directory is removable");
+    }
+
+    /// A changed table is a new file under the old name, so another name of the old one keeps its text; the staging file of a killed write, and even a link standing in its place, is replaced and not written through; and a table that cannot be staged stays as it was.
+    #[test]
+    fn a_table_write_replaces_the_table_whole() {
+        let outdir = scratch("write-text-whole");
+        std::fs::create_dir_all(&outdir).expect("the scratch directory is makeable");
+        let read = |path: &Path| std::fs::read_to_string(path).expect("readable");
+        let table = outdir.join("settlement-default.tsv");
+        let staging = outdir.join("settlement-default.tsv.partial");
+        let held = outdir.join("held");
+        write_text(&table, "rule one\n").expect("a missing table is written");
+        assert!(!staging.exists(), "the staging file took the table's name");
+        std::fs::hard_link(&table, &held).expect("a table can have another name");
+        std::fs::write(&staging, "rule t").expect("a killed write leaves a short file");
+        write_text(&table, "rule two\n").expect("a changed table is written");
+        assert_eq!(
+            (read(&table), read(&held)),
+            ("rule two\n".to_owned(), "rule one\n".to_owned())
+        );
+        assert!(!staging.exists());
+
+        std::os::unix::fs::symlink(&held, &staging).expect("a link can stand at the staging name");
+        write_text(&table, "rule three\n").expect("a changed table is written");
+        assert_eq!(
+            (read(&table), read(&held)),
+            ("rule three\n".to_owned(), "rule one\n".to_owned())
+        );
+        assert!(std::fs::symlink_metadata(&table).expect("there").is_file());
+
+        std::fs::create_dir(&staging).expect("a directory can stand at the staging name");
+        let error = write_text(&table, "rule four\n").expect_err("nothing can be staged");
+        assert!(
+            error.contains("settlement-default.tsv.partial: "),
+            "{error}"
+        );
+        assert_eq!(read(&table), "rule three\n");
         std::fs::remove_dir_all(&outdir).expect("the scratch directory is removable");
     }
 
