@@ -550,7 +550,7 @@ class TestConfigurationBlindness:
         unlocking = _unlocking_runes(spec)
         scoped = _feature_scoped_runes(spec)
         capability = [tag for tag, info in spec.registry.features.items() if info.kind == "capability"]
-        assert set(spec_load.capability_features(spec)) == set(unlocking) <= set(capability)
+        assert set(unlocking) <= set(spec_load.capability_features(spec)) <= set(capability)
         assert spec.registry.interactions
         for group in spec.registry.interactions:
             assert all(member in unlocking for member in group), group
@@ -617,6 +617,25 @@ def test_a_refused_store_raises_every_issue_with_its_file_path_and_line(tmp_path
     }
     anchor = next(issue for issue in error.issues if issue.path.endswith(".anchor"))
     assert anchor.line == may.splitlines().index("        baseline: {x: 0, anchor: 3}") + 1
+
+
+def test_a_set_only_a_when_names_is_a_capability_feature(tmp_path):
+    """The features a settlement reads are the sets an unlock is gated on and the ones a `when:` names, an unlock's or any policy record's, so the guard quantifies over a set that no unlock names."""
+    spec = load_tmp_spec(tmp_path, {"qsIt": MINIMAL_RUNE})
+    it = spec.runes["qsIt"]
+    named = model.When(feature="ss04")
+
+    def features(rune: model.Rune) -> list[str]:
+        return spec_load.capability_features(replace(spec, runes={"qsIt": rune}))
+
+    assert features(it) == []
+    for kind in ("refuse", "prefer", "extend", "contract", "resolve"):
+        record = model.PolicyRecord(kind=kind, when=named)
+        assert features(replace(it, policy=replace(it.policy, **{kind: (record,)}))) == ["ss04"], kind
+    sole = it.stances["sole"]
+    unlock = model.Unlock(feature="ss05", exit="x-height", when=named)
+    unlocking = replace(sole, surface=replace(sole.surface, unlocks=(unlock,)))
+    assert features(replace(it, stances={"sole": unlocking})) == ["ss04", "ss05"]
 
 
 def test_a_warning_comes_through_as_a_spec_warning(tmp_path):
