@@ -1454,6 +1454,66 @@ fn a_request_whose_sections_disagree_is_refused() {
     }
 }
 
+/// The table `every-set` is asked for in all three sections or in none: the build that makes it, the gates that check it and the chain that ships it. A request that leaves one out changes nothing.
+#[test]
+fn the_table_every_set_is_asked_for_everywhere_or_nowhere() {
+    let bench = Bench::new("every-set-agrees");
+    bench.earlier();
+    let before = files(&bench);
+    let lists = |request: &mut Value| {
+        let entry = support::table_entry(&bench.stand.tables, "every-set");
+        let tables = &mut request["after_tables"]["chain"]["tables"];
+        tables.as_array_mut().expect("a list").push(entry);
+    };
+    type Ask<'a> = &'a dyn Fn(&mut Value);
+    let builds: Ask = &|request| request["tables"]["every_set"] = json!(true);
+    let checks: Ask = &|request| request["gates"]["every_set"] = json!(true);
+    let ships: Ask = &|request| {
+        lists(request);
+        request["after_tables"]["chain"]["emit"]["ships"] = json!("every-set");
+    };
+    for (asks, said) in [
+        (
+            &[builds][..],
+            "gates.every_set does not ask for the table every-set, where the table build asks for it",
+        ),
+        (
+            &[checks],
+            "gates.every_set asks for the table every-set, where the table build does not ask for it",
+        ),
+        (
+            &[ships],
+            "after_tables.chain.emit.ships asks for the table every-set, where the table build does not ask for it",
+        ),
+        (
+            &[builds, checks],
+            "after_tables.chain.emit.ships does not ask for the table every-set",
+        ),
+        (&[builds, ships], "gates.every_set does not ask"),
+        (&[checks, ships], "gates.every_set asks"),
+    ] {
+        let mut request = bench.request(STAMP);
+        for ask in asks {
+            ask(&mut request);
+        }
+        let message = failed(&bench.run(&request));
+        assert!(message.contains(said), "{message}");
+    }
+    assert!(bench.started().is_empty());
+    assert!(files(&bench) == before);
+
+    // All three together are taken, and the build's first step is the check of the table's spec, which the stand-in answers with none.
+    let mut request = bench.request(STAMP);
+    for ask in [builds, checks, ships] {
+        ask(&mut request);
+    }
+    let (answer, _) = bench.answer(&request);
+    let red = bench.red_of(&answer);
+    assert_eq!(red["stage"], "tables", "{red}");
+    assert_eq!(answer["ships"], Value::Null);
+    assert!(!bench.started().contains(&"build-tables".to_owned()));
+}
+
 /// A file the run reads in the directory it writes, and an output's name that is a link, a second name or a directory, are refused with nothing changed.
 #[test]
 fn a_file_that_is_not_the_run_s_own_is_refused() {

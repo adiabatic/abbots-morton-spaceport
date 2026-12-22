@@ -4,7 +4,7 @@
 //!
 //! One JSON object, [`REQUEST_FORMAT`], holding exactly these fields, no object in it holding a key twice:
 //!
-//! - `inputs` and `tables`: the glyph chain's fields of those names ([`crate::glyph_chain`]), the stamp every windows head must carry and each settlement configuration's windows head, head file and join table, read as the glyph chain reads them ([`crate::tables::read_table`]). An empty list mints no cell, and the facts then carry no anchors, as `sweep_facts` writes them with no glyphs.
+//! - `inputs` and `tables`: the glyph chain's fields of those names ([`crate::glyph_chain`]), the stamp every windows head must carry and each settlement configuration's windows head, head file and join table, read as the glyph chain reads them ([`crate::tables::read_table`]). For a font whose rules come from the table `every-set`, that table is listed too, since its cells include ones that only a combination of the stylistic sets reaches. An empty list mints no cell, and the facts then carry no anchors, as `sweep_facts` writes them with no glyphs.
 //! - `cosmetic`: the glyph chain's field of that name, each modeled rune's `cosmetic:` records, which the spec dump leaves out.
 //! - `font`: the compiled font's path.
 //! - `kern_classes`: the path of the kern assignment the font was compiled from (`kern-classes.json`, which the kern stage writes), or null for facts that carry none, so the sweep checks no kerned advance.

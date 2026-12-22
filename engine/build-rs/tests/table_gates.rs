@@ -29,6 +29,24 @@ const ORDER: &str = "# the shipped order\ninput\toutcome\nqsPea\tqsPea\nqsTea\tq
 const TEXTS: u64 = 12 + 12 * 12;
 /// The windows of the outgoing check over the two mappings and the two configurations the tests' request leaves: each pair of the mini fixture's eleven runes and four boundaries, after each of the four boundaries.
 const OUTGOING_WINDOWS: u64 = 2 * 2 * 15 * 15 * 4;
+const EVERY_SET: &str = "every-set";
+/// The combinations of the mini fixture's sets that are none of the tests' configurations.
+const COMBINATIONS: [&str; 14] = [
+    "ss02",
+    "ss04",
+    "ss05",
+    "ss02+ss03",
+    "ss02+ss04",
+    "ss02+ss05",
+    "ss03+ss04",
+    "ss03+ss05",
+    "ss04+ss05",
+    "ss02+ss03+ss04",
+    "ss02+ss03+ss05",
+    "ss02+ss04+ss05",
+    "ss03+ss04+ss05",
+    "ss02+ss03+ss04+ss05",
+];
 const RUNES: [&str; 11] = [
     "qsDay",
     "qsDay_qsUtter",
@@ -55,7 +73,13 @@ struct Bench {
 impl Bench {
     fn new(name: &str) -> Self {
         let stand = Stand::new(&support::scratch("table_gates", name), &["default", "ss03"]);
-        let bench = Self { stand };
+        let mut bench = Self { stand };
+        bench.set_up();
+        bench
+    }
+
+    fn set_up(&mut self) {
+        let bench = &*self;
         bench.build("stamp-1", &[]);
         bench.stand.write("mini.json", MINI);
         std::fs::create_dir(bench.stand.root.join("gates")).expect("makeable");
@@ -72,7 +96,56 @@ impl Bench {
             bench.walk(config, 8, 3);
         }
         bench.ship(ORDER, &["default", "ss03"]);
-        bench
+    }
+
+    /// The tables of [`Bench::new`] and `every-set`'s after them, over the mini fixture, with the request that asks for all three and a clean answer to every question it comes to.
+    fn every_set(name: &str) -> (Self, Value) {
+        let root = support::scratch("table_gates", name);
+        let mut bench = Self {
+            stand: Stand::new(&root, &["default", "ss03", EVERY_SET]),
+        };
+        bench.stand.write("spec.json", MINI);
+        let derived = ams_kernel::every_set::derive(&mini()).expect("derives");
+        bench.stand.write("derived", &(derived.dump() + "\n"));
+        bench.set_up();
+        let index = mini();
+        let answers = COMBINATIONS.map(|config| {
+            let combinations = ams_kernel::every_set::combinations(&index);
+            let (_, sets) = combinations
+                .iter()
+                .find(|(token, _)| token == config)
+                .expect("a combination");
+            let groups = ams_kernel::every_set::text_groups(&index, sets).expect("groups");
+            let groups: Vec<Value> = groups
+                .iter()
+                .map(|runes| {
+                    let families: Vec<&str> = runes.iter().map(|rune| index.resolve(*rune)).collect();
+                    json!({"families": families, "positions": places(&families)})
+                })
+                .collect();
+            let of = |group: &Value| -> Vec<usize> {
+                let held = group["positions"].as_array().expect("a list").iter();
+                held.map(|place| place.as_u64().expect("a place") as usize).collect()
+            };
+            let held: Vec<Vec<usize>> = groups.iter().map(of).collect();
+            // Every text of one symbol and of two, counted one at a time.
+            let all = (0..12).map(|first| vec![first]).chain((0..144).map(|both| vec![both / 12, both % 12]));
+            let names_each = |text: &Vec<usize>| held.iter().all(|group| text.iter().any(|place| group.contains(place)));
+            let texts = all.filter(names_each).count() as u64;
+            let row = json!({"config": config, "texts": texts, "windows": 5.min(texts), "skipped": TEXTS - texts, "symbols": 12, "groups": groups});
+            format!("{row}\n")
+        });
+        bench.put("answer.replay-strings.every-set", &answers.concat());
+        let row =
+            json!({"config": EVERY_SET, "rules": 1, "witnessed": 1, "guards": 0, "failures": []});
+        let witnesses = bench.seen("answer.witness-rules") + &format!("{row}\n");
+        bench.put("answer.witness-rules", &witnesses);
+        bench.walk(EVERY_SET, 8, 3);
+        bench.ship(ORDER, &["default", "ss03", EVERY_SET]);
+        bench.put("holds", "");
+        let mut request = bench.request();
+        request["every_set"] = json!(true);
+        (bench, request)
     }
 
     /// Builds the tables under `stamp`, over eight rows and a segment of `moved`.
@@ -243,10 +316,14 @@ impl Bench {
     }
 }
 
+fn mini() -> ams_kernel::index::SpecIndex {
+    let spec = ams_kernel::parse::parse_spec(MINI).expect("a dump");
+    ams_kernel::index::SpecIndex::new(spec)
+}
+
 /// The places of `letters` in the mini fixture's alphabet.
 fn places(letters: &[&str]) -> Vec<usize> {
-    let spec = ams_kernel::parse::parse_spec(MINI).expect("a dump");
-    let index = ams_kernel::index::SpecIndex::new(spec);
+    let index = mini();
     let alphabet = ams_kernel::replay::alphabet(&index).expect("an alphabet");
     let named = |place: &usize| {
         let rune = alphabet[*place].rune().map(|rune| index.resolve(rune));
@@ -583,6 +660,176 @@ fn a_moved_rune_narrows_the_replay() {
     bench.answer(&request);
     let given = bench.seen("arguments.replay-strings");
     assert!(!given.contains("--families="), "{given}");
+}
+
+/// Gates asked for `every-set` walk it after the configurations, have its certificates checked with theirs, and replay the combinations of the sets no configuration is against it, each over its own texts, and the summaries and the answer say so.
+#[test]
+fn the_table_every_set_is_checked_with_the_configurations() {
+    let (bench, request) = Bench::every_set("every-set-passes");
+    let (answer, lines) = bench.answer(&request);
+    assert_eq!(answer["refused"], Value::Null, "{answer}");
+    assert_eq!(
+        bench.started(),
+        [
+            "replay-emitted.default",
+            "replay-emitted.every-set",
+            "replay-emitted.ss03",
+            "replay-strings",
+            "replay-strings.every-set",
+            "witness-rules",
+        ]
+    );
+    let names = COMBINATIONS.join(",");
+    let given = bench.seen("arguments.replay-strings.every-set");
+    assert!(given.contains(&format!("\n--configs={names}\n")), "{given}");
+    assert!(
+        given.contains("\n--rules=every-set\n--settlement-sha256=every-set="),
+        "{given}"
+    );
+    assert!(
+        !bench
+            .seen("arguments.replay-strings")
+            .contains("every-set=")
+    );
+    let given = bench.seen("arguments.witness-rules");
+    assert!(
+        given.contains("\n--configs=default,ss03\n--every-set\n"),
+        "{given}"
+    );
+    assert!(
+        given.contains("\n--certificates=every-set=/dev/fd/"),
+        "{given}"
+    );
+    let given = bench.seen("arguments.replay-emitted.every-set");
+    assert!(given.contains("\n--config=every-set\n"), "{given}");
+    assert_eq!(
+        bench.seen("seen.replay-emitted.every-set.context"),
+        "rename\tevery-set\tevery-set.copy\n"
+    );
+    let listed = |summary: &str, key: &str| -> Vec<String> {
+        let held = bench.summary(summary).expect("there");
+        held[key]
+            .as_object()
+            .expect("an object")
+            .keys()
+            .cloned()
+            .collect()
+    };
+    assert_eq!(listed(SUMMARIES[0], "configs"), ["default", "ss03"]);
+    assert_eq!(listed(SUMMARIES[0], "combinations").join(","), names);
+    for summary in &SUMMARIES[1..] {
+        let mut tables = listed(summary, "configs");
+        tables.sort();
+        assert_eq!(tables, ["default", EVERY_SET, "ss03"]);
+    }
+    assert_eq!(answer["combinations"]["walks"], COMBINATIONS.len().min(4));
+    assert_eq!(answer["replay"]["walks"], 2);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("[t] emitted_order[every-set]")),
+        "{lines:?}"
+    );
+
+    // A record of the combinations is a base for them, and one without is none.
+    let (answer, _) = bench.answer(&request);
+    assert_eq!(answer["replay"], Value::Null);
+    assert!(answer.get("combinations").is_none());
+    assert!(
+        !bench
+            .started()
+            .iter()
+            .any(|name| name.starts_with("replay-strings"))
+    );
+    let record = bench.summary(SUMMARIES[0]).expect("there");
+    assert_eq!(
+        record["combinations"].as_object().expect("an object").len(),
+        COMBINATIONS.len()
+    );
+    let path = bench.stand.tables.join(SUMMARIES[0]);
+    let mut record = record;
+    record
+        .as_object_mut()
+        .expect("an object")
+        .remove("combinations");
+    std::fs::write(&path, record.to_string()).expect("writable");
+    bench.answer(&request);
+    assert!(
+        bench
+            .started()
+            .contains(&"replay-strings.every-set".to_owned())
+    );
+}
+
+/// A combination the table settles otherwise than the letters do is a finding of the replay, and its count of texts, its letters and its walk of the shipped order are held as a configuration's are. The shipped order's contexts are exactly the tables that are walked.
+#[test]
+fn what_is_wrong_with_the_table_every_set_is_told() {
+    let (bench, request) = Bench::every_set("every-set-wrong");
+    let name = "replay-strings.every-set";
+    bench.put(
+        &format!("at.{name}"),
+        "echo 'ams-kernel: ss04: wrong' >&2\nexit 3\n",
+    );
+    let (answer, _) = bench.answer(&request);
+    assert_eq!(
+        refused(&answer),
+        (
+            "SystemExit",
+            "the string replay found the tables incomplete: ams-kernel: ss04: wrong"
+        )
+    );
+    let record = bench.summary(SUMMARIES[0]).expect("there");
+    assert_eq!(record["pass"], false);
+    assert!(!bench.started().contains(&"witness-rules".to_owned()));
+    bench.put(&format!("at.{name}"), "");
+
+    let good = bench.seen(&format!("answer.{name}"));
+    let short = good.replacen("\"skipped\":", "\"skipped\":1", 1);
+    let other = good.replacen("\"positions\":[", "\"positions\":[11,", 1);
+    for (answer, said) in [
+        (String::new(), "replay-strings"),
+        (short, "which come to texts="),
+        (
+            other,
+            "texts that name other letters than it was asked to walk",
+        ),
+    ] {
+        bench.put(&format!("answer.{name}"), &answer);
+        let failure = bench.failure(&request);
+        assert!(failure.contains(said), "{failure}");
+    }
+    bench.put(&format!("answer.{name}"), &good);
+
+    bench.put(
+        "at.replay-emitted.every-set",
+        "echo 'ams-kernel: a row' >&2\nexit 3\n",
+    );
+    let (answer, _) = bench.answer(&request);
+    assert_eq!(
+        refused(&answer).1,
+        "the shipped settlement order answers a row differently from its table: ams-kernel: a row"
+    );
+    bench.put("at.replay-emitted.every-set", "");
+
+    bench.ship(ORDER, &["default", "ss03"]);
+    assert!(
+        bench
+            .failure(&request)
+            .contains("holds no context for every-set")
+    );
+    bench.ship(ORDER, &["default", "ss03", EVERY_SET]);
+    // Gates that are not asked for the table do not pass its context over.
+    bench.witness("default", 1, &[]);
+    let failure = bench.failure(&bench.request());
+    assert!(
+        failure.contains(
+            "holds a context for every-set, which is not among the tables the gates walk"
+        ),
+        "{failure}"
+    );
+    let mut named = bench.request();
+    named["configs"] = json!(["default", "ss03", EVERY_SET]);
+    assert!(bench.failure(&named).contains("which is no configuration"));
 }
 
 /// `--plan` answers the texts a replay would walk, starts no kernel and writes nothing.
