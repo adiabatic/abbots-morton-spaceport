@@ -1,6 +1,6 @@
 //! The build's intent as read-back computes it ([`readback_intent`'s modules](../src/readback_intent/senior.rs)) held to the fonts this crate's compile writes, through the two command lines: a store is compiled (`ams-build compile`), and the font it wrote is read back (`ams-build readback`) against the intent computed from the same store (`intent_sources`), with no divergence of the intent's: no glyph the font holds or lacks, no advance, no cmap entry and no GDEF class that differs. The intent restates the compile's rules and reads none of its structures, so this is the one place the two statements meet, and what holds the intent to the compile: `tests/intent.rs` holds it to goldens of its own.
 //!
-//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back. [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: two whose glyph names reach no code point, and one with no mark, whose composite then lacks its accent. A document that is a list, which the intent refuses, is handed to the compile too, to hold that the compile refuses it in the same words, and so are the cases of two glyphs at one code point, which both refuse.
+//! - Every case of `tests/fixtures/intent/cases.json` that is not a refusal is compiled from its own checkout and read back. [`COMPILE_REFUSES`] names the cases the compile refuses, each with its refusal's phrase: two whose glyph names reach no code point, one with no mark, whose composite then lacks its accent, and one of a composite drawn on a composite. A document that is a list, which the intent refuses, is handed to the compile too, to hold that the compile refuses it in the same words, and so are the cases of two glyphs at one code point, which both refuse.
 //! - [`STORES`] stores from a seeded generator ([`store`]), each a few glyph files of letters, accents, combining marks, composites, Quikscript glyphs and rune records, with proportional keys, aliased bitmaps, mark anchors and adjustments, and, in about one document in twelve, a null or empty `metadata`, in whichever of the store's files the document is: one that sorts after the fixtures' `metadata.yaml` (`store.yaml`, `zzz.yaml`), where the compile keeps that file's metadata and the intent follows it, or the one that sorts before it (`aaa.yaml`), where there is no earlier metadata to keep. A store the compile refuses is passed over, unless it refuses two glyphs at one code point, which the intent must refuse too, and one the intent refuses is one of two proportional keys of one name, of which the compile keeps the later and the intent refuses both. [`FLOORS`] holds the generator to reaching the rules: how many stores at least compile and hold, hold two glyphs at one code point, class a glyph in GDEF, compose a glyph, and name a rune record's glyph by its proportional name.
 //!
 //! Each binary runs with its output in files and is killed past [`PROCESS_SECONDS`].
@@ -27,12 +27,16 @@ const INTENT_LINES: [&str; 4] = ["advance:", "glyphs:", "cmap:", "GDEF:"];
 /// What the compile's and the intent's refusals of two glyphs at one code point both say before the code point.
 const SHARED: &str = "both stand for";
 /// The fixture cases the compile refuses, each with a phrase of its refusal.
-const COMPILE_REFUSES: [(&str, &str); 3] = [
+const COMPILE_REFUSES: [(&str, &str); 4] = [
     ("rules-advances", "reach no code point"),
     ("rules-cmap", "reach no code point"),
     (
         "rules-gdef-unmarked",
         "references top accent 'acute' which doesn't exist",
+    ),
+    (
+        "store-a-composite-of-a-composite",
+        "has the composite 'aacute' as its base",
     ),
 ];
 /// The seed and the number of the generated stores.
@@ -41,7 +45,7 @@ const STORES: usize = 300;
 /// The fewest of the generated stores that compile and are held, that both sides refuse for two glyphs at one code point, that class a glyph in GDEF, that hold a composite, and that have a rune record of a proportional name, each well under what the seed gives, so a generator that stops reaching a rule fails here.
 const FLOORS: Floors = Floors {
     held: 120,
-    shared: 5,
+    shared: 3,
     classed: 60,
     composed: 30,
     renamed: 60,
@@ -487,7 +491,10 @@ fn store(rng: &mut Rng) -> BTreeMap<&'static str, String> {
                 if rng.chance(30) && !quik {
                     fields.push(format!("y_offset: {}", rng.between(-3, 7)));
                 }
-                if rng.chance(30) {
+                let combining = (mark || rng.chance(5)).then(|| rng.chance(75));
+                if combining == Some(true) && rng.chance(97) {
+                    fields.push("advance_width: 0".to_owned());
+                } else if rng.chance(30) {
                     fields.push(format!("advance_width: {}", rng.between(0, 8)));
                 }
                 if letter && !composite && rng.chance(80) {
@@ -504,8 +511,8 @@ fn store(rng: &mut Rng) -> BTreeMap<&'static str, String> {
                 if accent || mark {
                     parts.push(key.clone());
                 }
-                if mark || rng.chance(5) {
-                    fields.push(format!("is_mark: {}", rng.chance(75)));
+                if let Some(combining) = combining {
+                    fields.push(format!("is_mark: {combining}"));
                     if rng.chance(50) {
                         let mut adjust: BTreeMap<String, i64> = BTreeMap::new();
                         for _ in 0..rng.below(4) {

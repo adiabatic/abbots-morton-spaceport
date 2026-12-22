@@ -12,7 +12,7 @@
 //!
 //! # What it refuses
 //!
-//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses a document that is a list or a scalar other than null, in the words the build's intent refuses one (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`, [`crate::readback_intent`]), and, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a bitmap row that holds a character other than `#` and a space, a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
+//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses a document that is a list or a scalar other than null, in the words the build's intent refuses one (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`, [`crate::readback_intent`]), and, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a bitmap row that holds a character other than `#` and a space, a `pixel_size` that is not positive, a `units_per_em` outside the 16 to 16,384 a `head` table may hold, a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
 //!
 //! # The glyph-name map
 //!
@@ -513,8 +513,30 @@ fn metadata(node: &Node) -> Result<Metadata, String> {
                     return Err(at(value, format!("{what} is {}, not a float", kind(value))));
                 }
             },
-            "units_per_em" => found.units_per_em = integer(value, &what)?,
-            "pixel_size" => found.pixel_size = integer(value, &what)?,
+            "units_per_em" => {
+                found.units_per_em = integer(value, &what)?;
+                if !(16..=16_384).contains(&found.units_per_em) {
+                    return Err(at(
+                        value,
+                        format!(
+                            "{what} is {}, and a font has 16 to 16,384 units per em",
+                            found.units_per_em
+                        ),
+                    ));
+                }
+            }
+            "pixel_size" => {
+                found.pixel_size = integer(value, &what)?;
+                if found.pixel_size <= 0 {
+                    return Err(at(
+                        value,
+                        format!(
+                            "{what} is {}, and a pixel is at least one unit wide",
+                            found.pixel_size
+                        ),
+                    ));
+                }
+            }
             "ascender" => found.ascender = integer(value, &what)?,
             "descender" => found.descender = integer(value, &what)?,
             "cap_height" => found.cap_height = integer(value, &what)?,
@@ -921,6 +943,27 @@ mod tests {
                 .contains("for no `© `")
         );
         assert!(read("").is_ok());
+        for (field, value, held) in [
+            ("pixel_size", "0", None),
+            ("pixel_size", "-50", None),
+            ("pixel_size", "1", Some(())),
+            ("units_per_em", "15", None),
+            ("units_per_em", "16", Some(())),
+            ("units_per_em", "16384", Some(())),
+            ("units_per_em", "55000", None),
+        ] {
+            let (line, given) = head
+                .lines()
+                .enumerate()
+                .find(|(_, line)| line.trim_start().starts_with(field))
+                .unwrap();
+            let read = parse_glyph_file(&head.replace(given, &format!("  {field}: {value}")), 0);
+            assert_eq!(read.is_ok(), held.is_some(), "{field}: {value}");
+            if let Err(message) = read {
+                let start = format!("{}: `metadata.{field}` is {value}, and ", line + 1);
+                assert!(message.starts_with(&start), "{message}");
+            }
+        }
         assert_eq!(
             parse_glyph_file("metadata:\n  font_name: F\n", 0).unwrap_err(),
             "2: `metadata` has no `version`"

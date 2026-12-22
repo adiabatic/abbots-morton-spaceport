@@ -2,7 +2,7 @@
 //!
 //! **Cursive registrations** (`emit_gpos.cursive_registrations`). Each glyph of the settled cells, the raw glyphs, the copies and the cosmetic copies, in that order, registers at each height of [`CURS_HEIGHT_YS`] where it has an entry (its coverage-only entry when it has no live one) or an exit, each anchor in font units, `((x + 1) × 50, y × 50)`, and a later glyph of one name replaces an earlier one's pair. Then every locked cell, one whose adjustments hold `locked`, registers `(None, None)` at each height where one of its rune's stances declares an entry row, unless it has a pair there already. The `curs` text lists each height's registrations by glyph name and leaves out a height with none.
 //!
-//! **The kern lookup** (`emit_gpos.kern_plan`). The leading sides whose rows (each following side with its value in font units, over the facing pairs whose value is not 0) are the same form one group; the groups come in the order of their leading sides' names, sorted, and each group's rules in the order of their values: for each value, one rule from the group's glyphs to the glyphs of the following sides that take it. A glyph's sides are the kern stage's (`kern.KernResolution.glyph_sides`, [`crate::kern_stage::KernSides`]). A rule would move a join, and the plan is refused with `emit_gpos.KernPlanError`'s message, when a settled cell's glyph it adjusts has an exit anchor or one it reads after the adjusted glyph has an entry anchor, live or coverage-only.
+//! **The kern lookup** (`emit_gpos.kern_plan`). The leading sides whose rows (each following side with its value in font units, over the facing pairs whose value is not 0) are the same form one group; the groups come in the order of their leading sides' names, sorted, and each group's rules in the order of their values: for each value, one rule from the group's glyphs to the glyphs of the following sides that take it. A glyph's sides are the kern stage's (`kern.KernResolution.glyph_sides`, [`crate::kern_stage::KernSides`]). A rule would move a join, and the plan is refused with `emit_gpos.KernPlanError`'s message, when a settled cell's glyph it adjusts has an exit anchor or one it reads after the adjusted glyph has an entry anchor, live or coverage-only. A pair's value past a kern value's 16 bits is refused too, naming its sides; the rune schema's bound on `by` keeps a rune file's record far inside it.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -158,14 +158,23 @@ pub fn kern_plan(
             continue;
         }
         let (leading, following) = (canonical[leading], canonical[following]);
+        let value = by
+            .checked_mul(PIXEL)
+            .filter(|value| i16::try_from(*value).is_ok())
+            .ok_or_else(|| {
+                format!(
+                    "the kern of {} before {} is {by} pixels of {PIXEL} units, past the 16-bit field a kern value goes in",
+                    sides.names[leading], sides.names[following]
+                )
+            })?;
         let slot = *row_at.entry(leading).or_insert_with(|| {
             rows.push((leading, Vec::new()));
             rows.len() - 1
         });
         let row = &mut rows[slot].1;
         match row.iter_mut().find(|(held, _)| *held == following) {
-            Some(entry) => entry.1 = by * PIXEL,
-            None => row.push((following, by * PIXEL)),
+            Some(entry) => entry.1 = value,
+            None => row.push((following, value)),
         }
     }
     let mut lead_glyphs: HashMap<usize, Vec<&str>> = HashMap::default();
@@ -391,6 +400,22 @@ mod tests {
         );
         assert_eq!(emit_kern(&[]), "");
         assert_eq!(value_lookup_name(150), "qs_kern_value_p150");
+    }
+
+    /// A pair's value past 16 bits in font units is refused, naming its sides.
+    #[test]
+    fn a_value_past_its_field_is_refused() {
+        let mut wide = sides();
+        let (leading, following, _) = wide.pairs[0];
+        let names = [&wide.names[leading], &wide.names[following]].map(String::clone);
+        wide.pairs[0].2 = -656;
+        assert_eq!(
+            kern_plan(&wide, &[]).expect_err("refused"),
+            format!(
+                "the kern of {} before {} is -656 pixels of 50 units, past the 16-bit field a kern value goes in",
+                names[0], names[1]
+            )
+        );
     }
 
     /// A glyph the lookup adjusts with an exit, and one it reads after the adjusted glyph with an entry, are refused with `KernPlanError`'s messages.

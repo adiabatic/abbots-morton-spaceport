@@ -80,7 +80,7 @@
     {
       "name": "rules-gdef-top",
       "description": "a mark on top classes the glyphs anchored on top, and no glyph anchored below alone or composed of others",
-      "store": "glyphs:\n  acute: {bitmap: [\"#\"], is_mark: true, y_offset: 7}\n  a: {bitmap: [\"#\"], top_mark_y: 6}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  aacute: {base: a, top: acute, top_mark_y: 8}\n",
+      "store": "glyphs:\n  acute: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 7}\n  a: {bitmap: [\"#\"], top_mark_y: 6}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  aacute: {base: a, top: acute, top_mark_y: 8}\n",
       "names": null,
       "glyphs": [],
       "rune_codepoints": {}
@@ -88,7 +88,7 @@
     {
       "name": "rules-gdef-both",
       "description": "marks on both sides class the glyphs anchored on either",
-      "store": "glyphs:\n  acute: {bitmap: [\"#\"], is_mark: true, y_offset: 7}\n  a: {bitmap: [\"#\"], top_mark_y: 6}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  aacute: {base: a, top: acute, top_mark_y: 8}\n  cedilla: {bitmap: [\"#\"], is_mark: true, y_offset: -1}\n",
+      "store": "glyphs:\n  acute: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: 7}\n  a: {bitmap: [\"#\"], top_mark_y: 6}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  aacute: {base: a, top: acute, top_mark_y: 8}\n  cedilla: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1}\n",
       "names": null,
       "glyphs": [],
       "rune_codepoints": {}
@@ -313,9 +313,17 @@
       }
     },
     {
-      "name": "store-composites-drawn-of-nothing-and-of-a-composite",
-      "description": "composites drawn, of nothing and of a composite",
-      "store": "\nglyphs:\n  a: {bitmap: [\"###\", \"###\"], top_mark_y: 3, bottom_mark_y: 0}\n  c: {advance_width: 3, top_mark_y: 2}\n  acute: {bitmap: [\"#\"]}\n  cedilla: {bitmap: [\"#\", \"#\"]}\n  aacute: {base: a, top: acute, top_mark_y: 4}\n  uni00E0: {base: a, top: cedilla, bottom: cedilla}\n  uniA720: {base: space}\n  uniA721: {base: c}\n  uniA722: {base: aacute, top: acute}\n  uniA723: {base: c, advance_width: 6}\n  uniA724: {base: uni200C}\n",
+      "name": "store-composites-drawn-and-of-nothing",
+      "description": "composites drawn and of nothing",
+      "store": "\nglyphs:\n  a: {bitmap: [\"###\", \"###\"], top_mark_y: 3, bottom_mark_y: 0}\n  c: {advance_width: 3, top_mark_y: 2}\n  acute: {bitmap: [\"#\"]}\n  cedilla: {bitmap: [\"#\", \"#\"]}\n  aacute: {base: a, top: acute, top_mark_y: 4}\n  uni00E0: {base: a, top: cedilla, bottom: cedilla}\n  uniA720: {base: space}\n  uniA721: {base: c}\n  uniA723: {base: c, advance_width: 6}\n  uniA724: {base: uni200C}\n",
+      "names": null,
+      "glyphs": [],
+      "rune_codepoints": {}
+    },
+    {
+      "name": "store-a-composite-of-a-composite",
+      "description": "a composite whose base is a composite",
+      "store": "\nglyphs:\n  a: {bitmap: [\"###\", \"###\"], top_mark_y: 3}\n  acute: {bitmap: [\"#\"]}\n  aacute: {base: a, top: acute, top_mark_y: 4}\n  uniA722: {base: aacute, top: acute}\n",
       "names": null,
       "glyphs": [],
       "rune_codepoints": {}
@@ -441,7 +449,7 @@
     {
       "name": "store-marks-below-alone-one-adjusted",
       "description": "marks below alone, one adjusted",
-      "store": "\nglyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 3, bottom_mark_y: 0}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  uni0327: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1}\n  uni0328: {bitmap: [\"#\"], is_mark: true, y_offset: -1, mark_base_y_adjust: {c: 1}}\n",
+      "store": "\nglyphs:\n  a: {bitmap: [\"#\"], top_mark_y: 3, bottom_mark_y: 0}\n  c: {bitmap: [\"#\"], bottom_mark_y: 0}\n  uni0327: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1}\n  uni0328: {bitmap: [\"#\"], is_mark: true, advance_width: 0, y_offset: -1, mark_base_y_adjust: {c: 1}}\n",
       "names": null,
       "glyphs": [],
       "rune_codepoints": {}

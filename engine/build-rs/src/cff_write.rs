@@ -829,6 +829,18 @@ mod tests {
         let long: Vec<Glyph> = std::iter::once(glyph(".notdef", 300, square.clone()))
             .chain((0..300).map(|n| glyph(&format!("g{n}"), 100 + n, vec![])))
             .collect();
+        // The widths as Type 2 charstrings write them, by the specification's encodings of an integer: 100 in one byte, and the ends of the two-byte and the first three-byte forms.
+        let widths: [(u16, &[u8]); 8] = [
+            (100, &[0xEF]),
+            (107, &[0xF6]),
+            (108, &[0xF7, 0x00]),
+            (300, &[0xF7, 0xC0]),
+            (363, &[0xF7, 0xFF]),
+            (364, &[0xF8, 0x00]),
+            (398, &[0xF8, 0x22]),
+            (399, &[0xF8, 0x23]),
+        ];
+        let mut written = std::collections::BTreeSet::new();
         for (glyphs, format) in [(scattered, 0u8), (runs, 1), (long, 2)] {
             let table = write(&CffFont {
                 postscript_name: "F-R",
@@ -864,11 +876,15 @@ mod tests {
                     .collect();
                 assert_eq!(drawn, glyph.contours, "{}", glyph.name);
                 // The width is the first operand of the first operator, as nominalWidthX 0 leaves it.
-                let mut width = Vec::new();
-                push_number(&mut width, i64::from(glyph.advance)).unwrap();
-                assert!(charstring.starts_with(&width), "{}", glyph.name);
+                if let Some((advance, bytes)) =
+                    widths.iter().find(|(advance, _)| *advance == glyph.advance)
+                {
+                    assert!(charstring.starts_with(bytes), "{}", glyph.name);
+                    written.insert(*advance);
+                }
             }
         }
+        assert_eq!(written.len(), widths.len());
     }
 
     /// The charset's offset, read from the Top DICT's `charset` operand, the five-byte integer before operator 15.

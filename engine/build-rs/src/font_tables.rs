@@ -45,6 +45,24 @@ pub struct Layout {
 /// The layout tables' tags, the only tables [`Layout`] may hold.
 pub const LAYOUT_TAGS: [Tag; 3] = [Tag::new(b"GDEF"), Tag::new(b"GSUB"), Tag::new(b"GPOS")];
 
+/// The bytes of `font`'s table `tag`, `None` when its table directory names none, or an error when the directory places the table past the file's end, which read-fonts reads as no table.
+pub fn declared<'a>(font: &read_fonts::FontRef<'a>, tag: Tag) -> Result<Option<&'a [u8]>, String> {
+    match font.table_data(tag) {
+        Some(data) => Ok(Some(data.as_bytes())),
+        None if font
+            .table_directory()
+            .table_records()
+            .iter()
+            .any(|record| record.tag() == tag) =>
+        {
+            Err(format!(
+                "its table directory names a {tag} table at bytes the file does not hold"
+            ))
+        }
+        None => Ok(None),
+    }
+}
+
 /// One font to write: its variant and style, its glyphs, its variation sequences (a selector to its base code points' glyphs), and its layout.
 pub struct FontSpec<'a> {
     pub variant: Variant,

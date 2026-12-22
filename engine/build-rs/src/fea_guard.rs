@@ -7,7 +7,7 @@
 //! - A rule joins the lookup open in its block when the two are of one type under one set of flags; a single substitution joins a multiple or ligature substitution lookup, and a multiple or ligature substitution turns the single substitution lookup before it into its own type, a deletion (`sub … by NULL`) aside. A rule of another type or under other flags closes the open lookup and opens another; a `subtable;` break does neither.
 //! - Flags are compared as `fea-rs` resolves a `lookupflag` statement: a number keeps its low five bits; a named flag sets its bit; a mark attachment class and a mark filtering set are numbered by their glyphs, in the order the text first names them, so two classes of one set of glyphs are one set. A feature block starts with no flags, a `script` statement that changes the language system clears them, and a lookup block inside a feature leaves its flags to the rules after it.
 //! - A `script` or `language` statement and a lookup block close the open lookup; a lookup reference does not (`fea-rs` registers the referenced lookup and leaves the open one open).
-//! - The `aalt` and `size` features build no lookup of their own rules; a substitution rule builds none when the compile leaves GSUB out (a kern recompile, [`crate::kern_compile`]).
+//! - The `aalt` and `size` features build no lookup of their own rules.
 //!
 //! The lookups the model expects are held to the ones `fea-rs` builds ([`cross_check`], which [`crate::layout::front_end`] runs on the compiled tables before the dispatch): GSUB's and GPOS's lookups in their order, each of the expected type, flags and mark filtering set, less the lookups `fea-rs` adds right after a contextual lookup for its rules' inline substitutions and value records (those a contextual lookup's records name past its own index) and those the `aalt` feature names. A text the model reads otherwise than `fea-rs` is refused with one line naming the feature or lookup, so a construct the model gets wrong fails the compile instead of escaping the refusals below. What it does not hold: the subtables a lookup holds and which glyphs they cover, which the refusals below rest on the model for.
 //!
@@ -20,6 +20,15 @@
 //! - **A lookup reference while a lookup of the block's own rules is open.** `fea-rs` registers the referenced lookup ahead of the open one and keeps the open one open past the reference, so a rule after it joins the lookup the rules before it build; feaLib closes the open lookup at the reference and registers it first. The two build different lookups, or the same lookups registered in another order, whatever follows.
 //! - **A rule after a `script` statement that names the language system already in force, which joins the lookup open before the statement.** feaLib ignores such a statement and the rule joins that lookup; `fea-rs` closes the lookup at it.
 //! - **A deletion beside a rule of another type**, in a feature block's top level or in a lookup block, with no `language` statement or `script` statement of another language system between them: feaLib leaves one of a feature block's lookups out of the feature, or folds the other rule into the deletion's lookup, and in a lookup block it makes one lookup where `fea-rs` makes two and names the second. This refuses some text the two compile alike (an alternate substitution, or a single substitution after the deletion), which no emitter here writes.
+//! - **Two mark attachment classes that share a glyph and are not one set of glyphs.** GDEF gives a glyph one attachment class: feaLib refuses the second, and `fea-rs` writes whichever of the glyph's classes it comes to last in an order that changes from run to run.
+//! - **A `language` statement that inherits rules written before its feature's first `script` or `language` statement**, unless it says `exclude_dflt`. feaLib gives the language those rules, and `fea-rs` leaves them out unless the feature gave the script's default language a rule of its own first. The refusal takes every such statement, the ones the two compile alike among them.
+//! - **A language, `dflt` aside, that a feature block names a second time under one script.** At the second statement, unless it says `exclude_dflt`, feaLib gives the language the rules the script's default language holds by then, if any, in place of those it had; `fea-rs` keeps the rules the first statement gave it, and registers no language that has none. The refusal takes every such statement, the ones the two compile alike among them.
+//! - **A `script` or `language` statement in a feature's lookup block**, whose language can inherit the feature's rules before the block in the same way. The refusal takes every such statement; a lookup block outside a feature holds none, by the feature compiler's validation.
+//! - **A bare number as a value record in a named lookup of a vertical feature** (`vkrn`, `vpal`, `vhal`, `valt`), which is a y advance to feaLib and an x advance to `fea-rs`. A full record (`<0 0 0 -50>`) says which.
+//!
+//! One refusal is no difference between the two: **a number that does not fit its 16-bit field**, -32,768 to 32,767, at which `fea-rs` panics.
+//!
+//! A rune kern text compiled alone ([`crate::kern_compile`]) is held to more ([`kern_alone`]).
 //!
 //! A value record is compared as written, a bare number being the x advance (the y advance in a vertical feature), so two records that write one value differently, a named record and the numbers it names among them, are taken as different. A rule that names a glyph or class the font does not hold is left to the feature compiler's validation, which runs first.
 //!
@@ -144,8 +153,6 @@ struct Guard<'g> {
     filtering_sets: Vec<Vec<u16>>,
     /// The `languagesystem` statements' systems so far, script and language.
     systems: Vec<(String, String)>,
-    /// Whether the compile builds GSUB, so that a substitution rule builds a lookup.
-    gsub: bool,
     model: Model,
 }
 
@@ -374,17 +381,19 @@ impl Guard<'_> {
     }
 
     /// The flags a `lookupflag` statement sets (the `Flags` docs), as `fea-rs` resolves them: a number keeps its low five bits and sets no class or set, and a class's glyphs name its number.
-    fn flags(&mut self, node: &Node) -> Flags {
+    ///
+    /// A mark attachment class that shares a glyph with another, unequal one is refused.
+    fn flags(&mut self, node: &Node) -> Result<Flags, Refusal> {
         let items: Vec<&NodeOrToken> = significant(node).skip(1).collect();
         if let Some(number) = items.iter().find(|item| item.kind() == Kind::Number) {
             let raw: u16 = number
                 .token_text()
                 .and_then(|text| text.parse().ok())
                 .unwrap_or(0);
-            return Flags {
+            return Ok(Flags {
                 value: raw & 0x1F,
                 filter: None,
-            };
+            });
         }
         let mut flags = Flags::default();
         let mut items = items.into_iter();
@@ -415,6 +424,19 @@ impl Guard<'_> {
                     {
                         Some(at) => at + 1,
                         None => {
+                            if let Some(shared) = glyphs.iter().find(|glyph| {
+                                self.attachment_classes
+                                    .iter()
+                                    .any(|held| held.contains(glyph))
+                            }) {
+                                return Err((
+                                    node.range(),
+                                    format!(
+                                        "`{}` is in this mark attachment class and in another of other glyphs, where GDEF gives a glyph one, which feaLib refuses and fea-rs settles by an order that changes from run to run",
+                                        self.name(*shared)
+                                    ),
+                                ));
+                            }
                             self.attachment_classes.push(glyphs);
                             self.attachment_classes.len()
                         }
@@ -436,7 +458,7 @@ impl Guard<'_> {
                 _ => {}
             }
         }
-        flags
+        Ok(flags)
     }
 
     /// Records the lookup `open` builds, if any, as `fea-rs` adds it to its table once it is finished.
@@ -455,11 +477,12 @@ impl Guard<'_> {
         }
     }
 
-    /// Checks a block's statements, a feature block's top level (`feature` its tag) or a lookup block's (`feature` the enclosing feature's tag, if any), whose lookups `owner` names, starting under `flags` and the language systems `systems`; returns the flags in force at its end.
+    /// Checks a block's statements, a feature block's top level (`feature` its tag) or a lookup block's (`feature` the enclosing feature's tag, if any), whose lookups `owner` names (`named` for a lookup block), starting under `flags` and the language systems `systems`; returns the flags in force at its end.
     fn block(
         &mut self,
         node: &Node,
         owner: &str,
+        named: bool,
         feature: Option<&str>,
         mut flags: Flags,
         systems: &mut Vec<System>,
@@ -469,6 +492,10 @@ impl Guard<'_> {
         let mut deletion: Option<Range<usize>> = None;
         let mut other_type = false;
         let vertical = feature.is_some_and(|tag| VERTICAL.contains(&tag));
+        // Whether the block has reached a `script` or `language` statement, and whether it gave rules before one, which a language inherits.
+        let (mut scoped, mut inherited) = (false, false);
+        // The languages this block has named, each under its script.
+        let mut languages: HashSet<System> = HashSet::new();
         for statement in block_statements(node) {
             let range = statement.range();
             let Some(node) = statement.as_node() else {
@@ -484,14 +511,22 @@ impl Guard<'_> {
                     continue;
                 }
                 Kind::LookupFlagNode => {
-                    flags = self.flags(node);
+                    flags = self.flags(node)?;
                     continue;
                 }
+                Kind::ScriptNode | Kind::LanguageNode if named => {
+                    return Err((
+                        range,
+                        "a `script` or `language` statement in a lookup block, whose language can inherit the rules before the block, which feaLib gives it and fea-rs can leave out of it: write the statement in the feature, outside its lookup blocks".to_owned(),
+                    ));
+                }
                 Kind::ScriptNode => {
+                    scoped = true;
                     let script = tags(node).into_iter().next().unwrap_or_default();
                     let system = (script, "dflt".to_owned());
                     if systems.as_slice() == std::slice::from_ref(&system) {
-                        redundant = open.clone();
+                        // A second such statement in a row finds no lookup open and keeps the one before the first.
+                        redundant = open.clone().or(redundant);
                     } else {
                         flags = Flags::default();
                         deletion = None;
@@ -503,6 +538,16 @@ impl Guard<'_> {
                     continue;
                 }
                 Kind::LanguageNode => {
+                    scoped = true;
+                    if inherited
+                        && tags(node).iter().any(|tag| tag != "dflt")
+                        && !significant(node).any(|child| child.kind() == Kind::ExcludeDfltKw)
+                    {
+                        return Err((
+                            range,
+                            "a `language` statement that inherits the rules before this feature's first `script` or `language` statement, which feaLib gives the language and fea-rs can leave out of it: write the rules again under the language, with `exclude_dflt`".to_owned(),
+                        ));
+                    }
                     let script = systems
                         .first()
                         .map_or_else(|| "DFLT".to_owned(), |system| system.0.clone());
@@ -510,6 +555,17 @@ impl Guard<'_> {
                         .into_iter()
                         .map(|language| (script.clone(), language))
                         .collect();
+                    for system in systems.iter().filter(|(_, language)| language != "dflt") {
+                        if !languages.insert(system.clone()) {
+                            return Err((
+                                range,
+                                format!(
+                                    "the feature names the language `{}` a second time under the script `{}`, where feaLib can give the language the rules the script's default language holds by then in place of those it had, and fea-rs keeps what the first statement gave it: write the language's rules under one statement",
+                                    system.1, system.0
+                                ),
+                            ));
+                        }
+                    }
                     self.finish(&mut open);
                     deletion = None;
                     other_type = false;
@@ -523,9 +579,11 @@ impl Guard<'_> {
                             "a lookup reference after a rule of this block whose lookup is still open, which fea-rs registers ahead of that lookup and keeps it open past the reference, where feaLib registers it after that lookup and closes it, so the two compilers build different lookups".to_owned(),
                         ));
                     }
+                    inherited |= !scoped;
                     continue;
                 }
                 Kind::LookupBlockNode => {
+                    inherited |= !scoped;
                     self.finish(&mut open);
                     redundant = None;
                     let name = significant(node)
@@ -534,7 +592,7 @@ impl Guard<'_> {
                         .unwrap_or("")
                         .to_owned();
                     let mut inner = systems.clone();
-                    let after = self.block(node, &name, feature, flags, &mut inner)?;
+                    let after = self.block(node, &name, true, feature, flags, &mut inner)?;
                     if feature.is_some() {
                         flags = after;
                     }
@@ -574,8 +632,12 @@ impl Guard<'_> {
                 Kind::GposType7 | Kind::GposType8 | Kind::GposIgnore => LookupKind::ContextPos,
                 _ => continue,
             };
-            if natural.is_gsub() && !self.gsub {
-                continue;
+            inherited |= !scoped;
+            if vertical && named && !natural.is_gsub() && holds_bare_value(node) {
+                return Err((
+                    range,
+                    "a bare number as a value record in a named lookup of a vertical feature, which feaLib reads as a y advance and fea-rs as an x advance: write the whole record, `<0 0 0 y>`".to_owned(),
+                ));
             }
             let is_deletion =
                 statement.kind() == Kind::GsubType1 && natural == LookupKind::MultipleSub;
@@ -730,6 +792,68 @@ impl Guard<'_> {
     }
 }
 
+/// Whether a rule holds a value record that is a bare number.
+fn holds_bare_value(node: &Node) -> bool {
+    significant(node).any(|child| match child.as_node() {
+        Some(record) if child.kind() == Kind::ValueRecordNode => {
+            tokens(record).parse::<i64>().is_ok()
+        }
+        Some(inner) => holds_bare_value(inner),
+        None => false,
+    })
+}
+
+/// Refuses the first number that does not fit the signed 16-bit field `fea-rs` parses it into, but a `lookupflag` statement's, which its validation holds to an unsigned one.
+fn check_numbers(root: &Node) -> Result<(), Refusal> {
+    let mut before = Kind::Eof;
+    for token in root.iter_tokens() {
+        if matches!(token.kind, Kind::Whitespace | Kind::Comment) {
+            continue;
+        }
+        if token.kind == Kind::Number
+            && before != Kind::LookupflagKw
+            && token.text.parse::<i16>().is_err()
+        {
+            return Err((
+                token.range(),
+                format!(
+                    "the number {} does not fit its 16-bit field, -32,768 to 32,767",
+                    token.text
+                ),
+            ));
+        }
+        before = token.kind;
+    }
+    Ok(())
+}
+
+/// Refuses the first of a rune kern text's `statements`, compiled alone, that the splice would not carry into the font as a whole compile does ([`crate::kern_compile`]): anything but a glyph class definition, a lookup block, and the `kern` feature's lookup blocks and references, holding single, pair and chained positioning rules under a `lookupflag`. [`crate::emit_gpos::emit_kern`] writes class definitions, lookup blocks of single and chained positioning rules, and the `kern` feature.
+pub fn kern_alone<'n>(statements: impl Iterator<Item = &'n NodeOrToken>) -> Result<(), Refusal> {
+    for statement in statements {
+        let Some(node) = statement.as_node() else {
+            continue;
+        };
+        match statement.kind() {
+            Kind::FeatureNode | Kind::LookupBlockNode => {
+                kern_alone(&mut block_statements(node) as &mut dyn Iterator<Item = _>)?
+            }
+            Kind::GlyphClassDefNode
+            | Kind::LookupRefNode
+            | Kind::LookupFlagNode
+            | Kind::GposType1
+            | Kind::GposType2
+            | Kind::GposType8 => {}
+            _ => {
+                return Err((
+                    node.range(),
+                    "a rune kern text holds glyph classes, and lookups of single, pair and chained positioning rules in the `kern` feature, and a kern recompile would leave this statement out of the font".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The tags a `script` or `language` statement names, as written.
 fn tags(node: &Node) -> Vec<String> {
     significant(node)
@@ -739,8 +863,9 @@ fn tags(node: &Node) -> Vec<String> {
         .collect()
 }
 
-/// Refuses the feature text whose parse tree is `root` (the module docs give what and why), for a font whose glyphs are `glyph_names` in glyph order, compiled with its substitution rules when `gsub`; the refusal is the first statement found, by its span in the text. Returns the lookups the check expects `fea-rs` to build, which [`cross_check`] holds the compiled tables to.
-pub fn check(root: &Node, glyph_names: &[&str], gsub: bool) -> Result<Model, Refusal> {
+/// Refuses the feature text whose parse tree is `root` (the module docs give what and why), for a font whose glyphs are `glyph_names` in glyph order; the refusal is the first statement found, by its span in the text. Returns the lookups the check expects `fea-rs` to build, which [`cross_check`] holds the compiled tables to.
+pub fn check(root: &Node, glyph_names: &[&str]) -> Result<Model, Refusal> {
+    check_numbers(root)?;
     let mut guard = Guard {
         ids: glyph_names
             .iter()
@@ -753,7 +878,6 @@ pub fn check(root: &Node, glyph_names: &[&str], gsub: bool) -> Result<Model, Ref
         attachment_classes: Vec::new(),
         filtering_sets: Vec::new(),
         systems: Vec::new(),
-        gsub,
         model: Model::default(),
     };
     for statement in significant(root) {
@@ -786,7 +910,14 @@ pub fn check(root: &Node, glyph_names: &[&str], gsub: bool) -> Result<Model, Ref
                 } else {
                     guard.systems.clone()
                 };
-                guard.block(node, &tag, Some(&tag), Flags::default(), &mut systems)?;
+                guard.block(
+                    node,
+                    &tag,
+                    false,
+                    Some(&tag),
+                    Flags::default(),
+                    &mut systems,
+                )?;
             }
             Kind::LookupBlockNode => {
                 let name = significant(node)
@@ -794,7 +925,7 @@ pub fn check(root: &Node, glyph_names: &[&str], gsub: bool) -> Result<Model, Ref
                     .and_then(NodeOrToken::token_text)
                     .unwrap_or("")
                     .to_owned();
-                guard.block(node, &name, None, Flags::default(), &mut Vec::new())?;
+                guard.block(node, &name, true, None, Flags::default(), &mut Vec::new())?;
             }
             _ => {}
         }

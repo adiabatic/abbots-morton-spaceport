@@ -1,11 +1,11 @@
 {
   "advances": {
     ".notdef": 350,
-    "acute": 150,
+    "acute": 0,
     "a": 150,
     "c": 150,
     "aacute": 150,
-    "cedilla": 150,
+    "cedilla": 0,
     "space": 350,
     "uni200C": 0
   },

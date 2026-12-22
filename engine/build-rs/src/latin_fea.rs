@@ -9,7 +9,7 @@
 //! - the left glyphs are those `left_family` names (every glyph whose name is a listed name or starts with one and a `.`), else those `left_stance` names the same way, else the glyphs `left` lists as written, else every glyph that does not carry the rule's name in its record's `kerning` list; less those `except_left` names by prefix;
 //! - the right glyphs are those whose name ends in `.` and `right_group`, else those `right_family` names, else those `right_stance` names, else the glyphs `right` lists; less those `except_right` names, unless the rule has a `right_group`.
 //!
-//! A rule with no glyph on a side, because its list is empty or its exceptions take every glyph, writes no lookup. A rule that names no right side at all is refused, and so is a name that reaches nothing, which would leave a kern out of the font, or put one in, without a word:
+//! A rule with no glyph on a side, because its list is empty or its exceptions take every glyph, writes no lookup. A rule that names no right side at all is refused, and one whose value in font units does not fit 16 bits, and so is a name that reaches nothing, which would leave a kern out of the font, or put one in, without a word:
 //!
 //! - a glyph a `left` or `right` list names that the font does not hold;
 //! - a name in `left_family`, `right_family`, `left_stance` or `right_stance` that no glyph of the font has or starts with, and a `right_group` no glyph's name ends in;
@@ -170,12 +170,22 @@ pub fn kern_fea(
         }
         left.sort_unstable();
         right.sort_unstable();
+        let value = rule
+            .value
+            .checked_mul(pixel)
+            .filter(|value| i16::try_from(*value).is_ok())
+            .ok_or_else(|| {
+                format!(
+                    "the Latin kern rule {tag} kerns by {} pixels of {pixel} units, past the 16-bit field a kern value goes in",
+                    rule.value
+                )
+            })?;
         lines.push(format!("    lookup kern_{tag} {{"));
         lines.push(format!(
             "        pos [{}] [{}] {};",
             left.join(" "),
             right.join(" "),
-            rule.value * pixel
+            value
         ));
         lines.push(format!("    }} kern_{tag};"));
     }
@@ -443,6 +453,26 @@ mod tests {
             kern_fea(&kerning, &glyphs, 50).unwrap_err(),
             "the Latin kern rule k names no right side: it holds none of `right_group`, `right_family`, `right_stance` and `right`"
         );
+    }
+
+    /// A value past 16 bits in font units is refused by its rule, one past what an `i64` multiplies to among them; the last that fits is written.
+    #[test]
+    fn a_kern_value_past_its_field_is_refused() {
+        let latin = |value: i64| {
+            let (glyphs, kerning) = store(&format!(
+                "glyphs:\n  a.prop: {{bitmap: ['#']}}\nkerning:\n  wide:\n    left: [a]\n    right: [a]\n    value: {value}\n"
+            ));
+            latin_fea(&glyphs, Some(&kerning), 50)
+        };
+        for value in [656, -656, i64::MAX] {
+            assert_eq!(
+                latin(value).unwrap_err(),
+                format!(
+                    "the Latin kern rule wide kerns by {value} pixels of 50 units, past the 16-bit field a kern value goes in"
+                )
+            );
+        }
+        assert!(latin(655).unwrap().contains("pos [a] [a] 32750;"));
     }
 
     /// A name that reaches nothing is refused in every selector and exception and in a glyph's `kerning` list, by the rule or the glyph that holds it; a Quikscript glyph the font lacks may stand in an exception.

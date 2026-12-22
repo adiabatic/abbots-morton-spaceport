@@ -2,13 +2,13 @@
 //!
 //! # What it keeps and what it compiles
 //!
-//! A whole compile ([`crate::layout`]) writes the rune kern text last in the feature file, after the Latin features, the substitution text and the `curs` feature, so its lookups (one single positioning lookup a value, then the chained `kern` lookup that names them) are the GPOS lookups after the last one the `curs` feature names, the `kern` feature names them after its Latin lookups, and nothing before them names them. The recompile holds the font's GPOS to that shape and refuses any other: a font with no `curs` or `kern` feature; a lookup before the cut, or a feature but `kern`, that names a lookup after it; and a lookup after the cut that neither the `kern` feature nor a lookup it reaches names. The source may be any font of this build of that shape. It compiles the new text alone, through the same front end as a whole compile ([`crate::layout::front_end`], the refusals of [`crate::fea_guard`] among them), against the font's glyph order as its `CFF ` charset gives it: GPOS only, which may register only the `kern` feature and may not use a mark filtering set or a mark attachment class, whose numbers belong to the whole text's GDEF. Then it writes the font's GPOS, as read, with the lookups from the cut on replaced by the new ones (their nested lookup indices moved past the kept ones) and each `kern` feature record naming its kept lookups and then the new text's `kern` lookups, and the script list as it stands. GDEF and GSUB, which no kern text reaches, are kept as bytes, and so is every table but GPOS: `head` takes the checksum adjustment the new bytes call for, and `OS/2` a new `usMaxContext` when the new lookups change the longest context the tables read (the kept GSUB's longest context is read only when the old kern lookups held it). Regular and Bold carry one layout, so the GPOS is compiled once and goes into both, which must hold the same glyph order and GPOS. A kern text with no rule (no kerned pair) leaves the kept lookups alone.
+//! A whole compile ([`crate::layout`]) writes the rune kern text last in the feature file, after the Latin features, the substitution text and the `curs` feature, so its lookups (one single positioning lookup a value, then the chained `kern` lookup that names them) are the GPOS lookups after the last one the `curs` feature names, the `kern` feature names them after its Latin lookups, and nothing before them names them. The recompile holds the font's GPOS to that shape and refuses any other: a font with no `curs` or `kern` feature; a lookup before the cut, or a feature but `kern`, that names a lookup after it; and a lookup after the cut that neither the `kern` feature nor a lookup it reaches names. The source may be any font of this build of that shape. It compiles the new text alone, through the same front end as a whole compile ([`crate::layout::front_end`], the refusals of [`crate::fea_guard`] among them), against the font's glyph order as its `CFF ` charset gives it: a text of glyph classes and of single, pair and chained positioning rules, in lookups and in the `kern` feature, which refuses any other statement by its line ([`crate::fea_guard::kern_alone`]): a substitution would be lost, since GSUB is kept, and so would a rule's registration under a `script` or `language` statement, since the script list is. The text may register only the `kern` feature and may not use a mark filtering set or a mark attachment class, whose numbers belong to the whole text's GDEF. Then it writes the font's GPOS, as read, with the lookups from the cut on replaced by the new ones (their nested lookup indices moved past the kept ones) and each `kern` feature record naming its kept lookups and then the new text's `kern` lookups, and the script list as it stands. GDEF and GSUB, which no kern text reaches, are kept as bytes, and so is every table but GPOS: `head` takes the checksum adjustment the new bytes call for, and `OS/2` a new `usMaxContext` when the new lookups change the longest context the tables read (the kept GSUB's longest context is read only when the old kern lookups held it). Regular and Bold carry one layout, so the GPOS is compiled once and goes into both, which must hold the same glyph order and GPOS. A kern text with no rule (no kerned pair) leaves the kept lookups alone.
 //!
 //! So the font it writes is the font a whole compile of the same inputs writes, as long as the font it reads is this crate's whole compile of the same inputs but the kern text: GPOS from the same text through the same compiler and serializer, the other tables untouched. `tests/compile.rs` holds the two byte for byte. Nothing here checks that the kept tables are current: the caller decides that the edit moved only kern blocks.
 //!
 //! # The request
 //!
-//! One JSON object, holding exactly these fields: `format` ([`KERN_REQUEST_FORMAT`]); `fonts`, `{"regular": {"source", "output"}, "bold": {"source", "output"} or null}`, each a font this crate compiled and the path to write its recompile at (the same path rewrites it); and `kern`, the path of the new rune kern text ([`crate::emit`]'s `kern`), or null for none. The fonts are written as a whole compile writes its files ([`crate::compile::write_files`]): their paths checked first (a regular file or one still to be made, no two naming one file), each written to a temporary file of its own beside its path, then all renamed over their paths once every write has succeeded, so a source rewritten in place is its old bytes or its new ones whole, and a request that fails replaces nothing unless the file system changes under the run. The answer is the compile's ([`crate::compile::answer`]), Regular first. With `--timings` the `[t]` lines are `compile_kern_read` (the request and the fonts), `compile_kern_features` (the feature compiler over the kern text), `compile_kern_splice` (the GPOS read, spliced and serialized, and `usMaxContext`), `compile_kern_write` (the fonts' tables laid out) and `compile_total`.
+//! One JSON object, holding exactly these fields: `format` ([`KERN_REQUEST_FORMAT`]); `fonts`, `{"regular": {"source", "output"}, "bold": {"source", "output"} or null}`, each a font this crate compiled and the path to write its recompile at (the same path rewrites it); and `kern`, the path of the new rune kern text ([`crate::emit`]'s `kern`), or null for none. The fonts are written as a whole compile writes its files ([`crate::compile::write_files`]): their paths checked first (a regular file or one still to be made, no two naming one file), each written to a temporary file of its own beside its path, then all renamed over their paths once every write has succeeded, so a source rewritten in place is its old bytes or its new ones whole, and a request that fails replaces nothing unless the file system changes under the run. The answer is the compile's ([`crate::compile::answer`]), Regular first, and the feature compiler's warnings over the kern text go on stderr as a compile's do, each line counted in the kern text. With `--timings` the `[t]` lines are `compile_kern_read` (the request and the fonts), `compile_kern_features` (the feature compiler over the kern text), `compile_kern_splice` (the GPOS read, spliced and serialized, and `usMaxContext`), `compile_kern_write` (the fonts' tables laid out) and `compile_total`.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -24,7 +24,7 @@ use write_fonts::tables::layout::{
 };
 use write_fonts::types::Tag;
 
-use crate::compile::{Font, Timings, answer, write_files};
+use crate::compile::{Font, Ran, Timings, answer, write_files};
 use crate::glyph_chain::{object, shape};
 use crate::layout;
 
@@ -200,9 +200,10 @@ fn shift(lookup: &mut PositionLookup, by: u16) -> Result<(), String> {
     }
 }
 
-/// What a recompile made: each font's bytes, in the order given, and the seconds of the feature compiler and of the splice.
+/// What a recompile made: each font's bytes, in the order given, the feature compiler's warnings, each one line, and the seconds of the feature compiler and of the splice.
 pub struct Recompiled {
     pub fonts: Vec<Vec<u8>>,
+    pub warnings: Vec<String>,
     pub features: f64,
     pub splice: f64,
 }
@@ -268,7 +269,7 @@ pub fn recompile(sources: &[&[u8]], kern: &str) -> Result<Recompiled, String> {
     let compiled = if kern.trim().is_empty() {
         None
     } else {
-        let compilation = layout::front_end(&glyph_names, kern, false, &mut warnings)?;
+        let compilation = layout::front_end(&glyph_names, kern, true, &mut warnings)?;
         compilation.gpos
     };
     let features = start.elapsed().as_secs_f64();
@@ -458,6 +459,7 @@ pub fn recompile(sources: &[&[u8]], kern: &str) -> Result<Recompiled, String> {
     }
     Ok(Recompiled {
         fonts: out,
+        warnings,
         features,
         splice,
     })
@@ -484,8 +486,8 @@ fn lookup_flag(lookup: &PositionLookup) -> LookupFlag {
     }
 }
 
-/// Runs a kern request: recompiles the fonts, writes them, and returns the answer line.
-pub fn run(input: &str, timings: &mut Timings, start: Instant) -> Result<String, String> {
+/// Runs a kern request: recompiles the fonts, writes them, and returns the answer line with the feature compiler's warnings.
+pub fn run(input: &str, timings: &mut Timings, start: Instant) -> Result<Ran, String> {
     let request = parse_request(input)?;
     let sources: Vec<Vec<u8>> = request
         .fonts
@@ -538,7 +540,10 @@ pub fn run(input: &str, timings: &mut Timings, start: Instant) -> Result<String,
     write_files(&files)?;
     timings.record("compile_kern_write", writing);
     timings.record("compile_total", start);
-    Ok(answer(&fonts))
+    Ok(Ran {
+        answer: answer(&fonts),
+        warnings: recompiled.warnings,
+    })
 }
 
 #[cfg(test)]
@@ -668,6 +673,36 @@ mod tests {
             ),
             "the kern text compiles to a lookup that uses a mark filtering set or a mark attachment class, which name GDEF's as the whole feature text numbers them"
         );
+        // A statement the splice would lose: its substitution, or its script and language.
+        for (fea, line) in [
+            (
+                "feature ss01 {\n    sub qsPea by qsTea;\n} ss01;\n",
+                "line 2, column 5 (`sub qsPea by qsTea;`)",
+            ),
+            (
+                "feature kern {\n    script latn;\n    pos qsPea qsOy -50;\n} kern;\n",
+                "line 2, column 5 (`script latn;`)",
+            ),
+            (
+                "feature kern {\n    language TRK;\n    pos qsPea qsOy -50;\n} kern;\n",
+                "line 2, column 5 (`language TRK;`)",
+            ),
+            (
+                "languagesystem latn dflt;\nfeature kern {\n    pos qsPea qsOy -50;\n} kern;\n",
+                "line 1, column 1 (`languagesystem latn dflt;`)",
+            ),
+            (
+                "lookup x {\n    pos cursive qsPea <anchor NULL> <anchor 0 0>;\n} x;\n",
+                "line 2, column 5 (`pos cursive qsPea <anchor NULL> <anchor 0 0>;`)",
+            ),
+        ] {
+            assert_eq!(
+                refused(&base, fea),
+                format!(
+                    "the feature text does not compile: {line}: a rune kern text holds glyph classes, and lookups of single, pair and chained positioning rules in the `kern` feature, and a kern recompile would leave this statement out of the font"
+                )
+            );
+        }
         assert_eq!(
             refused(&base, "feature kern {\n    pos qsPea zed -10;\n} kern;\n"),
             "the feature text does not validate: line 2, column 15, at `zed` (`pos qsPea zed -10;`): glyph not in font"
@@ -685,6 +720,23 @@ mod tests {
             ),
             "the source font's GPOS lookup 2 sits after the `curs` lookups, where only the rune kern lookups sit, and neither the `kern` feature nor a kern lookup names it"
         );
+    }
+
+    /// The feature compiler's warnings over the kern text come back with the fonts, as a whole compile's do.
+    #[test]
+    fn a_recompile_returns_the_feature_compiler_s_warnings() {
+        let base = whole(KERN);
+        let views: Vec<&[u8]> = base.iter().map(Vec::as_slice).collect();
+        let warned = recompile(
+            &views,
+            "@R = [qsTea];\n@R = [qsOy];\nfeature kern {\n    pos qsPea @R -50;\n} kern;\n",
+        )
+        .unwrap();
+        assert_eq!(
+            warned.warnings,
+            ["line 2, column 1, at `@R` (`@R = [qsOy];`): duplicate glyph class definition"]
+        );
+        assert!(recompile(&views, KERN).unwrap().warnings.is_empty());
     }
 
     #[test]

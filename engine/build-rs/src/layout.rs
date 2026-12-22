@@ -14,7 +14,7 @@
 //!
 //! # Refusals
 //!
-//! Each is one line. A feature text that does not parse, validate or compile names the first error by its line and column in the feature file, which the `.fea` sidecar of a compile that succeeds holds, with the token there, that line's text and the compiler's message, and counts the others. Before the compile, the feature text on which `fea-rs` and feaLib compile differently with neither raising an error is refused the same way, by the statement that makes the difference ([`crate::fea_guard`], whose docs say how each was found): a `subtable;` break in a pair-positioning lookup; a glyph substituted, given alternates or positioned a second time in one lookup, or put a second time in one mark class; a lookup reference while a lookup of its block's rules is open; a rule after a `script` statement naming the language system in force that joins the lookup before it; and a deletion (`sub … by NULL`) beside a rule of another type. After the compile, the lookups `fea-rs` built are held to the ones that check expects, and a disagreement is refused naming the feature or lookup ([`crate::fea_guard::cross_check`]). A glyph class that holds no glyph (`[]`) is refused the same way before the compile: feaLib refuses one in a positioning rule and in a contextual rule, `fea-rs` compiles it into a lookup that matches nothing, and no emitter of this project writes one. A [`pack_gsub::PackError`] is given as it stands, and a table the serializer cannot write names the table.
+//! Each is one line. A feature text that does not parse, validate or compile names the first error by its line and column in the feature file, which the `.fea` sidecar of a compile that succeeds holds, with the token there, that line's text and the compiler's message, and counts the others. Before the compile, the feature text on which `fea-rs` and feaLib compile differently with neither raising an error is refused the same way, by the statement that makes the difference ([`crate::fea_guard`], whose docs say how each was found): a `subtable;` break in a pair-positioning lookup; a glyph substituted, given alternates or positioned a second time in one lookup, or put a second time in one mark class; a lookup reference while a lookup of its block's rules is open; a rule after a `script` statement naming the language system in force that joins the lookup before it; a deletion (`sub … by NULL`) beside a rule of another type; two mark attachment classes that share a glyph; a `language` statement that inherits its feature's first rules; and a bare number as a value in a named lookup of a vertical feature. So is a number that does not fit its 16-bit field, at which `fea-rs` panics. After the compile, the lookups `fea-rs` built are held to the ones that check expects, and a disagreement is refused naming the feature or lookup ([`crate::fea_guard::cross_check`]). A glyph class that holds no glyph (`[]`) is refused the same way before the compile: feaLib refuses one in a positioning rule and in a contextual rule, `fea-rs` compiles it into a lookup that matches nothing, and no emitter of this project writes one. A [`pack_gsub::PackError`] is given as it stands, and a table the serializer cannot write names the table.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -137,11 +137,11 @@ fn sift(
     }
 }
 
-/// Parses, validates, checks ([`crate::fea_guard`]) and compiles the feature text `fea` for a font whose glyphs are `glyph_names`, its substitution rules too when `gsub`, into the feature compiler's owned tables, which it holds to the lookups the check expects ([`crate::fea_guard::cross_check`]), its warnings put in `warnings`; the refusals are the module docs'.
+/// Parses, validates, checks ([`crate::fea_guard`]) and compiles the feature text `fea` for a font whose glyphs are `glyph_names`, or for a rune kern text compiled alone when `kern_alone` ([`crate::fea_guard::kern_alone`]), into the feature compiler's owned tables, which it holds to the lookups the check expects ([`crate::fea_guard::cross_check`]), its warnings put in `warnings`; the refusals are the module docs'.
 pub fn front_end(
     glyph_names: &[&str],
     fea: &str,
-    gsub: bool,
+    kern_alone: bool,
     warnings: &mut Vec<String>,
 ) -> Result<fea_rs::compile::Compilation, String> {
     if let Some(at) = empty_class(fea) {
@@ -175,18 +175,22 @@ pub fn front_end(
     sift(&diagnostics, fea, "parse", warnings)?;
     let diagnostics = fea_rs::compile::validate(&tree, &glyph_map, None::<&NopVariationInfo>);
     sift(&diagnostics, fea, "validate", warnings)?;
-    let model = fea_guard::check(tree.root(), glyph_names, gsub).map_err(|(span, reason)| {
+    let refused = |(span, reason): fea_guard::Refusal| {
         format!(
             "the feature text does not compile: {}",
             describe(fea, span, &reason)
         )
-    })?;
+    };
+    if kern_alone {
+        fea_guard::kern_alone(tree.root().iter_children()).map_err(refused)?;
+    }
+    let model = fea_guard::check(tree.root(), glyph_names).map_err(refused)?;
     let compilation = match fea_rs::compile::compile(
         &tree,
         &glyph_map,
         None::<&NopVariationInfo>,
         None::<&NopFeatureProvider>,
-        Opts::new().compile_gsub(gsub),
+        Opts::new(),
     ) {
         Ok((compilation, diagnostics)) => {
             sift(&diagnostics, fea, "compile", warnings)?;
@@ -228,7 +232,7 @@ pub fn compile(glyph_names: &[&str], fea: &str) -> Result<Compiled, String> {
     let mut stages = Stages::default();
     let mut warnings = Vec::new();
     let start = Instant::now();
-    let compilation = front_end(glyph_names, fea, true, &mut warnings)?;
+    let compilation = front_end(glyph_names, fea, false, &mut warnings)?;
     stages.features = start.elapsed().as_secs_f64();
 
     let packing = Instant::now();
@@ -745,13 +749,143 @@ mod tests {
         }
     }
 
+    /// The constructs the two compilers part on in the classes of a flag, the languages a rule is registered under and the axis of a bare value are refused, and what is written so that they agree is not; so is a number past its field, at which `fea-rs` panics.
+    #[test]
+    fn a_class_a_language_an_axis_and_a_number_the_compilers_part_on_are_refused() {
+        let refused = |fea: &str| compile(&LATIN, fea).err().expect("a refusal");
+        let ok = |fea: &str| assert!(compile(&LATIN, fea).is_ok(), "{fea}");
+        let attachment = |second: &str| {
+            format!(
+                "feature liga {{\n    lookupflag MarkAttachmentType [uni0300];\n    sub a b by c;\n    lookupflag MarkAttachmentType {second};\n    sub b c by a;\n}} liga;"
+            )
+        };
+        assert_eq!(
+            refused(&attachment("[a uni0300]")),
+            "the feature text does not compile: line 4, column 5 (`lookupflag MarkAttachmentType [a uni0300];`): `uni0300` is in this mark attachment class and in another of other glyphs, where GDEF gives a glyph one, which feaLib refuses and fea-rs settles by an order that changes from run to run"
+        );
+        ok(&attachment("[uni0300 uni0300]"));
+        ok(&attachment("[a]"));
+
+        let inherits = "a `language` statement that inherits the rules before this feature's first `script` or `language` statement, which feaLib gives the language and fea-rs can leave out of it: write the rules again under the language, with `exclude_dflt`";
+        for first in ["sub a by b;", "lookup L;", "lookup M { sub a by b; } M;"] {
+            for script in ["script latn; ", ""] {
+                let text = |language: &str| {
+                    format!(
+                        "languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nlookup L {{ sub e by f; }} L;\nfeature locl {{\n    {first}\n    {script}\n    {language}\n    sub c by d;\n}} locl;"
+                    )
+                };
+                assert_eq!(
+                    refused(&text("language TRK;")),
+                    format!(
+                        "the feature text does not compile: line 7, column 5 (`language TRK;`): {inherits}"
+                    )
+                );
+                ok(&text("language TRK exclude_dflt;"));
+                ok(&text("language dflt;"));
+            }
+        }
+        ok(
+            "languagesystem DFLT dflt;\nfeature locl {\n    script latn;\n    sub a by b;\n    language TRK;\n    sub c by d;\n} locl;",
+        );
+
+        for statement in [
+            "script latn;",
+            "language TRK;",
+            "language TRK exclude_dflt;",
+        ] {
+            assert_eq!(
+                refused(&format!(
+                    "feature locl {{\n    sub a by b;\n    lookup K {{\n        {statement}\n        sub c by d;\n    }} K;\n}} locl;"
+                )),
+                format!(
+                    "the feature text does not compile: line 4, column 9 (`{statement}`): a `script` or `language` statement in a lookup block, whose language can inherit the rules before the block, which feaLib gives it and fea-rs can leave out of it: write the statement in the feature, outside its lookup blocks"
+                )
+            );
+        }
+
+        for (body, line, script) in [
+            (
+                "language TRK;\n    language dflt;\n    sub a by b;\n    language TRK;",
+                5,
+                "DFLT",
+            ),
+            (
+                "script latn;\n    language TRK;\n    sub a by b;\n    language TRK;",
+                5,
+                "latn",
+            ),
+            (
+                "script latn;\n    language TRK;\n    script DFLT;\n    script latn;\n    language TRK;",
+                6,
+                "latn",
+            ),
+        ] {
+            assert_eq!(
+                refused(&format!(
+                    "feature locl {{\n    {body}\n    sub c by d;\n}} locl;"
+                )),
+                format!(
+                    "the feature text does not compile: line {line}, column 5 (`language TRK;`): the feature names the language `TRK` a second time under the script `{script}`, where feaLib can give the language the rules the script's default language holds by then in place of those it had, and fea-rs keeps what the first statement gave it: write the language's rules under one statement"
+                )
+            );
+        }
+        // One language under two scripts or in two feature blocks, and `dflt` twice, compile alike.
+        ok(
+            "feature locl {\n    script latn;\n    language TRK;\n    sub a by b;\n    language dflt;\n    sub b by c;\n    language dflt;\n    sub e by f;\n    script cyrl;\n    language TRK;\n    sub c by d;\n} locl;\nfeature locl {\n    script latn;\n    language TRK;\n    sub d by e;\n} locl;",
+        );
+
+        let again = "a rule after a `script` statement that names the language system already in force, which fea-rs starts another lookup at where feaLib adds the rule to the lookup before the statement, so the two compilers build different lookups";
+        for repeats in 1..4 {
+            assert_eq!(
+                refused(&format!(
+                    "feature ss18 {{\n    sub a by b;\n    {}\n    sub b by c;\n}} ss18;",
+                    "script DFLT; ".repeat(repeats)
+                )),
+                format!(
+                    "the feature text does not compile: line 4, column 5 (`sub b by c;`): {again}"
+                )
+            );
+        }
+
+        let bare = "a bare number as a value record in a named lookup of a vertical feature, which feaLib reads as a y advance and fea-rs as an x advance: write the whole record, `<0 0 0 y>`";
+        for rule in ["pos a b -50;", "pos a -50;", "pos a' -50 b;"] {
+            let vertical = |tag: &str, rule: &str| {
+                format!("feature {tag} {{\n    lookup K {{\n        {rule}\n    }} K;\n}} {tag};")
+            };
+            assert_eq!(
+                refused(&vertical("vkrn", rule)),
+                format!("the feature text does not compile: line 3, column 9 (`{rule}`): {bare}")
+            );
+            ok(&vertical("vkrn", &rule.replace("-50", "<0 0 0 -50>")));
+            ok(&vertical("kern", rule));
+            ok(&format!("feature vkrn {{\n    {rule}\n}} vkrn;"));
+        }
+
+        for (statement, number) in [
+            ("pos a b 32768;", "32768"),
+            ("pos a <0 0 -32769 0>;", "-32769"),
+            ("pos cursive a <anchor 40000 0> <anchor NULL>;", "40000"),
+        ] {
+            let message = refused(&format!("feature kern {{\n    {statement}\n}} kern;"));
+            assert!(
+                message.starts_with("the feature text does not compile: line 2, column ")
+                    && message.ends_with(&format!(
+                        ": the number {number} does not fit its 16-bit field, -32,768 to 32,767"
+                    )),
+                "{message}"
+            );
+        }
+        ok("feature kern {\n    lookupflag 32768;\n    pos a b 5;\n} kern;");
+        ok("feature kern {\n    pos a <0 0 32767 -32768>;\n} kern;");
+    }
+
     /// The compiled lookups are held to the ones the check expects, so a construct the check reads otherwise than `fea-rs` is refused, naming the feature.
     #[test]
     fn a_disagreement_with_fea_rs_s_lookups_is_refused() {
         let compilation = front_end(
             &LATIN,
             "feature ss18 {\n    sub a by b;\n} ss18;",
-            true,
+            false,
             &mut Vec::new(),
         )
         .unwrap();

@@ -10,11 +10,11 @@
 //!
 //! # Outlines and metrics
 //!
-//! `.notdef` is a 4-by-5-pixel box one pixel in, 7 pixels wide; `space` draws nothing and is as wide as its record says. Every other glyph draws its bitmap's filled pixels ([`crate::outline`]), a composite's (a record with `base` and no bitmap) being its base's bitmap (its `.prop` record's in Senior and Junior, when there is one) with its `top` and then its `bottom` accent (likewise) laid over it at the base's `top_mark_y` and `bottom_mark_y` ([`compose`]), each accent moved by the adjustments of the combining mark whose bitmap is the accent's (an alias of one YAML node, [`crate::font_data::BitmapId`]). A glyph's advance is its record's `advance_width` in pixels, or its bitmap's width plus two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph (a name that starts with `qs` or `uniE6`, the Senior tightening), whose ink keeps its place; the ink is centered in the advance before the tightening, and on the origin when the advance is 0. Its left side bearing is its leftmost pixel's left edge, 0 for an advance of 0 (a combining mark's ink starts left of the origin), and the centering offset for a glyph whose bitmap fills no pixel. Bold widens every pixel by half a pixel to the right before the union, and changes no advance, bearing or anchor.
+//! `.notdef` is a 4-by-5-pixel box one pixel in, 7 pixels wide; `space` draws nothing and is as wide as its record says. Every other glyph draws its bitmap's filled pixels ([`crate::outline`]), a composite's (a record with `base` and no bitmap) being its base's bitmap (its `.prop` record's in Senior and Junior, when there is one) with its `top` and then its `bottom` accent (likewise) laid over it at the base's `top_mark_y` and `bottom_mark_y` ([`compose`]), each accent moved right by the base's `top_mark_x` or `bottom_mark_x`, as the `mark` feature moves the base's anchor ([`crate::latin_fea::mark_fea`]), and by the adjustments of the combining mark whose bitmap is the accent's (an alias of one YAML node, [`crate::font_data::BitmapId`]). A glyph's advance is its record's `advance_width` in pixels, or its bitmap's width plus two pixels (seven pixels in Mono), less one in Senior for a Quikscript glyph (a name that starts with `qs` or `uniE6`, the Senior tightening), whose ink keeps its place; the ink is centered in the advance before the tightening, and on the origin when the advance is 0. Its left side bearing is its leftmost pixel's left edge, 0 for an advance of 0 (a combining mark's ink starts left of the origin), and the centering offset for a glyph whose bitmap fills no pixel. Bold widens every pixel by half a pixel to the right before the union, and changes no advance, bearing or anchor.
 //!
 //! # What it refuses
 //!
-//! Each with its message: a rune's glyph record whose bitmap holds a character other than `#` and a space (the glyph files' are refused as they are read, [`crate::font_data`]); two glyphs at one code point; an adjustment (`base_x_adjust`, `base_y_adjust`, `mark_base_x_adjust` or `mark_base_y_adjust`) for a base glyph of a name the font has no glyph of, on a record that is a glyph of the font, so in Mono, which draws no `.prop` record, on none of those; a drawn glyph whose rows are not all one width, or in Mono a Quikscript glyph with a row not five pixels wide; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, or whose base lacks the anchor its accent sits on; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
+//! Each with its message: a rune's glyph record whose bitmap holds a character other than `#` and a space (the glyph files' are refused as they are read, [`crate::font_data`]); two glyphs at one code point; an adjustment (`base_x_adjust`, `base_y_adjust`, `mark_base_x_adjust` or `mark_base_y_adjust`) for a base glyph of a name the font has no glyph of, on a record that is a glyph of the font, so in Mono, which draws no `.prop` record, on none of those; a drawn glyph whose rows are not all one width, or in Mono a Quikscript glyph with a row not five pixels wide; a Quikscript glyph of the wrong number of rows (12 for the angle parentheses, 9 or 12 at a `y_offset` of -3, 6 or 9 otherwise); a composite whose base or accent no record names, whose base or accent is itself a composite, which has no bitmap to lay, or whose base lacks the anchor its accent sits on; in Senior and Junior a combining mark whose advance is not 0, which would move the text after it and set its ink off the anchor the `mark` feature gives it, and in Mono one whose advance is not a full cell, as Departure Mono's marks' are; and, where Python would index past the canvas or wrap an index below it, an accent laid outside its composite's canvas, which a `top_mark_x`, a `bottom_mark_x` or a mark's adjustment can move it to. It refuses too a font with no `space` record or a `space` with no `advance_width`, and a glyph whose advance, bearing or outline does not fit the tables' 16-bit fields.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -401,6 +401,11 @@ impl<'g> MarkAdjustments<'g> {
     }
 }
 
+/// Whether a record is a composite: one with a `base` and no bitmap of its own.
+fn is_composite(glyph: &GlyphDef) -> bool {
+    glyph.base.is_some() && glyph.rows().is_empty()
+}
+
 /// A composite's grid and `y_offset`.
 fn resolve_composite(
     name: &str,
@@ -419,6 +424,15 @@ fn resolve_composite(
     let base = glyphs.get(base_ref).ok_or_else(|| {
         format!("Composite glyph '{name}' references base '{base_name}' which doesn't exist")
     })?;
+    let drawn = |part: &GlyphDef, part_ref: &str, role: &str| -> Result<(), String> {
+        if is_composite(part) {
+            return Err(format!(
+                "Composite glyph '{name}' has the composite '{part_ref}' as its {role}, and a composite is laid out from glyphs with bitmaps of their own: give '{part_ref}' a bitmap, or name another {role}"
+            ));
+        }
+        Ok(())
+    };
+    drawn(base, base_ref, "base")?;
     let mut grid = parse_grid(base.rows());
     let mut y_offset = base.y_offset.unwrap_or(0);
     for (position, accent_name, is_top) in [
@@ -439,19 +453,47 @@ fn resolve_composite(
                 "Composite glyph '{name}' references {position} accent '{accent_name}' which doesn't exist"
             )
         })?;
-        let mark_key = if is_top {
-            "top_mark_y"
+        drawn(accent, accent_ref, &format!("{position} accent"))?;
+        let (mark_key, mark_y, mark_x) = if is_top {
+            ("top_mark_y", base.top_mark_y, base.top_mark_x)
         } else {
-            "bottom_mark_y"
+            ("bottom_mark_y", base.bottom_mark_y, base.bottom_mark_x)
         };
-        let mark_y = if is_top {
-            base.top_mark_y
-        } else {
-            base.bottom_mark_y
-        }
-        .ok_or_else(|| format!("Composite glyph '{name}' needs {mark_key} on base '{base_ref}'"))?;
+        let mark_y = mark_y.ok_or_else(|| {
+            format!("Composite glyph '{name}' needs {mark_key} on base '{base_ref}'")
+        })?;
         let id = accent.bitmap.as_ref().map(|bitmap| bitmap.id);
-        let x_adjust = MarkAdjustments::lookup(&adjustments.x, id, base_name);
+        let mark_x = mark_x.unwrap_or(0);
+        let mark_adjust = MarkAdjustments::lookup(&adjustments.x, id, base_name);
+        // Why an accent reaches past the canvas: what moved it, and that a composite has no room for it.
+        let overhangs = |error: String| {
+            let field = if is_top {
+                "top_mark_x"
+            } else {
+                "bottom_mark_x"
+            };
+            let moves: Vec<String> = [
+                (mark_x, format!("the `{field}` of its base '{base_ref}'")),
+                (
+                    mark_adjust,
+                    format!(
+                        "the `base_x_adjust` for '{base_name}' of the combining mark it is drawn as"
+                    ),
+                ),
+            ]
+            .into_iter()
+            .filter(|(by, _)| *by != 0)
+            .map(|(by, what)| {
+                let side = if by > 0 { "right" } else { "left" };
+                let plural = if by.abs() == 1 { "" } else { "s" };
+                format!("{} pixel{plural} {side} by {what}", by.abs())
+            })
+            .collect();
+            format!(
+                "{error}: its {position} accent '{accent_ref}', moved {}, overhangs the wider of the letter and the accent, and a composite is no wider than that: give '{name}' a bitmap of its own",
+                moves.join(" and ")
+            )
+        };
         let y_adjust = MarkAdjustments::lookup(&adjustments.y, id, base_name);
         (grid, y_offset) = compose(
             &grid,
@@ -459,9 +501,10 @@ fn resolve_composite(
             &parse_grid(accent.rows()),
             mark_y + y_adjust,
             is_top,
-            x_adjust,
+            mark_x + mark_adjust,
             name,
-        )?;
+        )
+        .map_err(overhangs)?;
     }
     Ok((grid, y_offset))
 }
@@ -584,10 +627,22 @@ pub fn assemble(
                     contours: Vec::new(),
                 }
             }
-            _ => drawing.draw(
-                name,
-                glyphs.get(name).expect("an ordered glyph has a record"),
-            )?,
+            _ => {
+                let record = glyphs.get(name).expect("an ordered glyph has a record");
+                let glyph = drawing.draw(name, record)?;
+                let advance = i64::from(glyph.advance);
+                if record.is_mark && variant == Variant::Mono && advance != mono_width {
+                    return Err(format!(
+                        "the combining mark '{name}' has an advance of {advance} units in Mono, where a mark fills a cell of {mono_width}: leave `advance_width` out of its plain record, and put the `advance_width: 0` that Junior and Senior take on a record of its own, '{name}.prop'"
+                    ));
+                }
+                if record.is_mark && variant != Variant::Mono && advance != 0 {
+                    return Err(format!(
+                        "the combining mark '{name}' has an advance of {advance} units, where a mark takes none in Junior and Senior: key its record '{name}.prop' and give that `advance_width: 0`; a mark Mono is to have as well takes a plain record too, '{name}', with no `advance_width`"
+                    ));
+                }
+                glyph
+            }
         };
         assembled.push(glyph);
     }
@@ -633,7 +688,7 @@ impl Drawing<'_> {
             overstrike,
         } = self;
         let mono = variant == Variant::Mono;
-        let (grid, y_offset) = if glyph.base.is_some() && glyph.rows().is_empty() {
+        let (grid, y_offset) = if is_composite(glyph) {
             resolve_composite(name, glyph, glyphs, adjustments, !mono)?
         } else {
             (parse_grid(glyph.rows()), glyph.y_offset.unwrap_or(0))
@@ -958,6 +1013,197 @@ mod tests {
         }
     }
 
+    /// A composite whose base or accent is itself a composite is refused, naming both, since only a bitmap can be laid.
+    #[test]
+    fn a_composite_of_a_composite_is_refused() {
+        let refused = |glyphs: &str| {
+            let sources = sources(&format!(
+                "  space.prop: {{advance_width: 7}}\n  a.prop: {{bitmap: ['# #'], top_mark_y: 2, bottom_mark_y: 0}}\n  acute: {{bitmap: ['#']}}\n  aring.prop: {{base: a, top: acute, top_mark_y: 4}}\n{glyphs}"
+            ));
+            assemble(Variant::Junior, &[], Some(&sources), &names(), false, None).unwrap_err()
+        };
+        assert_eq!(
+            refused("  uni01FB.prop: {base: aring, top: acute}\n"),
+            "Composite glyph 'uni01FB' has the composite 'aring' as its base, and a composite is laid out from glyphs with bitmaps of their own: give 'aring' a bitmap, or name another base"
+        );
+        for side in ["top", "bottom"] {
+            assert!(
+                refused(&format!("  uni01FB.prop: {{base: a, {side}: aring}}\n")).starts_with(
+                    &format!(
+                        "Composite glyph 'uni01FB' has the composite 'aring' as its {side} accent,"
+                    )
+                )
+            );
+        }
+    }
+
+    /// An accent sits over an off-center base where the `mark` feature puts the combining mark of its bitmap: a composite's ink is its base's and the mark's, moved from the mark's anchor to the base's, above and below, with an adjustment of the mark's and without.
+    #[test]
+    fn an_accent_lands_where_its_mark_attaches() {
+        for adjust in ["", ", base_x_adjust: {j: -1}"] {
+            let sources = sources(&format!(
+                "  space.prop: {{advance_width: 7}}\n  j.prop: {{bitmap: ['    #', '    #', '#####'], top_mark_y: 4, top_mark_x: 1, bottom_mark_y: -1, bottom_mark_x: -1}}\n  asciicircum: {{bitmap: &TOP [' # ', '# #']}}\n  uni0302.prop: {{bitmap: *TOP, is_mark: true, advance_width: 0, y_offset: 6{adjust}}}\n  cedilla: {{bitmap: &LOW ['## ', ' ##']}}\n  uni0327.prop: {{bitmap: *LOW, is_mark: true, advance_width: 0, y_offset: -2}}\n  jhat.prop: {{base: j, top: asciicircum, bottom: cedilla}}\n"
+            ));
+            let font =
+                assemble(Variant::Junior, &[], Some(&sources), &names(), false, None).unwrap();
+            let ink = |name: &str| {
+                let glyph = font.glyphs.iter().find(|glyph| glyph.name == name);
+                glyph.expect("the glyph").contours.clone()
+            };
+            let text =
+                crate::latin_fea::mark_fea(&proportional_records(&sources.glyphs), 50).unwrap();
+            // The numbers of the first anchor after `before`.
+            let anchor = |before: &str| -> Point {
+                let (_, rest) = text.split_once(before).expect(before);
+                let (point, _) = rest
+                    .trim_start()
+                    .strip_prefix("<anchor ")
+                    .and_then(|rest| rest.split_once('>'))
+                    .expect("an anchor");
+                let (x, y) = point.split_once(' ').expect("two numbers");
+                (x.parse().unwrap(), y.parse().unwrap())
+            };
+            let mut whole = ink("j");
+            for mark in ["uni0302", "uni0327"] {
+                let own = anchor(&format!("markClass {mark}"));
+                let class = text
+                    .lines()
+                    .find(|line| line.contains(&format!("markClass {mark} ")))
+                    .and_then(|line| line.split('@').nth(1))
+                    .expect("a class")
+                    .trim_end_matches(';');
+                let base = anchor(&format!("lookup {class} {{\n        pos base j"));
+                whole.extend(ink(mark).into_iter().map(|contour| {
+                    contour
+                        .into_iter()
+                        .map(|(x, y)| (x + base.0 - own.0, y + base.1 - own.1))
+                        .collect::<Vec<Point>>()
+                }));
+            }
+            whole.sort();
+            let mut composite = ink("jhat");
+            composite.sort();
+            assert_eq!(composite, whole, "{adjust}");
+        }
+    }
+
+    /// A combining mark whose advance is not 0, drawn or empty, by its bitmap or as given, is refused, naming it.
+    #[test]
+    fn a_combining_mark_that_advances_is_refused() {
+        for (fields, advance) in [
+            ("bitmap: ['##']", 200),
+            ("bitmap: ['##'], advance_width: 1", 50),
+            ("bitmap: []", 350),
+        ] {
+            let sources = sources(&format!(
+                "  space.prop: {{advance_width: 7}}\n  uni0301.prop: {{{fields}, is_mark: true}}\n"
+            ));
+            assert_eq!(
+                assemble(Variant::Junior, &[], Some(&sources), &names(), false, None).unwrap_err(),
+                format!(
+                    "the combining mark 'uni0301' has an advance of {advance} units, where a mark takes none in Junior and Senior: key its record 'uni0301.prop' and give that `advance_width: 0`; a mark Mono is to have as well takes a plain record too, 'uni0301', with no `advance_width`"
+                )
+            );
+        }
+    }
+
+    /// Mono refuses a mark narrower than its cell, and the records the two refusals ask for give a mark of no advance in Junior and one of a full cell in Mono.
+    #[test]
+    fn a_mark_s_records_are_right_in_mono_and_junior() {
+        let departure = crate::departure::read(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../reference/DepartureMono-Regular.otf"
+            ),
+            50,
+        )
+        .unwrap();
+        let advance = |variant: Variant, marks: &str| {
+            let sources = sources(&format!(
+                "  space.prop: {{advance_width: 7}}\n  space: {{advance_width: 7}}\n{marks}"
+            ));
+            let bundled = (variant == Variant::Mono).then_some(&departure);
+            assemble(variant, &[], Some(&sources), &names(), false, bundled).map(|font| {
+                font.glyphs
+                    .iter()
+                    .find(|glyph| glyph.name == "uni0313")
+                    .map(|glyph| glyph.advance)
+            })
+        };
+        assert_eq!(
+            advance(
+                Variant::Mono,
+                "  uni0313: {bitmap: ['##'], is_mark: true, advance_width: 0}\n"
+            )
+            .unwrap_err(),
+            "the combining mark 'uni0313' has an advance of 0 units in Mono, where a mark fills a cell of 350: leave `advance_width` out of its plain record, and put the `advance_width: 0` that Junior and Senior take on a record of its own, 'uni0313.prop'"
+        );
+        let prop = "  uni0313.prop: {bitmap: ['##'], is_mark: true, advance_width: 0}\n";
+        let both = format!("  uni0313: {{bitmap: ['##'], is_mark: true}}\n{prop}");
+        assert_eq!(advance(Variant::Mono, &both), Ok(Some(350)));
+        assert_eq!(advance(Variant::Junior, &both), Ok(Some(0)));
+        assert_eq!(advance(Variant::Mono, prop), Ok(None));
+        assert_eq!(advance(Variant::Junior, prop), Ok(Some(0)));
+    }
+
+    /// An accent moved past the canvas is refused, saying what moved it and what to do; a composite with a bitmap of its own is drawn.
+    #[test]
+    fn an_accent_moved_past_the_letter_is_refused_with_its_reason() {
+        let drawn = |fields: &str, adjust: &str, composite: &str| {
+            let sources = sources(&format!(
+                "  space.prop: {{advance_width: 7}}\n  j.prop: {{bitmap: ['  #', '###'], top_mark_y: 3, bottom_mark_y: 0{fields}}}\n  asciicircum: {{bitmap: &TOP [' # ', '# #']}}\n  uni0302.prop: {{bitmap: *TOP, is_mark: true, advance_width: 0{adjust}}}\n  jhat.prop: {{base: j, {composite}}}\n"
+            ));
+            assemble(Variant::Junior, &[], Some(&sources), &names(), false, None).map(|_| ())
+        };
+        let top = "top: asciicircum";
+        let field = "the `top_mark_x` of its base 'j'";
+        let adjusted =
+            "the `base_x_adjust` for 'j' of the combining mark it is drawn as".to_owned();
+        for (fields, adjust, composite, column, accent, moves) in [
+            (
+                ", top_mark_x: 1",
+                "",
+                top,
+                3,
+                "top",
+                format!("1 pixel right by {field}"),
+            ),
+            (
+                ", bottom_mark_x: -2",
+                "",
+                "bottom: asciicircum",
+                -1,
+                "bottom",
+                "2 pixels left by the `bottom_mark_x` of its base 'j'".to_owned(),
+            ),
+            (
+                "",
+                ", base_x_adjust: {j: 1}",
+                top,
+                3,
+                "top",
+                format!("1 pixel right by {adjusted}"),
+            ),
+            (
+                ", top_mark_x: 2",
+                ", base_x_adjust: {j: -1}",
+                top,
+                3,
+                "top",
+                format!("2 pixels right by {field} and 1 pixel left by {adjusted}"),
+            ),
+        ] {
+            assert_eq!(
+                drawn(fields, adjust, composite).unwrap_err(),
+                format!(
+                    "Composite glyph 'jhat' lays a pixel at column {column}, outside its 3-pixel canvas: its {accent} accent 'asciicircum', moved {moves}, overhangs the wider of the letter and the accent, and a composite is no wider than that: give 'jhat' a bitmap of its own"
+                )
+            );
+        }
+        let own = "top: asciicircum, bitmap: [' #  ', '# # ', '    ', '  # ', '### ']";
+        assert!(drawn(", top_mark_x: 1", "", own).is_ok());
+    }
+
     /// An adjustment for a base the font has no glyph of is refused, naming the mark, the field and the base, whichever field holds it; in Mono only a record that is a glyph of the font is held to it.
     #[test]
     fn an_adjustment_for_no_glyph_of_the_font_is_refused() {
@@ -969,7 +1215,7 @@ mod tests {
         ] {
             let of = |base: &str| {
                 sources(&format!(
-                    "  space.prop: {{advance_width: 7}}\n  A.prop: {{bitmap: ['#']}}\n  uni0301.prop: {{bitmap: ['#'], is_mark: true, {field}: {{A: {by}, {base}: {by}}}}}\n"
+                    "  space.prop: {{advance_width: 7}}\n  A.prop: {{bitmap: ['#']}}\n  uni0301.prop: {{bitmap: ['#'], is_mark: true, advance_width: 0, {field}: {{A: {by}, {base}: {by}}}}}\n"
                 ))
             };
             let junior = |sources: &FontSources| {

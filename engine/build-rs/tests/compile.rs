@@ -28,8 +28,11 @@ const BUILD: &str = env!("CARGO_BIN_EXE_ams-build");
 const STYLES: [&str; 2] = ["Regular", "Bold"];
 
 fn cases() -> BTreeMap<String, Value> {
-    serde_json::from_str(&read(&manifest("tests/fixtures/compile/cases.json")))
-        .expect("the cases are JSON")
+    let cases: BTreeMap<String, Value> =
+        serde_json::from_str(&read(&manifest("tests/fixtures/compile/cases.json")))
+            .expect("the cases are JSON");
+    assert!(!cases.is_empty(), "the tests that walk the cases have some");
+    cases
 }
 
 /// Runs the binary in the crate's directory, where the requests' relative paths resolve.
@@ -756,13 +759,9 @@ fn a_kern_request_writes_the_fonts_a_whole_compile_writes() {
         std::fs::write(&path, request.to_string()).expect("writable");
         let answer = run_ok(&path);
         assert_eq!(answer["format"], "ams-compile/1");
-        for ((entry, style), output) in answer["fonts"]
-            .as_array()
-            .expect("a list")
-            .iter()
-            .zip(STYLES)
-            .zip(&outputs)
-        {
+        let fonts = answer["fonts"].as_array().expect("a list");
+        assert_eq!(fonts.len(), 2, "{from} to {to}");
+        for ((entry, style), output) in fonts.iter().zip(STYLES).zip(&outputs) {
             assert_eq!(entry["style"], style);
             assert_eq!(entry["path"], output.to_str().expect("UTF-8"));
             let written = std::fs::read(output).expect("written");
@@ -773,6 +772,27 @@ fn a_kern_request_writes_the_fonts_a_whole_compile_writes() {
             assert_eq!(entry["bytes"], written.len());
         }
     }
+    // A warning of the feature compiler is a `[warn]` line, its place counted in the kern text.
+    let out = scratch("compile", "kern-warned");
+    let kern = out.join("kern.fea");
+    std::fs::write(
+        &kern,
+        "@R = [qsTea];\n@R = [qsPea];\nfeature kern {\n    pos qsPea @R -50;\n} kern;\n",
+    )
+    .expect("writable");
+    let request = json!({
+        "format": "ams-compile-kern-request/1",
+        "fonts": {"regular": {"source": golden("senior", "Regular").to_str().expect("UTF-8"), "output": out.join("R.otf").to_str().expect("UTF-8")}, "bold": null},
+        "kern": kern.to_str().expect("UTF-8"),
+    });
+    let path = out.join("request.json");
+    std::fs::write(&path, request.to_string()).expect("writable");
+    let output = compile(&["compile", path.to_str().expect("UTF-8")]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("UTF-8"),
+        "[warn] the feature text: line 2, column 1, at `@R` (`@R = [qsPea];`): duplicate glyph class definition\n"
+    );
     let out = scratch("compile", "kern-timings");
     let request = json!({
         "format": "ams-compile-kern-request/1",
@@ -1019,6 +1039,25 @@ fn what_no_font_is_made_from_is_refused() {
     let mut layout = request.clone();
     layout["layout"] = json!({"copy": "tests/fixtures/compile/postscript_glyph_names.yaml"});
     assert!(refused(&layout, "refused-layout").contains("postscript_glyph_names.yaml"));
+}
+
+/// An output whose path ends in `/` or `/.` names no file, and is refused before anything is written: Regular beside it keeps its bytes.
+#[test]
+fn an_output_path_that_names_no_file_replaces_nothing() {
+    let out = scratch("compile", "unnamed-out");
+    let regular = out.join("R.otf");
+    for end in ["/", "/.", "/./"] {
+        std::fs::write(&regular, "before").expect("writable");
+        let bold = format!("{}{end}", out.join("B.otf").to_str().expect("UTF-8"));
+        let mut request = cases()["full"].clone();
+        request["outputs"] = json!({"regular": regular.to_str().expect("UTF-8"), "bold": bold});
+        assert_eq!(
+            refused(&request, "refused-unnamed"),
+            format!("ams-build: {bold} names no file\n")
+        );
+        assert_eq!(std::fs::read(&regular).expect("kept"), b"before");
+        assert_eq!(std::fs::read_dir(&out).expect("a directory").count(), 1);
+    }
 }
 
 /// The `mono` case's request with one more glyph file, of the `glyphs` body `glyphs`, written under `target/test-scratch/compile/<directory>-files/`, and its outputs under `<directory>-out/`.

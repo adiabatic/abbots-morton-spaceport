@@ -4,6 +4,8 @@
 //!
 //! Every chained-context lookup of the GSUB as compiled (type 6, or type 7 whose subtables all extend type 6) that qualifies ([`qualifies`]): at least [`MIN_SUBTABLES`] subtables, all of format 2 or 3, every rule with one input slot and substituting only at sequence index 0. At the shipped alphabet's scale that is the settlement lookup alone. The serializer cannot write that lookup as compiled, one subtable a rule, since its subtable offsets overflow, and no serializer can split one lookup into several without changing the single pass its backtrack reads.
 //!
+//! The dispatch has a precondition it does not check: no rule of the lookup may match through a ZWNJ after the input where the glyph also has a rule that names `uni200C` in its first lookahead slot, or HarfBuzz chooses otherwise than the lookup as compiled ([the design](#the-design) says why). The settlement emission refuses such a rule before it writes its text ([`crate::emit_gsub`]), and a feature file written another way is held to nothing here, so whoever hands the compile one with a chained lookup of [`MIN_SUBTABLES`] subtables answers for it.
+//!
 //! # The rules
 //!
 //! Each input glyph's rules in order ([`per_glyph_sequences`]), read from the lookup as compiled: a format-3 subtable is one rule for each glyph of its input coverage, and a format-2 subtable gives each covered glyph of an input class that class's rules. A rule ([`Rule`]) is its backtrack sets closest first, its one input glyph, its lookahead sets near to far, and its substitution records.
@@ -18,7 +20,7 @@
 //!
 //! # Groups
 //!
-//! A lookup's rules are grouped ([`group_rules`]): the rules of one input glyph are a stream, the streams are taken largest first (ties in first-seen order), each in its rules' order, and a rule joins the earliest group of its family (its input glyph's name up to the first dot) at or after its stream's last group that takes it, or else a new group, or the rule kept whole, goes right after that position (at the start for a stream's first rule). A group ([`RefiningGroup`]) cuts each side's glyphs into the atoms of the slot sets of the rules it holds ([`Partition`]) and takes a rule when the pieces that adds, the rule's own and those of the held rules its sets cut, are at most [`REFINE_SLACK`] more than the rule takes alone, and the group's rule bytes stay within [`GROUP_RULE_BYTES_CAP`]. A slot short of the farthest on its side that holds `uni200C` is never cut, nor is its atom afterward: a rule that would need it goes elsewhere, and a rule whose own sets need it is kept whole. The cap bounds what a rule adds to a group that holds others; a rule alone in a group is written whatever its own pieces take, and [`check_group_sizes`] refuses the lookup when that passes what one subtable holds.
+//! A lookup's rules are grouped ([`group_rules`]): the rules of one input glyph are a stream, the streams are taken largest first (ties in first-seen order), each in its rules' order, and a rule joins the earliest group of its family (its input glyph's name up to the first dot) at or after its stream's last group that takes it, or else a new group, or the rule kept whole, goes right after that position (at the start for a stream's first rule). A group ([`RefiningGroup`]) cuts each side's glyphs into the atoms of the slot sets of the rules it holds ([`Partition`]) and takes a rule when the pieces that adds, the rule's own and those of the held rules its sets cut, are at most [`REFINE_SLACK`] more than the rule takes alone, and the group's rule bytes stay within [`GROUP_RULE_BYTES_CAP`]. A slot short of the farthest on its side that holds `uni200C` is never cut, nor is its atom afterward: a rule that would need it goes elsewhere, and a rule whose own sets need it is kept whole. A rule whose own pieces take more than the cap is kept whole too, so no more pieces are written out than the cap's bytes hold.
 //!
 //! # Subtables
 //!
@@ -584,12 +586,12 @@ impl RefiningGroup {
         let backtrack = self.sides[0].cut(&rule.backtrack, glyphs)?;
         let lookahead = self.sides[1].cut(&rule.lookahead, glyphs)?;
         let cuts = [backtrack, lookahead];
-        let own: usize = cuts
+        let own = cuts
             .iter()
             .flat_map(|cut| cut.counts.iter())
-            .product::<usize>();
+            .fold(1usize, |pieces, count| pieces.saturating_mul(*count));
         let mut pieces = own;
-        let mut bytes = own * rule.bytes();
+        let mut bytes = own.saturating_mul(rule.bytes());
         let mut grown: BTreeMap<usize, BTreeMap<(usize, usize), usize>> = BTreeMap::new();
         for (index, (side, cut)) in self.sides.iter().zip(&cuts).enumerate() {
             for (atom, parts) in &cut.touched {
@@ -612,10 +614,11 @@ impl RefiningGroup {
             let mut new = held.pieces;
             for ((index, slot), extra) in slots {
                 let count = held.sides[index][slot].len();
-                new = new / count * (count + extra);
+                new = (new / count).saturating_mul(count + extra);
             }
-            pieces += new - held.pieces;
-            bytes += (new - held.pieces) * held.rule.bytes();
+            let added = new.saturating_sub(held.pieces);
+            pieces = pieces.saturating_add(added);
+            bytes = bytes.saturating_add(added.saturating_mul(held.rule.bytes()));
         }
         Some(Cost {
             pieces,
@@ -743,8 +746,8 @@ fn place(entries: &mut [Entry], rule: &Rule, start: usize, glyphs: &Glyphs) -> O
             continue;
         }
         if let Some(cost) = group.cost(rule, glyphs)
-            && cost.pieces <= alone.pieces + REFINE_SLACK
-            && group.rule_bytes + cost.bytes <= GROUP_RULE_BYTES_CAP
+            && cost.pieces <= alone.pieces.saturating_add(REFINE_SLACK)
+            && group.rule_bytes.saturating_add(cost.bytes) <= GROUP_RULE_BYTES_CAP
         {
             group.take(rule, cost, glyphs);
             return Some(index);
@@ -783,7 +786,10 @@ pub fn group_rules(rules: &[Rule], glyphs: &Glyphs) -> Result<Vec<Packed>, PackE
             }
             let at = last.map_or(0, |last| last + 1);
             let mut group = RefiningGroup::new(glyphs.family(rule.input));
-            let entry = match group.cost(rule, glyphs) {
+            let entry = match group
+                .cost(rule, glyphs)
+                .filter(|cost| cost.bytes <= GROUP_RULE_BYTES_CAP)
+            {
                 Some(cost) => {
                     group.take(rule, cost, glyphs);
                     Entry::Group(Box::new(group))
@@ -1560,6 +1566,30 @@ mod tests {
         let mut twenty: Vec<Rule> = (0..20).map(|_| big(500, "|A|{B,C}")).collect();
         twenty.push(cutter);
         assert_eq!(sizes(&twenty), ["G20", "G1"]);
+    }
+
+    /// A rule whose slots overlap into more pieces than the cap holds is kept whole, counted and not written out: 4³ × 8³ of them, 8⁹ × 4³, and 7⁶⁴, past what a `usize` holds.
+    #[test]
+    fn a_rule_of_more_pieces_than_the_cap_is_kept_whole() {
+        let wide = |full: usize| {
+            rule(&format!(
+                "|A|{}{{A,B,C,D}}{{A,B,E,F}}{{A,C,E,G}}>0:1",
+                "{A,B,C,D,E,F,G,H}".repeat(full)
+            ))
+        };
+        let mut endless = rule("|A|{B}>0:1");
+        endless.lookahead = (0..64)
+            .map(|slot| {
+                let glyphs: Vec<Glyph> = (0..8).filter(|glyph| *glyph != slot % 8).collect();
+                glyphs.into()
+            })
+            .collect();
+        for wide in [wide(3), wide(9), endless] {
+            let rules = [rule("|A|{B}>0:1"), wide.clone(), rule("|A|{C}>0:1")];
+            let packed = group_rules(&rules, &glyphs()).unwrap();
+            assert_eq!(packed.len(), 3);
+            assert_eq!(packed[1], Packed::Kept(wide));
+        }
     }
 
     #[test]

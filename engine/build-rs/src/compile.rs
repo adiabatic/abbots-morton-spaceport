@@ -24,7 +24,7 @@
 //!
 //! # What it writes
 //!
-//! Every font is assembled and written in memory before any file is written, so a run that fails writes nothing. Then the paths of Regular, Bold and the feature file are checked: each names a regular file or one still to be made in a directory that exists, and no two name one file, whatever their spelling (a hard link, or `X.otf` and `x.otf` on a case-insensitive file system). Each is then written to a temporary file of its own beside its path, unless the file at its path holds the same bytes already, which leaves it in place, as `output_sink.write_output(…, keep_if_equal=True)` does; once every write has succeeded each is renamed over its path, so a path holds its old bytes or its new ones whole whatever stops the run, and a run refused by the checks or by a write replaces nothing. Only a file system that changes under the run can fail a rename after some have been made ([`write_files`]). The same request writes the same bytes on every run: no clock, no hash map's order reaches them. A run that is killed before its renames leaves its temporary files (`.<name>.ams-build-<pid>-<index>.tmp`); the next run that writes into that directory removes each one no process holds locked once it is older than a few seconds ([`remove_abandoned`]).
+//! Every font is assembled and written in memory before any file is written, so a run that fails writes nothing. Then the paths of Regular, Bold and the feature file are checked: each names a regular file or one still to be made in a directory that exists, a path that ends in `/`, `/.` or `/..` naming none, and no two name one file, whatever their spelling (a hard link, or `X.otf` and `x.otf` on a case-insensitive file system). Each is then written to a temporary file of its own beside its path, unless the file at its path holds the same bytes already, which leaves it in place, as `output_sink.write_output(…, keep_if_equal=True)` does; once every write has succeeded each is renamed over its path, so a path holds its old bytes or its new ones whole whatever stops the run, and a run refused by the checks or by a write replaces nothing. Only a file system that changes under the run can fail a rename after some have been made ([`write_files`]). The same request writes the same bytes on every run: no clock, no hash map's order reaches them. A run that is killed before its renames leaves its temporary files (`.<name>.ams-build-<pid>-<index>.tmp`); the next run that writes into that directory removes each one no process holds locked once it is older than a few seconds ([`remove_abandoned`]).
 //!
 //! A compile builds the layout whole on every run, about 1.4 s on the shipped Senior; a kern request recompiles only the rune kern lookups of a font this compile wrote ([`crate::kern_compile`]).
 //!
@@ -46,7 +46,7 @@ use write_fonts::types::Tag;
 use crate::assembly::{self, RuneGlyph, Variant};
 use crate::departure;
 use crate::font_data::{self, FontSources};
-use crate::font_tables::{self, FontSpec, LAYOUT_TAGS, Layout};
+use crate::font_tables::{self, FontSpec, LAYOUT_TAGS, Layout, declared};
 use crate::glyph_chain::{object, shape};
 use crate::junior::{self, JuniorCode};
 use crate::kern_compile;
@@ -508,17 +508,19 @@ fn unique_keys(input: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// The layout tables of the font at `path` and its `usMaxContext` (0 for an `OS/2` before version 2).
+/// The layout tables of the font at `path` and its `usMaxContext` (0 for an `OS/2` before version 2), or an error for one the font's directory places past the file's end.
 pub fn copy_layout(path: &str) -> Result<Layout, String> {
     let data = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
     let font = read_fonts::FontRef::new(&data).map_err(|error| format!("{path}: {error}"))?;
     let tables = LAYOUT_TAGS
         .iter()
         .filter_map(|tag| {
-            font.table_data(*tag)
-                .map(|data| (*tag, data.as_bytes().to_vec()))
+            declared(&font, *tag)
+                .map(|data| data.map(|data| (*tag, data.to_vec())))
+                .transpose()
         })
-        .collect();
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("{path}: {error}"))?;
     let max_context = match font.os2() {
         Ok(os2) => os2.us_max_context().unwrap_or(0),
         Err(error) => return Err(format!("{path}: OS/2: {error}")),
@@ -840,7 +842,7 @@ enum Identity {
     New(u64, u64, String),
 }
 
-/// The [`Identity`] of the file at `path`, or why it cannot be written: a path that exists and is not a regular file (a directory, a symbolic link), or whose directory does not exist.
+/// The [`Identity`] of the file at `path`, or why it cannot be written: a path that exists and is not a regular file (a directory, a symbolic link), or that names no file (`X.otf/`, `X.otf/.`) or whose directory does not exist.
 fn identity(path: &str) -> Result<Identity, String> {
     use std::os::unix::fs::MetadataExt;
     let target = std::path::Path::new(path);
@@ -848,8 +850,11 @@ fn identity(path: &str) -> Result<Identity, String> {
         Ok(meta) if meta.file_type().is_file() => Ok(Identity::Existing(meta.dev(), meta.ino())),
         Ok(_) => Err(format!("{path} is not a regular file")),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // `file_name` passes over a `/` or `/.` at the end, which a rename to the path does not.
+            let last = path.rsplit('/').next();
             let name = target
                 .file_name()
+                .filter(|name| name.to_str() == last)
                 .ok_or_else(|| format!("{path} names no file"))?
                 .to_string_lossy()
                 .to_lowercase();
@@ -971,10 +976,7 @@ pub fn run(request_path: &str, timings: &mut Timings) -> Result<Ran, String> {
                 kern_compile::KERN_REQUEST_FORMAT
             )
         })?;
-        return Ok(Ran {
-            answer: kern_compile::run(&input, timings, start)?,
-            warnings: Vec::new(),
-        });
+        return kern_compile::run(&input, timings, start);
     }
     let request = parse_request(&input)?;
     let compiled = compile(&request, timings)?;

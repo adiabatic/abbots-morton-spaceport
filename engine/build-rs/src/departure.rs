@@ -2,7 +2,7 @@
 //!
 //! # The glyphs
 //!
-//! read-fonts reads the font's `CFF `: the glyph names from its charset, and each glyph but `.notdef` drawn through its charstring evaluator into contours, a contour a move and the lines after it, as fontTools' recording pen and `extract_contours` give them (a curve is passed over, as there). Each glyph is sampled on the 50-unit grid ([`PIXEL`]) over the seven cells of its advance: a cell is filled when its center lies inside an odd number of contours (even-odd ray casting, `point_in_polygon`), and the four points a quarter pixel in from its center must agree with the center, or the glyph is off the grid and refused by name and cell; so is a contour point left of -1 or right of 351. The filled cells give the glyph's rows, top first, its `y_offset` (the bottom row's pixel row) and an advance of seven pixels; a glyph with no filled cell has no rows. A glyph GDEF classes as a mark (class 3) is a mark. Its code points are those of the best cmap subtable as fontTools picks one (`getBestCmap`: (3, 10), then (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1), (0, 0)), a glyph mapped from several taking the highest.
+//! read-fonts reads the font's `CFF `: the glyph names from its charset, and each glyph but `.notdef` drawn through its charstring evaluator into contours, a contour a move and the lines after it, as fontTools' recording pen and `extract_contours` give them (a curve is passed over, as there). Each glyph is sampled on the 50-unit grid ([`PIXEL`]) over the seven cells of its advance: a cell is filled when its center lies inside an odd number of contours (even-odd ray casting, `point_in_polygon`), and the four points a quarter pixel in from its center must agree with the center, or the glyph is off the grid and refused by name and cell; so is a contour point left of -1 or right of 351. The filled cells give the glyph's rows, top first, its `y_offset` (the bottom row's pixel row) and an advance of seven pixels; a glyph with no filled cell has no rows. The compile refuses a `pixel_size` other than the grid's, since the outlines, the advance and the anchors are read in its units. A glyph GDEF classes as a mark (class 3) is a mark. Its code points are those of the best cmap subtable as fontTools picks one (`getBestCmap`: (3, 10), then (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1), (0, 0)), a glyph mapped from several taking the highest.
 //!
 //! # The remap
 //!
@@ -10,7 +10,7 @@
 //!
 //! # Holding the remap to its source
 //!
-//! write-fonts' conversion of a read table into owned tables reads an offset that does not read as an empty table, so the remap does not rest on it. Each of the three tables the font's directory holds is first read on its own, glyph by glyph, through read-fonts' readers ([`normal`]): its script, language-system and feature records (a feature's parameters a stylistic set's alone), and every lookup's type, flag, mark filtering set and subtables, each subtable as the glyph names its Coverage covers in coverage order, each with what it maps to (substitutes, alternates, ligatures, rules and their lookup records, mark classes and anchors, base and mark-2 anchors), and GDEF's glyph classes and mark glyph sets. A table that does not read whole is refused by the part that does not, as Departure Mono's: a table the directory names that does not read, a version other than 1.0 or 1.1 or one with feature variations, an offset past the table's end, a lookup type or subtable format the remap does not handle, a Coverage past format 2 or whose ranges do not number its glyphs in order, a record count other than its Coverage's, a glyph covered twice, a ligature of no component, a mark whose class is not below its subtable's mark class count, a chained rule of no input glyph or with a lookup record past its input, a feature index (a required feature's among them) not below the table's feature count, a lookup index (a feature's or a lookup record's) not below its lookup count, and any other GDEF part. Then what the remap wrote is read back the same way under Mono's glyph names and refused unless it holds exactly what the source holds, by glyph name, with one line naming the table and the first lookup or subtable that differs; a written table that does not read back is refused as the remap's, a defect in the remap or in a part of the source this reading does not check. The reading holds the source to what the remap needs, not to every rule of the format: a ligature's component count raised by one, say, reads as a ligature of the glyph after it, and is taken as written.
+//! write-fonts' conversion of a read table into owned tables reads an offset that does not read as an empty table, so the remap does not rest on it. Each of the three tables the font's directory holds is first read on its own, glyph by glyph, through read-fonts' readers ([`normal`]): its script, language-system and feature records (a feature's parameters a stylistic set's alone), and every lookup's type, flag, mark filtering set and subtables, each subtable as the glyph names its Coverage covers in coverage order, each with what it maps to (substitutes, alternates, ligatures, rules and their lookup records, mark classes and anchors, base and mark-2 anchors), and GDEF's glyph classes and mark glyph sets. A table that does not read whole is refused by the part that does not, as Departure Mono's: a table the directory names at bytes past the file's end or that does not read, a version other than 1.0 or 1.1 or one with feature variations, an offset past the table's end, a lookup type or subtable format the remap does not handle, a Coverage past format 2 or whose ranges do not number its glyphs in order, a record count other than its Coverage's, a glyph covered twice, a ligature of no component, a mark whose class is not below its subtable's mark class count, a chained rule of no input glyph or with a lookup record past its input, a feature index (a required feature's among them) not below the table's feature count, a lookup index (a feature's or a lookup record's) not below its lookup count, and any other GDEF part. Then what the remap wrote is read back the same way under Mono's glyph names and refused unless it holds exactly what the source holds, by glyph name, with one line naming the table and the first lookup or subtable that differs; a written table that does not read back is refused as the remap's, a defect in the remap or in a part of the source this reading does not check. The reading holds the source to what the remap needs, not to every rule of the format: a ligature's component count raised by one, say, reads as a ligature of the glyph after it, and is taken as written.
 //!
 //! It handles exactly what Departure Mono holds, and refuses anything else by the table, the lookup and what it holds, so a release of Departure Mono with a lookup of another kind fails loudly: GSUB lookups of single substitution (formats 1 and 2), alternate substitution, ligature substitution and chained-context substitution (formats 1 and 3), all format 1 but where given; GPOS lookups of mark-to-base and mark-to-mark attachment, format 1; GDEF's glyph class definitions and mark glyph sets. It refuses a Coverage past format 2, one whose ranges do not number its glyphs in order, a Coverage that holds a glyph twice, an array that is not as long as the Coverage it follows, a ClassDef past format 2, any other GDEF part (attachment points, ligature carets, mark attachment classes, a variation store) and a glyph Mono's glyph order lacks.
 
@@ -37,7 +37,7 @@ use write_fonts::tables::layout::{
 };
 use write_fonts::types::{GlyphId16, Tag};
 
-use crate::font_tables::Layout;
+use crate::font_tables::{Layout, declared};
 use crate::pack_gsub;
 
 /// A pixel of Departure Mono's grid in font units.
@@ -212,8 +212,13 @@ fn python_number(value: f64) -> String {
     }
 }
 
-/// Reads Departure Mono from `path`, sampling its glyphs on a grid of `pixel` units (the module docs' first section).
+/// Reads Departure Mono from `path` for a font whose pixels are `pixel` units, which must be [`PIXEL`] (the module docs' first section).
 pub fn read(path: &str, pixel: i64) -> Result<Departure, String> {
+    if pixel != PIXEL {
+        return Err(format!(
+            "`metadata.pixel_size` is {pixel}, and Mono bundles Departure Mono's glyphs and layout, which are drawn on a grid of {PIXEL} units"
+        ));
+    }
     let data = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
     let at = |error: &dyn std::fmt::Display| format!("{path}: {error}");
     let font = FontRef::new(&data).map_err(|error| at(&error))?;
@@ -223,8 +228,12 @@ pub fn read(path: &str, pixel: i64) -> Result<Departure, String> {
     let cff = CffFontRef::new_cff(cff_data.as_bytes(), 0, None)
         .map_err(|error| format!("{path}: CFF: {error:?}"))?;
     let names = crate::font_names::glyph_names(&font).map_err(|error| at(&error))?;
-    let marks: Vec<u16> = match font.gdef() {
-        Ok(gdef) => match gdef.glyph_class_def() {
+    let marks: Vec<u16> = match declared(&font, Tag::new(b"GDEF")).map_err(|error| at(&error))? {
+        Some(_) => match font
+            .gdef()
+            .map_err(|error| format!("{path}: GDEF: {error}"))?
+            .glyph_class_def()
+        {
             Some(Ok(class_def)) => class_def
                 .iter()
                 .filter(|(_, class)| *class == 3)
@@ -233,7 +242,7 @@ pub fn read(path: &str, pixel: i64) -> Result<Departure, String> {
             Some(Err(error)) => return Err(format!("{path}: GDEF: {error}")),
             None => Vec::new(),
         },
-        Err(_) => Vec::new(),
+        None => Vec::new(),
     };
     let subfont = cff
         .subfont(0, &[])
@@ -831,7 +840,9 @@ impl Departure {
                 error.to_string().replace('\n', " ")
             )
         };
-        let source = |tag: &[u8; 4]| font.table_data(Tag::new(tag)).map(|data| data.as_bytes());
+        let source = |tag: &[u8; 4]| {
+            declared(&font, Tag::new(tag)).map_err(|error| format!("Departure Mono: {error}"))
+        };
         let departure = |error: String| format!("Departure Mono's {error}");
         let remapped = |tag: &str, error: String| {
             format!(
@@ -839,7 +850,7 @@ impl Departure {
             )
         };
         let mut tables = Vec::new();
-        if let Some(bytes) = source(b"GDEF") {
+        if let Some(bytes) = source(b"GDEF")? {
             let held = normal::definitions(bytes, &self.names).map_err(departure)?;
             let gdef = read_fonts::tables::gdef::Gdef::read(read_fonts::FontData::new(bytes))
                 .map_err(|error| departure(format!("GDEF does not read ({error})")))?;
@@ -857,7 +868,7 @@ impl Departure {
             tables.push((Tag::new(b"GDEF"), written));
         }
         let mut gsub = None;
-        if let Some(bytes) = source(b"GSUB") {
+        if let Some(bytes) = source(b"GSUB")? {
             let held = normal::layout("GSUB", bytes, &self.names).map_err(departure)?;
             let table = read_fonts::tables::gsub::Gsub::read(read_fonts::FontData::new(bytes))
                 .map_err(|error| departure(format!("GSUB does not read ({error})")))?;
@@ -876,7 +887,7 @@ impl Departure {
             gsub = Some(table);
         }
         let mut gpos = None;
-        if let Some(bytes) = source(b"GPOS") {
+        if let Some(bytes) = source(b"GPOS")? {
             let held = normal::layout("GPOS", bytes, &self.names).map_err(departure)?;
             let table = read_fonts::tables::gpos::Gpos::read(read_fonts::FontData::new(bytes))
                 .map_err(|error| departure(format!("GPOS does not read ({error})")))?;
@@ -1617,6 +1628,10 @@ mod tests {
 
     const ORDER: [&str; 6] = [".notdef", "d", "c", "b", "a", "qsPea"];
     const WHAT: &str = "the test's subtable";
+    const REFERENCE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../reference/DepartureMono-Regular.otf"
+    );
 
     fn gids(ids: &[u16]) -> Vec<GlyphId16> {
         ids.iter().copied().map(GlyphId16::new).collect()
@@ -2132,6 +2147,53 @@ mod tests {
             normal::layout("GPOS", &bytes, &names).unwrap_err(),
             "GPOS lookup 0 subtable 0 holds a mark of class 1, past its 1 mark classes"
         );
+    }
+
+    /// Mono's pixels are Departure Mono's, so another `pixel_size` is refused.
+    #[test]
+    fn a_pixel_size_other_than_the_grid_s_is_refused() {
+        assert_eq!(
+            read(REFERENCE, 25).err().expect("a refusal"),
+            "`metadata.pixel_size` is 25, and Mono bundles Departure Mono's glyphs and layout, which are drawn on a grid of 50 units"
+        );
+        assert!(read(REFERENCE, PIXEL).is_ok());
+    }
+
+    /// A table the directory places past the end of the file is refused, where read-fonts reads no table: GDEF, whose marks the glyphs take, as the font is read, and GSUB and GPOS as the layout is remapped.
+    #[test]
+    fn a_table_past_the_end_of_the_file_is_no_missing_table() {
+        let bytes = std::fs::read(REFERENCE).unwrap();
+        for tag in ["GDEF", "GSUB", "GPOS"] {
+            let mut bytes = bytes.clone();
+            let record = (12..)
+                .step_by(16)
+                .find(|at| &bytes[*at..at + 4] == tag.as_bytes())
+                .unwrap();
+            let offset = u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap());
+            let past = bytes.len() as u32 + 1 - offset;
+            bytes[record + 12..record + 16].copy_from_slice(&past.to_be_bytes());
+            let path = std::env::temp_dir().join(format!(
+                "ams-build-departure-{}-{tag}.otf",
+                std::process::id()
+            ));
+            std::fs::write(&path, &bytes).unwrap();
+            let refusal = read(path.to_str().unwrap(), PIXEL)
+                .and_then(|departure| {
+                    let order: Vec<&str> = departure.names.iter().map(String::as_str).collect();
+                    departure.layout(&order).map(|_| ())
+                })
+                .unwrap_err();
+            let copied = crate::compile::copy_layout(path.to_str().unwrap()).unwrap_err();
+            std::fs::remove_file(&path).unwrap();
+            for message in [refusal, copied] {
+                assert!(
+                    message.ends_with(&format!(
+                        ": its table directory names a {tag} table at bytes the file does not hold"
+                    )),
+                    "{message}"
+                );
+            }
+        }
     }
 
     /// The sampling: a filled cell is one whose center lies inside the contours, the bottom row's pixel row is the `y_offset`, and a cell whose inset points disagree with its center is refused, as is a point outside the seven cells.
