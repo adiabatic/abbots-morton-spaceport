@@ -159,6 +159,28 @@ pub fn match_set(
     Ok(MatchSet::Boxes(boxes))
 }
 
+/// Whether everything a `when:` admits has its next letter on a list: through `family:`, `class:`, or an `except:` of letters alone, which lists the others. A `when:` that leaves the next letter open, or open but for some, answers false, and so does one that admits nothing.
+pub fn lists_the_next_letter(
+    index: &SpecIndex,
+    when: &When,
+    owner: Sym,
+) -> Result<bool, SettleError> {
+    let next = AxisKey::Side {
+        side: WhenSide::Right,
+        depth: 0,
+        axis: ConditionAxis::Family,
+    };
+    Ok(match match_set(index, when, Some(owner))? {
+        MatchSet::Axes(axes) => axes.contains_key(&next),
+        MatchSet::Boxes(boxes) => {
+            !boxes.is_empty()
+                && boxes
+                    .iter()
+                    .all(|held| matches!(held.get(&next), Some(Values::Only(_))))
+        }
+    })
+}
+
 /// Whether some `except:` entry on `cond` or down its `then:` chain reaches past the family axis, which makes the match set more than the one box its axes describe.
 fn carves_past_family(cond: &Condition) -> bool {
     cond.except_

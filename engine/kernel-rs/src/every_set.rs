@@ -2,7 +2,7 @@
 //!
 //! A letter a set changes is a marker rune: some stance of it has an unlock, or one of its own policy records is gated on a set that no rune's unlock names ([`marker_features`], `model.relevant_marker_features`). The font renames each such letter to a marker copy for the sets that are on before settlement reads it, so after the renames a raw letter carries its sets and nothing else in the window does. [`derive`] writes that down as a spec: each marker rune becomes one rune for each subset of its sets, its copies, the bare rune first for the empty subset. A copy is named `<rune>@<set>_<set>` ([`copy_label`]), and holds the unlocks and the own-rune records of its own sets and no others. Every condition that names a marker rune names all of its copies, and so does every class and group.
 //!
-//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer has such a `right:` too, and is about its letter's exit alone, or it belongs to a renamed letter, whose copies carry the gate: a prefer counts as met where a look ahead has not read the letter on the right, and only one about the exit then changes nothing (`Copies::speaks_ahead`). [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
+//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate, except a prefer. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer has such a `right:` too, and is about its letter's exit alone, or it belongs to a renamed letter, whose copies carry the gate: a prefer counts as met where a look ahead has not read the letter on the right, and only one about the exit then changes nothing (`Copies::speaks_ahead`). A renamed letter's own gated record that lists the letter on its right also names only the copies of it with the set on, so that settlement ranks the two kinds as the rune files do (`Copies::record`). [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
 //!
 //! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. Such a window's rows ship and match no text. Each has to settle all the same, so a `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
 //!
@@ -19,6 +19,7 @@ use crate::model::{
     Condition, FamilyInfo, Pairing, Policy, PolicyRecord, Rune, Spec, Stance, Sym, Table, Unlock,
     When,
 };
+use crate::specificity;
 
 /// The table's name, where a configuration's table has its token. It names no configuration: the sets of the letters differ from row to row.
 pub const TOKEN: &str = "every-set";
@@ -237,34 +238,37 @@ impl Copies<'_> {
         })
     }
 
-    /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on. A prefer keeps its gate as well, which every set being on makes true: prefers of two letters are ranked against each other by what their conditions name, a gate included, and the letter across keeps the gates of its own.
+    /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on.
+    ///
+    /// Settlement ranks prefers of two letters against each other by whether one's match set lies inside the other's ([`specificity`]), and the derived records have to rank as the authored ones do. Write φ for a match set with every copy in its letter's place, and R for the combinations whose next letter, if the record's set renames it, has the set on. Each record gated on a set whose match set lists the next letter ([`specificity::lists_the_next_letter`]) is derived as φ∩R, whether the set is its owner's or another letter's, with its gate kept; every other record is derived as φ. Any two then rank as they did:
+    ///
+    /// - Both gated on one set, both φ∩R: φ covers whole letters and every letter has a copy in R, so φ(A)∩R lies inside φ(B)∩R just when A lies inside B. That holds whatever `left:`, `then:` and `except:` say, since φ writes every copy there.
+    /// - Both gated on one set, and B lists no next letter: φ(A)∩R lies inside φ(B) just when A lies inside B, for the same reason, and B, which leaves the next letter open or open but for some, lies inside no list, before or after.
+    /// - A gated and B not: B leaves the set open and A does not, so B is never inside A, and A is inside B as in the case above. This is why the gate stays.
+    /// - Gated on two sets: neither is inside the other, by the gates alone.
+    /// - Letters that the set does not rename keep all their copies in R, so a list that mixes both kinds is covered by the same argument.
+    ///
+    /// No text notices R: where the copy that holds the record has the set on, so has every letter of the text that the set renames, and a slot not yet read stays unread. An extend, a contract, a refuse and a resolve that another letter's set gates carry no gate. A refuse and a resolve are never ranked. An extend or a contract is ranked only within its own rune, against a record with no gate, which lies inside no R because it names the copies with the set off as well, or one gated on another set, for which neither R covers the copy with only the other set on.
     fn record(&self, owner: Sym, record: &mut PolicyRecord) -> Result<(), SettleError> {
-        let gate = record
-            .when
-            .feature
-            .filter(|feature| !self.renames(owner, *feature));
-        if let Some(feature) = gate
-            && (self.speaks_ahead(owner, record)
-                || !self.names_only_renamed(record.when.right.as_ref(), feature))
-        {
-            return Err(self.unsayable(owner, record, feature));
-        }
-        self.when(&mut record.when);
-        if let Some(feature) = gate {
-            if self.index.resolve(record.kind) != "prefer" {
-                record.when.feature = None;
+        let Some(feature) = record.when.feature else {
+            self.when(&mut record.when);
+            return Ok(());
+        };
+        let own = self.renames(owner, feature);
+        if !own {
+            if self.speaks_ahead(owner, record)
+                || !self.names_only_renamed(record.when.right.as_ref(), feature)
+            {
+                return Err(self.unsayable(owner, record, feature));
             }
-            let right = record
-                .when
-                .right
-                .as_mut()
-                .expect("a record with a gate to move names its right letter");
-            right.family.retain(|label| {
-                self.copies
-                    .values()
-                    .flatten()
-                    .any(|(state, copy)| copy == label && state.contains(&feature))
-            });
+        }
+        let listed = specificity::lists_the_next_letter(self.index, &record.when, owner)?;
+        self.when(&mut record.when);
+        if !own && self.index.resolve(record.kind) != "prefer" {
+            record.when.feature = None;
+        }
+        if listed && let Some(right) = record.when.right.as_mut() {
+            self.with_the_set_on(right, feature);
         }
         Ok(())
     }
@@ -293,6 +297,33 @@ impl Copies<'_> {
             && when.word.is_none()
             && when.self_entry.is_none()
             && when.self_exit.is_none()
+    }
+
+    /// Takes the copies with `feature` off out of what the condition admits at its own slot, a letter `feature` does not rename keeping every copy: out of its `family:`, or, where it lists letters another way, by one more `except:` entry that names them.
+    fn with_the_set_on(&self, cond: &mut Condition, feature: Sym) {
+        let off: Vec<Sym> = self
+            .index
+            .runes()
+            .iter()
+            .filter(|(name, _)| self.renames(*name, feature))
+            .flat_map(|(name, _)| &self.copies[name])
+            .filter(|(sets, _)| !sets.contains(&feature))
+            .map(|(_, label)| *label)
+            .collect();
+        if cond.family.is_empty() {
+            cond.except_.push(Condition {
+                family: off,
+                klass: Vec::new(),
+                stance: Vec::new(),
+                joined_at: None,
+                stroke: None,
+                is_token: None,
+                except_: Vec::new(),
+                then: None,
+            });
+        } else {
+            cond.family.retain(|label| !off.contains(label));
+        }
     }
 
     /// Whether the record can act where the letter on its owner's right is unknown, so that no `right:` confines it. Only a prefer can. A refuse, an extend or a contract needs a definite match, and a resolve is read only where the records of two positions collide, the letter's own and the next one's, which leaves no unknown letter between them (`Engine::apply_resolution`).
@@ -1308,6 +1339,301 @@ mod tests {
             .1
             .push(rule("refuse", &[], &[("stance", "\"sole\"")]));
         refused(&never_alone);
+    }
+
+    /// Settles every text of up to four of these letters, or a space, under each combination of their sets, over the copies and over the letters as written, and asserts that the two agree.
+    fn every_short_text_settles_as_under_its_sets(letters: &[Letter<'_>]) {
+        let index = index_of(letters);
+        let every = index.every_set().expect("the spec derives");
+        let sets = sets_of(&index);
+        let markers = marker_features(&index);
+        let mut tokens = typed(&index);
+        tokens.push(SPACE);
+        let mut copies = Walk::new(&every, sets.clone(), EngineModes::default());
+        for on in subsets(&sets) {
+            let mut original = Walk::new(&index, on.clone(), EngineModes::default());
+            let named = |token: &RightToken| {
+                let Some(rune) = token.rune() else {
+                    return *token;
+                };
+                let own = markers.iter().find(|(marker, _)| *marker == rune);
+                let held = |copy: &Sym| {
+                    own.is_none_or(|(_, own)| {
+                        let sets = &every.copy(*copy).expect("a copy").sets;
+                        own.iter().all(|set| on.contains(set) == sets.contains(set))
+                    })
+                };
+                let copy = every.copies(rune).into_iter().find(held);
+                every
+                    .letter(copy.expect("each state has a copy"))
+                    .expect("a copy has a token")
+            };
+            for length in 1..=4 {
+                for mut at in 0..tokens.len().pow(length) {
+                    let text: Vec<RightToken> = (0..length)
+                        .map(|_| {
+                            let token = tokens[at % tokens.len()];
+                            at /= tokens.len();
+                            token
+                        })
+                        .collect();
+                    let renamed: Vec<RightToken> = text.iter().map(named).collect();
+                    assert_eq!(
+                        settled(&mut copies, &renamed).ok(),
+                        settled(&mut original, &text).ok(),
+                        "{} with {:?} on",
+                        spell_text(&index, &text),
+                        on.iter().map(|set| index.resolve(*set)).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+
+    /// ·Pea's prefers and ·It's, all gated on ss04, which renames ·It alone, disagree on ·Pea·It, and which two meet at ·Pea's resolves depends on how the four rank: ·Pea·It·It is `·Pea ~x~ ·It ~b~ ·It`. However ·It's own `right:` lists ·It, it ranks inside ·Pea's.
+    #[test]
+    fn prefers_of_two_letters_gated_on_one_set_rank_as_they_are_written() {
+        let both: &[&str] = &["baseline", "x-height"];
+        let cell = |side: &str, height: &str| map(&[(side, &quote(height))]);
+        let it = family(&["qsIt"]);
+        let no = family(&["qsNo"]);
+        let before = |listed: &[(&str, &str)], then: Option<&str>| {
+            let mut fields = listed.to_vec();
+            fields.extend(then.map(|then| ("then", then)));
+            condition(&fields)
+        };
+        let named = names(&["qsIt"]);
+        let others = format!("[{}]", family(&["qsPea", "qsNo"]));
+        let twice = format!("[{}]", condition(&[("except_", &format!("[{it}]"))]));
+        let twice_named = before(&[("family", &named)], Some(&it));
+        let deeper = before(
+            &[("family", &named)],
+            Some(&before(&[("family", &named)], Some(&no))),
+        );
+        // What ·Pea's second prefer reads after ·It, what follows ·It in ·It's own, and which of ·Pea's resolves there are.
+        for (second, own_then, resolves) in [
+            (("word", "\"initial\""), None, 2),
+            (("word", "\"initial\""), None, 1),
+            (("right", twice_named.as_str()), None, 2),
+            (("right", twice_named.as_str()), None, 1),
+            (("right", deeper.as_str()), Some(no.as_str()), 2),
+        ] {
+            for listed in [
+                ("family", named.as_str()),
+                ("except_", others.as_str()),
+                ("except_", twice.as_str()),
+            ] {
+                let prefer = |id: &str, gates: &[(&str, &str)], cell: &str, over: Option<&str>| {
+                    let id = quote(id);
+                    let mut when = vec![("feature", "\"ss04\"")];
+                    when.extend_from_slice(gates);
+                    let mut own = vec![
+                        ("id", id.as_str()),
+                        ("mode", "\"absolute\""),
+                        ("cell", cell),
+                    ];
+                    own.extend(over.map(|over| ("over", over)));
+                    rule("prefer", &when, &own)
+                };
+                let resolve = |id: &str, height: &str| {
+                    rule(
+                        "resolve",
+                        &[("right", &it)],
+                        &[
+                            ("against", &names(&["qsIt", id])),
+                            ("pick", &cell("exit", height)),
+                        ],
+                    )
+                };
+                let mut pea = Letter::new("qsPea", both, both);
+                let mut wide = vec![("right", it.as_str())];
+                if second.0 != "right" {
+                    wide.push(second);
+                } else {
+                    wide = vec![second];
+                }
+                let resolves_written = [resolve("a", "x-height"), resolve("b", "baseline")];
+                pea.policy = vec![
+                    (
+                        "prefer",
+                        vec![
+                            prefer(
+                                "r1",
+                                &[("right", &it)],
+                                &cell("exit", "baseline"),
+                                Some(&cell("exit", "x-height")),
+                            ),
+                            prefer(
+                                "r4",
+                                &wide,
+                                &cell("exit", "none"),
+                                Some(&cell("exit", "baseline")),
+                            ),
+                        ],
+                    ),
+                    ("resolve", resolves_written[..resolves].to_vec()),
+                ];
+                let mut own = Letter::new("qsIt", both, both);
+                own.unlocks = vec![unlock("ss04", None, Some("x-height"), None)];
+                let left = family(&["qsPea"]);
+                let right = before(&[listed], own_then);
+                let gates = [("left", left.as_str()), ("right", right.as_str())];
+                own.policy = vec![(
+                    "prefer",
+                    vec![
+                        prefer(
+                            "b",
+                            &gates,
+                            &cell("entry", "x-height"),
+                            Some(&cell("entry", "none")),
+                        ),
+                        prefer("a", &gates, &cell("entry", "x-height"), None),
+                    ],
+                )];
+                let letters = [pea, own, Letter::new("qsNo", both, both)];
+                every_short_text_settles_as_under_its_sets(&letters);
+            }
+        }
+    }
+
+    /// Every two prefers rank over the copies as they do as written: two of one letter, one of each of two, gated on one set, on two, or on none, with the letters around them listed every way a condition can.
+    #[test]
+    fn every_two_prefers_rank_over_the_copies_as_they_are_written() {
+        let named = |list: &[&str]| ("family", names(list));
+        let write = |fields: &[(&str, String)]| {
+            let fields: Vec<(&str, &str)> = fields
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect();
+            condition(&fields)
+        };
+        let except = |entry: String| ("except_", format!("[{entry}]"));
+        let (tea, pea) = (family(&["qsTea"]), family(&["qsPea"]));
+        let moved = vec![
+            write(&[named(&["qsTea"])]),
+            write(&[named(&["qsTea"]), ("then", tea.clone())]),
+            write(&[named(&["qsTea"]), ("then", pea.clone())]),
+            write(&[
+                named(&["qsTea"]),
+                except(write(&[named(&["qsTea"]), ("then", tea.clone())])),
+            ]),
+        ];
+        let mut any = moved.clone();
+        any.extend([
+            "null".to_owned(),
+            write(&[named(&["qsPea"])]),
+            write(&[named(&["qsTea", "qsPea"])]),
+            write(&[named(&["qsPea", "qsTea", "qsMay", "qsIt"])]),
+            write(&[named(&["qsTea", "qsIt"]), except(family(&["qsIt"]))]),
+            write(&[("klass", names(&["just-tea"]))]),
+            write(&[("klass", names(&["shorts"])), ("then", tea.clone())]),
+            write(&[except(family(&["qsPea", "qsMay", "qsIt"]))]),
+            write(&[except(tea.clone())]),
+            write(&[except(write(&[except(tea.clone())]))]),
+            write(&[except(write(&[named(&["qsTea"]), ("then", tea.clone())]))]),
+            write(&[("then", tea.clone())]),
+            write(&[("is_token", "\"boundary\"".to_owned())]),
+        ]);
+        let lefts = [
+            "null".to_owned(),
+            tea.clone(),
+            write(&[except(tea.clone())]),
+        ];
+        let mut letters = letters();
+        let exit = map(&[("exit", "\"none\"")]);
+        // ·Tea's own sets and none, ·May's under ·Tea's sets and none, and ·It's own, under ·Tea's, and none.
+        type Gated<'a> = (&'a str, &'a [String]);
+        let sets: [(usize, &[Gated<'_>]); 3] = [
+            (1, &[("ss03", &any), ("ss05", &any), ("", &any)]),
+            (2, &[("ss03", &moved), ("ss05", &moved), ("", &any)]),
+            (3, &[("ss04", &any), ("ss05", &moved)]),
+        ];
+        for (at, gated) in sets {
+            let mut written = Vec::new();
+            for (set, rights) in gated {
+                for right in *rights {
+                    for left in &lefts {
+                        let set = if set.is_empty() {
+                            "null".to_owned()
+                        } else {
+                            quote(set)
+                        };
+                        let gates = [
+                            ("left", left.as_str()),
+                            ("right", right.as_str()),
+                            ("feature", set.as_str()),
+                        ];
+                        let place = names(&["qsX.yaml", &format!("{at}.{}", written.len())]);
+                        written.push(rule(
+                            "prefer",
+                            &gates,
+                            &[("cell", &exit), ("provenance", &place)],
+                        ));
+                    }
+                }
+            }
+            letters[at].policy = vec![("prefer", written)];
+        }
+        let index = index_of(&letters);
+        let mut spec = index.spec().clone();
+        let [just, tea] = ["just-tea", "qsTea"].map(|name| spec.symbols.intern(name));
+        spec.root.registry.predicate_classes.push(just, vec![tea]);
+        let index = SpecIndex::new(spec);
+        let every = index.every_set().expect("the spec derives");
+        let all_on: Vec<Sym> = ["qsTea@ss03_ss05", "qsMay", "qsIt@ss04"]
+            .map(|name| sym(&every, name))
+            .to_vec();
+        let prefers = |index: &SpecIndex, owner: Sym| -> Vec<(Sym, PolicyRecord)> {
+            let rune = index.rune(owner).expect("modeled");
+            rune.policy
+                .prefer
+                .iter()
+                .map(|record| (owner, record.clone()))
+                .collect()
+        };
+        let derived: Vec<_> = all_on
+            .iter()
+            .flat_map(|owner| prefers(&every, *owner))
+            .collect();
+        let written: Vec<_> = all_on
+            .iter()
+            .flat_map(|owner| prefers(&index, every.bare(*owner)))
+            .collect();
+        assert_eq!(derived.len(), written.len(), "each holds with every set on");
+        let expand = |index: &SpecIndex,
+                      records: &[(Sym, PolicyRecord)]|
+         -> Vec<specificity::MatchSet> {
+            records
+                .iter()
+                .map(|(owner, record)| {
+                    specificity::match_set(index, &record.when, Some(*owner)).expect("it expands")
+                })
+                .collect()
+        };
+        let (over_copies, as_written) = (expand(&every, &derived), expand(&index, &written));
+        let mut ranked = 0;
+        for a in 0..derived.len() {
+            for b in 0..derived.len() {
+                let expected = specificity::compare_match_sets(&as_written[a], &as_written[b]);
+                ranked += usize::from(expected != specificity::Ordering::Incomparable);
+                assert_eq!(
+                    specificity::compare_match_sets(&over_copies[a], &over_copies[b]),
+                    expected,
+                    "{:?} against {:?}",
+                    written[a]
+                        .1
+                        .provenance
+                        .as_ref()
+                        .map(|at| index.resolve(at.path)),
+                    written[b]
+                        .1
+                        .provenance
+                        .as_ref()
+                        .map(|at| index.resolve(at.path))
+                );
+            }
+        }
+        assert!(ranked > 2 * derived.len(), "{ranked} pairs rank");
     }
 
     /// The letters of a rune's own `groups:` and of an unlock's `when:` are named by every copy, as a record's are.
