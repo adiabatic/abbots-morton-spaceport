@@ -15,9 +15,10 @@ import {
   unsavedFiles,
   acknowledgeDelta,
   noteServerRecords,
+  takeServerClears,
+  takeServerChanges,
+  syncedNote,
   adoptServerRecord,
-  DELTA_FORMAT,
-  EXPORT_FORMAT,
   markExported,
   importVerdicts,
   verdictCounts,
@@ -1825,7 +1826,7 @@ function copyToClipboard(text, button) {
   }
 }
 
-// The autosave sends changes, not the store. A flush POSTs a set or a clear for each unit in store.dirty, so its size follows what the reader just did, not the size of the store. The server keeps the store in memory, applies the delta, and returns a sync token. syncVerdictsFromServer sends the token back and receives only the changes since, so the focus re-merge and the queue poll get an empty delta while nothing changes. Flushes run one at a time, because two deltas in flight could arrive out of order and a clear could lose to the set it undid.
+// The autosave sends changes, not the store. A flush POSTs a set or a clear for each unit in store.dirty, so its size follows what the reader just did, not the size of the store. The server keeps the store in memory, and applies the delta. syncVerdictsFromServer sends the sync token of the last GET it read and receives only the changes since, so the focus re-merge and the queue poll get an empty delta while nothing changes. The token in a save's reply is not one the page may sync from, since it covers what other tabs saved that this one was never sent. Flushes run one at a time, because two deltas in flight could arrive out of order and a clear could lose to the set it undid.
 // Every change is also written to the outbox (outbox.js) the moment it is scheduled, and stays there until the server's reply acknowledges that write, so a save that a 503, a network error, a server restart, or a closed tab interrupted is not lost: a flush retries on a timer, and the next page load sends what an earlier one left. A reply can hand back conflicts (the server kept a newer record), orphans (units outside the served corpus's human units), and dropped skips (a skip made on an earlier corpus, which leaves its unit blank); the page adopts the server's record for a conflict and offers to reapply its own, keeping that offer in the tab's sessionStorage so it outlives the reload onto a rebuilt corpus that usually follows. The outbox is kept per checkout (`scopeOutbox`), keyed by the repo root the server names on /capabilities.
 const AUTOSAVE_DEBOUNCE_MS = 800;
 const AUTOSAVE_CHUNK = 20000;
@@ -2048,7 +2049,6 @@ async function sendReplays() {
     const reply = await response.json();
     // `corpus_stamp` is the store's stamp, which a replay made on another corpus can find still on that corpus, so only a replay made on this page's corpus says where the server is.
     if (group.stamp === manifest.generated_at) {
-      if (typeof reply.token === 'string') autosaveToken = reply.token;
       noteServedCorpus(reply.corpus_stamp);
     }
     const refused = new Set(Array.isArray(reply.orphaned) ? reply.orphaned : []);
@@ -2106,7 +2106,6 @@ async function flushAutosave() {
         throw refusal ? new StoreRefusedError(refusal) : new Error(`HTTP ${response.status}`);
       }
       const reply = await response.json();
-      if (typeof reply.token === 'string') autosaveToken = reply.token;
       noteServedCorpus(reply.corpus_stamp);
       acknowledgeDelta(store, payload);
       const sent = sentRecordsOf(payload);
@@ -2271,13 +2270,21 @@ async function restoreAutosave() {
   }
   if (typeof data.token === 'string') autosaveToken = data.token;
   noteServerRecords(store, serverRecords.values());
+  takeServerClears(store, data.cleared);
   markExported(store);
   for (const id of result.units) store.dirty.delete(id);
   if (result.added > 0) toast(`Restored ${formatCount(result.added)} autosaved verdicts`);
   planReplayFromOutbox(serverRecords);
 }
 
-// The store lives in this page and is restored from the server only at boot, so a copy open in another tab goes stale as verdicts are recorded elsewhere. When the page regains focus it merges the server's changes, the newer `at` winning as in an import. With a token the server returns only the records changed since; without one, or when the server does not recognize it (after a restart or an external rewrite of the file onto another stamp), it returns the whole store and a new token. A clear made in another session is not applied: clears are rare and visible, and a copy that keeps the record sends it back only when the reader changes it again. Each record the server sends becomes the unit's `serverAt`, and each clear sets it to null, so this copy's next change to the unit is sent over what the server holds.
+// `syncRowVerdict` leaves a note box alone while it has the focus or the record has no note, and the next verdict or key typed there saves what the box holds, so a sync sets the box itself (`syncedNote`).
+function showSyncedNote(unitId, before) {
+  const note = rowFor(unitId)?.querySelector('.note');
+  const text = note ? syncedNote(note.value, before, store.records.get(unitId)) : null;
+  if (text !== null) note.value = text;
+}
+
+// The store lives in this page and is restored from the server only at boot, so a copy open in another tab goes stale as verdicts are recorded elsewhere. When the page regains focus it takes the server's changes (`takeServerChanges`), clears among them. With a token the server returns only the records changed since; without one, or when the server does not recognize it (after a restart or an external rewrite of the file onto another stamp), it returns the whole store and a new token. Each record the server sends becomes the unit's `serverAt`, and each clear sets it to null, so this copy's next change to the unit is sent over what the server holds.
 let verdictSyncInFlight = false;
 let verdictSyncLastAt = 0;
 let bootRestoreDone = false;
@@ -2290,29 +2297,27 @@ async function syncVerdictsFromServer() {
     const response = await fetch(`autosave${query}`);
     if (!response.ok) return;
     const data = await response.json();
-    const incoming = data.format === DELTA_FORMAT ? { ...data, format: EXPORT_FORMAT, verdicts: data.sets } : data;
     const pendingAt = (unit) =>
       store.dirty.has(unit) || outboxMirror.has(unit) || inFlight.has(unit) ? store.changedAt.get(unit) : undefined;
-    const result = importVerdicts(store, incoming, manifest.generated_at, { pendingAt });
-    if (!result.ok) {
-      if (result.mismatch) refreshStatus({ force: true });
+    const taken = takeServerChanges(store, data, manifest.generated_at, { pendingAt });
+    if (!taken.ok) {
+      if (taken.mismatch) refreshStatus({ force: true });
       return;
     }
     if (typeof data.token === 'string') autosaveToken = data.token;
-    noteServerRecords(store, incoming.verdicts);
-    if (data.format === DELTA_FORMAT) {
-      for (const unit of Array.isArray(data.clears) ? data.clears : []) store.serverAt.set(unit, null);
-    }
-    if (result.units.length === 0) return;
-    for (const id of result.units) {
-      store.unexported.delete(id);
-      store.dirty.delete(id);
-      outboxMirror.delete(id);
+    for (const id of taken.settled) outboxMirror.delete(id);
+    if (outboxStorage && taken.settled.length > 0) dropOutbox(outboxStorage, taken.settled, TAB_ID);
+    const changed = [...taken.set, ...taken.cleared];
+    if (changed.length === 0) return;
+    for (const id of changed) {
+      showSyncedNote(id, taken.before.get(id));
       syncRowVerdict(id);
     }
-    if (outboxStorage) dropOutbox(outboxStorage, result.units, TAB_ID);
     updateProgress();
-    toast(`Picked up ${formatCount(result.units.length)} verdict${result.units.length === 1 ? '' : 's'} from another session`);
+    const picked = [];
+    if (taken.set.length > 0) picked.push(`${formatCount(taken.set.length)} verdict${taken.set.length === 1 ? '' : 's'}`);
+    if (taken.cleared.length > 0) picked.push(`${formatCount(taken.cleared.length)} cleared unit${taken.cleared.length === 1 ? '' : 's'}`);
+    toast(`Picked up ${picked.join(' and ')} from another session`);
   } catch (error) {
     console.warn('verdict sync failed', error);
   } finally {
@@ -3143,8 +3148,12 @@ function wireEvents() {
     refreshStatus();
     if (state.view === 'kern') kernViewOf().refresh();
   });
+  // A change is saved as the reader leaves the page, not when its debounce ends, so the tab they go to can pick it up as it gains focus.
+  window.addEventListener('blur', () => flushAutosave());
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
+    if (document.hidden) {
+      flushAutosave();
+    } else {
       settleAndReload();
       syncVerdictsFromServer();
       refreshStatus();

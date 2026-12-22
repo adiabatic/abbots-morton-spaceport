@@ -2,15 +2,15 @@
 
 The file is one ams-review-verdicts/1 document: its `format`, `manifest_generated_at` (the corpus stamp it is on), `exported_at`, `verdicts`, one `{unit, verdict, note, at}` record per unit in unit order, and `cleared`, a tombstone `{unit, at}` per unit cleared and not set since. It holds the verdicts made since the last accept (`engine.review.accept`), which empties it, so it stays small, and every writer writes it whole, through a temporary file renamed over it, under the store's lock (`engine.review.store_lock`): the review server for each save that changes it (`write_store`), and the land that carries it onto a new corpus and the accept that empties it, which run in the sweep binary (`ams-sweep land`, `accept-apply`), whose `engine/sweep-rs/src/verdict_store.rs` specifies the file every writer writes.
 
-A POST must be a delta (`sets` of whole records and `clears`, under ams-review-verdicts-delta/1), applied in memory and written to the file before the reply. A body `parse_delta_payload` refuses gets a 400 and writes nothing: a delta holding a set whose record `well_formed` refuses names the first such set (`MalformedSet`), one whose sets all pass but which holds a malformed clear names the first such clear (`MalformedClear`), and anything else, a whole-store document among them, is told it is not a delta. A GET with `since=<token>` returns the units changed after that token; a GET without one, or with one `changes_since` cannot serve, returns the whole store and the current token. A token is a boot id and a change sequence, and it gets the whole store when it predates a server restart or a reload of the file onto another stamp, or is older than the retained changes (`CHANGE_LOG_CAP`).
+A POST must be a delta (`sets` of whole records and `clears`, under ams-review-verdicts-delta/1), applied in memory and written to the file before the reply. A body `parse_delta_payload` refuses gets a 400 and writes nothing: a delta holding a set whose record `well_formed` refuses names the first such set (`MalformedSet`), one whose sets all pass but which holds a malformed clear names the first such clear (`MalformedClear`), and anything else, a whole-store document among them, is told it is not a delta. A GET with `since=<token>` returns the units changed after that token, a clear among them with its tombstone; a GET without one, or with one `changes_since` cannot serve, returns the whole store and the current token. A token is a boot id and a change sequence, and it gets the whole store when it predates a server restart or a reload of the file onto another stamp, or is older than the retained changes (`CHANGE_LOG_CAP`).
 
-A set may carry `base_at`, the `at` of the record the tab last saw the server hold for the unit (null when it saw none). A clear is `{unit, base_at, at}`, where `at` is when the tab cleared it. A clear leaves a tombstone, and a set removes its unit's tombstone.
+A set may carry `base_at`, the `at` of the record the tab last saw the server hold for the unit (null when it saw none). A clear is `{unit, base_at, at}`, where `at` is when the tab cleared it. A clear leaves a tombstone, dated no earlier than the verdict it clears, and a set removes its unit's tombstone.
 
 Which stamp a delta carries decides how it is applied. The served corpus (`ServedCorpus`, the served manifest's stamp and human unit ids) is what the caller says the server serves.
 
-1. A delta on the store's stamp is applied last-writer-wins. One marked `replay: true`, which a tab sends from its outbox for saves it could not confirm before it closed, takes rule 2's per-unit test instead.
-2. A delta on another stamp, while the store is on the served corpus, is carried by unit id, because a unit id is a content key and names the same unit on every corpus where its content is unchanged. A set applies when the unit has no verdict and no newer tombstone, when its verdict has the `at` the set names as `base_at`, or when the set's `at` is not older than its verdict's (an equal `at` is the same act, whose note an edit may have changed); a clear applies on the same tests with its own `at`. Anything else is a conflict: the store keeps its state, the incoming set or clear goes to the orphan document with `reason: conflict`, and the reply hands back the unit's verdict. A set on a unit outside the served corpus's human units, and a clear with no `at`, go to the orphan document with `reason: orphan`. A skip is dropped, as the land drops every skip, so the unit is asked again on the served corpus: when the unit has a verdict, the skip clears it under the same tests (a skip that fails them is a conflict), the reply lists the unit under `dropped`, and a note the skip has goes to the orphan document with `reason: skip`.
-3. A delta stamped for the served corpus while the store is on another stamp first carries the store onto the served corpus by unit id, as the land does (`carry`): its records on the served corpus's human units stay, a skip among them becomes a tombstone at its `at`, the rest go to the orphan document of the stamp they were made on, and its tombstones on those units stay. It invalidates every token, and the delta is then applied under rule 1. A store is left on another corpus than the served one by a land killed between its corpus swap and its store write, or by a first pass, which builds the missing corpus in place and lands no store.
+1. A delta on the store's stamp is applied by unit, each set and clear under rule 2's test, so that a save that arrives late, from a tab that was refused or closed before it could send it, never replaces a newer verdict or its note. A unit off the served corpus's human units is stored, and a skip is a verdict here. A clear with no `at` is dated when it arrives, unless the delta is marked `replay: true`, which a tab sends from its outbox for saves it could not confirm before it closed; the app dates every clear.
+2. A delta on another stamp, while the store is on the served corpus, is carried by unit id, because a unit id is a content key and names the same unit on every corpus where its content is unchanged. A set applies when the unit has no verdict and no newer tombstone, when its verdict has the `at` the set names as `base_at`, or when the set's `at` is not older than its verdict's (an equal `at` is the same act sent again, or two tabs' in one millisecond; the app dates every change to a unit, a note edit and an undo among them, after the record it changes); a clear applies on the same tests with its own `at`. Anything else is a conflict: the store keeps its state, the incoming set or clear goes to the orphan document with `reason: conflict`, and the reply hands back the unit's verdict. A set on a unit outside the served corpus's human units, and a clear with no `at`, go to the orphan document with `reason: orphan`. A skip is dropped, as the land drops every skip, so the unit is asked again on the served corpus: when the unit has a verdict, the skip clears it under the same tests (a skip that fails them is a conflict), the reply lists the unit under `dropped`, and a note the skip has goes to the orphan document with `reason: skip`.
+3. A delta stamped for the served corpus while the store is on another stamp first carries the store onto the served corpus by unit id, as the land does (`carry`): its records on the served corpus's human units stay, a skip among them becomes a tombstone at its `at`, the rest go to the orphan document of the stamp they were made on, and its tombstones on those units stay. It invalidates every token, and the delta is then applied under rule 1, its conflicts going to the served corpus's orphan document. A store is left on another corpus than the served one by a land killed between its corpus swap and its store write, or by a first pass, which builds the missing corpus in place and lands no store.
 4. Any other delta on another stamp, one made on neither the store's corpus nor the served one, or one arriving while the served corpus is unknown, gets a 503 with `retry: true`, and nothing is written; the tab keeps the verdicts and saves them again. An unstamped or missing store takes the served corpus's stamp first, or the delta's when the served corpus is unknown.
 
 The orphan documents live in `var/verdict-orphans/` beside the store (`orphans_dir_for`), one per stamp the verdicts were made on (`orphan_path`). Each is an ams-review-verdicts/1 document stamped for that corpus, whose records carry `reason` and `recorded_at` (a clear is a record with a null verdict), so nothing a tab sends or a land carries off is dropped unseen; a dropped skip that has a note is one too, with `reason: skip`. A record the land wrote also carries `shown`, the notation, row key, code points, configurations and summary its unit had in the corpus it was made on, which is deleted after the land, and a later record of the same unit takes it (`append_orphans`). Every applied delta's reply carries `corpus_stamp` (the store's stamp), `carried` (the units a delta on another stamp changed), `orphaned` (the unit ids sent to the orphan document as orphans), `dropped` (the units whose skip was dropped under rule 2), and `conflicts` (each unit with its verdict, or null when it has none).
@@ -466,7 +466,7 @@ class VerdictStore:
         return store_bytes(self.payload_dict(token=token))
 
     def changes_since(self, token: str | None) -> dict | None:
-        """Return what changed after `token` as a delta (a set for a unit that holds a record, a clear for one that holds none), or None when the token is malformed, from another boot, ahead of the current sequence, or older than the retained changes, so the caller sends the whole store."""
+        """Return what changed after `token` as a delta (a set for a unit that holds a record, a clear for one that holds none, whose tombstones `cleared` gives as the whole store does), or None when the token is malformed, from another boot, ahead of the current sequence, or older than the retained changes, so the caller sends the whole store."""
         if not isinstance(token, str) or ":" not in token:
             return None
         boot, _, seq_text = token.partition(":")
@@ -484,6 +484,11 @@ class VerdictStore:
             "token": self.token,
             "sets": [self.records[unit] for unit in units if unit in self.records],
             "clears": [unit for unit in units if unit not in self.records],
+            "cleared": [
+                {"unit": unit, "at": self.cleared[unit]}
+                for unit in units
+                if unit in self.cleared and unit not in self.records
+            ],
         }
 
     def write(self) -> None:
@@ -511,7 +516,8 @@ class VerdictStore:
             return tombstone is None or tombstone <= at
         return current["at"] == base_at or at >= current["at"]
 
-    def _plan(self, delta: dict, *, tested: bool, members: frozenset[str] | None) -> _Plan:
+    def _plan(self, delta: dict, *, members: frozenset[str] | None) -> _Plan:
+        """Decide what `delta` does, each of its sets and clears under `_admits`. `members` is the served corpus's human units when the delta is carried onto them (rule 2), and None for a delta on the store's stamp (rule 1)."""
         plan = _Plan()
         for raw_record in delta["sets"]:
             record = _normalize(raw_record)
@@ -526,7 +532,7 @@ class VerdictStore:
             if skip and current is None:
                 plan.drop(record)
                 continue
-            if tested and not self._admits(unit, record["at"], raw_record.get("base_at")):
+            if not self._admits(unit, record["at"], raw_record.get("base_at")):
                 plan.conflicts.append({**record, "reason": "conflict"})
                 continue
             if skip:
@@ -538,12 +544,12 @@ class VerdictStore:
             unit = clear["unit"]
             at = clear["at"]
             gone = {"unit": unit, "verdict": None, "note": "", "at": at or ""}
-            if tested and at is None:
+            if at is None and (members is not None or delta["replay"]):
                 plan.orphans.append({**gone, "reason": "orphan"})
                 continue
             if unit not in self.records:
                 continue
-            if tested and not self._admits(unit, at, clear["base_at"]):
+            if at is not None and not self._admits(unit, at, clear["base_at"]):
                 plan.conflicts.append({**gone, "reason": "conflict"})
                 continue
             plan.clears[unit] = at or now_stamp()
@@ -559,8 +565,9 @@ class VerdictStore:
                 self.cleared.pop(unit, None)
                 changed.append(unit)
         for unit, at in plan.clears.items():
-            if self.records.pop(unit, None) is not None:
-                self.cleared[unit] = at
+            gone = self.records.pop(unit, None)
+            if gone is not None:
+                self.cleared[unit] = max(at, gone["at"])
                 changed.append(unit)
         self._note_changes(changed)
         return changed
@@ -596,7 +603,7 @@ class VerdictStore:
         if served is not None and stamp == served.stamp and store_stamp != stamp:
             return self._receive_onto_served(delta, served)
         if stamp == store_stamp:
-            plan = self._plan(delta, tested=delta["replay"], members=None)
+            plan = self._plan(delta, members=None)
             carried = False
         elif served is None or store_stamp != served.stamp:
             return 503, {
@@ -610,7 +617,7 @@ class VerdictStore:
                 ),
             }
         else:
-            plan = self._plan(delta, tested=True, members=served.ids)
+            plan = self._plan(delta, members=served.ids)
             carried = True
         if plan.aside:
             append_orphans(self.orphans_dir, stamp, plan.aside)
@@ -629,7 +636,9 @@ class VerdictStore:
             append_orphans(self.orphans_dir, old_stamp, moved.orphans)
         self.stamp, self.records, self.cleared = served.stamp, moved.records, moved.cleared
         self._invalidate_tokens()
-        plan = self._plan(delta, tested=delta["replay"], members=None)
+        plan = self._plan(delta, members=None)
+        if plan.aside:
+            append_orphans(self.orphans_dir, served.stamp, plan.aside)
         changed = self._apply(plan)
         self._write_or_put_back()
         return 200, self._reply(plan, changed, False)

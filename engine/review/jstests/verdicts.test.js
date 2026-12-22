@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   createStore,
+  changeTime,
   recordVerdict,
   updateNote,
   groupApprove,
@@ -18,6 +19,9 @@ import {
   acknowledgeDelta,
   noteServerRecords,
   adoptServerRecord,
+  takeServerChanges,
+  takeServerClears,
+  syncedNote,
   DELTA_FORMAT,
   EXPORT_FORMAT,
 } from '../static/verdicts.js';
@@ -138,7 +142,11 @@ test('export and import round-trip', () => {
 
 test('import refuses a manifest mismatch unless forced', () => {
   const store = createStore();
-  const doc = { format: EXPORT_FORMAT, manifest_generated_at: 'gen-old', verdicts: [{ unit: 'u-0001', verdict: 'approve', note: '', at: 't1' }] };
+  const doc = {
+    format: EXPORT_FORMAT,
+    manifest_generated_at: 'gen-old',
+    verdicts: [{ unit: 'u-0001', verdict: 'approve', note: '', at: 't1' }],
+  };
   const refused = importVerdicts(store, doc, 'gen-new');
   assert.deepEqual(refused, { ok: false, mismatch: true });
   assert.equal(store.records.size, 0);
@@ -430,7 +438,9 @@ test('an undo across an acknowledged flush sends the acknowledged at as base_at'
   assert.equal(store.serverAt.get('u-1'), 't2');
   undo(store);
   const delta = assembleDelta(store, 's', ['u-1']);
-  assert.deepEqual(delta.sets, [{ unit: 'u-1', verdict: 'approve', note: '', at: 't1', base_at: 't2' }]);
+  const { at } = store.records.get('u-1');
+  assert.match(at, /^\d{4}-/u);
+  assert.deepEqual(delta.sets, [{ unit: 'u-1', verdict: 'approve', note: '', at, base_at: 't2' }]);
   undo(store);
   const cleared = assembleDelta(store, 's', ['u-1']);
   assert.deepEqual(cleared.sets, []);
@@ -469,6 +479,320 @@ test('adoptServerRecord takes the server record after a conflict and forgets the
   adoptServerRecord(store, 'u-1', null);
   assert.equal(store.records.has('u-1'), false);
   assert.equal(store.serverAt.get('u-1'), null);
+});
+
+// The review server as a tab meets it: `engine.review.verdict_store`'s rule 1 for a save, and its answer to a sync, the changes since a token or the whole store.
+class Server {
+  constructor(...records) {
+    this.records = new Map(records.map((record) => [record.unit, record]));
+    this.cleared = new Map();
+    this.changes = [];
+  }
+
+  // Whether a set or clear made at `at` over `base` may replace what the store holds.
+  admits(unit, at, base) {
+    const held = this.records.get(unit);
+    return held ? held.at === base || at >= held.at : !(this.cleared.get(unit) > at);
+  }
+
+  // Applies `delta` and returns the units it refused.
+  receive(delta) {
+    const conflicts = [];
+    for (const { base_at: base, ...record } of delta.sets) {
+      if (!this.admits(record.unit, record.at, base)) {
+        conflicts.push(record.unit);
+        continue;
+      }
+      this.records.set(record.unit, record);
+      this.cleared.delete(record.unit);
+      this.changes.push(record.unit);
+    }
+    for (const { unit, base_at: base, at } of delta.clears) {
+      if (!this.records.has(unit)) continue;
+      if (!this.admits(unit, at, base)) {
+        conflicts.push(unit);
+        continue;
+      }
+      this.records.delete(unit);
+      this.cleared.set(unit, at);
+      this.changes.push(unit);
+    }
+    return conflicts;
+  }
+
+  // Takes what `store` has waiting, as a flush sends it.
+  take(store) {
+    const delta = assembleDelta(store, 's', store.dirty);
+    store.dirty.clear();
+    acknowledgeDelta(store, delta);
+    const conflicts = this.receive(delta);
+    for (const unit of conflicts) adoptServerRecord(store, unit, this.records.get(unit) ?? null);
+    return conflicts;
+  }
+
+  // The answer to a GET with `token`, or with none.
+  answer(token = null) {
+    const units = new Set(this.changes.slice(token ?? 0));
+    const named = (unit) => token === null || units.has(unit);
+    const verdicts = [...this.records.values()].filter(({ unit }) => named(unit)).map((record) => ({ ...record }));
+    const cleared = [...this.cleared].filter(([unit]) => named(unit)).map(([unit, at]) => ({ unit, at }));
+    const head = { manifest_generated_at: 's', token: this.changes.length, cleared };
+    if (token === null) return { ...head, format: EXPORT_FORMAT, verdicts };
+    return { ...head, format: DELTA_FORMAT, sets: verdicts, clears: cleared.map(({ unit }) => unit) };
+  }
+
+  // What the app does with that answer when a tab regains the focus; returns the units whose record moved.
+  sync(store, token = null) {
+    const pendingAt = (unit) => (store.dirty.has(unit) ? store.changedAt.get(unit) : undefined);
+    const taken = takeServerChanges(store, this.answer(token), 's', { pendingAt });
+    assert.equal(taken.ok, true);
+    return [...taken.set, ...taken.cleared];
+  }
+}
+
+function twoTabs(record) {
+  const server = new Server(record);
+  const tabs = [createStore(), createStore()];
+  for (const tab of tabs) assert.deepEqual(server.sync(tab), [record.unit]);
+  return { server, tabs };
+}
+
+const REJECTED = { unit: 'u-1', verdict: 'reject', note: '', at: '2026-01-01T00:00:00.000Z' };
+
+test('a note typed in one tab reaches the other, whose next verdict keeps it', () => {
+  const {
+    server,
+    tabs: [first, second],
+  } = twoTabs(REJECTED);
+  assert.equal(updateNote(first, 'u-1', 'a pixel too short'), true);
+  assert.ok(first.records.get('u-1').at > REJECTED.at);
+  server.take(first);
+  assert.deepEqual(server.sync(second), ['u-1']);
+  const { note } = second.records.get('u-1');
+  assert.equal(note, 'a pixel too short');
+  recordVerdict(second, 'u-1', 'neither', { note });
+  server.take(second);
+  assert.deepEqual(server.sync(first), ['u-1']);
+  assert.equal(first.records.get('u-1').verdict, 'neither');
+  assert.equal(server.records.get('u-1').note, 'a pixel too short');
+});
+
+test('an undo in one tab reaches the other', () => {
+  const {
+    server,
+    tabs: [first, second],
+  } = twoTabs(REJECTED);
+  recordVerdict(first, 'u-1', 'approve');
+  server.take(first);
+  assert.deepEqual(server.sync(second), ['u-1']);
+  const approvedAt = second.records.get('u-1').at;
+  undo(first);
+  assert.ok(first.records.get('u-1').at > approvedAt);
+  server.take(first);
+  assert.deepEqual(server.sync(second), ['u-1']);
+  assert.equal(second.records.get('u-1').verdict, 'reject');
+  assert.equal(REJECTED.at, '2026-01-01T00:00:00.000Z');
+});
+
+test('an undo to blank, or a clear, in one tab reaches the other, by the whole store or by the changes since its token', () => {
+  for (const token of [null, 0]) {
+    const server = new Server();
+    const [first, second] = [createStore(), createStore()];
+    recordVerdict(first, 'u-1', 'approve', { note: 'looks right' });
+    server.take(first);
+    assert.deepEqual(server.sync(second, token), ['u-1']);
+    undo(first);
+    server.take(first);
+    assert.deepEqual(server.sync(second, token), ['u-1']);
+    assert.equal(second.records.has('u-1'), false);
+    assert.equal(second.serverAt.get('u-1'), null);
+    assert.equal(second.dirty.size + second.unexported.size, 0);
+    assert.deepEqual(server.sync(second, token), []);
+    // The next verdict there is dated after the clear, so the server takes it.
+    recordVerdict(second, 'u-1', 'reject');
+    assert.deepEqual(server.take(second), []);
+    assert.deepEqual(server.sync(first, token), ['u-1']);
+    assert.equal(first.records.get('u-1').verdict, 'reject');
+  }
+});
+
+test('a clear from the server leaves a record made after it, and a change waiting to be sent that is as late', () => {
+  const at = '2026-02-01T00:00:00.000Z';
+  const later = '2026-02-01T00:00:00.001Z';
+  const cleared = [{ unit: 'u-1', at }, { unit: 'u-2' }, null];
+  const saved = createStore();
+  recordVerdict(saved, 'u-1', 'approve', { at: later });
+  saved.dirty.clear();
+  assert.deepEqual(takeServerClears(saved, cleared), { removed: [], settled: [] });
+  assert.equal(saved.records.get('u-1').at, later);
+  const waiting = createStore();
+  recordVerdict(waiting, 'u-1', 'approve', { at });
+  assert.deepEqual(
+    takeServerClears(waiting, cleared, () => at),
+    { removed: [], settled: [] },
+  );
+  assert.deepEqual([...waiting.dirty], ['u-1']);
+  // One made earlier is refused by the server, so it is not sent.
+  assert.deepEqual(
+    takeServerClears(waiting, cleared, () => REJECTED.at),
+    { removed: ['u-1'], settled: ['u-1'] },
+  );
+  assert.equal(waiting.dirty.size, 0);
+  assert.equal(waiting.clearedAt.get('u-1'), at);
+});
+
+test('a save that arrives late does not replace a newer verdict and its note', () => {
+  const server = new Server();
+  const [first, second] = [createStore(), createStore()];
+  recordVerdict(second, 'u-1', 'approve', { at: '2026-02-01T00:00:00.000Z' });
+  recordVerdict(first, 'u-1', 'reject', { note: 'a pixel too short', at: '2026-02-01T00:00:03.000Z' });
+  assert.deepEqual(server.take(first), []);
+  assert.deepEqual(server.take(second), ['u-1']);
+  for (const store of [first, second]) assert.equal(store.records.get('u-1').note, 'a pixel too short');
+  assert.equal(server.records.get('u-1').verdict, 'reject');
+});
+
+test('a sync records what the server holds, which the next change is sent over', () => {
+  const server = new Server(REJECTED);
+  const store = createStore();
+  server.sync(store);
+  assert.equal(store.serverAt.get('u-1'), REJECTED.at);
+  recordVerdict(store, 'u-1', 'approve');
+  assert.equal(assembleDelta(store, 's', store.dirty).sets[0].base_at, REJECTED.at);
+  // The page keeps its own change over an older record, and still sends it over what the server holds.
+  const other = { ...REJECTED, note: 'theirs', at: '2026-01-02T00:00:00.000Z' };
+  server.receive({ sets: [{ ...other, base_at: REJECTED.at }], clears: [] });
+  assert.deepEqual(server.sync(store), []);
+  assert.equal(assembleDelta(store, 's', store.dirty).sets[0].base_at, other.at);
+});
+
+test('a sync of another corpus is refused and changes nothing', () => {
+  const store = createStore();
+  const taken = takeServerChanges(store, new Server(REJECTED).answer(), 'another');
+  assert.deepEqual(taken, { ok: false, mismatch: true });
+  assert.equal(store.records.size + store.serverAt.size, 0);
+});
+
+test('a note box takes the synced note only while it holds the note of the record replaced', () => {
+  const noted = (note) => ({ ...REJECTED, note });
+  assert.equal(syncedNote('', noted(''), noted('a pixel too short')), 'a pixel too short');
+  assert.equal(syncedNote('one', noted('one'), noted('')), '');
+  assert.equal(syncedNote('one', noted('one'), undefined), '');
+  assert.equal(syncedNote('one, and more', noted('one'), noted('two')), null);
+  assert.equal(syncedNote('typed before any verdict', undefined, noted('two')), null);
+});
+
+test("the app syncs from a GET's token alone, through takeServerChanges and syncedNote, and saves as the page is left", async () => {
+  const app = await readFile(new URL('../static/app.js', import.meta.url), 'utf8');
+  // A save's reply has a token too, which covers what other tabs saved and this page was never sent.
+  const tokens = [...app.matchAll(/autosaveToken = ([^;]*);/gu)].map((match) => match[1]);
+  assert.deepEqual(tokens, ['null', 'data.token', 'data.token']);
+  const start = app.indexOf('async function syncVerdictsFromServer()');
+  const body = app.slice(start, app.indexOf('\n}\n', start));
+  assert.match(body, /takeServerChanges\(store, data, manifest\.generated_at, \{ pendingAt \}\)/u);
+  assert.match(body, /showSyncedNote\(id, taken\.before\.get\(id\)\);/u);
+  assert.match(body, /for \(const id of taken\.settled\) outboxMirror\.delete\(id\);/u);
+  assert.match(
+    body,
+    /if \(outboxStorage && taken\.settled\.length > 0\) dropOutbox\(outboxStorage, taken\.settled, TAB_ID\);/u,
+  );
+  const boot = app.slice(app.indexOf('async function restoreAutosave('));
+  assert.match(boot.slice(0, boot.indexOf('\n}\n')), /\n {2}takeServerClears\(store, data\.cleared\);/u);
+  assert.match(app, /syncedNote\(note\.value, before, store\.records\.get\(unitId\)\)/u);
+  assert.match(app, /addEventListener\('blur', \(\) => flushAutosave\(\)\);/u);
+  assert.match(app, /if \(document\.hidden\) \{\n\s*flushAutosave\(\);/u);
+});
+
+test('two tabs that judge a unit in one millisecond end with what the server kept', () => {
+  const {
+    server,
+    tabs: [first, second],
+  } = twoTabs(REJECTED);
+  const at = '2026-02-01T00:00:00.000Z';
+  recordVerdict(first, 'u-1', 'approve', { at });
+  recordVerdict(second, 'u-1', 'either', { at });
+  server.take(first);
+  assert.deepEqual(server.sync(second), [], 'a change waiting to be sent is kept over one of its own time');
+  server.take(second);
+  assert.deepEqual(server.sync(first), ['u-1']);
+  assert.equal(first.records.get('u-1').verdict, 'either');
+  assert.deepEqual(server.sync(first), []);
+  assert.deepEqual(server.sync(second), []);
+});
+
+test('an imported file does not replace a record of the same time', () => {
+  const store = createStore();
+  recordVerdict(store, 'u-1', 'reject', { note: 'mine', at: REJECTED.at });
+  const file = { format: EXPORT_FORMAT, manifest_generated_at: 's', verdicts: [{ ...REJECTED, note: 'the file’s' }] };
+  assert.equal(importVerdicts(store, file, 's', { strict: true }).keptNewer, 1);
+  assert.equal(store.records.get('u-1').note, 'mine');
+});
+
+test('a file imported over a clear newer than its record dates the record now, so the server takes it', () => {
+  const server = new Server(REJECTED);
+  const store = createStore();
+  server.sync(store);
+  recordVerdict(store, 'u-1', null);
+  server.take(store);
+  const file = { format: EXPORT_FORMAT, manifest_generated_at: 's', verdicts: [REJECTED] };
+  assert.deepEqual(importVerdicts(store, file, 's', { strict: true }).units, ['u-1']);
+  assert.ok(store.records.get('u-1').at > server.cleared.get('u-1'));
+  assert.deepEqual(server.take(store), []);
+  const other = createStore();
+  importVerdicts(other, file, 's', { strict: true });
+  assert.equal(other.records.get('u-1').at, REJECTED.at);
+});
+
+test('a change is dated after every time the page knows for its unit', () => {
+  const now = Date.parse('2026-06-01T00:00:00.500Z');
+  const dated = (at) => {
+    const store = createStore();
+    store.records.set('u-1', { ...REJECTED, at });
+    const time = changeTime(store, 'u-1', now);
+    assert.equal(new Date(time).toISOString(), time);
+    return time;
+  };
+  assert.equal(dated('2026-01-01T00:00:00Z'), '2026-06-01T00:00:00.500Z');
+  assert.equal(dated('2026-06-01T00:00:00.500Z'), '2026-06-01T00:00:00.501Z');
+  assert.equal(dated('2999-01-01T00:00:00.999Z'), '2999-01-01T00:00:01.000Z');
+  // A time written to the second sorts after every millisecond of that second.
+  assert.equal(dated('2999-01-01T00:00:00Z'), '2999-01-01T00:00:01.000Z');
+  assert.equal(dated('2999-01-01T00:00:00.123456Z'), '2999-01-01T00:00:00.124Z');
+  assert.equal(dated(''), '2026-06-01T00:00:00.500Z');
+  assert.equal(dated('a while ago'), '2026-06-01T00:00:00.500Z');
+  for (const known of ['serverAt', 'changedAt', 'clearedAt']) {
+    const store = createStore();
+    store[known].set('u-1', '2026-06-01T00:00:00.700Z');
+    assert.equal(changeTime(store, 'u-1', now), '2026-06-01T00:00:00.701Z', known);
+  }
+});
+
+test('a group approval is dated as a verdict is, after every time the page knows for each unit', () => {
+  const store = createStore();
+  store.clearedAt.set('u-1', '2999-01-01T00:00:00.000Z');
+  store.serverAt.set('u-2', '2999-01-01T00:00:00.500Z');
+  assert.deepEqual(groupApprove(store, ['u-1', 'u-2']), ['u-1', 'u-2']);
+  assert.equal(store.records.get('u-1').at, '2999-01-01T00:00:00.001Z');
+  assert.equal(store.records.get('u-2').at, '2999-01-01T00:00:00.501Z');
+});
+
+test('a note edit or an undo on a record dated ahead of this clock is still later than the record', () => {
+  const ahead = { ...REJECTED, at: '2999-01-01T00:00:00Z' };
+  const {
+    server,
+    tabs: [first, second],
+  } = twoTabs(ahead);
+  for (const note of ['one', 'two']) {
+    updateNote(first, 'u-1', note);
+    server.take(first);
+    assert.deepEqual(server.sync(second), ['u-1']);
+    assert.equal(second.records.get('u-1').note, note);
+  }
+  recordVerdict(first, 'u-1', null);
+  undo(first);
+  server.take(first);
+  assert.deepEqual(server.sync(second), ['u-1']);
+  assert.deepEqual(second.records.get('u-1'), first.records.get('u-1'));
 });
 
 test('importVerdicts marks what it took as dirty, so an imported file reaches the autosave', () => {
@@ -512,4 +836,3 @@ test('a sync keeps a clear or an undo waiting to be sent over an older record an
   assert.deepEqual(importVerdicts(store, newer, 'gen-1', { pendingAt }).units, ['u-1']);
   assert.equal(store.records.get('u-1').verdict, 'reject');
 });
-

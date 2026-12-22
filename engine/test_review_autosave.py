@@ -488,12 +488,14 @@ def test_changes_since_hands_back_only_what_moved_after_the_token(tmp_path):
         "token": token,
         "sets": [],
         "clears": [],
+        "cleared": [],
     }
     store.receive(delta(stamp, [verdict("u-3")], [{"unit": "u-1"}]))
     moved = changes(store, token)
     assert moved["token"] == store.token
     assert [record["unit"] for record in moved["sets"]] == ["u-3"]
     assert moved["clears"] == ["u-1"]
+    assert moved["cleared"] == [{"unit": "u-1", "at": store.cleared["u-1"]}]
     assert changes(store, store.token)["sets"] == []
     for bad in (None, "", "nope", "other:1", f"{token.split(':')[0]}:99"):
         assert store.changes_since(bad) is None
@@ -938,6 +940,40 @@ def test_a_replayed_set_on_a_unit_whose_tombstone_is_newer_is_a_conflict(tmp_pat
     assert "cleared" not in on_disk(path)
 
 
+def test_a_save_that_arrives_late_does_not_replace_a_newer_verdict(tmp_path):
+    """A tab's save on the store's own stamp that was refused or held back, and arrives once another tab has judged the unit, cleared it or typed a note, is a conflict: the store keeps the newer state, the reply hands it back, and the late change is kept in the orphan document. One made over what the store holds, or later than it, applies."""
+    path, store = new_store(tmp_path, [verdict("u-1", "reject", at="t5"), verdict("u-2", at="t1")])
+    store.receive(delta(NEW, clears=[{"unit": "u-2", "base_at": "t1", "at": "t5"}]))
+    for stale in (
+        delta(NEW, [verdict("u-1", at="t2"), verdict("u-2", at="t2")]),
+        delta(NEW, [verdict("u-2", at="t2")], [{"unit": "u-1", "base_at": None, "at": "t2"}]),
+    ):
+        status, body = store.receive(stale, served("u-1", "u-2"))
+        assert status == 200
+        assert {entry["unit"]: entry["server"] and entry["server"]["at"] for entry in body["conflicts"]} == {
+            "u-1": "t5",
+            "u-2": None,
+        }
+        assert body["orphaned"] == []
+    assert store.records["u-1"]["verdict"] == "reject" and store.cleared == {"u-2": "t5"}
+    kept = orphan_records(path, NEW)
+    assert {(record["unit"], record["verdict"], record["reason"]) for record in kept} == {
+        ("u-1", "approve", "conflict"),
+        ("u-2", "approve", "conflict"),
+        ("u-1", None, "conflict"),
+    }
+    assert store.receive(delta(NEW, [{**verdict("u-1", at="t2"), "base_at": "t5"}]))[1]["conflicts"] == []
+    assert store.receive(delta(NEW, [verdict("u-2", at="t6")]))[1]["conflicts"] == []
+    assert store.records["u-1"]["at"] == "t2" and store.records["u-2"]["at"] == "t6"
+
+
+def test_a_tombstone_is_no_older_than_the_verdict_it_clears(tmp_path):
+    """A tab dates its clear by its own clock, which can be behind the verdict's, and a session that holds the verdict takes the clear only when it is not older."""
+    _path, store = new_store(tmp_path, [verdict("u-1", at="t5")])
+    store.receive(delta(NEW, clears=[{"unit": "u-1", "base_at": "t5", "at": "t3"}]))
+    assert store.cleared == {"u-1": "t5"}
+
+
 def test_tombstones_survive_a_reload_of_the_file(tmp_path):
     path, store = new_store(tmp_path, [verdict("u-1", at="t1"), verdict("u-2", at="t1")])
     store.receive(delta(NEW, clears=[{"unit": "u-1", "base_at": "t1", "at": "t5"}, {"unit": "u-2"}]))
@@ -1008,6 +1044,19 @@ def test_a_delta_on_the_served_stamp_carries_a_store_left_on_another_stamp_onto_
         delta(OLD, [verdict("u-9", at="t95")]), served("u-1", "u-3", "u-4", "u-9", stamp=newer)
     )
     assert status == 200 and body["carried"] == ["u-9"]
+
+
+def test_a_save_that_carries_the_store_keeps_its_own_conflicts(tmp_path):
+    """The save that carries the store onto the served corpus can itself be one that arrives late: what it does not change goes to the served corpus's orphan document, beside the document of what the carry set aside."""
+    path, store = new_store(tmp_path, [verdict("u-1", "reject", at="t5"), verdict("u-2", at="t1")])
+    newer = "2026-07-05T00:00:00Z"
+    _status, body = store.receive(delta(newer, [verdict("u-1", at="t2")]), served("u-1", stamp=newer))
+    assert [entry["unit"] for entry in body["conflicts"]] == ["u-1"]
+    assert on_disk(path)["verdicts"][0]["verdict"] == "reject"
+    assert [(entry["unit"], entry["reason"]) for entry in orphan_records(path, newer)] == [
+        ("u-1", "conflict")
+    ]
+    assert [(entry["unit"], entry["reason"]) for entry in orphan_records(path, NEW)] == [("u-2", "orphan")]
 
 
 def test_a_stale_delta_while_the_store_is_off_the_served_corpus_gets_a_retryable_503(tmp_path):

@@ -3,7 +3,7 @@ export const VERDICT_KINDS = ['approve', 'reject', 'either', 'identical', 'neith
 export const EXPORT_FORMAT = 'ams-review-verdicts/1';
 export const DELTA_FORMAT = 'ams-review-verdicts-delta/1';
 
-// `unexported` holds the units changed since the last download; the status bar's unexported count and the beforeunload prompt read it. `dirty` holds the units changed since the last autosave the server accepted; each flush empties it, and a failed flush puts the ids back. `touch` adds a unit to both, and different events clear each one. `serverAt` maps a unit to the `at` of the record the server last acknowledged holding for it, or null when it acknowledged holding none, and each save sends it as `base_at`, so a server that carries the save onto a rebuilt corpus can tell a stale change from one made over what it holds. `clearedAt` maps a cleared unit to when it was cleared, and `changedAt` maps each unit to when this page last changed it, which a sync compares against a record another session saved while the change waits to be sent.
+// `unexported` holds the units changed since the last download; the status bar's unexported count and the beforeunload prompt read it. `dirty` holds the units changed since the last autosave the server accepted; each flush empties it, and a failed flush puts the ids back. `touch` adds a unit to both, and different events clear each one. `serverAt` maps a unit to the `at` of the record the server last acknowledged holding for it, or null when it acknowledged holding none, and each save sends it as `base_at`, so a server that carries the save onto a rebuilt corpus can tell a stale change from one made over what it holds. `clearedAt` maps a cleared unit to when it was cleared, here or in another session, and `changedAt` maps each unit to when this page last changed it, which a sync compares against a record another session saved while the change waits to be sent. Every change to a unit, a note edit and an undo among them, gives the record or the clear it leaves an `at` of its own (`changeTime`), since another session takes a record only when its `at` tells it apart from the one that session has.
 export function createStore() {
   return {
     records: new Map(),
@@ -16,16 +16,41 @@ export function createStore() {
   };
 }
 
-function touch(store, unitId) {
-  const now = new Date().toISOString();
-  store.unexported.add(unitId);
-  store.dirty.add(unitId);
-  store.changedAt.set(unitId, now);
-  if (store.records.has(unitId)) store.clearedAt.delete(unitId);
-  else store.clearedAt.set(unitId, now);
+// When a change to `unitId` made in this page is dated: this moment, or the first whole millisecond that sorts after every time the page knows for the unit (its record's `at`, the server's, and its last change or clear here), whichever is later. So two changes within one millisecond are told apart, and so is a change to a record dated ahead of this clock. Times are compared as the store compares them, as strings, in which `…:00Z` sorts after `…:00.999Z`; a time that is not a date is left out.
+export function changeTime(store, unitId, now = Date.now()) {
+  let time = now;
+  for (const known of [
+    store.records.get(unitId)?.at,
+    store.serverAt.get(unitId),
+    store.changedAt.get(unitId),
+    store.clearedAt.get(unitId),
+  ]) {
+    const parsed = /^\d{4}-/u.test(known ?? '') ? Date.parse(known) : NaN;
+    if (Number.isNaN(parsed) || new Date(time).toISOString() > known) continue;
+    time = Math.max(time, parsed + 1);
+    if (new Date(time).toISOString() <= known) time = (Math.floor(time / 1000) + 1) * 1000;
+  }
+  return new Date(time).toISOString();
 }
 
-export function recordVerdict(store, unitId, verdict, { note = '', at = new Date().toISOString() } = {}) {
+// Files the unit under what is to be downloaded and saved, and dates the page's change to it at `at`.
+function touch(store, unitId, at) {
+  store.unexported.add(unitId);
+  store.dirty.add(unitId);
+  store.changedAt.set(unitId, at);
+  if (store.records.has(unitId)) store.clearedAt.delete(unitId);
+  else store.clearedAt.set(unitId, at);
+}
+
+// Makes `record` the unit's record as a change made now, or clears the unit when it is null: the way a note edit and an undo write the store, neither of which has an `at` of its own to keep.
+function rewrite(store, unitId, record) {
+  const at = changeTime(store, unitId);
+  if (record) store.records.set(unitId, { ...record, at });
+  else store.records.delete(unitId);
+  touch(store, unitId, at);
+}
+
+export function recordVerdict(store, unitId, verdict, { note = '', at = changeTime(store, unitId) } = {}) {
   if (verdict !== null && !VERDICT_KINDS.includes(verdict)) throw new Error(`unknown verdict: ${verdict}`);
   const prev = store.records.get(unitId) ?? null;
   if (verdict === null && !prev) return null;
@@ -35,25 +60,25 @@ export function recordVerdict(store, unitId, verdict, { note = '', at = new Date
     store.records.set(unitId, { unit: unitId, verdict, note, at });
   }
   store.undoStack.push({ type: 'verdict', unit: unitId, prev });
-  touch(store, unitId);
+  touch(store, unitId, at);
   return store.records.get(unitId) ?? null;
 }
 
 export function updateNote(store, unitId, note) {
   const record = store.records.get(unitId);
   if (!record || record.note === note) return false;
-  record.note = note;
-  touch(store, unitId);
+  rewrite(store, unitId, { ...record, note });
   return true;
 }
 
-export function groupApprove(store, unitIds, { at = new Date().toISOString() } = {}) {
+export function groupApprove(store, unitIds, { at = null } = {}) {
   const entries = [];
   for (const unitId of unitIds) {
     if (store.records.has(unitId)) continue;
     entries.push({ unit: unitId, prev: null });
-    store.records.set(unitId, { unit: unitId, verdict: 'approve', note: '', at });
-    touch(store, unitId);
+    const approvedAt = at ?? changeTime(store, unitId);
+    store.records.set(unitId, { unit: unitId, verdict: 'approve', note: '', at: approvedAt });
+    touch(store, unitId, approvedAt);
   }
   if (entries.length > 0) store.undoStack.push({ type: 'group', entries });
   const applied = [];
@@ -64,18 +89,13 @@ export function groupApprove(store, unitIds, { at = new Date().toISOString() } =
 export function undo(store) {
   const action = store.undoStack.pop();
   if (!action) return null;
-  const restore = (unitId, prev) => {
-    if (prev) store.records.set(unitId, prev);
-    else store.records.delete(unitId);
-    touch(store, unitId);
-  };
   if (action.type === 'verdict') {
-    restore(action.unit, action.prev);
+    rewrite(store, action.unit, action.prev);
     return { units: [action.unit], cursor: action.unit };
   }
   const units = [];
   for (const entry of action.entries) {
-    restore(entry.unit, entry.prev);
+    rewrite(store, entry.unit, entry.prev);
     units.push(entry.unit);
   }
   return { units, cursor: units[0] };
@@ -130,7 +150,7 @@ export function replayable(entry) {
   return !entry.record || wellFormedSet(replaySet(entry));
 }
 
-// The body that sends outbox entries (`outbox.js`) again: each entry's record under `sets`, or a clear dated when the entry was written, with the `base_at` the entry recorded. `replay: true` makes the server test each unit instead of taking the last write.
+// The body that sends outbox entries (`outbox.js`) again: each entry's record under `sets`, or a clear dated when the entry was written, with the `base_at` the entry recorded. `replay: true` says so to the server.
 export function replayDelta(stamp, entries) {
   const sets = [];
   const clears = [];
@@ -154,8 +174,55 @@ export function noteServerRecords(store, records) {
   }
 }
 
+// Records what the server's tombstones say, `{ unit, at }` for each unit cleared and not set since: it holds no record for the unit, and none dated before `at` is news. A unit this page changed after `at`, or whose change made then or later `pendingAt` says is waiting to be sent, keeps what it has. Any other unit loses its record here too, and its change made earlier is no longer to be sent, since the server refuses it. Returns the units that lost a record, and all the units the clears settled.
+export function takeServerClears(store, cleared, pendingAt = null) {
+  const removed = [];
+  const settled = [];
+  for (const clear of Array.isArray(cleared) ? cleared : []) {
+    if (typeof clear?.unit !== 'string' || typeof clear.at !== 'string') continue;
+    const { unit, at } = clear;
+    const held = store.records.get(unit);
+    if (held && held.at > at) continue;
+    if ((pendingAt?.(unit) ?? '') >= at) continue;
+    if (held) {
+      store.records.delete(unit);
+      removed.push(unit);
+    }
+    store.serverAt.set(unit, null);
+    if (!(store.clearedAt.get(unit) > at)) store.clearedAt.set(unit, at);
+    store.dirty.delete(unit);
+    store.unexported.delete(unit);
+    settled.push(unit);
+  }
+  return { removed, settled };
+}
+
+// Takes what the server sends in answer to a sync: the changes since the page's token, or the whole store when it has no token the server knows. A record replaces the page's as in an import, the newer `at` winning, and the server's winning over one of the same `at` the page has nothing waiting to change; a clear removes the page's as `takeServerClears` says. Nothing it takes is to be saved or downloaded again. `pendingAt` is `importVerdicts`'s. Returns `{ ok: true, before, set, cleared, settled }`: the page's records as they were, the units whose record was replaced or added, those whose record a clear removed, and every unit whose waiting change, if any, is not to be sent; or `importVerdicts`'s refusal.
+export function takeServerChanges(store, data, manifestGeneratedAt, { pendingAt = null } = {}) {
+  const incoming = data?.format === DELTA_FORMAT ? { ...data, format: EXPORT_FORMAT, verdicts: data.sets } : data;
+  const before = new Map(store.records);
+  const result = importVerdicts(store, incoming, manifestGeneratedAt, { pendingAt, serverHolds: true });
+  if (!result.ok) return result;
+  noteServerRecords(store, incoming.verdicts);
+  for (const unit of result.units) {
+    store.dirty.delete(unit);
+    store.unexported.delete(unit);
+  }
+  const { removed, settled } = takeServerClears(store, incoming.cleared, pendingAt);
+  return { ok: true, before, set: result.units, cleared: removed, settled: [...result.units, ...settled] };
+}
+
+// What a unit's note box should hold once a sync replaced the record `before` with `after` (null for none), or null when it should keep `shown`, the text in it. A box that still holds the note of the record replaced has nothing of the reader's in it, so it takes the new record's note, an empty one too.
+export function syncedNote(shown, before, after) {
+  return before && shown === (before.note ?? '') ? (after?.note ?? '') : null;
+}
+
 function copiedRecord(unit, record) {
   return { unit, verdict: record.verdict, note: record.note ?? '', at: record.at ?? '' };
+}
+
+function sameJudgment(record, other) {
+  return record.verdict === other.verdict && (record.note ?? '') === (other.note ?? '');
 }
 
 // Replaces the tab's record for `unitId` with the server's (null when the server holds none) after the server refused the tab's change as a conflict.
@@ -202,12 +269,12 @@ export function unsavedFiles(entries, exportedAt = new Date().toISOString()) {
   return [...files.values()];
 }
 
-// `pendingAt(unit)` returns when this page made a change to the unit that the server has not yet acknowledged, or undefined when it has none: an incoming record replaces such a unit only when it is newer than that change, so a sync never reverts a clear or an undo waiting to be sent. With `strict`, which the Import dialog passes, a document holding a record `wellFormed` refuses is refused whole, as the store refuses a file holding one (`verdict_store.well_formed`), and before its stamp is compared with `manifestGeneratedAt`, so the dialog refuses it without first asking whether to merge a file stamped for another manifest; without it, as for a restore or a sync of the server's records, a record is skipped and counted in `invalid` only when it has no string unit or its verdict is not a known kind.
+// `pendingAt(unit)` returns when this page made a change to the unit that the server has not yet acknowledged, or undefined when it has none: an incoming record replaces such a unit only when it is newer than that change, so a sync never reverts a clear or an undo waiting to be sent. With `serverHolds`, which a sync passes, an incoming record with the `at` of the page's own but another verdict or note replaces it when the page has no such change waiting: two sessions judged the unit in one millisecond, and the server kept the one that came last. With `strict`, which the Import dialog passes, a document holding a record `wellFormed` refuses is refused whole, as the store refuses a file holding one (`verdict_store.well_formed`), and before its stamp is compared with `manifestGeneratedAt`, so the dialog refuses it without first asking whether to merge a file stamped for another manifest, and a record on a unit cleared since it was made is dated now, since the server keeps a clear over an older record; without it, as for a restore or a sync of the server's records, a record is skipped and counted in `invalid` only when it has no string unit or its verdict is not a known kind.
 export function importVerdicts(
   store,
   data,
   manifestGeneratedAt,
-  { force = false, strict = false, pendingAt = null } = {},
+  { force = false, strict = false, pendingAt = null, serverHolds = false } = {},
 ) {
   if (!data || data.format !== EXPORT_FORMAT || !Array.isArray(data.verdicts)) {
     return { ok: false, error: `not an ${EXPORT_FORMAT} document` };
@@ -240,12 +307,16 @@ export function importVerdicts(
     const existing = store.records.get(entry.unit);
     const pending = pendingAt?.(entry.unit);
     const kept = [existing?.at, pending].filter((at) => typeof at === 'string');
-    if (kept.length > 0 && kept.some((at) => at >= (entry.at ?? ''))) {
+    const tied =
+      serverHolds && pending === undefined && existing?.at === (entry.at ?? '') && !sameJudgment(existing, entry);
+    if (!tied && kept.some((at) => at >= (entry.at ?? ''))) {
       keptNewer += 1;
       continue;
     }
-    store.records.set(entry.unit, copiedRecord(entry.unit, entry));
-    touch(store, entry.unit);
+    const taken = copiedRecord(entry.unit, entry);
+    if (strict && store.clearedAt.get(entry.unit) >= taken.at) taken.at = changeTime(store, entry.unit);
+    store.records.set(entry.unit, taken);
+    touch(store, entry.unit, new Date().toISOString());
     units.push(entry.unit);
     if (existing) replaced += 1;
     else added += 1;
