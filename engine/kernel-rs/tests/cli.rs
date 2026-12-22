@@ -1735,6 +1735,91 @@ fn a_finding_has_an_exit_status_of_its_own() {
     std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
 }
 
+/// A table changed after its build is refused by each of the three checks that is given the build's hash of it, though the walks have nothing in it to disagree with: the change is to a rule's provenance. Without the hash each takes the table as it finds it.
+#[test]
+fn a_table_that_is_not_the_one_the_caller_hashed_is_refused() {
+    let root = scratch("cli-settlement-sha256");
+    let (spec, outdir) = built_default(&root);
+    let path = outdir.join("settlement-default.tsv");
+    let table = std::fs::read_to_string(&path).expect("the table landed");
+    let windows = std::fs::read_to_string(outdir.join("windows-default.tsv"))
+        .expect("the enumeration landed");
+    let head = windows
+        .lines()
+        .next()
+        .and_then(|line| line.split_once('\t'))
+        .expect("a head line")
+        .1;
+    let head: serde_json::Value = serde_json::from_str(head).expect("the head is JSON");
+    let certificates: String = head["certificates"]
+        .as_array()
+        .expect("the head lists them")
+        .iter()
+        .map(|tokens| {
+            let tokens = tokens.as_array().expect("a list of tokens").iter();
+            let tokens: Vec<&str> = tokens.filter_map(serde_json::Value::as_str).collect();
+            tokens.join("\t") + "\n"
+        })
+        .collect();
+    let listed = root.join("certificates.tsv");
+    std::fs::write(&listed, certificates).expect("the certificates are writable");
+    let certificates = format!("--certificates=default={}", word(&listed));
+    let walks = |more: &[&str]| -> [Output; 3] {
+        let checked = |verb: &str, own: &str| {
+            let mut arguments = vec![verb, word(&spec), word(&outdir), "--configs=default", own];
+            arguments.extend(more);
+            run(&arguments)
+        };
+        [
+            checked("replay-strings", "--max-length=3"),
+            checked("witness-rules", &certificates),
+            walked_in_order(&root, &outdir, &table, more),
+        ]
+    };
+    let digits: String = <sha2::Sha256 as sha2::Digest>::digest(table.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let hash = format!("--settlement-sha256=default={digits}");
+    for output in walks(&[&hash]) {
+        assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    }
+    let last = table
+        .strip_suffix('\n')
+        .expect("a table ends its last line");
+    let edited = format!("{last}edited\n");
+    assert_ne!(edited, table);
+    std::fs::write(&path, &edited).expect("the table is writable");
+    for output in walks(&[]) {
+        assert_eq!(output.status.code(), Some(0), "{}", stderr_of(&output));
+    }
+    for output in walks(&[&hash]) {
+        assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
+        assert!(output.stdout.is_empty());
+        let said = stderr_of(&output);
+        assert!(
+            said.contains("settlement-default.tsv: the file's SHA-256 is"),
+            "{said}"
+        );
+    }
+    let other = hash.replace("=default=", "=ss03=");
+    for refused in [
+        &[other.as_str()][..],
+        &[&hash, &other],
+        &[&hash, &hash],
+        &["--settlement-sha256=default=0123"],
+        &["--settlement-sha256=default"],
+        &[&hash
+            .to_uppercase()
+            .replace("--SETTLEMENT-SHA256=DEFAULT", "--settlement-sha256=default")],
+    ] {
+        for output in walks(refused) {
+            assert_eq!(output.status.code(), Some(2), "{refused:?}");
+        }
+    }
+    std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+}
+
 /// The replay's cache stats through the binary. `--cache-stats` leaves the answer lines byte for byte as the plain walk prints them. Without `--timings` it writes only `[c]` lines to stderr: for each configuration, the walk's own memo and its side memo, every engine memo with the trace memo's ranking pool empty, an elimination-text size of zero, a unit count of one a symbol of the fixture's six with each unit's release reported under `unit=<k>`, and the resident size after the walk. With `--timings`, a configuration's cache-stats lines come before its `replay[<config>]` phase line. Under a memo ceiling of a third of one unit's share of the walk's window count, one sixth, each release reports the walk memo and the engine's memos under `release=<k>` with the resident size before and after, the walk reports its release count, and no `walk_memo` row exceeds the ceiling.
 #[test]
 fn a_replay_with_cache_stats_writes_them_to_stderr_and_leaves_the_answer_alone() {

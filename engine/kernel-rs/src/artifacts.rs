@@ -90,6 +90,24 @@ pub fn settlement_tsv(decision: &DecisionTable) -> String {
 const SETTLEMENT_COLUMNS: &str =
     "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance";
 
+/// The rules of the settlement TSV at `path` ([`read_settlement_tsv`]). With `wanted`, the SHA-256 of the table the caller means in lowercase hex, a file of any other bytes is an error, and the bytes hashed are the bytes parsed, so a table edited or replaced after its build is refused whatever its rules say.
+pub fn read_settlement_at(path: &Path, wanted: Option<&str>) -> Result<Vec<Rule>, String> {
+    let read = || {
+        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        if let Some(wanted) = wanted {
+            let held = sha256::digest_hex(&bytes);
+            if held != wanted {
+                return Err(format!(
+                    "the file's SHA-256 is {held}, where --settlement-sha256= names {wanted}, so it is not the table the caller means"
+                ));
+            }
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+        read_settlement_tsv(text)
+    };
+    read().map_err(|error| format!("{}: {error}", path.display()))
+}
+
 /// The inverse of [`settlement_tsv`]: the rules of a persisted `settlement-<config>.tsv` in file order, which is the emission order of the shipped GSUB. The string replay ([`crate::replay`], through `fanout::run_config_replay`) and the `replay-emitted` walk read a build's rules through this instead of recomputing the fixpoint. A round-trip test over the fixture's tables checks it against the writer. It fails on input the writer would not produce: a missing config comment, a different column line, a row that is not nine fields, or a joint flag other than `joint` or `-`.
 ///
 /// Every label is allocated once per table and shared by each rule that names it.

@@ -1157,13 +1157,22 @@ fn enumerate_config_tables<'i>(
     })
 }
 
-/// The rules of `<outdir>/settlement-<table>.tsv`.
-fn read_rules(outdir: &Path, table: &str) -> Result<Vec<Rule>, String> {
-    let path = outdir.join(format!("settlement-{table}.tsv"));
-    std::fs::read_to_string(&path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| artifacts::read_settlement_tsv(&text))
-        .map_err(|error| format!("{}: {error}", path.display()))
+/// The finished settlement tables a check reads: the directory that holds them, and the SHA-256 of each as the caller knows it, by the table's name, or none for a caller that names no hash.
+#[derive(Clone, Copy, Debug)]
+pub struct Settlements<'a> {
+    pub directory: &'a Path,
+    pub sha256: &'a [(&'a str, &'a str)],
+}
+
+impl Settlements<'_> {
+    /// The rules of `settlement-<table>.tsv` ([`artifacts::read_settlement_at`]).
+    fn rules(&self, table: &str) -> Result<Vec<Rule>, String> {
+        let sha256 = self.sha256.iter().find(|(named, _)| *named == table);
+        artifacts::read_settlement_at(
+            &self.directory.join(format!("settlement-{table}.tsv")),
+            sha256.map(|(_, sha256)| *sha256),
+        )
+    }
 }
 
 /// One configuration's string replay result: the walk's counts, and its cache-stats and timing lines when requested.
@@ -1181,13 +1190,13 @@ pub enum ReplayRules {
     EverySet,
 }
 
-/// Replays every configuration's persisted rules over `text_set`, at most `workers` at a time. With [`ReplayRules::EverySet`] the configurations are any combinations of the sets, no table of their own needed, and a spec with no form for every set is an error before anything is read. Each configuration reads `<outdir>/settlement-<config>.tsv` back, walks the text set, and checks the rules' first-match result against the engine's own settlement, window by window. The engine gets the enumeration's two engine mode flags but not `deep_classes`, since a replay settles single windows, which have no grain.
+/// Replays every configuration's persisted rules over `text_set`, at most `workers` at a time. With [`ReplayRules::EverySet`] the configurations are any combinations of the sets, no table of their own needed, and a spec with no form for every set is an error before anything is read. Each configuration reads `settlement-<config>.tsv` back from `settlements`, walks the text set, and checks the rules' first-match result against the engine's own settlement, window by window. The engine gets the enumeration's two engine mode flags but not `deep_classes`, since a replay settles single windows, which have no grain.
 #[allow(clippy::too_many_arguments)]
 pub fn run_configs_replay(
     index: &SpecIndex,
     configs: &[Configuration<'_>],
     modes: EnumerationModes,
-    outdir: &Path,
+    settlements: Settlements<'_>,
     rules: ReplayRules,
     text_set: replay::TextSet<'_>,
     workers: usize,
@@ -1199,7 +1208,7 @@ pub fn run_configs_replay(
             .map_err(|error| format!("{}: {error}", every_set::TOKEN))?;
     }
     claim_all(configs, workers, |config| {
-        run_config_replay(index, config, modes, outdir, rules, text_set, report)
+        run_config_replay(index, config, modes, settlements, rules, text_set, report)
             .map_err(|error| error.under(config.token))
     })
 }
@@ -1209,7 +1218,7 @@ pub fn run_config_replay(
     index: &SpecIndex,
     config: &Configuration<'_>,
     modes: EnumerationModes,
-    outdir: &Path,
+    settlements: Settlements<'_>,
     rules: ReplayRules,
     text_set: replay::TextSet<'_>,
     report: Report,
@@ -1220,7 +1229,7 @@ pub fn run_config_replay(
         ReplayRules::Own => token,
         ReplayRules::EverySet => every_set::TOKEN,
     };
-    let read = read_rules(outdir, table)?;
+    let read = settlements.rules(table)?;
     let engine_modes = EngineModes {
         simulated_prospect: modes.simulated_prospect,
         follower_prefer_slots: modes.follower_prefer_slots,
@@ -1261,12 +1270,12 @@ pub struct WitnessAnswer {
     pub timed: Vec<String>,
 }
 
-/// Checks every configuration's rules against their certificates ([`witness::check`]), at most `workers` at a time. Each configuration reads `<outdir>/settlement-<config>.tsv` back and its certificates from the path at its place in `certificates`, and settles under the enumeration's two engine mode flags, as a replay does. Every configuration can name any other as the source of a guard certificate, so each check takes the whole list and its spellings.
+/// Checks every configuration's rules against their certificates ([`witness::check`]), at most `workers` at a time. Each configuration reads `settlement-<config>.tsv` back from `settlements` and its certificates from the path at its place in `certificates`, and settles under the enumeration's two engine mode flags, as a replay does. Every configuration can name any other as the source of a guard certificate, so each check takes the whole list and its spellings.
 pub fn run_configs_witness(
     index: &SpecIndex,
     configs: &[Configuration<'_>],
     modes: EnumerationModes,
-    outdir: &Path,
+    settlements: Settlements<'_>,
     certificates: &[&Path],
     workers: usize,
     report: Report,
@@ -1289,7 +1298,7 @@ pub fn run_configs_witness(
             .position(|(other, _)| *other == token)
             .expect("a claimed configuration is one of the list");
         let answer = (|| {
-            let rules = read_rules(outdir, token)?;
+            let rules = settlements.rules(token)?;
             let certified = witness::read_certificates_at(certificates[receiver])?;
             Ok(witness::check(
                 index,
@@ -1320,7 +1329,7 @@ pub fn run_configs_witness(
 pub fn run_every_set_witness(
     index: &SpecIndex,
     modes: EnumerationModes,
-    outdir: &Path,
+    settlements: Settlements<'_>,
     certificates: &Path,
     report: Report,
 ) -> Result<WitnessAnswer, String> {
@@ -1336,7 +1345,7 @@ pub fn run_every_set_witness(
         &derived,
         &[alone],
         modes,
-        outdir,
+        settlements,
         &[certificates],
         1,
         report,
@@ -2179,7 +2188,10 @@ mod tests {
             index,
             &requested(index, tokens),
             DEFAULT_MODES,
-            outdir,
+            Settlements {
+                directory: outdir,
+                sha256: &[],
+            },
             ReplayRules::EverySet,
             replay::TextSet::all(max_length),
             2,
@@ -2316,9 +2328,18 @@ mod tests {
         let held = |certificates: &[String]| {
             let path = root.join("certificates.tsv");
             std::fs::write(&path, certificates.join("\n") + "\n").expect("the scratch is writable");
-            run_every_set_witness(&index, DEFAULT_MODES, &root, &path, Report::timed(false))
-                .expect("the check runs")
-                .report
+            run_every_set_witness(
+                &index,
+                DEFAULT_MODES,
+                Settlements {
+                    directory: &root,
+                    sha256: &[],
+                },
+                &path,
+                Report::timed(false),
+            )
+            .expect("the check runs")
+            .report
         };
         let whole = held(&certificates);
         assert_eq!(whole.failures, Vec::<String>::new());
