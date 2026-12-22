@@ -22,6 +22,7 @@ use serde_json::Value;
 use super::request::{Limits, is_sha256, unique_json};
 use super::watch::{Failure, Watch};
 use crate::kernel_proc::{self, PipeSink, PipeSource, Shared, Wake};
+use crate::markers::EVERY_SET;
 use crate::windows_parts::{self, Counts, GzReader, Head, Route, Taken};
 
 /// `kernel_exec.KERNEL_ALLOCATOR_ENVIRONMENT`, which macOS's allocator reads: the kernel gives the tables it outgrows back to the system as it frees them.
@@ -55,6 +56,7 @@ pub struct Call<'a> {
     /// The spec dump.
     pub spec: &'a [u8],
     pub directory: &'a Path,
+    /// The tables to build, the configurations' and then, when it is asked for, [`EVERY_SET`]'s, which the kernel answers last.
     pub configs: &'a [String],
     /// The stamp the kernel writes into every head line.
     pub inputs: &'a str,
@@ -355,7 +357,10 @@ pub fn run(
         feeds.push((label, input, PipeSink::new(write, &wake).map_err(failed)?));
         theirs.push(read);
     }
-    arguments.push(format!("--configs={}", call.configs.join(",")).into());
+    let one = call.configs.iter().position(|config| config == EVERY_SET);
+    let settled = &call.configs[..one.unwrap_or(call.configs.len())];
+    arguments.push(format!("--configs={}", settled.join(",")).into());
+    arguments.extend(one.map(|_| "--every-set".into()));
     arguments.push(format!("--inputs={}", call.inputs).into());
     arguments.push(format!("--threads={}", call.threads).into());
     arguments.extend(call.modes.iter().map(OsString::from));

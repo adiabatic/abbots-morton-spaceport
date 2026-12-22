@@ -7,7 +7,8 @@
 //! - `kernel`: the `ams-kernel` binary, by a path with a slash in it, since a bare name is run from `PATH`; `relink_lock`: the lock a build of it holds alone (`kernel_exec._RelinkLock`), taken shared while the binary is hashed and while it is started.
 //! - `spec`: the `ams-spec/1` dump, a file or a pipe, which goes to the kernel as it is.
 //! - `directory`: where the tables are, made if it is not there; `claims`: the cycle's directory, where a cycle's one fold a pass is claimed ([`crate::windows_parts::FoldClaims`]).
-//! - `configs`: the settlement configurations to build, in the order their answers come; `settlement_configs`: every one there is, `configs` among them: a table file of any other is deleted.
+//! - `configs`: the settlement configurations to build, in the order their answers come; `settlement_configs`: every one there is, `configs` among them: a table file of any other is deleted. Neither names `every-set`, the table for every combination of the stylistic sets, which is no configuration.
+//! - `every_set`, the one field a request may leave out, as `run_build`'s requests do: true for a build that makes the table `every-set` as well (`ams-kernel build-tables --every-set`). It is made, checked, committed, recorded and answered with the configurations' tables and after them all, and deleted as stale by a build that does not ask for it. The key names the configurations alone, and the record's digests every table, so a record of a build that made it is none for one that does not, nor the other way about.
 //! - `inputs`: the stamp of the sources the spec was loaded from (`run_build.tables_inputs`), or null for a build over runes no stamp names, whose window payloads are read to their end and dropped, and which commits no head and answers none: a caller who needs the head lines passes a stamp, one of its own making where no sources have one, and reads the heads the build commits under it.
 //! - `threads`, `scratch_beside_default` and `modes`, which the kernel is given as they are (`kernel_exec.build_table_files`). The widths are the caller's to derive.
 //! - `seconds`: `{"kernel", "relink", "grace"}`, how long each wait lasts at most ([`request::Limits`]).
@@ -18,17 +19,17 @@
 //!
 //! The run goes in this order:
 //!
-//! 1. The reuse check ([`files::reusable_tables`]), when there is a key. A hit re-stamps every head file's line in memory; a miss says why.
+//! 1. With `every_set`, the check of the spec that table is built over ([`check_sets`]), which says what the dump says under every combination of the sets, or the build ends here. Then the reuse check ([`files::reusable_tables`]), when there is a key. A hit re-stamps every head file's line in memory; a miss says why.
 //! 2. The record is deleted, so a build that does not end leaves none, and then the table files of configurations there are not.
 //! 3. On a miss, the plan of each configuration's route ([`crate::windows_parts::route_of`], [`crate::windows_parts::claim_folds`]), and the kernel's run, just before which every configuration's head file is deleted ([`files::withdraw_head_files`]). The answer's digest and byte count for each configuration are held to what its reader received.
 //! 4. Each configuration's head line is read and held to its form, its configuration and its stamp, its settlement table to the head line's count of rules, and its join table to its form.
 //! 5. The commits, one configuration after another in `configs`' order.
 //!
-//! Any failure, a panic of the building thread among them, gives up every route that is not committed ([`crate::windows_parts::Route::discard`]) and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The kernel writes the settlement and join tables in place as it finishes each, one that has another name as well being deleted first ([`files::part_from_links`]), so once it has started the tables on disk are no build's until the commits. So a run that fails or is stopped from then on leaves each configuration it did not commit its previous head and parts without the head file that head records, which every reader takes for missing tables, whatever stamp the head carries: `run_build --gates-only`, `--kern-only` and `--conform-only`, the review server's kern routes, `make replay-deep`, `snapshot-take` and the table diff. The rows still read through the head, so the next build writes a segment beside them, and the missing record makes it run the kernel. A process that ends between a commit's two renames, or whose second one is refused, leaves that configuration as good as uncommitted, with a head file its head does not record ([`crate::windows_parts`]). A run that fails before its kernel starts leaves the head files too. A stop signal does what [`watch`] states: before the check that comes ahead of the last commit it commits nothing more, and after it the run ends as one no signal reached.
+//! Any failure, a panic of the building thread among them, gives up every route that is not committed ([`crate::windows_parts::Route::discard`]) and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The kernel puts each settlement and join table in place whole as it finishes it, from a staging file beside it (`ams_kernel::fanout`), so another name of the old file keeps the old bytes, and once it has started the tables on disk are no build's until the commits. So a run that fails or is stopped from then on leaves each configuration it did not commit its previous head and parts without the head file that head records, which every reader takes for missing tables, whatever stamp the head carries: `run_build --gates-only`, `--kern-only` and `--conform-only`, the review server's kern routes, `make replay-deep`, `snapshot-take` and the table diff. The rows still read through the head, so the next build writes a segment beside them, and the missing record makes it run the kernel. A process that ends between a commit's two renames, or whose second one is refused, leaves that configuration as good as uncommitted, with a head file its head does not record ([`crate::windows_parts`]). A run that fails before its kernel starts leaves the head files too. A stop signal does what [`watch`] states: before the check that comes ahead of the last commit it commits nothing more, and after it the run ends as one no signal reached.
 //!
 //! # The lines
 //!
-//! On stderr, each written whole as it happens. `kernel_build_tables: running the crate: <why>` on a miss, and every `[warn]`, come always; with `--timings` come the lines a build through `run_build` prints: `[t] windows_plan`, the kernel's own `[t]` lines once it has ended well, `[t] kernel_build_tables` with the record's tokens and the kernel's peaks, or `reused=true`, `[progress] <n>/<m> configurations`, `[t] pack_windows[<config>]` with what the pass wrote, `[progress] <n>/<m> packed configurations` and `[t] pack_windows_total`. A build with no stamp has no commit to write a line for.
+//! On stderr, each written whole as it happens. `kernel_build_tables: running the crate: <why>` on a miss, and every `[warn]`, come always; with `--timings` come the lines a build through `run_build` prints: with `every_set` `[t] check_sets`, with how many sets and letters the check covered, `[t] windows_plan`, the kernel's own `[t]` lines once it has ended well, `[t] kernel_build_tables` with the record's tokens and the kernel's peaks, or `reused=true`, `[progress] <n>/<m> configurations`, `[t] pack_windows[<config>]` with what the pass wrote, `[progress] <n>/<m> packed configurations` and `[t] pack_windows_total`. A build with no stamp has no commit to write a line for.
 //!
 //! # The answer
 //!
@@ -63,11 +64,13 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use ams_kernel::index::SpecIndex;
 use sha2::Digest as _;
 
 use crate::kernel_proc;
 use crate::peak;
 use crate::pyjson::{self, Json};
+use crate::set_projection;
 use crate::tables::{self, GateTable};
 use crate::windows_parts::{
     self, Counts, FoldClaims, HEAD_FILE_STAMP, Head, OUTPUT_COUNTS_ENV, Route, RouteKind,
@@ -536,11 +539,11 @@ fn look_for_tables(run: &Run<'_>) -> Result<Found, Failure> {
     let why = if reuse.force {
         "--fresh-tables asks for it".to_owned()
     } else {
-        match files::reusable_tables(directory, &reuse.lines, &request.configs, &|| {
+        match files::reusable_tables(directory, &reuse.lines, &request.tables, &|| {
             run.watch.check()
         })? {
             Err(why) => why,
-            Ok(reusable) => match files::restamped_lines(directory, &request.configs, inputs) {
+            Ok(reusable) => match files::restamped_lines(directory, &request.tables, inputs) {
                 Err(error) => format!("a head line does not re-stamp: {error}"),
                 Ok(heads) => return Ok(Found::Hit(reusable, heads)),
             },
@@ -582,7 +585,7 @@ pub fn each<I: Send, T: Send>(
 fn plan_windows(run: &Run<'_>) -> Result<Vec<Route>, Failure> {
     let began = Instant::now();
     let directory = Path::new(&run.request.directory);
-    let mut routes = each(&run.request.configs, |config| {
+    let mut routes = each(&run.request.tables, |config| {
         windows_parts::route_of(directory, config).map_err(|error| error.to_string())
     })?;
     let mut claims = FoldClaims::from_env(Path::new(&run.request.claims));
@@ -656,6 +659,43 @@ fn check_tables(
     Ok((kept, digests))
 }
 
+/// Holds the spec the table [`EVERY_SET`] is built over to the dump, before anything is built or reused ([`set_projection::check`]): the kernel derives it once more and writes it (`ams-kernel derive-spec`), and a derivation it refuses fails the build with its message. The build's own kernel derives the same one from the same dump.
+fn check_sets(run: &Run<'_>) -> Result<(), Failure> {
+    let began = Instant::now();
+    let request = run.request;
+    let question = ask::Question {
+        verb: "derive-spec",
+        kernel: Path::new(&request.kernel),
+        relink_lock: Path::new(&request.relink_lock),
+        limits: request.limits,
+        allocator: false,
+        timings: false,
+        findings: &[],
+    };
+    let inputs = vec![("the spec".to_owned(), ask::Input::Bytes(run.spec))];
+    let answer = ask::ask(question, inputs, None, <[String]>::to_vec, run.watch)?.clean();
+    let index = |what: &str, dump: &str| {
+        let spec = ams_kernel::parse::parse_spec(dump);
+        spec.map(SpecIndex::new)
+            .map_err(|error| format!("{what}: {error}"))
+    };
+    let dump =
+        std::str::from_utf8(run.spec).map_err(|error| format!("{}: {error}", request.spec))?;
+    let derived = index(
+        "the spec derived for every combination of the sets",
+        &answer.stdout,
+    )?;
+    let passed = set_projection::check(&index(&request.spec, dump)?, &derived)
+        .map_err(|faults| faults.to_string())?;
+    let tail = format!(
+        "sets={} letters={}",
+        passed.sets.len(),
+        passed.renamed.len()
+    );
+    run.lines.timing("check_sets", began.elapsed(), &tail)?;
+    Ok(())
+}
+
 /// The body of [`build`], over the `routes` it makes.
 fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<Built, Failure> {
     let Told {
@@ -664,13 +704,16 @@ fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<
     } = told;
     let request = run.request;
     let directory = Path::new(&request.directory);
+    if request.every_set() {
+        check_sets(run)?;
+    }
     let mut began = Instant::now();
     let found = look_for_tables(run)?;
     run.watch.begin()?;
     std::fs::create_dir_all(directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
     files::retract_reuse(directory)?;
-    for stale in files::stale_table_files(directory, &request.settlement_configs)? {
+    for stale in files::stale_table_files(directory, &request.kept())? {
         files::remove(&stale)?;
     }
     let stamp = request.inputs.as_deref().unwrap_or(UNSTAMPED);
@@ -688,7 +731,7 @@ fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<
                 found,
             } = reusable;
             for (config, (digest, (head, line))) in
-                request.configs.iter().zip(digests.into_iter().zip(heads))
+                request.tables.iter().zip(digests.into_iter().zip(heads))
             {
                 routes.push(Route::restamped(config, directory, head, &found)?);
                 kept.push((digest, None, line));
@@ -703,10 +746,10 @@ fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<
                 *routes = plan_windows(run)?;
             }
             run.watch.check()?;
-            files::part_from_links(directory, &request.configs)?;
+            files::remove_staged(directory, &request.tables)?;
             began = Instant::now();
             let takers = if routes.is_empty() {
-                request.configs.iter().map(|_| Taker::Head).collect()
+                request.tables.iter().map(|_| Taker::Head).collect()
             } else {
                 routes.iter_mut().map(Taker::Route).collect()
             };
@@ -716,13 +759,13 @@ fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<
                 binary: request.reuse.as_ref().map(|reuse| reuse.line("binary")),
                 spec: run.spec,
                 directory,
-                configs: &request.configs,
+                configs: &request.tables,
                 inputs: stamp,
                 threads: request.threads,
                 scratch_beside_default: request.scratch_beside_default,
                 modes: &request.modes,
                 limits: request.limits,
-                starting: &|| files::withdraw_head_files(directory, &request.configs),
+                starting: &|| files::withdraw_head_files(directory, &request.tables),
             };
             let ran = kernel_run::run(&call, takers, run.counts, run.watch)?;
             for (answer, taken) in ran.answers.into_iter().zip(ran.taken) {
@@ -748,10 +791,10 @@ fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<
         run.lines
             .timing("kernel_build_tables", began.elapsed(), &tail)?,
     );
-    let total = request.configs.len();
+    let total = request.tables.len();
     let keep = told.is_some();
     let (held, checked): (Vec<_>, Vec<_>) = each(
-        request.configs.iter().zip(&kept),
+        request.tables.iter().zip(&kept),
         |(config, (_, _, line))| check_tables(directory, config, stamp, line, keep),
     )?
     .into_iter()
@@ -770,7 +813,7 @@ fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<
     let configs = if routes.is_empty() {
         run.watch.proceed(run.decides)?;
         request
-            .configs
+            .tables
             .iter()
             .zip(kept)
             .map(|(config, (digest, windows_bytes, _))| BuiltConfig {

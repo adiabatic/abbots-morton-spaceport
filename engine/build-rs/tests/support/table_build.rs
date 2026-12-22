@@ -25,6 +25,7 @@ pub struct Stand {
     pub root: PathBuf,
     /// The build's directory.
     pub tables: PathBuf,
+    /// The tables it serves, the configurations' and, given last, `every-set`'s, which the request then asks for.
     pub configs: Vec<String>,
 }
 
@@ -54,6 +55,14 @@ impl Stand {
         std::fs::set_permissions(root.join("kernel.sh"), mode).expect("runnable");
         stand.serve("stamp-1", &["qsPea\t-\t-\t-\t-\t-\tqsPea\n"], &[]);
         stand
+    }
+
+    /// The configurations a request names, and whether it asks for `every-set` as well.
+    pub fn asked(&self) -> (&[String], bool) {
+        match self.configs.split_last() {
+            Some((last, configs)) if last == "every-set" => (configs, true),
+            _ => (&self.configs, false),
+        }
     }
 
     pub fn path(&self, name: &str) -> String {
@@ -112,22 +121,23 @@ impl Stand {
             "binary": sha256(&std::fs::read(self.root.join("kernel.sh")).expect("there")),
             "structure": "5".repeat(64),
             "driver": "d".repeat(64),
-            "configs": self.configs.join(","),
+            "configs": self.asked().0.join(","),
             "modes": "",
         })
     }
 
     /// The request of a stamped build with a key, stamped `stamp`.
     pub fn request(&self, stamp: &str) -> Value {
-        json!({
+        let (configs, every_set) = self.asked();
+        let mut request = json!({
             "format": "ams-table-build-request/1",
             "kernel": self.path("kernel.sh"),
             "relink_lock": self.path("relink.lock"),
             "spec": self.path("spec.json"),
             "directory": self.tables.to_str().expect("Unicode"),
             "claims": self.path("claims"),
-            "configs": self.configs,
-            "settlement_configs": self.configs,
+            "configs": configs,
+            "settlement_configs": configs,
             "inputs": stamp,
             "threads": 2,
             "scratch_beside_default": 0,
@@ -135,7 +145,11 @@ impl Stand {
             "seconds": {"kernel": 60, "relink": 10, "grace": 20},
             "record": {"structure": "5".repeat(64), "code": "c0de", "width": 2, "runes": 7},
             "reuse": {"force": false, "lines": self.lines()},
-        })
+        });
+        if every_set {
+            request["every_set"] = json!(true);
+        }
+        request
     }
 
     /// Every file in the build's directory by name, with its bytes.

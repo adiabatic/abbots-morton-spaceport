@@ -757,7 +757,7 @@ fn a_settle_request_is_held_to_its_form() {
     let _ = std::fs::remove_dir_all(&stand.root);
 }
 
-/// A table file's name gives its configuration, and no other file's does.
+/// A table file's name gives its configuration, the kernel's staging file of a settlement or join table as well, and no other file's does.
 #[test]
 fn a_table_file_is_known_by_its_name() {
     for (name, config) in [
@@ -775,7 +775,10 @@ fn a_table_file_is_known_by_its_name() {
         ("windows-ss03.tsv.gz", None),
         ("windows-.tsv.gz.head", None),
         ("settlement-.tsv", None),
-        ("settlement-ss03.tsv.partial", None),
+        ("settlement-ss03.tsv.partial", Some("ss03")),
+        ("joins-every-set.tsv.partial", Some("every-set")),
+        ("settlement-.tsv.partial", None),
+        ("settlement-ss03.partial", None),
         ("table-reuse.json", None),
         ("kern.tsv", None),
     ] {

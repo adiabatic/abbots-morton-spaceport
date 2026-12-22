@@ -1,4 +1,4 @@
-//! The two requests of `ams-build build-tables`, parsed and held to their form, by functions the requests of the table gates and the ligature outgoing check are held to theirs by too ([`crate::table_build`] gives each field): a build's ([`parse_build`]) and a settle's ([`parse_settle`]). Every object holds exactly its fields and none twice, every count is an integer that is checked before it is used, and what a request says twice (the configurations, the modes, the structure stamp, the dump's digest) must agree, so that no record is ever written under a key that describes another build.
+//! The two requests of `ams-build build-tables`, parsed and held to their form, by functions the requests of the table gates and the ligature outgoing check are held to theirs by too ([`crate::table_build`] gives each field): a build's ([`parse_build`]) and a settle's ([`parse_settle`]). Every object holds exactly its fields and none twice, but for `every_set`, which a request may leave out ([`asks_every_set`]), every count is an integer that is checked before it is used, and what a request says twice (the configurations, the modes, the structure stamp, the dump's digest) must agree, so that no record is ever written under a key that describes another build.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
+
+use crate::markers::EVERY_SET;
 
 pub const BUILD_FORMAT: &str = "ams-table-build-request/1";
 pub const SETTLE_FORMAT: &str = "ams-table-settle-request/1";
@@ -29,6 +31,8 @@ const BUILD_FIELDS: &[&str] = &[
     "record",
     "reuse",
 ];
+/// The field a request may leave out: whether the table [`EVERY_SET`] is built, checked or walked beside the configurations'.
+pub const EVERY_SET_FIELD: &str = "every_set";
 const SECONDS_FIELDS: &[&str] = &["kernel", "relink", "grace"];
 const RECORD_FIELDS: &[&str] = &["structure", "code", "width", "runes"];
 const REUSE_FIELDS: &[&str] = &["force", "lines"];
@@ -121,6 +125,8 @@ pub struct Build {
     pub claims: String,
     pub configs: Vec<String>,
     pub settlement_configs: Vec<String>,
+    /// The tables the build makes, in the order their answers come: `configs`', and then [`EVERY_SET`]'s when the request asks for it.
+    pub tables: Vec<String>,
     pub inputs: Option<String>,
     pub threads: u64,
     pub scratch_beside_default: u64,
@@ -128,6 +134,25 @@ pub struct Build {
     pub limits: Limits,
     pub record: Option<Record>,
     pub reuse: Option<Reuse>,
+}
+
+impl Build {
+    /// Whether the build makes the table [`EVERY_SET`].
+    pub fn every_set(&self) -> bool {
+        self.tables.len() > self.configs.len()
+    }
+
+    /// Every table the directory may keep: a table file of any other is deleted.
+    pub fn kept(&self) -> Vec<String> {
+        tables_of(&self.settlement_configs, self.every_set())
+    }
+}
+
+/// The tables of `configs`, and then [`EVERY_SET`]'s when it is asked for.
+pub fn tables_of(configs: &[String], every_set: bool) -> Vec<String> {
+    let mut tables = configs.to_vec();
+    tables.extend(every_set.then(|| EVERY_SET.to_owned()));
+    tables
 }
 
 /// The record a green run leaves, as a build hands it over to be settled.
@@ -230,6 +255,16 @@ pub fn unique_json(text: &[u8]) -> Result<Value, String> {
 }
 
 pub fn document(text: &[u8], format: &str, fields: &[&str]) -> Result<Map<String, Value>, String> {
+    document_with(text, format, fields, &[])
+}
+
+/// [`document`], where the object may hold any of `optional` beside its fields.
+pub fn document_with(
+    text: &[u8],
+    format: &str,
+    fields: &[&str],
+    optional: &[&str],
+) -> Result<Map<String, Value>, String> {
     let value = unique_json(text).map_err(|error| format!("not an {format} request: {error}"))?;
     if value.get("format").and_then(Value::as_str) != Some(format) {
         return Err(format!(
@@ -239,18 +274,37 @@ pub fn document(text: &[u8], format: &str, fields: &[&str]) -> Result<Map<String
                 .map_or("absent".to_owned(), ToString::to_string)
         ));
     }
-    object(&value, "the request", fields)
+    object_with(&value, "the request", fields, optional)
+}
+
+/// Whether a request `top` was read from asks for the table [`EVERY_SET`]: its [`EVERY_SET_FIELD`], false when it is left out.
+pub fn asks_every_set(top: &Map<String, Value>) -> Result<bool, String> {
+    match top.get(EVERY_SET_FIELD) {
+        None => Ok(false),
+        Some(Value::Bool(asked)) => Ok(*asked),
+        Some(_) => Err(format!("{EVERY_SET_FIELD} is not true or false")),
+    }
 }
 
 /// `value` as an object holding exactly `fields`.
 pub fn object(value: &Value, what: &str, fields: &[&str]) -> Result<Map<String, Value>, String> {
+    object_with(value, what, fields, &[])
+}
+
+fn object_with(
+    value: &Value,
+    what: &str,
+    fields: &[&str],
+    optional: &[&str],
+) -> Result<Map<String, Value>, String> {
     let Value::Object(members) = value else {
         return Err(format!("{what} is not an object"));
     };
     if let Some(missing) = fields.iter().find(|field| !members.contains_key(**field)) {
         return Err(format!("{what} has no {missing}"));
     }
-    if let Some(unknown) = members.keys().find(|key| !fields.contains(&key.as_str())) {
+    let known = |key: &str| fields.contains(&key) || optional.contains(&key);
+    if let Some(unknown) = members.keys().find(|key| !known(key)) {
         return Err(format!(
             "{what} holds {unknown:?}, which it has no field for"
         ));
@@ -351,6 +405,11 @@ pub fn configs(value: &Value, what: &str) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for item in items {
         let name = text(item, &format!("an item of {what}"))?;
+        if name.eq_ignore_ascii_case(EVERY_SET) {
+            return Err(format!(
+                "{what} names {name}, the table for every combination of the stylistic sets, which is no configuration: ask for it with {EVERY_SET_FIELD}"
+            ));
+        }
         if !is_config(&name) {
             return Err(format!("{what} names {name:?}, which is no configuration"));
         }
@@ -410,7 +469,7 @@ pub fn settlement_flags(value: &Value) -> Result<Vec<String>, String> {
 
 /// Parses a build's request.
 pub fn parse_build(input: &[u8]) -> Result<Build, String> {
-    let top = document(input, BUILD_FORMAT, BUILD_FIELDS)?;
+    let top = document_with(input, BUILD_FORMAT, BUILD_FIELDS, &[EVERY_SET_FIELD])?;
     let configs_named = configs(&top["configs"], "configs")?;
     let settlement_configs = configs(&top["settlement_configs"], "settlement_configs")?;
     if let Some(stray) = configs_named
@@ -499,6 +558,7 @@ pub fn parse_build(input: &[u8]) -> Result<Build, String> {
         spec: path(&top["spec"], "spec")?,
         directory: path(&top["directory"], "directory")?,
         claims: path(&top["claims"], "claims")?,
+        tables: tables_of(&configs_named, asks_every_set(&top)?),
         configs: configs_named,
         settlement_configs,
         inputs,
@@ -545,7 +605,8 @@ pub fn parse_settle(input: &[u8]) -> Result<Settle, String> {
         .iter()
         .map(|(config, _)| config.as_str())
         .collect();
-    if configs != digested || !configs.iter().all(|config| is_config(config)) {
+    let own = digested.strip_suffix(&[EVERY_SET]).unwrap_or(&digested);
+    if configs != own || !configs.iter().all(|config| is_config(config)) {
         return Err(format!(
             "pending.digests holds {digested:?}, where pending.lines.configs names {configs:?}"
         ));

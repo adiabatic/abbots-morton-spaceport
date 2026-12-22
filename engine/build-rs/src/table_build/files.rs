@@ -32,12 +32,13 @@ fn digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The configuration a table file's name names, its digits ASCII: a settlement or join table, a head file or its staging file, a windows head, or a part of its rows, each with or without the staging suffix. `None` for any other name.
+/// The configuration a table file's name names, its digits ASCII: a settlement or join table, a head file or its staging file, a windows head, or a part of its rows, each with or without the staging suffix. The settlement and join tables' staging files are the kernel's (`ams_kernel::fanout`). `None` for any other name.
 pub fn table_file_config(name: &str) -> Option<&str> {
     let named = |config: &'_ str| !config.is_empty();
     for prefix in ["settlement-", "joins-"] {
         if let Some(config) = name
             .strip_prefix(prefix)
+            .map(|rest| rest.strip_suffix(STAGING_SUFFIX).unwrap_or(rest))
             .and_then(|rest| rest.strip_suffix(".tsv"))
         {
             return Some(config).filter(|config| named(config));
@@ -73,7 +74,7 @@ fn names_in(directory: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// The names one configuration's table files have in a directory that lists `names`: its settlement and join tables, its windows head and head file, the head file's staging name, every part a readable head lists, and every other file named for it, whether or not each is there.
+/// The names one configuration's table files have in a directory that lists `names`: its settlement and join tables, its windows head and head file, the staging name of each of those but the head's, every part a readable head lists, and every other file named for it, whether or not each is there.
 fn config_table_files(
     directory: &Path,
     names: &[String],
@@ -87,6 +88,8 @@ fn config_table_files(
         windows_parts::head_name(&output),
         head_file.clone(),
         head_file + HEAD_FILE_STAGING_SUFFIX,
+        format!("settlement-{config}.tsv{STAGING_SUFFIX}"),
+        format!("joins-{config}.tsv{STAGING_SUFFIX}"),
     ];
     match windows_parts::read_head(directory, &output) {
         Ok(Some(head)) => files.extend(head.parts().map(|part| part.name.clone())),
@@ -129,22 +132,20 @@ pub fn stale_table_files(directory: &Path, settlement: &[String]) -> Result<Vec<
     Ok(files)
 }
 
-/// Deletes each settlement and join table of `configs` that has another name as well, a hard-linked copy of the directory's or a snapshot's: the kernel writes these files in place, so it would write the other name's too, and with the name gone it makes a file of its own.
-pub fn part_from_links(directory: &Path, configs: &[String]) -> Result<(), String> {
+/// Deletes the staging file of each settlement and join table of `configs`, which a kernel killed over it leaves: the next one writes over it only when the table's text has moved.
+pub fn remove_staged(directory: &Path, configs: &[String]) -> Result<(), String> {
     for config in configs {
         for path in [
             settlement_path(directory, config),
             joins_path(directory, config),
         ] {
-            if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.nlink() > 1) {
-                remove(&path)?;
-            }
+            remove(&windows_parts::staging_path(&path))?;
         }
     }
     Ok(())
 }
 
-/// Deletes the head file of each of `configs`, which the build does just before its kernel starts. The kernel writes the settlement and join tables in place, so from then until a configuration's commit the tables on disk are no build's, and a head without the head file it records reads as missing tables. The head and its parts stay, for the build's own segment and for the next one's.
+/// Deletes the head file of each of `configs`, which the build does just before its kernel starts. The kernel puts each settlement and join table in place as it finishes it, so from then until a configuration's commit the tables on disk are no build's, and a head without the head file it records reads as missing tables. The head and its parts stay, for the build's own segment and for the next one's.
 pub fn withdraw_head_files(directory: &Path, configs: &[String]) -> Result<(), String> {
     for config in configs {
         remove(&windows_parts::windows_head_file(directory, config))?;

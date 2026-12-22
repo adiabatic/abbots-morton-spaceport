@@ -699,6 +699,142 @@ fn a_settle_records_only_what_the_build_left() {
     assert_eq!(&written, pending);
 }
 
+/// A stand-in that serves `every-set` after the configurations', over a spec whose sets change letters and the one derived from it.
+fn every_set_stand(name: &str) -> Stand {
+    let root = support::scratch("table_build", name);
+    let stand = Stand::new(&root, &["default", "ss03", "every-set"]);
+    for (served, fixture) in [("spec.json", "original"), ("derived", "derived")] {
+        let fixture = support::manifest(&format!("tests/fixtures/check-sets/{fixture}.json"));
+        stand.write(served, &support::read(&fixture));
+    }
+    stand
+}
+
+/// A build asked for `every-set` checks the spec that table is built over first, has the kernel make it beside the configurations', and commits, answers, records and reuses it after them; one that does not ask for it deletes it, and neither takes the other's record.
+#[test]
+fn the_table_every_set_is_made_with_the_configurations() {
+    let stand = every_set_stand("every-set");
+    let answer = green(&stand, "stamp-1");
+    let configs: Vec<&Value> = answer["configs"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|config| &config["config"])
+        .collect();
+    assert_eq!(configs, ["default", "ss03", "every-set"]);
+    let read = |name: &str| std::fs::read_to_string(stand.root.join(name)).expect("there");
+    assert_eq!(read("spec.derived"), read("spec.json"));
+    let arguments = read("arguments");
+    assert!(
+        arguments.contains("\n--configs=default,ss03\n--every-set\n"),
+        "{arguments}"
+    );
+    assert!(arguments.contains("\n--windows=every-set=/"), "{arguments}");
+    let digests = answer["pending"]["digests"].as_object().expect("digests");
+    assert_eq!(digests.len(), 3);
+    assert!(digests.contains_key("every-set"));
+    assert_eq!(stand.stamps(), vec![Some("stamp-1".to_owned()); 3]);
+
+    // The spec is checked before tables are reused as well.
+    let (answer, errors) = built(&stand, &stand.request("stamp-2"));
+    assert_eq!(answer["reused"], true, "{errors}");
+    let lines = masked(&errors);
+    assert_eq!(lines[0], "[t] check_sets sets=4 letters=3");
+    assert_eq!(stand.stamps(), vec![Some("stamp-2".to_owned()); 3]);
+
+    // What a killed kernel left of a table goes, and a build without `every-set` takes the table away.
+    settle(&stand, &answer["pending"], &stand.lines());
+    stand.serve("stamp-3", &[ONE_ROW], &[ONE_ROW]);
+    for left in ["settlement-ss03.tsv.partial", "joins-every-set.tsv.partial"] {
+        std::fs::write(stand.tables.join(left), "short").expect("writable");
+    }
+    let mut request = stand.request("stamp-3");
+    request
+        .as_object_mut()
+        .expect("an object")
+        .remove("every_set");
+    let (answer, errors) = built(&stand, &request);
+    assert_eq!(answer["reused"], false, "{errors}");
+    assert!(!errors.contains("check_sets"), "{errors}");
+    let files = stand.files();
+    let left: Vec<&String> = files
+        .keys()
+        .filter(|name| name.contains("every-set") || name.ends_with(".partial"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!read("arguments").contains("--every-set"));
+    settle(&stand, &answer["pending"], &stand.lines());
+    let (answer, errors) = built(&stand, &stand.request("stamp-3"));
+    assert_eq!(answer["reused"], false, "{errors}");
+}
+
+/// A derived spec that says something else than the dump, one the kernel refuses to derive, and one that is no spec each end the build before its kernel starts, whether or not there are tables to reuse, and leave the last build's files.
+#[test]
+fn a_derived_spec_that_does_not_hold_ends_the_build_first() {
+    let stand = every_set_stand("every-set-derived");
+    green(&stand, "stamp-1");
+    let before = stand.files();
+    std::fs::remove_file(stand.root.join("arguments")).expect("there");
+    let failure = || {
+        let output = run(&stand, &stand.request("stamp-2"), &["--timings"]);
+        let errors = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{errors}");
+        assert!(output.stdout.is_empty());
+        assert!(!stand.root.join("arguments").exists(), "a build started");
+        assert_eq!(stand.files(), before);
+        errors
+    };
+    let derived = std::fs::read_to_string(stand.root.join("derived")).expect("there");
+    stand.write("derived", &support::read(&stand.root.join("spec.json")));
+    let errors = failure();
+    assert!(errors.contains("fault"), "{errors}");
+    stand.write("derived", "{}");
+    let errors = failure();
+    assert!(
+        errors.contains("the spec derived for every combination of the sets"),
+        "{errors}"
+    );
+    stand.write("derived", &derived);
+    stand.at(
+        "derive",
+        "echo 'ams-kernel: no table can say it' >&2; exit 1",
+    );
+    let errors = failure();
+    assert!(errors.contains("no table can say it"), "{errors}");
+}
+
+/// `every-set` is asked for by its own field, true or false, and is refused among the configurations.
+#[test]
+fn the_table_every_set_is_no_configuration() {
+    let stand = stand("every-set-named");
+    for (field, value, said) in [
+        (
+            "configs",
+            json!(["default", "every-set"]),
+            "which is no configuration: ask for it with every_set",
+        ),
+        (
+            "settlement_configs",
+            json!(["default", "ss03", "Every-Set"]),
+            "which is no configuration: ask for it with every_set",
+        ),
+        ("every_set", json!(1), "every_set is not true or false"),
+        ("every_sets", json!(true), "every_sets"),
+    ] {
+        let mut request = stand.request("stamp-1");
+        request[field] = value;
+        let output = run(&stand, &request, &[]);
+        let errors = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{errors}");
+        assert!(errors.contains(said), "{errors}");
+        assert!(stand.files().is_empty());
+    }
+    let mut request = stand.request("stamp-1");
+    request["every_set"] = json!(false);
+    built(&stand, &request);
+    assert!(!stand.files().keys().any(|name| name.contains("every-set")));
+}
+
 /// The key must be of the dump that was read and of the binary, and what is refused for that, for its form or for want of a file writes nothing.
 #[test]
 fn a_request_that_does_not_hold_is_refused_before_anything_is_written() {
@@ -897,42 +1033,6 @@ fn a_file_the_first_build_would_make_is_refused_as_any_other() {
     std::fs::create_dir(&stand.tables).expect("made");
     std::os::unix::fs::symlink(stand.tables.join(head), stand.root.join("counts")).expect("made");
     refused("counts", "a link to nothing");
-}
-
-/// The kernel writes the settlement and join tables in place, so one that has another name, in a hard-linked copy of the directory, is given up first: the copy keeps its bytes, and the build its own files.
-#[test]
-fn a_build_leaves_a_linked_copy_of_its_tables_as_it_was() {
-    let stand = stand("linked");
-    green(&stand, "stamp-1");
-    let copy = stand.root.join("copy");
-    std::fs::create_dir(&copy).expect("made");
-    let before = stand.files();
-    for name in before.keys() {
-        std::fs::hard_link(stand.tables.join(name), copy.join(name)).expect("made");
-    }
-    stand.serve("stamp-2", &[ONE_ROW], &[ONE_ROW]);
-    for config in CONFIGS {
-        let served = |kind: &str| {
-            std::fs::read_to_string(stand.root.join(format!("{config}.{kind}"))).expect("there")
-        };
-        let joins = served("joins") + "qsPea\tqsPea\tbreak\t0\n";
-        let settlement = served("settlement").replace("\t-\t\n", "\t-\tmoved\n");
-        stand.write(&format!("{config}.joins"), &joins);
-        stand.write(&format!("{config}.settlement"), &settlement);
-    }
-    let mut request = stand.request("stamp-2");
-    request["reuse"]["force"] = json!(true);
-    built(&stand, &request);
-    let after = stand.files();
-    for (name, bytes) in &before {
-        assert!(
-            &std::fs::read(copy.join(name)).expect("there") == bytes,
-            "{name}"
-        );
-        if name.ends_with(".tsv") {
-            assert!(&after[name] != bytes, "{name} is the new build's");
-        }
-    }
 }
 
 /// A stray file whose configuration is a live one's but for its case costs that configuration nothing, on a volume that takes the two for one name as on any other, while the files of a configuration there is not are deleted.
