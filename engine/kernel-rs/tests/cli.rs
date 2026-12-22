@@ -1820,6 +1820,37 @@ fn a_table_that_is_not_the_one_the_caller_hashed_is_refused() {
     std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
 }
 
+/// `--answer-groups` adds the families a replay was narrowed to and the places they have in its alphabet, and changes nothing else; a walk over every text was narrowed by none.
+#[test]
+fn a_replay_answers_the_families_it_was_narrowed_to() {
+    let root = scratch("cli-replay-groups");
+    let (spec, outdir) = built_default(&root);
+    let answered = |more: &[&str]| {
+        let mut arguments = vec!["replay-strings", word(&spec), word(&outdir)];
+        arguments.extend(["--configs=default", "--max-length=2"]);
+        arguments.extend(more);
+        let output = run(&arguments);
+        assert!(output.status.success(), "{}", stderr_of(&output));
+        String::from_utf8(output.stdout).expect("the answer is UTF-8")
+    };
+    for (families, groups) in [
+        (&[][..], ""),
+        (
+            &["--families=qsIt,qsPea"],
+            r#"{"families":["qsIt","qsPea"],"positions":[2,5]}"#,
+        ),
+    ] {
+        let plain = answered(families);
+        let named = answered(&[families, &["--answer-groups"]].concat());
+        let plain = plain.strip_suffix("}\n").expect("one object a line");
+        assert_eq!(
+            named,
+            format!("{plain},\"symbols\":6,\"groups\":[{groups}]}}\n")
+        );
+    }
+    std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
+}
+
 /// The replay's cache stats through the binary. `--cache-stats` leaves the answer lines byte for byte as the plain walk prints them. Without `--timings` it writes only `[c]` lines to stderr: for each configuration, the walk's own memo and its side memo, every engine memo with the trace memo's ranking pool empty, an elimination-text size of zero, a unit count of one a symbol of the fixture's six with each unit's release reported under `unit=<k>`, and the resident size after the walk. With `--timings`, a configuration's cache-stats lines come before its `replay[<config>]` phase line. Under a memo ceiling of a third of one unit's share of the walk's window count, one sixth, each release reports the walk memo and the engine's memos under `release=<k>` with the resident size before and after, the walk reports its release count, and no `walk_memo` row exceeds the ceiling.
 #[test]
 fn a_replay_with_cache_stats_writes_them_to_stderr_and_leaves_the_answer_alone() {

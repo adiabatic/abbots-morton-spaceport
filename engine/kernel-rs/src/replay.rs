@@ -25,6 +25,19 @@ pub struct Report {
     pub texts: u64,
     pub windows: u64,
     pub skipped: u64,
+    /// How many symbols the walk's alphabet holds.
+    pub symbols: usize,
+    /// What narrowed the walk: the groups a text had to name a rune of each of, a combination's sets' first and the family filter last.
+    pub groups: Vec<NamedGroup>,
+}
+
+/// One group a walk was narrowed to, as the walk read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedGroup {
+    /// The runes the group names.
+    pub families: Vec<Sym>,
+    /// The places in the alphabet, from 0 and in its order, of the symbols that name one of them: a text is walked when it holds a symbol of each group.
+    pub positions: Vec<usize>,
 }
 
 /// How many disagreements a walk names before it stops: enough to show a pattern while keeping the error message short.
@@ -374,11 +387,23 @@ impl<'i> Replay<'i> {
         if alphabet.is_empty() {
             return Err("the spec models no letter with a code point and no boundary token, so there is nothing to walk".to_owned().into());
         }
+        let mut report = Report {
+            symbols: alphabet.len(),
+            ..Report::default()
+        };
         let wanted: Vec<Vec<bool>> = text_set
-            .families
-            .into_iter()
-            .chain(text_set.groups.iter().map(Vec::as_slice))
-            .map(|runes| wanted_positions(self.walk.index, &alphabet, runes))
+            .groups
+            .iter()
+            .map(Vec::as_slice)
+            .chain(text_set.families)
+            .map(|runes| {
+                let wanted = wanted_positions(self.walk.index, &alphabet, runes);
+                report.groups.push(NamedGroup {
+                    families: runes.to_vec(),
+                    positions: (0..wanted.len()).filter(|at| wanted[*at]).collect(),
+                });
+                wanted
+            })
             .collect();
         let units: Vec<usize> = match text_set.last {
             Some(symbol) => vec![
@@ -390,7 +415,6 @@ impl<'i> Replay<'i> {
             None => (0..alphabet.len()).collect(),
         };
         self.walk.partition = text_set.last.is_none().then_some(text_set.max_length);
-        let mut report = Report::default();
         let mut positions: Vec<usize> = Vec::new();
         let mut raw: Vec<RightToken> = Vec::new();
         let mut formed: Vec<RightToken> = Vec::new();

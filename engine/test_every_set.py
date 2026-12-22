@@ -1,12 +1,13 @@
 """The table `every-set` over fourteen of the font's letters, among them all three a stylistic set redraws. `build-tables --every-set` files it beside one table for each of the sixteen combinations of the sets, and `replay-emitted` walks each combination's window rows over its rules in the order a font ships them."""
 
+import itertools
 import json
 import subprocess
 from types import SimpleNamespace
 
 import pytest
 
-from engine.pipeline import fixtures, kernel_exec, spec_load
+from engine.pipeline import fixtures, kernel_exec, labels, spec_load
 
 RUNES = (
     "qsTea",
@@ -92,8 +93,8 @@ def shipped_rows(out_dir) -> list[list[str]]:
 def walk(out_dir, tmp_path, config, rows, context) -> subprocess.CompletedProcess:
     order = tmp_path / "order.tsv"
     order.write_text(HEADER + "".join("\t".join([*cells[:7], "-", TOKEN]) + "\n" for cells in rows))
-    labels = tmp_path / "context.tsv"
-    labels.write_text(context)
+    renames = tmp_path / "context.tsv"
+    renames.write_text(context)
     return subprocess.run(
         [
             str(kernel_exec.BINARY),
@@ -103,7 +104,7 @@ def walk(out_dir, tmp_path, config, rows, context) -> subprocess.CompletedProces
             f"--table={out_dir / f'settlement-{config}.tsv'}",
             f"--order={order}",
             f"--order-rules={len(rows)}",
-            f"--context={labels}",
+            f"--context={renames}",
         ],
         capture_output=True,
         text=True,
@@ -145,7 +146,7 @@ BUILT = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07")
 UNBUILT = [config for config in COMBINATIONS if config not in BUILT]
 
 
-def replay(spec, tables, configs) -> subprocess.CompletedProcess:
+def replay(spec, tables, configs, *more) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
             str(kernel_exec.BINARY),
@@ -156,10 +157,21 @@ def replay(spec, tables, configs) -> subprocess.CompletedProcess:
             f"--configs={','.join(configs)}",
             "--max-length=4",
             "--threads=2",
+            *more,
         ],
         capture_output=True,
         text=True,
         timeout=kernel_exec.TIMEOUT,
+    )
+
+
+def texts_naming_each(symbols: int, groups: list[set[int]], max_length: int) -> int:
+    """How many texts of up to `max_length` symbols hold a symbol of each group, by inclusion and exclusion over the groups a text leaves out."""
+    return sum(
+        (-1) ** size * (symbols - len(set[int]().union(*left_out))) ** length
+        for length in range(1, max_length + 1)
+        for size in range(len(groups) + 1)
+        for left_out in itertools.combinations(groups, size)
     )
 
 
@@ -171,6 +183,25 @@ def test_the_original_spec_agrees_with_the_one_table_under_every_combination(spe
     assert list(answers) == COMBINATIONS
     assert all(answer["texts"] > 0 and answer["windows"] > 0 for answer in answers.values())
     assert answers["ss03+ss04+ss07"]["texts"] < answers["ss03+ss04"]["texts"] < answers["default"]["texts"]
+
+
+def test_a_combination_answers_which_letters_its_texts_had_to_name(spec, built):
+    """The letters come from the unlock rows of the rune files and their places from the letters' code points, and with both the count of texts follows. A family is one group more, and a ligature is named by its letters."""
+    letters = {"ss03": "qsTea", "ss04": "qsIt", "ss05": "qsTea", "ss07": "qsOwe"}
+    alphabet = labels.spec_alphabet(spec)
+    place = {name: alphabet.index(chr(rune.codepoint)) for name, rune in spec.runes.items() if rune.codepoint}
+    walked = replay(spec, built, UNBUILT, "--answer-groups", "--families=qsDay_qsUtter,qsNo")
+    assert walked.returncode == 0, walked.stderr[:2000]
+    for answer in map(json.loads, walked.stdout.splitlines()):
+        *sets, family = answer["groups"]
+        named = list(dict.fromkeys(letters[name] for name in answer["config"].split("+")))
+        assert sets == [{"families": [name], "positions": [place[name]]} for name in named]
+        assert family["families"] == ["qsDay_qsUtter", "qsNo"]
+        assert family["positions"] == sorted(place[name] for name in ("qsDay", "qsUtter", "qsNo"))
+        assert answer["symbols"] == len(alphabet)
+        groups = [set(group["positions"]) for group in answer["groups"]]
+        assert answer["texts"] == texts_naming_each(len(alphabet), groups, 4)
+        assert answer["texts"] + answer["skipped"] == texts_naming_each(len(alphabet), [], 4)
 
 
 def test_a_rule_only_a_combination_needs_is_found_missing(spec, built, tmp_path):
@@ -187,7 +218,7 @@ def test_a_rule_only_a_combination_needs_is_found_missing(spec, built, tmp_path)
     (tmp_path / f"settlement-{TOKEN}.tsv").write_text("".join(line for line in lines if line not in needed))
     assert replay(spec, tmp_path, BUILT).returncode == 0
     walked = replay(spec, tmp_path, UNBUILT)
-    assert walked.returncode != 0
+    assert walked.returncode == 3
     assert "replay disagreement" in walked.stderr
     assert "@" not in walked.stderr
 
