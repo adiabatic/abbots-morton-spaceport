@@ -435,6 +435,11 @@ def _code_text(text: str) -> str:
     return code
 
 
+def _build_crate_files() -> list[Path]:
+    """The build crate's sources but the ones that hold a module's tests alone, `<module>/tests.rs`."""
+    return [path for path in sorted(BUILD_CRATE_SOURCES.rglob("*.rs")) if path.name != "tests.rs"]
+
+
 def _code_of(path: Path) -> str:
     """A source file's code (`_code_text`)."""
     return _code_text(path.read_text(encoding="utf-8"))
@@ -759,8 +764,8 @@ def test_a_crate_path_names_its_first_module_in_a_group_of_any_shape():
 
 
 def test_the_binary_s_entry_reaches_the_whole_crate_but_its_test_fixture():
-    """The crate root's closure is every source of the crate but the module it declares for its tests alone: its `mod name;` lines name siblings, `<name>.rs`, where another module's name `<module>/<name>.rs`."""
-    every = {path.relative_to(REPO_ROOT).as_posix() for path in BUILD_CRATE_SOURCES.rglob("*.rs")}
+    """The crate root's closure is every source of the crate (`_build_crate_files`) but the module it declares for its tests alone: its `mod name;` lines name siblings, `<name>.rs`, where another module's name `<module>/<name>.rs`."""
+    every = {path.relative_to(REPO_ROOT).as_posix() for path in _build_crate_files()}
     assert _crate_closure(BUILD_CRATE_ROOT) == every - {"engine/build-rs/src/fixture.rs"}
 
 
@@ -870,7 +875,7 @@ def test_every_module_that_writes_a_font_is_in_the_compile_key():
     """Every source of the build crate whose code names the compile's writer (`compile::write_files`, the one function that puts a font the crate compiled on disk) outside its tests is in the conformance and deep-sweep keys, so no module writes a font while an edit to it leaves gate:conform's green standing."""
     writers = {
         path.relative_to(REPO_ROOT).as_posix()
-        for path in BUILD_CRATE_SOURCES.rglob("*.rs")
+        for path in _build_crate_files()
         if _names_the_font_writer(_code_of(path))
     }
     assert {
@@ -939,7 +944,7 @@ def _unsafe_mentions(text: str) -> list[str]:
 
 
 def test_the_build_crate_allows_unsafe_code_in_its_two_modules_over_the_c_library_alone():
-    """The build crate denies unsafe code at its root and allows it in two modules, the one that reads this process's peak memory from the C library and the one that makes the table build's process, pipe and signal calls: no other source of the crate, its test modules included, holds the `unsafe` keyword or names the lint, but for the root's one `deny` line, so neither an `unsafe impl` under an `allow` or an `expect` of the lint nor a block in a test module passes."""
+    """The build crate denies unsafe code at its root and allows it in two modules, the one that reads this process's peak memory from the C library and the one that makes the table build's process, pipe and signal calls, whose tests use it too: no other source of the crate, its test modules included, holds the `unsafe` keyword or names the lint, but for the root's one `deny` line, so neither an `unsafe impl` under an `allow` or an `expect` of the lint nor a block in a test module passes."""
     root = "#![deny(unsafe_code)]"
     found = {
         path.relative_to(BUILD_CRATE_SOURCES).as_posix(): _unsafe_mentions(path.read_text(encoding="utf-8"))
@@ -949,11 +954,12 @@ def test_the_build_crate_allows_unsafe_code_in_its_two_modules_over_the_c_librar
     for allowed in ("peak.rs", "kernel_proc.rs"):
         lines = found.pop(allowed)
         assert "#![allow(unsafe_code)]" in lines and any("unsafe {" in line for line in lines), allowed
+    assert "unsafe {" in " ".join(found.pop("kernel_proc/tests.rs"))
     assert {name: lines for name, lines in found.items() if lines} == {}
 
 
 def test_the_table_build_s_crate_roster_is_its_module_closure():
-    """`run_build.TABLE_DRIVER_CRATE_FILES` is exactly what the build crate's table build reaches, and none of it is a step that makes the font or checks the tables, whose edits are to cost no table build."""
+    """`run_build.TABLE_DRIVER_CRATE_FILES` is exactly what the build crate's table build reaches, and none of it is a step that makes the font or checks the tables, whose edits are to cost no table build. It reaches nothing of the spec loader's crate, whose sources are in no line of the key, and each of its modules has its tests in a file of their own, outside the key."""
     root = f"{fingerprint.BUILD_CRATE}/src"
     closure = _crate_closure("table_build")
     named = set(run_build.TABLE_DRIVER_CRATE_FILES)
@@ -969,6 +975,15 @@ def test_the_table_build_s_crate_roster_is_its_module_closure():
     ), f"TABLE_DRIVER_CRATE_FILES names modules the table build does not reach, so an edit to one builds the tables for nothing: {', '.join(strays)}"
     for step in ("run_build", "glyph_chain", "table_gates", "emit", "compile", "readback", "outgoing"):
         assert f"{root}/{step}.rs" not in closure, step
+    loading = [name for name in sorted(closure) if re.search(r"\bams_spec\b", _code_of(REPO_ROOT / name))]
+    assert loading == [], (
+        f"these name the spec loader's crate, whose sources the table-reuse key does not hash: {', '.join(loading)}. "
+        "Add what they reach to `run_build.table_driver_paths`, or move the code out of reach."
+    )
+    inline = [name for name in sorted(named) if _CRATE_TESTS.search((REPO_ROOT / name).read_text("utf-8"))]
+    assert (
+        inline == []
+    ), f"these hold their tests, so an edit to a test builds the tables; move each to `<module>/tests.rs`: {', '.join(inline)}"
 
 
 def test_the_whole_run_reaches_the_window_rows_through_the_table_build_alone():
@@ -1015,7 +1030,7 @@ def test_every_kernel_is_started_in_one_place():
     """Outside its test modules the build crate names `std::process::Command` in two modules: `kernel_proc`, whose `spawn` hands a child its descriptors, and `table_build/kernel_run`, the one caller of it, so no command starts a kernel without the relink lock, the limits and the stops that module holds a child to."""
     root = "engine/build-rs/src"
     naming, spawning = set(), set()
-    for path in BUILD_CRATE_SOURCES.rglob("*.rs"):
+    for path in _build_crate_files():
         code = _code_text(path.read_text(encoding="utf-8"))
         name = path.relative_to(REPO_ROOT).as_posix()
         if re.search(r"\bCommand\b", code):
@@ -1114,7 +1129,7 @@ def test_the_facts_modules_are_gate_side_and_reach_only_what_the_compile_key_has
     assert all((REPO_ROOT / path).is_file() for path in facts)
     namers = sorted(
         path.relative_to(REPO_ROOT).as_posix()
-        for path in BUILD_CRATE_SOURCES.rglob("*.rs")
+        for path in _build_crate_files()
         if path.relative_to(REPO_ROOT).as_posix() not in facts
         and re.search(r"\bsweep_facts\b", _code_of(path)) is not None
         and path != REPO_ROOT / BUILD_CRATE_ENTRY

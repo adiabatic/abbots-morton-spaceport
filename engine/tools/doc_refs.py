@@ -1116,6 +1116,8 @@ class _Checker:
         types = tree.rust_types()
         if parts[0] in tree.rust_modules:
             files = tree.rust_modules[parts[0]]
+            if parts[0] == "tests":
+                files = [*files, *types.get("tests", ())]
             rest = parts[1:]
         elif parts[0] in types:
             files = types[parts[0]]
@@ -1123,6 +1125,19 @@ class _Checker:
         else:
             return None
         for part in rest[:-1]:
+            if part == "tests":
+                # Many modules have one, so it is the tests of the module before it: a file of its own under that module's, or a block in that module's file.
+                under = {file: f"{posixpath.splitext(file)[0]}/tests.rs" for file in files}
+                held = tree.rust_modules.get("tests", ())
+                own = [
+                    under[file] if under[file] in held else file
+                    for file in files
+                    if under[file] in held or "tests" in tree.rust_file(file).types
+                ]
+                if not own:
+                    return f"{' or '.join(files)} defines no `tests`"
+                files = own
+                continue
             if part in tree.rust_modules:
                 files = tree.rust_modules[part]
                 continue

@@ -302,6 +302,24 @@ def test_a_symbol_that_is_not_defined_is_reported(tmp_path, symbol, message):
     assert len(problems) == 1 and problems[0].startswith(f"doc/note.md:1: {message}")
 
 
+def test_a_module_s_tests_are_its_own_in_its_file_or_in_one_beside_it(tmp_path):
+    """`tests` names the tests of the module before it, wherever they are, and never another module's."""
+    source = "engine/kernel-rs/src"
+    files = {
+        f"{source}/apart.rs": "#[cfg(test)]\nmod tests;\n",
+        f"{source}/apart/tests.rs": "#[test]\nfn it_is_apart() {}\n",
+        f"{source}/within.rs": "#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_is_within() {}\n}\n",
+    }
+    good = "See `apart::tests::it_is_apart`, `within::tests::it_is_within` and `tests::it_is_within`.\n"
+    assert _problems(tmp_path / "good", {**files, "doc/note.md": good}) == []
+    bad = "See `apart::tests::it_is_within`.\n\nSee `within::tests::it_is_apart`.\n"
+    problems = _problems(tmp_path / "bad", {**files, "doc/note.md": bad})
+    assert [problem.split(";")[0] for problem in problems] == [
+        f"doc/note.md:1: `apart::tests::it_is_within` names nothing: {source}/apart/tests.rs defines no `it_is_within`",
+        f"doc/note.md:3: `within::tests::it_is_apart` names nothing: {source}/within.rs defines no `it_is_apart`",
+    ]
+
+
 def test_a_held_reference_is_left_alone_in_its_own_file_only(tmp_path, monkeypatch):
     """A reference `HELD_REFERENCES` holds is not reported in the file it names, and is in any other."""
     monkeypatch.setattr(doc_refs, "HELD_REFERENCES", {("doc/held.md", "kern.gone"): "a test's reason"})
