@@ -7,7 +7,7 @@
 //! - `variant`: `senior`, `junior` or `mono`.
 //! - `glyphs`: the runes' glyph records, each `{"name", "bitmap", "y_offset", "advance_width"}` (rows top first, a list of strings; an integer; an integer or null). For Senior they are the glyphs the glyph chain mints, under their own names, in the order the glyph chain's groups give them (the chain's `compile` field, [`crate::glyph_chain`]), each keyed by its name, a `qs` glyph as `<name>.prop` ([`crate::assembly`]); for Mono and Junior the records `build_family.family_glyphs` makes, each `name` its key in the glyph data, which each font draws from as [`crate::assembly`] says.
 //! - `variation_sequences`: `[[selector, [[code point, glyph], …]], …]`, as the glyph chain answers them for Senior and `build_family.FamilyGlyphs.sequences` holds them for Mono and Junior.
-//! - `glyph_files`: the glyph files to read, in the order they merge (`fingerprint.font_data_paths` less its last entry), or null for a Senior compile of runes alone, named by [`crate::font_data::Metadata::senior_default`]; Mono and Junior take a list.
+//! - `glyph_files`: the glyph files to read, in the order they merge (`font_sources.font_data_paths` less its last entry), or null for a Senior compile of runes alone, named by [`crate::font_data::Metadata::senior_default`]; Mono and Junior take a list.
 //! - `glyph_names`: the glyph-name map, `postscript_glyph_names.yaml`, which every compile reads.
 //! - `layout`: where the layout tables come from, one of:
 //!   - null, for a font with no layout tables and a `usMaxContext` of 0;

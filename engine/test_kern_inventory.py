@@ -193,6 +193,33 @@ def test_the_gates_position_check_passes_a_build_s_inventory_and_names_what_diff
 
 
 @pytest.mark.usefixtures("one_inventory")
+def test_the_gates_only_check_holds_the_inventory_to_the_facing_pairs(written, tmp_path):
+    """Handed the facing pairs a glyph chain finds over the tables, the check passes the build's own inventory and fails, before it shapes anything, one with its pairs and texts emptied, one that lists the pairs in another order and one that lost its texts alone. The check shapes only the texts that are there, so without the pairs it passes the emptied one."""
+    from engine.pipeline import run_build, run_build_gates
+
+    spec = kernable_spec()
+    tables = written.parent / "tables"
+    built = run_build.serialized_tables(tables, STAMP)
+    assert built is not None
+    chain = run_build.crate_glyph_chain(spec, tables, list(built), STAMP)
+    facing = run_build_gates.facing_side_names(chain.chain.resolution)
+    font, target = tmp_path / "Senior-Regular.otf", tmp_path / kern_inventory.KERN_INVENTORY_JSON
+    font.write_bytes((written / font.name).read_bytes())
+    document = json.loads((written / target.name).read_text(encoding="utf-8"))
+    assert len(facing) > 1
+
+    def failure(changed: dict, pairs: list | None) -> str | None:
+        target.write_text(json.dumps({**document, **changed}))
+        return run_build_gates.kern_inventory_check_failure(tmp_path, STAMP, spec, pairs)
+
+    emptied = {name: [] for name in ("pairs", "joined", "texts", "rune_pairs")}
+    assert failure({}, facing) is None
+    assert failure(emptied, None) is None
+    for changed in (emptied, {"pairs": document["pairs"][::-1]}, {"texts": []}):
+        assert "does not list the facing pairs the glyph chain finds" in (failure(changed, facing) or "")
+
+
+@pytest.mark.usefixtures("one_inventory")
 def test_a_check_that_cannot_be_made_fails_with_its_message(written, tmp_path, monkeypatch):
     """An inventory whose stamp stands but whose texts the check binary refuses, a font it cannot read, a missing font, and a binary that does not build or answers nonsense each give the gate a failure to record, not an exception."""
     from engine.pipeline import run_build_gates

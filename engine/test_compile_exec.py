@@ -213,7 +213,7 @@ class TestTheBoundary:
         assert {"a", "aacute", "uni00E9", "u1F310", "periodcentered.lowered", "U.narrow"} <= set(order)
 
     def test_the_registry_beside_the_glyph_files_is_not_one_of_them(self, tmp_path):
-        """The registry sits in glyph_data/ beside the glyph files and carries none of a glyph file's top-level keys, so the font compile's file list (`fingerprint.font_data_paths`) leaves it out by name."""
+        """The registry sits in glyph_data/ beside the glyph files and carries none of a glyph file's top-level keys, so the font compile's file list (`font_sources.font_data_paths`) leaves it out by name."""
         from engine.pipeline import fingerprint, spec_load
 
         glyph_data = tmp_path / "glyph_data"

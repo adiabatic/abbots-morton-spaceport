@@ -443,13 +443,14 @@ class TestMain:
 
     @pytest.mark.parametrize("cycle_owned", [True, False])
     def test_a_late_red_walk_cannot_leave_a_standalone_green(self, monkeypatch, tmp_path, cycle_owned):
-        """The emitted-order stage waits until the Manual-pin gate writes a passing summary. Its failure then decides the CLI result even though both summaries pass; a standalone run invalidates its green, while a cycle child leaves the same record for its parent to invalidate."""
+        """The emitted-order stage waits until the Manual-pin gate writes a passing summary. Its failure then decides the CLI result even though both summaries pass; a standalone run invalidates its green, while a cycle child leaves the record for its parent to invalidate, marked as one whose files the build replaced."""
         events: list = []
         pins_written = threading.Event()
         store = tmp_path / "build-green.json"
         monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
         ac.record_green(store, "fp-tail")
-        before = store.read_bytes()
+        before = ac.read_green_record(store)
+        assert before is not None
         if cycle_owned:
             monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
 
@@ -476,7 +477,7 @@ class TestMain:
         ]
         assert ac.evaluate_run_build_gate(*summaries).ok
         if cycle_owned:
-            assert store.read_bytes() == before
+            assert ac.read_green_record(store) == {**before, "fingerprint": "", "replaced": "fp-tail"}
             assert ct.load_checks(ct.JOURNAL) == []
         else:
             assert ac.read_green_record(store) is None

@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fingerprint, glyph_chain_exec, run_build
+from engine.pipeline import compile_exec, fingerprint, font_sources, glyph_chain_exec, run_build
 from engine.tools.artifact_cycle import (
     AFTER_TABLES_CRATE_FILE,
     BUILD_CRATE_ENTRY,
@@ -890,6 +890,16 @@ def test_the_namer_dot_s_drawings_come_from_a_module_in_the_compile_key():
         if keyword.arg == "namer_dots"
     ]
     assert [ast.unparse(value) for value in handed] == ["glyph_chain_exec.namer_dot_glyphs()"] * 2
+
+
+def test_the_choice_of_the_compile_s_glyph_files_is_in_the_compile_key_and_fingerprint_is_not():
+    """Every request that compiles the whole font takes its glyph files from `compile_exec.font_data`, so the module that lists them is in the conformance and deep-sweep keys: a list that drops a file drops its glyphs. fingerprint.py, which reads the list for the run_build key, is not, since an edit to it would then make both sweeps due."""
+    module = Path(inspect.getfile(font_sources.font_data_paths)).relative_to(REPO_ROOT)
+    assert module.as_posix() in COMPILE_CODE_FILES
+    assert "engine/pipeline/fingerprint.py" not in COMPILE_CODE_FILES
+    assert fingerprint.font_data_paths is font_sources.font_data_paths
+    listed = font_sources.font_data_paths(REPO_ROOT)
+    assert compile_exec.font_data() == (listed[:-1], listed[-1])
 
 
 def test_the_after_tables_run_writes_the_compile_s_files_and_is_in_the_compile_key():

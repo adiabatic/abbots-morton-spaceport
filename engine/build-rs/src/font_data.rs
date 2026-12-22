@@ -1,4 +1,4 @@
-//! The font's non-Quikscript data as the compile reads it ([`crate::compile`]): the glyph files under `glyph_data/` (every `*.yaml` there but the registry, in the order `fingerprint.font_data_paths` lists them) and the glyph-name map `postscript_glyph_names.yaml`, read through the spec loader's YAML reader ([`ams_spec::yaml`]) and decoded into typed records. The build's intent for the font reads the same files into records of its own, apart from this decoder ([`crate::readback_intent`]).
+//! The font's non-Quikscript data as the compile reads it ([`crate::compile`]): the glyph files under `glyph_data/` (every `*.yaml` there but the registry, in the order `font_sources.font_data_paths` lists them) and the glyph-name map `postscript_glyph_names.yaml`, read through the spec loader's YAML reader ([`ams_spec::yaml`]) and decoded into typed records. The build's intent for the font reads the same files into records of its own, apart from this decoder ([`crate::readback_intent`]).
 //!
 //! # The glyph files
 //!

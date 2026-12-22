@@ -1,6 +1,8 @@
 """Read, write and delete the green records that keyed stages skip on, and compute the two digests their keys are built from. The module imports only the standard library, so `pyright_gate`, which the root conftest imports, can use it without importing the cycle driver, which would put the whole pipeline into every engine test's closure (`engine.tools.cycle_paths` says why that matters). `artifact_cycle` imports every name here and re-exports them.
 
 A record is `{format, fingerprint, finished_at}` plus whatever the stage stores beside its key: the per-label digest map behind the fingerprint, the contracts lane's per-test closures, or a sweep's maximum length. A writer records a green only when the key still matches after the work has run. `clear_contradicted_green` deletes a record when a red run over content with the same key contradicts it.
+
+A run_build record also vouches for the files under engine/out/build, so a pass that is about to replace them marks it first (`mark_artifacts_replaced`): the mark empties `fingerprint`, which no key equals, so nothing skips on the record, and keeps the key under `REPLACED_KEY`, beside the per-label map, which still says what the last green build read. `restore_artifacts` takes back a mark whose run is known to have written the same files again.
 """
 
 from __future__ import annotations
@@ -24,12 +26,16 @@ def read_green_record(path: Path) -> dict | None:
     return None
 
 
-def _record_outcome(path: Path, payload: dict) -> None:
+def _write_record(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps({"format": f"ams-{path.stem}/1", **payload, "finished_at": stamp}) + "\n")
+    tmp.write_text(json.dumps(record) + "\n")
     os.replace(tmp, path)
+
+
+def _record_outcome(path: Path, payload: dict) -> None:
+    stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    _write_record(path, {"format": f"ams-{path.stem}/1", **payload, "finished_at": stamp})
 
 
 def record_green(
@@ -44,10 +50,47 @@ def record_green(
     _record_outcome(path, payload)
 
 
-def clear_contradicted_green(path: Path, fingerprint: str | None) -> None:
-    """Delete the green record at `path` when its fingerprint matches `fingerprint`, the key of content a run just failed on, so no later cycle skips on it."""
+# The key of a record whose artifacts a pass has replaced, or was about to: the fingerprint the record was written under (`mark_artifacts_replaced`).
+REPLACED_KEY = "replaced"
+
+
+def mark_artifacts_replaced(path: Path) -> None:
+    """Mark the green record at `path` as one whose artifacts are no longer the ones on disk, before the caller replaces the first of them. Its `fingerprint` becomes the empty string and the key it held moves to `REPLACED_KEY`; everything else stays. The next green written there replaces the mark with it. A missing, malformed or already marked record is left as it is."""
     record = read_green_record(path)
-    if fingerprint is not None and record is not None and record["fingerprint"] == fingerprint:
+    if record is None or artifacts_replaced(record):
+        return
+    _write_record(path, {**record, "fingerprint": "", REPLACED_KEY: record["fingerprint"]})
+
+
+def restore_artifacts(path: Path) -> None:
+    """Take the mark back from the record at `path` (`mark_artifacts_replaced`), for a caller that knows the files it wrote are the ones the record vouches for. A record with no mark is left as it is."""
+    record = read_green_record(path)
+    if record is None or not artifacts_replaced(record):
+        return
+    fingerprint = record.pop(REPLACED_KEY)
+    _write_record(path, {**record, "fingerprint": fingerprint})
+
+
+def artifacts_replaced(record: dict | None) -> bool:
+    """Return whether `record` is marked (`mark_artifacts_replaced`): the artifacts on disk are not known to be the ones its run passed."""
+    return record is not None and REPLACED_KEY in record
+
+
+def settle_build_red(path: Path, fingerprint: str, recompute: Callable[[], str | None]) -> None:
+    """Settle a red run_build against the green record at `path`: delete it as `clear_contradicted_green` does, but only while `recompute` still gives `fingerprint`, the key the run took before it read its inputs. Once an input has moved, what the run failed on may be the edit, or the move itself, so its red says nothing against the content the record names. The record can stand then, because a run that replaced that content's files has marked it, and a marked record is what a kern-only rebuild puts the green build's font back from."""
+    record = read_green_record(path)
+    if record is None or fingerprint != record.get(REPLACED_KEY, record["fingerprint"]):
+        return
+    if recompute() == fingerprint:
+        clear_contradicted_green(path, fingerprint)
+
+
+def clear_contradicted_green(path: Path, fingerprint: str | None) -> None:
+    """Delete the green record at `path` when `fingerprint`, the key of content a run just failed on, is the one it was written under, so no later cycle skips on it or, when it is marked (`mark_artifacts_replaced`), stands a rerun on it."""
+    record = read_green_record(path)
+    if fingerprint is None or record is None:
+        return
+    if fingerprint == record.get(REPLACED_KEY, record["fingerprint"]):
         path.unlink(missing_ok=True)
 
 

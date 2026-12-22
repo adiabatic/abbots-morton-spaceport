@@ -1,4 +1,4 @@
-//! The kern inventory's shape check, the authority on the document's shape: every way a parsed `kern-inventory.json` breaks the shape `ams_kernel::kern_document`'s **The document.** lays out, in a fixed order and fixed words (`tests/fixtures/kern-inventory/shapes.json` records them for a broken document of each kind), so [`crate::kern_inventory`] refuses a document it would not write. It reads the parsed JSON with Python's types and equality: an integer is an `int` and so is a boolean (`isinstance(True, int)`), an index is an integer that is no boolean, two values are equal as Python compares them (a number with a number of equal value, a boolean as 0 or 1), and a value tested for truth is true as Python's is.
+//! The kern inventory's shape check, the authority on the document's shape: every way a parsed `kern-inventory.json` breaks the shape `ams_kernel::kern_document`'s **The document.** lays out, in a fixed order and fixed words (`tests/fixtures/kern-inventory/shapes.json` records them for a broken document of each kind), so [`crate::kern_inventory`] refuses a document it would not write. The shape holds every field the position check reads (`texts` in `engine/sweep-rs/src/check_inventory.rs`: each text's `config`, `notation`, `x`, `zwnj`, `glyphs` and `cp`, each glyph's name and rune, each configuration's name), so a document that check cannot read is never kept, and the next build writes it anew. It reads the parsed JSON with Python's types and equality: an integer is an `int` and so is a boolean (`isinstance(True, int)`), an index is an integer that is no boolean, two values are equal as Python compares them (a number with a number of equal value, a boolean as 0 or 1), and a value tested for truth is true as Python's is.
 //!
 //! An entry the check cannot read further (a list item that is no object where it reads an object's key, a value that is not a list where it reads a list's items, a list where it reads a set's member) is named as broken, in the words of the error for that entry's check. A value it quotes is written as Python's `repr` writes it ([`repr_value`]), but a float with an exponent, which it writes as Rust's `Debug` does (`1e16`, where `repr` writes `1e+16`). The crate's own documents raise none of these: the checks matter for a document the crate could write wrong.
 
@@ -53,6 +53,14 @@ fn index_of(value: Option<&Value>, count: usize) -> Option<usize> {
             .filter(|found| *found < count),
         _ => None,
     }
+}
+
+/// A Unicode scalar value, as the position check reads a text's `cp`.
+fn is_code_point(value: &Value) -> bool {
+    value
+        .as_u64()
+        .and_then(|point| u32::try_from(point).ok())
+        .is_some_and(|point| char::from_u32(point).is_some())
 }
 
 fn is_str(value: Option<&Value>) -> bool {
@@ -230,6 +238,7 @@ pub fn check_document(document: &Value) -> Vec<String> {
         return errors;
     }
     let lists = Lists { lists };
+    check_configs(&lists, &mut errors);
     check_runes(&lists, &mut errors);
     check_glyphs(&lists, &mut errors);
     check_sides(&lists, &mut errors);
@@ -238,6 +247,14 @@ pub fn check_document(document: &Value) -> Vec<String> {
     check_texts(&lists, &mut errors);
     check_rune_pairs(&lists, &mut errors);
     errors
+}
+
+fn check_configs(lists: &Lists<'_>, errors: &mut Vec<String>) {
+    for (number, config) in lists.of("configs").iter().enumerate() {
+        if !config.is_string() {
+            errors.push(format!("configs[{number}] must be a configuration's name"));
+        }
+    }
 }
 
 fn check_runes(lists: &Lists<'_>, errors: &mut Vec<String>) {
@@ -262,6 +279,9 @@ fn check_glyphs(lists: &Lists<'_>, errors: &mut Vec<String>) {
             continue;
         }
         let glyph = Some(glyph);
+        if !is_str(get(glyph, "name")) {
+            errors.push(format!("glyphs[{number}] must have a name"));
+        }
         if lists.index(get(glyph, "rune"), "runes").is_none() {
             errors.push(format!("glyphs[{number}] names no rune"));
         }
@@ -492,9 +512,9 @@ fn check_texts(lists: &Lists<'_>, errors: &mut Vec<String>) {
             errors.push(format!("{place}.glyphs must name glyphs"));
             continue;
         };
-        if !list(get(text, "x"))
-            .is_some_and(|xs| xs.len() == glyphs.len() && xs.iter().all(|x| is_int(Some(x))))
-        {
+        if !list(get(text, "x")).is_some_and(|xs| {
+            xs.len() == glyphs.len() && xs.iter().all(|x| is_int(Some(x)) && !x.is_boolean())
+        }) {
             errors.push(format!(
                 "{place}.x must give one integer position per glyph"
             ));
@@ -526,23 +546,18 @@ fn check_texts(lists: &Lists<'_>, errors: &mut Vec<String>) {
             }
             _ => errors.push(format!("{place}.gaps must give one entry per gap")),
         }
-        let zwnj_ok = match get(text, "zwnj") {
-            None => true,
-            Some(zwnj) => items(zwnj).is_some_and(|gaps| {
-                gaps.iter().all(|gap| {
-                    integer(Some(gap)).is_some_and(|gap| {
-                        gap >= 0 && gap + 1 < i128::try_from(glyphs.len()).unwrap_or(i128::MAX)
-                    })
-                })
-            }),
-        };
-        if !zwnj_ok {
+        if !list(get(text, "zwnj")).is_some_and(|gaps| {
+            gaps.iter()
+                .all(|gap| index_of(Some(gap), glyphs.len() - 1).is_some())
+        }) {
             errors.push(format!("{place}.zwnj must name gaps"));
         }
         if lists.index(get(text, "config"), "configs").is_none() {
             errors.push(format!("{place}.config names no configuration"));
         }
-        if list(get(text, "cp")).is_none() || !is_str(get(text, "notation")) {
+        if !list(get(text, "cp")).is_some_and(|points| points.iter().all(is_code_point))
+            || !is_str(get(text, "notation"))
+        {
             errors.push(format!(
                 "{place} must have its code points and its notation"
             ));

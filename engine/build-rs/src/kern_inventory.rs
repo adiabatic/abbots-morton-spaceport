@@ -18,7 +18,7 @@
 //!
 //! # The keep check
 //!
-//! [`Sources::kept`] keeps the document in place when three things hold: it is of the format with exactly this run's stamp; it holds the inventory's shape ([`inventory_shape`]); and its `pairs`, taken as their sides' names, are the facing pairs the run's kern stage resolved, in order. A document is only ever renamed into place whole, so one that carries this run's stamp is what a run over these sources wrote unless the file was edited or damaged where it lies. Of such damage the check finds a file that does not parse, whatever the shape refuses, such as a missing list or an index that names no entry, and a facing pair added, lost, moved or renamed. It does not find a change that leaves the shape and the pairs' names: a list that is emptied or cut where nothing left refers to what it lost, such as `rune_pairs`; a pair whose `configs`, `reach`, `members` or witness is cut or altered to a value the shape allows; or a drawing, a label or a text altered the same way. The gates' position check (`run_build_gates.kern_inventory_check_failure`), which shapes each text that is there, finds a text altered so that the font shapes it otherwise than the document says, and none of the rest. Deleting the file has the next build write it anew.
+//! [`Sources::kept`] keeps the document in place when three things hold: it is of the format with exactly this run's stamp; it holds the inventory's shape ([`inventory_shape`]); and its `pairs`, taken as their sides' names, are the facing pairs the run's kern stage resolved, in order. A document is only ever renamed into place whole, so one that carries this run's stamp is what a run over these sources wrote unless the file was edited or damaged where it lies. Of such damage the check finds a file that does not parse, whatever the shape refuses, such as a missing list, an index that names no entry or a text without a field the position check reads, and a facing pair added, lost, moved or renamed. It does not find a change that leaves the shape and the pairs' names: a list that is emptied or cut where nothing left refers to what it lost, such as `rune_pairs`; a pair whose `configs`, `reach`, `members` or witness is cut or altered to a value the shape allows; or a drawing, a label or a text altered the same way. The gates' position check (`run_build_gates.kern_inventory_check_failure`), which shapes each text that is there, finds a text altered so that the font shapes it otherwise than the document says, and none of the rest. Deleting the file has the next build write it anew.
 //!
 //! `--kern-request` writes the kern request the run builds in memory, as `ams-kernel kern-echo` writes one (`kernel_io.kern_request_json`, its `tables` naming the request's join table paths), with a newline, in place of the answer: the run up to the request, less the guard, settling nothing and writing no file. `tests/kern_inventory.rs` holds it to each command-line case's golden request.
 //!
@@ -1326,6 +1326,14 @@ mod tests {
             .expect("a pair under two configurations");
         configs.truncate(1);
         assert!(kept(&cut, &facing));
+        // A text whose empty `zwnj` is gone, which the position check cannot read.
+        let mut unread = whole.clone();
+        assert_eq!(unread["texts"][0]["zwnj"], serde_json::json!([]));
+        unread["texts"][0]
+            .as_object_mut()
+            .expect("a text")
+            .shift_remove("zwnj");
+        assert!(!kept(&unread, &facing));
         let mut broken = whole.clone();
         broken["texts"][0]["glyphs"] = serde_json::json!([]);
         assert!(!kept(&broken, &facing));

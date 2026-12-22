@@ -1513,6 +1513,19 @@ def test_main_by_step_counts_neither_a_parented_check_nor_a_skipped_one(tmp_path
     assert row is not None and row.group(1) == "2"
 
 
+@pytest.mark.parametrize("status", [ct.REFUSED_STATUS, ct.OVERTAKEN_STATUS])
+def test_main_by_step_leaves_out_a_run_that_checked_nothing(tmp_path, capsys, status):
+    path = tmp_path / "j.ndjson"
+    line = {"kind": "check", "host": "h1", "check": "build", "outcome": "red"}
+    _write_journal(
+        path,
+        [{**line, "status": "FAILED", "elapsed_s": 9.0}, {**line, "status": status, "elapsed_s": 1.0}],
+    )
+    assert ct.main(["--journal", str(path), "--by-step"]) == 0
+    out = capsys.readouterr().out
+    assert re.search(r"^check:build\s+h1\s+unrecorded\s+1\s+9\.0s\s+9\.0s\s+9\.0s", out, re.MULTILINE)
+
+
 def test_main_by_step_keeps_the_run_build_check_out_of_the_run_build_build_row(tmp_path, capsys):
     """`run_build` is both a step name and a check name, and an interactive `--gates-only` run records the check with no step. Merging the rows would inflate the build row's count and report the `--gates-only` run as the latest full build's cost."""
     path = tmp_path / "j.ndjson"

@@ -10,7 +10,7 @@ The human-reviewed contact allow-list has a prose-insensitive digest, like the r
 
 `rune_file_digest` hashes a rune's parsed document instead of its bytes, with the prose removed: YAML comments and formatting, the ductus text, `notes`, and every `why`, refuse records' included. No build step reads any of these, so editing them should not make the corpus stale or re-run a cycle. It also drops the `kern` block whole. The digest keeps every geometric and policy field, the ductus keys (motion names, which the lints check), and the presence of every prose field, because the schema requires `why` on some records.
 
-The full font compile reads the non-Quikscript part of the font beside the runes (`font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. They reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to it, the angle parentheses and `space` among its records, rebuilds the tables. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
+The full font compile reads the non-Quikscript part of the font beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. They reach the run_build skip key alone, one line per file (`font_data_lines`, labeled `<label>#font`), and a moved font-data line, like a moved kern line, makes the cycle recompile the font over the tables on disk (`artifact_cycle.kern_only_rebuild`). glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to it, the angle parentheses and `space` among its records, rebuilds the tables. The review corpus's `font_inputs` component holds the font-data lines, so a Latin glyph edit rebuilds the corpus.
 
 A rune's `kern` block reaches no table, no settlement and nothing the review corpus shows, so it is in no key built from `rune_file_digest`: not the `data` component, the tables' stamp, or the string replay's and deep replay's narrowing (`rune_digests`). It reaches the run_build skip key alone, through one line per rune (`kern_lines`, `rune_kern_digest`: the records less their `why`), so a kern edit rebuilds the font and nothing else (`artifact_cycle.kern_only_rebuild`). The engine suite's input closure hashes rune files whole, kern block included (`rune_document_digest`), because a test can read any part of a file.
 
@@ -39,6 +39,7 @@ from typing import Callable, Iterable, Mapping
 import yaml
 
 from engine.pipeline import spec_load
+from engine.pipeline.font_sources import font_data_paths, registry_path
 from engine.tools import harfbuzz_source
 from engine.tools.lock_digest import lock_digest  # re-exported: callers read `fingerprint.lock_digest`
 
@@ -60,11 +61,6 @@ def rune_paths(repo_root: Path) -> list[Path]:
     return sorted((Path(repo_root) / "glyph_data" / "runes").glob("*.yaml"))
 
 
-def registry_path(repo_root: Path) -> Path:
-    """Return the registry (`spec_load.DEFAULT_REGISTRY_PATH`) under `repo_root`. It sits in glyph_data/ beside the glyph files and holds no glyph records: it is a table-side input (`data_paths`), and `font_data_paths` leaves it out by name."""
-    return Path(repo_root) / spec_load.DEFAULT_REGISTRY_PATH.relative_to(spec_load.REPO_ROOT)
-
-
 def data_paths(repo_root: Path) -> list[Path]:
     root = Path(repo_root)
     paths = rune_paths(root)
@@ -77,14 +73,6 @@ def data_paths(repo_root: Path) -> list[Path]:
 
 
 FONT_LINE_SUFFIX = "#font"  # the suffix of a font-data line in the run_build skip key (`font_data_lines`)
-
-
-def font_data_paths(repo_root: Path) -> list[Path]:
-    """Return the files the full font compile reads beside the runes, in the order it merges them: every glyph_data/*.yaml but the registry (the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, and the Latin `kern` rules), then postscript_glyph_names.yaml, which maps the glyph names to code points. The compile reads exactly these (`compile_exec.font_data` names them in its requests), so the list is the one authority on what the compile reads, for Senior and for Mono and Junior (`build_family`). The registry (`registry_path`) is left out by name, because the compile refuses a document whose top-level keys are not a glyph file's (engine/build-rs/src/font_data.rs)."""
-    root = Path(repo_root)
-    registry = registry_path(root).name
-    glyph_files = sorted(path for path in (root / "glyph_data").glob("*.yaml") if path.name != registry)
-    return glyph_files + [root / "postscript_glyph_names.yaml"]
 
 
 def font_data_lines(repo_root: Path) -> list[str]:

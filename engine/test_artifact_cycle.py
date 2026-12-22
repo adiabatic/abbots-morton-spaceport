@@ -25,7 +25,7 @@ from engine.review import landing
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
 from engine.tools import console
-from engine.tools import cycle_paths
+from engine.tools import cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
 from engine.tools import sweep_binary, write_meter
@@ -5017,6 +5017,73 @@ def test_a_failed_kern_only_child_is_red_and_leaves_the_next_pass_a_kern_only_re
     ]
 
 
+@pytest.mark.parametrize("on_disk", ["passing", "rejected", "none"])
+def test_a_kern_only_child_overtaken_before_it_publishes_leaves_the_green_it_was_restoring(
+    monkeypatch, tmp_path, capsys, on_disk
+):
+    """The green is marked, since a rejected edit's font replaced its own, and the child that would put it back stops because the build under it changed, with every input as the cycle read it. The cycle files that stop, not what the summary on disk says of the rejected edit, and keeps the record the next pass stands on."""
+    from engine.pipeline import run_build_gates
+
+    files, green = _kern_only_world(monkeypatch, tmp_path)
+    ac.record_green(green, "fp-live", files=ac.run_build_skip_files(tmp_path))
+    green_record.mark_artifacts_replaced(green)
+    marked = green.read_bytes()
+    if on_disk == "rejected":
+        files["pipeline"].write_text(json.dumps({"defect_errors": ["E-CONTACT qsAh~qsBay: ink collision"]}))
+    elif on_disk == "none":
+        files["pipeline"].unlink()
+
+    def overtaken(name, argv, **kwargs):
+        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
+        capsys.readouterr()
+        run_build_gates._record_cli_check(
+            run_build_gates._failed_check("build", "it published nothing", ct.OVERTAKEN_STATUS), 0.0
+        )
+        return _step("build", 1, stdout=capsys.readouterr().out)
+
+    gate = _run_kern_only_child(overtaken)
+    assert gate is not None and (gate.outcome, gate.status) == ("red", ct.OVERTAKEN_STATUS)
+    assert gate.failures == ["it published nothing"]
+    assert green.read_bytes() == marked
+
+
+@pytest.mark.parametrize("summaries", ["rejected", "missing"])
+@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize("mode", ["full", "gates-only", "kern-only"])
+def test_a_red_child_deletes_a_green_only_while_the_inputs_still_give_its_key(
+    monkeypatch, tmp_path, mode, held, summaries
+):
+    files, green = _kern_only_world(monkeypatch, tmp_path)
+    ac.record_green(green, "fp-live", files=ac.run_build_skip_files(tmp_path))
+    green_record.mark_artifacts_replaced(green)
+    marked = green.read_bytes()
+
+    def red(name, argv, **kwargs):
+        if not held:
+            monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-edited")
+        _write_pass_summaries(files)
+        if summaries == "missing":
+            files["pipeline"].unlink()
+        else:
+            files["pipeline"].write_text(json.dumps({"defect_errors": ["E-CONTACT"]}))
+        return _step(name, 1)
+
+    ac._do_run_build(
+        ac.CycleReport(),
+        spawn=red,
+        emit=ac._Emitter(),
+        registry=ac._ChildRegistry(),
+        gates_only=mode == "gates-only",
+        kern_only=mode == "kern-only",
+        record=True,
+        fingerprint="fp-live",
+    )
+    if held:
+        assert not green.exists()
+    else:
+        assert green.read_bytes() == marked
+
+
 def test_a_kern_only_child_green_is_not_recorded_over_a_stage_a_record_that_does_not_stand(
     monkeypatch, tmp_path
 ):
@@ -5044,6 +5111,61 @@ def test_a_kern_only_rebuild_is_planned_only_when_every_moved_label_is_a_kern_li
     assert ac.kern_only_rebuild(None, kern_moved) is None
     assert not ac.gate_side_label("glyph_data/runes/qsNo.yaml#kern")
     assert ac.gates_only_rerun(prior, kern_moved) is None
+
+
+def test_a_marked_green_plans_only_a_pass_that_replaces_the_files_it_no_longer_describes():
+    """A run since the green replaced its files (`green_record.mark_artifacts_replaced`). With nothing moved the font alone is recompiled, which puts the green build's back; a gates-only rerun, which writes no font, is never planned."""
+    kern, allow = "glyph_data/runes/qsNo.yaml#kern", "engine/contact-allow.yaml"
+    stored = {kern: "k1", allow: "a1"}
+    marked = {"fingerprint": "", "replaced": "fp", "files": stored}
+    assert ac.kern_only_rebuild(marked, dict(stored)) == []
+    assert ac.kern_only_rebuild(marked, {**stored, kern: "k2"}) == [kern]
+    assert ac.kern_only_rebuild(marked, {**stored, allow: "a2"}) is None
+    assert ac.gates_only_rerun(marked, {**stored, allow: "a2"}) is None
+    assert ac.gates_only_rerun({**marked, "fingerprint": "fp"} | {"replaced": "fp"}, dict(stored)) is None
+    assert ac.kern_only_rebuild({"fingerprint": "", "replaced": "fp"}, dict(stored)) is None
+
+
+@pytest.mark.parametrize("standing", [True, False])
+def test_main_recompiles_the_font_when_nothing_moved_since_a_green_whose_files_a_later_run_replaced(
+    tmp_path, monkeypatch, capsys, standing
+):
+    """A kern edit the gates rejected is reverted: the key is the last green's again, and the font on disk is the rejected one. The pass is a kern-only rebuild, or the whole build when the Stage A record does not stand, and never the plain skip."""
+    _gate_side_drift(tmp_path, monkeypatch)
+    ac.record_green(cycle_paths.BUILD_GREEN, "key", files=ac.run_build_skip_files())
+    monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
+    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: standing)
+    green_record.mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
+    assert ac.main(["--dry-run"]) == 0
+    row = _step_lines(capsys.readouterr().out, "build")
+    assert "nothing moved since" in row and "a later run replaced" in row
+    assert ("--kern-only" in row) is standing
+    assert "SKIPPED" not in row
+
+
+def test_a_mark_keeps_everything_but_the_key_and_a_red_or_a_green_replaces_it(tmp_path):
+    """The mark empties the key and keeps it beside the per-label map; marking twice changes nothing, taking the mark back gives the record as it was, a red over the key the record was written under deletes it, a red over another leaves it, and a missing record stays missing."""
+    path = tmp_path / "build-green.json"
+    green_record.mark_artifacts_replaced(path)
+    assert not path.exists()
+    ac.record_green(path, "fp-1", files={"a": "1"})
+    green = ac.read_green_record(path)
+    assert green is not None and not green_record.artifacts_replaced(green)
+    green_record.mark_artifacts_replaced(path)
+    marked = ac.read_green_record(path)
+    assert marked == {**green, "fingerprint": "", "replaced": "fp-1"}
+    green_record.mark_artifacts_replaced(path)
+    assert ac.read_green_record(path) == marked and green_record.artifacts_replaced(marked)
+    green_record.restore_artifacts(path)
+    assert ac.read_green_record(path) == green
+    green_record.restore_artifacts(path)
+    assert ac.read_green_record(path) == green
+    green_record.mark_artifacts_replaced(path)
+    ac.clear_contradicted_green(path, "fp-2")
+    ac.clear_contradicted_green(path, "")
+    assert ac.read_green_record(path) == marked
+    ac.clear_contradicted_green(path, "fp-1")
+    assert ac.read_green_record(path) is None
 
 
 def test_a_kern_only_rebuild_also_recompiles_the_font_over_moved_font_data():
@@ -5109,6 +5231,7 @@ def test_do_run_build_red_deletes_matching_green(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-1")
     ac.record_green(green, "fp-1")
 
     def write_red(*a, **k):
@@ -5207,7 +5330,9 @@ def test_do_run_build_missing_summaries_clear_only_matching_green(monkeypatch, t
     monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {"engine/contact-allow.yaml": "d2"})
     monkeypatch.setattr(ac, "tables_stamped", lambda: True)
     monkeypatch.setattr(
-        ac, "run_build_skip_fingerprint", lambda root=None: pytest.fail("red recomputed inputs")
+        ac,
+        "run_build_skip_fingerprint",
+        lambda root=None: "fp-live" if key == "fp-live" else pytest.fail("red recomputed inputs"),
     )
 
     def child(name, argv, **kwargs):
@@ -7073,9 +7198,7 @@ def test_do_run_build_names_the_gate_that_stopped_a_full_build(monkeypatch, tmp_
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
     ac.record_green(green, "fp-live")
-    monkeypatch.setattr(
-        ac, "run_build_skip_fingerprint", lambda root=None: pytest.fail("red recomputed inputs")
-    )
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     timings = CycleTimings(tmp_path / "timings.ndjson")
 
     def child(name, argv, **kwargs):
@@ -7240,9 +7363,7 @@ def test_do_run_build_files_an_unreadable_summary_as_a_red_that_names_it(monkeyp
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
     ac.record_green(green, "fp-live")
-    monkeypatch.setattr(
-        ac, "run_build_skip_fingerprint", lambda root=None: pytest.fail("red recomputed inputs")
-    )
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     timings = CycleTimings(tmp_path / "timings.ndjson")
 
     def leave_summaries():

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import build_exec, fingerprint
+from engine.pipeline import build_exec, font_sources
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUEST_FORMAT = "ams-compile-request/1"
@@ -42,8 +42,8 @@ class Compiled:
 
 
 def font_data(root: Path = REPO_ROOT) -> tuple[list[Path], Path]:
-    """The glyph files the whole font is compiled with, in the order they merge, and the glyph-name map (`fingerprint.font_data_paths`)."""
-    *glyph_files, names = fingerprint.font_data_paths(Path(root))
+    """The glyph files the whole font is compiled with, in the order they merge, and the glyph-name map (`font_sources.font_data_paths`)."""
+    *glyph_files, names = font_sources.font_data_paths(Path(root))
     return glyph_files, names
 
 

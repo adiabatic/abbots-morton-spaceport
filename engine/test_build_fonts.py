@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ from engine.pipeline import build_family, fingerprint, glyph_facts, run_build, s
 from engine.tools import build_fonts, cycle_paths, suite_fonts
 from engine.tools.artifact_cycle import run_build_skip_files, run_build_skip_fingerprint
 from engine.tools.build_fonts import StaleSeniorError
-from engine.tools.green_record import record_green
+from engine.tools.green_record import mark_artifacts_replaced, record_green
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -119,6 +120,61 @@ class TestTheSenior:
         del spawned[:]
         build_fonts.build_stale_senior(root)
         assert [argv[-2:] for argv in spawned] == [["-m", build_fonts.RUN_BUILD_MODULE]]
+
+    def test_fonts_a_later_run_replaced_are_not_the_green_build_s(self, tmp_path):
+        """With a rejected kern edit reverted, nothing has moved since the last green build, but the fonts on disk are the rejected ones, so they are not published."""
+        root = tmp_path / "root"
+        _fake_build(root)
+        assert build_fonts.senior_staleness(root) is None
+        mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
+        assert "replaced that build's fonts" in (build_fonts.senior_staleness(root) or "")
+        with pytest.raises(StaleSeniorError, match="replaced that build's fonts"):
+            build_fonts.build(tmp_path / "fonts", ("senior",), root)
+
+    def test_a_senior_replaced_while_mono_and_junior_build_is_not_published(self, monkeypatch, tmp_path):
+        """The Senior is current when the command starts, and a kern-only pass publishes a rejected font while Mono and Junior compile. The command looks again before it copies, and stops."""
+        root = tmp_path / "root"
+        _fake_build(root)
+
+        def overtaken(out_dir, fonts, at):
+            mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
+            (root / build_fonts.BUILD_OUT / "Senior-Regular.otf").write_bytes(b"rejected")
+            return []
+
+        monkeypatch.setattr(build_family, "build_mono_and_junior", overtaken)
+        with pytest.raises(StaleSeniorError, match="replaced that build's fonts"):
+            build_fonts.build(tmp_path / "fonts", root=root)
+        assert list((tmp_path / "fonts").iterdir()) == []
+
+    def test_the_senior_is_checked_and_copied_under_the_lock_a_kern_only_pass_publishes_under(
+        self, monkeypatch, tmp_path
+    ):
+        root = tmp_path / "root"
+        _fake_build(root)
+        build_out = root / build_fonts.BUILD_OUT
+        lock = build_out.with_name(build_out.name + "-kern-only") / "publish.lock"
+
+        def held():
+            if not lock.exists():
+                return False
+            with lock.open("a") as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+            return False
+
+        seen: list[tuple[str, bool]] = []
+        check, copy = build_fonts.require_current_senior, build_fonts._copy_if_changed
+        monkeypatch.setattr(
+            build_fonts, "require_current_senior", lambda at: seen.append(("check", held())) or check(at)
+        )
+        monkeypatch.setattr(
+            build_fonts, "_copy_if_changed", lambda *paths: seen.append(("copy", held())) or copy(*paths)
+        )
+        build_fonts.build(tmp_path / "fonts", ("senior",), root)
+        assert seen == [("check", False), ("check", True), ("copy", True), ("copy", True)]
+        assert not held()
 
     def test_a_missing_glyph_facts_sidecar_is_named(self, tmp_path):
         root = tmp_path / "root"

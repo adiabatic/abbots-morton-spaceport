@@ -1,7 +1,10 @@
 """Tests for the green records and check lines run_build writes, plus its exit handling and the conformance sweep's units. An interactive run_build, `--conform-only`, and `--gates-only` record the same green files the artifact cycle skips on, so a fix verified by hand is not verified again by the next cycle, and each records its result as a check line in the timings journal. The results come from artifact_cycle's evaluators (`evaluate_run_build_gate`, `evaluate_conform_gate`). `--gates-only` records run_build's green only when a prior green exists and every input that moved since it is gate-side (`artifact_cycle.gates_only_rerun`), so the next cycle can skip run_build after a contact allow-list bless."""
 
+import fcntl
+import io
 import json
 import os
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -29,6 +32,14 @@ LONG_AGO_NS = 1_000_000_000
 STAGE_A = {"data": "d", "pipeline_code": "p"}
 # The defect fields of a chain that found nothing, as the build crate's glyph chain answers them in its summary.
 CLEAN_DEFECTS = {key: [] for key in glyph_chain_exec.DEFECT_SUMMARY_KEYS}
+# The facing pairs of a chain that resolved one, as the build crate's glyph chain answers them, less the keys no test here reads.
+RESOLUTION = {
+    "sides": [
+        ["qsNo", "leading", "loop", "none", None, False],
+        ["qsTea", "following", None, None, None, False],
+    ],
+    "pairs": [[0, 1, 0, [], [0], []]],
+}
 CONTACT_ERROR = {**CLEAN_DEFECTS, "defect_errors": ["E-CONTACT qsAh~qsBay: ink collision"]}
 
 
@@ -319,12 +330,12 @@ def test_a_run_that_never_reached_its_evaluator_files_the_gate_that_stopped_it(m
 @pytest.mark.parametrize("pins", [True, False])
 @pytest.mark.parametrize("prior_key", [None, "fp-live", "fp-other"])
 def test_a_cycle_spawned_run_publishes_no_checks_or_greens(monkeypatch, tmp_path, pins, prior_key):
-    """The cycle owns a launched child's check line and green record. A passing child cannot publish or refresh a record, and a failed child leaves matching and unrelated prior records for the parent to settle."""
+    """The cycle owns a launched child's check line and green record. A passing child cannot publish or refresh a record, and a failed child leaves matching and unrelated prior records for the parent to settle. All a child does to the record is mark it as one whose files it replaced (`green_record.mark_artifacts_replaced`)."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
     if prior_key is not None:
         ac.record_green(store, prior_key)
-    before = store.read_bytes() if store.exists() else None
+    before = ac.read_green_record(store)
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path, pins=pins)
@@ -333,8 +344,156 @@ def test_a_cycle_spawned_run_publishes_no_checks_or_greens(monkeypatch, tmp_path
     else:
         with pytest.raises(SystemExit):
             run_build_gates.main([])
-    assert (store.read_bytes() if store.exists() else None) == before
+    marked = None if before is None else {**before, "fingerprint": "", "replaced": prior_key}
+    assert ac.read_green_record(store) == marked
     assert _checks() == []
+
+
+KERN = "glyph_data/runes/qsNo.yaml#kern"
+ALLOW = "engine/contact-allow.yaml"
+
+
+class _Sources:
+    """The run_build key's inputs as a test edits them while a run is going: `lines`, which `run_build_skip_files` gives and the key is a function of."""
+
+    def __init__(self, monkeypatch, **lines):
+        self.lines = dict(lines)
+        monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: dict(self.lines))
+        monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: self.key())
+
+    def key(self):
+        return json.dumps(self.lines, sort_keys=True)
+
+    def record(self, store):
+        ac.record_green(store, self.key(), files=dict(self.lines))
+
+
+def _full_run_over(monkeypatch, tmp_path, lines, **stubs):
+    """A stubbed full run whose green record covers `lines`, which the sources on disk still hold."""
+    store = tmp_path / "build-green.json"
+    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
+    _stub_full_run(monkeypatch, tmp_path, **stubs)
+    sources = _Sources(monkeypatch, **lines)
+    sources.record(store)
+    return store, sources
+
+
+def test_an_edit_saved_as_a_full_build_loads_the_runes_records_no_green(monkeypatch, tmp_path):
+    """The key is taken before the runes are loaded, so an edit saved while they load is a key that moved: the build, whose font may lack the edit, records no green for it."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {KERN: "k1"})
+    monkeypatch.setattr(run_build, "load_default_spec", lambda: sources.lines.update({KERN: "k2"}))
+    run_build_gates.main([])
+    record = ac.read_green_record(store)
+    assert record is not None and record["fingerprint"] == ""
+
+
+def test_a_font_edit_put_back_after_a_full_build_read_it_leaves_the_old_green_unusable(monkeypatch, tmp_path):
+    """The build compiled the font over a kern edit that was put back while it ran, so the Stage A record it writes matches the sources and so does the older green's key, over another font. The mark keeps the plain skip from standing on that green, and the next pass recompiles the font."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {KERN: "k1"})
+    sources.lines[KERN] = "k2"
+    stubbed = run_build.run
+
+    def run(*args, **named):
+        sources.lines[KERN] = "k1"
+        return stubbed(*args, **named)
+
+    monkeypatch.setattr(run_build, "run", run)
+    run_build_gates.main([])
+    assert fingerprint.read_stage_a(tmp_path) == STAGE_A
+    record = ac.read_green_record(store)
+    assert record is not None and record["fingerprint"] != sources.key()
+    assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+
+
+def test_a_full_build_marks_the_green_before_its_first_write(monkeypatch, tmp_path):
+    """A build killed after its first write leaves the prior green marked, so a gates-only rerun never stands on it over what the build left."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {ALLOW: "a1"})
+    sources.lines[ALLOW] = "a2"
+
+    def killed(*args, **named):
+        record = ac.read_green_record(store)
+        assert green_record.artifacts_replaced(record)
+        assert ac.gates_only_rerun(record, dict(sources.lines)) is None
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run_build, "run", killed)
+    with pytest.raises(KeyboardInterrupt):
+        run_build_gates.main([])
+    assert green_record.artifacts_replaced(ac.read_green_record(store))
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+@pytest.mark.parametrize(("moved", "stands"), [(ALLOW, True), (KERN, False)])
+def test_a_red_full_build_leaves_the_green_usable_only_over_its_own_build_side_inputs(
+    monkeypatch, tmp_path, cycle, moved, stands
+):
+    """A build is deterministic, so one that goes red with only gate-side inputs moved since the green wrote that green's files again, and the gates can rerun over them once the gate-side edit is fixed. With a kern block moved, the font on disk is the red build's."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {ALLOW: "a1", KERN: "k1"}, pins=False)
+    if cycle:
+        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
+    green = ac.read_green_record(store)
+    sources.lines[moved] = "edited"
+    with pytest.raises(SystemExit):
+        run_build_gates.main([])
+    record = ac.read_green_record(store)
+    assert (record == green) is stands
+    assert green_record.artifacts_replaced(record) is not stands
+    sources.lines.update({ALLOW: "fixed", KERN: "k1"})
+    assert (ac.gates_only_rerun(record, dict(sources.lines)) is not None) is stands
+
+
+def test_a_red_full_build_that_may_have_read_an_edit_leaves_the_green_marked(monkeypatch, tmp_path):
+    """Only a gate-side input had moved when the build began, but a kern edit landed while it ran, so the font it left may be the edit's and not the one the green vouches for."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {ALLOW: "a1", KERN: "k1"}, pins=False)
+    sources.lines[ALLOW] = "a2"
+    stubbed = run_build.run
+
+    def run(*args, **named):
+        sources.lines[KERN] = "k2"
+        return stubbed(*args, **named)
+
+    monkeypatch.setattr(run_build, "run", run)
+    with pytest.raises(SystemExit):
+        run_build_gates.main([])
+    assert green_record.artifacts_replaced(ac.read_green_record(store))
+
+
+@pytest.mark.parametrize("raised", [False, True])
+def test_a_red_full_build_whose_inputs_moved_leaves_the_green_over_the_sources_it_began_with(
+    monkeypatch, tmp_path, raised
+):
+    """The build began over the green's own sources, and an edit landed while it ran, so its red, or the exception that ended it, may be the edit's. The green stays, marked once the build has begun to write."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {KERN: "k1"}, pins=False)
+    key = sources.key()
+
+    def load_default_spec():
+        sources.lines[KERN] = "k2"
+        if raised:
+            raise ValueError("half a rune file")
+
+    monkeypatch.setattr(run_build, "load_default_spec", load_default_spec)
+    with pytest.raises(ValueError if raised else SystemExit):
+        run_build_gates.main([])
+    record = ac.read_green_record(store)
+    assert record is not None and record[("fingerprint" if raised else green_record.REPLACED_KEY)] == key
+
+
+def test_a_run_that_raises_after_its_edit_is_put_back_leaves_the_green_over_the_sources_on_disk(
+    monkeypatch, tmp_path
+):
+    """The run began over an edit and raised on it, and by then the sources were the green's again: the red is over the key the run began with, not over the one it finds when it stops."""
+    store, sources = _full_run_over(monkeypatch, tmp_path, {KERN: "k1"})
+    green = store.read_bytes()
+    sources.lines[KERN] = "k2"
+
+    def load_default_spec():
+        sources.lines[KERN] = "k1"
+        raise ValueError("half a rune file")
+
+    monkeypatch.setattr(run_build, "load_default_spec", load_default_spec)
+    with pytest.raises(ValueError):
+        run_build_gates.main([])
+    assert store.read_bytes() == green
 
 
 def test_a_defect_gate_failure_clears_the_record(monkeypatch, tmp_path):
@@ -1064,6 +1223,38 @@ class TestTheConformanceSweep:
         ]
         assert ac.read_green_record(store) is None
 
+    @pytest.mark.parametrize("passes", [True, False])
+    def test_an_output_pipe_closed_once_the_sweep_has_run_is_a_recorded_red(
+        self, monkeypatch, tmp_path, passes
+    ):
+        """The result is printed, evaluated and settled inside the recording scope, so a print that fails after the sweep leaves a red `conform` check line and clears the green over the same content, whatever the sweep found."""
+        store = tmp_path / "conform-green.json"
+        monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
+        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+        monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+        ac.record_green(store, "fp-conform")
+        build = tmp_path / "build"
+        build.mkdir()
+        monkeypatch.setattr(
+            run_build_gates.run_font_conformance, "__defaults__", (build, 4, 1, "conform_summary.json")
+        )
+        summary = {"sequences": 1, "shaping_runs": 1, "divergences": 0, "pass": passes, "notes": []}
+        self._sweep(monkeypatch, build, self._answer(summary))
+
+        class Closed(io.StringIO):
+            def write(self, text):
+                if "[t] run_font_conformance" in text:
+                    raise BrokenPipeError(32, "Broken pipe")
+                return len(text)
+
+        monkeypatch.setattr(run_build_gates.sys, "stdout", Closed())
+        with pytest.raises(BrokenPipeError):
+            run_build_gates.run_conform_only(4, 1, time.perf_counter())
+        assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
+            ("conform", "FAILED", ["BrokenPipeError: [Errno 32] Broken pipe"])
+        ]
+        assert ac.read_green_record(store) is None
+
     def test_a_run_that_ends_cleanly_with_pass_false_is_red(self, monkeypatch, tmp_path):
         """The driver exits 0 for a run whose units diverged, so the gate reads the summary's `pass`, never the exit: a summary that says `pass` false is red even when it counts no divergence."""
         monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
@@ -1115,7 +1306,9 @@ class TestGatesOnly:
         def chain(spec, tables_dir, configs, inputs, **_rest):
             assert (tables_dir, inputs) == (tmp_path, "fp")
             ran.append("defects")
-            return SimpleNamespace(chain=SimpleNamespace(summary={**CLEAN_DEFECTS, **(fields or {})}))
+            return SimpleNamespace(
+                chain=SimpleNamespace(summary={**CLEAN_DEFECTS, **(fields or {})}, resolution=RESOLUTION)
+            )
 
         monkeypatch.setattr(run_build, "crate_glyph_chain", chain)
 
@@ -1139,7 +1332,7 @@ class TestGatesOnly:
         monkeypatch.setattr(
             run_build_gates,
             "kern_inventory_check_failure",
-            lambda out_dir, inputs, spec: ran.append("inventory") or inventory,
+            lambda out_dir, inputs, spec, facing: ran.append("inventory") or inventory,
         )
 
     def test_it_refuses_tables_the_runes_have_outgrown(self, monkeypatch, tmp_path):
@@ -1232,6 +1425,73 @@ class TestGatesOnly:
         opened, closed = _phases(capsys.readouterr().out)
         assert opened == ["defect_gates", "run_manual_pin_gate", "kern_inventory_check"]
         assert set(opened) <= set(closed)
+
+    def test_the_position_check_is_handed_the_facing_pairs_of_the_pass_s_own_chain(
+        self, monkeypatch, tmp_path
+    ):
+        """The pass writes no inventory, so it holds the one on disk to the pairs its own glyph chain finds, named as the inventory names its sides."""
+        ran = self._reuse(monkeypatch, {})
+        self._build(monkeypatch, tmp_path, ran)
+        self._summary(tmp_path)
+        self._green(monkeypatch, tmp_path)
+        self._gates(monkeypatch, ran)
+        handed: list = []
+        monkeypatch.setattr(
+            run_build_gates,
+            "kern_inventory_check_failure",
+            lambda out_dir, inputs, spec, facing=None: handed.append(facing),
+        )
+        run_build_gates.run_gates_only(out_dir=tmp_path)
+        assert handed == [[("qsNo[loop entry=none]", "qsTea")]]
+
+    def test_a_gate_side_edit_saved_as_the_runes_load_earns_no_green(self, monkeypatch, tmp_path):
+        """The key is taken before the pass reads anything it covers, so an edit saved while the runes load is a key that moved, and no green is recorded for it."""
+        ran = self._reuse(monkeypatch, {})
+        self._build(monkeypatch, tmp_path, ran)
+        self._summary(tmp_path)
+        store = self._green(monkeypatch, tmp_path)
+        sources = _Sources(monkeypatch, **{ALLOW: "a1"})
+        sources.record(store)
+        green = store.read_bytes()
+        sources.lines[ALLOW] = "a2"
+        self._gates(monkeypatch, ran)
+        monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: sources.lines.update({ALLOW: "a3"}))
+        run_build_gates.run_gates_only(out_dir=tmp_path)
+        assert store.read_bytes() == green
+
+    @pytest.mark.parametrize("stop", ["defects", "pins", "inventory"])
+    def test_a_red_pass_whose_inputs_moved_leaves_the_green_it_began_over(self, monkeypatch, tmp_path, stop):
+        ran = self._reuse(monkeypatch, {})
+        self._build(monkeypatch, tmp_path, ran, fields=CONTACT_ERROR if stop == "defects" else None)
+        self._summary(tmp_path)
+        store = self._green(monkeypatch, tmp_path)
+        sources = _Sources(monkeypatch, **{ALLOW: "a1"})
+        sources.record(store)
+        green = store.read_bytes()
+        self._gates(
+            monkeypatch,
+            ran,
+            replayed=0 if stop == "pins" else 4,
+            inventory="1 kern inventory text(s) disagree" if stop == "inventory" else None,
+        )
+        monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: sources.lines.update({ALLOW: "a2"}))
+        with pytest.raises(SystemExit):
+            run_build_gates.run_gates_only(out_dir=tmp_path)
+        assert store.read_bytes() == green
+
+    def test_a_marked_green_earns_no_green_and_no_stage_a_record(self, monkeypatch, tmp_path, capsys):
+        """A run since the last green replaced that build's files, so the pass's gates pass over files no green vouches for: it says so and records neither."""
+        ran = self._reuse(monkeypatch, {})
+        self._build(monkeypatch, tmp_path, ran)
+        self._summary(tmp_path)
+        store = self._green(monkeypatch, tmp_path, files={ALLOW: "after"}, prior={ALLOW: "before"})
+        green_record.mark_artifacts_replaced(store)
+        marked = store.read_bytes()
+        self._gates(monkeypatch, ran)
+        run_build_gates.run_gates_only(out_dir=tmp_path)
+        assert store.read_bytes() == marked
+        assert fingerprint.read_stage_a(tmp_path) is None
+        assert "replaced that build's files" in capsys.readouterr().out
 
     @pytest.mark.parametrize("cycle", [False, True])
     def test_a_refused_pass_files_why_and_clears_a_matching_green_unless_a_cycle_owns_it(
@@ -1681,9 +1941,17 @@ class TestKernOnly:
                 "bold_font": str(out_dir / run_build.BOLD_FONT),
             }
             (out_dir / "pipeline_summary.json").write_text(json.dumps(summary))
+            (out_dir / run_build.after_tables_exec.READBACK_SUMMARY).write_text(
+                self._report(out_dir / "Senior-Regular.otf")
+            )
             return SimpleNamespace(summary=summary)
 
         monkeypatch.setattr(run_build, "_run_glyph_chain", chain)
+
+    def _report(self, font):
+        """The read-back report the build crate writes for a passing read-back of `font`."""
+        report = {"pass": True, "font": str(font), "checked": 3, "divergences": [], "divergence_count": 0}
+        return json.dumps(report, indent=2) + "\n"
 
     def _snapshot(self, out):
         return {path.name: path.read_bytes() for path in sorted(out.iterdir())}
@@ -1785,6 +2053,8 @@ class TestKernOnly:
         published = json.loads(files["pipeline"].read_text())
         assert published["font"] == str(out / "Senior-Regular.otf")
         assert published["bold_font"] == str(out / run_build.BOLD_FONT)
+        report = (out / run_build.after_tables_exec.READBACK_SUMMARY).read_text()
+        assert report == self._report(out / "Senior-Regular.otf")
         assert (out / fingerprint.STAGE_A_FILENAME).read_bytes() == record_bytes
         assert not run_build.kern_only_staging().exists()
         record = ac.read_green_record(store)
@@ -1841,9 +2111,265 @@ class TestKernOnly:
         out, _files, _store = self._world(monkeypatch, tmp_path)
         ran: list = []
         self._chain(monkeypatch, ran)
-        calls = iter([dict(STAGE_A), {**STAGE_A, "data": "edited mid-run"}])
-        monkeypatch.setattr(run_build.fingerprint, "stage_a", lambda repo_root: next(calls))
+        keys = iter(["fp-now", "fp-edited"])
+        monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: next(keys))
         before = self._snapshot(out)
         with pytest.raises(SystemExit, match="changed while --kern-only ran"):
             run_build.kern_only_run(started=time.perf_counter())
         assert self._snapshot(out) == before
+
+    def _edited(self, monkeypatch, tmp_path):
+        """The world of `_world` over sources a test edits: the green covers the kern line `k1`, and the line on disk is `k2`."""
+        out, files, store = self._world(monkeypatch, tmp_path)
+        sources = _Sources(monkeypatch, **{KERN: "k1"})
+        sources.record(store)
+        sources.lines[KERN] = "k2"
+        return out, files, store, sources
+
+    def test_a_kern_edit_saved_as_the_runes_load_publishes_nothing(self, monkeypatch, tmp_path):
+        """The key is taken before the runes are loaded, so an edit saved while they load, which the font may lack, stops the pass: it names the edit, publishes nothing and records no green for it."""
+        out, _files, store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        monkeypatch.setattr(run_build, "load_default_spec", lambda: sources.lines.update({KERN: "k3"}))
+        before = self._snapshot(out), store.read_bytes()
+        with pytest.raises(SystemExit, match=f"changed while --kern-only ran \\({KERN}\\)"):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert (self._snapshot(out), store.read_bytes()) == before
+        assert [check["status"] for check in _checks()] == [ct.OVERTAKEN_STATUS]
+
+    def test_a_kern_edit_put_back_during_the_position_check_publishes_nothing(self, monkeypatch, tmp_path):
+        """With the edit put back, the sources are the green's again, and the build on disk is the green's: publishing the edit's font would leave it under a green that matches."""
+        out, _files, store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        monkeypatch.setattr(
+            run_build_gates,
+            "kern_inventory_check_failure",
+            lambda out_dir, inputs, spec: sources.lines.update({KERN: "k1"}),
+        )
+        before = self._snapshot(out), store.read_bytes()
+        with pytest.raises(SystemExit, match="changed while --kern-only ran"):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert (self._snapshot(out), store.read_bytes()) == before
+        record = ac.read_green_record(store)
+        assert record is not None and record["fingerprint"] == sources.key()
+
+    def test_a_kern_edit_put_back_after_the_publish_leaves_no_green_over_its_font(
+        self, monkeypatch, tmp_path
+    ):
+        out, _files, store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        publish = run_build._publish_kern_only
+
+        def published(staging, summary):
+            after = publish(staging, summary)
+            sources.lines[KERN] = "k1"
+            return after
+
+        monkeypatch.setattr(run_build, "_publish_kern_only", published)
+        run_build.kern_only_run(started=time.perf_counter())
+        assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
+        record = ac.read_green_record(store)
+        assert record is not None and record["fingerprint"] != sources.key()
+        assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+
+    def _rejected(self, monkeypatch):
+        """Has the stubbed chain's summary name a contact the defect gate found."""
+        chain = run_build._run_glyph_chain
+
+        def rejected(*args, **named):
+            ran = chain(*args, **named)
+            ran.summary.update(CONTACT_ERROR)
+            return ran
+
+        monkeypatch.setattr(run_build, "_run_glyph_chain", rejected)
+
+    @pytest.mark.parametrize("cycle", [False, True])
+    def test_a_kern_edit_the_defect_gate_rejects_is_published_with_the_old_green_unusable(
+        self, monkeypatch, tmp_path, cycle
+    ):
+        """The rejected font is on disk to look at, as a full build leaves one, and the green the last passing build earned no longer matches once the edit is put back, by hand or in a cycle's child: the next pass is a kern-only rebuild, which writes that build's font back and records the green again."""
+        out, files, store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        passing = run_build._run_glyph_chain
+        self._rejected(monkeypatch)
+        if cycle:
+            monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
+        with pytest.raises(SystemExit, match="E-CONTACT"):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
+        assert json.loads(files["pipeline"].read_text())["defect_errors"] == CONTACT_ERROR["defect_errors"]
+        assert fingerprint.read_stage_a(out) == STAGE_A
+        record = ac.read_green_record(store)
+        assert ac.kern_only_rebuild(record, dict(sources.lines)) == [KERN]
+        sources.lines[KERN] = "k1"
+        assert record is not None and record["fingerprint"] != sources.key()
+        assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+        monkeypatch.delenv(ct.CYCLE_RUN_ENV, raising=False)
+        monkeypatch.setattr(run_build, "_run_glyph_chain", passing)
+        run_build.kern_only_run(started=time.perf_counter())
+        record = ac.read_green_record(store)
+        assert record is not None and record["fingerprint"] == sources.key()
+
+    def test_a_pass_that_changes_no_file_leaves_the_green_as_it_was(self, monkeypatch, tmp_path):
+        """A second pass over the sources of a kern-only green writes the same bytes, so the green still describes them and the next cycle still skips."""
+        _out, _files, store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        run_build.kern_only_run(started=time.perf_counter())
+        green = store.read_bytes()
+        monkeypatch.setattr(
+            green_record,
+            "mark_artifacts_replaced",
+            lambda path: pytest.fail("marked a green that still holds"),
+        )
+        run_build.kern_only_run(started=time.perf_counter())
+        assert store.read_bytes() == green
+        record = ac.read_green_record(store)
+        assert record is not None and record["fingerprint"] == sources.key()
+
+    @pytest.mark.parametrize("why", ["edited", "overtaken"])
+    def test_a_stopped_pass_leaves_the_marked_green_it_was_restoring(self, monkeypatch, tmp_path, why):
+        """With a rejected edit put back, the pass's key is the marked green's own. Kerning edited again while the pass runs, or a full build that has begun, stops it before it publishes, and neither says anything against that green: the record stays, so the next pass over a kern edit is a kern-only rebuild again."""
+        out, _files, store, sources = self._edited(monkeypatch, tmp_path)
+        green_record.mark_artifacts_replaced(store)
+        marked = store.read_bytes()
+        sources.lines[KERN] = "k1"
+        self._chain(monkeypatch, [])
+
+        def moved(out_dir, inputs, spec):
+            if why == "edited":
+                sources.lines[KERN] = "k3"
+            else:
+                (out / fingerprint.STAGE_A_FILENAME).unlink()
+
+        monkeypatch.setattr(run_build_gates, "kern_inventory_check_failure", moved)
+        with pytest.raises(SystemExit, match="while --kern-only ran"):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert store.read_bytes() == marked
+        assert [check["status"] for check in _checks()] == [ct.OVERTAKEN_STATUS]
+        expected = [KERN] if why == "edited" else []
+        assert ac.kern_only_rebuild(ac.read_green_record(store), dict(sources.lines)) == expected
+
+    def test_the_green_is_marked_before_the_first_file_is_replaced(self, monkeypatch, tmp_path):
+        """A pass killed between two of its files leaves a green that no longer matches, whichever file it had reached."""
+        _out, _files, store, _sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+
+        def killed(*args, **named):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(run_build.output_sink, "replace_output", killed)
+        with pytest.raises(KeyboardInterrupt):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert green_record.artifacts_replaced(ac.read_green_record(store))
+
+    def test_a_pass_whose_only_change_is_the_summary_marks_the_green(self, monkeypatch, tmp_path):
+        """The skip evaluates the gate from the summary on disk, so a green over the same font with another summary is not the one that build earned."""
+        out, _files, store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        run_build.kern_only_run(started=time.perf_counter())
+        font = (out / "Senior-Regular.otf").stat().st_ino
+        green = sources.key()
+        sources.lines[KERN] = "k3"
+        self._rejected(monkeypatch)
+        with pytest.raises(SystemExit, match="E-CONTACT"):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert (out / "Senior-Regular.otf").stat().st_ino == font
+        record = ac.read_green_record(store)
+        assert record is not None and record.get(green_record.REPLACED_KEY) == green
+
+    @pytest.mark.parametrize("contended", [False, True])
+    def test_a_pass_says_so_in_one_line_when_it_waits_for_another(
+        self, monkeypatch, tmp_path, capsys, contended
+    ):
+        out, _files, _store, _sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        lock = run_build.kern_only_staging().parent / "publish.lock"
+        lock.parent.mkdir()
+        flock = fcntl.flock
+        with lock.open("a") as other:
+            if contended:
+                flock(other, fcntl.LOCK_EX)
+
+            def released_once_it_waits(held, operation):
+                if operation == fcntl.LOCK_EX:
+                    flock(other, fcntl.LOCK_UN)
+                flock(held, operation)
+
+            monkeypatch.setattr(run_build.fcntl, "flock", released_once_it_waits)
+            run_build.kern_only_run(started=time.perf_counter())
+        assert capsys.readouterr().out.count("waiting for another run") == int(contended)
+        assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
+
+    def test_two_passes_that_overlap_stage_apart(self, monkeypatch, tmp_path):
+        """A pass that starts while another's chain has written its files leaves them alone, so each publishes only what its own chain wrote and its own checks passed; what a pass whose process has ended left is deleted."""
+        out, _files, _store, _sources = self._edited(monkeypatch, tmp_path)
+        ran: list = []
+        self._chain(monkeypatch, ran)
+        chain = run_build._run_glyph_chain
+        pid = os.getpid()
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        left = run_build.kern_only_staging().with_name(str(ended.pid))
+        left.mkdir(parents=True)
+
+        def overlapped(*args, **named):
+            answer = chain(*args, **named)
+            if len(ran) == 1:
+                staged = self._snapshot(ran[0])
+                monkeypatch.setattr(os, "getpid", os.getppid)
+                run_build.kern_only_run(started=time.perf_counter())
+                monkeypatch.setattr(os, "getpid", lambda: pid)
+                assert self._snapshot(ran[0]) == staged
+            return answer
+
+        monkeypatch.setattr(run_build, "_run_glyph_chain", overlapped)
+        run_build.kern_only_run(started=time.perf_counter())
+        assert len(ran) == 2 and ran[0] != ran[1]
+        assert not left.exists()
+        assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
+
+    def test_a_pass_looks_at_the_sources_and_publishes_under_one_lock(self, monkeypatch, tmp_path):
+        """From its last look at the key until its green is settled, a pass holds the lock every kern-only pass publishes under, so another cannot publish in between."""
+        _out, _files, _store, sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        lock = run_build.kern_only_staging().parent / "publish.lock"
+
+        def held():
+            if not lock.exists():
+                return False
+            with lock.open("a") as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+            return False
+
+        seen: list[tuple[str, bool]] = []
+        publish, settle = run_build._publish_kern_only, run_build_gates._settle_green
+        monkeypatch.setattr(
+            ac, "run_build_skip_fingerprint", lambda root=None: seen.append(("key", held())) or sources.key()
+        )
+        monkeypatch.setattr(
+            run_build, "_publish_kern_only", lambda *args: seen.append(("publish", held())) or publish(*args)
+        )
+        monkeypatch.setattr(
+            run_build_gates,
+            "_settle_green",
+            lambda *args, **named: seen.append(("settle", held())) or settle(*args, **named),
+        )
+        run_build.kern_only_run(started=time.perf_counter())
+        assert seen == [("key", False), ("key", True), ("publish", True), ("settle", True), ("key", True)]
+        assert not held()
+
+    def test_a_pass_that_finds_the_stage_a_record_gone_publishes_nothing(self, monkeypatch, tmp_path):
+        """A full build deletes the Stage A record before its first write, so a kern-only pass that finds it gone after its chain has run was overtaken by one, and leaves the build directory to it."""
+        out, _files, _store, _sources = self._edited(monkeypatch, tmp_path)
+        self._chain(monkeypatch, [])
+        monkeypatch.setattr(
+            run_build_gates,
+            "kern_inventory_check_failure",
+            lambda out_dir, inputs, spec: (out / fingerprint.STAGE_A_FILENAME).unlink(),
+        )
+        with pytest.raises(SystemExit, match="another run_build has written there"):
+            run_build.kern_only_run(started=time.perf_counter())
+        assert (out / "Senior-Regular.otf").read_bytes() == b"old font"
