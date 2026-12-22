@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_the_refusal_says_what_an_exception_drops",
+ "omissions": false
+}

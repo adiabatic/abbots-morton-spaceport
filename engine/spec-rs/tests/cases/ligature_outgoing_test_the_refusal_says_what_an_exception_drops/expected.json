@@ -1,0 +1,15 @@
+{
+ "warnings": [],
+ "error": {
+  "kind": "SpecError",
+  "message": "runes/qsDay_qsIt.yaml:29 at policy.refuse[0]: this record can change where qsDay_qsIt.sole joins the next letter depending on the letter before it, and the check that the ligature joins as its last letter does never sees a letter there: condition it on the right alone, or name surface.exits.baseline and surface.unlocks.ss04.baseline under stances.sole.outgoing.exceptions with the reason. The exception also drops what the stance takes from qsIt.sole there, so other joins can change unless you copy its toward: list into stances.sole.surface.exits.baseline and its ss04 unlock of baseline into stances.sole.surface.unlocks",
+  "issues": [
+   {
+    "file": "runes/qsDay_qsIt.yaml",
+    "path": "policy.refuse[0]",
+    "line": 29,
+    "message": "this record can change where qsDay_qsIt.sole joins the next letter depending on the letter before it, and the check that the ligature joins as its last letter does never sees a letter there: condition it on the right alone, or name surface.exits.baseline and surface.unlocks.ss04.baseline under stances.sole.outgoing.exceptions with the reason. The exception also drops what the stance takes from qsIt.sole there, so other joins can change unless you copy its toward: list into stances.sole.surface.exits.baseline and its ss04 unlock of baseline into stances.sole.surface.unlocks"
+   }
+  ]
+ }
+}

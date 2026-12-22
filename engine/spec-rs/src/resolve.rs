@@ -755,6 +755,7 @@ impl Inheritance<'_> {
                     ..value.clone()
                 }
             };
+            let mut kept: Vec<Kept> = Vec::new();
             let mut exits = stance.surface.exits.clone();
             let raw_exits = get(raw, "surface").and_then(|surface| get(surface, "exits"));
             for (height, row) in source.surface.exits.iter() {
@@ -766,6 +767,15 @@ impl Inheritance<'_> {
                     context.error(&path, format!("preserved outgoing join loses {key}; declare ligature-local geometry or an explicit exception"));
                     continue;
                 };
+                kept.push(Kept {
+                    height: height.to_string(),
+                    key: key.clone(),
+                    copied: (!row.scope.is_empty()).then(|| {
+                        format!(
+                            "its toward: list into stances.{stance_name}.surface.exits.{height}"
+                        )
+                    }),
+                });
                 let scope: Vec<Condition> = row
                     .scope
                     .iter()
@@ -794,6 +804,16 @@ impl Inheritance<'_> {
                 }
                 let key = format!("surface.unlocks.{}.{height}", unlock.feature);
                 if !excepted(&key, &mut used) {
+                    if !kept.iter().any(|exit| exit.key == key) {
+                        kept.push(Kept {
+                            height: height.clone(),
+                            copied: Some(format!(
+                                "its {} unlock of {height} into stances.{stance_name}.surface.unlocks",
+                                unlock.feature
+                            )),
+                            key,
+                        });
+                    }
                     let when = unlock
                         .when
                         .as_ref()
@@ -804,6 +824,18 @@ impl Inheritance<'_> {
                     });
                 }
             }
+            let replacing: Vec<(&str, &str)> = replacements
+                .iter()
+                .filter_map(|(_, replacement)| parse_replacement(replacement.as_str()?))
+                .collect();
+            refuse_unseen_conditions(
+                context,
+                rune,
+                (stance_name, stance),
+                &format!("{}.{source_name}", source_rune.name),
+                &kept,
+                &replacing,
+            );
             for kind in RECORD_KINDS {
                 for (index, record) in source_rune.policy.records(kind).iter().enumerate() {
                     let Some(projected) = outgoing_policy_record(record, source, stance_name)
@@ -996,6 +1028,149 @@ fn refuse_positions(
         );
     }
     refused
+}
+
+/// An exit a ligature stance inherits: its height, the path an exception names it by, and what the stance has to copy from the trailing component where it excepts the exit and is still to join as before, `None` for an exit row with no `toward:`.
+struct Kept {
+    height: String,
+    key: String,
+    copied: Option<String>,
+}
+
+/// Each state a record asks of the stance's left side, wherever it writes one: a height, `none`, or `live` for any join.
+fn entries_named(record: &PolicyRecord) -> Vec<&str> {
+    let mut named: Vec<&str> = [&record.when.self_entry, &record.entry]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    named.extend(
+        [&record.cell, &record.over]
+            .into_iter()
+            .flatten()
+            .filter_map(|pattern| pattern.get("entry"))
+            .map(String::as_str),
+    );
+    named.extend(picked(record, "entry"));
+    named
+}
+
+/// The value a resolve's `pick:` gives `field`, when it is text.
+fn picked<'a>(record: &'a PolicyRecord, field: &str) -> Option<&'a str> {
+    let pick = record.pick.as_ref()?;
+    pick.iter()
+        .find(|(name, _)| name == field)
+        .and_then(|(_, value)| value.as_str())
+}
+
+/// Whether `stance` can be joined on its left as `entry` asks, by an entry row or an unlock of one.
+fn enters(stance: &Stance, entry: &str) -> bool {
+    let unlocked = || {
+        stance
+            .surface
+            .unlocks
+            .iter()
+            .filter_map(|unlock| unlock.entry.as_deref())
+    };
+    match entry {
+        "none" => true,
+        "live" => stance.surface.entries.keys().next().is_some() || unlocked().next().is_some(),
+        height => {
+            stance.surface.entries.get(height).is_some() || unlocked().any(|held| held == height)
+        }
+    }
+}
+
+/// Whether a record applies only after a letter, or only where the stance is joined on its left. The ligature outgoing check settles a stance after each boundary, with nothing joining it there, so it never sees such a record apply. It does see every word position, since a letter after the namer dot is medial or final.
+fn waits_for_a_left_letter(record: &PolicyRecord) -> bool {
+    record
+        .when
+        .left
+        .as_ref()
+        .is_some_and(|left| left.is_token.is_none())
+        || entries_named(record).iter().any(|entry| *entry != "none")
+}
+
+/// Whether a refuse, prefer or resolve record can take a join from the exit at `height` or give it one: every exit for a refusal that names neither side, for a preference that outranks whatever it does not name, and for a resolve, whose pick stands against every other exit; otherwise the exits it names.
+fn moves_exit(record: &PolicyRecord, height: &str) -> bool {
+    let exit = |side: &Option<OrderedMap<String>>| {
+        side.as_ref()
+            .and_then(|pattern| pattern.get("exit"))
+            .map(|exit| exit == height)
+    };
+    match record.kind.as_str() {
+        "refuse" => match &record.exit {
+            Some(exit) => exit == height,
+            None => record.entry.is_none(),
+        },
+        "prefer" => match (exit(&record.cell), exit(&record.over)) {
+            (None, None) => false,
+            (Some(cell), Some(over)) => cell || over,
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+/// Refuses each of a ligature's own refuse, prefer and resolve records that can move a join at an exit `stance` inherits from `source`, but only after some letter: the ligature outgoing check would pass it unseen ([`waits_for_a_left_letter`]). It passes over a record that cannot apply to the stance, which names another stance or an entry this one lacks, and one that `replacing` names by its kind and id: that is a declared replacement, and the check puts it in both versions it compares. A stance that excepts the exit answers for its joins itself, so the exit is not in `kept`.
+fn refuse_unseen_conditions(
+    context: &FileContext,
+    rune: &Rune,
+    (stance_name, stance): (&str, &Stance),
+    source: &str,
+    kept: &[Kept],
+    replacing: &[(&str, &str)],
+) {
+    for kind in ["refuse", "prefer", "resolve"] {
+        for (index, record) in rune.policy.records(kind).iter().enumerate() {
+            let declared = record
+                .id
+                .as_deref()
+                .is_some_and(|id| replacing.contains(&(kind, id)));
+            let elsewhere = record
+                .stance
+                .as_deref()
+                .or_else(|| picked(record, "stance"))
+                .is_some_and(|name| name != stance_name);
+            if declared
+                || elsewhere
+                || !entries_named(record)
+                    .iter()
+                    .all(|entry| enters(stance, entry))
+                || !waits_for_a_left_letter(record)
+            {
+                continue;
+            }
+            let moved: Vec<&Kept> = kept
+                .iter()
+                .filter(|exit| moves_exit(record, &exit.height))
+                .collect();
+            if moved.is_empty() {
+                continue;
+            }
+            let keys: Vec<&str> = moved.iter().map(|exit| exit.key.as_str()).collect();
+            let copied: Vec<&str> = moved
+                .iter()
+                .filter_map(|exit| exit.copied.as_deref())
+                .collect();
+            let copy = if copied.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ". The exception also drops what the stance takes from {source} there, so other joins can change unless you copy {}",
+                    copied.join(" and ")
+                )
+            };
+            context.error(
+                &format!("policy.{kind}[{index}]"),
+                format!(
+                    "this record can change where {}.{stance_name} joins the next letter depending on the letter before it, and the check that the ligature joins as its last letter does never sees a letter there: condition it on the right alone, or name {} under stances.{stance_name}.outgoing.exceptions with the reason{copy}",
+                    rune.name,
+                    keys.join(" and ")
+                ),
+            );
+        }
+    }
 }
 
 /// Ligature outgoing inheritance: each ligature stance takes its trailing component's outgoing records, less the exceptions its `outgoing:` declaration names, and records the trailing stance its kern records come from.

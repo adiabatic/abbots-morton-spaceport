@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_a_declared_replacement_may_wait_for_a_letter",
+ "omissions": false
+}

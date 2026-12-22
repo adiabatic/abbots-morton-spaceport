@@ -269,7 +269,9 @@ def test_bitmap_policy_requires_exception_and_local_binding(tmp_path, runes):
     local["stances"]["sole"]["bitmaps"] = {"shortened": {"bitmap": ["## "] * 6}}
     local["policy"] = deepcopy(source["policy"])
     _error(tmp_path, runes, "needs a replacements entry")
-    local["stances"]["sole"]["outgoing"]["replacements"] = {"policy.contract.source-rule": "policy.contract.source-rule"}
+    local["stances"]["sole"]["outgoing"]["replacements"] = {
+        "policy.contract.source-rule": "policy.contract.source-rule"
+    }
     spec = _load(tmp_path, runes)
     assert len(spec.runes["qsDay_qsIt"].policy.contract) == 1
     assert spec.runes["qsDay_qsIt"].stances["sole"].bitmaps["shortened"].rows == ("## ",) * 6
@@ -407,6 +409,113 @@ def test_an_absent_trailing_component_requires_a_full_stance_exception(tmp_path,
     }
     spec = _load(tmp_path, runes)
     assert spec.runes["qsDay_qsIt"].stances["sole"].surface.exits["baseline"].x == 3
+
+
+RESOLVE = {"against": {"rune": "qsIt", "id": "yields"}, "pick": {"exit": "none"}, "why": "A reason."}
+
+
+def _local_record(runes: dict, kind: str, record: dict) -> dict:
+    """Give the ligature one record of its own, before ·Day and whatever `record` adds, and return its stance."""
+    local = {**record, "when": {"right": {"family": "qsDay"}, **record.get("when", {})}}
+    runes["qsDay_qsIt"]["policy"] = {kind: [local]}
+    runes["qsIt"]["policy"] = {
+        "prefer": [{"id": "yields", "cell": {"entry": "baseline"}, "over": {"entry": "none"}}]
+    }
+    return runes["qsDay_qsIt"]["stances"]["sole"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "record"),
+    [
+        ("refuse", {"exit": "baseline", "when": {"left": {"family": "qsMay"}}}),
+        ("refuse", {"when": {"left": {"family": "qsMay"}}}),
+        ("refuse", {"exit": "baseline", "when": {"self": {"entry": "live"}}}),
+        ("refuse", {"entry": "baseline", "exit": "baseline"}),
+        (
+            "prefer",
+            {
+                "cell": {"exit": "none"},
+                "over": {"exit": "baseline"},
+                "when": {"left": {"class": "can-enter-at-baseline"}},
+            },
+        ),
+        ("prefer", {"cell": {"entry": "baseline", "exit": "none"}}),
+        ("resolve", {**RESOLVE, "when": {"left": {"family": "qsMay"}}}),
+        ("resolve", {**RESOLVE, "pick": {"entry": "baseline"}}),
+    ],
+)
+def test_a_local_record_that_moves_an_inherited_join_only_after_a_letter_is_refused(
+    tmp_path, runes, kind, record
+):
+    stance = _local_record(runes, kind, record)
+    _error(tmp_path, runes, "name surface.exits.baseline under stances.sole.outgoing.exceptions")
+    stance["outgoing"] = {"exceptions": {"surface.exits.baseline": "The ligature has its own exit."}}
+    _load(tmp_path, runes)
+
+
+@pytest.mark.parametrize(
+    ("kind", "record"),
+    [
+        ("refuse", {"exit": "baseline", "when": {"left": {"is": "boundary"}}}),
+        ("refuse", {"exit": "baseline", "when": {"self": {"entry": "none"}}}),
+        ("refuse", {"entry": "baseline", "when": {"left": {"family": "qsMay"}}}),
+        ("prefer", {"cell": {"exit": "none"}, "over": {"entry": "x-height", "exit": "baseline"}}),
+        ("contract", {"exit": "baseline", "by": 1, "when": {"left": {"family": "qsMay"}}}),
+        ("resolve", {**RESOLVE, "when": {"left": {"is": "boundary"}}}),
+    ],
+)
+def test_a_local_record_the_check_sees_or_that_moves_no_exit_loads(tmp_path, runes, kind, record):
+    """A record that applies after a boundary is one the ligature outgoing check settles; a refused entry and a shorter join change no exit's height, and a preference over an entry the stance lacks never applies to it."""
+    _local_record(runes, kind, record)
+    _load(tmp_path, runes)
+
+
+def test_a_record_is_not_held_to_a_stance_that_lacks_its_entry(tmp_path, runes):
+    """The refusal names no stance and only ·Day+It's `half` has the entry it names, so it is judged for `half`, whose exit is excepted, and not for `full`, which keeps its exit."""
+    ligature = runes["qsDay_qsIt"]
+    half = _local_record(runes, "refuse", {"entry": "baseline", "exit": "baseline"})
+    full = deepcopy(half)
+    full["surface"]["entries"] = {}
+    ligature["stances"] = {"full": full, "half": half}
+    _error(tmp_path, runes, "where qsDay_qsIt.half joins the next letter")
+    half["outgoing"] = {"exceptions": {"surface.exits.baseline": "The ligature has its own exit."}}
+    _load(tmp_path, runes)
+    full["surface"]["unlocks"] = [{"feature": "ss04", "entry": "baseline"}]
+    _error(tmp_path, runes, "where qsDay_qsIt.full joins the next letter")
+
+
+def test_a_declared_replacement_may_wait_for_a_letter(tmp_path, runes):
+    """The check holds the ligature to its declared replacement, so one that applies only after some letter is in both versions it compares; the same record without the declaration is refused."""
+    declaration = _replacement(runes)
+    (local,) = runes["qsDay_qsIt"]["policy"]["refuse"]
+    local["when"]["left"] = {"family": "qsMay"}
+    _load(tmp_path, runes)
+    del declaration["replacements"]
+    _error(tmp_path, runes, "name surface.exits.baseline under stances.sole.outgoing.exceptions")
+
+
+def test_the_refusal_says_what_an_exception_drops(tmp_path, runes):
+    """An excepted exit loses its last letter's `toward:` and an excepted unlock goes altogether, so the message says to copy them; a stance that copies the list joins the letters it did."""
+    source = runes["qsIt"]["stances"]["sole"]["surface"]
+    source["exits"]["baseline"]["toward"] = [{"family": "qsMay"}]
+    source["unlocks"] = [{"feature": "ss04", "exit": "baseline"}]
+    stance = _local_record(runes, "refuse", {"exit": "baseline", "when": {"left": {"family": "qsMay"}}})
+    _error(
+        tmp_path,
+        runes,
+        "name surface.exits.baseline and surface.unlocks.ss04.baseline under stances.sole.outgoing.exceptions with the reason. The exception also drops what the stance takes from qsIt.sole there, so other joins can change unless you copy its toward: list into stances.sole.surface.exits.baseline and its ss04 unlock of baseline into stances.sole.surface.unlocks",
+    )
+    stance["outgoing"] = {
+        "exceptions": {
+            "surface.exits.baseline": "The ligature has its own exit.",
+            "surface.unlocks.ss04.baseline": "The ligature has its own unlock.",
+        }
+    }
+    stance["surface"]["unlocks"] = deepcopy(source["unlocks"])
+    stance["surface"]["exits"]["baseline"]["toward"] = deepcopy(source["exits"]["baseline"]["toward"])
+    surface = _load(tmp_path, runes).runes["qsDay_qsIt"].stances["sole"].surface
+    assert surface.exits["baseline"].scope == (model.Condition(family=("qsMay",)),)
+    assert len(surface.unlocks) == 1
 
 
 def test_full_stance_exception_keeps_local_policy_and_scope(tmp_path, runes):

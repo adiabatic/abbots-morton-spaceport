@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_a_local_record_that_moves_an_inherited_join_only_after_a_letter_is_refused",
+ "omissions": false
+}
