@@ -4,11 +4,11 @@
 //!
 //! **The document.** Its keys, in this order:
 //!
-//! - `format`, `stamp` (`tables`, `manual`), `ink_x` (the blank pixels left of a glyph's drawing, `geometry.INK_X_OFFSET`), and `configs`, which other entries name by index.
+//! - `format`, `stamp` (`tables`, `manual`), `ink_x` (the blank pixels left of a glyph's drawing, `geometry.INK_X_OFFSET`), and `configs`, which other entries name by index: the collection's configurations without the table [`crate::every_set::TOKEN`], which is none, and then each combination of the stylistic sets a text settles under ([`crate::kern_ladder::combinations`]), as `+` joins their names.
 //! - `runes`: every rune in code-point order with each ligature after its lead ([`crate::kern_pairs::rune_order_key`]), the grid's order, each with its `name`, its `label` in letter-name notation ([`rune_label`]) and its `letters`, then the kern glyphs in the registry's order, each with `glyph` true, its glyph `name`, the character it is typed with as its `label` ([`glyph_label`]), and that character's code point as its `letters`.
 //! - `glyphs`: every minted cell's glyph and the overlay's source cells: `name`, `rune` (an index), `rows` (the bitmap, top row first), `y` (the bottom row's glyph-space y) and `adv` (the compiled advance in pixels).
 //! - `sides`: every side of every rune ([`crate::kern_sides::Side`]): its `facing`, `name`, `rune`, the own-side keys `stance`, `state` and `bitmap` that name it, `mixed`, and its `cells` as glyph indexes.
-//! - `pairs`: the facing pairs in `kern.tsv` order: `lead` and `follow` (side indexes), `configs`, `reach` (some of `word`, `zwnj` and `ss10`: a break mid-word, a break across a ZWNJ, the overlay), `members` (the count of member cell pairs), `member` (the member the witness shows, or the first one), `witness` and `at`, the text and the gap in it, both null for a pair with no witness text, and, for a pair with a `mixed` side, `drawings`: one member for each distinct pair of facing edges among its members ([`distinct_drawings`]), so the view can draw each and measure the closest ink over all of them.
+//! - `pairs`: the facing pairs in `kern.tsv` order: `lead` and `follow` (side indexes), `configs` (the configurations that reach the pair, and the combination of sets its witness text settles under when it settles under one; empty for a pair only combinations reach that has no witness text), `reach` (some of `word`, `zwnj` and `ss10`: a break mid-word, a break across a ZWNJ, the overlay), `members` (the count of member cell pairs), `member` (the member the witness shows, or the first one), `witness` and `at`, the text and the gap in it, both null for a pair with no witness text, and, for a pair with a `mixed` side, `drawings`: one member for each distinct pair of facing edges among its members ([`distinct_drawings`]), so the view can draw each and measure the closest ink over all of them.
 //! - `joined`: the joined groups, the join rows of one stance of the leading rune and one of the following rune at one height ([`crate::kern_ladder::JoinedGroup`]), with the same `configs`, `members`, `member`, `witness` and `at`.
 //! - `texts`: `cp` (the code points), `config`, `glyphs` (glyph indexes, the letters and the kern glyphs), `x` (each glyph's pen position in pixels), `gaps` (for each gap between two glyphs, the facing pair at a break and -1 at a join), `joins` (for each gap, the joined group at a join and null at a break), `zwnj` (the gaps that hold a ZWNJ), `manual`, and `notation` (letter-name notation with `data-expect`'s connectors, [`text_notation`]).
 //! - `rune_pairs`: every rune pair with a facing pair or a joined group: `lead` and `follow` (rune indexes), `pairs`, `rep` (the representative facing pair, null with none), `rep_member` (the two glyphs the two letters settle to alone where they break, or else the representative's `member`; null with no representative), `joined`, and `manual` (the Manual texts in which the two runes meet).
@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::emit::escape_raw_into;
+use crate::every_set;
 use crate::hash::HashMap;
 use crate::index::SpecIndex;
 use crate::kern_breaks::REACHES;
@@ -272,6 +273,64 @@ struct Entry {
     manual: Vec<usize>,
 }
 
+/// The document's `configs`, and where each configuration and combination of the ladder's stands among them.
+struct ConfigNames<'a> {
+    names: Vec<&'a str>,
+    /// By the ladder's index: `None` for the table [`every_set::TOKEN`], and for a combination no text settles under.
+    places: Vec<Option<usize>>,
+    /// The witness texts' indexes, as the ladder counts them.
+    texts: Vec<usize>,
+    configs: usize,
+}
+
+impl<'a> ConfigNames<'a> {
+    fn new(ladder: &'a Ladder<'_>, witnesses: &'a Witnesses) -> Self {
+        let configs = ladder.configs.len();
+        let texts: Vec<usize> = witnesses.texts.iter().map(|text| text.config).collect();
+        let mut names: Vec<&str> = Vec::new();
+        let mut places = Vec::new();
+        for (at, name) in ladder
+            .configs
+            .iter()
+            .chain(&witnesses.combinations)
+            .enumerate()
+        {
+            let listed = if at < configs {
+                name != every_set::TOKEN
+            } else {
+                texts.contains(&at)
+            };
+            places.push(listed.then_some(names.len()));
+            if listed {
+                names.push(name);
+            }
+        }
+        Self {
+            names,
+            places,
+            texts,
+            configs,
+        }
+    }
+
+    fn of(&self, config: usize) -> usize {
+        self.places[config].expect("no text settles under the table for every combination of sets")
+    }
+
+    /// What a pair or a joined group the ladder's `configs` reach lists: those that are configurations, and the combination `witness` settles under when it settles under one.
+    fn reached(&self, configs: &[usize], witness: Option<usize>) -> Vec<usize> {
+        let combination = witness
+            .map(|text| self.texts[text])
+            .filter(|config| *config >= self.configs);
+        configs
+            .iter()
+            .copied()
+            .chain(combination)
+            .filter_map(|config| self.places[config])
+            .collect()
+    }
+}
+
 /// The document's bytes with the file's trailing newline, laid out as the module doc says, over the ladder's inputs and the witnesses it found.
 pub fn inventory_document(
     ladder: &Ladder<'_>,
@@ -389,6 +448,7 @@ pub fn inventory_document(
             optional_int(out, at);
         };
 
+    let names = ConfigNames::new(ladder, witnesses);
     let mut pairs_json = String::with_capacity(ladder.resolution.pairs.len() * 96);
     let mut pair_members: Vec<[usize; 2]> = Vec::with_capacity(ladder.resolution.pairs.len());
     for (position, pair) in ladder.resolution.pairs.iter().enumerate() {
@@ -404,7 +464,7 @@ pub fn inventory_document(
         key(&mut pairs_json, "follow", false);
         let _ = write!(pairs_json, "{}", side_index[&pair.following]);
         key(&mut pairs_json, "configs", false);
-        ints(&mut pairs_json, &pair.configs);
+        ints(&mut pairs_json, names.reached(&pair.configs, witness));
         key(&mut pairs_json, "reach", false);
         pairs_json.push('[');
         let mut first = true;
@@ -455,7 +515,7 @@ pub fn inventory_document(
         key(&mut joined_json, "height", false);
         escape_raw_into(&mut joined_json, &group.height);
         key(&mut joined_json, "configs", false);
-        ints(&mut joined_json, &group.configs);
+        ints(&mut joined_json, names.reached(&group.configs, witness));
         key(&mut joined_json, "members", false);
         let _ = write!(joined_json, "{}", group.members.len());
         write_witness(&mut joined_json, member, witness, at);
@@ -523,7 +583,7 @@ pub fn inventory_document(
         key(&mut texts_json, "cp", true);
         ints(&mut texts_json, &text.codepoints);
         key(&mut texts_json, "config", false);
-        let _ = write!(texts_json, "{}", text.config);
+        let _ = write!(texts_json, "{}", names.of(text.config));
         key(&mut texts_json, "glyphs", false);
         ints(&mut texts_json, &glyphs);
         key(&mut texts_json, "x", false);
@@ -740,7 +800,7 @@ pub fn inventory_document(
     let _ = write!(out, "{INK_X_OFFSET}");
     key(&mut out, "configs", false);
     out.push('[');
-    for (position, config) in ladder.configs.iter().enumerate() {
+    for (position, config) in names.names.iter().enumerate() {
         if position > 0 {
             out.push(',');
         }
@@ -1002,5 +1062,37 @@ mod tests {
         let texts = value["texts"].as_array().expect("texts");
         assert_eq!(texts[0]["cp"], serde_json::json!([NO_CP, TEA_CP]));
         assert_eq!(texts[0]["manual"], true);
+    }
+
+    /// The table for every combination of the stylistic sets is named nowhere in the document. A pair or a join only combinations reach lists the one its witness settles under, after the overlays that reach it, and none without a witness; the document's `configs` end with the combinations some text settles under.
+    #[test]
+    fn what_only_a_combination_reaches_names_the_one_its_witness_settles_under() {
+        let world = World::with_every_set();
+        let document = |stand: &mut ByConfig| -> serde_json::Value {
+            let document = world.with(|ladder, cells| {
+                let witnesses = find_witnesses(ladder, cells, stand).expect("witnesses");
+                inventory_document(ladder, cells, &witnesses).expect("a document")
+            });
+            assert!(!document.contains("every-set"));
+            serde_json::from_str(&document).expect("JSON")
+        };
+        let found = document(&mut by_combination());
+        assert_eq!(
+            found["configs"],
+            serde_json::json!(["default", "ss10", "ss12", "ss05", "ss03+ss05"])
+        );
+        assert_eq!(found["pairs"][4]["configs"], serde_json::json!([4]));
+        assert_eq!(found["joined"][0]["configs"], serde_json::json!([3]));
+        let text = found["pairs"][4]["witness"].as_u64().expect("a witness") as usize;
+        assert_eq!(found["texts"][text]["config"], 4);
+        assert_eq!(found["pairs"][2]["configs"], serde_json::json!([0]));
+
+        let bare = document(&mut ByConfig::default());
+        assert_eq!(
+            bare["configs"],
+            serde_json::json!(["default", "ss10", "ss12"])
+        );
+        assert_eq!(bare["pairs"][4]["witness"], serde_json::Value::Null);
+        assert_eq!(bare["pairs"][4]["configs"], serde_json::json!([]));
     }
 }

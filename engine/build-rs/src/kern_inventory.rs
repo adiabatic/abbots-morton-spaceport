@@ -51,7 +51,7 @@ use ams_kernel::index::SpecIndex;
 use ams_kernel::kern_breaks::Collection;
 use ams_kernel::kern_input::{InventoryInput, KernPayload, KernRequest, SettleAnswers, Stamp};
 use ams_kernel::kern_ladder::{
-    CannedSettle, CellSpace, Failure, GlyphSettle, Ladder, Settle, WalkSettle, Witnesses,
+    self, CannedSettle, CellSpace, Failure, GlyphSettle, Ladder, Settle, WalkSettle, Witnesses,
     find_witnesses,
 };
 use ams_kernel::kern_pairs::{self, Outcome};
@@ -465,16 +465,9 @@ pub fn build(
                 .map_err(|error| format!("{path}: {error}"))?
         }
         Settlement::Walks(modes) => {
-            let configs = request
-                .tables
-                .iter()
-                .map(|table| {
-                    (
-                        table.config.clone(),
-                        table_features(index, spec, &table.config),
-                    )
-                })
-                .collect();
+            let configs = kern_ladder::settled_under(index, &request, |config| {
+                table_features(index, spec, config)
+            });
             let walks = WalkSettle::new(index, modes, configs);
             witnessed(&ladder, &mut cells, walks, timings).map_err(at_request)?
         }

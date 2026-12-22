@@ -1470,16 +1470,9 @@ fn kern_inventory(plan: &InventoryPlan<'_>) -> Result<(), String> {
                 follower_prefer_slots: plan.follower_prefer_slots,
                 ..EngineModes::default()
             };
-            let configs = request
-                .tables
-                .iter()
-                .map(|table| {
-                    (
-                        table.config.clone(),
-                        table_features(index, plan.spec, &table.config),
-                    )
-                })
-                .collect();
+            let configs = kern_ladder::settled_under(index, request, |config| {
+                table_features(index, plan.spec, config)
+            });
             let walks = kern_ladder::WalkSettle::new(index, modes, configs);
             let (answer, walks) = witnessed(&ladder, &mut cells, walks, &mut clock)
                 .map_err(|error| format!("{}: {error}", plan.request))?;

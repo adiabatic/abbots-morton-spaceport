@@ -6,6 +6,8 @@
 //! 2. The two letters alone, in each configuration that reaches the pair. Under `default` every rune pair's two letters are settled, because a rune pair's representative facing pair is the one its two letters settle to under `default` when they break there (the `representative` of [`Witnesses`]), drawn as the two cells they settle to, and otherwise the one with the most member cell pairs. Two rune pairs can be typed with the same letters (·Out before ·Tea+Oy and ·Out+Tea before ·Oy), and each reads that one settlement for itself.
 //! 3. One letter of context on each side, from the configuration's join rows: a letter whose cell comes before the leading cell, a letter whose cell follows the following one, or both, in widening rounds ([`CONTEXT_WIDTHS`]) over the first members of each pair still waiting ([`CONTEXT_MEMBERS`]).
 //! 4. For a pair a ZWNJ reaches and the steps above did not witness, a word that ends in the leading cell before a ZWNJ and a word that starts with the following cell after one, found the same way, then settled again as one text. A ZWNJ hides each side from the other, so the composed text settles to both.
+//!
+//!    When the tables hold [`crate::every_set::TOKEN`]'s, which covers every combination of the stylistic sets and is no configuration, a pair or a joined group that table reaches and no configuration's does is looked for under the combinations with no table of their own ([`combinations`]), the fewest sets first: steps 2 and 3 after the configurations' own, and step 4 after theirs. The letters of context come from that table's rows, and what a combination's text settles to must be among its breaks and joins. Nothing settles under that table's name.
 //! 5. For a pair the ss10 overlay reaches, the two letters under ss10, which settle nothing: each letter is its copy.
 //! 6. Otherwise none: the view draws the pair's first member cells side by side and marks the pair as having no witness text. A pair that a break mid-word reaches takes a witness across a ZWNJ or under ss10 only when the earlier steps found it none.
 //!
@@ -13,7 +15,7 @@
 //!
 //! **Cells.** The ladder reads a cell by index, as the kern request counts them (the minted cells, the realized ones, then the kern glyphs), and a settled cell the request does not hold takes the next index past them ([`CellSpace`]). A slot of a settled text is a cell or a boundary's label ([`Slot`]).
 //!
-//! **Settling.** The ladder is generic over [`Settle`], which settles a batch of texts under one configuration, each to its slots or to a refusal. [`WalkSettle`] settles them through the kernel: it reads each text's code points as tokens ([`crate::texts::Tokenizer`]), forms its ligatures against the late-formation guard and settles it front to back through one settled-window walk per configuration ([`crate::walk`]), which it keeps for the run with its window memo, clearing the engine's memos after each batch. Every configuration is asked in every step up to the ZWNJ step, so a walk is kept to the end of the ladder. A text with a code point no text can hold or a window the engine refuses is refused, and a formation question the guard cannot answer fails the run. [`CannedSettle`] answers from a canned-answer document instead ([`crate::kern_input::SettleAnswers`]), which is how the tests' stand-in settlers reach the crate. [`GlyphSettle`] wraps either, as **Kern glyphs.** says.
+//! **Settling.** The ladder is generic over [`Settle`], which settles a batch of texts under one configuration, each to its slots or to a refusal. [`WalkSettle`] settles them through the kernel: it reads each text's code points as tokens ([`crate::texts::Tokenizer`]), forms its ligatures against the late-formation guard and settles it front to back through one settled-window walk per configuration ([`crate::walk`]), which it keeps for the run with its window memo, clearing the engine's memos after each batch. The caller names what texts settle under with [`settled_under`]. Every configuration is asked in every step up to the ZWNJ step, so a walk is kept to the end of the ladder. A text with a code point no text can hold or a window the engine refuses is refused, and a formation question the guard cannot answer fails the run. [`CannedSettle`] answers from a canned-answer document instead ([`crate::kern_input::SettleAnswers`]), which is how the tests' stand-in settlers reach the crate. [`GlyphSettle`] wraps either, as **Kern glyphs.** says.
 //!
 //! **Order.** Every batch is the sorted, distinct set of its texts, offered in that order, and the first text to witness a pair keeps it. The rune pairs the second step types are sorted by their runes' names, the letters of context come in the order each configuration's join rows first name them, and the ZWNJ step keeps the shortest word ending or starting at a member's cell, the first in sorted order among words of one length. `settled` counts the texts of every batch the ladder settles, a text cut at a mark once; a build's `[t] kern_inventory` line reports it.
 //!
@@ -24,6 +26,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::engine::EngineModes;
+use crate::every_set;
 use crate::fold::JoinTable;
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
@@ -302,6 +305,36 @@ fn kern_cell_of(index: &SpecIndex, cell: &CellId) -> KernCell {
             .map(|token| adjustment_text(index, *token))
             .collect(),
     }
+}
+
+/// The combinations of the stylistic sets a request's tables answer for in the table [`every_set::TOKEN`] alone, each as its `--configs=` token with its sets: every combination of the sets that change a letter ([`every_set::combinations`]) but the ones a table is named for, the fewest sets first. None when the request holds no such table.
+pub fn combinations(index: &SpecIndex, request: &KernRequest) -> Vec<(String, Vec<Sym>)> {
+    let named = |token: &str| request.tables.iter().any(|table| table.config == token);
+    if !named(every_set::TOKEN) {
+        return Vec::new();
+    }
+    every_set::combinations(index)
+        .into_iter()
+        .filter(|(token, _)| !named(token))
+        .collect()
+}
+
+/// What the ladder's texts settle under, for [`WalkSettle::new`]: each of the request's configurations with the features `features` reads its token as, and each of its [`combinations`].
+pub fn settled_under(
+    index: &SpecIndex,
+    request: &KernRequest,
+    features: impl Fn(&str) -> Result<Vec<Sym>, String>,
+) -> Vec<(String, Result<Vec<Sym>, String>)> {
+    let configs = request.tables.iter().map(|table| table.config.as_str());
+    configs
+        .filter(|config| *config != every_set::TOKEN)
+        .map(|config| (config.to_owned(), features(config)))
+        .chain(
+            combinations(index, request)
+                .into_iter()
+                .map(|(token, sets)| (token, Ok(sets))),
+        )
+        .collect()
 }
 
 /// Settles a batch of texts (code points) under one configuration, each to its slots or to `None` for a refusal. An error fails the run.
@@ -718,7 +751,7 @@ pub struct Ladder<'a> {
     pub resolution: &'a Resolution,
 }
 
-/// A text the inventory holds: its code points, the configuration it settles under (an index into the collection's configurations), its slots, whether it is one of the Manual's words, and the step that found it.
+/// A text the inventory holds: its code points, the configuration it settles under (an index into the collection's configurations, or past them into [`Witnesses::combinations`]), its slots, whether it is one of the Manual's words, and the step that found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WitnessText {
     pub codepoints: Vec<u32>,
@@ -743,7 +776,7 @@ pub struct JoinedGroup {
 /// A rune pair's representative facing pair, an item of a [`Witnesses`]'s `representative`: the leading and following runes, the facing pair, and the member cell pair its two letters settle to.
 pub type Representative = ((u32, u32), usize, (usize, usize));
 
-/// What [`find_witnesses`] finds: the texts; each facing pair's and joined group's witness as (text, gap), `None` for none; each rune pair's representative facing pair with the member its two letters settle to, in the order the ladder found them; each facing pair's reaches (word, ZWNJ, overlay) and its members; the joined groups; and how many texts it settled and how long the settlement took.
+/// What [`find_witnesses`] finds: the texts; each facing pair's and joined group's witness as (text, gap), `None` for none; each rune pair's representative facing pair with the member its two letters settle to, in the order the ladder found them; each facing pair's reaches (word, ZWNJ, overlay) and its members; the joined groups; the combinations of sets it searched ([`combinations`]); and how many texts it settled and how long the settlement took.
 #[derive(Clone, Debug, Default)]
 pub struct Witnesses {
     pub texts: Vec<WitnessText>,
@@ -753,6 +786,7 @@ pub struct Witnesses {
     pub reach: Vec<[bool; 3]>,
     pub members: Vec<Vec<(usize, usize)>>,
     pub joined: Vec<JoinedGroup>,
+    pub combinations: Vec<String>,
     pub settled: usize,
     pub settling: Duration,
 }
@@ -856,6 +890,8 @@ struct Search<'a> {
     word: &'a Breaks,
     zwnj: &'a Breaks,
     overlay: &'a Breaks,
+    /// The place of the table [`every_set::TOKEN`] among the request's.
+    every: Option<usize>,
     short_cell: Option<usize>,
     /// Each facing pair's leading and following rune.
     runes: Vec<(u32, u32)>,
@@ -1041,6 +1077,10 @@ impl<'a> Search<'a> {
         }
         result.groups = vec![None; groups.len()];
         result.joined = groups;
+        result.combinations = combinations(index, request)
+            .into_iter()
+            .map(|(token, _)| token)
+            .collect();
         let mut joins: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
         let mut preds: HashMap<(usize, usize), Vec<u32>> = HashMap::default();
         let mut succs: HashMap<(usize, usize), Vec<u32>> = HashMap::default();
@@ -1070,6 +1110,10 @@ impl<'a> Search<'a> {
             word: &collected.word,
             zwnj: &collected.zwnj,
             overlay: &collected.overlay,
+            every: request
+                .tables
+                .iter()
+                .position(|table| table.config == every_set::TOKEN),
             short_cell,
             runes,
             pair_of,
@@ -1114,6 +1158,58 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// What texts settle under, each with the table that holds its breaks and joins: the configurations that have a table, then the combinations of sets.
+    fn settlements(&self) -> (Vec<Under>, Vec<Under>) {
+        let configs = (0..self.ladder.request.tables.len())
+            .filter(|table| Some(*table) != self.every)
+            .map(|table| Under {
+                config: table,
+                table,
+            })
+            .collect();
+        let combinations = self.every.map_or_else(Vec::new, |table| {
+            (0..self.result.combinations.len())
+                .map(|at| Under {
+                    config: self.ladder.configs.len() + at,
+                    table,
+                })
+                .collect()
+        });
+        (configs, combinations)
+    }
+
+    /// The table that holds the breaks and joins of a text settled under `config`.
+    fn table_of(&self, config: usize) -> usize {
+        if config < self.ladder.configs.len() {
+            config
+        } else {
+            self.every
+                .expect("a combination is searched only beside its table")
+        }
+    }
+
+    /// The name of what a text settles under.
+    fn name_of(&self, config: usize) -> &str {
+        named(self.ladder.configs, &self.result.combinations, config)
+    }
+
+    /// Whether what `table` holds is looked for under it: always for a configuration's, and for the table [`every_set::TOKEN`] only when `configs`, the tables that hold it, are no other.
+    fn sought(&self, table: usize, configs: &[usize]) -> bool {
+        configs.contains(&table)
+            && (Some(table) != self.every || configs.iter().all(|config| *config == table))
+    }
+
+    /// Whether `pair` is looked for under `table` for its members in `breaks` ([`Self::sought`]).
+    fn sought_in(&self, breaks: &Breaks, pair: usize, table: usize) -> bool {
+        let configs: Vec<usize> = self.result.members[pair]
+            .iter()
+            .filter_map(|member| breaks.get(*member))
+            .flatten()
+            .copied()
+            .collect();
+        self.sought(table, &configs)
+    }
+
     fn accepts(
         &self,
         pair: usize,
@@ -1142,6 +1238,7 @@ impl<'a> Search<'a> {
         let at = self.result.texts.len();
         let gaps = letter_gaps(&text.slots)?;
         let mut used = always;
+        let table = self.table_of(text.config);
         for (gap, (left, right, across)) in gaps.into_iter().enumerate() {
             let member = (left, right);
             if cells.exit(left).is_some() {
@@ -1150,7 +1247,7 @@ impl<'a> Search<'a> {
                         && self
                             .joins
                             .get(&member)
-                            .is_some_and(|configs| configs.contains(&text.config))
+                            .is_some_and(|configs| configs.contains(&table))
                 });
                 let Some(group) = group else {
                     return Err(Failure::Refused(format!(
@@ -1158,7 +1255,7 @@ impl<'a> Search<'a> {
                         text_name(&text.codepoints),
                         cells.label(left),
                         cells.label(right),
-                        self.ladder.configs[text.config]
+                        self.name_of(text.config)
                     )));
                 };
                 if self.result.groups[group].is_none() {
@@ -1173,11 +1270,11 @@ impl<'a> Search<'a> {
                     text_name(&text.codepoints),
                     cells.label(left),
                     cells.label(right),
-                    self.ladder.configs[text.config]
+                    self.name_of(text.config)
                 )));
             };
             if self.result.pairs[pair].is_some()
-                || !self.accepts(pair, member, across, text.config, phase)
+                || !self.accepts(pair, member, across, table, phase)
             {
                 continue;
             }
@@ -1190,25 +1287,23 @@ impl<'a> Search<'a> {
         Ok(())
     }
 
-    /// The facing pairs no text has witnessed that a break mid-word reaches in `config`.
+    /// The facing pairs no text has witnessed that a break mid-word reaches in `config`, a table ([`Self::sought_in`]).
     fn word_waiting(&self, config: usize) -> Vec<usize> {
         (0..self.result.pairs.len())
             .filter(|pair| {
                 self.result.pairs[*pair].is_none()
                     && self.result.reaches(*pair, Reach::Word)
-                    && self.result.members[*pair]
-                        .iter()
-                        .any(|member| held(self.word, *member, config))
+                    && self.sought_in(self.word, *pair, config)
             })
             .collect()
     }
 
-    /// The joined groups no text has witnessed that occur in `config`.
+    /// The joined groups no text has witnessed that occur in `config`, a table ([`Self::sought`]).
     fn groups_waiting(&self, config: usize) -> Vec<usize> {
         (0..self.result.groups.len())
             .filter(|group| {
                 self.result.groups[*group].is_none()
-                    && self.result.joined[*group].configs.contains(&config)
+                    && self.sought(config, &self.result.joined[*group].configs)
             })
             .collect()
     }
@@ -1263,10 +1358,26 @@ fn held(breaks: &Breaks, member: (usize, usize), config: usize) -> bool {
         .is_some_and(|configs| configs.contains(&config))
 }
 
+/// What a batch settles under: its place among the collection's configurations and then the combinations, and the table whose rows and lists hold what it settles to, which is the table [`every_set::TOKEN`] for every combination.
+#[derive(Clone, Copy)]
+struct Under {
+    config: usize,
+    table: usize,
+}
+
+/// The name of what `config` counts, through `configs` and then `combinations`.
+fn named<'n>(configs: &'n [String], combinations: &'n [String], config: usize) -> &'n str {
+    match configs.get(config) {
+        Some(name) => name,
+        None => &combinations[config - configs.len()],
+    }
+}
+
 /// The settlement as the ladder asks it: each batch sorted and distinct, counted, and timed.
 struct Asker<'s, S> {
     settle: &'s mut S,
     configs: &'s [String],
+    combinations: Vec<String>,
     settled: usize,
     settling: Duration,
 }
@@ -1289,16 +1400,16 @@ impl<S: Settle> Asker<'_, S> {
             return Ok(Vec::new());
         }
         self.settled += asked.len();
+        let name = named(self.configs, &self.combinations, config);
         let started = Instant::now();
         let answers = self
             .settle
-            .settle(cells, &asked, &self.configs[config])
+            .settle(cells, &asked, name)
             .map_err(Failure::Fault)?;
         self.settling += started.elapsed();
         if answers.len() != asked.len() {
             return Err(Failure::Fault(format!(
-                "a settlement under {} answered {} of {} texts",
-                self.configs[config],
+                "a settlement under {name} answered {} of {} texts",
                 answers.len(),
                 asked.len()
             )));
@@ -1319,7 +1430,7 @@ fn concat(parts: &[&[u32]]) -> Vec<u32> {
     text
 }
 
-/// Every facing pair's and joined group's witness, by the ladder the module doc gives (**Witnesses.**), settling candidate texts through `settle`, one batch per configuration and step. The steps run in its order, each over the table configurations in request order: the Manual's words under the first, the two letters of each rune pair, the context rounds, the composition across a ZWNJ, and the overlay's two letters.
+/// Every facing pair's and joined group's witness, by the ladder the module doc gives (**Witnesses.**), settling candidate texts through `settle`, one batch per configuration and step. The steps run in its order, each over the table configurations in request order and then the combinations of sets: the Manual's words under the first, the two letters of each rune pair and the context rounds, which the combinations take once the configurations have, the composition across a ZWNJ, and the overlay's two letters.
 pub fn find_witnesses<S: Settle>(
     ladder: &Ladder<'_>,
     cells: &mut CellSpace<'_>,
@@ -1329,11 +1440,12 @@ pub fn find_witnesses<S: Settle>(
     let mut asker = Asker {
         settle,
         configs: ladder.configs,
+        combinations: search.result.combinations.clone(),
         settled: 0,
         settling: Duration::ZERO,
     };
-    let tables = ladder.request.tables.len();
-    let default = (tables > 0).then_some(0);
+    let (configs, combinations) = search.settlements();
+    let default = configs.first().map(|under| under.config);
 
     if let Some(default) = default
         && !ladder.inventory.words.is_empty()
@@ -1356,15 +1468,6 @@ pub fn find_witnesses<S: Settle>(
         }
     }
 
-    let by_name = |runes: &mut Vec<(u32, u32)>, cells: &CellSpace<'_>| {
-        runes.sort_by(|a, b| {
-            cells
-                .rune_name(a.0)
-                .cmp(cells.rune_name(b.0))
-                .then_with(|| cells.rune_name(a.1).cmp(cells.rune_name(b.1)))
-        });
-        runes.dedup();
-    };
     let mut rune_pairs: Vec<(u32, u32)> = search.runes.clone();
     rune_pairs.extend(
         search
@@ -1374,121 +1477,12 @@ pub fn find_witnesses<S: Settle>(
             .map(|group| (group.lead, group.follow)),
     );
     by_name(&mut rune_pairs, cells);
-    for config in 0..tables {
-        let wanted = if Some(config) == default {
-            rune_pairs.clone()
-        } else {
-            let mut wanted: Vec<(u32, u32)> = search
-                .word_waiting(config)
-                .into_iter()
-                .map(|pair| search.runes[pair])
-                .collect();
-            wanted.extend(search.groups_waiting(config).into_iter().map(|group| {
-                (
-                    search.result.joined[group].lead,
-                    search.result.joined[group].follow,
-                )
-            }));
-            by_name(&mut wanted, cells);
-            wanted
-        };
-        let mut typed: Vec<((u32, u32), Vec<u32>)> = Vec::with_capacity(wanted.len());
-        for runes in wanted {
-            let lead = search.letters(cells, runes.0)?;
-            let follow = search.letters(cells, runes.1)?;
-            let tail = search.tail(cells, runes.1)?;
-            typed.push((runes, concat(&[&lead, &follow, &tail])));
-        }
-        let settled = asker.settled(cells, typed.iter().map(|(_, text)| text.clone()), config)?;
-        for (codepoints, slots) in &settled {
-            search.offer(
-                cells,
-                WitnessText {
-                    codepoints: codepoints.clone(),
-                    config,
-                    slots: slots.clone(),
-                    manual: false,
-                    source: LETTERS,
-                },
-                Reach::Word,
-                false,
-            )?;
-        }
-        if Some(config) == default {
-            let by_text: HashMap<&[u32], &[Slot]> = settled
-                .iter()
-                .map(|(text, slots)| (text.as_slice(), slots.as_slice()))
-                .collect();
-            for (runes, codepoints) in &typed {
-                if let Some(slots) = by_text.get(codepoints.as_slice()) {
-                    search.note_representative(cells, *runes, slots);
-                }
-            }
-        }
+    for unders in [&configs, &combinations] {
+        witness_letters(&mut search, &mut asker, cells, unders, default, &rune_pairs)?;
+        witness_in_context(&mut search, &mut asker, cells, unders)?;
     }
-
-    for width in CONTEXT_WIDTHS {
-        for config in 0..tables {
-            let mut members: Vec<(usize, usize)> = Vec::new();
-            for pair in search.word_waiting(config) {
-                members.extend(search.word_members(pair, config).take(CONTEXT_MEMBERS));
-            }
-            for group in search.groups_waiting(config) {
-                members.extend(search.group_members(group, config).take(CONTEXT_MEMBERS));
-            }
-            let mut candidates: HashSet<Vec<u32>> = HashSet::default();
-            for (left, right) in members {
-                let lead = search.letters(cells, cells.rune_of(left))?;
-                let follow = search.letters(cells, cells.rune_of(right))?;
-                let tail = search.tail(cells, cells.rune_of(right))?;
-                let core = concat(&[&lead, &follow, &tail]);
-                let mut before: Vec<Rc<[u32]>> = vec![Rc::from(Vec::new())];
-                for rune in search
-                    .preds
-                    .get(&(config, left))
-                    .cloned()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .take(width)
-                {
-                    before.push(search.letters(cells, rune)?);
-                }
-                let mut after: Vec<Rc<[u32]>> = vec![Rc::from(Vec::new())];
-                for rune in search
-                    .succs
-                    .get(&(config, right))
-                    .cloned()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .take(width)
-                {
-                    after.push(search.letters(cells, rune)?);
-                }
-                for head in &before {
-                    for end in &after {
-                        candidates.insert(concat(&[head, &core, end]));
-                    }
-                }
-            }
-            for (codepoints, slots) in asker.settled(cells, candidates, config)? {
-                search.offer(
-                    cells,
-                    WitnessText {
-                        codepoints,
-                        config,
-                        slots,
-                        manual: false,
-                        source: CONTEXT,
-                    },
-                    Reach::Word,
-                    false,
-                )?;
-            }
-        }
-    }
-
-    for config in 0..tables {
-        witness_across_zwnj(&mut search, &mut asker, cells, config)?;
+    for under in configs.iter().chain(&combinations) {
+        witness_across_zwnj(&mut search, &mut asker, cells, *under)?;
     }
 
     if let Some(first) = overlay_configs(ladder.index).first() {
@@ -1532,20 +1526,163 @@ pub fn find_witnesses<S: Settle>(
     Ok(result)
 }
 
-/// Step 4 of the ladder in one configuration: for each pair a ZWNJ reaches and nothing has witnessed, find a word that ends in a member's leading cell before a ZWNJ and one that starts with its following cell after one, the shortest of each and the first in sorted order among words of one length, then settle the two composed and offer the result.
+/// Sorts rune pairs by their runes' names, each once.
+fn by_name(runes: &mut Vec<(u32, u32)>, cells: &CellSpace<'_>) {
+    runes.sort_by(|a, b| {
+        cells
+            .rune_name(a.0)
+            .cmp(cells.rune_name(b.0))
+            .then_with(|| cells.rune_name(a.1).cmp(cells.rune_name(b.1)))
+    });
+    runes.dedup();
+}
+
+/// Step 2 of the ladder over `unders`: every one of `rune_pairs` typed alone under `default`, whose settlements give the representatives, and under each other the rune pairs that hold something still waiting there.
+fn witness_letters<S: Settle>(
+    search: &mut Search<'_>,
+    asker: &mut Asker<'_, S>,
+    cells: &mut CellSpace<'_>,
+    unders: &[Under],
+    default: Option<usize>,
+    rune_pairs: &[(u32, u32)],
+) -> Result<(), Failure> {
+    for Under { config, table } in unders.iter().copied() {
+        let wanted = if Some(config) == default {
+            rune_pairs.to_vec()
+        } else {
+            let mut wanted: Vec<(u32, u32)> = search
+                .word_waiting(table)
+                .into_iter()
+                .map(|pair| search.runes[pair])
+                .collect();
+            wanted.extend(search.groups_waiting(table).into_iter().map(|group| {
+                (
+                    search.result.joined[group].lead,
+                    search.result.joined[group].follow,
+                )
+            }));
+            by_name(&mut wanted, cells);
+            wanted
+        };
+        let mut typed: Vec<((u32, u32), Vec<u32>)> = Vec::with_capacity(wanted.len());
+        for runes in wanted {
+            let lead = search.letters(cells, runes.0)?;
+            let follow = search.letters(cells, runes.1)?;
+            let tail = search.tail(cells, runes.1)?;
+            typed.push((runes, concat(&[&lead, &follow, &tail])));
+        }
+        let settled = asker.settled(cells, typed.iter().map(|(_, text)| text.clone()), config)?;
+        for (codepoints, slots) in &settled {
+            search.offer(
+                cells,
+                WitnessText {
+                    codepoints: codepoints.clone(),
+                    config,
+                    slots: slots.clone(),
+                    manual: false,
+                    source: LETTERS,
+                },
+                Reach::Word,
+                false,
+            )?;
+        }
+        if Some(config) == default {
+            let by_text: HashMap<&[u32], &[Slot]> = settled
+                .iter()
+                .map(|(text, slots)| (text.as_slice(), slots.as_slice()))
+                .collect();
+            for (runes, codepoints) in &typed {
+                if let Some(slots) = by_text.get(codepoints.as_slice()) {
+                    search.note_representative(cells, *runes, slots);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Step 3 of the ladder over `unders`: the context rounds, each over every one of them before the next.
+fn witness_in_context<S: Settle>(
+    search: &mut Search<'_>,
+    asker: &mut Asker<'_, S>,
+    cells: &mut CellSpace<'_>,
+    unders: &[Under],
+) -> Result<(), Failure> {
+    for width in CONTEXT_WIDTHS {
+        for Under { config, table } in unders.iter().copied() {
+            let mut members: Vec<(usize, usize)> = Vec::new();
+            for pair in search.word_waiting(table) {
+                members.extend(search.word_members(pair, table).take(CONTEXT_MEMBERS));
+            }
+            for group in search.groups_waiting(table) {
+                members.extend(search.group_members(group, table).take(CONTEXT_MEMBERS));
+            }
+            let mut candidates: HashSet<Vec<u32>> = HashSet::default();
+            for (left, right) in members {
+                let lead = search.letters(cells, cells.rune_of(left))?;
+                let follow = search.letters(cells, cells.rune_of(right))?;
+                let tail = search.tail(cells, cells.rune_of(right))?;
+                let core = concat(&[&lead, &follow, &tail]);
+                let mut before: Vec<Rc<[u32]>> = vec![Rc::from(Vec::new())];
+                for rune in search
+                    .preds
+                    .get(&(table, left))
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .take(width)
+                {
+                    before.push(search.letters(cells, rune)?);
+                }
+                let mut after: Vec<Rc<[u32]>> = vec![Rc::from(Vec::new())];
+                for rune in search
+                    .succs
+                    .get(&(table, right))
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .take(width)
+                {
+                    after.push(search.letters(cells, rune)?);
+                }
+                for head in &before {
+                    for end in &after {
+                        candidates.insert(concat(&[head, &core, end]));
+                    }
+                }
+            }
+            for (codepoints, slots) in asker.settled(cells, candidates, config)? {
+                search.offer(
+                    cells,
+                    WitnessText {
+                        codepoints,
+                        config,
+                        slots,
+                        manual: false,
+                        source: CONTEXT,
+                    },
+                    Reach::Word,
+                    false,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Step 4 of the ladder under one configuration or combination: for each pair a ZWNJ reaches and nothing has witnessed, find a word that ends in a member's leading cell before a ZWNJ and one that starts with its following cell after one, the shortest of each and the first in sorted order among words of one length, then settle the two composed and offer the result.
 fn witness_across_zwnj<S: Settle>(
     search: &mut Search<'_>,
     asker: &mut Asker<'_, S>,
     cells: &mut CellSpace<'_>,
-    config: usize,
+    under: Under,
 ) -> Result<(), Failure> {
+    let Under { config, table } = under;
     let waiting: Vec<usize> = (0..search.result.pairs.len())
         .filter(|pair| {
             search.result.pairs[*pair].is_none()
                 && search.result.reaches(*pair, Reach::Zwnj)
-                && search.result.members[*pair]
-                    .iter()
-                    .any(|member| held(search.zwnj, *member, config))
+                && search.sought_in(search.zwnj, *pair, table)
         })
         .collect();
     if waiting.is_empty() {
@@ -1557,7 +1694,7 @@ fn witness_across_zwnj<S: Settle>(
             search.result.members[*pair]
                 .iter()
                 .copied()
-                .filter(|member| held(search.zwnj, *member, config))
+                .filter(|member| held(search.zwnj, *member, table))
                 .take(ZWNJ_MEMBERS)
                 .collect()
         })
@@ -1582,7 +1719,7 @@ fn witness_across_zwnj<S: Settle>(
         ending_candidates.insert(concat(&[&own, &[ZWNJ]]));
         for rune in search
             .preds
-            .get(&(config, *cell))
+            .get(&(table, *cell))
             .cloned()
             .unwrap_or_default()
             .into_iter()
@@ -1618,7 +1755,7 @@ fn witness_across_zwnj<S: Settle>(
         start_candidates.insert(concat(&[&[ZWNJ], &own, &tail]));
         for rune in search
             .succs
-            .get(&(config, *cell))
+            .get(&(table, *cell))
             .cloned()
             .unwrap_or_default()
             .into_iter()
@@ -1817,6 +1954,37 @@ pub(crate) mod world {
             Self::over(&spec_fixtures::kern_dump(true), &[], &[], words)
         }
 
+        /// The plain world where `ss05` changes ·It and `ss03` changes ·Tea, with the table for every combination of them beside `default`'s. It holds what `default`'s does and, as no configuration does, the ·It·No join and the break between the two.
+        pub fn with_every_set() -> Self {
+            let mut dump = spec_fixtures::kern_dump(true);
+            for (stance, set) in [("sole", "ss05"), ("full", "ss03")] {
+                let at = dump
+                    .find(&format!(r#""name":"{stance}""#))
+                    .expect("the stance is in the dump");
+                let empty = r#""unlocks":[]"#;
+                let at = at + dump[at..].find(empty).expect("its unlocks follow it");
+                let row = crate::every_set::fixture::unlock(set, None, None, None);
+                dump.replace_range(at..at + empty.len(), &format!(r#""unlocks":[{row}]"#));
+            }
+            let mut world = Self::over(&dump, &[], &[], &[]);
+            let mut table = world.request.tables[0].clone();
+            table.config = every_set::TOKEN.to_owned();
+            world.request.tables.push(table);
+            let rows = world.joins[0].rows.iter().map(|row| JoinRow {
+                left: Rc::clone(&row.left),
+                right: Rc::clone(&row.right),
+                junction: row.junction.clone(),
+                extension: row.extension,
+            });
+            let every = JoinTable {
+                config: every_set::TOKEN.to_owned(),
+                rows: rows.collect(),
+            };
+            world.joins[0].rows.retain(|row| &*row.left == "qsNo.loop");
+            world.joins.push(every);
+            world
+        }
+
         /// Runs `run` over the world's ladder inputs and a fresh cell space.
         pub fn with<T>(&self, run: impl FnOnce(&Ladder<'_>, &mut CellSpace<'_>) -> T) -> T {
             let collection =
@@ -1920,6 +2088,42 @@ pub(crate) mod world {
         found.iter().map(|cell| Slot::Cell(*cell)).collect()
     }
 
+    /// A stand-in whose answers differ by configuration: a text settles as the stand-in of its configuration says, and is refused under a configuration with none.
+    #[derive(Default)]
+    pub struct ByConfig(pub Vec<(&'static str, Stand)>);
+
+    impl Settle for ByConfig {
+        fn settle(
+            &mut self,
+            cells: &mut CellSpace<'_>,
+            texts: &[Vec<u32>],
+            config: &str,
+        ) -> Result<Vec<Option<Vec<Slot>>>, String> {
+            match self.0.iter_mut().find(|(named, _)| *named == config) {
+                Some((_, stand)) => stand.settle(cells, texts, config),
+                None => Ok(vec![None; texts.len()]),
+            }
+        }
+    }
+
+    /// The answers that show, in [`World::with_every_set`], what no configuration does: the ·It·No join with `ss05` on, and the break between the two, before ·Tea, with both sets on.
+    pub fn by_combination() -> ByConfig {
+        ByConfig(vec![
+            (
+                "default",
+                Stand::new(&[(&[NO_CP, TEA_CP], cells(&[NO, TEA]))]),
+            ),
+            (
+                "ss05",
+                Stand::new(&[(&[IT_CP, NO_CP], cells(&[IT_OUT, NO_IN]))]),
+            ),
+            (
+                "ss03+ss05",
+                Stand::new(&[(&[IT_CP, NO_CP, TEA_CP], cells(&[IT, NO, TEA]))]),
+            ),
+        ])
+    }
+
     /// The answers that witness every facing pair a text can in the world: ·No·Tea breaks, ·It·No joins, ·It·No·Tea breaks twice, and ·Tea, a ZWNJ and ·It meet across it.
     pub fn full() -> Stand {
         Stand::new(&[
@@ -1953,6 +2157,59 @@ mod tests {
 
     fn run(world: &World, settle: &mut Stand) -> Result<Witnesses, Failure> {
         world.with(|ladder, cells| find_witnesses(ladder, cells, settle))
+    }
+
+    /// What no configuration's table holds is witnessed under a combination of the sets with no table of its own, each asked under its own name, the fewest sets first, and nothing is asked under the table's; what a configuration's table holds is left to the configurations.
+    #[test]
+    fn what_only_a_combination_of_sets_reaches_is_witnessed_under_one() {
+        let world = World::with_every_set();
+        let mut stand = by_combination();
+        for name in ["every-set", "ss03"] {
+            stand.0.push((name, Stand::default()));
+        }
+        let found = world
+            .with(|ladder, cells| find_witnesses(ladder, cells, &mut stand))
+            .expect("the ladder finds its witnesses");
+        assert_eq!(found.combinations, ["ss03", "ss05", "ss03+ss05"]);
+        let under = |text: usize| {
+            let text = &found.texts[text];
+            let place = text.config.checked_sub(4).expect("past the configurations");
+            (text.codepoints.clone(), found.combinations[place].as_str())
+        };
+        let (text, _) = found.pairs[IT_NO].expect("the break has a witness");
+        assert_eq!(under(text), (vec![IT_CP, NO_CP, TEA_CP], "ss03+ss05"));
+        let (text, _) = found.groups[0].expect("the join has a witness");
+        assert_eq!(under(text), (vec![IT_CP, NO_CP], "ss05"));
+        let asked = |name: &str| {
+            let (_, stand) = stand.0.iter().find(|(named, _)| *named == name).unwrap();
+            stand.asked.clone()
+        };
+        assert!(asked("every-set").is_empty());
+        assert_eq!(asked("ss03")[0].1, [[IT_CP, NO_CP]]);
+        assert!(
+            !asked("ss03")
+                .iter()
+                .flat_map(|(_, texts)| texts)
+                .any(|text| text.contains(&ZWNJ)),
+            "`default` reaches ·Tea before ·It across a ZWNJ"
+        );
+    }
+
+    /// Nothing is a combination's without the table that covers them, and with it a combination a table is named for is a configuration's.
+    #[test]
+    fn the_combinations_are_the_ones_with_no_table_of_their_own() {
+        let mut world = World::with_every_set();
+        let tokens = |world: &World| -> Vec<String> {
+            let found = combinations(&world.index, &world.request).into_iter();
+            found.map(|(token, _)| token).collect()
+        };
+        let under = settled_under(&world.index, &world.request, |_| Ok(Vec::new()));
+        let names: Vec<&str> = under.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["default", "ss03", "ss05", "ss03+ss05"]);
+        world.request.tables[0].config = "ss05".to_owned();
+        assert_eq!(tokens(&world), ["default", "ss03", "ss03+ss05"]);
+        world.request.tables.pop();
+        assert!(tokens(&world).is_empty());
     }
 
     /// A ZWNJ between two letters marks their gap as across one, a ZWNJ before the first letter makes no gap, and any other boundary is refused, naming it.

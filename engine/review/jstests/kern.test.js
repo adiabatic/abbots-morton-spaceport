@@ -20,6 +20,7 @@ import {
   clearanceOf,
   countRows,
   comparablesOf,
+  configNames,
   edgeLikeness,
   closestInk,
   decidersOf,
@@ -951,4 +952,10 @@ test('the counts list the built font’s lag, the unwritten changes and the spli
       ['shape-pair groups kerned differently', '3'],
     ],
   );
+});
+
+test('a pair names the configurations that reach it, and says so when none does', () => {
+  const model = { doc: { configs: ['default', 'ss03+ss05'] } };
+  assert.equal(configNames(model, [0, 1]), 'default, ss03+ss05');
+  assert.equal(configNames(model, []), 'only under some combination of stylistic sets');
 });

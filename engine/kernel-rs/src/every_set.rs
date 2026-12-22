@@ -152,6 +152,24 @@ pub fn text_groups(index: &SpecIndex, features: &[Sym]) -> Result<Vec<Vec<Sym>>,
     Ok(groups)
 }
 
+/// Every combination of the sets that change a letter ([`sets_of`]), no set among them, each as its `--configs=` token ([`crate::stream::DEFAULT_CONFIG`] for no set, and otherwise its sets' names in order, joined by `+`) with its sets: the fewest sets first, and those of one size in the names' order.
+pub fn combinations(index: &SpecIndex) -> Vec<(String, Vec<Sym>)> {
+    let mut sets = sets_of(index);
+    sets.sort_by_key(|set| index.resolve(*set));
+    subsets(&sets)
+        .into_iter()
+        .map(|on| {
+            let names: Vec<&str> = on.iter().map(|set| index.resolve(*set)).collect();
+            let token = if names.is_empty() {
+                crate::stream::DEFAULT_CONFIG.to_owned()
+            } else {
+                names.join("+")
+            };
+            (token, on)
+        })
+        .collect()
+}
+
 /// Every subset of `features`, the smaller first and those of one size in list order, as `itertools.combinations` yields them.
 fn subsets(features: &[Sym]) -> Vec<Vec<Sym>> {
     let mut all: Vec<Vec<usize>> = vec![Vec::new()];

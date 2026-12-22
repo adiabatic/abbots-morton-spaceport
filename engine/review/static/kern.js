@@ -214,7 +214,9 @@ export function heightPhrase(height) {
   return HEIGHT_PHRASES[height] ?? `at ${height}`;
 }
 
+// A pair or a join only a combination of stylistic sets reaches, with no text here that shows it, lists no configuration.
 export function configNames(model, configs) {
+  if (!configs.length) return 'only under some combination of stylistic sets';
   return configs.map((index) => model.doc.configs[index]).join(', ');
 }
 

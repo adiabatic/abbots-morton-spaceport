@@ -420,12 +420,14 @@ fn check_pairs(lists: &Lists<'_>, errors: &mut Vec<String>) {
             errors.push(format!("{place}.follow names no following side"));
         }
         let configs = get(pair, "configs");
-        let configs_ok = truthy(configs)
-            && configs.and_then(items).is_some_and(|configs| {
-                configs
+        // A pair only combinations of the stylistic sets reach names the one its witness settles under, and with no witness it has none to name.
+        let unwitnessed = get(pair, "witness").is_some_and(Value::is_null);
+        let configs_ok = configs.and_then(items).is_some_and(|configs| {
+            (unwitnessed || !configs.is_empty())
+                && configs
                     .iter()
                     .all(|config| lists.index(Some(config), "configs").is_some())
-            });
+        });
         if !configs_ok {
             errors.push(format!("{place}.configs must name configurations"));
         }
@@ -743,6 +745,27 @@ mod tests {
             let changed = apply(&shapes["document"], &case["change"]);
             assert_eq!(check_document(&changed), expected, "{name}");
         }
+    }
+
+    /// A pair may list no configuration when it has no witness text, as one that only combinations of the stylistic sets reach, and must list one when it has a witness.
+    #[test]
+    fn a_pair_with_no_witness_may_list_no_configuration() {
+        let mut fixture: Value =
+            serde_json::from_str(&read("../review/fixtures/kern-inventory.json"))
+                .expect("the app's fixture parses");
+        let pairs = fixture["pairs"].as_array().expect("pairs");
+        let at = pairs
+            .iter()
+            .position(|pair| pair["witness"].is_u64())
+            .expect("a pair with a witness");
+        fixture["pairs"][at]["configs"] = serde_json::json!([]);
+        assert_eq!(
+            check_document(&fixture),
+            [format!("pairs[{at}].configs must name configurations")]
+        );
+        fixture["pairs"][at]["witness"] = Value::Null;
+        fixture["pairs"][at]["at"] = Value::Null;
+        assert_eq!(check_document(&fixture), Vec::<String>::new());
     }
 
     /// `engine/review/fixtures/kern-inventory.json`, which the review app's node tests read, is a slice of a built inventory to ·No, ·Tea and ·It and what their witnesses need, and holds the inventory's shape.
