@@ -524,8 +524,8 @@ class TestConfigurationBlindness:
         assert named <= set(spec.registry.features)
         assert not hasattr(Condition(), "feature")
 
-    def test_every_feature_gated_record_restricts_a_slot_to_a_rune_its_feature_renames(self, spec):
-        """`make conform-deep` shapes ss03, ss05 and ss03+ss05 only over the texts that name ·Tea, ss04 only over the texts that name ·It, and ss07 only over the texts that name ·Owe, the runes each renames (`deep_sweep.sweep_triggers`), because in a text without that rune they settle and shape as `default` does. That holds while every record gated on a feature restricts a slot of its window to a rune the feature renames (`conform.unconfined_feature_records`). The sweep checks it at plan time and shapes every text of a configuration that fails it; this pins it on the real spec, so a record that breaks it fails here instead of slowing the sweep."""
+    def test_every_feature_gated_record_is_confined_to_the_runes_its_feature_renames(self, spec):
+        """`make conform-deep` shapes ss03, ss05 and ss03+ss05 only over the texts that name ·Tea, ss04 only over the texts that name ·It, and ss07 only over the texts that name ·Owe, the runes each renames (`deep_sweep.sweep_triggers`), because in a text without that rune they settle and shape as `default` does. That holds while every record gated on a feature belongs to a rune the feature renames or is confined to one by its right slot (`conform.unconfined_feature_records`). The sweep checks it at plan time and shapes every text of a configuration that fails it; this pins it on the real spec, so a record that breaks it fails here instead of slowing the sweep."""
         assert _feature_conditioned_records(spec)
         for config in conform.SETTLEMENT_CONFIGS:
             assert conform.unconfined_feature_records(spec, config) == (), config
