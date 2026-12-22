@@ -249,6 +249,20 @@ impl Slots {
     }
 }
 
+/// One slot as a message to a rune's author names it: a letter by its rune, a boundary in words.
+fn slot_in_words(index: &SpecIndex, token: RightToken) -> &str {
+    match token.rune() {
+        Some(rune) => index.resolve(rune),
+        None => match token.kind() {
+            TokenKind::Edge => "the end of the text",
+            TokenKind::Space => "a space",
+            TokenKind::Zwnj => "a ZWNJ",
+            TokenKind::NamerDot => "a namer dot",
+            other => other.as_str(),
+        },
+    }
+}
+
 /// The tail [`Engine::cond_matches_right`] walks once a `then:` chain runs past the supplied slots.
 const UNKNOWN_TAIL: [RightToken; 1] = [UNKNOWN];
 
@@ -4568,6 +4582,53 @@ impl<'i> Engine<'i> {
         MemoRead::Hit(answer)
     }
 
+    /// The E-UNACCEPTED-EXIT message for a window whose left committed an exit at `committed` that no cell of `rune_name` accepts.
+    ///
+    /// The lookahead closure let the left commit by reading one letter past this rune and nothing after it, so the message asks for this rune's candidates again with only that letter in view. Where some exist, the second letter past this rune is what closed the entry, whichever record reads it: an entry or pairing unlock's `then:`, or, for a stance that takes the entry only with an exit, an exit unlock's `then:` or the next rune's refusal. The message says so and gives the two edits that settle it. Where none exist, no rune file explains the window: its left is a hand-made one, or the tables or the closure are at fault, and the message says the closure should have stopped it.
+    ///
+    /// The second reading runs in an engine of its own with the read journal off, so it adds nothing to this engine's fired set, memos or read sets.
+    fn unaccepted_exit_message(
+        &self,
+        left: &LeftContext,
+        committed: Sym,
+        rune_name: Sym,
+        slots: Slots,
+    ) -> String {
+        let index = self.index();
+        let settled = left
+            .settled
+            .as_ref()
+            .expect("a committed junction comes from a settled left");
+        let journaling = self.read_journal && !self.capture_starts.is_empty();
+        if journaling {
+            crate::index::journal_arm(false);
+        }
+        let in_view = Engine::new(index, self.features.iter().copied()).candidates(
+            left,
+            rune_name,
+            slots.right1,
+            UNKNOWN,
+            None,
+        );
+        if journaling {
+            crate::index::journal_arm(true);
+        }
+        let label = cell_label(index, &settled.cell);
+        let height = index.resolve(committed);
+        let rune = index.resolve(rune_name);
+        if !in_view.is_ok_and(|cells| !cells.is_empty()) {
+            return format!(
+                "E-UNACCEPTED-EXIT: {label} committed an exit at {height} but {rune} has no acceptor cell (the lookahead closure should have prevented this commitment)"
+            );
+        }
+        let before = index.resolve(settled.cell.rune);
+        let next = slot_in_words(index, slots.right1);
+        let second = slot_in_words(index, slots.right2);
+        format!(
+            "E-UNACCEPTED-EXIT: {label} joins {rune} at {height}, but no stance of {rune} takes that join when {next} and then {second} come after it. {before} makes the join because {rune} can take it before {next}, and that check does not reach {second}, which rules it out. Either have {before} stand down here, with a prefer whose mode: is absolute, for cell: {{exit: none}} over: {{exit: {height}}}, and whose right: reaches {second} through then:, or let {rune} take the join before {next} whatever comes after that"
+        )
+    }
+
     fn transition_trace_uncached(
         &mut self,
         left: &LeftContext,
@@ -4620,16 +4681,9 @@ impl<'i> Engine<'i> {
                 if self.replay_errors_discarded {
                     return Err(SettleError::UnacceptedExit(String::new()));
                 }
-                let settled = left
-                    .settled
-                    .as_ref()
-                    .expect("a committed junction comes from a settled left");
-                return Err(SettleError::UnacceptedExit(format!(
-                    "E-UNACCEPTED-EXIT: {} committed an exit at {} but {} has no acceptor cell (the lookahead closure should have prevented this commitment)",
-                    cell_label(index, &settled.cell),
-                    index.resolve(committed),
-                    index.resolve(rune_name)
-                )));
+                return Err(SettleError::UnacceptedExit(
+                    self.unaccepted_exit_message(left, committed, rune_name, slots),
+                ));
             }
             return Err(SettleError::Plain(format!(
                 "{} has no candidate cells at all in this window",
@@ -10663,6 +10717,187 @@ mod tests {
             error.message(),
             "E-UNACCEPTED-EXIT: qsPea.stroke.ex-y5 committed an exit at x-height but qsMay has no acceptor cell (the lookahead closure should have prevented this commitment)"
         );
+    }
+
+    /// `qsPea` exits at the x-height into `qsIt`, which takes that join before `qsTea` or not by what comes after `qsTea`: `it` is `qsIt`'s surface and `tea` is `qsTea`'s policy. With `stands_down`, `qsPea` has the prefer the message asks for, whose `then:` chain ends in that condition.
+    fn second_letter_spec(it: &str, tea: &str, stands_down: Option<&str>) -> SpecIndex {
+        let row_at = |height: &str| object(&[row(height, &[("unjoined", "\"safe\"")])]);
+        let prefer = |last: &str| {
+            let tea =
+                fixtures::condition(&[("family", &fixtures::names(&["qsTea"])), ("then", last)]);
+            let it =
+                fixtures::condition(&[("family", &fixtures::names(&["qsIt"])), ("then", &tea)]);
+            pointed_record(
+                "prefer",
+                "qsPea",
+                0,
+                &[
+                    ("mode", "\"absolute\""),
+                    ("cell", r#"{"exit":"none"}"#),
+                    ("over", r#"{"exit":"x-height"}"#),
+                    ("when", &fixtures::when(&[("right", &it)])),
+                ],
+            )
+        };
+        let policy = stands_down.map_or_else(plain_policy, |last| {
+            fixtures::policy(&[("prefer", &fixtures::seq(&[&prefer(last)]))])
+        });
+        spec_of(&[
+            letter(
+                "qsPea",
+                &[stance("stroke", &surface("{}", &row_at("x-height"), &[]))],
+                &policy,
+            ),
+            letter("qsIt", &[stance("solo", it)], &plain_policy()),
+            letter(
+                "qsTea",
+                &[stance("hook", &surface(&row_at("baseline"), "{}", &[]))],
+                tea,
+            ),
+            letter(
+                "qsMay",
+                &[stance("base", &surface("{}", "{}", &[]))],
+                &plain_policy(),
+            ),
+        ])
+    }
+
+    /// Settles `text` one letter at a time under `ss03` where the spec has it, each letter after the one before it as that settled, and returns every letter's junction.
+    fn junctions_of(index: &SpecIndex, text: &[&str]) -> Result<Vec<Option<Sym>>, SettleError> {
+        let mut engine = Engine::with_modes(
+            index,
+            index.sym_of("ss03"),
+            EngineModes {
+                trace_memo: true,
+                ..EngineModes::default()
+            },
+        );
+        let at = |position: usize| {
+            text.get(position)
+                .map_or(EDGE, |name| letter_token(index, name))
+        };
+        let mut left = LeftContext::boundary(TokenKind::Edge);
+        let mut junctions = Vec::new();
+        for position in 0..text.len() {
+            let slots = Slots::new(
+                at(position + 1),
+                at(position + 2),
+                at(position + 3),
+                at(position + 4),
+            );
+            let settled = engine.transition_trace(&left, at(position), slots)?.settled;
+            junctions.push(settled.junction);
+            left = LeftContext::letter(index, settled);
+        }
+        Ok(junctions)
+    }
+
+    /// Each way the second letter past a rune can close the entry the letter before it committed to: an entry unlock's `then:`, a pairing unlock's, an exit unlock's on a stance that takes the entry only with an exit, and the next rune's refusal under such a stance. The message names the two letters, or the end of the text where that is what rules the join out, and the prefer it asks for settles the window with no join.
+    #[test]
+    fn an_exit_the_second_letter_closes_names_that_letter_and_the_prefer_that_settles_it() {
+        let family = |name: &str| fixtures::condition(&[("family", &fixtures::names(&[name]))]);
+        let except = |name: &str| {
+            fixtures::condition(&[("except_", &fixtures::seq(&[family(name).as_str()]))])
+        };
+        let unlock = |capability: &str| {
+            let right = fixtures::condition(&[
+                ("family", &fixtures::names(&["qsTea"])),
+                ("then", &family("qsMay")),
+            ]);
+            let when = fixtures::when(&[("right", &right)]);
+            let field = |name: &str| match capability.strip_prefix(name) {
+                Some(value) => value.trim_start_matches(':').to_owned(),
+                None => "null".to_owned(),
+            };
+            fixtures::seq(&[&format!(
+                r#"{{"feature":"ss03","entry":{},"exit":{},"pairing":{},"when":{when},"why":null,"provenance":["qsIt.yaml","stances.solo.unlocks[0]"]}}"#,
+                field("entry"),
+                field("exit"),
+                field("pairing"),
+            )])
+        };
+        let high = object(&[row("x-height", &[])]);
+        let low = object(&[row("baseline", &[("unjoined", "\"safe\"")])]);
+        let needs_exit = r#"{"never":[{"entry":"x-height","exit":"none"}],"only":null}"#;
+        let refusal = fixtures::policy(&[(
+            "refuse",
+            &fixtures::seq(&[&pointed_record(
+                "refuse",
+                "qsTea",
+                0,
+                &[
+                    ("entry", "\"baseline\""),
+                    ("when", &fixtures::when(&[("right", &family("qsMay"))])),
+                ],
+            )]),
+        )]);
+        let unlocked = [
+            surface("{}", "{}", &[("unlocks", &unlock("entry:\"x-height\""))]),
+            surface(
+                &high,
+                "{}",
+                &[
+                    ("pairings", needs_exit),
+                    (
+                        "unlocks",
+                        &unlock(r#"pairing:{"entry":"x-height","exit":"none"}"#),
+                    ),
+                ],
+            ),
+            surface(
+                &high,
+                "{}",
+                &[
+                    ("pairings", needs_exit),
+                    ("unlocks", &unlock("exit:\"baseline\"")),
+                ],
+            ),
+        ];
+        let exit_only = surface(&high, &low, &[("pairings", needs_exit)]);
+        let shut = ["qsPea", "qsIt", "qsTea"];
+        let open = ["qsPea", "qsIt", "qsTea", "qsMay"];
+        let cases = unlocked
+            .iter()
+            .map(|it| {
+                (
+                    it.as_str(),
+                    plain_policy(),
+                    except("qsMay"),
+                    &shut[..],
+                    &open[..],
+                    "the end of the text",
+                )
+            })
+            .chain([(
+                exit_only.as_str(),
+                refusal,
+                family("qsMay"),
+                &open[..],
+                &shut[..],
+                "qsMay",
+            )]);
+        for (it, tea, last, refused, joined, second) in cases {
+            let index = second_letter_spec(it, &tea, None);
+            let x_height = Some(fixtures::sym(&index, "x-height"));
+            let error = junctions_of(&index, refused).expect_err("qsIt cannot take the join");
+            assert_eq!(error.kind(), SettleErrorKind::UnacceptedExit);
+            assert_eq!(
+                error.message(),
+                format!(
+                    "E-UNACCEPTED-EXIT: qsPea.stroke.ex-y5 joins qsIt at x-height, but no stance of qsIt takes that join when qsTea and then {second} come after it. qsPea makes the join because qsIt can take it before qsTea, and that check does not reach {second}, which rules it out. Either have qsPea stand down here, with a prefer whose mode: is absolute, for cell: {{exit: none}} over: {{exit: x-height}}, and whose right: reaches {second} through then:, or let qsIt take the join before qsTea whatever comes after that"
+                )
+            );
+            assert_eq!(
+                junctions_of(&index, joined).expect("it settles")[0],
+                x_height
+            );
+            let index = second_letter_spec(it, &tea, Some(&last));
+            assert_eq!(junctions_of(&index, refused).expect("it settles")[0], None);
+            assert_eq!(
+                junctions_of(&index, joined).expect("it settles")[0],
+                x_height
+            );
+        }
     }
 
     /// Beneath a simulated prospect's replay, whose fallback reads no error, the same window raises the same kind with no text, and once the flag is down again it carries its whole message.
