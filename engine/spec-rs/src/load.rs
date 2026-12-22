@@ -218,6 +218,8 @@ pub struct Inputs {
     pub glyphs: String,
     /// The ligature-omission ledger the store is held to, or None for no ledger check.
     pub omissions: Option<String>,
+    /// Whether the store has to hold a rune file for every family the registry lists, as the checkout's own does. A store of a few runes against a registry of more does not.
+    pub whole: bool,
     /// The checkout's root, which file labels are relative to.
     pub root: Option<String>,
 }
@@ -383,6 +385,7 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
             }
         }
     }
+    check_code_points(&registry_context, registry_raw);
     check_variation_sequences(&registry_context, registry_raw, &contexts)?;
 
     let registry = Registry {
@@ -422,6 +425,11 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
             "",
             format!("duplicate rune files for {}", str_list_repr(&duplicates)),
         ));
+    }
+
+    if inputs.whole {
+        check_every_family_has_a_file(&registry_context, families, &rune_names, inputs);
+        stop(&issues)?;
     }
 
     resolve::resolve_left_bitmaps(&mut contexts, &rune_names);
@@ -485,6 +493,48 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
         kern_groups,
         narrowed: false,
     })
+}
+
+/// Refuses a code point two of the registry's entries hold: a text's character is one letter or one boundary, and the later entry would take every one of the earlier's.
+fn check_code_points(registry_context: &FileContext, raw: &Value) {
+    let mut seen: Vec<(Int, &str)> = Vec::new();
+    for table in ["boundary_tokens", "families"] {
+        for (name, info) in items(get(raw, table)) {
+            let Some(codepoint) = opt_int(get(info, "codepoint")) else {
+                continue;
+            };
+            match seen.iter().find(|(held, _)| *held == codepoint) {
+                Some((_, earlier)) => registry_context.error(
+                    &format!("{table}.{name}.codepoint"),
+                    format!(
+                        "code point 0x{} is already {earlier}'s; give {name} its own",
+                        crate::pyvalue::hex4(codepoint)
+                    ),
+                ),
+                None => seen.push((codepoint, name)),
+            }
+        }
+    }
+}
+
+/// Refuses a family of the registry with no rune file, whose letter the font would otherwise lack with nothing said ([`Inputs::whole`]).
+fn check_every_family_has_a_file(
+    registry_context: &FileContext,
+    families: &Value,
+    rune_names: &[String],
+    inputs: &Inputs,
+) {
+    for (family, _) in items(Some(families)) {
+        if !rune_names.iter().any(|name| name == family) {
+            registry_context.error(
+                &format!("families.{family}"),
+                format!(
+                    "{family} has no rune file: {} holds no {family}.yaml. Add the file, or take {family} out of the registry",
+                    relative_label(&inputs.runes_dir, inputs.root.as_deref())
+                ),
+            );
+        }
+    }
 }
 
 /// Checks the registry's variation sequences: each selector a variation selector with one record, each letter registered with a code point and each stance one its rune declares.

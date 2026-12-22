@@ -27,6 +27,7 @@ fn answer(dir: &std::path::Path, case: &J) -> J {
             .as_bool()
             .unwrap_or(false)
             .then(|| path("ligature-omissions.yaml")),
+        whole: false,
         root: Some(dir_text.clone()),
     });
     let mut document = Map::new();

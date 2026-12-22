@@ -96,6 +96,7 @@ impl Store {
             schema_dir: schema.display().to_string(),
             glyphs: self.root.join("punctuation.yaml").display().to_string(),
             omissions: ledger.exists().then(|| ledger.display().to_string()),
+            whole: false,
             root: None,
         }
     }
@@ -1398,4 +1399,76 @@ fn an_except_on_the_right_names_letters_and_no_stance() {
         );
         assert!(issues[0].line.is_some());
     }
+}
+
+#[test]
+fn a_code_point_is_one_entry_s() {
+    for (written, repeated, path, message) in [
+        (
+            "qsMay: {codepoint: 0xE665}",
+            "qsMay: {codepoint: 0xE653}",
+            "families.qsMay.codepoint",
+            "code point 0xE653 is already qsDay's; give qsMay its own",
+        ),
+        (
+            "qsMay: {codepoint: 0xE665}",
+            "qsMay: {codepoint: 0x20}",
+            "families.qsMay.codepoint",
+            "code point 0x0020 is already space's; give qsMay its own",
+        ),
+    ] {
+        let registry = MINIMAL_REGISTRY.replace(written, repeated);
+        assert_ne!(registry, MINIMAL_REGISTRY);
+        let issues = Store::new(&[("qsIt", MINIMAL_RUNE)], &registry).issues();
+        assert_eq!(issues.len(), 1, "{issues:#?}");
+        assert_eq!(
+            (issues[0].path.as_str(), issues[0].message.as_str()),
+            (path, message)
+        );
+        assert_eq!(
+            issues[0].line,
+            Some(line_of(&registry, &format!("  {repeated}")))
+        );
+    }
+}
+
+#[test]
+fn a_whole_store_holds_a_file_for_every_family() {
+    let day = MINIMAL_RUNE
+        .replace("qsIt", "qsDay")
+        .replace("0xE670", "0xE653");
+    let store = Store::new(&[("qsIt", MINIMAL_RUNE), ("qsDay", &day)], MINIMAL_REGISTRY);
+    // The name a rune file has to end in, `.yaml`, is what this one lacks.
+    std::fs::write(store.root.join("runes/qsMay.yml"), "rune: qsMay\n").unwrap();
+    let whole = || {
+        load_spec(&Inputs {
+            whole: true,
+            ..store.inputs()
+        })
+        .result
+    };
+    let Err(SpecLoadError::Spec(issues)) = whole() else {
+        panic!("a store without qsMay is not whole");
+    };
+    assert_eq!(issues.len(), 1, "{issues:#?}");
+    assert_eq!(issues[0].path, "families.qsMay");
+    assert!(issues[0].file.ends_with("script.yaml"));
+    assert_eq!(
+        issues[0].line,
+        Some(line_of(MINIMAL_REGISTRY, "  qsMay: {codepoint: 0xE665}"))
+    );
+    assert!(
+        issues[0].message.starts_with("qsMay has no rune file: ")
+            && issues[0].message.ends_with(
+                "/runes holds no qsMay.yaml. Add the file, or take qsMay out of the registry"
+            ),
+        "{}",
+        issues[0].message
+    );
+    store.spec();
+    let may = MINIMAL_RUNE
+        .replace("qsIt", "qsMay")
+        .replace("0xE670", "0xE665");
+    std::fs::write(store.root.join("runes/qsMay.yaml"), may).unwrap();
+    assert!(whole().is_ok());
 }

@@ -9,7 +9,7 @@
 //! - `extras` writes the other fields the dump leaves out (`ams_spec::dump::extras_json`): each rune's `cosmetic` records, the registry's `variation_sequences` and its `kern_glyphs`.
 //! - `load` writes one `ams-spec-load/1` document holding everything a caller needs from one load ([`ams_spec::dump::load_document`]): the warnings in order, then either the dump, the kern payload and the extras, or the error with its class and, for a `SpecError`, each issue's file, path, line and message, and `reader`, true for an issue of the YAML reader's.
 //!
-//! `--glyphs=` is the glyph file the registry's kern glyphs are drawn in (`glyphs_path`), which a registry that lists no kern glyph never opens. `--omissions=` is the ligature-omission ledger the store is held to (`omissions_path`), and `--no-omissions` runs no ledger check, as `spec_load.load_arguments` asks for a store other than the checkout's own when it is given none. `--root=` is the directory file labels are relative to (`spec_load.REPO_ROOT`); a file outside it is labeled by its path. `--runes=` narrows the loaded spec to the named runes as the alphabet switch asks (`spec_load.switch_runes`): blanks around a name are dropped, and an empty list names no runes. The issues quote the paths as the command line gives them. The binary reads no environment variable: the alphabet switch, `AMS_RUNES`, narrows a load only through `--runes=`.
+//! `--glyphs=` is the glyph file the registry's kern glyphs are drawn in (`glyphs_path`), which a registry that lists no kern glyph never opens. `--omissions=` is the ligature-omission ledger the store is held to (`omissions_path`), and a store with one has to hold a rune file for every family of the registry; `--no-omissions` asks for neither check, as `spec_load.load_arguments` asks for a store other than the checkout's own when it is given none. `--root=` is the directory file labels are relative to (`spec_load.REPO_ROOT`); a file outside it is labeled by its path. `--runes=` narrows the loaded spec to the named runes as the alphabet switch asks (`spec_load.switch_runes`): blanks around a name are dropped, and an empty list names no runes. The issues quote the paths as the command line gives them. The binary reads no environment variable: the alphabet switch, `AMS_RUNES`, narrows a load only through `--runes=`.
 //!
 //! `read-yaml` takes no argument and reads a JSON array of texts on stdin, each read by the loader's YAML reader as a file is, and writes one `ams-spec-yaml/1` document with each text's documents as JSON values or the reader's refusal ([`ams_spec::values`]). `read-glyph-files` takes the same input, each text read as the font compile reads a glyph file, and writes one `ams-spec-glyph-files/1` document with each text's documents and the glyph records that share a bitmap.
 //!
@@ -113,6 +113,7 @@ fn parse(command: &str, arguments: &[String]) -> Result<(Inputs, Option<String>)
         registry: registry.clone(),
         schema_dir: schema_dir.clone(),
         glyphs,
+        whole: omissions.is_some(),
         omissions,
         root: Some(root),
     };
