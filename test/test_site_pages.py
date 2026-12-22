@@ -263,27 +263,38 @@ def test_the_overview_names_monos_stylistic_sets_as_the_font_does():
     """)
 
 
-def test_the_manuals_open_control_panel_has_no_fixed_height():
-    """The height the panel opens to is a limit only while it opens, so larger text or more buttons are never cut off, and a second click on the gear of a panel that hovering opened leaves it that way. Closed, it is hidden from the Tab key as from the eye."""
+def test_the_manuals_open_control_panel_has_no_height_of_its_own():
+    """The stand-in has no layout, so this holds what lets the browser size the panel: the script opens and closes it by its class alone, writing no size on it, and the page's CSS limits only the controls as a whole, to the window, with the panel scrolling past that. Closed, it is not displayed, so the Tab key passes it by."""
     css = (SITE / "the-manual.html").read_text()
-    collapsed = re.search(r"\.toggle-buttons__panel\.collapsed \{([^}]*)\}", css)
-    assert collapsed is not None and "visibility: hidden;" in collapsed[1]
+    rules = {
+        selector: body
+        for selector, body in re.findall(
+            r"^      (\.toggle-buttons[\w.-]*) \{\n(.*?)^      \}", css, re.DOTALL | re.MULTILINE
+        )
+    }
+    assert "max-height: calc(100dvh - 1rem);" in rules[".toggle-buttons"]
+    assert "max-width: calc(100% - 1rem);" in rules[".toggle-buttons"]
+    assert "overflow-y: auto;" in rules[".toggle-buttons__panel"]
+    assert "height" not in rules[".toggle-buttons__panel"]
+    assert "display: none;" in rules[".toggle-buttons__panel.collapsed"]
     run_in_node("""
         const { $ } = openTab('the-manual.html');
         const [gear, panel] = [$('.toggle-buttons__gear'), $('.toggle-buttons__panel')];
-        const opened = () => panel.fire('transitionend', { propertyName: 'max-height' });
+        const untouched = Object.keys(panel.style);
+        const isOpen = () => {
+          assert.deepEqual(Object.keys(panel.style), untouched);
+          return !panel.classList.contains('collapsed');
+        };
+        assert.ok(!isOpen());
         gear.click();
-        assert.equal(panel.style.maxHeight, '100px');
-        opened();
-        assert.equal(panel.style.maxHeight, 'none');
+        assert.ok(isOpen());
         gear.click();
-        opened();
-        assert.ok(panel.classList.contains('collapsed') && panel.style.maxHeight === '');
+        assert.ok(!isOpen());
         $('.toggle-buttons').fire('mouseenter');
         await new Promise((resolve) => setTimeout(resolve, 450));
-        opened();
+        assert.ok(isOpen());
         gear.click();
-        assert.ok(!panel.classList.contains('collapsed') && panel.style.maxHeight === 'none');
+        assert.ok(isOpen(), 'a click on the gear of a panel that hovering opened leaves it open');
     """)
 
 
@@ -299,6 +310,24 @@ def test_clearing_the_tables_highlights_lets_go_of_the_cell_a_link_named():
         assert.ok(!cell.classList.contains('flashing'));
         assert.equal(tab.location.hash, '#letter=Bay');
         assert.equal(openTab('tables.html', { storage, hash: tab.location.hash }).all('.flashing, .highlighted').length, 0);
+    """)
+
+
+def test_clearing_in_one_tab_unmarks_the_cell_still_flashing_in_another():
+    run_in_node("""
+        for (const cleared of [false, true]) {
+          const storage = makeStorage();
+          const [flashing, other] = [openTab('tables.html', { storage, hash: '#letter=Bay&row=Tea&col=Pea' }), openTab('tables.html', { storage })];
+          const cell = flashing.$('.matrix td.flashing');
+          cell.fire('animationstart');
+          await settle();
+          other.$(cleared ? '#clear-highlights' : '.matrix td').click();
+          await settle();
+          cell.fire('animationend');
+          assert.ok(!cell.classList.contains('flashing'));
+          assert.equal(cell.classList.contains('highlighted'), !cleared);
+          assert.equal(JSON.parse([...storage.values.values()][0]).length, cleared ? 0 : 2);
+        }
     """)
 
 

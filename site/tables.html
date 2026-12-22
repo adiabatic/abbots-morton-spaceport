@@ -473,12 +473,12 @@
         td.classList.add('flashing');
         const idx = Number(select.value);
         const key = cellKey(LETTERS[idx].name, td.dataset.row, td.dataset.col);
-        const onAnimationEnd = () => {
+        // The mark is kept from the start of the flash and shown at its end, unless it was cleared between, here or in another tab.
+        td.addEventListener('animationstart', () => store.set(key, true), { once: true });
+        td.addEventListener('animationend', () => {
           td.classList.remove('flashing');
-          td.classList.add('highlighted');
-          store.set(key, true);
-        };
-        td.addEventListener('animationend', onAnimationEnd, { once: true });
+          td.classList.toggle('highlighted', highlighted.has(key));
+        }, { once: true });
       }
 
       function applyHashState() {
@@ -584,7 +584,7 @@
         for (const el of document.querySelectorAll('.highlighted')) {
           el.classList.remove('highlighted');
         }
-        // A cell still flashing would mark itself as it ends.
+        // A cell whose flash is yet to start would mark itself as it does.
         for (const el of document.querySelectorAll('.flashing')) el.classList.remove('flashing');
         const current = parseHash();
         if (current.mode || current.cellRow >= 0) {

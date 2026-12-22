@@ -203,23 +203,36 @@
         transform: rotate(180deg);
       }
 
+      /* The controls stay within the window, and the open panel scrolls when they are taller than it. */
+      .toggle-buttons {
+        max-width: calc(100% - 1rem);
+        max-height: calc(100dvh - 1rem);
+      }
+
       .toggle-buttons__panel {
         display: flex;
         flex-direction: column;
         gap: 0.25rem;
-        overflow: hidden;
+        overflow-y: auto;
         transition:
-          max-height 0.3s ease,
           opacity 0.3s ease,
-          visibility 0.3s;
-        opacity: 1;
+          display 0.3s allow-discrete;
+
+        @starting-style {
+          opacity: 0;
+        }
       }
 
       .toggle-buttons__panel.collapsed {
-        max-height: 0;
+        display: none;
         opacity: 0;
-        /* Keeps its buttons from the Tab key too. */
-        visibility: hidden;
+      }
+
+      /* A narrow window has no room for the buttons at the largest sizes. */
+      @media (width <= 40rem) {
+        .toggle-buttons .toggle-buttons__panel :is(button, .size-display) {
+          font-size: min(var(--font-size), 44px);
+        }
       }
     </style>
     <script type="module">

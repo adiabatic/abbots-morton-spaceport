@@ -10,10 +10,7 @@ export function initGearMenu(toolbarSelector) {
   function expand(temp) {
     clearTimeout(hoverTimer);
     clearTimeout(unhoverTimer);
-    if (!isExpanded()) {
-      panel.classList.remove("collapsed");
-      panel.style.maxHeight = panel.scrollHeight + "px";
-    }
+    panel.classList.remove("collapsed");
     gearBtn.classList.add("gear-open");
     tempExpanded = temp;
   }
@@ -21,10 +18,6 @@ export function initGearMenu(toolbarSelector) {
   function collapse() {
     clearTimeout(hoverTimer);
     clearTimeout(unhoverTimer);
-    // The height to shrink from, since an open panel has no limit. Reading a size makes the browser take it before the next line changes it.
-    panel.style.maxHeight = panel.scrollHeight + "px";
-    void panel.offsetHeight;
-    panel.style.maxHeight = "";
     panel.classList.add("collapsed");
     gearBtn.classList.remove("gear-open");
     tempExpanded = false;
@@ -33,11 +26,6 @@ export function initGearMenu(toolbarSelector) {
   function isExpanded() {
     return !panel.classList.contains("collapsed");
   }
-
-  // Once open, the panel takes whatever height its buttons need as their size and number change.
-  panel.addEventListener("transitionend", (e) => {
-    if (e.target === panel && e.propertyName === "max-height" && isExpanded()) panel.style.maxHeight = "none";
-  });
 
   gearBtn.addEventListener("click", (e) => {
     e.stopPropagation();
