@@ -2,7 +2,7 @@
 //!
 //! A letter a set changes is a marker rune: some stance of it has an unlock, or one of its own policy records is gated on a set that no rune's unlock names ([`marker_features`], `model.relevant_marker_features`). The font renames each such letter to a marker copy for the sets that are on before settlement reads it, so after the renames a raw letter carries its sets and nothing else in the window does. [`derive`] writes that down as a spec: each marker rune becomes one rune for each subset of its sets, its copies, the bare rune first for the empty subset. A copy is named `<rune>@<set>_<set>` ([`copy_label`]), and holds the unlocks and the own-rune records of its own sets and no others. Every condition that names a marker rune names all of its copies, and so does every class and group.
 //!
-//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend or contract record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer or resolve belongs to a renamed letter, whose copies carry the gate, because either counts as met where a look ahead has not read the letter on the right. [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
+//! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer belongs to a renamed letter, whose copies carry the gate, because it counts as met where a look ahead has not read the letter on the right. [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
 //!
 //! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. Such a window's rows ship and match no text. Each has to settle all the same, so a `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
 //!
@@ -233,9 +233,9 @@ impl Copies<'_> {
             && when.self_exit.is_none()
     }
 
-    /// Whether the record is a prefer or a resolve, the two kinds that no `right:` confines. A letter's prospect settles the letters after it with their own right slots unknown past the window, and there an undecided condition of a prefer or a resolve counts as met (`Engine::prefer_favors`, `Engine::apply_resolution`), while a refuse, an extend or a contract needs a definite match. A prefer that names only copies with a set on would so steer the letters before it in a text with no set on and no such letter.
+    /// Whether the record is a prefer, the one kind that no `right:` confines. A letter's prospect settles the letters after it with their own right slots unknown past the window, and there an undecided condition of a prefer counts as met (`Engine::prefer_favors`), while a refuse, an extend or a contract needs a definite match. A prefer that names only copies with a set on would so steer the letters before it in a text with no set on and no such letter. An undecided condition of a resolve counts as met too (`Engine::apply_resolution`), but the engine consults a resolve only where the records of two positions collide, the letter's own and the next one's, so the letter on the right is known there, and a `right:` that names only copies with the set on refuses every other letter.
     fn settles_ahead(&self, record: &PolicyRecord) -> bool {
-        ["prefer", "resolve"].contains(&self.index.resolve(record.kind))
+        self.index.resolve(record.kind) == "prefer"
     }
 
     /// The refusal of a record whose gate no copy can carry, saying what to write instead.
@@ -257,14 +257,12 @@ impl Copies<'_> {
         let said = if kind == "resolve" {
             let there = match record.against {
                 Some((against, _)) if self.renames(against, feature) => format!(
-                    "write the resolve in {}.yaml, with `against:` naming the record of {owner} it settles, or take its `feature:` off",
+                    ", or, for a pair that {owner} ends, a place in {}.yaml, with `against:` naming the record of {owner} it settles",
                     text(against)
                 ),
-                _ => "take its `feature:` off".to_owned(),
+                _ => String::new(),
             };
-            format!(
-                "but a gated `resolve:` of another letter applies while the letters after it are still unknown, whichever sets are on: {there}"
-            )
+            format!("so it needs a `right: family:` that names only those letters{there}")
         } else if kind == "prefer" && !named_by_the_left {
             let there = if self.moves_across(record, "exit", feature) {
                 format!(
@@ -1048,9 +1046,9 @@ mod tests {
         }
     }
 
-    /// A gated prefer or resolve of a letter no set renames, and what each refusal says to write.
+    /// A gated prefer of a letter no set renames, and a gated resolve whose `right:` names no letter the set renames, and what each refusal says to write.
     #[test]
-    fn a_gated_prefer_or_resolve_of_an_unrenamed_letter_is_refused_with_what_to_write() {
+    fn a_gated_record_with_no_form_for_every_set_is_refused_with_what_to_write() {
         let tea = family(&["qsTea"]);
         let refused_under = |slot: &str, kind: &'static str, own: &[(&str, &str)]| {
             let mut letters = letters();
@@ -1083,17 +1081,16 @@ mod tests {
             )
             .ends_with("keeps no trace of the set: take its `feature:` off")
         );
+        let resolve = |slot: &str, against: &str| {
+            let against = names(&[against, "theirs"]);
+            refused_under(slot, "resolve", &[("against", &against), ("pick", &exit)])
+        };
+        assert!(resolve("left", "qsTea").ends_with(
+            ", so it needs a `right: family:` that names only those letters, or, for a pair that qsMay ends, a place in qsTea.yaml, with `against:` naming the record of qsMay it settles"
+        ));
         assert!(
-            refused("resolve", &[("against", &names(&["qsTea", "theirs"])), ("pick", &exit)]).ends_with(
-                ": write the resolve in qsTea.yaml, with `against:` naming the record of qsMay it settles, or take its `feature:` off"
-            )
-        );
-        assert!(
-            refused(
-                "resolve",
-                &[("against", &names(&["qsPea", "theirs"])), ("pick", &exit)]
-            )
-            .ends_with(": take its `feature:` off")
+            resolve("left", "qsPea")
+                .ends_with(", so it needs a `right: family:` that names only those letters")
         );
     }
 
@@ -1321,10 +1318,10 @@ mod tests {
             .collect()
     }
 
-    /// Every combination of the sets: each text settles over the every-set spec, its letters named by the copies for those sets, to the records the original spec settles it to with the sets on.
-    #[test]
-    fn a_text_settles_over_the_copies_as_it_does_under_its_sets() {
-        let index = index_of(&busy_letters());
+    /// Settles `texts` random texts under each combination of the sets, over the copies and over the letters as written, asserts that the two agree on each, a text neither settles included, and returns how many those are.
+    fn settles_as_under_its_sets(letters: &[Letter<'_>], texts: usize) -> usize {
+        let index = index_of(letters);
+        let mut refused = 0;
         let every = index.every_set().expect("the spec derives");
         let sets: Vec<Sym> = ["ss03", "ss04", "ss05", "ss07"]
             .map(|set| sym(&index, set))
@@ -1334,7 +1331,7 @@ mod tests {
         let mut draws = Draws(1);
         for on in subsets(&sets) {
             let mut original = Walk::new(&index, on.clone(), EngineModes::default());
-            for _ in 0..1500 {
+            for _ in 0..texts {
                 let text = draws.text(&letters);
                 let renamed: Vec<RightToken> = text
                     .iter()
@@ -1360,15 +1357,81 @@ mod tests {
                         every.letter(copy).expect("a copy has a token")
                     })
                     .collect();
+                let expected = settled(&mut original, &text);
+                refused += usize::from(expected.is_err());
                 assert_eq!(
-                    settled(&mut copies, &renamed),
-                    settled(&mut original, &text),
+                    settled(&mut copies, &renamed).ok(),
+                    expected.ok(),
                     "{} with {:?} on",
                     spell_text(&every, &renamed),
                     on.iter().map(|set| index.resolve(*set)).collect::<Vec<_>>()
                 );
             }
         }
+        refused
+    }
+
+    /// Every combination of the sets: each text settles over the every-set spec, its letters named by the copies for those sets, to the records the original spec settles it to with the sets on.
+    #[test]
+    fn a_text_settles_over_the_copies_as_it_does_under_its_sets() {
+        assert_eq!(settles_as_under_its_sets(&busy_letters(), 1500), 0);
+    }
+
+    /// ·May and ·Tea demand different joins of ·May·Tea, and ·May's resolve settles it under ss05 alone: the resolve reads the ·Tea on its right, which is known wherever two letters' records collide.
+    #[test]
+    fn a_gated_resolve_settles_the_conflict_under_its_set_and_no_other() {
+        let none = |side: &str| map(&[(side, "\"none\"")]);
+        let baseline = |side: &str| map(&[(side, "\"baseline\"")]);
+        let prefer = |slot: &str, letter: &str, id: &str, cell: &str| {
+            let own = [("id", id), ("mode", "\"absolute\""), ("cell", cell)];
+            rule("prefer", &[(slot, &family(&[letter]))], &own)
+        };
+        let mut letters = busy_letters();
+        letters[1].policy = vec![(
+            "prefer",
+            vec![prefer("left", "qsMay", "\"theirs\"", &baseline("entry"))],
+        )];
+        let mine = prefer("right", "qsTea", "\"mine\"", &none("exit"));
+        let resolve = |set: &str| {
+            rule(
+                "resolve",
+                &[("right", &family(&["qsTea"])), ("feature", &quote(set))],
+                &[
+                    ("against", &names(&["qsTea", "theirs"])),
+                    ("pick", &none("exit")),
+                ],
+            )
+        };
+        letters[2].policy = vec![("prefer", vec![mine.clone()])];
+        let unsettled = settles_as_under_its_sets(&letters, 300);
+        letters[2].policy = vec![("prefer", vec![mine]), ("resolve", vec![resolve("ss05")])];
+        let refused = settles_as_under_its_sets(&letters, 300);
+        assert!(
+            0 < refused && refused < unsettled,
+            "{refused} texts refused with the resolve, {unsettled} without"
+        );
+        let derived = derive(&index_of(&letters)).expect("a right-confined resolve derives");
+        let index = SpecIndex::new(derived.spec);
+        let may = index.rune(sym(&index, "qsMay")).expect("modeled");
+        let named: Vec<Vec<&str>> = may
+            .policy
+            .resolve
+            .iter()
+            .map(|record| {
+                assert_eq!(record.when.feature, None);
+                let right = record
+                    .when
+                    .right
+                    .as_ref()
+                    .expect("it names its right letter");
+                right
+                    .family
+                    .iter()
+                    .map(|name| index.resolve(*name))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(named, vec![vec!["qsTea@ss05", "qsTea@ss03_ss05"]; 4]);
     }
 
     /// The enumeration visits windows that mix the copies of a letter, which no text holds, and each has to settle.
