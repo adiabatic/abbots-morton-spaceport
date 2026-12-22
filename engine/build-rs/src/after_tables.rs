@@ -38,7 +38,7 @@
 //!
 //! # The shipped order
 //!
-//! At `ship`, one line of compact JSON, `{"format": "ams-shipped-order/1", "order": <bytes>, "contexts": [[<configuration>, <bytes>], …]}` and a newline, then the shipped settlement order's bytes (`emitted_order`, [`crate::emit`]), then each configuration's context's bytes in table order, each as many bytes as the line counts. A run inside this crate takes the order as a value instead ([`phases`]' `ship`).
+//! At `ship`, one line of compact JSON, `{"format": "ams-shipped-order/1", "order": <bytes>, "contexts": [[<configuration>, <bytes>], …]}` and a newline, then the shipped settlement order's bytes (`emitted_order`, [`crate::emit`]), then each configuration's context's bytes in table order, each as many bytes as the line counts. A run inside this crate takes the order as a value instead ([`phases_in`]'s `ship`).
 //!
 //! - **A pipe** the caller hands the binary (`/dev/fd/<number>`) is the hand-off a build uses. The reader takes the line and then the counted bytes, so it holds the whole order while the run goes on to read-back, and it does not wait for the end of the stream, which comes only when the process exits, since the binary writes through a second descriptor and keeps the one it inherited. Fewer bytes than the line counts at the end of the stream are a short order, and no byte at all means the run handed none over: it refused before or in its emission. The binary writes the order in one piece and waits in that write until the pipe is drained, so the reader drains it beside stdout and stderr.
 //! - **A regular file** is for the tests and for a caller that reads the order once the run is over: a `ship` outside `/dev/` and `/proc/` that names a regular file or nothing. It is filled at its staging path and renamed into place ([`crate::kern_inventory::stage_fresh`]), so the path holds the whole order or none, and a write that fails leaves neither file. A regular file already at the path is removed when the run starts, before any phase and once the request's paths are known to be distinct, so a run that hands no order over leaves no earlier run's order there to be read as its own.
@@ -188,6 +188,8 @@ pub struct Request {
     pub commit: Option<String>,
     pub root: String,
     pub inventory: Option<InventoryRequest>,
+    /// Whether the emission's shipped order is handed over, at `ship` or, for a run whose caller takes it in memory, nowhere on disk ([`parse_handing`]).
+    pub hands: bool,
 }
 
 impl Request {
@@ -202,6 +204,15 @@ impl Request {
 
 /// Parses one request, as the module docstring says.
 pub fn parse_request(input: &str) -> Result<Request, String> {
+    parse(input, false)
+}
+
+/// Parses the request of a run that hands its shipped order to its caller in memory ([`phases_in`]): one whose `ship` is null, and whose emission answers the order and its contexts all the same.
+pub fn parse_handing(input: &str) -> Result<Request, String> {
+    parse(input, true)
+}
+
+fn parse(input: &str, in_memory: bool) -> Result<Request, String> {
     let mut reader = serde_json::Deserializer::from_str(input);
     serde::Deserializer::deserialize_any(&mut reader, unique::Unique)
         .and_then(|_| reader.end())
@@ -253,11 +264,19 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
                 .to_owned(),
         );
     }
-    if answers("emitted_order") != ship.is_some() || emit.contexts != ship.is_some() {
+    if in_memory && ship.is_some() {
         return Err(
-            "chain.emit answers the shipped order and its contexts exactly when `ship` names where they go: `emitted_order` in `chain.emit.answered` and `chain.emit.contexts` true with a `ship` path, neither with a null `ship`"
-                .to_owned(),
+            "ship names a path, where the run hands the shipped order over itself".to_owned(),
         );
+    }
+    let hands = in_memory || ship.is_some();
+    if answers("emitted_order") != hands || emit.contexts != hands {
+        return Err(if in_memory {
+            "chain.emit does not answer the shipped order and its contexts, which the run hands over: `emitted_order` in `chain.emit.answered` and `chain.emit.contexts` true"
+        } else {
+            "chain.emit answers the shipped order and its contexts exactly when `ship` names where they go: `emitted_order` in `chain.emit.answered` and `chain.emit.contexts` true with a `ship` path, neither with a null `ship`"
+        }
+        .to_owned());
     }
     let Some(compile) = &chain.compile else {
         return Err("chain asks for no compile, whose fonts read-back reads".to_owned());
@@ -292,6 +311,7 @@ pub fn parse_request(input: &str) -> Result<Request, String> {
         commit,
         root,
         inventory,
+        hands,
     };
     let named = request.named_paths();
     for (at, (field, path)) in named.iter().enumerate() {
@@ -868,6 +888,40 @@ fn wrote(path: &str) {
     SEQUENCE.with(|sequence| sequence.borrow_mut().push(path.to_owned()));
 }
 
+/// What a run waits and writes through. A run of the subcommand waits for nothing and writes in place ([`InPlace`]); one that runs beside others in its process may be given up between two steps, and each of its files stands whole or not at all whatever ends the process.
+pub trait Host {
+    /// Asked before each step that writes, removes or starts a phase: an error ends the run there.
+    fn go_on(&self) -> Result<(), String>;
+    /// Waits for `config`'s tables, or tells why they will not come.
+    fn ready(&self, config: &str) -> Result<(), String>;
+    /// Puts `text` at `path`, unless the file there holds it already, and counts it ([`write_output`]).
+    fn put(&self, path: &str, text: &str) -> Result<(), String>;
+    /// Puts one of the emission's files, which nothing counts ([`glyph_chain::write_output`]).
+    fn put_uncounted(&self, path: &str, text: &str) -> Result<(), String>;
+    /// Is told once both fonts at their paths are this run's.
+    fn fonts_placed(&self) {}
+}
+
+struct InPlace;
+
+impl Host for InPlace {
+    fn go_on(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn ready(&self, _config: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn put(&self, path: &str, text: &str) -> Result<(), String> {
+        write_output(path, text).map(drop)
+    }
+
+    fn put_uncounted(&self, path: &str, text: &str) -> Result<(), String> {
+        glyph_chain::write_output(path, text)
+    }
+}
+
 /// Writes `text` at `path` in place unless the file there is a regular file that already holds those bytes, and counts what it did, as `output_sink.write_output(path, text, keep_if_equal=True)` does: a file left in place is `kept`, a missing file or another regular file `changed`, and anything else at the path, which is never opened to compare, `written`.
 pub fn write_output(path: &str, text: &str) -> Result<FileOutcome, String> {
     let bytes = text.as_bytes();
@@ -887,7 +941,6 @@ pub fn write_output(path: &str, text: &str) -> Result<FileOutcome, String> {
         std::fs::write(path, bytes).map_err(|error| format!("{path}: {error}"))?;
     }
     kern_inventory::count(outcome, bytes.len());
-    wrote(path);
     Ok(outcome)
 }
 
@@ -978,6 +1031,16 @@ struct Asked<'a> {
     request_name: &'a str,
     request: &'a Request,
     modes: Modes,
+    host: &'a dyn Host,
+}
+
+impl Asked<'_> {
+    /// Puts one of the run's own files.
+    fn put(&self, path: &str, text: &str) -> Result<(), String> {
+        self.host.put(path, text)?;
+        wrote(path);
+        Ok(())
+    }
 }
 
 /// The `glyph_chain` phase, as the module docstring says, begun at `started`: what the later phases read of the chain, or the refusal that ends the run. `ship` is handed the shipped order when the request names where it goes.
@@ -992,20 +1055,35 @@ fn chain_phase(
         index,
         request_name,
         request,
+        host,
         ..
     } = *asked;
     let refused = |class: &'static str, message: String| Ok(Err(Refusal::new(class, message)));
     let mut timings = glyph_chain::Timings::default();
+    // What kept the host from readying a configuration's tables, which is no refusal of the chain's.
+    let unready = std::cell::Cell::new(None);
+    let ready = |config: &str| {
+        host.ready(config)
+            .inspect_err(|error| unready.set(Some(error.clone())))
+    };
     let chained = match glyph_chain::stages(
         index,
         request_name,
         &request.chain,
-        request.inventory.is_some(),
+        &glyph_chain::Keeping {
+            tables: request.inventory.is_some(),
+            ready: Some(&ready),
+        },
         &mut timings,
         started,
     ) {
         Ok(chained) => chained,
-        Err(message) => return refused("GlyphChainError", message),
+        Err(message) => {
+            return match unready.take() {
+                Some(error) => Err(error),
+                None => refused("GlyphChainError", message),
+            };
+        }
     };
     let ran = match chained {
         Chained::KernIssues(issues) => {
@@ -1033,10 +1111,13 @@ fn chain_phase(
         Emission::Emitted(emitted) => Ok(*emitted),
         Emission::Refused(class, message) => Err((class, message)),
     };
+    host.go_on()?;
     // The chain's own files, written as `glyph-chain`'s entry writes them.
     if let Ok(emitted) = &mut emitted {
         for (path, text) in std::mem::take(&mut emitted.files) {
-            if let Err(message) = glyph_chain::write_output(&path, &text) {
+            if let Err(message) = host.put_uncounted(&path, &text) {
+                // A host that gave the run up is what stopped the write, and no refusal of the chain's.
+                host.go_on()?;
                 return refused("GlyphChainError", message);
             }
             wrote(&path);
@@ -1051,6 +1132,9 @@ fn chain_phase(
     }
     for (path, _) in &files {
         wrote(path);
+    }
+    if !files.is_empty() {
+        host.fonts_placed();
     }
     drop(files);
     drop(compiled_files);
@@ -1067,7 +1151,7 @@ fn chain_phase(
         tokens.push_str(&rss_token(resident));
     }
     lines.timing("glyph_chain", seconds, &tokens)?;
-    write_output(&request.outputs.kern_tsv, &resolved.tsv)?;
+    asked.put(&request.outputs.kern_tsv, &resolved.tsv)?;
     let mut emitted = match emitted {
         Ok(emitted) => emitted,
         Err((class, message)) => return refused(class, message),
@@ -1081,12 +1165,14 @@ fn chain_phase(
             _ => {}
         }
     }
-    if let Some(path) = &request.ship {
+    if request.hands {
         ship(Shipped {
-            order: order.expect("a parsed request with a `ship` answers the shipped order"),
+            order: order.expect("a parsed request that hands the order over answers it"),
             contexts: std::mem::take(&mut emitted.contexts),
         })?;
-        wrote(path);
+        if let Some(path) = &request.ship {
+            wrote(path);
+        }
     }
     let warnings = match compiled.expect("a parsed request asks for the compile") {
         ChainCompiled::Refused(message) => return refused("FontCompileError", message),
@@ -1095,6 +1181,7 @@ fn chain_phase(
         }
         ChainCompiled::Written { warnings, .. } => warnings,
     };
+    host.go_on()?;
     if let Some(leftover) = &request.leftover {
         match std::fs::remove_file(leftover) {
             Ok(()) => wrote(leftover),
@@ -1172,6 +1259,7 @@ fn later_phases(
         request_name,
         request,
         modes,
+        host,
     } = *asked;
     let refused = |class: &'static str, message: String| Ok(Err(Refusal::new(class, message)));
     let Carried {
@@ -1187,6 +1275,7 @@ fn later_phases(
     let outputs = &request.outputs;
     let compile = request.compile();
 
+    host.go_on()?;
     lines.phase("font_intent")?;
     let start = Instant::now();
     let computed = match intent.computed() {
@@ -1197,6 +1286,7 @@ fn later_phases(
     let (seconds, _) = end_phase(done, "font_intent", start);
     lines.timing("font_intent", seconds, "")?;
 
+    host.go_on()?;
     lines.phase("readback")?;
     let start = Instant::now();
     let read = read_back::read_back(
@@ -1215,14 +1305,14 @@ fn later_phases(
     let outcome = match read {
         Ok(outcome) => outcome,
         Err(message) => {
-            write_output(
+            asked.put(
                 &outputs.readback_summary,
                 &read_back::failure_summary(&compile.regular, &message),
             )?;
             return refused("ReadbackRunError", message);
         }
     };
-    write_output(&outputs.readback_summary, &outcome.summary)?;
+    asked.put(&outputs.readback_summary, &outcome.summary)?;
     let (seconds, resident) = end_phase(done, "readback", start);
     let mut tokens = read_back::tokens(&outcome, request.commit.as_deref());
     if let Some(resident) = resident {
@@ -1237,11 +1327,11 @@ fn later_phases(
             read_back::divergence_message(&outcome, &outputs.readback_summary),
         );
     }
-    write_output(&outputs.kern_classes, &classes)?;
+    asked.put(&outputs.kern_classes, &classes)?;
     if let Some(message) = outcome.coverage {
         return refused("GlyphFactsError", message);
     }
-    write_output(&outputs.glyph_facts, &facts)?;
+    asked.put(&outputs.glyph_facts, &facts)?;
 
     if let Some(section) = &request.inventory {
         let Minting {
@@ -1251,6 +1341,7 @@ fn later_phases(
             joins,
             facing,
         } = minting.expect("the chain keeps what the inventory reads when the request has one");
+        host.go_on()?;
         lines.phase("kern_inventory")?;
         let start = Instant::now();
         let sources = match Sources::read(section, &request.chain.inputs) {
@@ -1279,6 +1370,7 @@ fn later_phases(
                 joins: &joins,
                 inventory,
             };
+            host.go_on()?;
             let settlement = Settlement::Walks(EngineModes {
                 simulated_prospect: modes.simulated_prospect,
                 follower_prefer_slots: modes.follower_prefer_slots,
@@ -1326,34 +1418,47 @@ fn later_phases(
         lines.timing("kern_inventory", seconds, &tokens)?;
     }
 
-    write_output(
+    asked.put(
         &outputs.pipeline_summary,
         &format!("{}\n", indented(&summary, 2)),
     )?;
     Ok(Ok(summary))
 }
 
-/// Runs every phase over the spec dump at `spec` and `request`, the request read from `request_name`, as the module docstring's **The run** says, once every path it touches is a file of its own ([`distinct_files`]): the lines go to `lines`, and the shipped order to `ship`, which is called once, with the order, when the request names where it goes and the emission did not refuse. An error is one the module docstring's **Errors** lists; a refusal is part of what the run came to.
-pub fn phases(
-    spec: &str,
-    request_name: &str,
-    request: &Request,
-    modes: Modes,
+/// What a run is over: its spec dump, named `spec`, and its request, read from `request_name`.
+pub struct Subject<'a> {
+    pub spec: &'a str,
+    /// The dump's text, or `None` for one that is read at `spec`.
+    pub dump: Option<&'a str>,
+    pub request_name: &'a str,
+    pub request: &'a Request,
+    pub modes: Modes,
+}
+
+/// Runs every phase over `subject`, as the module docstring's **The run** says, for a caller that has held every path it touches to be a file of its own ([`distinct_files`]): the lines go to `lines`, each phase that ends to `done`, and the shipped order to `ship`, which is called once, with the order, when the request hands it over and the emission did not refuse. An error is one the module docstring's **Errors** lists or `host`'s; a refusal is what the run came to.
+pub fn phases_in(
+    subject: &Subject<'_>,
+    host: &dyn Host,
     lines: &mut Lines<'_>,
+    done: &mut Vec<Phase>,
     ship: &mut dyn FnMut(Shipped) -> Result<(), String>,
-) -> Result<Ended, String> {
-    distinct_files(spec, request_name, request)?;
-    let mut done: Vec<Phase> = Vec::new();
+) -> Result<Result<Json, Refusal>, String> {
+    let Subject {
+        spec,
+        dump,
+        request_name,
+        request,
+        modes,
+    } = *subject;
     lines.phase("glyph_chain")?;
     let started = Instant::now();
-    let index = match glyph_chain::read_spec(spec) {
+    let read = match dump {
+        Some(dump) => glyph_chain::index_spec(spec, dump),
+        None => glyph_chain::read_spec(spec),
+    };
+    let index = match read {
         Ok(index) => index,
-        Err(message) => {
-            return Ok(Ended {
-                phases: done,
-                result: Err(Refusal::new("GlyphChainError", message)),
-            });
-        }
+        Err(message) => return Ok(Err(Refusal::new("GlyphChainError", message))),
     };
     let asked = Asked {
         index: &index,
@@ -1361,21 +1466,12 @@ pub fn phases(
         request_name,
         request,
         modes,
+        host,
     };
-    let carried = match chain_phase(&asked, lines, &mut done, ship, started)? {
-        Ok(carried) => carried,
-        Err(refusal) => {
-            return Ok(Ended {
-                phases: done,
-                result: Err(refusal),
-            });
-        }
-    };
-    let result = later_phases(&asked, carried, lines, &mut done)?;
-    Ok(Ended {
-        phases: done,
-        result,
-    })
+    match chain_phase(&asked, lines, done, ship, started)? {
+        Ok(carried) => later_phases(&asked, carried, lines, done),
+        Err(refusal) => Ok(Err(refusal)),
+    }
 }
 
 /// The answer line for what a run came to, as the module docstring says.
@@ -1444,15 +1540,19 @@ pub fn run(plan: &Plan<'_>) -> Result<(), String> {
         Some(path) => shipped.write(path),
         None => Ok(()),
     };
-    let ended = phases(
-        plan.spec,
-        plan.request,
-        &request,
-        plan.modes,
-        &mut lines,
-        &mut ship,
-    )?;
-    let line = answer(&ended);
+    let subject = Subject {
+        spec: plan.spec,
+        dump: None,
+        request_name: plan.request,
+        request: &request,
+        modes: plan.modes,
+    };
+    let mut done: Vec<Phase> = Vec::new();
+    let result = phases_in(&subject, &InPlace, &mut lines, &mut done, &mut ship)?;
+    let line = answer(&Ended {
+        phases: done,
+        result,
+    });
     let mut stdout = std::io::stdout().lock();
     stdout
         .write_all(line.as_bytes())
@@ -1476,6 +1576,179 @@ mod tests {
         "Senior.fea",
         "kern.tsv",
     ];
+
+    /// The heads [`Committing::ready`] puts in place, by configuration: where each stands until then and where it goes.
+    struct Committing(std::collections::HashMap<String, (PathBuf, PathBuf)>);
+
+    impl Host for Committing {
+        fn go_on(&self) -> Result<(), String> {
+            InPlace.go_on()
+        }
+
+        fn ready(&self, config: &str) -> Result<(), String> {
+            let (aside, head) = &self.0[config];
+            std::fs::rename(aside, head).map_err(|error| error.to_string())
+        }
+
+        fn put(&self, path: &str, text: &str) -> Result<(), String> {
+            InPlace.put(path, text)
+        }
+
+        fn put_uncounted(&self, path: &str, text: &str) -> Result<(), String> {
+            InPlace.put_uncounted(path, text)
+        }
+    }
+
+    /// Writes in place, and notes among the run's writes each time it is asked whether to go on.
+    struct Asking;
+
+    impl Host for Asking {
+        fn go_on(&self) -> Result<(), String> {
+            wrote("go on?");
+            InPlace.go_on()
+        }
+
+        fn ready(&self, config: &str) -> Result<(), String> {
+            InPlace.ready(config)
+        }
+
+        fn put(&self, path: &str, text: &str) -> Result<(), String> {
+            InPlace.put(path, text)
+        }
+
+        fn put_uncounted(&self, path: &str, text: &str) -> Result<(), String> {
+            InPlace.put_uncounted(path, text)
+        }
+    }
+
+    /// The host is asked whether to go on before the chain's files, the removal of the leftover, each later phase, and the inventory's making once its sources are read, so a run that is given up ends at the next of them.
+    #[test]
+    fn a_run_asks_whether_to_go_on_before_each_step() {
+        let (_, result, _, _) = ran_over("asks", true, &Asking, &|_| {});
+        result.expect("a passing run");
+        let steps: Vec<String> = SEQUENCE.with(|sequence| {
+            let sequence = sequence.borrow();
+            let names = sequence.iter().map(|path| path.rsplit('/').next());
+            names
+                .map(|name| name.unwrap_or_default().to_owned())
+                .collect()
+        });
+        assert_eq!(
+            steps,
+            [
+                "go on?",
+                "behavior_classes.json",
+                "Senior-Regular.otf",
+                "Senior-Bold.otf",
+                "Senior.fea",
+                "kern.tsv",
+                "shipped-order",
+                "go on?",
+                "Senior-Regular.layout-base.json",
+                "go on?", // the font's intent
+                "go on?", // read-back
+                "readback_summary.json",
+                "kern-classes.json",
+                "Senior.glyph-facts.json",
+                "go on?", // the inventory's sources
+                "go on?",
+                "kern-inventory.json",
+                "pipeline_summary.json",
+            ]
+        );
+    }
+
+    /// Gives the run up at one question: a configuration's tables, or a file of the emission's.
+    struct GivesUp {
+        at: &'static str,
+        given_up: std::cell::Cell<bool>,
+    }
+
+    impl GivesUp {
+        fn asked(&self, what: &str) -> Result<(), String> {
+            if what == self.at {
+                self.given_up.set(true);
+            }
+            self.go_on()
+        }
+    }
+
+    impl Host for GivesUp {
+        fn go_on(&self) -> Result<(), String> {
+            if self.given_up.get() {
+                return Err("given up".to_owned());
+            }
+            Ok(())
+        }
+
+        fn ready(&self, config: &str) -> Result<(), String> {
+            self.asked(config)
+        }
+
+        fn put(&self, path: &str, text: &str) -> Result<(), String> {
+            InPlace.put(path, text)
+        }
+
+        fn put_uncounted(&self, path: &str, text: &str) -> Result<(), String> {
+            self.asked(path.rsplit('/').next().unwrap_or_default())?;
+            InPlace.put_uncounted(path, text)
+        }
+    }
+
+    /// A run its host gives up, at a wait for tables or at a write, is a run that failed with the host's message, and no refusal of what it was given, and no font is in place.
+    #[test]
+    fn a_run_given_up_is_no_refusal() {
+        for at in ["ss03", "behavior_classes.json"] {
+            let host = GivesUp {
+                at,
+                given_up: std::cell::Cell::new(false),
+            };
+            let (directory, request) = staged("gives-up", false);
+            let ended = chained_over(&directory, &request, &host).map(|chained| chained.is_ok());
+            assert_eq!(ended, Err("given up".to_owned()), "{at}");
+            assert!(!directory.join("out/Senior-Regular.otf").exists(), "{at}");
+        }
+    }
+
+    /// Each configuration's tables are read only once the host says they are ready: here no head is there before.
+    #[test]
+    fn a_configuration_s_tables_are_read_once_they_are_ready() {
+        let (directory, request) = staged("ready", false);
+        let heads = ["default", "ss03"].map(|config| {
+            let head = directory.join(format!("in/windows-{config}.tsv.gz.head"));
+            let aside = directory.join(format!("in/aside-{config}"));
+            std::fs::rename(&head, &aside).expect("there");
+            (config.to_owned(), (aside, head))
+        });
+        let host = Committing(heads.into_iter().collect());
+        let ran = chained_over(&directory, &request, &host);
+        assert!(ran.expect("the tables read").is_ok());
+    }
+
+    /// The chain's phase alone, over what [`staged`] left in `directory` and `host`.
+    fn chained_over(
+        directory: &Path,
+        request: &Request,
+        host: &dyn Host,
+    ) -> Result<Result<Carried, Refusal>, String> {
+        let spec = text(&directory.join("in/spec.json"));
+        let index = glyph_chain::read_spec(&spec).expect("the spec reads");
+        let asked = Asked {
+            index: &index,
+            spec: &spec,
+            request_name: "the request",
+            request,
+            modes: Modes::default(),
+            host,
+        };
+        chain_phase(
+            &asked,
+            &mut Lines::new(&mut Vec::<u8>::new(), true),
+            &mut Vec::new(),
+            &mut |_| Ok(()),
+            Instant::now(),
+        )
+    }
 
     fn fixture(name: &str) -> String {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1625,6 +1898,16 @@ mod tests {
         inventory: bool,
         doctor: &dyn Fn(&mut Carried),
     ) -> (PathBuf, Result<Json, Refusal>, Vec<String>, String) {
+        ran_over(name, inventory, &InPlace, doctor)
+    }
+
+    /// [`ran`], over `host`.
+    fn ran_over(
+        name: &str,
+        inventory: bool,
+        host: &dyn Host,
+        doctor: &dyn Fn(&mut Carried),
+    ) -> (PathBuf, Result<Json, Refusal>, Vec<String>, String) {
         let (directory, request) = staged(name, inventory);
         std::fs::write(
             directory.join("out/Senior-Regular.layout-base.json"),
@@ -1648,6 +1931,7 @@ mod tests {
             request_name: "the request",
             request: &request,
             modes: Modes::default(),
+            host,
         };
         let mut carried = chain_phase(&asked, &mut lines, &mut done, &mut ship, Instant::now())
             .expect("the chain runs")

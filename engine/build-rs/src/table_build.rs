@@ -24,7 +24,7 @@
 //! 4. Each configuration's head line is read and held to its form, its configuration and its stamp, its settlement table to the head line's count of rules, and its join table to its form.
 //! 5. The commits, one configuration after another in `configs`' order.
 //!
-//! Any failure gives up every route that is not committed ([`crate::windows_parts::Route::discard`]) and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The exception is the one [`crate::windows_parts`] states: a process that ends between a commit's two renames, or whose second one is refused, leaves that configuration a head file its head does not record, which reads as missing tables until the next build. The kernel writes the settlement and join tables in place as it finishes each, one that has another name as well being deleted first ([`files::part_from_links`]), so a run that fails or is stopped after that may leave new ones beside previous heads, as `run_build.build_tables` does; the missing record makes the next build run the kernel. A stop signal does what [`watch`] states: before the check that comes ahead of the last commit it commits nothing more, and after it the run ends as one no signal reached.
+//! Any failure, a panic of the building thread among them, gives up every route that is not committed ([`crate::windows_parts::Route::discard`]) and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The exception is the one [`crate::windows_parts`] states: a process that ends between a commit's two renames, or whose second one is refused, leaves that configuration a head file its head does not record, which reads as missing tables until the next build. The kernel writes the settlement and join tables in place as it finishes each, one that has another name as well being deleted first ([`files::part_from_links`]), so a run that fails or is stopped after that may leave new ones beside previous heads, as `run_build.build_tables` does; the missing record makes the next build run the kernel. A stop signal does what [`watch`] states: before the check that comes ahead of the last commit it commits nothing more, and after it the run ends as one no signal reached.
 //!
 //! # The lines
 //!
@@ -48,7 +48,7 @@
 //!
 //! # Errors
 //!
-//! A usage mistake exits 2 with the usage. Everything else exits 1 with `ams-build: ` and a message on stderr and nothing on stdout, but for a stop, which exits with 128 and the signal's number and `ams-build: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it ([`Watch::verdict`]).
+//! A usage mistake exits 2 with the usage. Everything else exits 1 with `ams-build: ` and a message on stderr and nothing on stdout, but for a stop, which exits with 128 and the signal's number and `ams-build: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it ([`Watch::verdict`]). The one thing an exit other than 0 may leave on stdout is the beginning of an answer whose reader stopped taking it, with no newline at its end, since what a pipe has taken cannot be taken back: the exit status says whether there is an answer.
 
 pub mod ask;
 mod files;
@@ -60,7 +60,7 @@ use std::fs::Metadata;
 use std::os::fd::AsFd as _;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use sha2::Digest as _;
@@ -68,7 +68,7 @@ use sha2::Digest as _;
 use crate::kernel_proc;
 use crate::peak;
 use crate::pyjson::{self, Json};
-use crate::tables;
+use crate::tables::{self, GateTable};
 use crate::windows_parts::{
     self, Counts, FoldClaims, HEAD_FILE_STAMP, Head, OUTPUT_COUNTS_ENV, Route, RouteKind,
     RouteState, SEGMENT_CAP,
@@ -150,12 +150,18 @@ pub struct Lines {
 
 impl Lines {
     pub fn write(&self, line: &str) -> Result<(), String> {
-        let line = format!("{line}\n");
-        watch::write_bounded(std::io::stderr().as_fd(), line.as_bytes(), self.limit)
+        self.write_text(&format!("{line}\n"))
+    }
+
+    /// Writes `text`, whole lines each with its end, with no line of another thread's inside it.
+    pub fn write_text(&self, text: &str) -> Result<(), String> {
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _alone = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        watch::write_bounded(std::io::stderr().as_fd(), text.as_bytes(), self.limit)
             .map_err(|error| format!("stderr: {error}"))
     }
 
-    fn warn(&self, message: &str) -> Result<(), String> {
+    pub fn warn(&self, message: &str) -> Result<(), String> {
         self.write(&format!("[warn] {message}"))
     }
 
@@ -243,6 +249,29 @@ pub struct Built {
 
 impl Built {
     fn json(&self) -> Json {
+        Json::Object(vec![
+            ("format".to_owned(), Json::str(ANSWER_FORMAT)),
+            ("reused".to_owned(), Json::Bool(self.reused)),
+            ("why".to_owned(), Json::optional_str(self.why.as_deref())),
+            ("configs".to_owned(), self.configs_json()),
+            (
+                "lines".to_owned(),
+                Json::strs(self.lines.iter().map(String::as_str)),
+            ),
+            (
+                "kernel".to_owned(),
+                self.kernel.map_or(Json::Null, Peaks::json),
+            ),
+            ("driver".to_owned(), Peaks::own().json()),
+            (
+                "pending".to_owned(),
+                self.pending.as_ref().map_or(Json::Null, Pending::json),
+            ),
+        ])
+    }
+
+    /// The answer's `configs`.
+    pub fn configs_json(&self) -> Json {
         let text = |text: Option<&str>| Json::optional_str(text);
         let configs = self
             .configs
@@ -264,30 +293,28 @@ impl Built {
                 ])
             })
             .collect();
-        Json::Object(vec![
-            ("format".to_owned(), Json::str(ANSWER_FORMAT)),
-            ("reused".to_owned(), Json::Bool(self.reused)),
-            ("why".to_owned(), text(self.why.as_deref())),
-            ("configs".to_owned(), Json::List(configs)),
-            (
-                "lines".to_owned(),
-                Json::strs(self.lines.iter().map(String::as_str)),
-            ),
-            (
-                "kernel".to_owned(),
-                self.kernel.map_or(Json::Null, Peaks::json),
-            ),
-            ("driver".to_owned(), Peaks::own().json()),
-            (
-                "pending".to_owned(),
-                self.pending.as_ref().map_or(Json::Null, Pending::json),
-            ),
-        ])
+        Json::List(configs)
     }
 }
 
 /// What is told of each commit as it lands: the configuration and the head that is in place.
 pub type Committed<'c> = &'c mut dyn FnMut(&str, &Head);
+
+/// What a build came to once its tables are made and held to each other, before its first commit.
+pub struct Checked {
+    /// What the table gates read of each configuration's head line, in order.
+    pub tables: Vec<GateTable>,
+    /// [`Built::lines`], and the kernel's peaks, `None` for a build that reused its tables.
+    pub lines: Vec<String>,
+    pub kernel: Option<Peaks>,
+}
+
+/// What a caller hears of a build that is under way.
+pub struct Told<'t> {
+    /// Called once with a build's [`Checked`], which is made for a caller alone that asks for it. The kernel's checks of the tables read nothing a commit writes, so they may start here.
+    pub checked: Option<&'t mut dyn FnMut(Checked) -> Result<(), Failure>>,
+    pub committed: Committed<'t>,
+}
 
 /// What a build works with beside its request.
 pub struct Run<'a> {
@@ -296,10 +323,12 @@ pub struct Run<'a> {
     pub counts: &'a Counts,
     pub watch: &'a Watch,
     pub lines: &'a Lines,
+    /// Whether the last commit is the last thing the run changes, so that a stop after it is too late ([`watch::Stage::Decided`]): a build that is one part of a run leaves that to the run.
+    pub decides: bool,
 }
 
 /// The counts file the environment names, with what is there, for [`files::own_files`].
-fn counts_file() -> Option<(String, Option<Metadata>)> {
+pub fn counts_file() -> Option<(String, Option<Metadata>)> {
     let path = std::env::var(OUTPUT_COUNTS_ENV)
         .ok()
         .filter(|path| !path.is_empty())?;
@@ -315,18 +344,18 @@ pub fn write_answer(answer: &Json, limit: Duration) -> Result<(), Failure> {
         .map_err(|error| Failure::Error(format!("stdout: {error}")))
 }
 
-/// Runs `build-tables <request>`.
-fn run_build(path: &str, timings: bool, watch: &Watch) -> Result<(), Failure> {
-    let (text, meta) = watch::read_input("the request", path, REQUEST_LIMIT)?;
-    let request = request::parse_build(&text).map_err(|error| format!("{path}: {error}"))?;
-    let grace = request.limits.grace;
-    watch.set_grace(grace);
-    let (spec, spec_meta) = watch::read_input("the spec dump", &request.spec, grace)?;
+/// Holds a build to the rule that every file it writes is a file of its own ([`files::own_files`]), over the request read at `request_name`, whose metadata is `meta`, and the dump, whose is `spec_meta`.
+pub fn own_run_files(
+    request_name: &str,
+    meta: Metadata,
+    request: &Build,
+    spec_meta: Metadata,
+) -> Result<(), String> {
     let counts = counts_file();
     let claim = Path::new(&request.claims).join(windows_parts::FOLD_CLAIM_NAME);
     let claim_path = claim.to_string_lossy();
     let mut held = vec![
-        Held::read("the request", path, Some(meta)),
+        Held::read("the request", request_name, Some(meta)),
         Held::read("spec", &request.spec, Some(spec_meta)),
         Held::read(
             "kernel",
@@ -349,7 +378,17 @@ fn run_build(path: &str, timings: bool, watch: &Watch) -> Result<(), Failure> {
             .as_ref()
             .map(|(path, meta)| Held::written("the counts file", path, meta.clone())),
     );
-    files::own_files(Path::new(&request.directory), &held).map_err(files::Refused::message)?;
+    files::own_files(Path::new(&request.directory), &held).map_err(files::Refused::message)
+}
+
+/// Runs `build-tables <request>`.
+fn run_build(path: &str, timings: bool, watch: &Watch) -> Result<(), Failure> {
+    let (text, meta) = watch::read_input("the request", path, REQUEST_LIMIT)?;
+    let request = request::parse_build(&text).map_err(|error| format!("{path}: {error}"))?;
+    let grace = request.limits.grace;
+    watch.set_grace(grace);
+    let (spec, spec_meta) = watch::read_input("the spec dump", &request.spec, grace)?;
+    own_run_files(path, meta, &request, spec_meta)?;
     let lines = Lines {
         timings,
         limit: grace,
@@ -360,6 +399,7 @@ fn run_build(path: &str, timings: bool, watch: &Watch) -> Result<(), Failure> {
         counts: &Counts::from_env(),
         watch,
         lines: &lines,
+        decides: true,
     };
     let built = build(&run, &mut |_, _| {})?;
     write_answer(&built.json(), grace)
@@ -428,10 +468,21 @@ fn settle(
     }
 }
 
-/// Builds the tables `run.request` asks for, as the module docstring says, telling `committed` of each head as it lands. On any failure every route that is not committed is given up.
+/// Builds the tables `run.request` asks for, as [`build_telling`] does, telling `committed` alone.
 pub fn build(run: &Run<'_>, committed: Committed<'_>) -> Result<Built, Failure> {
+    build_telling(
+        run,
+        Told {
+            checked: None,
+            committed,
+        },
+    )
+}
+
+/// Builds the tables `run.request` asks for, as the module docstring says, telling `told` of the tables once they are checked and of each head as it lands. On any failure every route that is not committed is given up, and a panic on this thread is a failure like any other, for a caller that has more of a run to end.
+pub fn build_telling(run: &Run<'_>, told: Told<'_>) -> Result<Built, Failure> {
     let mut routes = Vec::new();
-    let built = build_over(run, &mut routes, committed);
+    let built = held_to_an_end(|| build_over(run, &mut routes, told));
     if built.is_err() {
         for route in &mut routes {
             if let Err(error) = route.discard() {
@@ -444,6 +495,12 @@ pub fn build(run: &Run<'_>, committed: Committed<'_>) -> Result<Built, Failure> 
         }
     }
     built
+}
+
+/// What `build` returns, or the failure it is when it panics, which the panic's own message on stderr says more of.
+fn held_to_an_end<T>(build: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(build))
+        .unwrap_or_else(|_| Err(Failure::Error("the table build panicked".to_owned())))
 }
 
 /// What the reuse check came to.
@@ -543,14 +600,24 @@ fn plan_windows(run: &Run<'_>) -> Result<Vec<Route>, Failure> {
     Ok(routes)
 }
 
-/// Holds one configuration's tables to each other before a head is committed over them: `line`, its payload's head line, to its form, the configuration and `stamp` ([`tables::head_line_rules`]); its settlement table to its form, the configuration and as many rules as the line holds; and its join table to its form and the configuration. The digest covers the window rows too, which are packed by then, so it is not computed again. Returns the settlement and the join table's names with the SHA-256 of what was read, for the record ([`files::pending_record`]).
+/// A configuration's settlement and join table, each its name and its SHA-256.
+type FileDigests = [(String, String); 2];
+
+/// Holds one configuration's tables to each other before a head is committed over them: `line`, its payload's head line, to its form, the configuration and `stamp` ([`tables::head_line_rules`]); its settlement table to its form, the configuration and as many rules as the line holds; and its join table to its form and the configuration. The digest covers the window rows too, which are packed by then, so it is not computed again. Returns the settlement and the join table's names with the SHA-256 of what was read, for the record ([`files::pending_record`]), and with `keep` what the table gates read of the line.
 fn check_tables(
     directory: &Path,
     config: &str,
     stamp: &str,
     line: &[u8],
-) -> Result<[(String, String); 2], String> {
-    let rules = tables::head_line_rules(line, &format!("{config}'s payload"), config, stamp)?;
+    keep: bool,
+) -> Result<(Option<GateTable>, FileDigests), String> {
+    let name = format!("{config}'s payload");
+    let (rules, kept) = if keep {
+        let table = tables::gate_table(line, &name, config, stamp)?;
+        (table.rules, Some(table))
+    } else {
+        (tables::head_line_rules(line, &name, config, stamp)?, None)
+    };
     let read = |path: &Path| {
         tables::read_regular_text(path).map_err(|error| format!("{}: {error}", path.display()))
     };
@@ -579,21 +646,22 @@ fn check_tables(
             joins.config
         ));
     }
-    Ok([
+    let digests = [
         (format!("settlement-{config}.tsv"), settlement),
         (
             format!("joins-{config}.tsv"),
             hex(&sha2::Sha256::digest(&text)),
         ),
-    ])
+    ];
+    Ok((kept, digests))
 }
 
 /// The body of [`build`], over the `routes` it makes.
-fn build_over(
-    run: &Run<'_>,
-    routes: &mut Vec<Route>,
-    committed: Committed<'_>,
-) -> Result<Built, Failure> {
+fn build_over(run: &Run<'_>, routes: &mut Vec<Route>, told: Told<'_>) -> Result<Built, Failure> {
+    let Told {
+        checked: told,
+        committed,
+    } = told;
     let request = run.request;
     let directory = Path::new(&request.directory);
     let mut began = Instant::now();
@@ -680,16 +748,26 @@ fn build_over(
             .timing("kernel_build_tables", began.elapsed(), &tail)?,
     );
     let total = request.configs.len();
-    let checked = each(
+    let keep = told.is_some();
+    let (held, checked): (Vec<_>, Vec<_>) = each(
         request.configs.iter().zip(&kept),
-        |(config, (_, _, line))| check_tables(directory, config, stamp, line),
+        |(config, (_, _, line))| check_tables(directory, config, stamp, line, keep),
     )?
-    .concat();
+    .into_iter()
+    .unzip();
+    let checked = checked.concat();
     for done in 1..=total {
         run.lines.progress(done, total, "configurations")?;
     }
+    if let Some(tell) = told {
+        tell(Checked {
+            tables: held.into_iter().flatten().collect(),
+            lines: phase_lines.clone(),
+            kernel,
+        })?;
+    }
     let configs = if routes.is_empty() {
-        run.watch.proceed(true)?;
+        run.watch.proceed(run.decides)?;
         request
             .configs
             .iter()
@@ -704,7 +782,7 @@ fn build_over(
             })
             .collect()
     } else {
-        commit_all(run, routes, stamp, &kept, committed)?
+        commit_all(run, routes, stamp, kept, committed)?
     };
     let pending = match &request.reuse {
         Some(reuse) => {
@@ -744,22 +822,26 @@ fn commit_all(
     run: &Run<'_>,
     routes: &mut [Route],
     stamp: &str,
-    kept: &[(String, Option<u64>, Vec<u8>)],
+    mut kept: Vec<(String, Option<u64>, Vec<u8>)>,
     committed: Committed<'_>,
 ) -> Result<Vec<BuiltConfig>, Failure> {
     let began = Instant::now();
-    let staging = each(routes.iter_mut().zip(kept), |(route, (_, _, line))| {
+    let staging = each(routes.iter_mut().zip(&kept), |(route, (_, _, line))| {
         let began = Instant::now();
         if route.state() == RouteState::Planned {
             windows_parts::stage_restamp(route, line).map_err(|error| error.to_string())?;
         }
         Ok(began.elapsed())
     })?;
+    // Every head file is staged by now, whichever way its line came.
+    for (_, _, line) in &mut kept {
+        *line = Vec::new();
+    }
     let total = routes.len();
     let mut configs = Vec::new();
     for (place, (route, staged)) in routes.iter_mut().zip(staging).enumerate() {
         let (digest, windows_bytes, _) = &kept[place];
-        run.watch.proceed(place + 1 == total)?;
+        run.watch.proceed(run.decides && place + 1 == total)?;
         let began = Instant::now();
         let head = match windows_parts::pack_config(route, stamp, digest, run.counts) {
             Ok((head, _)) => head,
@@ -876,6 +958,7 @@ mod tests {
                 timings: false,
                 limit: Duration::from_secs(10),
             },
+            decides: true,
         };
         let built = build(&run, committed)?;
         if let Some(pending) = &built.pending {
@@ -963,6 +1046,25 @@ mod tests {
             next["reuse"]["force"] = json!(false);
             built(&stand, &next, &Watch::new(), &mut |_, _| {}).expect("built");
             assert_eq!(stand.stamps(), stamps(["stamp-2"; 3]));
+            let _ = std::fs::remove_dir_all(&stand.root);
+        }
+    }
+
+    /// A panic between two commits, a kernel's run or a reuse alike, is a failure the caller hears of as it hears of every other: the head committed before it stays, the others are given up, and no file of theirs is left.
+    #[test]
+    fn a_panic_between_two_commits_is_a_failure() {
+        for reused in [false, true] {
+            let stand = stand("panics");
+            stand.serve("stamp-2", &["other\t-\t-\t-\t-\t-\tother\n"], &["moved\n"]);
+            let mut request = stand.request("stamp-2");
+            request["reuse"]["force"] = json!(!reused);
+            let ended = built(&stand, &request, &Watch::new(), &mut |_, _| {
+                panic!("the test's own")
+            });
+            let message = "the table build panicked".to_owned();
+            assert_eq!(ended.err(), Some(Failure::Error(message)));
+            assert_eq!(stand.stamps(), stamps(["stamp-2", "stamp-1", "stamp-1"]));
+            assert_eq!(unfinished(&stand), Vec::<String>::new());
             let _ = std::fs::remove_dir_all(&stand.root);
         }
     }
@@ -1074,6 +1176,7 @@ mod tests {
                     assert!(lock.try_lock().is_err(), "a build could relink the kernel");
                     seen.fetch_add(1, Ordering::Relaxed);
                 }
+                Moment::Waiting => {}
             });
             let _ = std::fs::remove_file(stand.root.join("pid"));
             let ended = built(&stand, &request, &Watch::new(), &mut |_, _| {});
@@ -1092,6 +1195,50 @@ mod tests {
             } else {
                 ended.expect("built");
             }
+            let _ = std::fs::remove_dir_all(&stand.root);
+        }
+    }
+
+    /// A panic of the calling thread while the kernel runs is a failure told at once, wherever a kernel that never exits is: the kernel is killed before anything waits for it and reaped, and no file of the pass is left.
+    #[test]
+    fn a_panic_while_the_kernel_runs_does_not_wait_for_it() {
+        use kernel_run::hook::{self, Moment};
+        for point in ["start", "payloads", "end"] {
+            let stand = Arc::new(stand("panics-early"));
+            stand.serve("stamp-2", &["other\t-\t-\t-\t-\t-\tother\n"], &["moved\n"]);
+            let mut request = stand.request("stamp-2");
+            request["reuse"]["force"] = json!(true);
+            let reached = stand.root.join("reached");
+            // Well past the test's own wait, and an end for the kernel of a run that does not kill it.
+            stand.at(point, "echo $$ >\"$here/reached.new\"\nmv \"$here/reached.new\" \"$here/reached\"\nexec sleep 120\n");
+            let (done, ended) = std::sync::mpsc::channel();
+            let (built_over, seen) = (Arc::clone(&stand), reached.clone());
+            std::thread::spawn(move || {
+                hook::set(move |moment| {
+                    if moment == Moment::Waiting {
+                        while !seen.exists() {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        panic!("the test's own")
+                    }
+                });
+                let watch = Watch::new();
+                let ended = built(&built_over, &request, &watch, &mut |_, _| {});
+                let _ = done.send((ended.err(), watch.has_child()));
+            });
+            let ended = ended.recv_timeout(Duration::from_secs(30));
+            let (failure, child) = ended.expect("the run does not wait for the kernel");
+            let message = "the wait for the kernel panicked".to_owned();
+            assert_eq!(failure, Some(Failure::Error(message)), "{point}");
+            assert!(!child, "{point}");
+            let pid = std::fs::read_to_string(&reached).expect("there");
+            let pid = pid.trim().parse().expect("a pid");
+            assert!(
+                kernel_proc::wait_exit(pid).is_err(),
+                "{point}: it is reaped"
+            );
+            assert_eq!(stand.stamps(), stamps(["stamp-1"; 3]), "{point}");
+            assert_eq!(unfinished(&stand), Vec::<String>::new(), "{point}");
             let _ = std::fs::remove_dir_all(&stand.root);
         }
     }

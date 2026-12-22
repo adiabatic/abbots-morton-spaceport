@@ -422,10 +422,16 @@ pub fn head_line_rules(
     Ok(read.rules.map_or(0, |rules| rules.count))
 }
 
-/// Reads what the table gates need of one configuration's tables, its head and its head file checked as [`read_table`] checks them. Its join table is not read.
-pub fn read_gate_table(paths: &TablePaths, inputs: &str) -> Result<GateTable, String> {
-    let line = head_line(paths, inputs)?;
-    let read = read_line(&line, &paths.head_file, &paths.config, inputs, None, true)?;
+/// What the table gates read of the head line `line`, checked as [`head_line_rules`] checks one: what [`read_gate_table`] gives of the head once it is committed.
+pub fn gate_table(
+    line: &[u8],
+    name: &str,
+    config: &str,
+    inputs: &str,
+) -> Result<GateTable, String> {
+    let line = std::str::from_utf8(line)
+        .map_err(|error| format!("{name}: the head line is not UTF-8: {error}"))?;
+    let read = read_line(line, name, config, inputs, None, true)?;
     let rules = read.rules.unwrap_or_default();
     Ok(GateTable {
         rules: rules.count,
@@ -433,6 +439,12 @@ pub fn read_gate_table(paths: &TablePaths, inputs: &str) -> Result<GateTable, St
         certificates: read.certificates,
         imports: read.imports,
     })
+}
+
+/// Reads what the table gates need of one configuration's tables, its head and its head file checked as [`read_table`] checks them. Its join table is not read.
+pub fn read_gate_table(paths: &TablePaths, inputs: &str) -> Result<GateTable, String> {
+    let line = head_line(paths, inputs)?;
+    gate_table(line.as_bytes(), &paths.head_file, &paths.config, inputs)
 }
 
 /// Reads one configuration's tables, as the module docstring says: what its head line holds, and its join table. `inputs` is the stamp the build's heads must carry. With `labels`, it also keeps what the emission reads ([`Shipping`]), its labels interned there.

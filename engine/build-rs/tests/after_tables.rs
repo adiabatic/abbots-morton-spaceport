@@ -10,21 +10,22 @@
 //!
 //! and read the difference before keeping them.
 
+#[path = "support/after_tables.rs"]
+mod after_tables;
 mod support;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use after_tables::{FIXTURE, LEFTOVER, PAGES, path_text};
 use serde_json::{Value, json};
 use support::{manifest, read};
 
 const BUILD: &str = env!("CARGO_BIN_EXE_ams-build");
-const FIXTURE: &str = "tests/fixtures/kern-inventory/mini-kernable";
 /// The stamp the kern inventory's own tests stamp the fixture's tables with, so the inventory built here is that suite's golden.
 const STAMP: &str = "kern-inventory-cli";
 const CONFIGS: [&str; 2] = ["default", "ss03"];
-const PAGES: [&str; 2] = ["site/the-manual.html", "site/index.html"];
 const WINDOWS_MARKER: &str = "# ams-windows/3\t";
 const COUNTS_ENV: &str = "AMS_OUTPUT_COUNTS";
 /// The files a run writes, in the order it writes them.
@@ -47,14 +48,9 @@ const WRITTEN: [&str; 11] = [
     "kern-inventory.json",
     "pipeline_summary.json",
 ];
-const LEFTOVER: &str = "Senior-Regular.layout-base.json";
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).expect("the binary writes UTF-8")
-}
-
-fn path_text(path: &Path) -> String {
-    path.to_str().expect("Unicode").to_owned()
 }
 
 /// Holds `actual` to the golden file `file`, or writes it there with `AMS_BLESS_GOLDEN` set.
@@ -80,7 +76,7 @@ impl Run {
     fn new(name: &str, edit: &dyn Fn(&str, &mut Value)) -> Self {
         let directory = support::scratch("after-tables", name);
         let (input, out) = (directory.join("in"), directory.join("out"));
-        std::fs::create_dir_all(input.join("store")).expect("makeable");
+        std::fs::create_dir_all(&input).expect("makeable");
         std::fs::create_dir_all(&out).expect("makeable");
         let fixture = manifest(FIXTURE);
         std::fs::write(input.join("spec.json"), read(&fixture.join("spec.json")))
@@ -104,76 +100,8 @@ impl Run {
             );
             entries.push(support::table_entry(&input, config));
         }
-        std::fs::copy(
-            manifest("tests/fixtures/compile/glyph_data/metadata.yaml"),
-            input.join("store/metadata.yaml"),
-        )
-        .expect("copyable");
-        std::fs::write(
-            input.join("store/letters.yaml"),
-            "glyphs:\n  A.prop:\n    bitmap: [\" # \", \"# #\", \"###\", \"# #\"]\n  a.prop:\n    bitmap: [\"## \", \"###\"]\n",
-        )
-        .expect("writable");
-        std::fs::write(
-            input.join("names.yaml"),
-            glyph_names(&read(&fixture.join("spec.json"))),
-        )
-        .expect("writable");
-        let at = |name: &str| path_text(&out.join(name));
-        let mut chain = json!({
-            "format": "ams-glyph-chain-request/1",
-            "inputs": STAMP,
-            "tables": entries,
-            "outputs": {"kern_tsv": null, "kern_classes": null, "glyph_facts": null, "summary": null},
-            "answered": [],
-            "emit": {
-                "midword": null,
-                "outputs": {
-                    "substitution": null,
-                    "cursive": null,
-                    "kern": null,
-                    "behavior_classes": at("behavior_classes.json"),
-                    "emitted_order": null,
-                    "plan": null,
-                },
-                "answered": ["emitted_order", "plan"],
-                "contexts": true,
-            },
-            "compile": {
-                "glyph_files": [
-                    path_text(&input.join("store/letters.yaml")),
-                    path_text(&input.join("store/metadata.yaml")),
-                ],
-                "glyph_names": path_text(&input.join("names.yaml")),
-                "outputs": {"regular": at("Senior-Regular.otf"), "bold": at("Senior-Bold.otf")},
-                "fea": at("Senior.fea"),
-            },
-        });
-        let extras: Value =
-            serde_json::from_str(&read(&fixture.join("extras.json"))).expect("extras.json");
-        for (key, value) in extras.as_object().expect("an object") {
-            chain[key] = value.clone();
-        }
-        let request = json!({
-            "format": "ams-after-tables-request/1",
-            "chain": chain,
-            "outputs": {
-                "kern_tsv": at("kern.tsv"),
-                "readback_summary": at("readback_summary.json"),
-                "kern_classes": at("kern-classes.json"),
-                "glyph_facts": at("Senior.glyph-facts.json"),
-                "pipeline_summary": at("pipeline_summary.json"),
-            },
-            "leftover": at(LEFTOVER),
-            "ship": at("shipped-order.bin"),
-            "commit": "95521363",
-            "root": path_text(&input),
-            "inventory": {
-                "pages": PAGES.iter().map(|name| json!({"name": name, "path": path_text(&fixture.join(name))})).collect::<Vec<_>>(),
-                "glyph_names": path_text(&fixture.join("glyph-names.yaml")),
-                "target": at("kern-inventory.json"),
-            },
-        });
+        after_tables::sources(&input);
+        let request = after_tables::request(&input, &out, STAMP, &entries);
         Self { directory, request }
     }
 
@@ -230,18 +158,6 @@ impl Run {
     fn masked(&self, text: &str) -> String {
         text.replace(&path_text(&self.directory), "<scratch>")
     }
-}
-
-/// A glyph-name map that gives each rune of the dump `spec` with a code point that code point, as `postscript_glyph_names.yaml` names the letters, so the compile maps each where its rune file does.
-fn glyph_names(spec: &str) -> String {
-    let spec: Value = serde_json::from_str(spec).expect("JSON");
-    let mut names = String::new();
-    for (name, rune) in spec["runes"].as_object().expect("the dump's runes") {
-        if let Some(codepoint) = rune["codepoint"].as_u64() {
-            names.push_str(&format!("{name}: {codepoint}\n"));
-        }
-    }
-    names
 }
 
 fn named(names: &[&str]) -> BTreeSet<String> {

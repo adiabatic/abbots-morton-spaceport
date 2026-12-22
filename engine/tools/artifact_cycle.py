@@ -208,7 +208,9 @@ SPEC_CRATE_COMPILE_FILES = tuple(
 BUILD_CRATE_ENTRY = "engine/build-rs/src/main.rs"
 # The module of `ams-build after-tables`, which runs the glyph chain's stages and writes the files they compile itself (`compile::write_files`), outside the glyph chain's closure as the entry is; engine/test_build_code_closure.py holds that it does, and that every module of the crate that writes a font is in the key below.
 AFTER_TABLES_CRATE_FILE = "engine/build-rs/src/after_tables.rs"
-# The code that turns a build's plan into the font's bytes (`deep_sweep_skip_lines`): the build crate's glyph chain, whose emission writes the rune feature text and whose compile writes the fonts from it, the binary's entry and the after-tables run, which write them, the spec crate's modules the compile reads the glyph files through, the build crate's manifest and lock, which pin the feature compiler, the serializer and the YAML reader, and the boundary that writes what the chain and the compile read beside the spec's dump and the tables: the after-tables run's request, with the glyph files and the fonts' paths (`after_tables_exec`, `compile_exec`) and the choice of those files (`font_sources`), and the glyph chain's part of it, with the runes' kern, cosmetic and variation records and the namer dot's drawings, which that module also reads from their glyph file (`glyph_chain_exec`, `namer_dot_glyphs`).
+# The modules of `ams-build run`, a whole build in one process, which runs the after-tables run through its library entry: the request it hands that run, which names what the fonts are compiled from, and the choice of which of its files are put and which are not. engine/test_build_code_closure.py holds that no module the fonts are compiled by reaches them.
+RUN_CRATE_FILES = ("engine/build-rs/src/run_build.rs", "engine/build-rs/src/run_build/request.rs")
+# The code that turns a build's plan into the font's bytes (`deep_sweep_skip_lines`): the build crate's glyph chain, whose emission writes the rune feature text and whose compile writes the fonts from it, the binary's entry, the after-tables run and the whole build in one process, which write them, the spec crate's modules the compile reads the glyph files through, the build crate's manifest and lock, which pin the feature compiler, the serializer and the YAML reader, and the boundary that writes what the chain and the compile read beside the spec's dump and the tables: the after-tables run's request, with the glyph files and the fonts' paths (`after_tables_exec`, `compile_exec`) and the choice of those files (`font_sources`), and the glyph chain's part of it, with the runes' kern, cosmetic and variation records and the namer dot's drawings, which that module also reads from their glyph file (`glyph_chain_exec`, `namer_dot_glyphs`).
 COMPILE_CODE_FILES = (
     "engine/pipeline/after_tables_exec.py",
     "engine/pipeline/compile_exec.py",
@@ -218,6 +220,7 @@ COMPILE_CODE_FILES = (
     "engine/build-rs/Cargo.lock",
     BUILD_CRATE_ENTRY,
     AFTER_TABLES_CRATE_FILE,
+    *RUN_CRATE_FILES,
     *GLYPH_CHAIN_CRATE_FILES,
     *SPEC_CRATE_COMPILE_FILES,
 )

@@ -14,6 +14,7 @@
 //! - `ams-build build-tables <request> [--timings]` runs one table build: the kernel's `build-tables` process with its pipes, each configuration's windows rows and head file written beside the last build's, or the tables on disk re-stamped when nothing has moved since the last green run; and answers on stdout. `ams-build build-tables --settle <request>` writes the record the next build reuses the tables by, once the caller's run is green ([`table_build`], whose docs give both requests, the run, the rule for a stop signal, the answers and the errors). `engine/tools/table_build_parity.py` holds it to `run_build.build_tables`, which builds the tables itself.
 //! - `ams-build table-gates <request> [--timings]` runs the checks a build makes of its tables alone: the string replay, the rule witnesses and the shipped-order walks, each in processes of the kernel, writes their summaries beside the tables and answers on stdout. `ams-build table-gates --plan <request>` answers which texts the replay would walk and runs nothing ([`table_gates`], whose docs give the request, the run, the lines, the answers and the errors). `engine/tools/table_gates_parity.py` holds it and the next to the Python, which a build still runs.
 //! - `ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]` checks that each ligature stance keeps its trailing component's outgoing joins, over the declarations in the rune files, and answers on stdout ([`outgoing`]).
+//! - `ams-build run <request>` makes a whole build in this one process: the outgoing check, the tables or their reuse, and beside each other the checks of the tables alone and everything `after-tables` makes and reads back, with the shipped order handed from one to the other in memory; and answers one JSON line with the first red in the serial order, the pipeline summary and the record to settle ([`run_build`]'s module docs).
 //!
 //! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
 //!
@@ -77,6 +78,7 @@ mod readback_bold;
 mod readback_gpos;
 mod readback_intent;
 mod readback_settle;
+mod run_build;
 mod settle;
 mod surface;
 mod sweep_facts;
@@ -94,7 +96,7 @@ use ams_kernel::index::SpecIndex;
 
 use crate::settle::{Modes, Request, Settler};
 
-const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]";
+const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>";
 
 /// How a run ends: an answer on stdout, a usage mistake with the line that names it if any, or an error with its message.
 enum Failure {
@@ -136,6 +138,7 @@ fn main() -> ExitCode {
         "build-tables" => return table_build::main(rest).unwrap_or_else(usage),
         "table-gates" => return table_gates::main(rest).unwrap_or_else(usage),
         "ligature-outgoing" => return outgoing::main(rest).unwrap_or_else(usage),
+        "run" => return run_build::main(rest).unwrap_or_else(usage),
         "sweep-facts" => return sweep_facts::main(rest),
         "glyph-chain" => {
             return match plan_glyph_chain(rest).and_then(|plan| run_glyph_chain(&plan)) {

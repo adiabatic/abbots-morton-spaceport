@@ -782,9 +782,12 @@ fn refusal(key: &str, value: &Json) -> String {
 /// Reads and indexes the spec dump at `spec`.
 pub fn read_spec(spec: &str) -> Result<SpecIndex, String> {
     let dump = std::fs::read_to_string(spec).map_err(|error| format!("{spec}: {error}"))?;
-    let parsed =
-        ams_kernel::parse::parse_spec(&dump).map_err(|error| format!("{spec}: {error}"))?;
-    drop(dump);
+    index_spec(spec, &dump)
+}
+
+/// Indexes the spec dump `dump`, which was read at `spec`.
+pub fn index_spec(spec: &str, dump: &str) -> Result<SpecIndex, String> {
+    let parsed = ams_kernel::parse::parse_spec(dump).map_err(|error| format!("{spec}: {error}"))?;
     Ok(SpecIndex::new(parsed))
 }
 
@@ -795,7 +798,14 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
     let text = std::fs::read_to_string(request).map_err(|error| format!("{request}: {error}"))?;
     let request_value = parse_request(&text).map_err(|error| format!("{request}: {error}"))?;
     drop(text);
-    let ran = match stages(&index, request, &request_value, false, timings, started)? {
+    let ran = match stages(
+        &index,
+        request,
+        &request_value,
+        &Keeping::default(),
+        timings,
+        started,
+    )? {
         Chained::KernIssues(issues) => {
             let value = Json::List(
                 issues
@@ -823,12 +833,24 @@ pub fn run(spec: &str, request: &str, timings: &mut Timings) -> Result<Outcome, 
     Ok(outcome)
 }
 
-/// Runs every stage of the chain over the spec `index` holds and `request`, the request read from `request_name`, which names it in an error, and writes nothing: the glyph files the compile names and the tables are read, then the minting, the kern stage, the defect gates, the glyph-facts sidecar, the emission and the compile the request asks for, each stage's time recorded in `timings`, `glyph_chain_read` from `reading`, when the caller began reading the spec. With `keep_tables` the tables and join tables are returned with the rest; without, they are dropped before the compile, which then runs without them.
+/// What a caller of [`stages`] has a say in beside the request.
+#[derive(Clone, Copy, Default)]
+pub struct Keeping<'a> {
+    /// Whether the tables and join tables are returned with the rest; if not, they are dropped before the compile, which then runs without them.
+    pub tables: bool,
+    /// Called with each configuration before its tables are read, for a caller whose tables are still being committed: it returns once they are there, or with why they will not be.
+    pub ready: Option<Ready<'a>>,
+}
+
+/// [`Keeping::ready`].
+pub type Ready<'a> = &'a dyn Fn(&str) -> Result<(), String>;
+
+/// Runs every stage of the chain over the spec `index` holds and `request`, the request read from `request_name`, which names it in an error, and writes nothing: the glyph files the compile names and the tables are read, then the minting, the kern stage, the defect gates, the glyph-facts sidecar, the emission and the compile the request asks for, each stage's time recorded in `timings`, `glyph_chain_read` from `reading`, when the caller began reading the spec. `keeping` says when each configuration's tables may be read, and whether they are returned.
 pub fn stages(
     index: &SpecIndex,
     request_name: &str,
     request_value: &Request,
-    keep_tables: bool,
+    keeping: &Keeping<'_>,
     timings: &mut Timings,
     reading: Instant,
 ) -> Result<Chained, String> {
@@ -868,6 +890,9 @@ pub fn stages(
     let mut labels = request_value.emit.as_ref().map(|_| Labels::default());
     let mut shipping: Vec<(String, Shipping)> = Vec::new();
     for paths in &request_value.tables {
+        if let Some(ready) = keeping.ready {
+            ready(&paths.config)?;
+        }
         let (table, join, kept) =
             tables::read_table(paths, &request_value.inputs, labels.as_mut())?;
         if let Some(kept) = kept {
@@ -969,7 +994,7 @@ pub fn stages(
 
     let summary = summary_json(&tables, &minted, resolved.facing_pairs, &report);
     // The tables and join tables are moved here, so a run that does not keep them holds neither through the compile.
-    let tables = kept_if(keep_tables, (tables, joins));
+    let tables = kept_if(keeping.tables, (tables, joins));
     let mut emission = emission;
     let mut compiled_files = Vec::new();
     let compiled = match (&request_value.compile, emission.as_mut()) {

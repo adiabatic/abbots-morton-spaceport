@@ -8,15 +8,18 @@
 //!
 //! A run that has several children at once gives each a watch of its own ([`Watch::branch`]), which a stop of the run's reaches in the same hold of the lock. The stop the run ends by ([`Watch::verdict`]) and the children still to be reaped are the whole run's, whichever branch asks.
 //!
-//! **The locks.** Each watch has a lock over its own state, and the run has one over the list of its live children. A stop takes the first of the run's watch and then of each branch's; a start's registration and a reap take the first of their own watch and then the second; [`Watch::abandon`] takes the second alone. Each is held for steps that wait for nothing, a kill, a reap of a child that has exited, a word to the caller, and never while a child is being started. So a child is registered, and looks for a stop or an abandoned run, in one hold: either whoever kills the run's children finds it in the list, or it finds what they left and is killed there and then. A child is reaped, and its pid leaves the list, in one hold too, so no signal goes to a pid that may be another process's.
+//! **The locks.** Each watch has a lock over its own state, and the run has one over the list of its live children. A stop, and what gives a part of the run up, takes the first of its watch and then of each branch's; a start's registration and a reap take the first of their own watch and then the second; [`Watch::abandon`] takes the second alone. Each is held for steps that wait for nothing, a kill, a reap of a child that has exited, a word to the caller, and never while a child is being started. So a child is registered, and looks for a stop, a part given up or an abandoned run, in one hold: either whoever kills the run's children finds it in the list, or it finds what they left and is killed there and then. A child is reaped, and its pid leaves the list, in one hold too, so no signal goes to a pid that may be another process's.
 //!
-//! A stopped run exits with 128 and the signal's number. In the second and the third stage the process also ends that way once the run's grace has passed since the stop, whatever it is still waiting for (a reader that does not take its answer, a file system that does not return), so a stop is never waited out; what it leaves is what a kill at that point leaves ([`crate::windows_parts`]). Later stops change nothing.
+//! A part of a run whose outcome can no longer matter is given up by the run itself ([`Watch::end`]): its child is killed, one that is being started as it is registered, and no other starts, as at a stop, and nothing else of the run is touched.
+//!
+//! A stopped run exits with 128 and the signal's number. In the second and the third stage the process also ends that way once the run's grace has passed since the stop, whatever it is still waiting for (a reader that does not take its answer, a file system that does not return), so a stop is never waited out; what it leaves is what a kill at that point leaves ([`crate::windows_parts`]), but for what the run asked to have done first ([`Watch::parting`]). Later stops change nothing.
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsFd as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use crate::kernel_proc::{self, Ready, Reaped, Stops};
@@ -28,6 +31,8 @@ pub enum Failure {
     Stopped(i32),
     /// An error, with its message.
     Error(String),
+    /// The run gave this part of itself up ([`Watch::end`]), so nobody tells what it would have come to.
+    GivenUp,
 }
 
 impl From<String> for Failure {
@@ -53,12 +58,46 @@ pub enum Stage {
 /// What a caller is told of a stop.
 type Listener = Box<dyn Fn(i32) + Send>;
 
+/// What is done before the process ends with no way back to the run.
+type Parting = Box<dyn FnOnce() + Send>;
+
+/// How far the run's [`Parting`] is.
+#[derive(Default)]
+enum Parted {
+    /// There is none.
+    #[default]
+    Nothing,
+    Asked(Parting),
+    Running,
+    Done,
+}
+
+/// How the process ends with no way back to the run, whichever of its threads end it and however many at once.
+#[derive(Default)]
+struct Leaving {
+    parted: Mutex<Parted>,
+    /// Told when the parting is done.
+    done: Condvar,
+    /// Whether one thread is telling why the process ends.
+    told: AtomicBool,
+}
+
 struct State {
     stage: Stage,
     stop: Option<i32>,
+    given_up: bool,
     child: Option<u32>,
     listener: Option<Listener>,
     branches: Vec<Weak<Watch>>,
+}
+
+impl State {
+    /// Why nothing more may start, if anything says so.
+    fn refusal(&self) -> Option<Failure> {
+        self.stop
+            .map(Failure::Stopped)
+            .or(self.given_up.then_some(Failure::GivenUp))
+    }
 }
 
 /// A run's stop signals and its live child, as the module docstring says.
@@ -68,6 +107,8 @@ pub struct Watch {
     /// The stop the run ends by, once one is recorded, whichever branch asks.
     stopped: Arc<OnceLock<i32>>,
     live: Arc<Mutex<Live>>,
+    /// The whole run's, whichever branch ends the process.
+    leaving: Arc<Leaving>,
 }
 
 /// The whole run's children, whichever branch each is of.
@@ -79,6 +120,8 @@ struct Live {
     abandoned: bool,
 }
 
+/// How long the process waits for its [`Watch::parting`] before it ends all the same.
+const PARTING: Duration = Duration::from_secs(1);
 /// How long a stop waits for a run that has not yet read its request's own grace.
 const FIRST_GRACE: Duration = Duration::from_secs(60);
 
@@ -88,6 +131,7 @@ impl Watch {
             state: Mutex::new(State {
                 stage: Stage::Idle,
                 stop: None,
+                given_up: false,
                 child: None,
                 listener: None,
                 branches: Vec::new(),
@@ -95,6 +139,7 @@ impl Watch {
             grace: Mutex::new(FIRST_GRACE),
             stopped: Arc::default(),
             live: Arc::default(),
+            leaving: Arc::default(),
         }
     }
 
@@ -103,12 +148,14 @@ impl Watch {
         let branch = Self {
             stopped: Arc::clone(&self.stopped),
             live: Arc::clone(&self.live),
+            leaving: Arc::clone(&self.leaving),
             ..Self::new()
         };
         let mut state = self.state();
         {
             let mut made = branch.state();
             (made.stage, made.stop) = (state.stage, state.stop);
+            made.given_up = state.given_up;
         }
         let branch = Arc::new(branch);
         state.branches.retain(|held| held.strong_count() > 0);
@@ -124,10 +171,11 @@ impl Watch {
     pub fn verdict(&self, failure: &Failure) -> (String, i32) {
         let stopped = match failure {
             Failure::Stopped(signal) => Some(*signal),
-            Failure::Error(_) => self.stopped.get().copied(),
+            Failure::Error(_) | Failure::GivenUp => self.stopped.get().copied(),
         };
         match (stopped, failure) {
             (None, Failure::Error(message)) => (message.clone(), 1),
+            (None, Failure::GivenUp) => ("the run gave itself up".to_owned(), 1),
             (stopped, _) => {
                 let signal = stopped.unwrap_or(libc::SIGTERM);
                 (stopped_message(signal), 128 + signal)
@@ -138,8 +186,18 @@ impl Watch {
     /// Ends the process with `message`, every child of the run killed and none started from then on, where a thread of it waits for something no kill and no wake has ended, so that no other way out returns; a run with a stop recorded ends as stopped, whichever of this and the thread [`Watch::listen`] starts is first. It does not wait for a child that is being started: one whose start returns before the process ends is killed then, and one whose start does not is sent no signal. The pipes it was given break with the process, so it reads the end of its inputs and nothing takes what it writes.
     pub fn abandon(&self, message: &str) -> ! {
         self.kill_for_good();
-        let (message, status) = self.verdict(&Failure::Error(message.to_owned()));
-        report(&message);
+        self.leave(&Failure::Error(message.to_owned()))
+    }
+
+    /// Ends the process as `failure` ends the run ([`Watch::verdict`]), once the parting is done or has had its time. Of two threads that come here at once, a stop's and an abandoned wait's, both wait for the parting and one says its message; the other waits for the process to end, no longer than a line may take.
+    fn leave(&self, failure: &Failure) -> ! {
+        self.part();
+        let (message, status) = self.verdict(failure);
+        if self.leaving.told.swap(true, Ordering::SeqCst) {
+            std::thread::sleep(PARTING);
+        } else {
+            report(&message);
+        }
         kernel_proc::exit_now(status)
     }
 
@@ -152,6 +210,43 @@ impl Watch {
         }
     }
 
+    /// Takes `parting` as what is done before the process ends where nothing returns to the run: in [`Watch::abandon`], and once a stop's grace has passed. It runs once at most, on a thread of its own that everything that ends the process waits for, each no longer than [`PARTING`], since what holds the run up may hold it up too. Where the system gives no thread for it, it is not done, and the process ends all the same.
+    pub fn parting(&self, parting: impl FnOnce() + Send + 'static) {
+        *self.parted() = Parted::Asked(Box::new(parting));
+    }
+
+    fn parted(&self) -> MutexGuard<'_, Parted> {
+        let parted = self.leaving.parted.lock();
+        parted.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs the parting unless it has been run, and returns once it is done, whichever thread started it, or has had its time.
+    fn part(&self) {
+        let mut parted = self.parted();
+        if let Parted::Asked(_) = *parted
+            && let Parted::Asked(parting) = std::mem::replace(&mut *parted, Parted::Running)
+        {
+            let leaving = Arc::clone(&self.leaving);
+            let started = std::thread::Builder::new().spawn(move || {
+                parting();
+                *leaving
+                    .parted
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Parted::Done;
+                leaving.done.notify_all();
+            });
+            if started.is_err() {
+                *parted = Parted::Done;
+            }
+        }
+        let running = |parted: &mut Parted| matches!(parted, Parted::Running);
+        let waited = self
+            .leaving
+            .done
+            .wait_timeout_while(parted, PARTING, running);
+        drop(waited);
+    }
+
     /// Starts the thread that waits for the signals `stops` holds, which the calling thread has blocked, and handles each as the module docstring says.
     pub fn listen(self: &Arc<Self>, stops: Stops) {
         let watch = Arc::clone(self);
@@ -161,10 +256,29 @@ impl Watch {
             if watch.stop(signal) != Stage::Idle {
                 let grace = *watch.grace.lock().unwrap_or_else(PoisonError::into_inner);
                 std::thread::sleep(grace.saturating_sub(stopped.elapsed()));
+                watch.leave(&Failure::Stopped(signal));
             }
             report(&stopped_message(signal));
             kernel_proc::exit_now(128 + signal);
         });
+    }
+
+    /// Gives up what runs under this watch, its branches included: the live child is killed and none starts from then on, with [`Failure::GivenUp`] where a stop gives [`Failure::Stopped`]. It is no stop of the run's, so [`Watch::verdict`] says nothing of it, and one that comes after it is recorded as ever.
+    pub fn end(&self) {
+        let mut state = self.state();
+        if state.stage == Stage::Decided || state.refusal().is_some() {
+            return;
+        }
+        state.given_up = true;
+        if let Some(pid) = state.child {
+            kernel_proc::kill(pid);
+        }
+        if let Some(tell) = &state.listener {
+            tell(libc::SIGKILL);
+        }
+        for branch in state.branches.iter().filter_map(Weak::upgrade) {
+            branch.end();
+        }
     }
 
     /// Records the stop `signal` and kills the live child, unless it is too late, and returns the stage it found the run in.
@@ -195,23 +309,19 @@ impl Watch {
     pub fn begin(&self) -> Result<(), Failure> {
         let mut state = self.state();
         state.stage = Stage::Running;
-        state
-            .stop
-            .map_or(Ok(()), |signal| Err(Failure::Stopped(signal)))
+        state.refusal().map_or(Ok(()), Err)
     }
 
     /// Refuses to go on once a stop is recorded.
     pub fn check(&self) -> Result<(), Failure> {
-        self.state()
-            .stop
-            .map_or(Ok(()), |signal| Err(Failure::Stopped(signal)))
+        self.state().refusal().map_or(Ok(()), Err)
     }
 
     /// The check before a commit: refuses it once a stop is recorded, and with `last` otherwise enters [`Stage::Decided`] in the same hold of the lock.
     pub fn proceed(&self, last: bool) -> Result<(), Failure> {
         let mut state = self.state();
-        if let Some(signal) = state.stop {
-            return Err(Failure::Stopped(signal));
+        if let Some(refusal) = state.refusal() {
+            return Err(refusal);
         }
         if last {
             state.stage = Stage::Decided;
@@ -234,11 +344,13 @@ impl Watch {
         let mut live = self.live();
         live.pids.push(pid);
         state.child = Some(pid);
-        if state.stop.is_some() || live.abandoned {
+        if state.refusal().is_some() || live.abandoned {
             kernel_proc::kill(pid);
         }
-        if let Some(signal) = state.stop {
-            tell(signal);
+        match state.refusal() {
+            Some(Failure::Stopped(signal)) => tell(signal),
+            Some(_) => tell(libc::SIGKILL),
+            None => {}
         }
         state.listener = Some(Box::new(tell));
         Ok((pid, kept))
@@ -281,7 +393,7 @@ impl Watch {
         Ok((reaped, footprint))
     }
 
-    #[cfg(test)]
+    /// Whether there is a live child, one that has exited and is not reaped yet among them.
     pub fn has_child(&self) -> bool {
         self.state().child.is_some()
     }
@@ -524,6 +636,80 @@ mod tests {
         watch.reap_child().expect("reaped");
     }
 
+    /// A branch the run gives up has its child killed, starts none, nor does a branch of its own made after it, and nothing else of the run is touched: no stop is recorded, and the run's own branch and its verdicts go on. A stop after it is the one the run ends by.
+    #[test]
+    fn a_branch_given_up_ends_alone() {
+        let watch = Watch::new();
+        let (given_up, beside) = (watch.branch(), watch.branch());
+        let below = given_up.branch();
+        let pids = [asleep(&given_up, "60"), asleep(&below, "60")];
+        let other = asleep(&beside, "60");
+        given_up.end();
+        for (branch, pid) in [&given_up, &below].into_iter().zip(pids) {
+            branch.wait_child(pid).expect("exits");
+            assert_eq!(branch.reap_child().expect("reaped").0.returncode, -9);
+        }
+        for ended in [&given_up, &below, &given_up.branch()] {
+            assert_eq!(ended.check(), Err(Failure::GivenUp));
+            assert_eq!(ended.proceed(false), Err(Failure::GivenUp));
+            let started = ended.start_child(
+                |_| {},
+                || -> Result<(u32, ()), Failure> {
+                    unreachable!("nothing starts under a branch that is given up")
+                },
+            );
+            assert_eq!(started, Err(Failure::GivenUp));
+        }
+        assert_eq!(watch.live().pids, [other]);
+        assert_eq!((watch.check(), beside.check()), (Ok(()), Ok(())));
+        let failure = Failure::Error("it is full".to_owned());
+        assert_eq!(given_up.verdict(&failure), ("it is full".to_owned(), 1));
+        assert_eq!(given_up.verdict(&Failure::GivenUp).1, 1);
+        watch.stop(15);
+        assert_eq!(given_up.verdict(&Failure::GivenUp).1, 143);
+        beside.wait_child(other).expect("exits");
+        beside.reap_child().expect("reaped");
+    }
+
+    /// What is done as the process ends runs once, whichever branch ends it, and is not waited for past its time.
+    #[test]
+    fn a_parting_runs_once_and_is_not_waited_out() {
+        let watch = Watch::new();
+        let (told, ran) = std::sync::mpsc::channel();
+        watch.parting(move || told.send(()).expect("held"));
+        watch.branch().part();
+        watch.part();
+        assert_eq!(ran.iter().count(), 1);
+        watch.parting(|| std::thread::sleep(Duration::from_secs(60)));
+        let began = std::time::Instant::now();
+        watch.part();
+        assert!(began.elapsed() < Duration::from_secs(30));
+    }
+
+    /// Two threads that end the process at once, a stop's whose grace has passed and an abandoned wait's, both wait for what is done as it ends, whichever starts it, so neither ends the process with it half done.
+    #[test]
+    fn a_second_end_waits_for_the_first_one_s_parting() {
+        let watch = Watch::new();
+        let done = Arc::new(AtomicBool::new(false));
+        let (began, begun) = std::sync::mpsc::channel();
+        let parted = Arc::clone(&done);
+        watch.parting(move || {
+            began.send(()).expect("waited for");
+            std::thread::sleep(Duration::from_millis(200));
+            parted.store(true, Ordering::SeqCst);
+        });
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                watch.branch().part();
+                done.load(Ordering::SeqCst)
+            });
+            begun.recv().expect("it begins");
+            watch.part();
+            assert!(done.load(Ordering::SeqCst), "the second did not wait");
+            assert!(first.join().expect("no panic"), "the first did not wait");
+        });
+    }
+
     /// Runs `watched` over a branch whose child is being started, a child that is there already on the branch after it, and `finish`, which ends the slow start. The child is a process by then with `spawned`, and is made only once the start goes on without. The start is ended whatever `watched` finds, and what it returns comes back with how the child it started ended and what it was told.
     fn over_a_slow_start<T>(
         watch: &Watch,
@@ -600,6 +786,28 @@ mod tests {
             let refused = none_starts(&watch);
             assert_eq!(refused.err(), stopped.err());
             assert!(watch.live().pids.is_empty());
+        }
+    }
+
+    /// What gives a part of the run up does not wait for a start of it: the children it has are killed at once, and the one being started as its start returns, its caller told. No other starts there, and the rest of the run goes on.
+    #[test]
+    fn giving_a_part_up_does_not_wait_for_a_start() {
+        for spawned in [false, true] {
+            let run = Watch::new();
+            run.begin().expect("no stop yet");
+            let part = run.branch();
+            let (found, ended, told) = over_a_slow_start(&part, spawned, |later, other| {
+                let given_up = soon(&part, Watch::end);
+                (given_up, soon(later, move |later| reaped(later, other)))
+            });
+            assert_eq!(found, (Some(()), Some(Ok(-9))), "{spawned}");
+            assert_eq!((ended, told), (-9, vec![libc::SIGKILL]), "{spawned}");
+            assert_eq!(none_starts(&part).err(), Some(Failure::GivenUp));
+            assert!(run.live().pids.is_empty());
+            let goes_on = run.branch();
+            let pid = asleep(&goes_on, "0");
+            assert_eq!(reaped(&goes_on, pid), Ok(0));
+            assert_eq!(run.proceed(true), Ok(()));
         }
     }
 

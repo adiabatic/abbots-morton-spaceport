@@ -26,7 +26,7 @@ write-fonts = "0.55"
 ams-spec = { path = "../spec-rs" }
 # The feature compiler (`layout.rs`): parses, validates and compiles the font's feature file into GDEF, GSUB and GPOS as write-fonts' owned tables; the newest release on crates.io. It brings `fontdrasil` (with `icu_properties` and its data crates, which this crate does not call), `smol_str`, `ansi_term`, and `tracing-subscriber` with its dependencies, which its library links for its own command line.
 fea-rs = "2.0.0"
-# The C library's declarations, already in the lock: this process's peak memory for the phases `after-tables` answers (`peak.rs`), `getrusage` and on macOS `proc_pid_rusage`; the kernel's processes, their pipes and the stop signals (`kernel_proc.rs`); and the flag that opens a file without waiting for a pipe's other end (`O_NONBLOCK`).
+# The C library's declarations, already in the lock: this process's peak memory for the phases `after-tables` and `run` answer (`peak.rs`), `getrusage` and on macOS `proc_pid_rusage`; the kernel's processes, their pipes and the stop signals (`kernel_proc.rs`); and the flag that opens a file without waiting for a pipe's other end (`O_NONBLOCK`).
 libc = "0.2"
 
 [dev-dependencies]

@@ -21,7 +21,7 @@
 //! Every configuration's head and head file are read first and held to their form, the stamp and each other ([`crate::tables::read_gate_table`]); a table the build never committed fails the run there. So does a settlement table (`settlement-<config>.tsv`) that does not hold the head line's rules, byte for byte as the kernel writes them: the kernels read the rules from it and hold it to no hash, and only the replay holds their outcomes to anything, so an outcome edited there alone would pass every check of a run whose replay has no text to walk. It must still be the same file, unwritten since, when a summary is about to be written ([`Gates::unmoved`]). Then two sequences run at once:
 //!
 //! 1. **The replay**, over the texts [`narrow::families`] picks from the record the last replay left, none of them when nothing moved since. A window the rules and the engine settle differently, or one the engine refuses, is a finding. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran. **The witnesses** follow a replay that found nothing: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
-//! 2. **The walks**, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of `configs`. The first configuration in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it.
+//! 2. **The walks**, once the caller has the shipped order, up to `threads.walks` at once, taken up in the order of `configs`. The first configuration in that order whose rows the shipped order answers differently is the finding, and `emitted_order_summary.json` lists the ones before it. No walk is taken up once an earlier one has ended without passing; one that is under way by then runs to its end, and only its lines tell of it, and in a whole build its kernel's peaks ([`crate::run_build`]).
 //!
 //! The last two summaries are left in place when the file there already holds the same bytes, and counted ([`crate::kern_inventory::replace_output`]). A stage whose kernel fails or answers what it was not asked writes no summary: only a check that ran is recorded. An answer passes only when its counts are the ones the request implies ([`Gates::counted_texts`], [`witnessed`], [`walked`]).
 //!
@@ -47,6 +47,7 @@
 pub mod narrow;
 pub mod request;
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -154,6 +155,9 @@ fn decided(ended: &mut Ended, watch: &Watch) -> Result<Json, Failure> {
     }
 }
 
+/// Is called with a summary's name once it holds what this run's check came to, written or left in place, on the thread that put it there, before that thread does anything more.
+pub type Placed<'a> = &'a (dyn Fn(&'static str) + Sync);
+
 /// The run's lines, written whole one after another whichever thread writes them, and the `[t]` lines kept for the answer.
 pub struct Log {
     lines: Lines,
@@ -207,7 +211,7 @@ impl Log {
 }
 
 /// The paths of one configuration's tables the gates read, but for its windows parts.
-fn table_paths(directory: &Path, config: &str) -> TablePaths {
+pub fn table_paths(directory: &Path, config: &str) -> TablePaths {
     let at = |name: String| directory.join(name).to_string_lossy().into_owned();
     TablePaths {
         config: config.to_owned(),
@@ -237,7 +241,7 @@ fn held_settlement(path: &Path, table: &GateTable) -> Result<FileId, String> {
 }
 
 /// Holds the run to the rule of the module docstring's **The request**, over the request at `request_name`.
-fn own_outputs(request_name: &str, request: &Request) -> Result<(), String> {
+pub fn own_outputs(request_name: &str, request: &Request) -> Result<(), String> {
     let directory = Path::new(&request.directory);
     let mut reads: Vec<(String, PathBuf)> = vec![
         ("the request".to_owned(), request_name.into()),
@@ -420,22 +424,40 @@ pub struct Ended {
     /// How many configurations the replay walked at once, and its peaks.
     pub replay: Option<(usize, Peaks)>,
     pub witnesses: Option<Peaks>,
+    /// The peaks of each walk that ended clean, in the configurations' order.
+    pub walks: Vec<(String, Peaks)>,
 }
 
 impl Ended {
+    /// Gates that `failure` ended before their first kernel.
+    pub fn failed(failure: Failure) -> Self {
+        Self {
+            chain: Some(Red::Failed(failure)),
+            stages: Stages {
+                replay: Stage::Failed,
+                ..Stages::default()
+            },
+            ..Self::default()
+        }
+    }
+
     /// The first red in the order replay, witnesses, shipped order, which `run_build.TableGates.first_red` raises after the packing's.
     pub fn first_red(&mut self) -> Option<Red> {
         self.chain.take().or(self.emitted.take())
     }
 
-    fn json(&self, refused: Json, lines: &[String]) -> Json {
-        let replay = self.replay.map_or(Json::Null, |(walks, peaks)| {
+    /// The answer's `replay`.
+    pub fn replay_json(&self) -> Json {
+        self.replay.map_or(Json::Null, |(walks, peaks)| {
             let Json::Object(mut members) = peaks.json() else {
                 unreachable!("peaks are an object")
             };
             members.insert(0, ("walks".to_owned(), Json::count(walks)));
             Json::Object(members)
-        });
+        })
+    }
+
+    fn json(&self, refused: Json, lines: &[String]) -> Json {
         Json::Object(vec![
             ("format".to_owned(), Json::str(ANSWER_FORMAT)),
             ("refused".to_owned(), refused),
@@ -444,7 +466,7 @@ impl Ended {
                 "lines".to_owned(),
                 Json::strs(lines.iter().map(String::as_str)),
             ),
-            ("replay".to_owned(), replay),
+            ("replay".to_owned(), self.replay_json()),
             (
                 "witnesses".to_owned(),
                 self.witnesses.map_or(Json::Null, Peaks::json),
@@ -466,6 +488,7 @@ pub struct Gates<'a> {
     settlements: Vec<(PathBuf, FileId)>,
     watch: &'a Watch,
     log: &'a Log,
+    placed: Placed<'a>,
 }
 
 /// One configuration's name with its counts, in the order they are written.
@@ -597,7 +620,7 @@ fn rules_of(order: &str) -> Result<u64, String> {
 
 /// A walk's counts and its number of parts, or its finding.
 enum Walk {
-    Clean(Counted),
+    Clean(Counted, Peaks),
     Found(String),
 }
 
@@ -608,6 +631,23 @@ impl<'a> Gates<'a> {
         spec: &'a [u8],
         watch: &'a Watch,
         log: &'a Log,
+    ) -> Result<Self, Failure> {
+        Self::over(request, spec, watch, log, &|_| {}, || {
+            let directory = Path::new(&request.directory);
+            table_build::each(&request.configs, |config| {
+                tables::read_gate_table(&table_paths(directory, config), &request.inputs)
+            })
+        })
+    }
+
+    /// Reads the spec dump, and takes what each configuration's head line holds from `tables`: of a caller whose heads are not committed yet, the lines it is about to commit. Neither the replay nor the witnesses read a head, and each walk reads its configuration's from the disk once `shipped` ([`Gates::run`]) has returned.
+    pub fn over(
+        request: &'a Request,
+        spec: &'a [u8],
+        watch: &'a Watch,
+        log: &'a Log,
+        placed: Placed<'a>,
+        tables: impl FnOnce() -> Result<Vec<GateTable>, String>,
     ) -> Result<Self, Failure> {
         let at = |error: String| format!("{}: {error}", request.spec);
         let text = std::str::from_utf8(spec).map_err(|error| at(error.to_string()))?;
@@ -624,10 +664,8 @@ impl<'a> Gates<'a> {
         }
         let symbols = narrow::Symbols::of(&index).map_err(at)?;
         drop(index);
+        let tables = tables()?;
         let directory = Path::new(&request.directory);
-        let tables = table_build::each(&request.configs, |config| {
-            tables::read_gate_table(&table_paths(directory, config), &request.inputs)
-        })?;
         let settlements =
             table_build::each(request.configs.iter().zip(&tables), |(config, table)| {
                 let path = settlement_table(directory, config);
@@ -643,6 +681,7 @@ impl<'a> Gates<'a> {
             settlements,
             watch,
             log,
+            placed,
         })
     }
 
@@ -704,23 +743,28 @@ impl<'a> Gates<'a> {
         ])
     }
 
-    /// Runs the replay and the witnesses on this thread and the walks on another, which waits for `shipped`: the shipped order once the glyph chain has made it, or `None` once it has stopped without one. `shipped` must return when the chain ends, whichever way it ends.
+    /// Runs the replay and the witnesses on this thread and the walks on another, which waits for `shipped`: the shipped order once the glyph chain has made it, or `None` once it has stopped without one. `shipped` must return when the chain ends, whichever way it ends. A panic on this thread is the red of the stage it is in, and what came before it and the walks' own stand.
     pub fn run(&self, shipped: impl FnOnce() -> Option<Shipped> + Send) -> Ended {
         let mut ended = Ended::default();
         std::thread::scope(|scope| {
-            let walks = scope.spawn(|| self.emitted_stage(shipped));
-            ended.chain = self.chain(&mut ended).err();
-            let walked = walks.join().unwrap_or_else(|_| {
-                Err("the thread of the shipped-order walks panicked"
-                    .to_owned()
-                    .into())
+            let walks = scope.spawn(|| {
+                let mut peaks = Vec::new();
+                (self.emitted_stage(shipped, &mut peaks), peaks)
+            });
+            let chain = catch_unwind(AssertUnwindSafe(|| self.chain(&mut ended)));
+            ended.chain = chain
+                .unwrap_or_else(|_| Err("the table gates panicked".to_owned().into()))
+                .err();
+            let (walked, peaks) = walks.join().unwrap_or_else(|_| {
+                let message = "the thread of the shipped-order walks panicked".to_owned();
+                (Err(message.into()), Vec::new())
             });
             ended.stages.shipped_order = match &walked {
                 Ok(false) => Stage::NotRun,
                 Ok(true) => Stage::Passed,
                 Err(red) => Stage::of(Some(red)),
             };
-            ended.emitted = walked.err();
+            (ended.emitted, ended.walks) = (walked.err(), peaks);
         });
         ended
     }
@@ -737,11 +781,13 @@ impl<'a> Gates<'a> {
         }
     }
 
-    /// The replay and then the witnesses, each with its lines.
+    /// The replay and then the witnesses, each with its lines. A stage is failed from its start until it says what it came to, so it is told as that when a panic ends it.
     fn chain(&self, ended: &mut Ended) -> Result<(), Red> {
+        ended.stages.replay = Stage::Failed;
         let replayed = self.replay_stage(ended);
         ended.stages.replay = Stage::of(replayed.as_ref().err());
         replayed?;
+        ended.stages.witnesses = Stage::Failed;
         let witnessed = self.witness_stage(ended);
         ended.stages.witnesses = Stage::of(witnessed.as_ref().err());
         witnessed
@@ -926,11 +972,12 @@ impl<'a> Gates<'a> {
             &self.directory().join(REPLAY_SUMMARY).to_string_lossy(),
             (pyjson::indented(&summary, 2) + "\n").as_bytes(),
         )?;
+        (self.placed)(REPLAY_SUMMARY);
         Ok((families, error))
     }
 
     /// Writes a summary that is left in place when it holds the same bytes.
-    fn write_summary(&self, name: &str, summary: &Json) -> Result<(), Failure> {
+    fn write_summary(&self, name: &'static str, summary: &Json) -> Result<(), Failure> {
         self.watch.check()?;
         self.unmoved()?;
         kern_inventory::replace_output(
@@ -938,6 +985,7 @@ impl<'a> Gates<'a> {
             (pyjson::indented(summary, 2) + "\n").as_bytes(),
             kern_inventory::put_fresh,
         )?;
+        (self.placed)(name);
         Ok(())
     }
 
@@ -1014,6 +1062,7 @@ impl<'a> Gates<'a> {
             counted.push((config.clone(), counts));
             failures.push(listed);
         }
+        ended.witnesses = Some(answer.peaks);
         let first = first_listed(&failures);
         let failed = first.len();
         let summary = Json::Object(vec![
@@ -1025,7 +1074,6 @@ impl<'a> Gates<'a> {
             ("failures".to_owned(), Json::strs(first)),
         ]);
         self.write_summary(WITNESS_SUMMARY, &summary)?;
-        ended.witnesses = Some(answer.peaks);
         let mut totals = Vec::new();
         for (place, name) in names.iter().enumerate() {
             let total = counted
@@ -1038,13 +1086,17 @@ impl<'a> Gates<'a> {
     }
 
     /// `run_build._emitted_order_stage`: the walks, once there is an order to walk, with their lines. Returns whether there was one.
-    fn emitted_stage(&self, shipped: impl FnOnce() -> Option<Shipped>) -> Result<bool, Red> {
+    fn emitted_stage(
+        &self,
+        shipped: impl FnOnce() -> Option<Shipped>,
+        peaks: &mut Vec<(String, Peaks)>,
+    ) -> Result<bool, Red> {
         let Some(shipped) = shipped() else {
             return Ok(false);
         };
         self.log.phase("emitted_order")?;
         let began = Instant::now();
-        let error = self.emitted(&shipped)?;
+        let error = self.emitted(&shipped, peaks)?;
         drop(shipped);
         self.log.timing("emitted_order", began.elapsed(), "")?;
         match error {
@@ -1059,7 +1111,11 @@ impl<'a> Gates<'a> {
     }
 
     /// `run_build.run_emitted_order`: every configuration's walk and their summary. Returns the finding.
-    fn emitted(&self, shipped: &Shipped) -> Result<Option<String>, Failure> {
+    fn emitted(
+        &self,
+        shipped: &Shipped,
+        peaks: &mut Vec<(String, Peaks)>,
+    ) -> Result<Option<String>, Failure> {
         let configs = &self.request.configs;
         let mut contexts = Vec::new();
         for config in configs {
@@ -1093,7 +1149,7 @@ impl<'a> Gates<'a> {
                     }
                     let outcome =
                         self.walk(&configs[place], &shipped.order, rules, contexts[place]);
-                    if !matches!(outcome, Ok(Walk::Clean(_))) {
+                    if !matches!(outcome, Ok(Walk::Clean(..))) {
                         red.fetch_min(place, Ordering::SeqCst);
                     }
                     *outcomes[place]
@@ -1101,11 +1157,21 @@ impl<'a> Gates<'a> {
                         .unwrap_or_else(PoisonError::into_inner) = Some(outcome);
                 }
             });
+        let outcomes = outcomes
+            .into_iter()
+            .map(|outcome| outcome.into_inner().unwrap_or_else(PoisonError::into_inner));
+        let outcomes: Vec<_> = configs.iter().zip(outcomes).collect();
+        // Every walk that ended clean tells its peaks, one after the first in order that did not among them.
+        for (config, outcome) in &outcomes {
+            if let Some(Ok(Walk::Clean(_, held))) = outcome {
+                peaks.push(((*config).clone(), *held));
+            }
+        }
         threads?;
         let (mut counted, mut error) = (Vec::new(), None);
-        for (config, outcome) in configs.iter().zip(outcomes) {
-            match outcome.into_inner().unwrap_or_else(PoisonError::into_inner) {
-                Some(Ok(Walk::Clean(walk))) => counted.push(walk),
+        for (config, outcome) in outcomes {
+            match outcome {
+                Some(Ok(Walk::Clean(walk, _))) => counted.push(walk),
                 Some(Ok(Walk::Found(finding))) => {
                     error = Some(finding);
                     break;
@@ -1221,14 +1287,137 @@ impl<'a> Gates<'a> {
         tail.push(format!("parts={}", 1 + segments.len()));
         let label = format!("emitted_order[{config}]");
         self.log.timing(&label, began.elapsed(), &tail.join(" "))?;
-        Ok(Walk::Clean((config.to_owned(), counts)))
+        Ok(Walk::Clean((config.to_owned(), counts), answer.peaks))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[allow(dead_code)]
+    mod support {
+        include!("../tests/support/table_build.rs");
+    }
+
+    use serde_json::json;
+
     use super::*;
     use crate::table_build::watch;
+    use support::Stand;
+
+    const CONFIGS: [&str; 2] = ["default", "ss03"];
+
+    /// Runs the gates over tables a stand-in kernel made, each check answered as one that passes, with `placed` told of each summary.
+    fn gated(name: &str, placed: Placed<'_>) -> Ended {
+        let root = std::env::temp_dir().join(format!("ams-gates-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).expect("makeable");
+        let stand = Stand::new(&root, &CONFIGS);
+        let build = stand.request("stamp-1").to_string();
+        let build = table_build::request::parse_build(build.as_bytes()).expect("a request");
+        let limit = Duration::from_secs(20);
+        let run = table_build::Run {
+            request: &build,
+            spec: &std::fs::read(&build.spec).expect("there"),
+            counts: &windows_parts::Counts::default(),
+            watch: &Watch::new(),
+            lines: &Lines {
+                timings: false,
+                limit,
+            },
+            decides: true,
+        };
+        table_build::build(&run, &mut |_, _| {}).expect("built");
+
+        // The gates' stand-in takes the place of the build's.
+        let kernel = include_str!("../tests/fixtures/table-gates/kernel.sh");
+        stand.write("kernel.sh", kernel);
+        let spec = include_str!("../tests/fixtures/mini-spec.json");
+        let parsed = ams_kernel::parse::parse_spec(spec).expect("a spec");
+        let runes = narrow::rune_closure(&SpecIndex::new(parsed));
+        let runes: serde_json::Map<String, serde_json::Value> = runes
+            .into_keys()
+            .map(|rune| (rune, "a".repeat(64).into()))
+            .collect();
+        let answers = |row: &dyn Fn(&str) -> serde_json::Value| {
+            CONFIGS.map(|config| format!("{}\n", row(config))).concat()
+        };
+        // The texts of up to two of the fixture's twelve symbols.
+        let replayed = |config: &str| json!({"config": config, "texts": 12 + 12 * 12, "windows": 7, "skipped": 0});
+        stand.write("answer.replay-strings", &answers(&replayed));
+        let fired = |config: &str| json!({"config": config, "rules": 1, "witnessed": 1, "guards": 0, "failures": []});
+        stand.write("answer.witness-rules", &answers(&fired));
+        for config in CONFIGS {
+            let walk = json!({"config": config, "rows": 1, "checked_per_member": 0, "open_rows": 0, "continued": 0});
+            let name = format!("answer.replay-emitted.{config}");
+            stand.write(&name, &format!("{walk}\n"));
+        }
+        let request = json!({
+            "format": "ams-table-gates-request/1",
+            "kernel": build.kernel,
+            "relink_lock": build.relink_lock,
+            "spec": build.spec,
+            "directory": build.directory,
+            "configs": CONFIGS,
+            "settlement_configs": CONFIGS,
+            "inputs": "stamp-1",
+            "structure": "5".repeat(64),
+            "runes": runes,
+            "max_length": 2,
+            "shipped": null,
+            "threads": {"replay": 2, "witnesses": 2, "walks": 1},
+            "modes": [],
+            "seconds": {"replay": 60, "witnesses": 60, "walk": 60, "relink": 10, "grace": 20},
+        });
+        let request = request::parse(request.to_string().as_bytes()).expect("a request");
+        let shipped = Shipped {
+            order: "# the shipped order\ninput\toutcome\nqsPea\tqsPea\n".to_owned(),
+            contexts: CONFIGS
+                .map(|config| (config.to_owned(), format!("rename\t{config}\tcopy\n")))
+                .to_vec(),
+        };
+        let (watch, log) = (Watch::new(), Log::new(false, limit));
+        let tables = || {
+            table_build::each(CONFIGS, |config| {
+                let paths = table_paths(Path::new(&request.directory), config);
+                tables::read_gate_table(&paths, "stamp-1")
+            })
+        };
+        let gates = Gates::over(&request, spec.as_bytes(), &watch, &log, placed, tables);
+        let ended = gates.expect("the tables read").run(|| Some(shipped));
+        let _ = std::fs::remove_dir_all(&root);
+        ended
+    }
+
+    /// A panic on the gates' own thread is the red of the stage it ends, and what ended before it, the peaks of the kernels that ran and the walks beside it are told as they came out.
+    #[test]
+    fn a_panic_is_the_red_of_the_stage_it_ends() {
+        let (passed, failed, not_run) = (Stage::Passed, Stage::Failed, Stage::NotRun);
+        for (at, replay, witnesses) in [
+            ("", passed, passed),
+            (REPLAY_SUMMARY, failed, not_run),
+            (WITNESS_SUMMARY, passed, failed),
+        ] {
+            let mut ended = gated("panics", &|name| assert!(name != at, "the test's own"));
+            let stages = &ended.stages;
+            assert_eq!(
+                (stages.replay, stages.witnesses),
+                (replay, witnesses),
+                "{at}"
+            );
+            assert_eq!(stages.shipped_order, passed, "{at}: {:?}", ended.emitted);
+            assert!(ended.replay.is_some(), "{at}");
+            assert_eq!(ended.witnesses.is_some(), witnesses != not_run, "{at}");
+            assert_eq!(ended.walks.len(), CONFIGS.len(), "{at}");
+            match ended.first_red() {
+                None => assert_eq!(at, ""),
+                Some(Red::Failed(failure)) => {
+                    let message = "the table gates panicked".to_owned();
+                    assert_eq!(failure, Failure::Error(message), "{at}");
+                }
+                Some(found) => panic!("{at}: {found:?}"),
+            }
+        }
+    }
 
     /// A stop that comes once every stage has ended is still what the run ends by, until the answer is decided, and from then on it is too late.
     #[test]
@@ -1257,6 +1446,10 @@ mod tests {
         assert_eq!(Stage::of(None).name(), "passed");
         assert_eq!(Stage::of(Some(&found)).name(), "refused");
         assert_eq!(Stage::of(Some(&"late".to_owned().into())).name(), "failed");
+        // Gates that could not begin failed at their first stage.
+        let begun = Ended::failed("late".to_owned().into()).stages;
+        let (failed, not_run) = (Stage::Failed, Stage::NotRun);
+        assert_eq!((begun.replay, begun.witnesses), (failed, not_run));
         let pyjson::Json::Object(stages) = Stages::default().json() else {
             panic!("the stages are an object");
         };

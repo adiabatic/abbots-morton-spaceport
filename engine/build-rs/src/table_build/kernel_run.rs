@@ -2,7 +2,7 @@
 //!
 //! **The pipes.** Each input is a pipe whose read end the kernel opens as `/dev/fd/<number>`, with a thread of this process writing it; each payload is a pipe whose write end the kernel opens so, with a thread reading it. Nothing goes through the disk. This process closes its copies of the kernel's ends right after the spawn, so a feeder meets a broken pipe when the kernel exits early and a payload ends when it exits. A feeder whose pipe breaks ends quietly, since the kernel's exit says why; after an exit of 0 a broken pipe fails the run, since some of that input had not gone into the pipe when the kernel closed it. That is all a feeder can tell: an input that fits in what the pipe holds is written whole whether or not the kernel reads it, so what the kernel did with its inputs is for its answer to show.
 //!
-//! **The waits.** The calling thread waits for all of it at once, by the events the other threads send, and every wait for the kernel, for its pipes and for the relink lock has a limit ([`Limits`]). What the system does for the run itself has none: a read of a regular file, which every table file and the relink lock must be ([`crate::tables::open_regular`], [`relink_shared`]), and the start of the kernel's process, which holds up no stop ([`Watch::start_child`]). The kernel has [`Limits::kernel`] to exit, and [`Limits::grace`] once it has closed its stdout and its stderr, so one that closes its pipes and stays alive does not hold the run. Past either it is killed. Once it has exited its pipes have the grace to end, since another process may hold them open, and then every thread still waiting on one is woken and gives up ([`Wake`]). A killed kernel that does not exit within the grace, or a thread that does not end once woken, ends this process with a message ([`Watch::abandon`]): nothing else would return.
+//! **The waits.** The calling thread waits for all of it at once, by the events the other threads send, and every wait for the kernel, for its pipes and for the relink lock has a limit ([`Limits`]). What the system does for the run itself has none: a read of a regular file, which every table file and the relink lock must be ([`crate::tables::open_regular`], [`relink_shared`]), and the start of the kernel's process, which holds up no stop ([`Watch::start_child`]). The kernel has [`Limits::kernel`] to exit, and [`Limits::grace`] once it has closed its stdout and its stderr, so one that closes its pipes and stays alive does not hold the run. Past either it is killed. Once it has exited its pipes have the grace to end, since another process may hold them open, and then every thread still waiting on one is woken and gives up ([`Wake`]). A killed kernel that does not exit within the grace, or a thread that does not end once woken, ends this process with a message ([`Watch::abandon`]): nothing else would return. A panic of the calling thread while the kernel runs kills it and wakes every thread at once, before anything joins them, and they have the same grace ([`put_down`]).
 //!
 //! **What ends it early.** A stop signal kills the kernel and wakes every thread ([`Watch`]). A payload's reader or a feeder that fails (a full disk, a payload that is not one) kills the kernel, where `kernel_exec` leaves it to meet its broken pipe: the build is lost either way, and the kernel holds gigabytes. The kill waits a moment ([`SETTLES`]), since a kernel that is ending by itself fails its readers too, and its own exit says more.
 //!
@@ -14,7 +14,7 @@ use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -32,6 +32,11 @@ const CHUNK: usize = 1 << 16;
 const RELINK_POLL: Duration = Duration::from_millis(20);
 /// How long two ends that may have one cause are given to be told apart: a kernel's own exit from a reader's failure before the kernel is killed for it, and a stop signal, which a terminal sends the whole process group, from a kernel that ended by it.
 const SETTLES: Duration = Duration::from_millis(100);
+/// How often a kernel killed with nothing waiting for its exit is looked at.
+const REAP_POLL: Duration = Duration::from_millis(5);
+/// What a run says that ends its process since a killed kernel stays, and since a thread does.
+const UNKILLED: &str = "the kernel does not end though it was killed";
+const UNENDED: &str = "a thread of the run does not end";
 
 /// What takes one configuration's payload.
 pub enum Taker<'r> {
@@ -479,6 +484,8 @@ pub fn execute(
     };
     let gathered = std::thread::scope(|scope| {
         let started = AssertUnwindSafe(|| {
+            // Dropped as this ends, a panic included, so [`put_down`] can tell when every thread has.
+            let events = events;
             let send = |events: &Sender<Event>, event: Event| {
                 let _ = events.send(event);
             };
@@ -527,9 +534,10 @@ pub fn execute(
             gather(&arrived, waited_for, configs, &limits, wake, watch)
         });
         catch_unwind(started).inspect_err(|_| {
-            // A thread that did not start, say: the ones that did end with the kernel and the pipes.
-            watch.kill_child();
-            wake.wake();
+            // The scope joins every thread that started, with no limit, once this returns.
+            if let Err(why) = put_down(&arrived, limits.grace, wake, watch) {
+                watch.abandon(why);
+            }
         })
     });
     watch.quiet();
@@ -544,6 +552,39 @@ pub fn execute(
     let gathered =
         gathered.map_err(|_| Failure::Error("the wait for the kernel panicked".to_owned()))?;
     came_to(gathered, verb, findings, &arguments, watch)
+}
+
+/// Ends the kernel and the threads of a run whose calling thread panicked before its wait was over: kills the kernel, wakes every thread, and returns once each has ended and the kernel is reaped, or after `grace` with what has not ended.
+fn put_down(
+    arrived: &Receiver<Event>,
+    grace: Duration,
+    wake: &Wake,
+    watch: &Watch,
+) -> Result<(), &'static str> {
+    let deadline = Instant::now() + grace;
+    watch.kill_child();
+    wake.wake();
+    // The caller a stop tells holds a sender too, and each thread holds one to its end.
+    watch.quiet();
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let ended = loop {
+        match arrived.recv_timeout(left()) {
+            Ok(_) => {}
+            Err(RecvTimeoutError::Disconnected) => break true,
+            Err(RecvTimeoutError::Timeout) => break false,
+        }
+    };
+    // The thread that waits for the exit may be the one that did not start, so the reap is tried until it finds one.
+    while watch.has_child() {
+        if watch.reap_child().is_ok() {
+            break;
+        }
+        if left().is_zero() {
+            return Err(UNKILLED);
+        }
+        std::thread::sleep(REAP_POLL);
+    }
+    if ended { Ok(()) } else { Err(UNENDED) }
 }
 
 /// Whether `errors`, a kernel's stderr, holds one of `findings` outside what it repeats of `arguments`: a word of the command line, or the value after a flag's `=`, as it stands or as Rust quotes it.
@@ -660,13 +701,15 @@ fn came_to(
 
 /// Waits for the `waiting` threads of a run to tell what they came to, the kernel's exit among them, as the module docstring's **The waits** and **What ends it early** say. The kernel is reaped as soon as it has exited.
 fn gather(
-    arrived: &std::sync::mpsc::Receiver<Event>,
+    arrived: &Receiver<Event>,
     mut waiting: usize,
     configs: &[String],
     limits: &Limits,
     wake: &Wake,
     watch: &Watch,
 ) -> Gathered {
+    #[cfg(test)]
+    hook::reached(hook::Moment::Waiting);
     let mut gathered = Gathered {
         taken: configs.iter().map(|_| None).collect(),
         ..Gathered::default()
@@ -700,11 +743,7 @@ fn gather(
                     wake.wake();
                     woken = true;
                 } else {
-                    watch.abandon(if exited {
-                        "a thread of the run does not end"
-                    } else {
-                        "the kernel does not end though it was killed"
-                    });
+                    watch.abandon(if exited { UNENDED } else { UNKILLED });
                 }
                 limit = Instant::now() + grace;
                 continue;
@@ -856,6 +895,8 @@ mod tests {
             Locking,
             /// The kernel's process is about to start.
             Spawning,
+            /// The kernel runs, with every thread started, and the wait for it begins.
+            Waiting,
         }
 
         type Call = Box<dyn FnMut(Moment)>;
@@ -1032,6 +1073,52 @@ mod tests {
         let watch = Watch::new();
         watch.stop(2);
         assert_eq!(judged(found(), &watch).err(), Some(Failure::Stopped(2)));
+    }
+
+    /// What a panic of the calling thread leaves is ended within the grace: a kernel that never exits is killed and reaped, whether or not the thread that waits for its exit had started, a thread on a pipe that something else holds open is woken, and a thread that nothing wakes is told of, for the process to end by.
+    #[test]
+    fn a_run_whose_calling_thread_panicked_is_put_down_within_its_grace() {
+        for (waited_for, stuck) in [(true, false), (false, false), (true, true)] {
+            let watch = Watch::new();
+            let pid = started(&watch, "exec sleep 120");
+            let (events, arrived) = channel();
+            let (free, held) = channel::<()>();
+            let grace = if stuck {
+                Duration::from_millis(500)
+            } else {
+                MINUTE
+            };
+            let wake = Wake::new().expect("a pipe");
+            let (read, open) = kernel_proc::pipe().expect("a pipe");
+            let mut source = PipeSource::new(read, &wake);
+            let began = Instant::now();
+            let put = std::thread::scope(|scope| {
+                if waited_for {
+                    let (events, watch) = (events.clone(), &watch);
+                    scope.spawn(move || events.send(Event::Exited(watch.wait_child(pid))).is_ok());
+                }
+                let reader = events.clone();
+                scope.spawn(move || {
+                    let read = source.read_to_end(&mut Vec::new()).map(|_| Vec::new());
+                    reader.send(Event::Stdout(read)).is_ok()
+                });
+                if stuck {
+                    let events = events.clone();
+                    scope.spawn(move || {
+                        let _ = held.recv();
+                        drop(events);
+                    });
+                }
+                drop(events);
+                let put = put_down(&arrived, grace, &wake, &watch);
+                drop((free, open));
+                put
+            });
+            assert_eq!(put, if stuck { Err(UNENDED) } else { Ok(()) });
+            assert!(began.elapsed() < MINUTE / 2);
+            assert!(!watch.has_child());
+            assert!(kernel_proc::wait_exit(pid).is_err(), "it is reaped");
+        }
     }
 
     /// A wait for the kernel that fails is told by its cause, and the pid it was made on is signaled no more.

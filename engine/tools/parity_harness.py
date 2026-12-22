@@ -1,4 +1,4 @@
-"""What a harness that holds a crate's command to the Python beside it needs around the runs it compares: a watchdog over the binaries (`Watchdog`), a count of the writes made (`counting`), a module's name replaced for a while (`replaced`), a printed line with its seconds and peaks masked (`masked`), the refusal of an output directory that overlaps the input (`refuse_overlap`), and a directory of the harness's own, emptied without reaching into the input (`emptied`). `engine/tools/table_build_parity.py` and `engine/tools/table_gates_parity.py` use it."""
+"""What a harness that holds a crate's command to the Python beside it needs around the runs it compares: a watchdog over the binaries (`Watchdog`), a count of the writes made (`counting`), a module's name replaced for a while (`replaced`), a printed line with its seconds and peaks masked (`masked`), the refusal of an output directory that overlaps the input (`refuse_overlap`), and a directory of the harness's own, emptied without reaching into the input (`emptied`). `engine/tools/table_build_parity.py`, `table_gates_parity.py` and `run_parity.py` use it."""
 
 from __future__ import annotations
 
