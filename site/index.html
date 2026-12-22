@@ -181,6 +181,8 @@
     const typeRender = document.getElementById('type-preview-render');
     const typeHint = document.getElementById('type-preview-hint');
     const typeSets = document.getElementById('type-preview-sets');
+    // The sets Mono takes from Departure Mono, by the names the font gives them.
+    const monoSetNames = { ss01: 'Classic ampersand', ss02: 'Centered asterisk' };
     const setsByFontFile = new Map();
     let shownFontFile = null;
 
@@ -217,7 +219,7 @@
       typeRender.style.fontFeatureSettings = on.length > 0 ? on.join(', ') : 'normal';
     }
 
-    // Offers the stylistic sets the font in use declares, read from the font file itself: the page's row for each set it describes, and a row with only the name for a set it does not.
+    // Offers the stylistic sets the font in use declares, read from the font file itself: the page's row for each set it describes, and for a set it does not, a row with the name Mono gives it, if any.
     async function offerSets(fontFile) {
       shownFontFile = fontFile;
       let load = setsByFontFile.get(fontFile);
@@ -247,9 +249,11 @@
         const name = document.createElement('span');
         name.className = 'type-preview-set-name';
         name.textContent = set;
+        const label = document.createElement('span');
+        label.append(name, ` ${monoSetNames[set] ?? ''}`);
         const row = document.createElement('label');
         row.className = 'undescribed';
-        row.append(box, name);
+        row.append(box, label);
         typeSets.append(row);
       }
       typeSets.hidden = sets.length === 0;
@@ -312,7 +316,6 @@
     <button id="font-toggle">Sans</button>
     <button id="level-toggle">Senior</button>
     <button id="weight-toggle">Regular</button>
-    <button id="clear-highlights" title="Clear all highlighted cells (Escape)">Clear HL</button>
   </div>
 
   <h2>Pangram (editable)</h2>
@@ -460,7 +463,7 @@
       <label><input type="checkbox" value="ss03"><span><span class="type-preview-set-name">ss03</span> Let letters join a full-size ·Tea at the Short height</span></label>
       <label><input type="checkbox" value="ss04"><span><span class="type-preview-set-name">ss04</span> Let ·It join at the baseline on both sides at once</span></label>
       <label><input type="checkbox" value="ss05"><span><span class="type-preview-set-name">ss05</span> Let ·Tea join at the baseline on both sides at once</span></label>
-      <label><input type="checkbox" value="ss06"><span><span class="type-preview-set-name">ss06</span> Write ·Owe with a gap at the top always</span></label>
+      <label><input type="checkbox" value="ss06"><span><span class="type-preview-set-name">ss06</span> Write ·Owe with a gap at the top wherever it joins neither neighbor</span></label>
       <label><input type="checkbox" value="ss07"><span><span class="type-preview-set-name">ss07</span> Let ·Owe join a following ·Day at the x-height</span></label>
       <label><input type="checkbox" value="ss10"><span><span class="type-preview-set-name">ss10</span> Break up all letters: no joins, no ligatures</span></label>
     </fieldset>

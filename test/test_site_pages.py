@@ -1,5 +1,6 @@
 """What the pages of `site/` do when a reader uses them. Each page test runs the page's own scripts in node over the stand-in for the DOM in `test/site_page.mjs`; how a page looks takes a browser."""
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -223,4 +224,39 @@ def test_the_tables_link_holds_the_font_beside_the_place():
         tab.location.hash = '#letter=Pea&weight=bold';
         await settle();
         assert.deepEqual(shown(tab), ['0', 'Sans', 'Senior', 'Bold', true]);
+    """)
+
+
+def test_every_button_of_a_page_does_something():
+    """A button a script never looks up by its id, or finds inside something it looks up, is one a reader presses for nothing."""
+    run_in_node("""
+        const { readdirSync } = await import('node:fs');
+        for (const page of readdirSync('site').filter((name) => name.endsWith('.html'))) {
+          for (const button of openTab(page).all('button')) {
+            const heard = [button, button.parentNode].some((element) => element.heard('click').length > 0);
+            assert.ok(heard, `${page}: ${button.textContent.trim()}`);
+          }
+        }
+    """)
+
+
+def test_the_overview_names_monos_stylistic_sets_as_the_font_does():
+    """Mono takes its sets and their names from Departure Mono."""
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(ROOT / "reference" / "DepartureMono-Regular.otf")
+    names = {
+        record.FeatureTag: font["name"].getDebugName(
+            record.Feature.FeatureParams.UINameID
+        )  # pyright: ignore[reportAttributeAccessIssue]
+        for record in font[
+            "GSUB"
+        ].table.FeatureList.FeatureRecord  # pyright: ignore[reportAttributeAccessIssue]
+        if record.FeatureTag.startswith("ss")
+    }
+    rows = [f"{tag} {name}" for tag, name in sorted(names.items())]
+    run_in_node(FONTS + f"""
+        const tab = openTab('index.html', {{ fonts, hash: '#font=mono' }});
+        await shown(tab);
+        assert.deepEqual(tab.all('#type-preview-sets .undescribed').map((row) => row.textContent), {json.dumps(rows)});
     """)
