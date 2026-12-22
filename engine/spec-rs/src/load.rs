@@ -469,7 +469,7 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
     let kern_glyph_set: BTreeSet<String> = kern_glyph_names.iter().cloned().collect();
     kern::check_kern(&runes, &context_by_rune, &classes, &kern_glyph_set);
     stop(&issues)?;
-    let runes = resolve::inherit_ligature_outgoing(&runes, &context_by_rune);
+    let runes = resolve::inherit_ligature_outgoing(&runes, &context_by_rune, &classes);
     stop(&issues)?;
     let runes = resolve::expand_ligature_lefts(runes, &by_trailing);
     check_resolve_targets(&runes, &context_by_rune, &classes);

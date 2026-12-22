@@ -440,8 +440,8 @@ def _local_record(runes: dict, kind: str, record: dict) -> dict:
             },
         ),
         ("prefer", {"cell": {"entry": "baseline", "exit": "none"}}),
-        ("resolve", {**RESOLVE, "when": {"left": {"family": "qsMay"}}}),
-        ("resolve", {**RESOLVE, "pick": {"entry": "baseline"}}),
+        ("resolve", {**RESOLVE, "when": {"left": {"family": "qsMay"}, "right": {"family": "qsIt"}}}),
+        ("resolve", {**RESOLVE, "pick": {"entry": "baseline"}, "when": {"right": {"family": "qsIt"}}}),
     ],
 )
 def test_a_local_record_that_moves_an_inherited_join_only_after_a_letter_is_refused(
@@ -461,13 +461,47 @@ def test_a_local_record_that_moves_an_inherited_join_only_after_a_letter_is_refu
         ("refuse", {"entry": "baseline", "when": {"left": {"family": "qsMay"}}}),
         ("prefer", {"cell": {"exit": "none"}, "over": {"entry": "x-height", "exit": "baseline"}}),
         ("contract", {"exit": "baseline", "by": 1, "when": {"left": {"family": "qsMay"}}}),
-        ("resolve", {**RESOLVE, "when": {"left": {"is": "boundary"}}}),
+        ("resolve", {**RESOLVE, "when": {"left": {"is": "boundary"}, "right": {"family": "qsIt"}}}),
     ],
 )
 def test_a_local_record_the_check_sees_or_that_moves_no_exit_loads(tmp_path, runes, kind, record):
     """A record that applies after a boundary is one the ligature outgoing check settles; a refused entry and a shorter join change no exit's height, and a preference over an entry the stance lacks never applies to it."""
     _local_record(runes, kind, record)
     _load(tmp_path, runes)
+
+
+def _letter_before(runes: dict, right: dict) -> None:
+    """Give ·Day+It a resolve against ·May's prefer that waits for a letter before it, with `right` as its condition on the next letter."""
+    may = deepcopy(runes["qsIt"])
+    may.update(
+        rune="qsMay", codepoint=0xE665, policy={"prefer": [{"id": "yields", "cell": {"exit": "none"}}]}
+    )
+    runes["qsMay"] = may
+    resolve = {**RESOLVE, "against": {"rune": "qsMay", "id": "yields"}}
+    runes["qsDay_qsIt"]["policy"] = {
+        "groups": {"me": {"union": [{"family": "qsDay_qsIt"}]}, "mays": {"union": [{"family": "qsMay"}]}},
+        "resolve": [{**resolve, "when": {"left": {"family": "qsIt"}, "right": right}}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("right", "loads"),
+    [
+        ({"family": "qsDay_qsIt"}, True),
+        ({"class": "me"}, True),
+        ({"except": [{"family": "qsMay"}]}, True),
+        ({"family": ["qsDay_qsIt", "qsMay"]}, False),
+        ({"class": "mays"}, False),
+        ({"except": [{"family": "qsMay", "then": {"family": "qsIt"}}]}, False),
+    ],
+)
+def test_a_resolve_for_the_letter_before_the_ligature_loads(tmp_path, runes, right, loads):
+    """A resolve whose `right:` rules out the letter it is against settles a conflict at the letter before the ligature and picks that letter's exit, so it moves no exit of the ligature's; one that admits that letter can apply where the ligature comes first."""
+    _letter_before(runes, right)
+    if loads:
+        _load(tmp_path, runes)
+    else:
+        _error(tmp_path, runes, "this record can change where qsDay_qsIt.sole joins the next letter")
 
 
 def test_a_record_is_not_held_to_a_stance_that_lacks_its_entry(tmp_path, runes):

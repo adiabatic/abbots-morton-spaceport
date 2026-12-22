@@ -598,6 +598,7 @@ pub fn outgoing_policy_record(
 struct Inheritance<'a> {
     runes: &'a OrderedMap<Rune>,
     contexts: &'a OrderedMap<&'a FileContext>,
+    classes: &'a OrderedMap<BTreeSet<String>>,
     resolved: OrderedMap<Rune>,
     visiting: BTreeSet<String>,
 }
@@ -830,6 +831,7 @@ impl Inheritance<'_> {
                 .collect();
             refuse_unseen_conditions(
                 context,
+                self.classes,
                 rune,
                 (stance_name, stance),
                 &format!("{}.{source_name}", source_rune.name),
@@ -1112,9 +1114,51 @@ fn moves_exit(record: &PolicyRecord, height: &str) -> bool {
     }
 }
 
-/// Refuses each of a ligature's own refuse, prefer and resolve records that can move a join at an exit `stance` inherits from `source`, but only after some letter: the ligature outgoing check would pass it unseen ([`waits_for_a_left_letter`]). It passes over a record that cannot apply to the stance, which names another stance or an entry this one lacks, and one that `replacing` names by its kind and id: that is a declared replacement, and the check puts it in both versions it compares. A stance that excepts the exit answers for its joins itself, so the exit is not in `kept`.
+/// Whether `right`, a condition of `owner`'s on the next letter, is false of `family` whatever follows it, by the rules of `Engine::cond_matches_right` (`engine/kernel-rs/src/engine.rs`) that read the letter's name: its families, its classes and an exception of those alone. An answer that takes more, such as a stroke or a `then:`, is no.
+fn rules_out(
+    right: &Condition,
+    family: &str,
+    owner: &Rune,
+    classes: &OrderedMap<BTreeSet<String>>,
+) -> bool {
+    let holds = |klass: &String| {
+        classes
+            .get(klass)
+            .or_else(|| owner.policy.groups.get(klass))
+            .map(|members| members.contains(family))
+    };
+    let excepted = |except: &Condition| {
+        let named = Condition {
+            family: except.family.clone(),
+            klass: except.klass.clone(),
+            ..Condition::default()
+        };
+        *except == named
+            && (except.family.is_empty() || except.family.iter().any(|name| name == family))
+            && except.klass.iter().all(|klass| holds(klass) == Some(true))
+    };
+    right.is_token.is_some()
+        || (!right.family.is_empty() && !right.family.iter().any(|name| name == family))
+        || right.klass.iter().any(|klass| holds(klass) == Some(false))
+        || right.except.iter().any(excepted)
+}
+
+/// Whether `record` is a resolve of `ligature`'s that only ever narrows the cell of the letter before the ligature. A resolve settles a conflict between a letter's prefer and its follower's, one of them its own rune's and the other that of the rune it is `against:`, and narrows the letter's cell with its `when:` read from the letter (`Engine::apply_resolution`). It narrows the ligature's cell only where the rune it is against is the follower, so never where its `right:` rules that rune out.
+fn picks_for_the_letter_before(
+    record: &PolicyRecord,
+    ligature: &Rune,
+    classes: &OrderedMap<BTreeSet<String>>,
+) -> bool {
+    let (Some((against, _)), Some(right)) = (&record.against, &record.when.right) else {
+        return false;
+    };
+    rules_out(right, against, ligature, classes)
+}
+
+/// Refuses each of a ligature's own refuse, prefer and resolve records that can move a join at an exit `stance` inherits from `source`, but only after some letter: the ligature outgoing check would pass it unseen ([`waits_for_a_left_letter`]). It passes over a record that cannot apply to the stance, which names another stance or an entry this one lacks, a resolve that never narrows the ligature's cell ([`picks_for_the_letter_before`]), and one that `replacing` names by its kind and id: that is a declared replacement, and the check puts it in both versions it compares. A stance that excepts the exit answers for its joins itself, so the exit is not in `kept`.
 fn refuse_unseen_conditions(
     context: &FileContext,
+    classes: &OrderedMap<BTreeSet<String>>,
     rune: &Rune,
     (stance_name, stance): (&str, &Stance),
     source: &str,
@@ -1134,6 +1178,7 @@ fn refuse_unseen_conditions(
                 .is_some_and(|name| name != stance_name);
             if declared
                 || elsewhere
+                || picks_for_the_letter_before(record, rune, classes)
                 || !entries_named(record)
                     .iter()
                     .all(|entry| enters(stance, entry))
@@ -1177,10 +1222,12 @@ fn refuse_unseen_conditions(
 pub fn inherit_ligature_outgoing(
     runes: &OrderedMap<Rune>,
     contexts: &OrderedMap<&FileContext>,
+    classes: &OrderedMap<BTreeSet<String>>,
 ) -> OrderedMap<Rune> {
     let mut state = Inheritance {
         runes,
         contexts,
+        classes,
         resolved: OrderedMap::new(),
         visiting: BTreeSet::new(),
     };

@@ -1,0 +1,4 @@
+{
+ "test": "engine/test_ligature_outgoing.py::test_a_resolve_for_the_letter_before_the_ligature_loads",
+ "omissions": false
+}

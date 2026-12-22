@@ -70,7 +70,7 @@ policy:
     why: A reason.
     when:
       right:
-        family: qsDay
+        family: qsIt
       left:
         family: qsMay
   - against:

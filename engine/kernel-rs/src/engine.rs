@@ -9000,6 +9000,11 @@ mod tests {
 
     /// Two prefers from different runes with equal specificity and conflicting demands, the case a `resolve` record settles. `qsPea` prefers a cell that uses its x-height exit, and `qsTea`'s follower prefer favors whichever `qsPea` cell leaves its own baseline exit usable. The caller passes `qsPea`'s `resolve` list.
     fn conflicting_prefers_spec(pea_resolve: &str) -> SpecIndex {
+        conflicting_prefers_with(pea_resolve, "[]")
+    }
+
+    /// [`conflicting_prefers_spec`] with each rune's `resolve` list.
+    fn conflicting_prefers_with(pea_resolve: &str, tea_resolve: &str) -> SpecIndex {
         let pea_policy = fixtures::policy(&[
             (
                 "prefer",
@@ -9012,15 +9017,18 @@ mod tests {
             ),
             ("resolve", pea_resolve),
         ]);
-        let tea_policy = fixtures::policy(&[(
-            "prefer",
-            &fixtures::seq(&[&pointed_record(
+        let tea_policy = fixtures::policy(&[
+            (
                 "prefer",
-                "qsTea",
-                0,
-                &[("cell", &fixtures::map(&[("exit", "\"baseline\"")]))],
-            )]),
-        )]);
+                &fixtures::seq(&[&pointed_record(
+                    "prefer",
+                    "qsTea",
+                    0,
+                    &[("cell", &fixtures::map(&[("exit", "\"baseline\"")]))],
+                )]),
+            ),
+            ("resolve", tea_resolve),
+        ]);
         ranking_spec(&pea_policy, &tea_policy)
     }
 
@@ -9194,6 +9202,60 @@ mod tests {
             file: fixtures::sym(&index, "qsPea.yaml"),
             path: fixtures::sym(&index, "policy.resolve[0]"),
         }));
+    }
+
+    /// A resolve narrows the cell of the letter whose follower its `right:` reads, whichever of the two runes holds it. At `·Pea ·Tea` one on `qsTea` against `qsPea` picks `qsPea`'s exit, joined or not, when its `right:` admits `qsTea`, its own rune, and does not apply when it admits `qsPea`, the rune it is against, alone; one on `qsPea` is the other way about. `refuse_unseen_conditions` (`engine/spec-rs/src/resolve.rs`) tells by this whether a ligature's resolve can narrow the ligature's own cell.
+    #[test]
+    fn a_resolve_picks_a_cell_of_the_letter_before_the_one_its_right_admits() {
+        for (holder, against) in [("qsTea", "qsPea"), ("qsPea", "qsTea")] {
+            for next in ["qsTea", "qsPea"] {
+                for exit in ["none", "x-height"] {
+                    let resolve = fixtures::seq(&[&pointed_record(
+                        "resolve",
+                        holder,
+                        0,
+                        &[
+                            (
+                                "against",
+                                &fixtures::seq(&[&format!("\"{against}\""), "null"]),
+                            ),
+                            ("pick", &fixtures::map(&[("exit", &format!("\"{exit}\""))])),
+                            (
+                                "when",
+                                &fixtures::when(&[(
+                                    "right",
+                                    &fixtures::condition(&[(
+                                        "family",
+                                        &fixtures::seq(&[&format!("\"{next}\"")]),
+                                    )]),
+                                )]),
+                            ),
+                        ],
+                    )]);
+                    let index = if holder == "qsPea" {
+                        conflicting_prefers_with(&resolve, "[]")
+                    } else {
+                        conflicting_prefers_with("[]", &resolve)
+                    };
+                    let mut engine = Engine::new(&index, no_features());
+                    let settled = settle_pea(&mut engine, conflicting_prefers_slots(&index));
+                    if next == "qsTea" {
+                        let cell = settled
+                            .expect("the resolve settles the conflict")
+                            .settled
+                            .cell;
+                        assert_eq!(cell.rune, fixtures::sym(&index, "qsPea"));
+                        let picked = (exit != "none").then(|| fixtures::sym(&index, exit));
+                        assert_eq!(cell.exit, picked, "{holder}");
+                    } else {
+                        assert!(
+                            matches!(settled, Err(SettleError::Incomparable(_))),
+                            "{holder}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn absolute_prefer(rune: &str, position: usize, fields: &[(&str, &str)]) -> String {
