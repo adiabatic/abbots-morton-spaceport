@@ -159,7 +159,7 @@ pub fn match_set(
     Ok(MatchSet::Boxes(boxes))
 }
 
-/// Whether everything a `when:` admits has its next letter on a list: through `family:`, `class:`, or an `except:` of letters alone, which lists the others. A `when:` that leaves the next letter open, or open but for some, answers false, and so does one that admits nothing.
+/// Whether everything a `when:` admits has its next letter on a list: through `family:`, `class:`, or an `except:` of letters alone, which lists the others. A `when:` that leaves the next letter open, or open but for some, answers false, and so does one whose match set is empty, such as one with an `except:` of every letter.
 pub fn lists_the_next_letter(
     index: &SpecIndex,
     when: &When,

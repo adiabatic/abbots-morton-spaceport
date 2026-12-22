@@ -238,7 +238,7 @@ impl Copies<'_> {
         })
     }
 
-    /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on.
+    /// One of rune `owner`'s policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on, whatever the rest of the `when:` admits: ranking counts an `except:` of every letter as admitting nothing, while a boundary meets it (`specificity::subtract_carves`).
     ///
     /// Settlement ranks prefers of two letters against each other by whether one's match set lies inside the other's ([`specificity`]), and the derived records have to rank as the authored ones do. Write φ for a match set with every copy in its letter's place, and R for the combinations whose next letter, if the record's set renames it, has the set on. Each record gated on a set whose match set lists the next letter ([`specificity::lists_the_next_letter`]) is derived as φ∩R, whether the set is its owner's or another letter's, with its gate kept; every other record is derived as φ. Any two then rank as they did:
     ///
@@ -261,12 +261,13 @@ impl Copies<'_> {
                 return Err(self.unsayable(owner, record, feature, ahead));
             }
         }
-        let listed = specificity::lists_the_next_letter(self.index, &record.when, owner)?;
+        let prefer = self.index.resolve(record.kind) == "prefer";
+        let narrowed = !own || specificity::lists_the_next_letter(self.index, &record.when, owner)?;
         self.when(&mut record.when);
-        if !own && self.index.resolve(record.kind) != "prefer" {
+        if !own && !prefer {
             record.when.feature = None;
         }
-        if listed && let Some(right) = record.when.right.as_mut() {
+        if narrowed && let Some(right) = record.when.right.as_mut() {
             self.with_the_set_on(right, feature);
         }
         Ok(())
@@ -1673,6 +1674,47 @@ mod tests {
             }
         }
         assert!(ranked > 2 * derived.len(), "{ranked} pairs rank");
+    }
+
+    /// Ranking counts a `when:` with an `except:` of every letter as admitting nothing, while a boundary meets it: the record acts at the start or the end of a word. One that another letter's set gates acts there under its set and no other, whichever way the letters are listed and wherever in the record.
+    #[test]
+    fn a_gate_holds_at_the_ends_of_a_word() {
+        let both: &[&str] = &["baseline", "x-height"];
+        let every_letter = condition(&[("family", &names(&["qsPea", "qsIt", "qsNo"]))]);
+        let shorts = condition(&[("klass", &names(&["shorts"]))]);
+        let by_class = format!("{shorts}, {}", family(&["qsPea", "qsNo"]));
+        for listed in [every_letter, by_class] {
+            let none = condition(&[("except_", &format!("[{listed}]"))]);
+            let it = family(&["qsIt"]);
+            let it_last = condition(&[("family", &names(&["qsIt"])), ("then", &none)]);
+            for gates in [
+                vec![("left", none.as_str()), ("right", it.as_str())],
+                vec![("right", it_last.as_str())],
+            ] {
+                let gated = |kind: &str, own: &[(&str, &str)]| {
+                    let mut when = gates.clone();
+                    when.push(("feature", "\"ss04\""));
+                    rule(kind, &when, own)
+                };
+                let unjoined = map(&[("exit", "\"none\"")]);
+                for (kind, own) in [
+                    ("refuse", vec![("exit", "\"baseline\"")]),
+                    ("extend", vec![("exit", "\"baseline\""), ("by", "1")]),
+                    ("contract", vec![("exit", "\"baseline\""), ("by", "1")]),
+                    (
+                        "prefer",
+                        vec![("mode", "\"absolute\""), ("cell", unjoined.as_str())],
+                    ),
+                ] {
+                    let mut pea = Letter::new("qsPea", both, both);
+                    pea.policy = vec![(kind, vec![gated(kind, &own)])];
+                    let mut own = Letter::new("qsIt", both, both);
+                    own.unlocks = vec![unlock("ss04", None, Some("x-height"), None)];
+                    let letters = [pea, own, Letter::new("qsNo", both, both)];
+                    every_short_text_settles_as_under_its_sets(&letters);
+                }
+            }
+        }
     }
 
     /// The letters of a rune's own `groups:` and of an unlock's `when:` are named by every copy, as a record's are.
