@@ -211,6 +211,57 @@ fn swap_arguments(root: &Path) -> Vec<String> {
     .collect()
 }
 
+/// Kills `child`, so that a test that fails leaves no process behind, and fails with `why`.
+fn give_up(child: &mut std::process::Child, why: &str) -> ! {
+    let _ = child.kill();
+    let _ = child.wait();
+    panic!("{why}")
+}
+
+/// Opens the FIFO at `path` for writing once `child` has it open for reading, which for a land is inside its section, where it reads the store.
+fn open_feed(child: &mut std::process::Child, path: &Path) -> std::fs::File {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        {
+            Ok(feed) => return feed,
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
+                if child.try_wait().expect("waited").is_some() {
+                    panic!("the land ended before it opened the store");
+                }
+                if Instant::now() >= deadline {
+                    give_up(child, "the land never opened the store");
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => give_up(child, &format!("the FIFO does not open: {error}")),
+        }
+    }
+}
+
+/// Writes `bytes` into a FIFO [`open_feed`] opened. macOS lets a writer in while the reader's own open is still under way, and answers a write made before that open ends with a broken pipe, so the write is tried again until the reader is there.
+fn feed_store(child: &mut std::process::Child, feed: &mut std::fs::File, bytes: &[u8]) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        match std::io::Write::write(feed, rest) {
+            Ok(written) => rest = &rest[written..],
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::WouldBlock
+                ) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => give_up(child, &format!("the FIFO does not take the store: {error}")),
+        }
+    }
+}
+
 /// A store Python would take for none, and so land beside and let the next save write over, the crate refuses: the land aborts with its reason in the report, and the store and both corpora are as they were.
 #[test]
 fn a_store_the_crate_does_not_read_is_left_as_it_was() {
@@ -427,29 +478,8 @@ fn a_land_killed_at_any_moment_leaves_the_old_store_or_the_new_one() {
             .success()
     );
     let mut child = spawn();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let mut feed = loop {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&store_path)
-        {
-            Ok(feed) => break feed,
-            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
-                assert!(
-                    child.try_wait().expect("waited").is_none(),
-                    "the land ended before it opened the store"
-                );
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    panic!("the land never opened the store");
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Err(error) => panic!("the FIFO does not open: {error}"),
-        }
-    };
-    std::io::Write::write_all(&mut feed, &store[..4096]).expect("the FIFO takes part of the store");
+    let mut feed = open_feed(&mut child, &store_path);
+    feed_store(&mut child, &mut feed, &store[..4096]);
     let _ = child.kill();
     let _ = wait_for(&mut child, Duration::from_secs(20));
     drop(feed);
@@ -517,7 +547,7 @@ fn a_stop_signal_inside_the_section_waits_for_it() {
         .stderr(Stdio::null())
         .spawn()
         .expect("the land starts");
-    std::thread::sleep(Duration::from_millis(300));
+    let mut feed = open_feed(&mut child, &store);
     assert!(
         Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
@@ -530,7 +560,8 @@ fn a_stop_signal_inside_the_section_waits_for_it() {
         child.try_wait().expect("waited").is_none(),
         "the signal ended the land inside its section"
     );
-    std::fs::write(&store, b"{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"A\", \"verdicts\": [{\"unit\": \"u-1\", \"verdict\": \"approve\", \"at\": \"1\"}]}").expect("the FIFO takes the store");
+    feed_store(&mut child, &mut feed, b"{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"A\", \"verdicts\": [{\"unit\": \"u-1\", \"verdict\": \"approve\", \"at\": \"1\"}]}");
+    drop(feed);
     let status = wait_for(&mut child, Duration::from_secs(20));
     assert_eq!(
         std::os::unix::process::ExitStatusExt::signal(&status),
