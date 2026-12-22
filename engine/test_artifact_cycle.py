@@ -3424,6 +3424,7 @@ def test_the_engine_suite_names_its_pool_to_its_own_child(monkeypatch):
     assert rc == 0
     assert seen["gate:engine-contracts"] == {
         "PYTEST_ADDOPTS": "",
+        "AMS_RUN_PYRIGHT": "1",
         "AMS_POOL_UNIT": "engine-contracts",
         "PYTEST_XDIST_AUTO_NUM_WORKERS": str(plan.contracts_workers),
     }
@@ -3433,6 +3434,21 @@ def test_the_engine_suite_names_its_pool_to_its_own_child(monkeypatch):
     known = {name for unit in cb.UNITS for name in unit.pool_units}
     assert "engine-contracts" in known
     assert ct.POOL_UNIT_ENV == "AMS_POOL_UNIT"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "asks"),
+    [
+        ({"skip_make_test": True}, True),
+        ({"skip_make_test": True, "skip_run_build": True}, True),
+        ({}, True),
+        ({"skip_run_build": True}, False),
+        ({"fresh": True}, False),
+    ],
+)
+def test_the_engine_suite_brings_the_type_check_when_make_test_may_not(overrides, asks):
+    """An edit under engine/ alone skips gate:make-test, and a type error in it fails the pass only if the engine suite asks for the check. A pass that is sure to run gate:make-test leaves the check to it."""
+    assert _plan(**overrides).contracts_type_check() is asks
 
 
 def test_a_timed_spawn_carries_a_child_its_environment(monkeypatch, tmp_path):

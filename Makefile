@@ -18,7 +18,7 @@ prettier:
 doc-refs:
 	uv run python -m engine.tools.doc_refs
 
-# Checks the repository-wide text rules over every tracked or untracked-unignored file in a few seconds (engine/tools/repo_lint.py, whose `RULES` lists them); each failure names its fix. `make test` runs it first, and it never skips.
+# Checks the repository-wide text rules over every tracked or untracked-unignored file in a few seconds (engine/tools/repo_lint.py, whose `RULES` lists them); each failure names its fix. `make test` runs it first, even when the suite then skips. A cycle runs it only when gate:make-test runs; otherwise the edit hook in .claude/settings.json checks each file it sees edited, and the lint workflow every push.
 .PHONY: lint
 lint:
 	uv run python -m engine.tools.repo_lint

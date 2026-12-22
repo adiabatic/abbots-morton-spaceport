@@ -1243,8 +1243,8 @@ STEP_DESCRIPTIONS = {
     "gates": "The four post-build gates, skipped together under --skip-gates.",
     "gate:js": "Runs the review app's node test suite over its JavaScript. Fast, and independent of every build artifact.",
     "gate:conform": "Shapes the compiled font with HarfBuzz over the swept texts, up to the pass's maximum length (`CONFORM_MAX_LENGTH_DEFAULT` unless `--conform-max-length` sets it), and checks it against a fresh re-settlement window by window, the split-buffer check included; the ss10 overlay runs its own short-text case (`conform.OVERLAY_MAX_LENGTH`) against the bare rendering. The check that HarfBuzz does what the tables say over every rule shape the lookup emits; that the tables are complete over the same texts is run_build's string replay, on every build.",
-    "gate:engine-contracts": "Runs the engine suite: every test whose subject is the code, over checked-in fixtures and the hermetic mini bundle. Reads no live build artifact.",
-    "gate:make-test": "Runs the main font suite and pyright over the whole tree, the same make test you run by hand, once the build gate has passed: its session publishes the six fonts into site/, the Senior that build leaves among them, and checks them. Skips when its input closure, the fonts' inputs among it, is unchanged since its last green run.",
+    "gate:engine-contracts": "Runs the engine suite: every test whose subject is the code, over checked-in fixtures and the hermetic mini bundle, with pyright beside it when gate:make-test skips or may skip. Reads no live build artifact.",
+    "gate:make-test": "Runs `make lint`, the main font suite and pyright over the whole tree, the same make test you run by hand, once the build gate has passed: its session publishes the six fonts into site/, the Senior that build leaves among them, and checks them. Skips when its input closure, the fonts' inputs among it, is unchanged since its last green run.",
     "job-costs": "Checks the recorded per-worker peaks against the memory-budget constants that size every fan-out. A drift here means a width somewhere is derived from stale numbers.",
     "retention": f"Prunes the build logs a green cycle leaves behind beyond the last {cycle_paths.BUILD_LOGS_KEEP}.",
 }
@@ -1372,6 +1372,10 @@ class Plan:
         return not (
             self.skip_gates or self.skip_make_test or self.skip_run_build or self.rerun_gates_only or forced
         )
+
+    def contracts_type_check(self) -> bool:
+        """Return whether gate:engine-contracts asks for the type check beside its suite (`engine.tools.pyright_gate`): on a pass that skips gate:make-test, which runs it otherwise, or that leaves the skip to that gate's wrapper. An edit under engine/ alone moves the engine suite's key and pyright's but not gate:make-test's. The check still skips on its own green record, so it starts in both gates only when an undecided gate:make-test runs over changed Python."""
+        return self.skip_make_test or self.make_test_undecided()
 
     def in_scratch(self, path: Path) -> bool:
         """Return whether `path` lies in this pass's scratch directory, which the pass deletes when it ends."""
@@ -3670,6 +3674,7 @@ def _run_cycle(
                     spawn,
                     {
                         **WHOLE_SUITE_ENV,
+                        **({"AMS_RUN_PYRIGHT": "1"} if plan.contracts_type_check() else {}),
                         "AMS_POOL_UNIT": "engine-contracts",
                         "PYTEST_XDIST_AUTO_NUM_WORKERS": str(plan.contracts_workers),
                     },
