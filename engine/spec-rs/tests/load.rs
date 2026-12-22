@@ -1160,6 +1160,68 @@ fn a_record_decided_by_two_letters_takes_one_then() {
     }
 }
 
+/// The letter before offers its join after a check that sees one letter past this rune, so an unlock that check depends on reads no further.
+#[test]
+fn an_unlock_the_letter_before_depends_on_takes_no_then() {
+    const HOP: &str = "{family: qsDay, then: {family: qsIt}}";
+    const CARRIED: &str = "{family: qsDay, except: [{family: qsDay, then: {family: qsIt}}]}";
+    const TWO_HOPS: &str = "{family: qsDay, then: {family: qsDay, then: {family: qsIt}}}";
+    const PLAIN: &str = "{family: qsDay}";
+    const PATH: &str = "stances.sole.surface.unlocks[0].when.right";
+    const ENTRY: &str = "an entry unlock must be decidable one position to the left of the rune it opens, because the letter before offers the join and sees only one letter past this rune, so right.then is forbidden on it: name only the next letter here, and have the letter before stand down with a prefer, which may read further";
+    const PAIRING: &str = "this pairing unlock is the stance's only way to take baseline without a further unlock or join, so it must be decidable one position to the left, and right.then is forbidden on it: allow baseline with exit: none, or name only the next letter here";
+    const ENTRY_GRANT: &str = "entry: x-height";
+    const EXIT_GRANT: &str = "exit: x-height";
+    const BOTH_JOINED: &str = "pairing: {entry: baseline, exit: baseline}";
+    const ENTRY_ALONE: &str = "pairing: {entry: baseline, exit: none}";
+    const EXIT_ALONE: &str = "pairing: {entry: none, exit: baseline}";
+    const NEVER_JOINED: &str = "{entry: baseline, exit: baseline}";
+    const NEVER_ALONE: &str = "{entry: baseline, exit: none}";
+    let never = |pairs: &[&str]| format!("      pairings: {{never: [{}]}}\n", pairs.join(", "));
+    let only = |pairs: &[&str]| format!("      pairings: {{only: [{}]}}\n", pairs.join(", "));
+    let unlock = |rows: &str, grant: &str, right: &str| {
+        format!(
+            "{MINIMAL_RUNE}{rows}      unlocks:\n      - {{feature: ss04, {grant}, when: {{right: {right}}}}}\n"
+        )
+    };
+    let both_refused = never(&[NEVER_JOINED, NEVER_ALONE]);
+    let alone_left_out = only(&["{entry: none, exit: none}"]);
+    let exit_required = format!("{}      require: [exit]\n", never(&[NEVER_JOINED]));
+
+    for right in [HOP, CARRIED, TWO_HOPS] {
+        refused(&[
+            (unlock("", ENTRY_GRANT, right), PATH, ENTRY),
+            (unlock(&both_refused, BOTH_JOINED, right), PATH, PAIRING),
+            (unlock(&both_refused, ENTRY_ALONE, right), PATH, PAIRING),
+            (unlock(&alone_left_out, BOTH_JOINED, right), PATH, PAIRING),
+            (unlock(&exit_required, BOTH_JOINED, right), PATH, PAIRING),
+        ]);
+    }
+    for (rows, grant) in [
+        ("", ENTRY_GRANT),
+        (both_refused.as_str(), BOTH_JOINED),
+        (both_refused.as_str(), ENTRY_ALONE),
+        (alone_left_out.as_str(), BOTH_JOINED),
+        (exit_required.as_str(), BOTH_JOINED),
+    ] {
+        it(&unlock(rows, grant, PLAIN)).spec();
+    }
+
+    let joined_refused = never(&[NEVER_JOINED]);
+    let alone_listed = only(&[NEVER_ALONE, "{entry: none, exit: none}"]);
+    let exit_alone_refused = never(&["{entry: none, exit: baseline}"]);
+    for (rows, grant) in [
+        ("", EXIT_GRANT),
+        (joined_refused.as_str(), BOTH_JOINED),
+        (alone_listed.as_str(), BOTH_JOINED),
+        (exit_alone_refused.as_str(), EXIT_ALONE),
+    ] {
+        it(&unlock(rows, grant, HOP)).spec();
+        it(&unlock(rows, grant, CARRIED)).spec();
+        it(&unlock(rows, grant, TWO_HOPS)).issue("only one letter past");
+    }
+}
+
 #[test]
 fn each_chain_past_the_second_letter_has_its_own_sentence() {
     const LONG: &str = "then: {family: qsDay, then: {family: qsIt}}";

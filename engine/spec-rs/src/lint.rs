@@ -27,6 +27,7 @@ pub const HEIGHT_CLASSES: [(&str, usize, i64); 3] =
 const NAMING_RULE: &str = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)";
 const WORD_RULE: &str = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it";
 const WINDOW_RULE: &str = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them";
+const ENTRY_UNLOCK_RULE: &str = "an entry unlock must be decidable one position to the left of the rune it opens, because the letter before offers the join and sees only one letter past this rune, so right.then is forbidden on it: name only the next letter here, and have the letter before stand down with a prefer, which may read further";
 const OVER_RULE: &str = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one";
 const PREFER_RULE: &str = "a prefer favors a stance: or a cell:, and this one names neither, so it would favor nothing: say which it favors, or delete it";
 const KERN_LAST_RULE: &str = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it";
@@ -60,6 +61,30 @@ fn short_chain_rule(owner: &str, right: &Value) -> String {
         "{owner} is decided by the two letters that follow, so its right-side then: chain may reach only one letter past the immediate right neighbor, counting hops carried by except: entries: end the chain there; {}",
         effects.join("; ")
     )
+}
+
+/// The message for a pairing unlock with a right-side `then:` on a stance that takes `entry` only through a further unlock or join.
+fn pairing_unlock_rule(entry: &str) -> String {
+    format!(
+        "this pairing unlock is the stance's only way to take {entry} without a further unlock or join, so it must be decidable one position to the left, and right.then is forbidden on it: allow {entry} with exit: none, or name only the next letter here"
+    )
+}
+
+/// Whether a stance's `pairings:` and `require:` let it take a join at `entry` and leave its exit unjoined, with no unlock.
+fn entry_stands_alone(surface: &Value, entry: &str) -> bool {
+    let lists_it = |pairs: Option<&Value>| {
+        list(pairs).iter().any(|pair| {
+            get(pair, "entry").and_then(Value::as_str) == Some(entry)
+                && get(pair, "exit").and_then(Value::as_str) == Some("none")
+        })
+    };
+    let pairings = get(surface, "pairings");
+    let only = pairings.and_then(|pairings| get(pairings, "only"));
+    !lists_it(pairings.and_then(|pairings| get(pairings, "never")))
+        && (only.is_none() || lists_it(only))
+        && !list(get(surface, "require"))
+            .iter()
+            .any(|side| side.as_str() == Some("exit"))
 }
 
 /// How many `except:` entries stand around each chain that reads past [`SHORT_CHAIN_CAP`]. `raw` is `hops` past the record's right neighbor and `depth` entries deep.
@@ -466,22 +491,37 @@ impl<'a> Linter<'a> {
             }
         }
         for (stance_name, stance_raw) in self.stances() {
-            let unlocks = get(stance_raw, "surface").and_then(|surface| get(surface, "unlocks"));
-            for (index, unlock) in unlocks
-                .and_then(Value::as_list)
-                .unwrap_or(&[])
-                .iter()
-                .enumerate()
-            {
-                let right = get(unlock, "when").and_then(|when| get(when, "right"));
-                if let Some(right @ Value::Dict(_)) = right
-                    && right_chain_reach(right) > SHORT_CHAIN_CAP
-                {
-                    self.error(
-                        &format!("stances.{stance_name}.surface.unlocks[{index}].when.right"),
-                        short_chain_rule("an unlock", right),
-                    );
+            let Some(surface) = get(stance_raw, "surface") else {
+                continue;
+            };
+            for (index, unlock) in list(get(surface, "unlocks")).iter().enumerate() {
+                let Some(right @ Value::Dict(_)) =
+                    get(unlock, "when").and_then(|when| get(when, "right"))
+                else {
+                    continue;
+                };
+                let reach = right_chain_reach(right);
+                if reach == 0 {
+                    continue;
                 }
+                // The letter before offers its join after asking whether this rune accepts it, and that check reads one letter past this rune. An unlock whose `when:` reads two is granted there and may be refused once this rune settles, so a stance that needs the unlock to accept the join must not read the second.
+                let needed_entry = get(unlock, "pairing")
+                    .and_then(|pairing| get(pairing, "entry"))
+                    .and_then(Value::as_str)
+                    .filter(|entry| *entry != "none" && !entry_stands_alone(surface, entry));
+                let message = if has(unlock, "entry") {
+                    ENTRY_UNLOCK_RULE.to_string()
+                } else if let Some(entry) = needed_entry {
+                    pairing_unlock_rule(entry)
+                } else if reach > SHORT_CHAIN_CAP {
+                    short_chain_rule("an unlock", right)
+                } else {
+                    continue;
+                };
+                self.error(
+                    &format!("stances.{stance_name}.surface.unlocks[{index}].when.right"),
+                    message,
+                );
             }
         }
     }
