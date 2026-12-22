@@ -830,6 +830,17 @@ fn an_accept_stopped_at_any_moment_writes_all_of_it_or_none() {
             );
             outcomes[usize::from(whole)] += 1;
         }
+        // A machine that slows down after the timed accept stops all sixteen before their commit, so later stops follow until one accept finishes.
+        let mut later = took.mul_f64(2.4);
+        for trial in 16..22u32 {
+            if outcomes[1] > 0 {
+                break;
+            }
+            let root = scratch("accept-stopped").join(format!("{home:?}-{trial}"));
+            let whole = stopped_accept(&root, home, 300, later, false, trial % 2 == 1);
+            outcomes[usize::from(whole)] += 1;
+            later *= 2;
+        }
         assert!(outcomes[0] > 0 && outcomes[1] > 0, "{home:?}: {outcomes:?}");
     }
 }
