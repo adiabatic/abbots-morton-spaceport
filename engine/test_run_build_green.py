@@ -261,6 +261,19 @@ def test_a_passing_run_records_a_green_and_exits_zero(monkeypatch, tmp_path):
     assert record["fingerprint"] == "fp-live"
 
 
+def test_a_green_vouches_for_the_fonts_on_disk_as_it_is_recorded(monkeypatch, tmp_path):
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    _stub_full_run(monkeypatch, tmp_path)
+    for font in cycle_paths.BUILD_FONTS:
+        font.write_bytes(b"built")
+    run_build_gates.main([])
+    assert not green_record.artifacts_replaced(ac.read_green_record(cycle_paths.BUILD_GREEN))
+    for font in cycle_paths.BUILD_FONTS:
+        font.write_bytes(b"edited")
+        assert green_record.artifacts_replaced(ac.read_green_record(cycle_paths.BUILD_GREEN))
+        font.write_bytes(b"built")
+
+
 def test_a_bare_run_records_its_own_peak_footprint_once_its_gates_and_branch_have_finished(
     monkeypatch, tmp_path
 ):

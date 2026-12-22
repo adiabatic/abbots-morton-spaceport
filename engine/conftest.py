@@ -482,6 +482,9 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
         "BUILD_SUMMARY_FILES",
         {name: tmp_path / path.name for name, path in cycle_paths.BUILD_SUMMARY_FILES.items()},
     )
+    monkeypatch.setattr(
+        cycle_paths, "BUILD_FONTS", tuple(tmp_path / path.name for path in cycle_paths.BUILD_FONTS)
+    )
     monkeypatch.setattr(cycle_paths, "CONFORM_SUMMARY", tmp_path / cycle_paths.CONFORM_SUMMARY.name)
     monkeypatch.setattr(cycle_paths, "BUILD_LOGS_ROOT", tmp_path / "build-logs")
     monkeypatch.setattr(cycle_paths, "CYCLE_VAR", tmp_path / "cycle")

@@ -2793,7 +2793,11 @@ def _files_named_from_root(module: Path) -> set[str]:
     def spelled(node: ast.expr) -> str | None:
         if isinstance(node, ast.Name):
             return names.get(node.id)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and isinstance(node.right, ast.Constant):
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, ast.Div)
+            and isinstance(node.right, ast.Constant)
+        ):
             base = spelled(node.left)
             return None if base is None else f"{base}/{node.right.value}".lstrip("/")
         return None
@@ -3628,7 +3632,9 @@ def test_an_edit_to_the_ligature_omission_ledger_reruns_the_gates_and_nothing_el
 @pytest.mark.parametrize(
     "mode", ["SIMULATED_PROSPECT_DEFAULT", "FOLLOWER_PREFER_SLOTS_DEFAULT", "DEEP_CLASSES_DEFAULT"]
 )
-def test_a_build_under_another_settlement_mode_vouches_for_none_under_the_default(monkeypatch, tmp_path, mode):
+def test_a_build_under_another_settlement_mode_vouches_for_none_under_the_default(
+    monkeypatch, tmp_path, mode
+):
     """`AMS_SIMULATED_PROSPECT=0` and the like build other tables from the same sources. The green of such a build must not let a default pass skip over them, nor a default green let a comparison build skip, and neither may be settled by the gates or the font alone."""
     from engine.pipeline import kernel_exec
 
@@ -5227,6 +5233,33 @@ def test_main_recompiles_the_font_when_nothing_moved_since_a_green_whose_files_a
     assert "nothing moved since" in row and "a later run replaced" in row
     assert ("--kern-only" in row) is standing
     assert "SKIPPED" not in row
+
+
+def test_main_recompiles_a_font_that_is_not_the_one_the_green_build_wrote(tmp_path, monkeypatch, capsys):
+    """Nothing has moved and no run marked the green, but another program has written the font since. The green holds the digests of the fonts it passed, so the pass recompiles them over the tables on disk and does not skip, and no gates-only rerun stands on that green."""
+    _gate_side_drift(tmp_path, monkeypatch)
+    for font in cycle_paths.BUILD_FONTS:
+        font.write_bytes(b"built")
+    files = ac.run_build_skip_files()
+    assert green_record.settle_green(
+        cycle_paths.BUILD_GREEN,
+        "key",
+        True,
+        lambda: "key",
+        files_of=lambda: files,
+        fonts=cycle_paths.BUILD_FONTS,
+    )
+    monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
+    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "key")
+    assert ac.main(["--dry-run"]) == 0
+    assert "SKIPPED" in _step_lines(capsys.readouterr().out, "build")
+    cycle_paths.BUILD_FONTS[1].write_bytes(b"edited")
+    assert ac.main(["--dry-run"]) == 0
+    row = _step_lines(capsys.readouterr().out, "build")
+    assert "--kern-only" in row and "SKIPPED" not in row
+    green = ac.read_green_record(cycle_paths.BUILD_GREEN)
+    assert ac.gates_only_rerun(green, {**files, "engine/contact-allow.yaml": "moved"}) is None
 
 
 def test_a_mark_keeps_everything_but_the_key_and_a_red_or_a_green_replaces_it(tmp_path):

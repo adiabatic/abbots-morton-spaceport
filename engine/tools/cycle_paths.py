@@ -40,6 +40,8 @@ BUILD_SUMMARY_FILES = {
     "pipeline": BUILD_OUT / "pipeline_summary.json",
     "manual_pins": BUILD_OUT / "manual_pins_summary.json",
 }
+# The fonts run_build's green record holds the digests of (`green_record.artifacts_replaced`).
+BUILD_FONTS = (BUILD_OUT / "Senior-Regular.otf", BUILD_OUT / "Senior-Bold.otf")
 CONFORM_SUMMARY = BUILD_OUT / "conform_summary.json"
 
 ENGINE_GATE_EXEMPT_PREFIXES = (
