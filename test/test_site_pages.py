@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -299,3 +300,14 @@ def test_clearing_the_tables_highlights_lets_go_of_the_cell_a_link_named():
         assert.equal(tab.location.hash, '#letter=Bay');
         assert.equal(openTab('tables.html', { storage, hash: tab.location.hash }).all('.flashing, .highlighted').length, 0);
     """)
+
+
+def test_the_exotics_page_gives_each_character_its_unicode_name():
+    rows = re.findall(
+        r"<td>&#x(\w+);(?:&#xFE0E;)?</td>\s*<td>U\+(\w+)</td>\s*<td>([^<]*)</td>",
+        (SITE / "exotics.html").read_text(),
+    )
+    assert len(rows) == (SITE / "exotics.html").read_text().count("<td>U+")
+    for shown, code, name in rows:
+        assert shown == code
+        assert name.upper() == unicodedata.name(chr(int(code, 16)))
