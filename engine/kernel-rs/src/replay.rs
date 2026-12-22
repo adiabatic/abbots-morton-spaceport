@@ -1237,6 +1237,16 @@ mod tests {
         }
     }
 
+    /// The third slot of `qsPea` before `qsTea` and `qsMay` is live only after `qsMay`, through the `left:` of a resolve `qsTea` holds, so the table answers `qsMay qsPea qsTea qsMay qsIt` right only where the liveness probe replays that left.
+    #[test]
+    fn a_slot_opened_by_the_left_of_another_rune_s_resolve_is_in_the_table() {
+        let index = crate::liveness::tests::foreign_resolve_spec();
+        let (rules, _) = folded_with_classes(&index);
+        replay(&index, &rules)
+            .walk_texts(TextSet::all(5))
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+
     /// A class at a deep slot that loses or gains a member is caught, and the error names the window the change misanswers. In `fixtures::deep_classes`' table, the `look3` rule and the `look4` rule over the class of `qsIt` and `qsPea` give `qsTea.full`. Dropping `qsPea` from either class sends the window with `qsPea` at that slot to a later rule that gives `qsTea.half`, and adding `qsTea` to the `look3` rule's class, or `qsMay` to the `look4` rule's, sends a window that settles to `qsTea.half` to the class's rule.
     #[test]
     fn a_class_changed_at_a_deep_slot_is_caught_and_its_window_named() {

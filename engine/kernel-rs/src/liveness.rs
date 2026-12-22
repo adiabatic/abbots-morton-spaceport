@@ -6,7 +6,7 @@
 //!
 //! Stage two runs only where stage one fired. It replays the input letter's own transition for each token over the representative lefts (the four boundary kinds, then one synthetic left per distinct left-condition signature) and reports the slot live only where some representative left's settled cell changes.
 //!
-//! The left-condition signature that picks the representative lefts is `(junction, verdicts)`. The verdicts are [`Engine::cond_matches_left`] over the follower's own left-reading conditions, in the order [`ProspectLiveness::left_conditions`] gathers them. They are plain booleans, unlike the three-valued answer of a right condition, because a left is always already settled or a known boundary. The synthetic left is `CellId(rune=family, stance=stance, entry=None, exit=junction, adjustments=())` inside a `Settled` at that junction with no extension. Extend and contract records change only adjustments, and neither an extension nor the left cell's entry interacts with a deep token, so these shapes cover every reachable settled left.
+//! The left-condition signature that picks the representative lefts is `(junction, verdicts)`. The verdicts are [`Engine::cond_matches_left`] over the left-reading conditions of the follower's window, in the order [`ProspectLiveness::left_conditions`] gathers them. They are plain booleans, unlike the three-valued answer of a right condition, because a left is always already settled or a known boundary. The synthetic left is `CellId(rune=family, stance=stance, entry=None, exit=junction, adjustments=())` inside a `Settled` at that junction with no extension. Extend and contract records change only adjustments, and neither an extension nor the left cell's entry interacts with a deep token, so these shapes cover every reachable settled left.
 //!
 //! In stage two, a representative left whose baseline window raises E-UNACCEPTED-EXIT or a plain settlement error is one the fixpoint cannot reach, and it is skipped. A prefer conflict that raises E-INCOMPARABLE or E-AMBIGUOUS marks the slot live instead, so the enumeration reports the conflict instead of hiding it behind a dead slot. [`crate::error::SettleError`] says how its variants map to these outcomes.
 //!
@@ -39,7 +39,7 @@ use crate::types::{
 /// One shape a probe candidate can commit: a stance of the input's own rune and the exit junction it offers there, `None` for the shape that offers no exit.
 type Shape = (Sym, Option<Sym>);
 
-/// The left-condition signature: the committed junction, then the follower's own left-reading conditions answered against the synthetic left, in the order [`ProspectLiveness::left_conditions`] gathers them. The verdicts are behind an [`Rc`] because the signature is copied into every memo key the prospect and follower prefer branches write.
+/// The left-condition signature: the committed junction, then the left-reading conditions of the follower's window answered against the synthetic left, in the order [`ProspectLiveness::left_conditions`] gathers them. The verdicts are behind an [`Rc`] because the signature is copied into every memo key the prospect and follower prefer branches write.
 type LeftConditionSignature = (Option<Sym>, Rc<Vec<bool>>);
 
 /// What the input replay saw at one probed window. `Raised` is a prefer conflict the enumeration must report, so the slot is live. `Unreachable` is a window the fixpoint cannot reach from this representative left; at the baseline the replay skips that left.
@@ -56,7 +56,7 @@ pub struct ProspectLiveness<'i> {
     tokens: Option<Rc<Vec<RightToken>>>,
     representative_lefts: HashMap<Sym, Rc<Vec<LeftContext>>>,
     shapes: HashMap<Sym, Rc<Vec<Shape>>>,
-    conds: HashMap<Sym, Rc<Vec<&'i Condition>>>,
+    conds: HashMap<Sym, Rc<Vec<(Sym, &'i Condition)>>>,
     sigs: HashMap<(Sym, Sym, Sym, Option<Sym>), LeftConditionSignature>,
     /// The third-slot input replay, keyed `(family, right1, right2)`.
     replay3: HashMap<(Sym, Sym, Sym), bool>,
@@ -330,8 +330,8 @@ impl<'i> ProspectLiveness<'i> {
         shapes
     }
 
-    /// The follower's own left-reading conditions, in the order the signature vector holds their verdicts: for each stance, every entry row's scope and then every unlock's left `when:`; after all the stances, the left `when:` of each `refuse`, `prefer` and `resolve` record, in that order.
-    fn left_conditions(&mut self, follower: Sym) -> Rc<Vec<&'i Condition>> {
+    /// The left-reading conditions of the follower's window, in the order the signature vector holds their verdicts: for each stance, every entry row's scope and then every unlock's left `when:`; after all the stances, the left `when:` of each `refuse`, `prefer` and `resolve` record, in that order; and last, in rune order, that of every other letter's `resolve` whose `against:` names the follower, which `Engine::apply_resolution` reads in the follower's window. Each comes with the rune that owns it, whose groups its classes name.
+    fn left_conditions(&mut self, follower: Sym) -> Rc<Vec<(Sym, &'i Condition)>> {
         if let Some(cached) = self.conds.get(&follower) {
             return Rc::clone(cached);
         }
@@ -339,16 +339,16 @@ impl<'i> ProspectLiveness<'i> {
         let rune = index
             .rune(follower)
             .unwrap_or_else(|| panic!("{} is modeled", index.resolve(follower)));
-        let mut gathered: Vec<&'i Condition> = Vec::new();
+        let mut gathered: Vec<(Sym, &'i Condition)> = Vec::new();
         for (_, stance) in rune.stances.iter() {
             for (_, row) in stance.surface.entries.iter() {
-                gathered.extend(row.scope.iter());
+                gathered.extend(row.scope.iter().map(|cond| (follower, cond)));
             }
             for unlock in &stance.surface.unlocks {
                 if let Some(when) = unlock.when.as_ref()
                     && let Some(left) = when.left.as_ref()
                 {
-                    gathered.push(left);
+                    gathered.push((follower, left));
                 }
             }
         }
@@ -360,7 +360,17 @@ impl<'i> ProspectLiveness<'i> {
             .chain(&rune.policy.resolve)
         {
             if let Some(left) = record.when.left.as_ref() {
-                gathered.push(left);
+                gathered.push((follower, left));
+            }
+        }
+        for (owner, other) in index.runes() {
+            for record in &other.policy.resolve {
+                if index.bare(*owner) != index.bare(follower)
+                    && record.against.is_some_and(|(target, _)| target == follower)
+                    && let Some(left) = record.when.left.as_ref()
+                {
+                    gathered.push((*owner, left));
+                }
             }
         }
         let conds = Rc::new(gathered);
@@ -396,8 +406,8 @@ impl<'i> ProspectLiveness<'i> {
         let left = synthetic_left(self.index, family, stance, junction);
         let conds = self.left_conditions(follower);
         let mut verdicts: Vec<bool> = Vec::with_capacity(conds.len());
-        for cond in conds.iter() {
-            verdicts.push(engine.cond_matches_left(Some(follower), cond, &left, junction)?);
+        for (owner, cond) in conds.iter() {
+            verdicts.push(engine.cond_matches_left(Some(*owner), cond, &left, junction)?);
         }
         let signature: LeftConditionSignature = (junction, Rc::new(verdicts));
         self.sigs.insert(key, signature.clone());
@@ -1801,6 +1811,126 @@ pub(crate) mod tests {
             ),
             "the representative lefts are memoized per family, because the deriver reads them once per candidate third of every live context"
         );
+    }
+
+    /// `qsPea`'s window reads a resolve `qsTea` holds against it, so a left that record's `left:` names has a representative of its own. The class it names is `qsTea`'s group, which `qsPea` does not define.
+    #[test]
+    fn a_left_another_rune_s_resolve_names_is_represented_apart() {
+        let lefts_of = |against: &str| {
+            let resolve = fixtures::record(&[
+                ("kind", "\"resolve\""),
+                (
+                    "against",
+                    &fixtures::seq(&[&format!("\"{against}\""), "null"]),
+                ),
+                ("pick", &fixtures::map(&[("exit", "\"none\"")])),
+                (
+                    "when",
+                    &fixtures::when(&[(
+                        "left",
+                        &fixtures::condition(&[("klass", &fixtures::names(&["near"]))]),
+                    )]),
+                ),
+            ]);
+            let policy = fixtures::policy(&[
+                ("resolve", &fixtures::seq(&[&resolve])),
+                (
+                    "groups",
+                    &fixtures::map(&[("near", &fixtures::names(&["qsMay"]))]),
+                ),
+            ]);
+            let plain = || [stance("half", &surface("{}", "{}", &[]))];
+            let index = spec_of(&[
+                letter("qsPea", &plain(), &plain_policy()),
+                letter("qsMay", &plain(), &plain_policy()),
+                letter("qsTea", &plain(), &policy),
+            ]);
+            let mut engine = engine_in(&index, true, true);
+            let lefts = ProspectLiveness::new(&index)
+                .representative_lefts(&mut engine, fixtures::sym(&index, "qsPea"))
+                .expect("the fixture settles");
+            lefts
+                .iter()
+                .filter_map(|left| left.settled.as_ref())
+                .map(|settled| index.resolve(settled.cell.rune).to_owned())
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(lefts_of("qsPea"), ["qsPea", "qsMay"]);
+        assert_eq!(
+            lefts_of("qsMay"),
+            ["qsPea"],
+            "a resolve against another letter is read in that letter's window"
+        );
+    }
+
+    /// A spec in which one left alone opens a third slot, through resolves another rune holds. `qsPea` prefers its baseline exit before `qsTea`, `qsTea` prefers its x-height entry before `qsMay` then `qsIt`, and `qsTea`'s two resolves settle that collision at the x-height after `qsMay` and at the baseline after anything else. So only after `qsMay` does the `qsIt` past `qsMay` move the cell `qsPea` settles in.
+    pub(crate) fn foreign_resolve_spec() -> SpecIndex {
+        let on = |side: &str, families: &[&str]| fixtures::when(&[(side, &chain(families))]);
+        let resolve = |left: &str, pick: &str| {
+            fixtures::record(&[
+                ("kind", "\"resolve\""),
+                ("against", &fixtures::seq(&["\"qsPea\"", "null"])),
+                ("when", &fixtures::when(&[("left", left)])),
+                ("pick", &fixtures::map(&[("exit", pick)])),
+            ])
+        };
+        let may = chain(&["qsMay"]);
+        let not_may = fixtures::condition(&[("except_", &fixtures::seq(&[&may]))]);
+        let pea_prefers = prefer(
+            "qsPea",
+            0,
+            &[
+                ("mode", "\"absolute\""),
+                ("cell", &fixtures::map(&[("exit", "\"baseline\"")])),
+                ("when", &on("right", &["qsTea"])),
+            ],
+        );
+        let tea_prefers = prefer(
+            "qsTea",
+            0,
+            &[
+                ("mode", "\"absolute\""),
+                ("cell", &fixtures::map(&[("entry", "\"x-height\"")])),
+                ("when", &on("right", &["qsMay", "qsIt"])),
+            ],
+        );
+        let both = object(&[safe("baseline"), safe("x-height")]);
+        let low = object(&[safe("baseline")]);
+        let never = r#"{"never":[{"entry":"baseline","exit":"baseline"}],"only":null}"#;
+        spec_of(&[
+            letter(
+                "qsPea",
+                &[stance("stroke", &surface("{}", &both, &[]))],
+                &fixtures::policy(&[("prefer", &fixtures::seq(&[&pea_prefers]))]),
+            ),
+            letter(
+                "qsTea",
+                &[stance(
+                    "hook",
+                    &surface(&both, &low, &[("pairings", never)]),
+                )],
+                &fixtures::policy(&[
+                    ("prefer", &fixtures::seq(&[&tea_prefers])),
+                    (
+                        "resolve",
+                        &fixtures::seq(&[
+                            &resolve(&may, "\"x-height\""),
+                            &resolve(&not_may, "\"baseline\""),
+                        ]),
+                    ),
+                ]),
+            ),
+            letter(
+                "qsIt",
+                &[stance("solo", &surface("{}", "{}", &[]))],
+                &plain_policy(),
+            ),
+            letter(
+                "qsMay",
+                &[stance("plain", &surface(&low, "{}", &[]))],
+                &plain_policy(),
+            ),
+        ])
     }
 
     /// A window outside every chain's deep-slot rune set, opened by the prospect branch alone: `qsPea`'s two exits tie where the third token makes `qsTea` give up its onward join, and the input letter's prefer then decides differently.
