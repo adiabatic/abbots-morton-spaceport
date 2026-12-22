@@ -10,7 +10,7 @@
 //!
 //! The message names the token at fault where the glyph shows it ([`fault_of`]): `<glyph>: draws the same as <glyph without the token>, so '<token>' is lost`, or `<glyph>: draws '<token>' as <n> pixels`. Otherwise it is `<glyph>: is not <glyph without its tokens> with '<token>' and nothing else changed`, with every token listed when there are several. A cell whose tokens cannot be applied is reported as `<glyph>: cannot be held to its name: <why>`, and the run goes on. Signature `adjustment:<glyph>:<token>`, the tokens joined with `+` when the message names several. Always an error, which no allow-list signature blesses, since no drawing makes the name true.
 //!
-//! **The join rows** are what settlement decided two cells do at their junction, so the drawings must realize each one. They are read configuration by configuration in table order and row by row, each row's two cells found among the settled cells by glyph name, by their label with heights named, or by their label with heights as y values, the last cell to carry a spelling taking it. A row is skipped when its two cells, its junction (none for `break`) and its extension repeat an earlier row's, or when either cell is not a settled cell. For a join:
+//! **The join rows** are what settlement decided two cells do at their junction, so the drawings must realize each one. They are read configuration by configuration in table order and row by row, each row's two cells found among the settled cells by glyph name, by their label with heights named, or by their label with heights as y values, the last cell to carry a spelling taking it. A row is skipped when its two cells, its junction (none for `break`) and its extension repeat an earlier row's, or when either cell is not a settled cell. The table for every combination of the stylistic sets comes after the configurations', so a row first met there is one no configuration has: a combination of the sets with no table of its own makes it, or only a window that mixes the states of the letters' sets does, which no text holds. The message of each finding over such a row ends by saying which, as far as texts of the two letters with one more on each side show ([`crate::combinations`]): `(in <letters> with <sets> on)`, or `(in a window no text holds, as far as texts with up to one letter before these two and one after show)`. Its signature is the same either way. For a join:
 //!
 //! - **E-UNREALIZED**: a join must close, its two strokes meeting with no blank pixel between them and no overlap. The junction gap ([`crate::geometry::junction_gap`]) at the junction's height must be 0. Signature `unrealized:<left glyph>:<right glyph>:<height>:gap<±gap>`, message `<left cell> -> <right cell> at <height>: gap <gap>, want 0`; or, when the gap cannot be read, `unrealized:<left glyph>:<right glyph>:<height>:unread:gap<±n>`, `n` the smallest gap of any row ([`crate::geometry::nearest_gap`]) and `:gap<±n>` left out when there is none, `<left cell> -> <right cell>: <why>`. An error.
 //! - **E-EXTENSION-BAND**, for a positive extension: the pixels a junction carries come from extend records, each authored with the band of lengths it allows, and a join row does not say which record applied, so the check is against every band that could have. Every extend record of the left rune whose `exit` is the height and of the right rune whose `entry` is, gives a band, its `ok` or `(by, by)`. With no band the finding is `band:<left cell>:<right cell>:<height>:<n>`, `<left cell> -> <right cell>: junction carries extension <n> but neither rune declares an extend at that side and height`, an error; with an extension outside every band it is the same signature, `<left cell> -> <right cell>: extension <n> outside every authored band <bands>`, an error below every band's low end and otherwise a flag. `<bands>` is every band, a repeated one included, sorted ascending and written `[(low, high), …]`, as `[(1, 1), (2, 3)]`.
@@ -21,13 +21,14 @@
 //!
 //! **The summary's fields**, the `pipeline_summary.json` fields the gates own, which a `--gates-only` pass rewrites alone (`run_build_gates.run_gates_only`): the errors and the flags each as `<code> <signature>: <message>` in report order, the unused records and the records waiting on an absent family sorted, the allow-list's signatures no finding matched sorted (`unmatched_allows`), and the notes: `gates ran over <glyphs> glyphs and <configurations> configurations; <errors> errors, <flags> flags, <blessed> blessed`, and, when any signature went unmatched, `<unmatched> of <signatures> allow-list signatures match no finding`. An unmatched signature is never an error: its finding may have gone with an edit to a drawing, or its letters may be outside a narrowed alphabet. It is listed because a later edit that draws the finding again would be blessed unread.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ams_kernel::fold::JoinTable;
 use ams_kernel::hash::{HashMap, HashSet};
 use ams_kernel::kern_input::GlyphRecord;
 use ams_kernel::model::{Condition, Provenance, Rune, When};
 
+use crate::combinations::{Row, holders};
 use crate::geometry::{
     Adjustment, ink_cells, ink_span, junction_gap, nearest_gap, parse_adjustment, reach_apart,
     reaching_ink, realize, verify_unjoined_safe,
@@ -486,6 +487,51 @@ fn named_label(cell: &Cell) -> String {
     parts.join(".")
 }
 
+/// A join row that only the table [`EVERY_SET`] has, and how many errors and flags the report held before and after its checks.
+struct Combined {
+    row: Row,
+    runes: (String, String),
+    before: (usize, usize),
+    after: (usize, usize),
+}
+
+/// Ends the message of each finding over `combined` rows with the text that holds the row, or with the word that none was found, as the module docstring's **The join rows** says. The rows between the same two letters are looked for together.
+fn say_where_combined(
+    view: View<'_>,
+    report: &mut Report,
+    tables: &[JoinTable],
+    combined: &[Combined],
+) -> Result<(), String> {
+    let tabled: Vec<&str> = tables
+        .iter()
+        .map(|table| table.config.as_str())
+        .filter(|config| *config != EVERY_SET)
+        .collect();
+    let mut by_runes: BTreeMap<(&str, &str), Vec<&Combined>> = BTreeMap::new();
+    for found in combined {
+        let (left, right) = &found.runes;
+        by_runes.entry((left, right)).or_default().push(found);
+    }
+    for (runes, found) in by_runes {
+        let rows: Vec<Row> = found.iter().map(|found| found.row.clone()).collect();
+        for (found, text) in found
+            .iter()
+            .zip(holders(view.index, &tabled, runes, &rows)?)
+        {
+            let place = text.map_or_else(
+                || "in a window no text holds, as far as texts with up to one letter before these two and one after show".to_owned(),
+                |text| format!("in {text}"),
+            );
+            let errors = &mut report.errors[found.before.0..found.after.0];
+            let flags = &mut report.flags[found.before.1..found.after.1];
+            for defect in errors.iter_mut().chain(flags) {
+                defect.message.push_str(&format!(" ({place})"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A join row as the joins gate tells two apart: its two settled cells, if found, its junction, none for a break, and its extension.
 type RowKey<'r> = (Option<usize>, Option<usize>, Option<&'r str>, i64);
 
@@ -518,6 +564,7 @@ fn check_joins(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Resu
     };
     let mut seen: HashSet<RowKey<'_>> = HashSet::default();
     let mut checked: HashSet<(usize, usize)> = HashSet::default();
+    let mut combined: Vec<Combined> = Vec::new();
     for joins in inputs.joins {
         for row in &joins.rows {
             let left = index.get(&*row.left).copied();
@@ -531,6 +578,7 @@ fn check_joins(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Resu
             };
             let (left_cell, left_record) = &glyphs[left];
             let (right_cell, right_record) = &glyphs[right];
+            let before = (report.errors.len(), report.flags.len());
             if let Some(height) = join {
                 let junction = format!(
                     "unrealized:{}:{}:{height}",
@@ -589,8 +637,23 @@ fn check_joins(view: View<'_>, report: &mut Report, inputs: &Inputs<'_>) -> Resu
                 kerned(left, right)
             };
             check_contact(report, inputs.allow, left_record, right_record, join, value);
+            let after = (report.errors.len(), report.flags.len());
+            if joins.config == EVERY_SET && after != before {
+                combined.push(Combined {
+                    row: Row {
+                        left: view.label(left_cell)?,
+                        right: view.label(right_cell)?,
+                        junction: join.map(str::to_owned),
+                        extension: row.extension,
+                    },
+                    runes: (left_cell.rune.clone(), right_cell.rune.clone()),
+                    before,
+                    after,
+                });
+            }
         }
     }
+    say_where_combined(view, report, inputs.joins, &combined)?;
     let settled: HashMap<&Cell, usize> = glyphs
         .iter()
         .enumerate()
@@ -1244,6 +1307,85 @@ mod tests {
             report.notes,
             ["gates ran over 3 glyphs and 1 configurations; 7 errors, 0 flags, 1 blessed"]
         );
+    }
+
+    /// The table for every combination of the stylistic sets is no configuration, so the note counts the ones there are and names it beside them, and a finding over a row only it has says which text holds the row, or that none was found. ·No joins ·May at the x-height with `ss04` on; no text breaks between the same two cells, one of which exits. A row a configuration has says nothing of the kind.
+    #[test]
+    fn a_finding_only_the_one_table_has_says_whether_a_text_holds_it() {
+        let index = fixture::index();
+        let view = View::new(&index);
+        let (left, right) = ("qsNo.bare.ex-y5", RIGHT);
+        let glyphs: Records = vec![
+            (
+                cell("qsNo", "bare", None, Some("x-height")),
+                record(left, &BOX, None, Some((3, 5))),
+            ),
+            (
+                cell("qsMay", "loop", Some("x-height"), None),
+                record(RIGHT, &OPEN, Some((1, 5)), None),
+            ),
+        ];
+        let every_set = |rows| JoinTable {
+            config: EVERY_SET.to_owned(),
+            ..joins(rows)
+        };
+        let rows = [(left, right, "x-height", 0), (left, right, "break", 0)];
+        let tables = [
+            table(&[]),
+            Table {
+                config: EVERY_SET.to_owned(),
+                ..table(&[])
+            },
+        ];
+        let gated = |joins: &[JoinTable]| {
+            let kern_cells: Vec<Cell> = glyphs.iter().map(|(cell, _)| cell.clone()).collect();
+            let report = run_gates(
+                view,
+                &Inputs {
+                    tables: &tables[..joins.len()],
+                    joins,
+                    glyphs: &glyphs,
+                    allow: &HashSet::default(),
+                    kern_cells: &kern_cells,
+                    member_values: &[((0, 1), -2)],
+                    extra_records: &[],
+                    cosmetic: &[],
+                },
+            )
+            .expect("the gates run");
+            let contacts: Vec<String> = lines(&report.errors)
+                .into_iter()
+                .filter(|line| line.starts_with("E-CONTACT "))
+                .collect();
+            (contacts, report.notes)
+        };
+        let (known, notes) = gated(&[joins(&rows)]);
+        assert!(
+            known
+                .iter()
+                .all(|line| !line.contains("ss04") && !line.contains("no text"))
+        );
+        assert!(notes[0].starts_with("gates ran over 2 glyphs and 1 configurations; "));
+        let (found, notes) = gated(&[joins(&[]), every_set(&rows)]);
+        assert!(
+            notes[0].starts_with("gates ran over 2 glyphs and 1 configurations and the table for every combination of the stylistic sets; "),
+            "{notes:?}"
+        );
+        let kerned = |line: &String| line.contains(":kern-2:");
+        assert!(known.iter().any(kerned) && !known.iter().all(kerned));
+        let marked: Vec<String> = known
+            .iter()
+            .map(|line| {
+                let place = if kerned(line) {
+                    "in a window no text holds, as far as texts with up to one letter before these two and one after show"
+                } else {
+                    "in qsNo qsMay with ss04 on"
+                };
+                format!("{line} ({place})")
+            })
+            .collect();
+        assert_eq!(found, marked);
+        assert_eq!(gated(&[joins(&rows), every_set(&rows)]).0, known);
     }
 
     /// `cell` with `tokens`, and the glyph it is realized as.

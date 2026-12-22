@@ -39,6 +39,7 @@ mod after_tables;
 mod assembly;
 mod cff;
 mod cff_write;
+mod combinations;
 mod compile;
 mod defects;
 mod departure;
