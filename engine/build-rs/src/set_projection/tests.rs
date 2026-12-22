@@ -462,22 +462,72 @@ fn a_wrong_field_of_a_gated_record_is_its_only_fault() {
     );
 }
 
-/// A letter's own set says by the copy that holds the record that it is on, so the record's `right:` still names every copy.
+/// A record of ·Tea that ss05 turns on, before ·Tea, is on the copies with ss05 on. Next to any of them in a text someone can type stands another, so the `right:` of a record that is ranked may name every copy or those, and nothing between. A refuse or a resolve names every copy.
 #[test]
-fn a_letters_own_gated_record_names_every_copy() {
-    let (mut original, derived) = specs();
-    policy(&mut original, "qsOwe", "extend").push(extend(&["qsOwe"], "\"ss07\""));
-    let with = |owes: &[&str]| {
-        let mut derived = derived.clone();
-        policy(&mut derived, "qsOwe@ss07", "extend").push(extend(owes, "\"ss07\""));
-        derived
+fn a_letters_own_gated_record_names_every_copy_or_those_with_its_set_on() {
+    let prefer = json!({"mode": "absolute", "cell": {"exit": "none"}});
+    let extend = json!({"exit": "baseline", "by": 1});
+    let with = |kind: &str, fields: &Value, teas: &[&str]| {
+        let own = |teas: &[&str]| {
+            ranked(
+                kind,
+                "own",
+                [Value::Null, named(teas)],
+                Some("ss05"),
+                fields,
+            )
+        };
+        let held: Vec<(&str, Value)> = SS05_TEAS.iter().map(|tea| (*tea, own(teas))).collect();
+        with_records(&[("qsTea", own(&["qsTea"]), &held)])
     };
-    assert!(outcome(&original, &with(&["qsOwe", "qsOwe@ss07"])).is_ok());
+    assert!(with("prefer", &prefer, &TEAS).is_ok());
+    assert!(with("prefer", &prefer, &SS05_TEAS).is_ok());
+    assert!(with("extend", &extend, &TEAS).is_ok());
+    assert!(with("extend", &extend, &SS05_TEAS).is_ok());
+    let refuse = json!({"exit": "baseline"});
+    assert!(with("refuse", &refuse, &TEAS).is_ok());
     assert_eq!(
-        fault_lines(&original, &with(&["qsOwe@ss07"])),
+        with("prefer", &prefer, &["qsTea@ss05"]).expect_err("one is missing")[0],
+        "·Tea: `own` in made-up.yaml names ·Tea in `when.right.family` only with ss05 on and ss03 off, and must name exactly the copies of ·Tea with ss05 on"
+    );
+    assert_eq!(
+        with("refuse", &refuse, &SS05_TEAS).expect_err("two are missing"),
         [
-            "·Owe: `x` in made-up.yaml names ·Owe in `when.right.family` only with ss07 on, and must name every copy of ·Owe or none"
+            "·Tea: `own` in made-up.yaml names ·Tea in `when.right.family` only with ss05 on and ss03 off, or with ss03 and ss05 on, and must name every copy of ·Tea or none"
         ]
+    );
+}
+
+/// What the rest of a `when:` asks does not spare a record its `right:`. ·May's says by an `except:` of every letter that nothing stands before it, and with ss04 off it is no more on than any other.
+#[test]
+fn a_record_at_the_start_of_a_word_names_the_copies_with_its_set_on() {
+    let nothing = |class: &str| -> Value {
+        let every = condition(&[("klass", &names(&[class]))]);
+        let excepted = format!("[{every}]");
+        serde_json::from_str(&condition(&[("except_", &excepted)])).expect("JSON")
+    };
+    let with = |its: &[&str]| {
+        let fields = json!({"exit": "baseline", "by": 1});
+        let own = |set, its: &[&str]| {
+            ranked(
+                "extend",
+                "own",
+                [nothing("runes"), named(its)],
+                set,
+                &fields,
+            )
+        };
+        with_records(&[(
+            "qsMay",
+            own(Some("ss04"), &["qsIt"]),
+            &[("qsMay", own(None, its))],
+        )])
+    };
+    assert!(with(&["qsIt@ss04"]).is_ok());
+    assert!(
+        with(&["qsIt", "qsIt@ss04"])
+            .expect_err("it applies with ss04 off")
+            .contains(&"·May with ss04 off: `own` in made-up.yaml applies, and the rune file turns it on only with ss04".to_owned())
     );
 }
 
@@ -906,20 +956,31 @@ const NO: i64 = 0xE666;
 const MAY: i64 = 0xE665;
 const OY: i64 = 0xE679;
 
+/// How each letter of `text` exits by a spec with these sets on.
+fn exits(spec: &Value, sets: &[&str], text: &[i64]) -> Vec<Option<String>> {
+    let index = index_of(&spec.to_string());
+    let sets: Vec<String> = sets.iter().map(|set| (*set).to_owned()).collect();
+    let text = text.iter().map(|point| Codepoint::of(*point)).collect();
+    let settled = Settler::new(&index, "spec.json", Modes::default())
+        .settle(&[Request::new(text, &sets)])
+        .expect("the text settles");
+    settled[0]
+        .iter()
+        .map(|outcome| {
+            let Outcome::Settled(trace) = outcome else {
+                panic!("the text holds letters alone");
+            };
+            let exit = trace.settled.cell.exit;
+            exit.map(|height| index.resolve(height).to_owned())
+        })
+        .collect()
+}
+
 /// How the first letter of `text` exits by the original spec with no set on, and by the derived one. No text here holds a letter a set changes but ·It, whose copy with ss04 off has ·It's own code point.
 fn first_exits((original, derived): &(Value, Value), text: [i64; 5]) -> [Option<String>; 2] {
-    let every = ["ss03", "ss04", "ss05", "ss07"].map(str::to_owned);
-    [(original, &[][..]), (derived, &every[..])].map(|(spec, sets)| {
-        let index = index_of(&spec.to_string());
-        let settled = Settler::new(&index, "spec.json", Modes::default())
-            .settle(&[Request::new(text.map(Codepoint::of).to_vec(), sets)])
-            .expect("the text settles");
-        let Outcome::Settled(trace) = &settled[0][0] else {
-            panic!("the first is a letter");
-        };
-        let exit = trace.settled.cell.exit;
-        exit.map(|height| index.resolve(height).to_owned())
-    })
+    let every = ["ss03", "ss04", "ss05", "ss07"];
+    [(original, &[][..]), (derived, &every[..])]
+        .map(|(spec, sets)| exits(spec, sets, &text).swap_remove(0))
 }
 
 /// Why a gated prefer has to be about its letter's exit and ask nothing else. With no set on, no text here holds a ·Tea with ss05 on, so the prefer is off, and yet the derived spec settles the first ·It another way: four letters ahead, what follows the last letter is unknown, and the prefer counts its `right:` as met. It then drops the candidates of the letter before that it does not hold for.
@@ -1265,4 +1326,406 @@ fn alike_records_of_two_sets_are_narrowed_by_either() {
         lines[0],
         "·No with ss05 off: `x` in made-up.yaml applies, and the rune file turns it on only with ss03 or ss05"
     );
+}
+
+/// Specs in which ·Pea and ·It each have two prefers that ss04 turns on, and two resolves settle where they conflict. In the derived ones ·It's own prefers name both copies of ·It in their `right:`. Each comes with some sets, and a text in the derived one's copies, whose joins hang on the order those prefers apply in. In the last one ·Pea joins at the x-height only with ss03 on, so no set alone shows it.
+const RANKED: [([&str; 2], &[&str], &[&str]); 3] = [
+    (
+        [
+            include_str!("../../tests/fixtures/check-sets/ranked-original.json"),
+            include_str!("../../tests/fixtures/check-sets/ranked-derived.json"),
+        ],
+        &["ss04"],
+        &["qsPea", "qsIt@ss04", "qsIt@ss04"],
+    ),
+    (
+        [
+            include_str!("../../tests/fixtures/check-sets/ranked-three-original.json"),
+            include_str!("../../tests/fixtures/check-sets/ranked-three-derived.json"),
+        ],
+        &["ss04"],
+        &["qsPea", "qsIt@ss04", "qsIt@ss04", "qsNo"],
+    ),
+    (
+        [
+            include_str!("../../tests/fixtures/check-sets/ranked-two-sets-original.json"),
+            include_str!("../../tests/fixtures/check-sets/ranked-two-sets-derived.json"),
+        ],
+        &["ss03", "ss04"],
+        &["qsNo", "qsPea@ss03", "qsIt@ss04", "qsIt@ss04", "qsNo"],
+    ),
+];
+
+/// With ss04 on, ·It's prefers outrank ·Pea's `r1`, because they ask besides for a ·Pea before ·It. Where they name both copies of ·It and `r1` names one, neither outranks the other, and the prefers can apply in another order. Each record by itself says what the rune files say.
+#[test]
+fn records_rank_as_in_the_rune_files() {
+    let point = |spec: &Value, name: &str| {
+        spec["runes"][name]["codepoint"]
+            .as_i64()
+            .expect("a code point")
+    };
+    for (specs, sets, text) in RANKED {
+        let [original, wide] =
+            specs.map(|text| serde_json::from_str::<Value>(text).expect("the fixture is JSON"));
+        let joins = |derived: &Value| {
+            let text: Vec<i64> = text.iter().map(|copy| point(derived, copy)).collect();
+            exits(derived, &["ss03", "ss04", "ss05"], &text)
+        };
+        let bare: Vec<i64> = text
+            .iter()
+            .filter_map(|copy| copy.split('@').next())
+            .map(|name| point(&original, name))
+            .collect();
+        let should = exits(&original, sets, &bare);
+        assert_eq!(
+            fault_lines(&original, &wide),
+            [
+                "·It with ss04 on: `prefer[0]` in qsIt.yaml (id `b`) neither outranks nor is outranked by `prefer[0]` in qsPea.yaml (id `r1`) of ·Pea, and by the rune files it outranks that one",
+                "·It with ss04 on: `prefer[1]` in qsIt.yaml (id `a`) neither outranks nor is outranked by `prefer[0]` in qsPea.yaml (id `r1`) of ·Pea, and by the rune files it outranks that one",
+            ]
+        );
+        let mut narrow = wide;
+        for prefer in policy(&mut narrow, "qsIt@ss04", "prefer") {
+            prefer["when"]["right"]["family"] = json!(["qsIt@ss04"]);
+        }
+        assert_eq!(joins(&narrow), should, "{text:?}");
+        assert!(outcome(&original, &narrow).is_ok());
+    }
+}
+
+/// A record made at `path`, with its `when:` given as conditions and its other fields as JSON.
+fn ranked(kind: &str, path: &str, sides: [Value; 2], set: Option<&str>, fields: &Value) -> Value {
+    let [left, right] = sides;
+    let mut record = made(kind, path, &[("when", &when(&[]))]);
+    record["when"]["left"] = left;
+    record["when"]["right"] = right;
+    record["when"]["feature"] = json!(set);
+    for (field, value) in object(fields) {
+        record[field] = value.clone();
+    }
+    record
+}
+
+/// A letter with a record of it, and the copies in the derived spec that hold the record, each with the form it has there.
+type Added<'a> = (&'a str, Value, &'a [(&'a str, Value)]);
+
+/// What the check says of the fixture's two specs with these records added.
+fn with_records(records: &[Added<'_>]) -> Result<String, Vec<String>> {
+    let (mut original, mut derived) = specs();
+    let kind = |record: &Value| record["kind"].as_str().expect("a kind").to_owned();
+    for (letter, record, copies) in records {
+        policy(&mut original, letter, &kind(record)).push(record.clone());
+        for (copy, record) in *copies {
+            policy(&mut derived, copy, &kind(record)).push(record.clone());
+        }
+    }
+    match outcome(&original, &derived) {
+        Ok(passed) => Ok(passed),
+        Err(_) => Err(fault_lines(&original, &derived)),
+    }
+}
+
+fn named(letters: &[&str]) -> Value {
+    serde_json::from_str(&family(letters)).expect("JSON")
+}
+
+/// ·May before a letter that `set` changes, and that letter after `left` and before itself, both with the set on. The letter's own prefer names every copy of it, and ·May's those with the set on.
+fn wide_prefer(
+    (letter, copies, on): (&str, &[&str], &[&str]),
+    set: &str,
+    left: &Value,
+    mode: &Value,
+) -> Result<String, Vec<String>> {
+    let exit = json!({"mode": "absolute", "cell": {"exit": "none"}});
+    let entry = json!({"mode": mode, "cell": {"entry": "none"}});
+    let may = |names: &[&str]| {
+        ranked(
+            "prefer",
+            "may",
+            [Value::Null, named(names)],
+            Some(set),
+            &exit,
+        )
+    };
+    let own = |names: &[&str]| {
+        ranked(
+            "prefer",
+            "own",
+            [left.clone(), named(names)],
+            Some(set),
+            &entry,
+        )
+    };
+    let held: Vec<(&str, Value)> = on.iter().map(|copy| (*copy, own(copies))).collect();
+    with_records(&[
+        ("qsMay", may(&[letter]), &[("qsMay", may(on))]),
+        (letter, own(&[letter]), &held),
+    ])
+}
+
+/// Prefers of two letters are ranked when the letters can stand side by side, and prefers of one mode.
+#[test]
+fn prefers_that_can_apply_together_are_ranked() {
+    let absolute = json!("absolute");
+    let it = ("qsIt", &["qsIt", "qsIt@ss04"][..], &["qsIt@ss04"][..]);
+    let prefers = |left: &Value, mode: &Value| wide_prefer(it, "ss04", left, mode);
+    let but_unjoined = |family: &[&str], unjoined: &str| -> Value {
+        let excepted = condition(&[("family", &names(&[unjoined])), ("joined_at", "\"none\"")]);
+        let all = [
+            ("family", names(family)),
+            ("except_", format!("[{excepted}]")),
+        ];
+        let all: Vec<(&str, &str)> = all
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        serde_json::from_str(&condition(&all)).expect("JSON")
+    };
+    for left in [
+        named(&["qsMay"]),
+        but_unjoined(&["qsMay"], "qsMay"),
+        but_unjoined(&[], "qsNo"),
+    ] {
+        assert_eq!(
+            prefers(&left, &absolute).expect_err("they rank otherwise"),
+            [
+                "·It with ss04 on: `own` in made-up.yaml neither outranks nor is outranked by `may` in made-up.yaml of ·May, and by the rune files it outranks that one"
+            ],
+            "{left}"
+        );
+    }
+    for left in [named(&["qsNo"]), but_unjoined(&["qsNo"], "qsNo")] {
+        assert!(
+            prefers(&left, &absolute).is_ok(),
+            "·It is not after ·May: {left}"
+        );
+    }
+    assert!(
+        prefers(&named(&["qsMay"]), &Value::Null).is_ok(),
+        "the modes differ"
+    );
+    assert_eq!(
+        wide_prefer(
+            ("qsTea", &TEAS, &SS05_TEAS),
+            "ss05",
+            &named(&["qsMay"]),
+            &absolute
+        )
+        .expect_err("they rank otherwise"),
+        [
+            "·May with ss05 on: `may` in made-up.yaml neither outranks nor is outranked by `own` in made-up.yaml of ·Tea, and by the rune files that one outranks it"
+        ]
+    );
+}
+
+/// Extends of a letter are ranked, and contracts of it, when they are for one side at one height and no two stances.
+#[test]
+fn adjustments_that_can_apply_together_are_ranked() {
+    // Two records of ·It before ·It. The one after ·May names every copy, and the other the copy with ss04 on.
+    let pair = |kinds: [&str; 2], fields: [Value; 2]| {
+        let one = |its: &[&str]| {
+            ranked(
+                kinds[0],
+                "one",
+                [Value::Null, named(its)],
+                Some("ss04"),
+                &fields[0],
+            )
+        };
+        let two = |its: &[&str]| {
+            ranked(
+                kinds[1],
+                "two",
+                [named(&["qsMay"]), named(its)],
+                Some("ss04"),
+                &fields[1],
+            )
+        };
+        with_records(&[
+            (
+                "qsIt",
+                one(&["qsIt"]),
+                &[("qsIt@ss04", one(&["qsIt@ss04"]))],
+            ),
+            (
+                "qsIt",
+                two(&["qsIt"]),
+                &[("qsIt@ss04", two(&["qsIt", "qsIt@ss04"]))],
+            ),
+        ])
+    };
+    let (exit, entry) = (json!({"exit": "baseline"}), json!({"entry": "baseline"}));
+    let stance = |stance: &str| json!({"exit": "baseline", "stance": stance});
+    for (kind, fields) in [
+        ("extend", [exit.clone(), exit.clone()]),
+        ("contract", [exit.clone(), exit.clone()]),
+        ("extend", [entry.clone(), entry.clone()]),
+        ("extend", [exit.clone(), stance("sole")]),
+        ("extend", [stance("sole"), stance("sole")]),
+    ] {
+        assert_eq!(
+            pair([kind; 2], fields.clone()).expect_err("they rank otherwise"),
+            [
+                "·It with ss04 on: `one` in made-up.yaml neither outranks nor is outranked by `two` in made-up.yaml, and by the rune files that one outranks it"
+            ],
+            "{kind} {fields:?}"
+        );
+    }
+    for (kinds, fields) in [
+        (["extend"; 2], [exit.clone(), json!({"exit": "x-height"})]),
+        (["extend"; 2], [entry.clone(), json!({"entry": "x-height"})]),
+        (["extend"; 2], [exit.clone(), entry]),
+        (["extend"; 2], [stance("sole"), stance("other")]),
+        (["extend", "contract"], [exit.clone(), exit]),
+    ] {
+        assert!(pair(kinds, fields.clone()).is_ok(), "{kinds:?} {fields:?}");
+    }
+}
+
+/// Under a subset that leaves a record off, the ones after it are ranked by themselves.
+#[test]
+fn a_record_that_is_off_is_not_ranked() {
+    let mode = json!({"mode": "absolute", "cell": {"exit": "none"}});
+    let its = ["qsIt", "qsIt@ss04"];
+    let prefer = |path: &str, right: Value, set: Option<&str>| {
+        ranked("prefer", path, [Value::Null, right], set, &mode)
+    };
+    let any = prefer("any", Value::Null, None);
+    let held = |record: &Value| its.map(|it| (it, record.clone()));
+    let passed = with_records(&[
+        (
+            "qsIt",
+            prefer("gated", named(&["qsIt"]), Some("ss04")),
+            &[("qsIt@ss04", prefer("gated", named(&its), Some("ss04")))],
+        ),
+        ("qsIt", any.clone(), &held(&any)),
+        (
+            "qsIt",
+            prefer("it", named(&["qsIt"]), None),
+            &held(&prefer("it", named(&its), None)),
+        ),
+    ]);
+    assert!(passed.is_ok(), "{passed:?}");
+}
+
+/// A `right:` that asks for ·It by a class of ·It alone names both copies, so one that names the copy with ss04 on outranks it, where by the rune files the two say the same.
+#[test]
+fn a_class_of_one_letter_ranks_with_the_letter() {
+    let (mut original, mut derived) = specs();
+    let only = |spec: &mut Value, its: &[&str]| {
+        spec["registry"]["predicate_classes"]["made-up"] = json!(its);
+    };
+    only(&mut original, &["qsIt"]);
+    only(&mut derived, &["qsIt", "qsIt@ss04"]);
+    let class: Value =
+        serde_json::from_str(&condition(&[("klass", &names(&["made-up"]))])).expect("JSON");
+    let mode = json!({"mode": "absolute", "cell": {"exit": "none"}});
+    let prefer = |path: &str, right: Value| {
+        ranked("prefer", path, [Value::Null, right], Some("ss04"), &mode)
+    };
+    policy(&mut original, "qsIt", "prefer").push(prefer("letter", named(&["qsIt"])));
+    policy(&mut original, "qsIt", "prefer").push(prefer("class", class.clone()));
+    let with = |its: &[&str]| {
+        let mut derived = derived.clone();
+        policy(&mut derived, "qsIt@ss04", "prefer").push(prefer("letter", named(its)));
+        policy(&mut derived, "qsIt@ss04", "prefer").push(prefer("class", class.clone()));
+        derived
+    };
+    assert!(outcome(&original, &with(&["qsIt", "qsIt@ss04"])).is_ok());
+    assert_eq!(
+        fault_lines(&original, &with(&["qsIt@ss04"])),
+        [
+            "·It with ss04 on: `letter` in made-up.yaml outranks `class` in made-up.yaml, and by the rune files neither outranks the other"
+        ]
+    );
+    // An `except:` of the copy with ss04 off makes the class as narrow.
+    let sparing = |spared: Value| {
+        let mut derived = with(&["qsIt@ss04"]);
+        for prefer in policy(&mut derived, "qsIt@ss04", "prefer") {
+            if prefer["when"]["right"]["klass"] == json!(["made-up"]) {
+                prefer["when"]["right"]["except_"] = json!([spared]);
+            }
+        }
+        derived
+    };
+    assert!(outcome(&original, &sparing(named(&["qsIt"]))).is_ok());
+}
+
+/// The `except:` that keeps a copy's own record from the copies with its set off names all of those, and nothing else, and stands beside something the `right:` asks for.
+#[test]
+fn an_except_of_the_copies_with_the_set_off_is_exact() {
+    let mode = json!({"mode": "absolute", "cell": {"exit": "none"}});
+    let beside = |class: &str, spared: Option<Value>| -> Value {
+        let class = names(&[class]);
+        let asked: &[(&str, &str)] = &[("klass", &class)];
+        let mut right: Value = serde_json::from_str(&condition(asked)).expect("JSON");
+        right["except_"] = spared.into_iter().collect();
+        right
+    };
+    let class = "can-enter-at-baseline";
+    let prefer = |right: Value| ranked("prefer", "own", [Value::Null, right], Some("ss05"), &mode);
+    let with = |right: Value, set_on: &[&str]| {
+        let held: Vec<(&str, Value)> = set_on
+            .iter()
+            .map(|tea| (*tea, prefer(right.clone())))
+            .collect();
+        with_records(&[("qsTea", prefer(beside(class, None)), &held)])
+    };
+    let off = ["qsTea", "qsTea@ss03"];
+    assert!(with(beside(class, None), &SS05_TEAS).is_ok());
+    assert!(with(beside(class, Some(named(&off))), &SS05_TEAS).is_ok());
+    let mut deeper = named(&off);
+    deeper["then"] = named(&["qsNo"]);
+    for spared in [
+        named(&["qsTea"]),
+        named(&TEAS),
+        named(&SS05_TEAS),
+        named(&["qsTea", "qsTea@ss03", "qsIt"]),
+        named(&["qsTea", "qsTea@ss03", "qsNo"]),
+        deeper,
+    ] {
+        assert!(
+            with(beside(class, Some(spared.clone())), &SS05_TEAS).is_err(),
+            "{spared}"
+        );
+    }
+    // An `except:` that asks for nothing excepts everything.
+    let nothing: Value = serde_json::from_str(&condition(&[])).expect("JSON");
+    let faults = with(beside(class, Some(nothing)), &SS05_TEAS).expect_err("it never applies");
+    assert!(
+        faults[0].contains("has `when.right.except` wrong"),
+        "{faults:?}"
+    );
+    // An extend may have it as well, since extends are ranked.
+    let extend = |right: Value| {
+        let fields = json!({"exit": "baseline", "by": 1});
+        ranked("extend", "own", [Value::Null, right], Some("ss05"), &fields)
+    };
+    let held: Vec<(&str, Value)> = SS05_TEAS
+        .iter()
+        .map(|tea| (*tea, extend(beside(class, Some(named(&off))))))
+        .collect();
+    assert!(with_records(&[("qsTea", extend(beside(class, None)), &held)]).is_ok());
+    // With nothing else asked, a record that applies where the slot is out of sight becomes one that may not.
+    let alone = |right: Value| {
+        let held: Vec<(&str, Value)> = SS05_TEAS
+            .iter()
+            .map(|tea| (*tea, prefer(right.clone())))
+            .collect();
+        let anything: Value = serde_json::from_str(&condition(&[])).expect("JSON");
+        with_records(&[("qsTea", prefer(anything), &held)])
+    };
+    let mut spared: Value = serde_json::from_str(&condition(&[])).expect("JSON");
+    assert!(alone(spared.clone()).is_ok());
+    spared["except_"] = json!([named(&off)]);
+    assert!(alone(spared).is_err());
+    // The form is for the letter's own set. A prefer of ·May says by its `family:` that ss05 is on.
+    let foreign = |spared: Vec<Value>| {
+        let mut right = named(&SS05_TEAS);
+        right["except_"] = json!(spared);
+        let may = |right: Value| ranked("prefer", "may", [Value::Null, right], Some("ss05"), &mode);
+        with_records(&[("qsMay", may(named(&["qsTea"])), &[("qsMay", may(right))])])
+    };
+    assert!(foreign(Vec::new()).is_ok());
+    assert!(foreign(vec![named(&off)]).is_err());
 }

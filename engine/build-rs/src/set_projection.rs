@@ -7,8 +7,9 @@
 //! No single subset shows a breach of the rules below, because the table also settles texts that mix two states of one letter, which nobody can type, because the specificity order counts the letters a record names and the axes it constrains, and because the engine reads some conditions where the letter is out of sight.
 //!
 //! - Every condition, group and class names all of a letter's copies or none. The left slot holds a settled cell, whose name carries no set, and in a right slot fewer copies than the rune file means make a record more specific than it is, or one that is counted as met where the slot is unknown.
-//! - The exception is the `right:` of a record that the rune file turns on with a set that does not change the record's own letter ([`Spelling::gates_of`]). Of each letter the set changes, it names exactly the copies with that set on, which is how the derived spec says when the record applies.
-//! - Such a refuse, extend, contract or resolve has no `feature:` in the derived spec, since its `right:` says the same. Every other record, such a prefer included, has the `feature:` the rune file gives it, or none where that gives none, because the specificity order counts the axis.
+//! - The exception is the `right:` of a record that the rune file turns on with a set ([`Spelling::gates_of`]). Of each letter the set changes, its own `family:` may name exactly the copies with that set on. For a set that does not change the record's own letter it has to, which is how the derived spec says when the record applies. A prefer, extend or contract of a letter the set changes is held by the copies with the set on alone, and may name either all copies or those, whichever ranks it as the rune files do. Its `right:` may also have an `except:` that names exactly the copies with the set off, which says the same where the `right:` asks by class ([`Spelling::spares_copies_off`]). Its refuses and resolves name every copy: they are not ranked, and a resolve that leaves some out leaves a conflict open in the texts that mix two states.
+//! - A refuse, extend, contract or resolve that a set turns on which does not change its letter has no `feature:` in the derived spec, since its `right:` says the same. Every other record, a prefer included, has the `feature:` the rune file gives it, or none where that gives none, because the specificity order counts the axis.
+//! - Two records that can apply together rank as they do in the rune files ([`Ranks`]). Which names a `right:` holds decides that too, so a record narrowed to the copies with its set on and one that names all of them can nest in one spec and not in the other.
 //! - Every `against:` of a `resolve:` that names a letter is there once for each of its copies, the letter's own `resolve:` against itself included.
 //! - A record that a set turns on, of a letter that set does not change, has a `right:` that lists letters in its `family:`, each of which the set changes, and a prefer among them is about how its letter exits and nothing else ([`prefer_beyond_the_exit`]). No other is taken to say when it applies. The left slot does not show a set. A prefer is also read where the letter in `right:` is out of sight and the condition counts as met, so one about more than the exit would apply with the set off; an unlock that asks for a second set is read the same way. A resolve is read only when the letter to the right has a record in the conflict, so its right slot is always known. This rule reads the original spec alone, and when it fails nothing else is checked.
 //!
@@ -22,6 +23,10 @@ use std::fmt;
 use ams_kernel::emit::emit_spec;
 use ams_kernel::index::SpecIndex;
 use ams_kernel::kern_document::rune_label;
+use ams_kernel::model::{PolicyRecord, Sym};
+use ams_kernel::specificity::{
+    AxisKey, ConditionAxis, MatchSet, Ordering, Values, WhenSide, compare_match_sets, match_set,
+};
 use serde_json::{Map, Value, json};
 
 use crate::markers::marker_features;
@@ -29,6 +34,9 @@ use crate::view::View;
 
 /// The policy lists, in the dump's names.
 const KINDS: [&str; 5] = ["refuse", "prefer", "extend", "contract", "resolve"];
+
+/// The policy lists whose records the engine ranks against each other.
+const RANKED_KINDS: [&str; 3] = ["prefer", "extend", "contract"];
 
 /// Some of the settlement sets: the ones a subset turns on, or the ones a copy stands for.
 type Sets = BTreeSet<String>;
@@ -143,8 +151,8 @@ impl Faults {
 }
 
 /// Checks `derived` against `original`, as the module documentation says.
-pub fn check(original: &SpecIndex, derived: &SpecIndex) -> Result<Passed, Faults> {
-    let features = marker_features(View::new(original));
+pub fn check(original_index: &SpecIndex, derived_index: &SpecIndex) -> Result<Passed, Faults> {
+    let features = marker_features(View::new(original_index));
     let sets: Vec<String> = features
         .values()
         .flatten()
@@ -152,8 +160,8 @@ pub fn check(original: &SpecIndex, derived: &SpecIndex) -> Result<Passed, Faults
         .collect::<Sets>()
         .into_iter()
         .collect();
-    let original = document(original);
-    let derived = document(derived);
+    let original = document(original_index);
+    let mut derived = document(derived_index);
     let mut faults = Faults::new(&sets);
     unconfined_records(&original, &features, &mut faults);
     if !faults.is_empty() {
@@ -161,12 +169,22 @@ pub fn check(original: &SpecIndex, derived: &SpecIndex) -> Result<Passed, Faults
         return Err(faults);
     }
     let spelling = Spelling::new(&original, &derived, features);
+    spelling.drop_spared_copies(&mut derived);
     spelling.check_copies(&original, &derived, &mut faults);
     spelling.check_names(&original, &derived, &mut faults);
     spelling.check_against(&derived, &mut faults);
     check_registry(&original, &derived, &spelling, &mut faults);
     for on in subsets(&sets) {
         check_subset(&original, &derived, &spelling, &on, &mut faults);
+    }
+    if faults.is_empty() {
+        let ranks = Ranks {
+            specs: [(original_index, &original), (derived_index, &derived)],
+            spelling: &spelling,
+        };
+        for on in subsets(&sets) {
+            ranks.check(&on, &mut faults);
+        }
     }
     if !faults.is_empty() {
         return Err(faults);
@@ -474,6 +492,13 @@ fn unlocks(rune: &Value) -> Vec<(String, &Value)> {
     found
 }
 
+/// Whether a condition asks for anything.
+fn constrains(condition: &Value) -> bool {
+    object(condition)
+        .values()
+        .any(|asked| !asked.is_null() && !asked.as_array().is_some_and(Vec::is_empty))
+}
+
 /// The copies: which name stands for which letter in which state.
 struct Spelling {
     /// Each changed letter's own sets, sorted.
@@ -714,11 +739,56 @@ impl Spelling {
         seen
     }
 
-    /// The sets that turn this derived record on in the rune file of `source`, its letter in the original spec, and do not change that letter. A record that differs from every one of the rune file is taken for the one written at the same place, so that its fault is the difference alone.
+    /// Takes out of a derived document each `except:` that only keeps a copy's own record from the copies its set is off on.
+    fn drop_spared_copies(&self, derived: &mut Value) {
+        for (name, state) in self.held.values().flatten() {
+            for kind in RANKED_KINDS {
+                let records = derived["runes"][name]["policy"][kind].as_array_mut();
+                for record in records.into_iter().flatten() {
+                    let Some(set) = record["when"]["feature"].as_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    let Some(excepted) = record["when"]["right"]["except_"].as_array() else {
+                        continue;
+                    };
+                    let kept: Vec<Value> = excepted
+                        .iter()
+                        .filter(|one| !(state.contains(&set) && self.spares_copies_off(one, &set)))
+                        .cloned()
+                        .collect();
+                    let mut right = record["when"]["right"].clone();
+                    right["except_"] = json!(kept);
+                    if constrains(&right) {
+                        record["when"]["right"] = right;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether an `except:` names, of each letter it names, exactly the copies with `set` off, and asks for nothing else.
+    ///
+    /// On a copy with the set on, no text someone can type has one of those to the right, so the `except:` takes nothing from a record there. Nor does it where the slot is out of sight, as long as the `right:` asks for something else that leaves it open there too.
+    fn spares_copies_off(&self, excepted: &Value, set: &str) -> bool {
+        let mut rest = excepted.clone();
+        rest["family"] = json!([]);
+        let names: BTreeSet<&str> = strings(&excepted["family"]).into_iter().collect();
+        let letters = self.letters(&excepted["family"]);
+        !names.is_empty()
+            && !constrains(&rest)
+            && letters.iter().all(|letter| {
+                self.sets_of(letter).iter().any(|own| own == set)
+                    && self.held[letter]
+                        .iter()
+                        .all(|(name, state)| names.contains(name.as_str()) != state.contains(set))
+            })
+    }
+
+    /// The sets that turn this derived record on in the rune file of `source`, its letter in the original spec, and that its `right:` may be narrowed by. A set that changes the letter itself is one only for a record that is ranked, on the copies with the set on: the record has no place on the others, and a `right:` it cannot be met by would hide it there. A record that differs from every one of the rune file is taken for the one written at the same place, so that its fault is the difference alone.
     fn gates_of<'v>(
         &self,
         source: &'v Value,
-        letter: &str,
+        (letter, state): (&str, &Sets),
         kind: &str,
         record: &Value,
     ) -> BTreeSet<&'v str> {
@@ -736,15 +806,18 @@ impl Spelling {
         }
         same.into_iter()
             .filter_map(|written| written["when"]["feature"].as_str())
-            .filter(|set| !self.sets_of(letter).iter().any(|own| own == set))
+            .filter(|set| {
+                let owned = self.sets_of(letter).iter().any(|own| own == set);
+                !owned || (RANKED_KINDS.contains(&kind) && state.contains(*set))
+            })
             .collect()
     }
 
-    /// Checks that every condition, group and class of the derived spec names all of a letter's copies or none, but for the `right:` of a record another letter's set turns on.
+    /// Checks that every condition, group and class of the derived spec names all of a letter's copies or none, but for the `right:` of a record a set turns on.
     fn check_names(&self, original: &Value, derived: &Value, faults: &mut Faults) {
         let none = BTreeSet::new();
         for (name, rune) in object(&derived["runes"]) {
-            let Some((letter, _)) = self.copies.get(name) else {
+            let Some((letter, state)) = self.copies.get(name) else {
                 continue;
             };
             let source = &original["runes"][letter];
@@ -755,7 +828,7 @@ impl Spelling {
                     let mut report = |problem| faults.add(&label, None, place.clone(), problem);
                     let when = &record["when"];
                     self.check_condition(&when["left"], "when.left", &none, &mut report);
-                    let gates = self.gates_of(source, letter, kind, record);
+                    let gates = self.gates_of(source, (letter, state), kind, record);
                     self.check_condition(&when["right"], "when.right", &gates, &mut report);
                 }
             }
@@ -1115,6 +1188,204 @@ fn check_subset(
             faults.add(&label, Some(on), format!("`{path}`"), problem);
         }
     }
+}
+
+/// Which of two records outranks the other. The engine takes two records that say the same and two that do not nest alike, as a conflict unless they ask for the same thing, so they are one answer here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rank {
+    First,
+    Second,
+    Neither,
+}
+
+/// A record that applies under a subset, with its letter and its place among that letter's records.
+struct Applying<'a> {
+    record: &'a PolicyRecord,
+    written: &'a Value,
+    letter: &'a str,
+    /// What the specificity order takes the record's `when:` for, or `None` for one it cannot expand, which no text settles with.
+    matched: Option<MatchSet>,
+}
+
+/// The check that any two records of the derived spec that can apply together rank as the two of the rune files do.
+///
+/// The comparison of the records field by field does not show it, because the order counts names. A record whose `right:` names the copies of ·It with ss04 on is narrower than one that asks for the same ·It by every copy, and where the first outranks nothing in the rune files, or is outranked, it applies first in the derived spec.
+///
+/// The engine ranks an extend against an extend and a contract against a contract of one letter, for one side at one height ([`ams_kernel::specificity::pick_most_specific`]), and a prefer against a prefer of its mode, its own letter's or the letter's beside it. Two records rank the same in both specs in every such pair, so the engine gathers, orders and applies them the same. A refuse and a resolve are never ranked.
+struct Ranks<'a> {
+    /// The original spec and the derived one, each also as the document of it.
+    specs: [(&'a SpecIndex, &'a Value); 2],
+    spelling: &'a Spelling,
+}
+
+impl<'a> Ranks<'a> {
+    fn check(&self, on: &Sets, faults: &mut Faults) {
+        let letters: Vec<&str> = object(&self.specs[0].1["runes"])
+            .keys()
+            .map(String::as_str)
+            .collect();
+        for kind in ["extend", "contract"] {
+            for letter in &letters {
+                let pairs = self.applying(letter, kind, on);
+                for (at, first) in pairs.iter().enumerate() {
+                    for second in &pairs[at + 1..] {
+                        if one_side(first[0].record, second[0].record) {
+                            compare_ranks(first, second, on, faults);
+                        }
+                    }
+                }
+            }
+        }
+        let prefers: Vec<Vec<[Applying<'a>; 2]>> = letters
+            .iter()
+            .map(|letter| self.applying(letter, "prefer", on))
+            .collect();
+        for (at, ours) in prefers.iter().enumerate() {
+            for (place, first) in ours.iter().enumerate() {
+                for second in &ours[place + 1..] {
+                    if one_mode(first, second) {
+                        compare_ranks(first, second, on, faults);
+                    }
+                }
+                for second in prefers[at + 1..].iter().flatten() {
+                    if one_mode(first, second) && self.stand_together(&first[0], &second[0]) {
+                        compare_ranks(first, second, on, faults);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The records of a letter and kind that apply under the subset, each as the original spec has it and as the derived one does. The comparison field by field has found the two lists alike.
+    fn applying(&self, letter: &'a str, kind: &str, on: &Sets) -> Vec<[Applying<'a>; 2]> {
+        let [original, derived] = [false, true].map(|is_derived| {
+            let (index, document) = self.specs[usize::from(is_derived)];
+            let name = if is_derived {
+                copy_name(letter, &self.spelling.state(letter, on))
+            } else {
+                letter.to_owned()
+            };
+            let seen = Seen {
+                spelling: self.spelling,
+                on,
+                derived: is_derived,
+            };
+            let owner = index.sym_of(&name).expect("the spec holds the letter");
+            let policy = &index.rune(owner).expect("the spec holds the letter").policy;
+            let records = match kind {
+                "extend" => &policy.extend,
+                "contract" => &policy.contract,
+                _ => &policy.prefer,
+            };
+            array(&document["runes"][&name]["policy"][kind])
+                .iter()
+                .zip(records)
+                .filter(|(written, _)| seen.record(written, letter).is_some())
+                .map(|(written, record)| Applying {
+                    record,
+                    written,
+                    letter,
+                    matched: match_set(index, &record.when, Some(owner)).ok(),
+                })
+                .collect::<Vec<_>>()
+        });
+        original
+            .into_iter()
+            .zip(derived)
+            .map(|(original, derived)| [original, derived])
+            .collect()
+    }
+
+    /// Whether two letters' records can apply at one place: the letters stand side by side, one way or the other, and each record admits the other's letter there.
+    fn stand_together(&self, first: &Applying<'a>, second: &Applying<'a>) -> bool {
+        let index = self.specs[0].0;
+        let admits = |ours: &Applying<'a>, side: WhenSide, theirs: &Applying<'a>| {
+            let letter = index.sym_of(theirs.letter);
+            ours.matched
+                .as_ref()
+                .zip(letter)
+                .is_some_and(|(matched, letter)| admits_letter(matched, side, letter))
+        };
+        (admits(first, WhenSide::Right, second) && admits(second, WhenSide::Left, first))
+            || (admits(second, WhenSide::Right, first) && admits(first, WhenSide::Left, second))
+    }
+}
+
+/// Whether a match set holds some window with `letter` next to the record's own on `side`.
+fn admits_letter(matched: &MatchSet, side: WhenSide, letter: Sym) -> bool {
+    let key = AxisKey::Side {
+        side,
+        depth: 0,
+        axis: ConditionAxis::Family,
+    };
+    match matched {
+        MatchSet::Axes(axes) => axes.get(&key).is_none_or(|names| names.contains(&letter)),
+        MatchSet::Boxes(boxes) => boxes.iter().any(|one| match one.get(&key) {
+            None => true,
+            Some(Values::Only(names)) => names.contains(&letter),
+            Some(Values::AllBut(names)) => !names.contains(&letter),
+        }),
+    }
+}
+
+/// Whether two extend or two contract records can adjust one side of one cell.
+fn one_side(first: &PolicyRecord, second: &PolicyRecord) -> bool {
+    first.entry == second.entry
+        && first.exit == second.exit
+        && (first.stance.is_none() || second.stance.is_none() || first.stance == second.stance)
+}
+
+/// Whether two prefers are read in one stage: the absolute ones, or the others.
+fn one_mode(first: &[Applying<'_>; 2], second: &[Applying<'_>; 2]) -> bool {
+    let absolute = |prefer: &[Applying<'_>; 2]| prefer[0].written["mode"] == "absolute";
+    absolute(first) == absolute(second)
+}
+
+/// Reports two records that rank otherwise in the derived spec than in the original.
+fn compare_ranks(
+    first: &[Applying<'_>; 2],
+    second: &[Applying<'_>; 2],
+    on: &Sets,
+    faults: &mut Faults,
+) {
+    let rank = |spec: usize| -> Option<Rank> {
+        let (first, second) = (
+            first[spec].matched.as_ref()?,
+            second[spec].matched.as_ref()?,
+        );
+        Some(match compare_match_sets(first, second) {
+            Ordering::AOutranks => Rank::First,
+            Ordering::BOutranks => Rank::Second,
+            Ordering::Equal | Ordering::Incomparable => Rank::Neither,
+        })
+    };
+    let (Some(wanted), Some(found)) = (rank(0), rank(1)) else {
+        return;
+    };
+    if wanted == found {
+        return;
+    }
+    let [ours, theirs] = [first, second].map(|pair| &pair[0]);
+    let mut other = record_place(theirs.written, "a record without a place");
+    if ours.letter != theirs.letter {
+        other = format!("{other} of {}", rune_label(theirs.letter));
+    }
+    let found = match found {
+        Rank::First => "outranks",
+        Rank::Second => "is outranked by",
+        Rank::Neither => "neither outranks nor is outranked by",
+    };
+    let wanted = match wanted {
+        Rank::First => "it outranks that one",
+        Rank::Second => "that one outranks it",
+        Rank::Neither => "neither outranks the other",
+    };
+    faults.add(
+        &rune_label(ours.letter),
+        Some(on),
+        record_place(ours.written, "a record without a place"),
+        format!("{found} {other}, and by the rune files {wanted}"),
+    );
 }
 
 /// What two records written at one place in one rune file share.
