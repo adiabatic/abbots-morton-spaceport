@@ -14,4 +14,4 @@ stances:
         baseline: {x: 1, unjoined: safe}
 policy:
   resolve:
-  - {against: {rune: qsIt}, when: {self: {entry: live}}, pick: {exit: none}, why: A tie.}
+  - {against: {rune: qsIt, id: keep-low}, when: {self: {entry: live}}, pick: {exit: none}, why: A tie.}

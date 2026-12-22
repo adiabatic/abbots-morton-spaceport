@@ -927,3 +927,149 @@ fn a_ligature_of_more_than_two_letters_is_refused() {
     );
     assert!(issue.file.ends_with("qsDay_qsIt.yaml"), "{}", issue.file);
 }
+
+/// ·It with one resolve, beside a ·May whose policy holds a prefer `low` and a contract `tight`.
+fn resolving(against: &str, pick: &str) -> Store {
+    let it = with_policy(&format!(
+        "  resolve:\n  - against: {against}\n    pick: {pick}\n    why: tie.\n"
+    ));
+    let may = MINIMAL_RUNE
+        .replace("qsIt", "qsMay")
+        .replace("0xE670", "0xE665")
+        + "policy:
+  prefer:
+  - {id: keep-low, cell: {exit: baseline}}
+  contract:
+  - {id: pull-back, exit: baseline, by: 1, when: {right: {family: qsDay}}}
+";
+    Store::new(&[("qsIt", &it), ("qsMay", &may)], MINIMAL_REGISTRY)
+}
+
+#[test]
+fn a_resolve_s_pick_names_a_cell() {
+    let low = "{rune: qsMay, id: keep-low}";
+    let spec = resolving(low, "{stance: sole, entry: none, exit: baseline}").spec();
+    assert_eq!(spec.runes.get("qsIt").unwrap().policy.resolve.len(), 1);
+    for (pick, path, message) in [
+        (
+            "{exits: baseline}",
+            "policy.resolve[0].pick.exits",
+            "unknown key 'exits' (closed vocabulary; expected one of ['entry', 'exit', 'stance'])",
+        ),
+        ("{}", "policy.resolve[0].pick", "must have at least 1 keys"),
+        (
+            "{exit: }",
+            "policy.resolve[0].pick.exit",
+            "must be one of ['baseline', 'x-height', 'y6', 'top', 'none'], got None",
+        ),
+    ] {
+        let issues = resolving(low, pick).issues();
+        assert_eq!(issues.len(), 1, "{pick}: {issues:#?}");
+        assert_eq!(
+            (issues[0].path.as_str(), issues[0].message.as_str()),
+            (path, message)
+        );
+        assert!(issues[0].file.ends_with("qsIt.yaml") && issues[0].line.is_some());
+    }
+}
+
+/// ·May of the stances `loop` and `flat` and ·It of `sole`, each with a prefer and the other's resolve against it: ·May's where `held` says so, over a window whose first letter `when` reads the right of.
+fn picking(held: &str, when: &str, stance: &str) -> Vec<(String, String)> {
+    let resolve = |rune: &str| {
+        format!(
+            "  resolve:\n  - {{against: {{rune: {rune}, id: low}}, {when}pick: {{stance: {stance}}}, why: tie.}}\n"
+        )
+    };
+    let prefer = "policy:\n  prefer:\n  - {id: low, cell: {exit: baseline}}\n";
+    let may = MINIMAL_RUNE
+        .replace("qsIt", "qsMay")
+        .replace("0xE670", "0xE665")
+        .replace("stances:\n  sole:", "stances:\n  loop:");
+    let flat = may[may.find("  loop:").unwrap()..].replace("  loop:", "  flat:");
+    let (mut it, mut may) = (
+        format!("{MINIMAL_RUNE}{prefer}"),
+        format!("{may}{flat}{prefer}  order: [loop, flat]\n"),
+    );
+    if held == "qsIt" {
+        it += &resolve("qsMay");
+    } else {
+        may += &resolve("qsIt");
+    }
+    let store = Store::new(&[("qsIt", &it), ("qsMay", &may)], MINIMAL_REGISTRY);
+    let Err(error) = load_spec(&store.inputs()).result else {
+        return Vec::new();
+    };
+    let SpecLoadError::Spec(issues) = error else {
+        panic!("{error:?}");
+    };
+    issues
+        .into_iter()
+        .map(|issue| (issue.path, issue.message))
+        .collect()
+}
+
+#[test]
+fn a_resolve_s_pick_is_a_stance_of_the_first_letter() {
+    const OF_MAY: &str = "qsMay, whose stances are ['loop', 'flat']";
+    const OF_IT: &str = "qsIt, whose stances are ['sole']";
+    let before = |name: &str| format!("when: {{right: {{family: {name}}}}}, ");
+    let except = |name: &str| format!("when: {{right: {{except: [{{family: {name}}}]}}}}, ");
+    // The file that holds the resolve, its `when:`, and the letters its `pick:` may be a cell of.
+    for (held, when, letters) in [
+        ("qsMay", before("qsIt"), vec![OF_MAY]),
+        ("qsMay", before("qsMay"), vec![OF_IT]),
+        ("qsIt", before("qsMay"), vec![OF_IT]),
+        ("qsIt", before("qsIt"), vec![OF_MAY]),
+        ("qsIt", except("qsMay"), vec![OF_MAY]),
+        ("qsIt", except("qsIt"), vec![OF_IT]),
+        ("qsIt", before("[qsMay, qsIt]"), vec![OF_IT, OF_MAY]),
+        ("qsIt", String::new(), vec![OF_IT, OF_MAY]),
+        (
+            "qsMay",
+            "when: {right: {class: can-enter-at-baseline}}, ".to_string(),
+            vec![OF_MAY, OF_IT],
+        ),
+    ] {
+        for (stance, of) in [("flat", OF_MAY), ("sole", OF_IT), ("half", "")] {
+            let issues = picking(held, &when, stance);
+            if letters.contains(&of) {
+                assert_eq!(issues, [], "{held} {when} {stance}");
+                continue;
+            }
+            assert_eq!(
+                issues,
+                [(
+                    "policy.resolve[0].pick.stance".to_string(),
+                    format!(
+                        "stance '{stance}' is no stance of {}: a pick: is the cell of the first of the two letters",
+                        letters.join("; nor of ")
+                    )
+                )],
+                "{held} {when}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_resolve_names_a_prefer_by_its_id() {
+    let pick = "{exit: baseline}";
+    assert_eq!(
+        resolving("{rune: qsMay}", pick)
+            .issue("missing required key 'id'")
+            .path,
+        "policy.resolve[0].against.id"
+    );
+    let contract = resolving("{rune: qsMay, id: pull-back}", pick).issue("names qsMay's contract");
+    assert_eq!(contract.path, "policy.resolve[0].against.id");
+    assert_eq!(
+        contract.message,
+        "resolve's against: names qsMay's contract record 'pull-back', and a resolve settles only a conflict between two prefers: name the prefer that conflicts"
+    );
+    assert_eq!(
+        resolving("{rune: qsMay, id: keep-lower}", pick)
+            .issue("has no record with id 'keep-lower'")
+            .path,
+        "policy.resolve[0]"
+    );
+}

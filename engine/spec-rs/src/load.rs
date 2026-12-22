@@ -461,7 +461,7 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
     let runes = resolve::inherit_ligature_outgoing(&runes, &context_by_rune);
     stop(&issues)?;
     let runes = resolve::expand_ligature_lefts(runes, &by_trailing);
-    check_resolve_targets(&runes, &context_by_rune);
+    check_resolve_targets(&runes, &context_by_rune, &classes);
     stop(&issues)?;
     flag_duplicate_groups(&runes, warnings);
     let (kern_glyphs, kern_groups) = kern::load_kern_glyphs(
@@ -1145,8 +1145,12 @@ fn build_rune(
     }
 }
 
-/// The resolves' `against:` checks: the target rune exists, and holds a record with the named id.
-fn check_resolve_targets(runes: &OrderedMap<Rune>, contexts: &OrderedMap<&FileContext>) {
+/// The resolves' checks that read the `against:` rune: it exists, it holds a prefer with the named id, and `pick:` names a stance of the letter it picks a cell of ([`picked_letters`]).
+fn check_resolve_targets(
+    runes: &OrderedMap<Rune>,
+    contexts: &OrderedMap<&FileContext>,
+    classes: &OrderedMap<BTreeSet<String>>,
+) {
     for (name, rune) in runes.iter() {
         for record in &rune.policy.resolve {
             let Some((target_name, target_id)) = &record.against else {
@@ -1169,25 +1173,109 @@ fn check_resolve_targets(runes: &OrderedMap<Rune>, contexts: &OrderedMap<&FileCo
                 );
                 continue;
             };
-            if let Some(target_id) = target_id {
-                let known = ["refuse", "prefer", "extend", "contract", "resolve"]
-                    .iter()
-                    .any(|kind| {
-                        target
-                            .policy
-                            .records(kind)
-                            .iter()
-                            .any(|other| other.id.as_deref() == Some(target_id))
-                    });
-                if !known {
+            let pick = record.pick.iter().flatten();
+            if let Some(stance) = pick
+                .filter(|(key, _)| key == "stance")
+                .find_map(|(_, value)| value.as_str())
+            {
+                let letters = picked_letters(rune, target, record, classes);
+                if !letters.iter().any(|rune| rune.stances.contains_key(stance)) {
+                    let known: Vec<String> = letters
+                        .iter()
+                        .map(|rune| {
+                            let stances: Vec<&str> = rune.stances.keys().collect();
+                            format!(
+                                "{}, whose stances are {}",
+                                rune.name,
+                                str_list_repr(&stances)
+                            )
+                        })
+                        .collect();
                     context.error(
-                        &path,
-                        format!("resolve's against: names no record — {target_name} has no record with id {}", str_repr(target_id)),
+                        &format!("{path}.pick.stance"),
+                        format!(
+                            "stance {} is no stance of {}: a pick: is the cell of the first of the two letters",
+                            str_repr(stance),
+                            known.join("; nor of ")
+                        ),
                     );
                 }
             }
+            let Some(target_id) = target_id else {
+                continue;
+            };
+            let kind = ["prefer", "refuse", "extend", "contract", "resolve"]
+                .into_iter()
+                .find(|kind| {
+                    target
+                        .policy
+                        .records(kind)
+                        .iter()
+                        .any(|other| other.id.as_deref() == Some(target_id))
+                });
+            match kind {
+                Some("prefer") => {}
+                Some(kind) => context.error(
+                    &format!("{path}.against.id"),
+                    format!("resolve's against: names {target_name}'s {kind} record {}, and a resolve settles only a conflict between two prefers: name the prefer that conflicts", str_repr(target_id)),
+                ),
+                None => context.error(
+                    &path,
+                    format!("resolve's against: names no record — {target_name} has no record with id {}", str_repr(target_id)),
+                ),
+            }
         }
     }
+}
+
+/// The runes whose cell the resolve's `pick:` may be. The kernel (`Engine::apply_resolution`) reads a resolve's `when:` and its `pick:` from the first of the two letters, whichever letter's file holds it: this rune is the first where the `right:` condition can be the `against:` rune, and the `against:` rune is the first where it can be this one. A condition that can be both, or neither, leaves both.
+fn picked_letters<'a>(
+    rune: &'a Rune,
+    target: &'a Rune,
+    record: &PolicyRecord,
+    classes: &OrderedMap<BTreeSet<String>>,
+) -> Vec<&'a Rune> {
+    if rune.name == target.name {
+        return vec![rune];
+    }
+    let follows = |follower: &Rune| {
+        let right = record.when.right.as_ref();
+        right.is_none_or(|right| may_be(right, &follower.name, rune, classes))
+    };
+    match (follows(target), follows(rune)) {
+        (true, false) => vec![rune],
+        (false, true) => vec![target],
+        _ => vec![rune, target],
+    }
+}
+
+/// Whether a right condition of `owner`'s may match the letter `name`, by its families, its classes and the `except:` entries that name nothing but letters.
+fn may_be(
+    condition: &Condition,
+    name: &str,
+    owner: &Rune,
+    classes: &OrderedMap<BTreeSet<String>>,
+) -> bool {
+    let named = |condition: &Condition| {
+        (condition.family.is_empty() || condition.family.iter().any(|family| family == name))
+            && condition.klass.iter().all(|class| {
+                let members = classes.get(class);
+                let members = members.or_else(|| owner.policy.groups.get(class));
+                members.is_none_or(|members| members.contains(name))
+            })
+    };
+    let only_letters = |atom: &Condition| {
+        atom.stroke.is_none()
+            && atom.is_token.is_none()
+            && atom.except.is_empty()
+            && atom.then.is_none()
+    };
+    condition.is_token.is_none()
+        && named(condition)
+        && !condition
+            .except
+            .iter()
+            .any(|atom| only_letters(atom) && named(atom))
 }
 
 /// A warning for each membership two rune-local groups share.

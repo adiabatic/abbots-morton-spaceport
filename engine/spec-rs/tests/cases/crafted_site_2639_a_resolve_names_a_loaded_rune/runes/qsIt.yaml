@@ -14,4 +14,4 @@ stances:
         baseline: {x: 1, unjoined: safe}
 policy:
   resolve:
-  - {against: {rune: qsMay}, pick: {exit: none}, why: A tie.}
+  - {against: {rune: qsMay, id: keep-low}, pick: {exit: none}, why: A tie.}

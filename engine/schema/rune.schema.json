@@ -285,6 +285,17 @@
         "exit": {"$ref": "#/$defs/heightOrNone"}
       }
     },
+    "pickPattern": {
+      "description": "The cell that wins, always one of the first of the two letters, whichever letter's file holds the resolve: its `stance`, its `entry` height, its `exit` height, or several of them. `none` is a side left unjoined.\n\nExample: `{exit: baseline}` keeps the first letter's baseline exit.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "stance": {"$ref": "#/$defs/motionName", "description": "A stance of the first of the two letters: this rune's where its prefer is the first letter's, and the `against` rune's where this rune is the second letter."},
+        "entry": {"$ref": "#/$defs/heightOrNone"},
+        "exit": {"$ref": "#/$defs/heightOrNone"}
+      }
+    },
     "extendRecord": {
       "description": "Lengthen one side of this stance's junction stroke when the join matches — the inverse of `contract`.\n\nName the side and height with `entry` (left) or `exit` (right) plus a height, then `by: N` to add N pixels: the stroke widens at that row and the neighbor slides over, so the connecting stroke gains N pixels of ink.\n\n`when:` gates which joins get it. Left-side records can read the settled neighbor's `stance` and `joined_at`; right-side ones can't.\n\nThe most specific extend record wins, and a matching `contract` on the same side applies too, taking its pixels off the extended stroke. Only one side of a junction is ever extended: when the left letter's exit is extended, the right letter's entry extension is dropped.\n\n`ok: [lo, hi]` is the range of extension the build's junction check accepts (defaults to `[by, by]`). `bind` swaps in one of this stance's own `bitmaps` as the bitmap the extension is applied to, for a reach that changes more than the connector row; `by` still lengthens the connector on top of it, so one bound bitmap serves every amount.\n\nExample: ·May adds a pixel of x-height exit toward ·Day, ·Fee, ·Jay, ·Roe, ·It, ·Day+Utter, and ·Jay+Utter — `{exit: x-height, by: 1, ok: [1, 1], when: {right: {family: [qsDay, qsDay_qsUtter, qsFee, qsJay, qsJay_qsUtter, qsRoe, qsIt]}}}` — and a separate `by: 2` record reaches ·J'ai and ·J'ai+Utter.",
       "type": "object",
@@ -352,7 +363,7 @@
       }
     },
     "resolveRecord": {
-      "description": "A recorded tie-break for a conflict between the prefers of two neighboring letters.\n\nWhen a prefer on this rune and a prefer on the letter at the other side of one junction demand different outcomes, the build stops with an E-INCOMPARABLE error whose message ends in a resolve ready to paste here. `against` names the other letter's rune and the `id` of its prefer, `when:` narrows the windows the resolve covers, and `pick` names the winner. A resolve on either rune settles the conflict. Its `when:` can't read `self:`, because the build consults a resolve before it chooses any cell at this position. Where the letter is doubled, both prefers are this rune's, and the first letter's resolve settles it: `against` names this rune and the `id` of the second letter's prefer.\n\n`why:` is required, since a resolve is a judgment call.\n\nA resolve settles no other conflict. Two prefers of one letter raise E-AMBIGUOUS, and two extend records or two contract records on one rune raise E-INCOMPARABLE, when they match one window, demand different things, and neither is more specific. For those, edit the records instead: narrow one record's `when:` so the conditions nest or no longer overlap, make the records demand the same thing, or remove one. A resolve can itself raise E-INCOMPARABLE, when two matching resolves pick differently or a matching resolve's `pick` leaves no surviving candidate; edit the resolves then.\n\nExample: ·Tea+Oy keeps its baseline exit before ·It·No, over ·It's `withhold-before-no-after-oy` prefer — `{against: {rune: qsIt, id: withhold-before-no-after-oy}, when: {right: {family: qsIt, then: {family: qsNo}}}, pick: {exit: baseline}}`.",
+      "description": "A recorded tie-break for a conflict between the prefers of two neighboring letters.\n\nWhen a prefer on this rune and a prefer on the letter at the other side of one junction demand different outcomes, the build stops with an E-INCOMPARABLE error whose message ends in a resolve ready to paste here. `against` names the other letter's rune and the `id` of its prefer, `when:` narrows the windows the resolve covers, and `pick` names the winner. A resolve on either rune settles the conflict, and both keys read from the first letter whichever rune that is: in the second letter's file, `when: {right: …}` is about this letter and `pick` is a cell of the `against` rune. Its `when:` can't read `self:`, because the build consults a resolve before it chooses any cell at this position. Where the letter is doubled, both prefers are this rune's, and the first letter's resolve settles it: `against` names this rune and the `id` of the second letter's prefer.\n\n`why:` is required, since a resolve is a judgment call.\n\nA resolve settles no other conflict. Two prefers of one letter raise E-AMBIGUOUS, and two extend records or two contract records on one rune raise E-INCOMPARABLE, when they match one window, demand different things, and neither is more specific. For those, edit the records instead: narrow one record's `when:` so the conditions nest or no longer overlap, make the records demand the same thing, or remove one. A resolve can itself raise E-INCOMPARABLE, when two matching resolves pick differently or a matching resolve's `pick` leaves no surviving candidate; edit the resolves then.\n\nExample: ·Tea+Oy keeps its baseline exit before ·It·No, over ·It's `withhold-before-no-after-oy` prefer — `{against: {rune: qsIt, id: withhold-before-no-after-oy}, when: {right: {family: qsIt, then: {family: qsNo}}}, pick: {exit: baseline}}`.",
       "type": "object",
       "additionalProperties": false,
       "required": ["pick", "why"],
@@ -361,15 +372,15 @@
         "against": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["rune"],
+          "required": ["rune", "id"],
           "properties": {
-            "rune": {"$ref": "#/$defs/familyName"},
-            "id": {"type": "string"}
+            "rune": {"$ref": "#/$defs/familyName", "description": "The other letter's rune, or this one where the letter is doubled."},
+            "id": {"$ref": "#/$defs/recordId", "description": "The `id` of that rune's `prefer` record. A record of another kind is refused: only two prefers conflict."}
           }
         },
         "at": {"$ref": "#/$defs/whenWindowDecidable", "description": "A resolve form the build does not load: a resolve with `at:` stops the build with a load error.\n\nName the other letter's prefer with `against:` instead."},
         "when": {"$ref": "#/$defs/when"},
-        "pick": {"type": "object"},
+        "pick": {"$ref": "#/$defs/pickPattern"},
         "why": {"type": "string"}
       }
     },
