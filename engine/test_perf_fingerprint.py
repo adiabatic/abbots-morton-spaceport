@@ -121,7 +121,7 @@ def test_windows_rows_held_as_a_base_and_segments_fingerprint_as_their_folded_fo
     tmp_path, monkeypatch, capsys
 ):
     """A tree whose windows rows are a base and segments fingerprints as the tree a from-scratch build of the same tables leaves, so the bar's `tables` block reads the same across any segment or fold. A configuration with a head is hashed as its materialized rows stream (`table.materialized_table_digest`), with no `Window` row built, to the `table_digest` of the table those rows read into. A head whose recorded digest is not the one its materialized rows give stops the fingerprint naming the configuration, and the script exits 1 without writing its document."""
-    from engine.pipeline import conform, fingerprint, fixtures, spec_load, table_build_exec
+    from engine.pipeline import conform, every_set, fingerprint, fixtures, spec_load, table_build_exec
     from engine.pipeline import table as table_module, table_build_exec
 
     spec = fixtures.mini_spec()
@@ -134,8 +134,8 @@ def test_windows_rows_held_as_a_base_and_segments_fingerprint_as_their_folded_fo
     with monkeypatch.context() as streaming:
         streaming.setattr(table_module, "read_materialized_windows", None)
         digests = pf.table_digests(held, table_module)
-    assert sorted(digests) == sorted(conform.SETTLEMENT_CONFIGS)
-    for config in conform.SETTLEMENT_CONFIGS:
+    assert sorted(digests) == sorted(every_set.tables(conform.SETTLEMENT_CONFIGS))
+    for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
         _, decision = table_module.read_materialized_windows(held, config, sha256=True)
         joins = table_module.read_join_tsv(held / f"joins-{config}.tsv")
         assert digests[config] == table_module.table_digest(decision, joins), config

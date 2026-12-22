@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from engine.pipeline import after_tables_exec, conform, run_build, table_build_exec
+from engine.pipeline import after_tables_exec, conform, every_set, run_build, table_build_exec
 from engine.review import snapshot
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.tools import scratch_build
@@ -97,7 +97,7 @@ def test_a_scratch_build_leaves_what_a_build_leaves(tmp_path, configs):
     assert summary == json.loads((out / after_tables_exec.PIPELINE_SUMMARY).read_text())
     assert summary["configs"] == configs
     assert sorted(path.name for path in out.glob("settlement-*.tsv")) == sorted(
-        f"settlement-{config}.tsv" for config in configs
+        f"settlement-{name}.tsv" for name in every_set.tables(configs)
     )
     for name in (after_tables_exec.REGULAR_FONT, after_tables_exec.BOLD_FONT, after_tables_exec.FEA_FILE):
         assert (out / name).stat().st_size > 0

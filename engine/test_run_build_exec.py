@@ -317,6 +317,13 @@ def decoded(document: object) -> run_build_exec.Answer:
     return run_build_exec.decode_answer(f"{json.dumps(document)}\n".encode(), Path("/build"))
 
 
+@pytest.fixture
+def configurations_alone(monkeypatch):
+    """A build that makes the settlement configurations' tables and not `every-set`, whatever `every_set.ASKED` is."""
+    monkeypatch.setattr(every_set, "ASKED", False)
+
+
+@pytest.mark.usefixtures("configurations_alone")
 def test_a_runs_answer_is_taken_passed_or_red():
     """A pass has its summary and its record to settle. A red has its stage and message; it is a finding when it names a class, whose name goes before the message for the classes whose messages do not say what refused."""
     passed = decoded(run_answer())
@@ -384,6 +391,7 @@ def test_a_runs_answer_is_taken_passed_or_red():
         [],
     ],
 )
+@pytest.mark.usefixtures("configurations_alone")
 def test_an_answer_of_another_form_is_refused(answer):
     with pytest.raises(run_build_exec.RunBuildError):
         decoded(answer)
@@ -399,6 +407,7 @@ def test_an_answer_of_another_form_is_refused(answer):
     ],
     ids=["a field twice", "not UTF-8", "no line", "two lines"],
 )
+@pytest.mark.usefixtures("configurations_alone")
 def test_an_answer_that_is_not_one_line_of_plain_json_is_refused(written, instead):
     """A field given twice would hide its first value, and text that is not UTF-8 is not what the binary wrote."""
     text = f"{json.dumps(run_answer())}\n".encode()
@@ -430,6 +439,7 @@ def request_over_the_mini(monkeypatch, tmp_path):
     return written
 
 
+@pytest.mark.usefixtures("configurations_alone")
 def test_a_run_with_no_answer_raises_and_says_how_it_ended(stand_in, request_over_the_mini, tmp_path):
     """An exit of 1, a panic's 101, a stop's 128 and its number, a kill, an exit of 0 with no answer, and one with an answer and an error message. A run that answers gets the allocator environment of the kernel's verbs."""
     request = request_over_the_mini()
@@ -535,8 +545,8 @@ class TestWidths:
     def test_the_request_states_the_widths(self, request_over_the_mini):
         request = request_over_the_mini(kernel_threads=1, replay_width=2, scratch_beside_default=1)
         assert (request["tables"]["threads"], request["tables"]["scratch_beside_default"]) == (1, 1)
-        count = len(conform.SETTLEMENT_CONFIGS)
-        assert request["gates"]["threads"] == {"replay": 2, "witnesses": count, "walks": count}
+        tables = len(every_set.tables(conform.SETTLEMENT_CONFIGS))
+        assert request["gates"]["threads"] == {"replay": 2, "witnesses": tables, "walks": tables}
 
 
 def _files(directory: Path) -> dict[str, bytes]:
@@ -645,11 +655,11 @@ class TestTheRealBinaries:
         assert table.read_windows_head(directory, "default")[0] == "stamp"
 
 
+@pytest.mark.usefixtures("configurations_alone")
 class TestTheTableThatIsNoConfiguration:
     """`every_set`: nothing of it is in a request or an answer until `every_set.ASKED` is on, and then all of it is, and an answer that does not say what was asked is refused either way."""
 
     def test_no_request_names_it_while_it_is_not_asked_for(self, request_over_the_mini):
-        assert every_set.ASKED is False
         assert "every" not in json.dumps(request_over_the_mini())
         with pytest.raises(run_build_exec.RunBuildError, match="answered that it shipped 'every-set'"):
             decoded(run_answer(ships=every_set.TABLE))

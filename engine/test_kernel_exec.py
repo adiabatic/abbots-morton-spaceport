@@ -1225,7 +1225,7 @@ class TestTheKernelInvocation:
         """The digests returned by `table_build_exec.build_tables` and the deep-class tokens in every configuration match Python's independent `hashlib` contracts. The returned tables hold only their heads, so the digest comparison reads each synthetic build's retained windows to include every row the crate hashes."""
         tables, digests = table_build_exec.build_tables(SPEC, tmp_path, inputs=STAMP)
         assert list(tables) == list(conform.SETTLEMENT_CONFIGS)
-        assert list(digests) == list(conform.SETTLEMENT_CONFIGS)
+        assert list(digests) == every_set.tables(conform.SETTLEMENT_CONFIGS)
         assert any(head.deep_classes for head, _joins in tables.values())
         for config, (_head, joins) in tables.items():
             stamp, decision = table_module.read_materialized_windows(tmp_path, config)
@@ -1240,7 +1240,7 @@ class TestTheKernelInvocation:
         monkeypatch.chdir(tmp_path)
         tables, digests = table_build_exec.build_tables(SPEC)
         assert list(tables) == list(conform.SETTLEMENT_CONFIGS)
-        assert list(digests) == list(conform.SETTLEMENT_CONFIGS)
+        assert list(digests) == every_set.tables(conform.SETTLEMENT_CONFIGS)
         assert all(decision.rules and joins.rows for decision, joins in tables.values())
         assert not sorted(tmp_path.iterdir())
 
@@ -1711,6 +1711,13 @@ class TestTheStructureStamp:
         assert run_build.memo_structure_stamp(SPEC) != base
 
 
+@pytest.fixture
+def configurations_alone(monkeypatch):
+    """A build that makes the settlement configurations' tables and not `every-set`, whatever `every_set.ASKED` is."""
+    monkeypatch.setattr(every_set, "ASKED", False)
+
+
+@pytest.mark.usefixtures("configurations_alone")
 class TestTheMemoryDerivedThreadDefault:
     """The default table-build width is the widest width, up to the configuration count, whose `table_build_booking_bytes` fits the machine's memory less the OS reserve: the configuration count when the whole wave fits, and otherwise the memory less `DEFAULT_MEMO_BYTES` and one `PARKED_FOLD_BYTES` per configuration, divided by `DELTA_SLOT_BYTES` and capped at the delta count. Its value depends on the machine running the suite, so these tests pass invented totals through the `total_bytes` keyword of `kernel_threads_default` and `replay_threads_default`, with the settlement set's configuration count."""
 

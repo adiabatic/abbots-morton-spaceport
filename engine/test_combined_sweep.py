@@ -11,6 +11,7 @@ from engine.pipeline import (
     conform,
     emit_gpos,
     emit_gsub,
+    every_set,
     fixtures,
     glyph_chain_exec,
     kernel_exec,
@@ -100,7 +101,13 @@ def diverging(answer: sweep_run_exec.Answer) -> dict[str, dict[str, int]]:
     }
 
 
-@pytest.mark.usefixtures("one_driver")
+@pytest.fixture
+def configurations_alone(monkeypatch):
+    """A build that makes the settlement configurations' tables and not `every-set`, whatever `every_set.ASKED` is."""
+    monkeypatch.setattr(every_set, "ASKED", False)
+
+
+@pytest.mark.usefixtures("one_driver", "configurations_alone")
 class TestTheConformSweep:
     """gate:conform's sweep over the two fonts, each unit a `sweep-font` process of the driver's."""
 

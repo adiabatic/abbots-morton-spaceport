@@ -13,6 +13,7 @@ import pytest
 
 from engine.pipeline import (
     conform,
+    every_set,
     fixtures,
     kernel_exec,
     output_sink,
@@ -259,8 +260,8 @@ class TestFingerprintGuard:
     def stamped(self, build_a, tmp_path):
         source, _tables, _digests = build_a
 
-        def write(inputs, configs=conform.SETTLEMENT_CONFIGS, *, commit=True):
-            for config in configs:
+        def write(inputs, configs=None, *, commit=True):
+            for config in every_set.tables(conform.SETTLEMENT_CONFIGS) if configs is None else configs:
                 restamp(source, tmp_path, config, inputs, commit=commit)
             return tmp_path
 
@@ -315,7 +316,7 @@ class TestBuildStageHandoff:
     def test_a_stamped_build_serializes_every_settlement_configuration_and_keeps_none(self, build_a):
         out_dir, tables, digests = build_a
         assert list(tables) == list(conform.SETTLEMENT_CONFIGS)
-        assert list(digests) == list(conform.SETTLEMENT_CONFIGS)
+        assert list(digests) == every_set.tables(conform.SETTLEMENT_CONFIGS)
         for config, (decision, joins) in tables.items():
             assert decision.transitions == ()
             assert decision.rules
@@ -421,8 +422,8 @@ class TestTheSegments:
             head = _head(out_dir, config)
             (segment,) = head.segments
             assert segment.rows_bytes > head.base.rows_bytes, config
-        first, *rest = conform.SETTLEMENT_CONFIGS
-        before = {config: _materialized(out_dir, config) for config in conform.SETTLEMENT_CONFIGS}
+        first, *rest = every_set.tables(conform.SETTLEMENT_CONFIGS)
+        before = {config: _materialized(out_dir, config) for config in (first, *rest)}
         table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
         output = capsys.readouterr().out
         assert f"pack_windows[{first}]" in output and "wrote=base reason=fold" in output
@@ -454,9 +455,9 @@ class TestTheSegments:
         capsys.readouterr()
         table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
         output = capsys.readouterr().out
-        configs = len(conform.SETTLEMENT_CONFIGS)
-        assert f"segment_routes=0 base_routes={configs}" in output
-        assert output.count("wrote=base reason=first") == configs
+        tables = len(every_set.tables(conform.SETTLEMENT_CONFIGS))
+        assert f"segment_routes=0 base_routes={tables}" in output
+        assert output.count("wrote=base reason=first") == tables
         for config in conform.SETTLEMENT_CONFIGS:
             single = out_dir / table_module.windows_output(config)
             assert (single.read_bytes(), single.stat().st_ino, single.stat().st_mtime_ns) == singles[config]

@@ -27,6 +27,7 @@ from engine.pipeline import (
     compile_exec,
     conform,
     defects,
+    every_set,
     fixtures,
     glyph_chain_exec,
     kern,
@@ -179,9 +180,9 @@ def test_a_run_prints_its_lines_and_answers_its_summary(build, tmp_path):
 
 
 def _bucket_fewer(build: Path, directory: Path) -> Path:
-    """The build's tables under `directory`, with the last configuration's head a rule bucket short, stamped as a committed one."""
+    """The build's tables under `directory`, with the head of the last one, which is `every-set` where a build makes it, a rule bucket short, stamped as a committed one."""
     shutil.copytree(build, directory)
-    head_path = table_module.windows_head_path(directory, CONFIGS[-1])
+    head_path = table_module.windows_head_path(directory, every_set.tables(CONFIGS)[-1])
     head = json.loads(head_path.read_text())
     stamp = head["stamps"][table_module.HEAD_FILE_STAMP]
     head_file = directory / stamp["name"]
