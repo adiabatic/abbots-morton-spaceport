@@ -15,6 +15,7 @@
 //! - `ams-build table-gates <request> [--timings]` runs the checks a build makes of its tables alone: the string replay, the rule witnesses and the shipped-order walks, each in processes of the kernel, writes their summaries beside the tables and answers on stdout. `ams-build table-gates --plan <request>` answers which texts the replay would walk and runs nothing ([`table_gates`], whose docs give the request, the run, the lines, the answers and the errors). `engine/tools/table_gates_parity.py` holds it and the next to the Python, which a build still runs.
 //! - `ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]` checks that each ligature stance keeps its trailing component's outgoing joins, over the declarations in the rune files, and answers on stdout ([`outgoing`]).
 //! - `ams-build run <request>` makes a whole build in this one process: the outgoing check, the tables or their reuse, and beside each other the checks of the tables alone and everything `after-tables` makes and reads back, with the shipped order handed from one to the other in memory; and answers one JSON line with the first red in the serial order, the pipeline summary and the record to settle ([`run_build`]'s module docs).
+//! - `ams-build check-sets <spec> <derived spec>` checks the spec the table for every combination of the stylistic sets is built over, in which each state of a letter's sets is a letter of its own, against the spec it was derived from, and answers with one line naming the sets and the letters they change ([`set_projection`], whose docs give what is proved). A fault exits 1 with every fault on a line of its own. No build runs it.
 //!
 //! No subcommand has a help flag: `-h` and `--help` are unknown flags, as they are for the kernel's and the sweep's binaries.
 //!
@@ -79,6 +80,7 @@ mod readback_gpos;
 mod readback_intent;
 mod readback_settle;
 mod run_build;
+mod set_projection;
 mod settle;
 mod surface;
 mod sweep_facts;
@@ -96,7 +98,7 @@ use ams_kernel::index::SpecIndex;
 
 use crate::settle::{Modes, Request, Settler};
 
-const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>";
+const USAGE: &str = "usage: ams-build explain <spec> <sequence>... [--features a,b | --features=a,b]... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build probe <spec> <window>... [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-build glyph-chain <spec> <request> [--timings]\n       ams-build readback <request>\n       ams-build compile <request> [--timings]\n       ams-build kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--kern-request]\n       ams-build after-tables <spec> <request> [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-build build-tables <request> [--timings]\n       ams-build build-tables --settle <request>\n       ams-build table-gates <request> [--timings]\n       ams-build table-gates --plan <request>\n       ams-build ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams-build run <request>\n       ams-build check-sets <spec> <derived spec>";
 
 /// How a run ends: an answer on stdout, a usage mistake with the line that names it if any, or an error with its message.
 enum Failure {
@@ -133,6 +135,11 @@ fn main() -> ExitCode {
                 }
             };
         }
+        "check-sets" => match (rest.iter().find(|argument| argument.starts_with('-')), rest) {
+            (Some(flag), _) => Err(unknown_flag(flag)),
+            (None, [original, derived]) => run_check_sets(original, derived),
+            (None, _) => Err(Failure::Usage(None)),
+        },
         "kern-inventory" => return kern_inventory::main(rest),
         "after-tables" => return after_tables::main(rest),
         "build-tables" => return table_build::main(rest).unwrap_or_else(usage),
@@ -337,6 +344,14 @@ fn run_probe(plan: &ProbePlan<'_>) -> Result<String, Failure> {
         out.push_str(&probe::render_window(&index, window, reports));
     }
     Ok(out)
+}
+
+/// Checks the spec derived for every combination of the sets against the original one, and answers what it was checked over.
+fn run_check_sets(original: &str, derived: &str) -> Result<String, Failure> {
+    match set_projection::check(&read_index(original)?, &read_index(derived)?) {
+        Ok(passed) => Ok(format!("{passed}\n")),
+        Err(faults) => Err(Failure::Error(faults.to_string())),
+    }
 }
 
 /// What `glyph-chain` was asked for.

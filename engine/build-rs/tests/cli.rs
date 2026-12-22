@@ -154,6 +154,44 @@ fn probe_writes_one_block_per_window() {
     assert_eq!(answer(&["probe", &spec, "e665:e652"]), expected);
 }
 
+/// `check-sets` answers one line for a derived spec that gives back the original, and exits 1 with every fault on a line of its own, and nothing on stdout, for one that does not; a missing dump, a flag and a third path are the mistakes every subcommand has.
+#[test]
+fn check_sets_answers_or_lists_every_fault() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/check-sets")
+            .join(name)
+            .to_str()
+            .expect("the checkout's path is Unicode")
+            .to_owned()
+    };
+    let (original, derived) = (fixture("original.json"), fixture("derived.json"));
+    assert_eq!(
+        answer(&["check-sets", &original, &derived]),
+        "all 16 combinations of ss03, ss04, ss05 and ss07 give back the original spec; the sets change ·It, ·Owe and ·Tea\n"
+    );
+    let output = run(&["check-sets", &original, &original]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.starts_with("ams-build: the spec derived for every combination of the sets does not say what the rune files say ("),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("\n  ·Owe: the copy with ss07 on is missing, so no text with those sets can be spelled\n"),
+        "{stderr}"
+    );
+    for (line, code) in [
+        (vec!["check-sets", original.as_str()], 2),
+        (vec!["check-sets", &original, &derived, &derived], 2),
+        (vec!["check-sets", &original, &derived, "--timings"], 2),
+        (vec!["check-sets", &original, "missing.json"], 1),
+    ] {
+        assert_eq!(run(&line).status.code(), Some(code), "{line:?}");
+    }
+}
+
 /// The configurations the probe walks, in the order it writes them.
 const CONFIGS: [&str; 7] = [
     "default",
