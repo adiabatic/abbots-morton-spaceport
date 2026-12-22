@@ -55,6 +55,36 @@ function applyFontSmoothing(el, fontStack) {
   el.style.setProperty('--font-smooth', pixel ? 'never' : 'auto');
 }
 
+const QUIKSCRIPT_LETTER = /[\uE650-\uE67F]/u;
+const ORDINARY_LETTER = /\p{L}/u;
+// From one Quikscript letter to the last one before a letter of another script, with the marks that touch either end.
+const QUIKSCRIPT_RUN = /[^\p{L}\s]*[\uE650-\uE67F](?:[^\p{L}]*[\uE650-\uE67F])*[^\p{L}\s]*/gu;
+
+// Puts all the Quikscript under `element` in the class `quikscript`, so a page can style it apart from the prose around it. An element with no letter of another script takes the class whole, its punctuation and digits with it, and each run of Quikscript amid such letters gets a span of its own. Quikscript is in the Private Use Area, so `\p{L}` matches none of it.
+export function markQuikscript(element) {
+  const text = element.textContent;
+  if (!QUIKSCRIPT_LETTER.test(text)) return;
+  if (!ORDINARY_LETTER.test(text)) {
+    element.classList.add('quikscript');
+    return;
+  }
+  for (const node of [...element.childNodes]) {
+    if (node.nodeType === 1) markQuikscript(node);
+    else if (node.nodeType === 3 && QUIKSCRIPT_LETTER.test(node.textContent)) {
+      const parts = [];
+      let end = 0;
+      for (const run of node.textContent.matchAll(QUIKSCRIPT_RUN)) {
+        const span = document.createElement('span');
+        span.className = 'quikscript';
+        span.textContent = run[0];
+        parts.push(node.textContent.slice(end, run.index), span);
+        end = run.index + run[0].length;
+      }
+      node.replaceWith(...parts, node.textContent.slice(end));
+    }
+  }
+}
+
 export function initToggles(opts = {}) {
   const fontOrderToggle = opts.fontOrderToggle && document.getElementById(opts.fontOrderToggle);
   const fontToggle = opts.fontToggle && document.getElementById(opts.fontToggle);

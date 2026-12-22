@@ -76,6 +76,11 @@
         }
       }
 
+      /* The weight button is for the Quikscript, so the prose around it stays Regular (`markQuikscript` in shared.js). */
+      .quikscript {
+        font-weight: var(--font-weight, 400);
+      }
+
       .uppercase {
         text-transform: uppercase;
       }
@@ -216,8 +221,10 @@
       }
     </style>
     <script type="module">
-      import { initToggles } from "./shared.js";
+      import { initToggles, markQuikscript } from "./shared.js";
       import { initGearMenu } from "./gear-menu.js";
+
+      markQuikscript(document.body);
 
       initToggles({
         sizeToggle: "size-toggle",

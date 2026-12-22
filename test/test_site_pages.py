@@ -62,3 +62,39 @@ def test_every_stylistic_set_a_page_names_is_one_its_css_turns_on():
         assert applied is not None, page.name
         assert re.findall(r'"ss(\d+)" var\(--ss(\d+), 0\)', applied[1]) == switches, page.name
     assert users
+
+
+def test_the_manuals_weight_button_covers_all_its_quikscript_and_none_of_its_prose():
+    """The page gives `.quikscript` the weight the button sets. Every Quikscript letter sits in it, no letter of another script does, and marking the letters changes no text."""
+    css = (SITE / "the-manual.html").read_text()
+    assert re.search(r"\.quikscript \{\s*font-weight: var\(--font-weight, 400\);\s*\}", css)
+    run_in_node("""
+        const { document, $ } = openTab('the-manual.html');
+        let marked = 0;
+        const walk = (node, inside) => {
+          if (node.nodeType === 3) {
+            const [quikscript, other] = [/[\\uE650-\\uE67F]/u, /\\p{L}/u].map((letter) => letter.test(node.textContent));
+            assert.ok(!quikscript || inside, `outside the class: ${node.textContent}`);
+            assert.ok(!other || !inside, `prose in the class: ${node.textContent}`);
+            marked += quikscript;
+          } else for (const child of node.childNodes) walk(child, inside || node.classList.contains('quikscript'));
+        };
+        walk(document.body, false);
+        assert.ok(marked > 100);
+        $('#weight-toggle').click();
+        assert.equal(document.documentElement.style['--font-weight'], '700');
+    """)
+
+
+def test_marking_quikscript_keeps_the_text_and_the_marks_that_touch_it():
+    run_in_node("""
+        const { markQuikscript } = await import('./site/shared.js');
+        const { document } = openTab('exotics.html');
+        globalThis.document = document;
+        const p = document.createElement('p');
+        const text = 'We write \u2018\ue650\ufe00 \u00b7\ue651\u2019, or 3 \ue652.';
+        p.textContent = text;
+        markQuikscript(p);
+        assert.equal(p.textContent, text);
+        assert.deepEqual(p.children.map((span) => span.textContent), ['\u2018\ue650\ufe00 \u00b7\ue651\u2019,', '\ue652.']);
+    """)
