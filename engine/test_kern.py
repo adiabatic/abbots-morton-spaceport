@@ -25,7 +25,15 @@ from engine.pipeline import (
     spec_load,
     surface,
 )
-from engine.pipeline.model import CellId, KernBlock, KernFollower, KernRecord, ResolvedSpec, ss10_copy_name
+from engine.pipeline.model import (
+    CellId,
+    KernBlock,
+    KernFollower,
+    KernRecord,
+    Provenance,
+    ResolvedSpec,
+    ss10_copy_name,
+)
 from engine.pipeline.settle import cell_label
 from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
 
@@ -1219,7 +1227,16 @@ class TestRecordsBuiltByHand:
 
     def test_deciders_sort_by_their_text(self, tmp_path):
         """A facing pair's deciders sort by their text, so `kern[10]` comes before `kern[2]`."""
-        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1} for _ in range(11)]})
+        records = tuple(
+            KernRecord(
+                rune="qsIt",
+                right=KernFollower(family=("qsTea",)),
+                by=-1,
+                provenance=Provenance("runes/qsIt.yaml", f"kern[{index}]"),
+            )
+            for index in range(11)
+        )
+        spec = with_records(load(tmp_path), "qsIt", records)
         (pair,) = resolve(spec, breaks((IT, TEA_FULL))).pairs
         assert [str(decider).rsplit(":", 1)[1] for decider in pair.deciders] == [
             "kern[0]",

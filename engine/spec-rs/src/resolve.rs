@@ -449,12 +449,13 @@ pub fn expanded_family(family: &[String], by_trailing: &OrderedMap<Vec<String>>)
     expanded
 }
 
-/// Each rune-local group's member families.
+/// Each rune-local group's member families. A `minus:` that takes out no member of the `union:`, and one that leaves the group empty, are refused; a family with no rune in the store, which `modeled` lacks, is passed over.
 pub fn resolve_groups(
     context: &FileContext,
     policy_raw: Option<&Value>,
     classes: &OrderedMap<BTreeSet<String>>,
     by_trailing: &OrderedMap<Vec<String>>,
+    modeled: &BTreeSet<&str>,
     warnings: &Warnings,
 ) -> OrderedMap<BTreeSet<String>> {
     let mut resolved = OrderedMap::new();
@@ -476,7 +477,28 @@ pub fn resolve_groups(
                 members.extend(classes.get(&klass).into_iter().flatten().cloned());
             }
         }
-        for atom in list(get(group, "minus")) {
+        let united = members.clone();
+        for (index, atom) in list(get(group, "minus")).iter().enumerate() {
+            let atom_path = format!("policy.groups.{group_name}.minus[{index}]");
+            for family in as_tuple(get(atom, "family")) {
+                if modeled.contains(family.as_str()) && !united.contains(&family) {
+                    context.error(
+                        &format!("{atom_path}.family"),
+                        format!("{family} is not in this group's union:, so taking it out changes nothing: delete it here"),
+                    );
+                }
+            }
+            for klass in as_tuple(get(atom, "class")) {
+                if classes
+                    .get(&klass)
+                    .is_some_and(|class| !class.is_empty() && class.is_disjoint(&united))
+                {
+                    context.error(
+                        &format!("{atom_path}.class"),
+                        format!("no letter in {klass} is in this group's union:, so taking the class out changes nothing: delete it here"),
+                    );
+                }
+            }
             let mut removed: BTreeSet<String> = as_tuple(get(atom, "family")).into_iter().collect();
             for klass in as_tuple(get(atom, "class")) {
                 removed.extend(classes.get(&klass).into_iter().flatten().cloned());
@@ -489,6 +511,12 @@ pub fn resolve_groups(
                     context.file
                 ));
             }
+        }
+        if members.is_empty() && !united.is_empty() {
+            context.error(
+                &format!("policy.groups.{group_name}.minus"),
+                format!("this minus: takes every letter out of {group_name}, so a condition that names the group matches nothing"),
+            );
         }
         resolved.insert(group_name.to_string(), members);
     }

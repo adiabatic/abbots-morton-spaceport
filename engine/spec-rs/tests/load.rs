@@ -1472,3 +1472,307 @@ fn a_whole_store_holds_a_file_for_every_family() {
     std::fs::write(store.root.join("runes/qsMay.yaml"), may).unwrap();
     assert!(whole().is_ok());
 }
+
+/// Each text is refused with one issue, at `path` and saying `message`.
+fn refused(cases: &[(String, &str, &str)]) {
+    for (text, path, message) in cases {
+        let issues = it(text).issues();
+        assert_eq!(issues.len(), 1, "{text}\n{issues:#?}");
+        assert_eq!(
+            (issues[0].path.as_str(), issues[0].message.as_str()),
+            (*path, *message)
+        );
+        assert!(issues[0].line.is_some());
+    }
+}
+
+#[test]
+fn a_prefer_names_what_it_favors() {
+    refused(&[(
+        with_policy("  prefer:\n  - {when: {right: {family: qsDay}}}\n"),
+        "policy.prefer[0]",
+        "a prefer favors a stance: or a cell:, and this one names neither, so it would favor nothing: say which it favors, or delete it",
+    )]);
+    it(&with_policy("  prefer:\n  - {stance: sole}\n")).spec();
+}
+
+#[test]
+fn a_contract_s_by_stands_alone() {
+    let sibling = MINIMAL_RUNE.replace(
+        "    surface:",
+        "    bitmaps:\n      short: {bitmap: [\" \", \"#\", \"#\", \"#\", \"#\", \"#\"]}\n    surface:",
+    );
+    let contract = |keys: &str| {
+        format!(
+            "{sibling}policy:\n  contract:\n  - {{exit: baseline, {keys}, when: {{right: {{family: qsDay}}}}}}\n"
+        )
+    };
+    for keys in ["by: 1", "trim: 1", "bind: short", "bind: short, trim: 1"] {
+        it(&contract(keys)).spec();
+    }
+    refused(&[
+        (
+            contract("by: 1, trim: 1"),
+            "policy.contract[0].by",
+            "a contract takes its shape from trim: when it has one, so this by: is ignored: delete it, or keep it alone",
+        ),
+        (
+            contract("by: 1, trim: 1, bind: short"),
+            "policy.contract[0].by",
+            "a contract takes its shape from bind: and trim: when it has one, so this by: is ignored: delete it, or keep it alone",
+        ),
+    ]);
+}
+
+#[test]
+fn an_extend_s_ok_holds_its_own_by() {
+    let extend = |ok: &str| {
+        with_policy(&format!(
+            "  extend:\n  - {{exit: baseline, by: 2, ok: {ok}, when: {{right: {{family: qsDay}}}}}}\n"
+        ))
+    };
+    it(&extend("[2, 2]")).spec();
+    it(&extend("[0, 3]")).spec();
+    refused(&[
+        (
+            extend("[3, 1]"),
+            "policy.extend[0].ok",
+            "ok: [3, 1] runs backwards and accepts no extension: write the smaller number first",
+        ),
+        (
+            extend("[0, 1]"),
+            "policy.extend[0].ok",
+            "ok: [0, 1] leaves out this record's own by: 2, the extension it adds: widen the range or change the by:",
+        ),
+    ]);
+}
+
+#[test]
+fn a_record_written_twice_is_refused() {
+    let twice = |kind: &str, first: &str, second: &str| {
+        with_policy(&format!("  {kind}:\n  - {first}\n  - {second}\n"))
+    };
+    let after = "when: {right: {family: qsDay}}";
+    let refuse = format!("{{{after}}}");
+    let noted = format!("{{id: no-day, {after}, why: It is ugly.}}");
+    let prefer = format!("{{stance: sole, {after}}}");
+    let unlocks = format!(
+        "{MINIMAL_RUNE}      unlocks:\n      - {{feature: ss04, exit: x-height}}\n      - {{feature: ss04, exit: x-height, why: Both.}}\n"
+    );
+    refused(&[
+        (
+            twice("refuse", &refuse, &refuse),
+            "policy.refuse[1]",
+            "policy.refuse[1] repeats policy.refuse[0] and changes nothing; delete one of the two",
+        ),
+        (
+            twice("refuse", &refuse, &noted),
+            "policy.refuse[1]",
+            "policy.refuse[1] repeats policy.refuse[0] and changes nothing; delete one of the two",
+        ),
+        (
+            twice("prefer", &prefer, &prefer),
+            "policy.prefer[1]",
+            "policy.prefer[1] repeats policy.prefer[0] and changes nothing; delete one of the two",
+        ),
+        (
+            twice(
+                "extend",
+                &format!("{{exit: baseline, by: 1, {after}}}"),
+                &format!("{{exit: baseline, by: 1, {after}, why: Again.}}"),
+            ),
+            "policy.extend[1]",
+            "policy.extend[1] repeats policy.extend[0] and changes nothing; delete one of the two",
+        ),
+        (
+            format!(
+                "{MINIMAL_RUNE}kern:\n- {{right: {{family: qsDay}}, by: -1}}\n- {{right: {{family: qsDay}}, by: -1}}\n"
+            ),
+            "kern[1]",
+            "kern[1] repeats kern[0] and changes nothing; delete one of the two",
+        ),
+        (
+            unlocks,
+            "stances.sole.surface.unlocks[1]",
+            "stances.sole.surface.unlocks[1] repeats stances.sole.surface.unlocks[0] and changes nothing; delete one of the two",
+        ),
+    ]);
+    let listed = "when: {right: {family: [qsDay]}}";
+    for (kind, first, second) in [
+        ("refuse", refuse.clone(), format!("{{{listed}}}")),
+        (
+            "prefer",
+            prefer.clone(),
+            format!("{{stance: sole, mode: yields-to-joins, {after}}}"),
+        ),
+        (
+            "extend",
+            format!("{{exit: baseline, by: 1, {after}}}"),
+            format!("{{exit: baseline, by: 1, ok: [1, 1], {listed}}}"),
+        ),
+        (
+            "extend",
+            format!("{{exit: baseline, by: 1, {after}}}"),
+            format!("{{exit: baseline, by: 1, {listed}}}"),
+        ),
+        (
+            "extend",
+            "{exit: baseline, by: 1, when: {right: {except: [{family: qsDay}]}}}".to_string(),
+            "{exit: baseline, by: 1, when: {right: {except: [{family: [qsDay]}]}}}".to_string(),
+        ),
+    ] {
+        let issues = it(&twice(kind, &first, &second)).issues();
+        assert_eq!(issues.len(), 1, "{first} {second}: {issues:#?}");
+        assert_eq!(issues[0].path, format!("policy.{kind}[1]"));
+        assert!(issues[0].message.contains("[1] repeats policy."));
+    }
+    it(&twice(
+        "refuse",
+        &refuse,
+        &format!("{{exit: baseline, {after}}}"),
+    ))
+    .spec();
+    it(&twice(
+        "prefer",
+        &prefer,
+        &format!("{{stance: sole, mode: absolute, {after}, why: Always.}}"),
+    ))
+    .spec();
+    // The kern editor checks a save that repeats a hand-written list, then drops the repeat.
+    it(&format!(
+        "{MINIMAL_RUNE}kern:\n- {{right: {{family: [qsIt]}}, by: -1}}\n- {{right: {{family: qsIt}}, by: -1}}\n"
+    ))
+    .spec();
+}
+
+#[test]
+fn a_boundary_stands_beside_no_letter() {
+    let refuse = |left: &str| with_policy(&format!("  refuse:\n  - when: {{left: {{{left}}}}}\n"));
+    it(&refuse("is: boundary")).spec();
+    refused(&[
+        (
+            refuse("is: boundary, family: qsDay"),
+            "policy.refuse[0].when.left.family",
+            "is: boundary matches a boundary and family: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two",
+        ),
+        (
+            refuse("is: namer-dot, class: can-enter-at-baseline"),
+            "policy.refuse[0].when.left.class",
+            "is: namer-dot matches a boundary and class: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two",
+        ),
+        (
+            refuse("is: boundary, joined_at: none"),
+            "policy.refuse[0].when.left.joined_at",
+            "is: boundary matches a boundary and joined_at: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two",
+        ),
+        (
+            refuse("is: boundary, stroke: diagonal"),
+            "policy.refuse[0].when.left.stroke",
+            "is: boundary matches a boundary and stroke: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two",
+        ),
+        (
+            refuse("is: boundary").replace(
+                "left: {is: boundary}",
+                "right: {is: boundary, stroke: diagonal}",
+            ),
+            "policy.refuse[0].when.right.stroke",
+            "is: boundary matches a boundary and stroke: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two",
+        ),
+    ]);
+}
+
+#[test]
+fn a_joined_x_needs_its_joined() {
+    refused(&[(
+        MINIMAL_RUNE.replace("baseline: {x: 0}", "baseline: {x: 0, joined_x: 1}"),
+        "stances.sole.surface.entries.baseline.joined_x",
+        "joined_x: is the anchor's column in the drawing joined: names, and this row has no joined:, so nothing reads it: add the joined: or delete this",
+    )]);
+}
+
+#[test]
+fn a_minus_takes_out_letters_the_union_has_and_leaves_some() {
+    let group = |parts: &str| with_policy(&format!("  groups:\n    vetoes: {{{parts}}}\n"));
+    let store = |parts: &str| {
+        let day = MINIMAL_RUNE
+            .replace("qsIt", "qsDay")
+            .replace("0xE670", "0xE653");
+        Store::new(
+            &[("qsIt", &group(parts)), ("qsDay", &day)],
+            MINIMAL_REGISTRY,
+        )
+    };
+    let spec = store("union: [{class: can-enter-at-baseline}], minus: [{family: qsDay}]").spec();
+    let members = &spec.runes.get("qsIt").unwrap().policy.groups.get("vetoes");
+    assert_eq!(
+        members.unwrap().iter().collect::<Vec<_>>(),
+        ["qsIt"],
+        "the class less ·Day"
+    );
+    for (parts, path, message) in [
+        (
+            "union: [{family: qsIt}], minus: [{family: qsDay}]",
+            "policy.groups.vetoes.minus[0].family",
+            "qsDay is not in this group's union:, so taking it out changes nothing: delete it here",
+        ),
+        (
+            "union: [{family: qsMay}], minus: [{class: can-enter-at-baseline}]",
+            "policy.groups.vetoes.minus[0].class",
+            "no letter in can-enter-at-baseline is in this group's union:, so taking the class out changes nothing: delete it here",
+        ),
+        (
+            "union: [{family: qsIt}], minus: [{class: can-enter-at-baseline}]",
+            "policy.groups.vetoes.minus",
+            "this minus: takes every letter out of vetoes, so a condition that names the group matches nothing",
+        ),
+        (
+            "minus: [{family: qsDay}]",
+            "policy.groups.vetoes.union",
+            "missing required key 'union'",
+        ),
+    ] {
+        let issues = store(parts).issues();
+        assert_eq!(issues.len(), 1, "{parts}: {issues:#?}");
+        assert_eq!(
+            (issues[0].path.as_str(), issues[0].message.as_str()),
+            (path, message)
+        );
+    }
+    // ·May has no rune in the store, so whether a class holds it is unknown.
+    store("union: [{class: can-enter-at-baseline}], minus: [{family: qsMay}]").spec();
+}
+
+#[test]
+fn every_row_of_a_drawing_is_one_width() {
+    let bowl = MINIMAL_RUNE.replace("    - \"#\"\n", "    - \"# \"\n");
+    let ragged = bowl.replacen("    - \"# \"\n", "    - \"#\"\n", 1);
+    let six = |first: &str| format!("[{first}, \"# \", \"# \", \"# \", \"# \", \"# \"]");
+    let message = "row '#' is 1 wide, where most rows of this drawing are 2 wide: every row takes the drawing's whole width, blanks included";
+    refused(&[
+        (ragged, "stances.sole.bitmap[0]", message),
+        (
+            format!("{bowl}mono:\n  bitmap: {}\n", six("\"#\"")),
+            "mono.bitmap[0]",
+            message,
+        ),
+        (
+            bowl.replace(
+                "    surface:",
+                &format!(
+                    "    bitmaps:\n      short: {{bitmap: {}}}\n    surface:",
+                    six("\"#\"")
+                ),
+            ),
+            "stances.sole.bitmaps.short.bitmap[0]",
+            message,
+        ),
+        (
+            format!(
+                "{bowl}cosmetic:\n- {{feature: ss06, stance: sole, bitmap: {}}}\n",
+                six("\"#\"")
+            ),
+            "cosmetic[0].bitmap[0]",
+            message,
+        ),
+    ]);
+}

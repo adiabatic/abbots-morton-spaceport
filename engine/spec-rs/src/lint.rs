@@ -1,6 +1,6 @@
 //! The lints: the design rules a rune file is held to beyond its schema.
 //!
-//! The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer `over:` without a `cell:`, the right-side `then:` chain depth caps, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, and height classes.
+//! The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer without a `stance:` or a `cell:` or with an `over:` and no `cell:`, the right-side `then:` chain depth caps, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, height classes and row widths, and the constructs that can do nothing: a record written twice, a `by:` its record ignores, an `ok:` range that leaves out its own `by:`, a boundary beside a letter, and a `joined_x:` without its `joined:`.
 
 use std::collections::BTreeSet;
 
@@ -28,6 +28,7 @@ const NAMING_RULE: &str = "stance IDs and motion names describe pen motions, nev
 const WORD_RULE: &str = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it";
 const WINDOW_RULE: &str = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them";
 const OVER_RULE: &str = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one";
+const PREFER_RULE: &str = "a prefer favors a stance: or a cell:, and this one names neither, so it would favor nothing: say which it favors, or delete it";
 const KERN_LAST_RULE: &str = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it";
 
 fn chain_rule() -> String {
@@ -127,6 +128,46 @@ fn right_chain_reach(raw: &Value) -> usize {
     reach
 }
 
+/// `node` with every `family:` in it a list, sorted, each family once.
+fn one_spelling(node: &Value) -> Value {
+    match node {
+        Value::Dict(dict) => Value::Dict(
+            dict.iter()
+                .map(|(key, value)| {
+                    let value = if key.as_str() == Some("family") {
+                        let families: BTreeSet<String> =
+                            as_tuple(Some(value)).into_iter().collect();
+                        Value::List(families.into_iter().map(Value::Str).collect())
+                    } else {
+                        one_spelling(value)
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Value::List(items) => Value::List(items.iter().map(one_spelling).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `record` without a `mode:` or an `ok:` that writes out what the record means with none.
+fn without_defaults(record: &Value) -> Value {
+    let mut record = record.clone();
+    let by = get(&record, "by").cloned();
+    if let Some(dict) = record.as_dict_mut() {
+        if text(dict.get("mode")) == Some("yields-to-joins") {
+            dict.remove("mode");
+        }
+        if let (Some(by), [low, high]) = (by, list(dict.get("ok")))
+            && py_eq(low, &by)
+            && py_eq(high, &by)
+        {
+            dict.remove("ok");
+        }
+    }
+    record
+}
+
 /// The key path and families of each `family:` outside an `except:`.
 fn family_slots(
     node: &Value,
@@ -163,7 +204,7 @@ fn family_slots(
     }
 }
 
-/// The record with every `family:` outside an `except:` blanked.
+/// The record with every `family:` outside an `except:` blanked and each one inside in [`one_spelling`].
 fn without_families(node: &Value) -> Value {
     match node {
         Value::Dict(dict) => Value::Dict(
@@ -171,7 +212,7 @@ fn without_families(node: &Value) -> Value {
                 .map(|(key, value)| {
                     let blanked = match key.as_str() {
                         Some("family") => Value::None,
-                        Some("except") => value.clone(),
+                        Some("except") => one_spelling(value),
                         _ => without_families(value),
                     };
                     (key.clone(), blanked)
@@ -222,7 +263,7 @@ impl<'a> Linter<'a> {
         self.lint_single_motion_name();
         self.lint_ductus_parity();
         self.lint_refuse_window_rule();
-        self.lint_prefer_over_needs_cell();
+        self.lint_prefer_names_what_it_favors();
         self.lint_right_chain_depth();
         self.lint_kern_is_last();
     }
@@ -236,6 +277,8 @@ impl<'a> Linter<'a> {
         self.lint_cosmetic();
         self.lint_family_order(self.raw, "");
         self.lint_height_class();
+        self.lint_row_widths();
+        self.lint_repeated_records();
     }
 
     /// `self._stances()`: the stances whose values are mappings.
@@ -376,7 +419,7 @@ impl<'a> Linter<'a> {
         }
     }
 
-    fn lint_prefer_over_needs_cell(&self) {
+    fn lint_prefer_names_what_it_favors(&self) {
         let prefer = self.policy().and_then(|policy| get(policy, "prefer"));
         for (index, record) in prefer
             .and_then(Value::as_list)
@@ -386,6 +429,11 @@ impl<'a> Linter<'a> {
         {
             if has(record, "over") && !has(record, "cell") {
                 self.error(&format!("policy.prefer[{index}].over"), OVER_RULE);
+            } else if matches!(record, Value::Dict(_))
+                && !has(record, "stance")
+                && !has(record, "cell")
+            {
+                self.error(&format!("policy.prefer[{index}]"), PREFER_RULE);
             }
         }
     }
@@ -560,6 +608,18 @@ impl<'a> Linter<'a> {
         for klass in as_tuple(get(condition, "class")) {
             self.check_class(&klass, &format!("{path}.class"));
         }
+        if let Some(boundary) = text(get(condition, "is")) {
+            for key in ["family", "class", "stance", "bitmap", "joined_at", "stroke"] {
+                if has(condition, key) {
+                    self.error(
+                        &format!("{path}.{key}"),
+                        format!(
+                            "is: {boundary} matches a boundary and {key}: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two"
+                        ),
+                    );
+                }
+            }
+        }
         if has(condition, "trait") {
             self.error(
                 &format!("{path}.trait"),
@@ -643,6 +703,12 @@ impl<'a> Linter<'a> {
                             "joined binding {} names no bitmaps: sibling",
                             str_repr(joined)
                         ),
+                    );
+                }
+                if has(row, "joined_x") && !has(row, "joined") {
+                    self.error(
+                        &format!("{row_path}.joined_x"),
+                        "joined_x: is the anchor's column in the drawing joined: names, and this row has no joined:, so nothing reads it: add the joined: or delete this",
                     );
                 }
             }
@@ -887,6 +953,41 @@ impl<'a> Linter<'a> {
                         "{kind} target is ambiguous: stances {} all offer {side} {}; declare stance: explicitly (refuse-to-guess)",
                         str_list_repr(&sorted),
                         str_repr(height)
+                    ),
+                );
+            }
+        }
+        if kind == "contract" && has(record, "by") {
+            let instead: Vec<&str> = ["bind", "trim"]
+                .into_iter()
+                .filter(|key| has(record, key))
+                .collect();
+            if !instead.is_empty() {
+                let instead: Vec<String> = instead.iter().map(|key| format!("{key}:")).collect();
+                self.error(
+                    &format!("{record_path}.by"),
+                    format!(
+                        "a contract takes its shape from {} when it has one, so this by: is ignored: delete it, or keep it alone",
+                        instead.join(" and ")
+                    ),
+                );
+            }
+        }
+        if let (Some(Value::Int(by)), [Value::Int(low), Value::Int(high)]) =
+            (get(record, "by"), list(get(record, "ok")))
+        {
+            if low > high {
+                self.error(
+                    &format!("{record_path}.ok"),
+                    format!(
+                        "ok: [{low}, {high}] runs backwards and accepts no extension: write the smaller number first"
+                    ),
+                );
+            } else if !(low..=high).contains(&by) {
+                self.error(
+                    &format!("{record_path}.ok"),
+                    format!(
+                        "ok: [{low}, {high}] leaves out this record's own by: {by}, the extension it adds: widen the range or change the by:"
                     ),
                 );
             }
@@ -1156,6 +1257,100 @@ impl<'a> Linter<'a> {
                 break;
             }
             seen.push((index, slots, shape));
+        }
+    }
+
+    /// Refuses a record that repeats an earlier one of its kind but for its `id:` and `why:`, and so can change nothing. Two policy records or unlocks are one where they say the same in other words ([`one_spelling`], [`without_defaults`]). A `kern:` record is compared as written, because the kern editor (`engine/review/kern_routes.py`) checks a save before it drops a record that says what the pair has without it. An extend or a contract that repeats one whole is [`Self::lint_one_record_per_shape`]'s.
+    fn lint_repeated_records(&self) {
+        let policy = get(self.raw, "policy");
+        for kind in [
+            "refuse", "prefer", "extend", "contract", "pad_left", "resolve",
+        ] {
+            let records = list(policy.and_then(|policy| get(policy, kind)));
+            let whole_reported = kind == "extend" || kind == "contract";
+            self.report_repeats(records, &format!("policy.{kind}"), whole_reported, true);
+        }
+        self.report_repeats(list(get(self.raw, "kern")), "kern", false, false);
+        for (stance_name, stance_raw) in self.stances() {
+            let unlocks = get(stance_raw, "surface").and_then(|surface| get(surface, "unlocks"));
+            let base = format!("stances.{stance_name}.surface.unlocks");
+            self.report_repeats(list(unlocks), &base, false, true);
+        }
+    }
+
+    fn report_repeats(&self, records: &[Value], base: &str, whole_reported: bool, normal: bool) {
+        let bare: Vec<Value> = records
+            .iter()
+            .map(|record| {
+                let mut bare = record.clone();
+                if let Some(dict) = bare.as_dict_mut() {
+                    dict.remove("id");
+                    dict.remove("why");
+                }
+                if normal {
+                    without_defaults(&one_spelling(&bare))
+                } else {
+                    bare
+                }
+            })
+            .collect();
+        for (index, record) in bare.iter().enumerate() {
+            let Some(earlier) = bare[..index].iter().position(|other| py_eq(other, record)) else {
+                continue;
+            };
+            if whole_reported
+                && py_eq(
+                    &one_spelling(&records[index]),
+                    &one_spelling(&records[earlier]),
+                )
+            {
+                continue;
+            }
+            self.error(
+                &format!("{base}[{index}]"),
+                format!("{base}[{index}] repeats {base}[{earlier}] and changes nothing; delete one of the two"),
+            );
+        }
+    }
+
+    /// Refuses a drawing whose rows are not all one width, at the first row that differs from most of them.
+    fn lint_row_widths(&self) {
+        let mut drawings: Vec<(String, &Value)> = Vec::new();
+        if let Some(mono) = get(self.raw, "mono") {
+            drawings.push(("mono".to_string(), mono));
+        }
+        for (name, stance) in self.stances() {
+            drawings.push((format!("stances.{name}"), stance));
+            for (sibling, drawing) in items(get(stance, "bitmaps")) {
+                drawings.push((format!("stances.{name}.bitmaps.{sibling}"), drawing));
+            }
+        }
+        for (index, record) in list(get(self.raw, "cosmetic")).iter().enumerate() {
+            drawings.push((format!("cosmetic[{index}]"), record));
+        }
+        for (path, drawing) in drawings {
+            let rows = as_tuple(get(drawing, "bitmap"));
+            let widths: Vec<usize> = rows.iter().map(|row| row.chars().count()).collect();
+            let count = |width: usize| widths.iter().filter(|other| **other == width).count();
+            // The width most rows have, the first of those that tie.
+            let Some(usual) = widths
+                .iter()
+                .copied()
+                .rev()
+                .max_by_key(|width| count(*width))
+            else {
+                continue;
+            };
+            if let Some(index) = widths.iter().position(|width| *width != usual) {
+                self.error(
+                    &format!("{path}.bitmap[{index}]"),
+                    format!(
+                        "row {} is {} wide, where most rows of this drawing are {usual} wide: every row takes the drawing's whole width, blanks included",
+                        str_repr(&rows[index]),
+                        widths[index]
+                    ),
+                );
+            }
         }
     }
 

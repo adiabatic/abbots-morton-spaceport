@@ -441,11 +441,12 @@ fn run(inputs: &Inputs, warnings: &Warnings) -> Result<ResolvedSpec, SpecLoadErr
         .collect();
     let classes = resolve::evaluate_predicate_classes(registry_raw, &raws);
     let by_trailing = resolve::ligatures_by_trailing(&raws);
+    let modeled: BTreeSet<&str> = rune_names.iter().map(String::as_str).collect();
     let mut runes: OrderedMap<Rune> = OrderedMap::new();
     for (name, context) in rune_names.iter().zip(&contexts) {
         runes.insert(
             name.clone(),
-            build_rune(context, &classes, &by_trailing, warnings),
+            build_rune(context, &classes, &by_trailing, &modeled, warnings),
         );
     }
     stop(&issues)?;
@@ -1039,6 +1040,7 @@ fn build_rune(
     context: &FileContext,
     classes: &OrderedMap<BTreeSet<String>>,
     by_trailing: &OrderedMap<Vec<String>>,
+    modeled: &BTreeSet<&str>,
     warnings: &Warnings,
 ) -> Rune {
     let raw = &context.data;
@@ -1114,7 +1116,8 @@ fn build_rune(
         .enumerate()
         .map(|(index, record)| resolve_record(context, record, &format!("policy.resolve[{index}]")))
         .collect();
-    let groups = resolve::resolve_groups(context, policy_raw, classes, by_trailing, warnings);
+    let groups =
+        resolve::resolve_groups(context, policy_raw, classes, by_trailing, modeled, warnings);
     let policy = Policy {
         order: as_tuple(policy_raw.and_then(|policy| get(policy, "order"))),
         refuse,
