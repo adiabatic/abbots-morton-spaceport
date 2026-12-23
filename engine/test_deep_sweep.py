@@ -433,7 +433,9 @@ def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_
     assert list(estimates) == list(plan.configs)
     assert {estimates[config] for config in conform.combined_configs(spec)} == {price}
     assert estimates["ss03+ss04+ss05+ss06+ss07"] == deep_sweep.DEEP_SWEEP_WHOLE_UNIT_BYTES
-    assert "deep sweep[ss03+ss04]: " in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "deep sweep[ss03+ss04]: " in out
+    assert f"every text up to length {conform.COMBINED_MAX_LENGTH} was settled here" in out
 
 
 def _planned(spec: ResolvedSpec, request: dict, units: int = 10) -> dict:

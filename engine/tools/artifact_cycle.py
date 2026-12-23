@@ -875,8 +875,8 @@ def tables_imports_digest(root: Path | None = None) -> str | None:
 
 
 def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | None = None) -> str:
-    """Return the deep replay record's structure stamp: the hash of the crate's manifest, lock and sources (the crate's members of `fingerprint.table_code_paths`, through `fingerprint.path_lines`, whose `code_file_digest` drops the Rust sources' whole-line comments but hashes Cargo.toml and Cargo.lock as raw bytes, so a comment-only manifest edit moves the stamp), the semantics tokens (`kernel_exec.enumeration_tokens`), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`). `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the build-side Python and the non-rune data files, which `run_build.locality_lines` hashes for the build's own replay, so an edit there leaves the deep replay current unless it moves a rune digest, the tables' imported windows or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
-    from engine.pipeline import fingerprint, kernel_exec, spec_load
+    """Return the deep replay record's structure stamp: the hash of the crate's manifest, lock and sources (the crate's members of `fingerprint.table_code_paths`, through `fingerprint.path_lines`, whose `code_file_digest` drops the Rust sources' whole-line comments but hashes Cargo.toml and Cargo.lock as raw bytes, so a comment-only manifest edit moves the stamp), the semantics tokens (`kernel_exec.enumeration_tokens`), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`), and the table `every-set` where a build ships it (`every_set.asked`), so a walk that never held that table to the engine is no record for one that does. `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the build-side Python and the non-rune data files, which `run_build.locality_lines` hashes for the build's own replay, so an edit there leaves the deep replay current unless it moves a rune digest, the tables' imported windows or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
+    from engine.pipeline import conform, every_set, fingerprint, kernel_exec, spec_load
 
     root = Path(ROOT if root is None else root)
     if spec is None:
@@ -894,6 +894,8 @@ def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | N
         f"structure\t{spec_load.spec_structure_digest(spec)}",
         "capabilities\t" + ",".join(spec_load.capability_features(spec)),
     ]
+    if every_set.asked(conform.SETTLEMENT_CONFIGS):
+        lines.append(f"ships\t{every_set.TABLE}")
     return _digest_lines(lines)
 
 

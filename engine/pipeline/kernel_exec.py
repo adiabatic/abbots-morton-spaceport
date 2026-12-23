@@ -963,9 +963,12 @@ def replay_strings(
     timings: bool = False,
     memo_windows: int | None = None,
     last: str | None = None,
+    every_set: bool = False,
     on_peak: Callable[[int], None] | None = None,
 ) -> dict[str, dict[str, int]]:
     """Replay every named configuration's persisted rules under `out_dir` over every text up to `max_length`, in one `replay-strings` process that runs `threads` walks at once, and return `{config: {texts, windows, skipped}}` on a clean walk. Each walk takes its texts a last symbol at a time and releases its memos after each (`engine/kernel-rs/src/replay.rs`). With `families`, only the texts naming one of those runes are walked. With `last`, one symbol of the spec's alphabet (`labels.spec_alphabet`), only the texts ending in it are walked, as in the deep replay's units (`deep_replay.walk_units`): the walks over every symbol partition the texts between them, and `skipped` counts only the texts ending in it that `families` leaves out. It reaches the subcommand as `--last=` and the symbol's code point, and a string that is not one character raises `ValueError` before anything is spawned. Rules apply first-match with the settled left fed forward, and each window is checked against the crate's own settlement. `windows` counts window settles: each distinct window once on a walk with no ceiling, and again each time it is met after a ceiling release. The spec is the same memoized dump the settlement functions and the guard sweep read.
+
+    With `every_set`, each entry of `configs` is any combination of the stylistic sets and is held to the table `every-set` instead of to a table of its own (`--rules=every-set`). Such a walk takes only the texts in which each of its sets changes a letter, since any other text settles as it does under fewer sets, and `skipped` counts the rest.
 
     A disagreement or a refused window raises `ReplayDisagreement` with the crate's message. Every other failure the CLI contract distinguishes raises `KernelRunError`, as does a clean exit whose output names a different set of configurations from the one requested. An empty `families` raises `ValueError` before anything is spawned, because the subcommand treats it as a usage error and a caller with nothing to walk has nothing to ask.
 
@@ -991,6 +994,8 @@ def replay_strings(
         f"--threads={threads}",
         *settlement_flags(),
     ]
+    if every_set:
+        arguments.append("--rules=every-set")
     if families is not None:
         arguments.append(f"--families={','.join(families)}")
     if last is not None:

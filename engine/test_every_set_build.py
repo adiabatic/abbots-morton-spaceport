@@ -20,7 +20,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.test_deep_sweep import _write_heads
-from engine.tools import deep_sweep, sweep_binary, sweep_run_exec
+from engine.tools import deep_replay, deep_sweep, sweep_binary, sweep_run_exec
 
 LETTERS = ("qsAh", "qsIt", "qsOwe", "qsOy", "qsTea", "qsTea_qsOy")
 # Letters whose table has rules that read a letter before and four after, the ones the targeted sweep takes, the three letters the sets change and a ligature of one among them.
@@ -301,3 +301,40 @@ def test_the_targeted_sweep_refuses_a_guard_certificate_in_the_table_that_ships(
         inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
         with pytest.raises(sweep_binary.SweepRunError, match="every-set: a rule carries a guard certificate"):
             deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 1})
+
+
+def test_the_deep_replay_holds_the_table_that_ships_to_every_combination(spec, asked, tmp_path, monkeypatch):
+    """At the deep replay's length, a walk takes from each combination exactly the texts it counts for it and finds the table right under all of them, the configurations included. A wrong rule only a combination reaches is found, where the configurations' own tables show nothing."""
+    directory = tmp_path / "build"
+    _built(spec, directory, "run-1")
+    monkeypatch.setattr(run_build, "OUT_DIR", directory)
+    replayed = deep_replay.walks(spec, 5)
+    assert [walk.config for walk in replayed if walk.every_set] == [*CONFIGS, *COMBINATIONS]
+
+    def walked(walks) -> tuple[dict[str, dict[str, int]], list[str]]:
+        units = deep_replay.walk_units(spec, walks, 5)
+        counts, _peaks, disagreements = deep_replay.run_units(
+            spec, units, max_length=5, families=None, width=2, memo_windows=1_000_000
+        )
+        return counts, disagreements
+
+    counts, disagreements = walked(replayed)
+    assert disagreements == []
+    every = deep_replay.every_text(spec, 5)
+    for walk in replayed:
+        assert (counts[walk.name]["texts"], counts[walk.name]["skipped"]) == (walk.texts, every - walk.texts)
+    # A first rule for ·It with ss04 before ·Owe with ss07, which no configuration has on together, that answers with ·Ah.
+    path = directory / f"settlement-{every_set.TABLE}.tsv"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    first = next(at for at, line in enumerate(lines) if line.split("\t")[0] == "qsIt@ss04")
+    wrong = dict.fromkeys(lines[1].split("\t"), "-") | {
+        "input": "qsIt@ss04",
+        "lookahead1": "qsOwe@ss07",
+        "outcome": "qsAh.sole",
+        "provenance": "",
+    }
+    lines.insert(first, "\t".join(wrong.values()))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert walked([walk for walk in replayed if walk.config in CONFIGS])[1] == []
+    found = walked(replayed)[1]
+    assert found and all(": ss04+ss07: " in error for error in found)

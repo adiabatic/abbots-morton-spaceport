@@ -860,14 +860,16 @@ def run_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
                 flush=True,
             )
         else:
-            replay_recorded = refresh_deep_replay(args.max_length, runes, replay_structure, replay_imports)
+            # The replay's own walk takes the combinations to its whole length, and the sweep takes them no further than theirs.
+            settled = min(args.max_length, conform.COMBINED_MAX_LENGTH) if plan.combined else args.max_length
+            replay_recorded = refresh_deep_replay(settled, runes, replay_structure, replay_imports)
             kept = (
                 f", and {cycle_paths.DEEP_REPLAY_GREEN.name} keeps maximum length {replay_recorded} from an earlier walk over the same runes"
-                if replay_recorded != args.max_length
+                if replay_recorded != settled
                 else ""
             )
             print(
-                f"deep replay: green too — every text up to length {args.max_length} was settled here, in `default` alone where a configuration settles it as `default` does{kept}; the record names the sources read before the sweep, so `make replay-deep` has nothing to walk unless they moved since",
+                f"deep replay: green too — every text up to length {settled} was settled here, in `default` alone where a configuration settles it as `default` does{kept}; the record names the sources read before the sweep, so `make replay-deep` has nothing to walk unless they moved since",
                 flush=True,
             )
     if unchecked is not None:
