@@ -819,6 +819,8 @@ def test_a_stopped_binary_that_finishes_after_its_commit_is_waited_for(
     done = tmp_path / "done"
     monkeypatch.setattr(snapshot_exec, "STOP_GRACE_SECONDS", 0.5)
     monkeypatch.setattr(sweep_binary, "require_current", lambda: None)
+    # A build of the binary itself, by another worker of the suite, holds the real lock for as long as cargo takes.
+    monkeypatch.setattr(sweep_binary, "LOCK_PATH", tmp_path / "relink.lock")
     spawned: list[subprocess.Popen] = []
 
     def spawn(arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=(), lock_timeout=None):
