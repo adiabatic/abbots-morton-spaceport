@@ -760,12 +760,13 @@ impl FollowerReads<'_> {
     }
 }
 
-/// One gathered prefer record that applies to this window: it is relevant, it favors something, and what it favors is a strict subset of the survivor list. `favored` holds each favored candidate once, in survivor order, and is searched in place, because a window has a handful of survivors and the narrowing only tests membership.
+/// One gathered prefer record that applies to this window: it is relevant, it favors something, and what it favors is a strict subset of the survivor list. `favored` holds each candidate the record does not refuse: the ones it favors, and the ones that a record limited by `over:` or `stance:` does not rank. `supports` holds only the ones it favors. Both hold a candidate once, in survivor order, and are searched in place, because a window has a handful of survivors and the narrowing only tests membership.
 struct Applicable<'i> {
     owner: Sym,
     record: &'i PolicyRecord,
     at: Position,
     favored: Vec<Candidate>,
+    supports: Vec<Candidate>,
 }
 
 impl<'i> Applicable<'i> {
@@ -777,9 +778,9 @@ impl<'i> Applicable<'i> {
         }
     }
 
-    /// Whether the record favors some candidate of `cells`.
+    /// Whether the record favors some candidate of `cells`. One it does not rank is not enough.
     fn meets(&self, cells: &[Candidate]) -> bool {
-        self.favored
+        self.supports
             .iter()
             .any(|candidate| cells.contains(candidate))
     }
@@ -3752,14 +3753,14 @@ impl<'i> Engine<'i> {
     ///
     /// The stage runs in rounds. Each round judges sets of records against the cells open when it begins, so the order records are written in decides no outcome, no refusal and no kind of error. The first round's open cells are the survivors.
     ///
-    /// 1. A record is in play when no resolve has overridden it and it favors some open cell.
+    /// 1. A record is in play when no resolve has overridden it and it favors some open cell. A cell that an `over:` or a `stance:` leaves unranked is not one the record favors, though the record does not refuse it either: wherever these steps ask what records share, such a cell counts as one that suits the record.
     /// 2. Within one letter, from the narrowest on, a record in play is set aside when it and the narrower records in force of its letter share no open cell, whether one of them keeps it out or several do together. Every other record in play is in force. Where the records in force of one letter share no open cell, specificity leaves their order open and the window is E-AMBIGUOUS, in the round where it stands and before any resolve of that round applies.
     /// 3. Specificity never settles a conflict between two positions, because their records compare their conditions in different frames, the follower's one position over. Two records in force, one of each letter, disagree when they share no open cell. Every such pair needs a `resolve:` that names it ([`Engine::apply_resolution`]), and one pair without one makes the window E-INCOMPARABLE.
     /// 4. Where no pair disagrees and the records in force still share no open cell, every resolve that names a pair of the records taking part ([`clashing`]) applies, and the window is E-INCOMPARABLE when there is none.
     ///
     /// The resolves of a round override the records of the pairs they settle, for good, and the cells all their picks admit are the ones open in the next round, where a record comes back into force when what set it aside was overridden. An overridden record, or one that favors none of the open cells, has no further say. Resolves that pick differently for one pair, a pick that names no survivor, and picks that leave no open cell raise E-INCOMPARABLE. Every round overrides at least two records, so the rounds end, on the open cells that every record in force favors.
     ///
-    /// A record counts as fired when it had a say in the outcome: it refused a cell open in the last round, it set another record aside, or it is one of the two a resolve settled. A stage that is refused has no outcome, so none of its records count.
+    /// A record counts as fired when it had a say in the outcome: it refused a cell open in the last round, it set another record aside, it is one of the two a resolve settled, or it took part in a clash that only several records make together and a resolve settled. Every resolve that matches a pair counts. A stage that is refused has no outcome, so none of its records count; what the stage before it counted stays.
     #[allow(clippy::too_many_arguments)]
     fn apply_prefers(
         &mut self,
@@ -3803,7 +3804,7 @@ impl<'i> Engine<'i> {
         let mut applicable: Vec<Applicable<'i>> = Vec::new();
         for OwnedRecord { owner, record, at } in gathered {
             let mut favored = self.take_cells();
-            let mut supported = false;
+            let mut supports = self.take_cells();
             for candidate in survivors.iter() {
                 let favors = if at == Position::Follower {
                     self.follower_prefer_favors(record, rune_name, *candidate, slots, follower)?
@@ -3820,21 +3821,25 @@ impl<'i> Engine<'i> {
                     continue;
                 };
                 if favors {
-                    supported = true;
+                    if !supports.contains(candidate) {
+                        supports.push(*candidate);
+                    }
                     if !favored.contains(candidate) {
                         favored.push(*candidate);
                     }
                 }
             }
-            if supported && favored.len() < survivors.len() {
+            if !supports.is_empty() && favored.len() < survivors.len() {
                 applicable.push(Applicable {
                     owner,
                     record,
                     at,
                     favored,
+                    supports,
                 });
             } else {
                 self.give_cells(favored);
+                self.give_cells(supports);
             }
         }
         if applicable.is_empty() {
@@ -3889,6 +3894,8 @@ impl<'i> Engine<'i> {
         open.extend_from_slice(survivors);
         let mut overridden = vec![false; applicable.len()];
         let mut resolves: Vec<&'i PolicyRecord> = Vec::new();
+        // The records that had a say, written to the fired set only once the stage has an outcome.
+        let mut counted: Vec<&'i PolicyRecord> = Vec::new();
         let in_force = loop {
             let mut in_force: Vec<usize> = Vec::with_capacity(ordered.len());
             // Each record set aside this round, last in the list of the records in force it was weighed with.
@@ -3945,12 +3952,14 @@ impl<'i> Engine<'i> {
             };
             let mut pairs = across(&in_force, true);
             let jointly = pairs.is_empty();
+            let mut together: Vec<usize> = Vec::new();
             if jointly {
                 let clash = clashing(&applicable, &in_force, &open);
                 if clash.is_empty() {
                     break in_force;
                 }
                 pairs = across(&clash, false);
+                together = clash;
             }
             let mut unresolved: Vec<(OwnedRecord<'i>, OwnedRecord<'i>)> = Vec::new();
             let mut settled: Vec<(usize, usize, Vec<&'i PolicyRecord>)> = Vec::new();
@@ -3987,7 +3996,7 @@ impl<'i> Engine<'i> {
             }
             let newly = resolves.len();
             for (_, _, found) in &settled {
-                add_missing(&mut resolves, &found[..1]);
+                add_missing(&mut resolves, found);
             }
             let empty: Vec<&'i PolicyRecord> = resolves[newly..]
                 .iter()
@@ -4006,7 +4015,7 @@ impl<'i> Engine<'i> {
                     if !overridden[position] {
                         overridden[position] = true;
                         let held = applicable[position].owned();
-                        self.record_fired(held.record.provenance.as_ref());
+                        counted.push(held.record);
                         notes.push(|| {
                             format!(
                                 "prefer overridden: {}",
@@ -4016,15 +4025,16 @@ impl<'i> Engine<'i> {
                     }
                 }
             }
+            counted.extend(together.iter().map(|&position| applicable[position].record));
             for mut weighed in kept_out {
                 let clash = clashing(&applicable, &weighed, &open);
                 weighed.pop();
                 for keeper in weighed.into_iter().filter(|keeper| clash.contains(keeper)) {
-                    self.record_fired(applicable[keeper].record.provenance.as_ref());
+                    counted.push(applicable[keeper].record);
                 }
             }
             for &resolve in &resolves[newly..] {
-                self.record_fired(resolve.provenance.as_ref());
+                counted.push(resolve);
                 notes.push(|| {
                     format!(
                         "resolve applied: {}",
@@ -4052,13 +4062,17 @@ impl<'i> Engine<'i> {
             let entry = &applicable[position];
             open.retain(|candidate| entry.favored.contains(candidate));
             let held = entry.owned();
-            self.record_fired(held.record.provenance.as_ref());
+            counted.push(held.record);
             notes.push(|| format!("prefer applied: {}", gathered_text(index, rune_name, held)));
+        }
+        for record in counted {
+            self.record_fired(record.provenance.as_ref());
         }
         std::mem::swap(survivors, &mut open);
         self.give_cells(open);
         for entry in applicable {
             self.give_cells(entry.favored);
+            self.give_cells(entry.supports);
         }
         Ok(())
     }
@@ -9737,26 +9751,137 @@ mod tests {
         );
     }
 
-    /// The prefers that count as fired are the ones that had a say: the two a resolve settled, a record that set another aside even where the pick then leaves it nothing to refuse, and a record that chooses among the cells the pick leaves. A record that was set aside and comes back to a pick that settles its question does not count, nor does one that agrees with a pick and set nothing aside. A refused window counts none.
+    /// Whether `qsPea` before `qsTea` is refused, and which of the two runes' policy records of a kind counted as fired, as `qsPea[0]`.
+    fn counted(index: &SpecIndex, kind: &str) -> (bool, Vec<String>) {
+        let mut engine = Engine::new(index, no_features());
+        let slots = Slots::pair(letter_token(index, "qsTea"), EDGE);
+        let refused = settle_pea(&mut engine, slots).is_err();
+        let mut fired: Vec<String> = engine
+            .fired()
+            .iter()
+            .map(|pointer| (index.resolve(pointer.file), index.resolve(pointer.path)))
+            .filter_map(|(file, path)| {
+                let at = path.strip_prefix("policy.")?.strip_prefix(kind)?;
+                Some(format!("{}{at}", file.strip_suffix(".yaml")?))
+            })
+            .collect();
+        fired.sort_unstable();
+        (refused, fired)
+    }
+
+    /// Two resolves that match one pair and pick alike both count as fired, and an error over their pick names both, whichever is written first.
+    #[test]
+    fn resolves_that_pick_alike_for_one_pair_are_all_counted_and_named() {
+        let when = before(&["qsTea"]);
+        let high = favoring(0, None, Some("x-height"), &when);
+        let low = entered_at(0, "baseline", false);
+        let index = |resolves: &[&str]| {
+            stances_spec(&[("sole", BOTH)], "sole", [&[&high], &[&low], resolves])
+        };
+        let resolves = |pick: &str| [0, 1].map(|at| resolving(at, 0, &[("exit", pick)]));
+        let [one, two] = resolves("baseline");
+        let [one_top, two_top] = resolves("top");
+        for (settling, empty) in [
+            ([&one, &two], [&one_top, &two_top]),
+            ([&two, &one], [&two_top, &one_top]),
+        ] {
+            assert_eq!(
+                counted(&index(&settling.map(String::as_str)), "resolve"),
+                (false, vec!["qsPea[0]".to_owned(), "qsPea[1]".to_owned()])
+            );
+            let message = refusal_of(&index(&empty.map(String::as_str)))
+                .message()
+                .to_owned();
+            assert!(
+                message.contains("admits no surviving candidate"),
+                "{message}"
+            );
+            for at in [0, 1] {
+                let name = format!("qsPea.yaml:policy.resolve[{at}]");
+                assert!(message.contains(&name), "{message}");
+            }
+        }
+    }
+
+    /// A prefer limited by `over:` favors the x-height exit over the baseline one and ranks no other. Where a resolve's pick rules the x-height exit out, the prefer has no say in whether the letter joins at the baseline, although it does not refuse the unjoined cell that is left.
+    #[test]
+    fn a_limited_record_whose_favorite_is_gone_has_no_say() {
+        let when = before(&["qsTea"]);
+        let limited = absolute_prefer(
+            "qsPea",
+            1,
+            &[
+                ("cell", &fixtures::map(&[("exit", "\"x-height\"")])),
+                ("over", &fixtures::map(&[("exit", "\"baseline\"")])),
+                ("when", &when),
+            ],
+        );
+        let after_half = fixtures::condition(&[("stance", &fixtures::names(&["half"]))]);
+        let theirs = absolute_prefer(
+            "qsTea",
+            0,
+            &[
+                ("id", "\"t0\""),
+                ("stance", "\"hook\""),
+                ("when", &fixtures::when(&[("left", &after_half)])),
+            ],
+        );
+        let full = favoring(0, Some("full"), None, &when);
+        let index = |own: &[&str]| {
+            stances_spec(
+                &[("full", &["x-height"]), ("half", &["baseline"])],
+                "full",
+                [own, &[&theirs], &[&resolving(0, 0, &[("stance", "half")])]],
+            )
+        };
+        assert_eq!(
+            settled_in_any_order(&[&full, &limited], &index),
+            cell("half", Some("baseline"))
+        );
+        assert_eq!(
+            counted(&index(&[&full, &limited]), "prefer"),
+            (false, vec!["qsPea[0]".to_owned(), "qsTea[0]".to_owned()])
+        );
+    }
+
+    /// A stage refused in its second round counts nothing, not even the pair its first round settled. The pick leaves every cell open; the record `t0` that only the overridden `t1` had set aside then disagrees with `half`, and no resolve names that pair.
+    #[test]
+    fn a_stage_refused_after_a_resolve_counts_none_of_its_records() {
+        let when = before(&["qsTea"]);
+        let half = favoring(0, Some("half"), None, &when);
+        let bare = favoring(1, None, Some("none"), &when);
+        let theirs = [
+            entered_at(0, "x-height", false),
+            entered_at(1, "baseline", true),
+        ];
+        let index = stances_spec(
+            &[("full", BOTH), ("half", &["baseline"])],
+            "full",
+            [
+                &[&half, &bare],
+                &theirs.each_ref().map(String::as_str),
+                &[&resolving(0, 1, &[("entry", "none")])],
+            ],
+        );
+        let message = refusal_of(&index).message().to_owned();
+        assert!(
+            message.contains("qsPea.yaml:policy.prefer[0] vs qsTea.yaml:policy.prefer[0].\n"),
+            "{message}"
+        );
+        for kind in ["prefer", "resolve"] {
+            assert_eq!(counted(&index, kind), (true, Vec::new()));
+        }
+    }
+
+    /// The prefers that count as fired are the ones that had a say: the two a resolve settled, a record that set another aside even where the pick then leaves it nothing to refuse, and a record that chooses among the cells the pick leaves. A record that was set aside and comes back to a pick that settles its question does not count, nor does one that agrees with a pick and set nothing aside. A refused stage counts none.
     #[test]
     fn a_prefer_fires_where_it_had_a_say_in_the_outcome() {
         let fired = |prefers: &[&str], theirs: &[&str], resolves: &[&str]| {
             let stances = [("full", BOTH), ("half", BOTH)];
-            let index = stances_spec(&stances, "full", [prefers, theirs, resolves]);
-            let mut engine = Engine::new(&index, no_features());
-            let slots = Slots::pair(letter_token(&index, "qsTea"), EDGE);
-            let refused = settle_pea(&mut engine, slots).is_err();
-            let mut fired: Vec<String> = engine
-                .fired()
-                .iter()
-                .map(|pointer| (index.resolve(pointer.file), index.resolve(pointer.path)))
-                .filter_map(|(file, path)| {
-                    let at = path.strip_prefix("policy.prefer")?;
-                    Some(format!("{}{at}", file.strip_suffix(".yaml")?))
-                })
-                .collect();
-            fired.sort_unstable();
-            (refused, fired)
+            counted(
+                &stances_spec(&stances, "full", [prefers, theirs, resolves]),
+                "prefer",
+            )
         };
         let names = |records: &[&str]| {
             let records: Vec<String> = records.iter().map(|&name| name.to_owned()).collect();
@@ -9909,7 +10034,7 @@ mod tests {
         assert_eq!(index.resolve(trace.settled.cell.stance), "a");
     }
 
-    /// Where one record of `qsPea` and two of `qsTea` disagree only together, a resolve of either pair is enough: it takes its two records out and leaves the cell it picks, which the third favors or has no say over.
+    /// Where one record of `qsPea` and two of `qsTea` disagree only together, a resolve of either pair is enough: it takes its two records out and leaves the cell it picks, which the third favors or has no say over. All three count as fired, because without any one of them there is no clash.
     #[test]
     fn one_resolve_settles_records_that_disagree_only_together() {
         let yielding = |rune: &str, at: usize, side: &str, wanted: &str, given_up: &str| {
@@ -9944,6 +10069,8 @@ mod tests {
                 Some(fixtures::sym(&index, "baseline")),
                 "t{against}"
             );
+            let all = ["qsPea[0]", "qsTea[0]", "qsTea[1]"].map(str::to_owned);
+            assert_eq!(counted(&index, "prefer"), (false, all.to_vec()));
         }
     }
 
