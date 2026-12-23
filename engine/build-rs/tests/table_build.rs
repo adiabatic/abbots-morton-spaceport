@@ -772,6 +772,26 @@ fn the_table_every_set_is_made_with_the_configurations() {
     assert_eq!(answer["reused"], false, "{errors}");
 }
 
+/// A build whose kernel started and that then fails leaves no head file of the last build, `every-set`'s among them, so that no reader takes the tables the kernel put in place for the last build's.
+#[test]
+fn a_failed_build_leaves_no_head_file_of_the_table_every_set() {
+    let stand = every_set_stand("every-set-withdrawn");
+    green(&stand, "stamp-1");
+    assert!(heads(&stand).contains_key("windows-every-set.head.json.gz"));
+    let before = withdrawn(&stand);
+    let mut request = stand.request("stamp-1");
+    request["reuse"]["force"] = json!(true);
+    stand.at("answer", "rm \"$out/joins-every-set.tsv\"");
+    let output = run(&stand, &request, &["--timings"]);
+    let errors = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{errors}");
+    assert!(
+        errors.contains("joins-every-set.tsv: No such file"),
+        "{errors}"
+    );
+    assert_eq!(heads(&stand), before);
+}
+
 /// A killed kernel can leave nothing of `every-set` but the staging file of one of its tables, which the next build deletes though no table of that name is beside it.
 #[test]
 fn an_unfinished_table_with_no_other_beside_it_is_deleted() {
