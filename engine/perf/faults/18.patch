@@ -1,0 +1,13 @@
+--- a/engine/kernel-rs/src/fold.rs
++++ b/engine/kernel-rs/src/fold.rs
+@@ -681,6 +681,10 @@ impl Prepared {
+         report: Option<&mut FoldReporter<'_>>,
+     ) -> Result<Self, String> {
+         assert_key_sorted(&product)?;
++        product.transitions.retain(|row| {
++            let key = row.key(&product.labels);
++            (key[0], key[2]) != ("qsTea@ss05", "qsIt@ss04")
++        });
+         let (mut fold_rows, members) = expand_with(&mut product);
+         flag_prospect_joints(&product, &mut fold_rows);
+         let mut class_joint: Vec<bool> = product.transitions.iter().map(|row| row.joint).collect();

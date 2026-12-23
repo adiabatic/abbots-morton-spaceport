@@ -154,7 +154,7 @@ rows:
           output: [read-back divergence(s) between the compiled font and the plan]
           files: {engine/out/build/readback_summary.json: [qsAh]}
         detail:
-          files: {engine/out/build/readback_summary.json: ["settle: qsAh ", expected a piece of plan rule, "{qsTea.ss03}"]}
+          files: {engine/out/build/readback_summary.json: ["settle: qsAh ", expected a piece of plan rule, "qsTea.ss03 "]}
   - id: "10"
     slug: curs-anchor-dropped-ah-sole-ex-y5
     patch: faults/10.patch
@@ -239,3 +239,16 @@ rows:
           files: {engine/out/build/readback_summary.json: ["GDEF: qsAh has glyph class 3 (mark)"]}
         detail:
           files: {engine/out/build/readback_summary.json: ["GDEF: qsAh has glyph class 3 (mark), where the build gives it no class"]}
+  - id: "18"
+    slug: every-set-rows-dropped-tea-ss05-before-it-ss04
+    patch: faults/18.patch
+    alphabet: [qsPea, qsBay, qsTea, qsDay, qsGay, qsSee, qsIt, qsUtter, qsDay_qsUtter]
+    effect: [engine/out/build/windows-every-set.tsv.gz.head, engine/out/build/windows-every-set.head.json.gz, engine/out/build/settlement-every-set.tsv]
+    steps:
+      - argv: [uv, run, python, -m, engine.pipeline.run_build]
+        gate: string-replay
+        exit: 1
+        require: {output: ["the string replay found the tables incomplete:", ss04+ss05, qsTea]}
+        detail:
+          output: [at position 0 of qsTea qsIt space, "settlement says qsTea.half.ex-y5, rules say qsTea.full"]
+          files: {engine/out/build/replay_summary.json: ['"pass": false']}

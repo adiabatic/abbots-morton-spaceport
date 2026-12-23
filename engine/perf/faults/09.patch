@@ -25,7 +25,7 @@
 +            && input == "qsAh"
 +            && names(1) == Some(vec!["qsFee"])
 +            && names(2) == Some(vec!["qsUtter"])
-+            && names(3) == Some(vec!["qsTea.ss03"])
++            && names(3).is_some_and(|members| members.contains(&"qsTea.ss03"))
 +            && row.slots[4].is_some();
          for (depth, slot) in row.slots[1..].iter().enumerate() {
              if let Some(members) = slot {
