@@ -688,7 +688,7 @@ fn formation(
                 partly_blocked.push((follower, released));
             } else if any_boundary {
                 return Err(Failure::Emit(format!(
-                    "late-formation guard for {name} before {follower} blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup"
+                    "late-formation guard for {name} before {follower} blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup. A record of {follower}, {name} or one of {name}'s letters tells one kind of boundary after {follower} from another, with `is: namer-dot` or with a `word:`, since a namer dot does not end a word: have it name every boundary, with `is: boundary`, or only letters"
                 )));
             } else {
                 letter_blocked.push((follower, blocked));
@@ -2706,7 +2706,7 @@ mod tests {
         };
         assert_eq!(
             formation(view, &mut labels, &mut classes, &mut inexpressible).err(),
-            Some(Failure::Emit("late-formation guard for qsTea_qsOy before qsIt blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup".to_owned()))
+            Some(Failure::Emit("late-formation guard for qsTea_qsOy before qsIt blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup. A record of qsIt, qsTea_qsOy or one of qsTea_qsOy's letters tells one kind of boundary after qsIt from another, with `is: namer-dot` or with a `word:`, since a namer dot does not end a word: have it name every boundary, with `is: boundary`, or only letters".to_owned()))
         );
         let mut classed = |liga: &str, follower: &str, second: Second<'_>| {
             Ok(liga == "qsDay_qsUtter"
