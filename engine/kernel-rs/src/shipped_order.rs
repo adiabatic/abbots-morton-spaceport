@@ -1623,4 +1623,88 @@ mod tests {
             .to_string();
         assert!(error.contains("not seven fields"), "{error}");
     }
+
+    /// The rules of the table `every-set` answer every row of every combination of the sets, with its letters read as the copies for those sets. A table that lost the rows of a window a text can hold, as one passed over by mistake would have, and whose rules were folded without them, is found by the combinations that hold the window.
+    #[test]
+    fn a_table_folded_without_a_window_a_text_holds_is_found() {
+        use crate::every_set::{Combinations, copies_under, fixture, sets_of};
+        use crate::fixpoint::locked_glyph_name;
+        use crate::stream::{Label, TransitionRow};
+        let index = fixture::index_of(&fixture::busy_letters());
+        let every = index.every_set().expect("the spec derives");
+        let sets = sets_of(&index);
+        let own: Vec<(DecisionTable, Context)> = (0..1usize << sets.len())
+            .map(|on| {
+                let on: Vec<Sym> = (0..sets.len())
+                    .filter(|at| on >> at & 1 == 1)
+                    .map(|at| sets[at])
+                    .collect();
+                let decision = table(&index, &on);
+                let mut context = context_of(&decision);
+                let copies = copies_under(&index, &on);
+                for (name, _) in every.runes().iter() {
+                    let Some(copy) = every.copy(*name) else {
+                        continue;
+                    };
+                    let (bare, name) = (every.resolve(copy.bare), every.resolve(*name));
+                    let read = copies
+                        .iter()
+                        .find(|(rune, _)| index.resolve(*rune) == bare)
+                        .map_or(bare, |(_, copy)| copy);
+                    let both = |name: &str| [name.to_owned(), locked_glyph_name(name)];
+                    if name != read {
+                        context.foreign.extend(both(name));
+                    } else if name != bare {
+                        let pairs = both(bare).into_iter().zip(both(name));
+                        context.renames.extend(pairs);
+                    }
+                }
+                (decision, context)
+            })
+            .collect();
+        let whole = enumerate_transitions(&every, &sets_of(&every), DEFAULT_MODES)
+            .expect("the fixpoint closes");
+        let rules = fold_product(&every, whole.clone())
+            .expect("the table folds")
+            .decision
+            .rules;
+        for (decision, context) in &own {
+            walk(decision, &rules, context).expect("the one table answers the combination");
+        }
+        let stands = Combinations::new(&every).of_labels(&every, &whole.labels);
+        let mut windows: Vec<[Label; 3]> = whole
+            .transitions
+            .iter()
+            .map(TransitionRow::labels)
+            .filter(|labels| {
+                let raw = [labels[0], labels[2], labels[3], labels[4], labels[5]];
+                let under = raw.map(|label| stands[label.0 as usize]);
+                under.iter().fold(u32::MAX, |bits, own| bits & own) != 0
+            })
+            .map(|labels| [labels[0], labels[1], labels[2]])
+            .collect();
+        windows.dedup();
+        let mut found = 0;
+        for window in windows.iter().step_by(windows.len() / 24) {
+            let mut lost = whole.clone();
+            lost.transitions
+                .retain(|row| row.labels()[..3] != window[..]);
+            // The fold itself refuses some of these, where a boundary's rows part from the other boundaries'.
+            let Ok(folded) = fold_product(&every, lost) else {
+                continue;
+            };
+            let rules = &folded.decision.rules;
+            let refused = own
+                .iter()
+                .find_map(|(decision, context)| walk(decision, rules, context).err());
+            if let Some(error) = refused {
+                let input = whole.labels.text(window[0]);
+                let bare = input.split('@').next().expect("a letter's own name");
+                assert!(error.contains("shipped-order disagreement"), "{error}");
+                assert!(error.contains(&format!("row ({bare}")), "{error}");
+                found += 1;
+            }
+        }
+        assert!(found > 0, "no lost window was found");
+    }
 }
