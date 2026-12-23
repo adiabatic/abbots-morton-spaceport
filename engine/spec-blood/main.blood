@@ -1,0 +1,174 @@
+namespace ams_spec
+
+priv const USAGE: str = """
+    usage: ams-spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]
+           ams-spec read-yaml|read-glyph-files < <JSON array of texts>
+    """
+
+priv fn usage(problem: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("ams-spec: $problem\n${USAGE.trim_end()}")
+    2
+}
+
+/// The texts of a JSON array of strings, or None for any other text.
+priv fn texts_of(input: str) -> Option<Vec<str>> {
+    let .Some(value) = (try std.json.Value.parse(input)).ok() else { return .None }
+    if !value.is_array() { return .None }
+    let texts: Vec<str> = []
+    for i in 0..value.len() {
+        let .Some(item) = value.at_view(i) else { return .None }
+        let .Some(text) = item.as_str() else { return .None }
+        texts.push(text)
+    }
+    .Some(texts)
+}
+
+/// `read-yaml` and `read-glyph-files`: the texts on stdin, a JSON array of strings, answered in one document.
+priv fn read_stdin(command: str, extra: u64) -> u8 needs { std.sys.Stdio } {
+    if extra > 0 { return usage("$command takes no arguments") }
+    let input = std.bytes.Bytes.new()
+    let text = try {
+        while std.sys.Stdio.read_in(mut input)? > 0 {}
+        input.to_str()?
+    } catch {
+        std.sys.IoError { .. } => return usage("$command reads UTF-8 text on its standard input"),
+        std.Malformed { .. } => return usage("$command reads UTF-8 text on its standard input"),
+    }
+    let .Some(texts) = texts_of(text) else {
+        return usage("$command reads a JSON array of strings on its standard input")
+    }
+    let answer = if command == "read-yaml" { read_texts(texts) } else { read_glyph_files(texts) }
+    write_answer(answer)
+}
+
+/// A loading subcommand's inputs, and the narrowing it asks for.
+priv struct Arguments {
+    inputs: Inputs
+    runes: Option<str>
+}
+
+/// The command line was not one the subcommand takes.
+priv struct Mistake {
+    problem: str
+}
+
+/// The value of a `--name=value` argument.
+priv fn option_value(argument: str, name: str) -> Option<str> {
+    (try std.text.strip_prefix(argument, name)).ok()
+}
+
+priv fn parse_arguments(command: str, arguments: [str]) -> Arguments fails { Mistake } {
+    let places: Vec<str> = []
+    let glyphs: Option<str> = .None
+    let omissions: Option<str> = .None
+    let root: Option<str> = .None
+    let runes: Option<str> = .None
+    let no_omissions: bool = false
+    for argument in arguments {
+        if argument.starts_with("--glyphs=") {
+            glyphs = option_value(argument, "--glyphs=")
+        } else if argument.starts_with("--omissions=") {
+            omissions = option_value(argument, "--omissions=")
+        } else if argument == "--no-omissions" {
+            no_omissions = true
+        } else if argument.starts_with("--root=") {
+            root = option_value(argument, "--root=")
+        } else if argument.starts_with("--runes=") {
+            runes = option_value(argument, "--runes=")
+        } else if argument.starts_with("--") {
+            fail Mistake { problem: "$command does not take $argument" }
+        } else {
+            places.push(argument.clone())
+        }
+    }
+    if places.len() != 3 { fail Mistake { problem: "$command takes a runes directory, a registry and a schema directory" } }
+    let .Some(drawn_in) = glyphs else { fail Mistake { problem: "$command needs --glyphs=" } }
+    let .Some(checkout) = root else { fail Mistake { problem: "$command needs --root=" } }
+    if omissions.is_some() == no_omissions {
+        fail Mistake { problem: "$command needs exactly one of --omissions= and --no-omissions" }
+    }
+    let inputs = Inputs {
+        runes_dir: places[0].clone(),
+        registry: places[1].clone(),
+        schema_dir: places[2].clone(),
+        glyphs: drawn_in.clone(),
+        whole: omissions.is_some(),
+        omissions: omissions.clone(),
+        root: checkout.clone(),
+    }
+    Arguments { inputs, runes }
+}
+
+/// The documents a subcommand writes, the others empty: all three for `load`, and otherwise the one it is named for, so a value only another document refuses stops nothing.
+priv fn documents_for(command: str, spec: ResolvedSpec) -> Documents fails { PyErr } {
+    match command {
+        "dump" => Documents { spec: spec_bytes(spec)?, kern: "", extras: "" },
+        "kern" => Documents { spec: "", kern: kern_payload_json(spec)?, extras: "" },
+        "extras" => Documents { spec: "", kern: "", extras: extras_json(spec) },
+        _ => documents(spec)?,
+    }
+}
+
+/// The documents a loaded store writes, narrowed as the command line asks, or why there are none.
+priv fn answer_of(command: str, move result: Result<ResolvedSpec, LoadError>, runes: Option<str>) -> Result<Documents, LoadError> {
+    match move result {
+        .Err(error) => .Err(error),
+        .Ok(spec) => {
+            try {
+                if runes is .Some(value) {
+                    .Ok(documents_for(command, narrowed(move spec, switch_runes(value))?)?)
+                } else {
+                    .Ok(documents_for(command, spec)?)
+                }
+            } catch {
+                SpecError { issues } => .Err(.Spec(issues)),
+                PyErr { kind, message } => .Err(.Py(PyErr { kind, message })),
+            }
+        }
+    }
+}
+
+/// `dump`, `kern`, `extras` and `load`. `load` writes its document whether or not the store loads and nothing on stderr; the others write each warning there, and a store that does not load is its message there and the exit status 1.
+priv fn run_load(command: str, arguments: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let parsed = parse_arguments(command, arguments) catch { Mistake { problem } => return usage(problem) }
+    let loaded = load_spec(parsed.inputs)
+    let warnings = std.mem.take(mut loaded.warnings)
+    let answer = answer_of(command, loaded.result, parsed.runes)
+    if command == "load" {
+        let status = write_answer("${load_document(answer, warnings)}\n")
+        return if answer.is_ok() { status } else { 1 }
+    }
+    for warning in warnings { std.sys.Stdio.eprintln("warning: $warning") }
+    match answer {
+        .Ok(written) => write_answer(match command {
+            "dump" => written.spec.clone(),
+            "kern" => written.kern.clone(),
+            _ => written.extras.clone(),
+        }),
+        .Err(error) => {
+            std.sys.Stdio.eprintln(error.message())
+            1
+        }
+    }
+}
+
+/// Writes the answer, and returns the exit status: 1 when stdout takes no more.
+priv fn write_answer(answer: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(answer) catch { std.sys.IoError { .. } => return 1 }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { run(std.os.args()) }
+}
+
+/// The exit status of a command line, given without the program's name.
+pub fn run(arguments: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if arguments.is_empty() { return usage("no subcommand") }
+    let command: view str = arguments[0]
+    match command {
+        "dump" | "kern" | "extras" | "load" => run_load(command, arguments[1..]),
+        "read-yaml" | "read-glyph-files" => read_stdin(command, arguments.len() - 1),
+        _ => usage("unknown subcommand \"$command\""),
+    }
+}

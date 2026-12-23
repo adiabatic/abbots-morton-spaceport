@@ -1,0 +1,241 @@
+// The schema checker: the contract a schema keeps before any document is checked, each keyword's message, and the checkout's own schemas over documents they take and refuse.
+namespace ams_spec
+
+/// What a schema says of a text's value, a line `path: message` an error.
+priv fn verdict(schema: str, text: str) -> str fails { PyErr, YamlError } {
+    let checker = Schema.parse(schema, "test.schema.json")?
+    checker.verdict_at(checker.whole(), text)?
+}
+
+pub fn Schema.verdict_at(checker: Schema, entry: Ref, text: str) -> str fails { YamlError } {
+    let t = Tree.new()
+    let document = read_document(text, mut t)?.data
+    let lines: Vec<str> = []
+    for error in checker.check(entry, t, document) { lines.push("${error.path}: ${error.message}") }
+    std.text.join(lines, "\n")
+}
+
+/// Why a schema is refused, and the empty text for one that is not.
+priv fn contract_refusal(schema: str) -> str {
+    try {
+        Schema.parse(schema, "x.json")?
+        ""
+    } catch { PyErr { message, .. } => message }
+}
+
+test "integers are strict" {
+    let schema: str = "{\"type\": \"integer\"}"
+    for value in ["true", "1.0", "'1'"] { assert verdict(schema, value)?.starts_with(": expected integer, got ") }
+    assert verdict(schema, "false")? == ": expected integer, got bool (False)"
+    assert verdict(schema, "3")? == ""
+}
+
+test "closed mappings name each unknown key" {
+    let schema: str = "{\"type\": \"object\", \"properties\": {\"a\": {}}, \"patternProperties\": {\"^x\": {}}, \"additionalProperties\": false}"
+    assert verdict(schema, "{b: , a: , c: }")? == "b: unknown key 'b' (closed vocabulary; expected one of ['^x', 'a'])\nc: unknown key 'c' (closed vocabulary; expected one of ['^x', 'a'])"
+}
+
+test "required keys and property names name the child" {
+    let schema: str = "{\"type\": \"object\", \"required\": [\"a\", \"b\"], \"propertyNames\": {\"pattern\": \"^[a-z]+$$\"}}"
+    assert verdict(schema, "{Q: 1}")? == "a: missing required key 'a'\nb: missing required key 'b'\nQ: 'Q' does not match required pattern '^[a-z]+$$'"
+    let either: str = "{\"type\": \"object\", \"propertyNames\": {\"anyOf\": [{\"pattern\": \"^allowed-\"}, {\"const\": \"other\"}]}}"
+    assert verdict(either, "{allowed-value: 1, other: 2}")? == ""
+    assert verdict(either, "{unexpected: 1}")? == "unexpected: does not satisfy any permitted alternative"
+}
+
+test "combinators report one adapted error" {
+    let one: str = "{\"oneOf\": [{\"type\": \"string\"}, {\"type\": \"string\"}], \"not\": {\"type\": \"string\"}}"
+    assert verdict(one, "x")? == ": must satisfy exactly one of 2 alternatives, matched 2\n: matches a forbidden form"
+    let any: str = "{\"anyOf\": [{\"const\": \"safe\"}, {\"enum\": [1, true]}]}"
+    assert verdict(any, "1")? == ""
+    assert verdict(any, "x")? == ": does not satisfy any permitted alternative"
+    let conditional: str = "{\"if\": {\"required\": [\"over\"]}, \"then\": {\"required\": [\"cell\"]}}"
+    assert verdict(conditional, "{over: }")? == "cell: missing required key 'cell'"
+}
+
+test "non-string keys are reported before validation" {
+    assert verdict("{\"type\": \"string\"}", "a: {17: }")? == "a.17: keys must be strings, got 17"
+}
+
+test "the contract is checked before any document" {
+    for (schema, message) in [
+        ("{\"format\": \"date\"}", "unsupported JSON Schema keyword 'format'"),
+        ("{\"type\": \"number\"}", "unsupported type 'number'"),
+        ("{\"type\": [\"integer\", \"string\"]}", "unsupported type ['integer', 'string']"),
+        ("{\"items\": {\"$$id\": \"x\"}}", "$$id is supported only at the schema root"),
+        ("{\"$$schema\": \"http://json-schema.org/draft-07/schema#\"}", "$$schema must name JSON Schema Draft 2020-12"),
+        ("{\"$$ref\": \"other.json#/x\"}", "only root-local JSON Pointer $$refs are supported: 'other.json#/x'"),
+        ("{\"$$ref\": \"#/$$defs/missing\"}", "dangling $$ref '#/$$defs/missing'"),
+        ("{\"$$ref\": \"#/$$defs/a/enum\", \"$$defs\": {\"a\": {\"enum\": [1]}}}", "$$ref '#/$$defs/a/enum' does not name a schema"),
+        ("{\"required\": \"x\"}", "invalid JSON Schema: 'x' is not of type 'array'"),
+        ("{\"$$ref\": 5}", "invalid JSON Schema: 5 is not of type 'string'"),
+    ] {
+        std.test.assert_eq_str(schema, contract_refusal(schema), "x.json: $message")
+    }
+    assert contract_refusal("{\"$$ref\": \"#/$$defs/a~1b\", \"$$defs\": {\"a/b\": {\"type\": \"string\"}}}") == ""
+    assert contract_refusal("{\"minItems\": 2.0}") == ""
+}
+
+test "the vocabulary and the dialect are closed" {
+    for schema in [
+        "{\"maximum\": 10}",
+        "{\"$$defs\": {\"unused\": {\"format\": \"uri\"}}}",
+        "{\"properties\": {\"name\": {\"default\": \"name\"}}}",
+        "{\"patternProperties\": {\"^name\": {\"typo\": true}}}",
+        "{\"items\": {\"type\": \"integer\", \"maximum\": 10}}",
+        "{\"if\": {\"required\": [\"flag\"]}, \"then\": {\"else\": {\"type\": \"string\"}}}",
+    ] {
+        assert contract_refusal(schema).contains("unsupported JSON Schema keyword")
+    }
+    assert contract_refusal("{\"type\": \"null\"}").contains("unsupported type")
+    for schema in [
+        "{\"properties\": {\"value\": {\"$$schema\": \"https://json-schema.org/draft/2020-12/schema\"}}}",
+        "{\"$$defs\": {\"unused\": {\"$$id\": \"https://example.invalid/child.schema.json\"}}}",
+    ] {
+        assert contract_refusal(schema).contains("only at the schema root")
+    }
+}
+
+test "references must resolve locally to a schema" {
+    for reference in [
+        "#/$$defs/missing",
+        "#/properties/missing",
+        "#named-anchor",
+        "#%2F%24defs%2Fvalue",
+        "other.schema.json#/$$defs/value",
+        "https://example.invalid/schema.json#/$$defs/value",
+        "file:///schema.json#/$$defs/value",
+    ] {
+        let schema: str = "{\"$$defs\": {\"value\": {\"type\": \"integer\"}, \"unused\": {\"$$ref\": \"$reference\"}}}"
+        std.test.assert_msg(contract_refusal(schema).contains("ref"), "$reference is refused")
+    }
+    for schema in [
+        "{\"required\": [\"value\"], \"$$ref\": \"#/required/0\"}",
+        "{\"allOf\": [{\"$$ref\": \"other.schema.json#/$$defs/value\"}]}",
+        "{\"anyOf\": [{\"$$ref\": \"#/$$defs/missing\"}, {\"type\": \"integer\"}]}",
+    ] {
+        assert contract_refusal(schema).contains("ref")
+    }
+}
+
+test "member names are not keywords and pointers unescape" {
+    let properties: Vec<str> = []
+    let definitions: Vec<str> = []
+    let values: Vec<str> = []
+    for name in ["type", "title", "description", "$$id", "default", "otherwise"] {
+        properties.push("\"$name\": {\"$$ref\": \"#/$$defs/$name\"}")
+        definitions.push("\"$name\": {\"type\": \"integer\"}")
+        values.push("$name: 1")
+    }
+    let names: str = "{\"type\": \"object\", \"additionalProperties\": false, \"properties\": {${std.text.join(properties, ", ")}}, \"$$defs\": {${std.text.join(definitions, ", ")}}}"
+    assert verdict(names, "{${std.text.join(values, ", ")}}")? == ""
+    assert verdict(names, "{title: wrong}")?.starts_with("title: ")
+    assert verdict(names, "{description: wrong}")?.starts_with("description: ")
+    let pointers: str = "{\"type\": \"object\", \"properties\": {\"source\": {\"type\": \"string\", \"pattern\": \"^valid$$\"}, \"copy\": {\"$$ref\": \"#/properties/source\"}, \"escaped\": {\"$$ref\": \"#/$$defs/slash~1name~0\"}, \"encoded\": {\"$$ref\": \"#/$$defs/%73lash~1name~0\"}}, \"$$defs\": {\"slash/name~\": {\"type\": \"integer\"}}}"
+    assert verdict(pointers, "{copy: valid, escaped: 1, encoded: 2}")? == ""
+    assert verdict(pointers, "{copy: wrong, escaped: wrong, encoded: wrong}")? == "copy: 'wrong' does not match required pattern '^valid$$'\nescaped: expected integer, got str ('wrong')\nencoded: expected integer, got str ('wrong')"
+    let checker = Schema.parse(pointers, "test.schema.json")?
+    let named = checker.definition("slash/name~")?
+    assert checker.verdict_at(named, "1")? == ""
+    assert checker.verdict_at(named, "wrong")? != ""
+}
+
+test "combinators and siblings apply standard validation" {
+    for (schema, valid, invalid) in [
+        ("{\"anyOf\": [{\"type\": \"integer\"}, {\"type\": \"string\", \"pattern\": \"^x$$\"}]}", "x", "y"),
+        ("{\"oneOf\": [{\"type\": \"integer\"}, {\"minimum\": 1}]}", "-1", "1"),
+        ("{\"allOf\": [{\"type\": \"integer\"}, {\"minimum\": 1}]}", "1", "0"),
+        ("{\"type\": \"integer\", \"not\": {\"const\": 1}}", "2", "1"),
+        ("{\"$$defs\": {\"positive\": {\"type\": \"integer\", \"minimum\": 1}}, \"$$ref\": \"#/$$defs/positive\", \"const\": 2}", "2", "1"),
+        ("{\"$$defs\": {\"positive\": {\"type\": \"integer\", \"minimum\": 1}}, \"$$ref\": \"#/$$defs/positive\"}", "1", "0"),
+        ("{\"const\": true}", "true", "1"),
+        ("{\"enum\": [1]}", "1", "true"),
+        ("{\"type\": \"array\", \"minItems\": 2}", "[1, 2]", "[1]"),
+        ("{\"type\": \"string\", \"pattern\": \"^qs\"}", "qsPea", "pea"),
+        ("{\"type\": \"integer\", \"minimum\": 0}", "0", "-1"),
+        ("{\"type\": \"object\", \"required\": [\"rune\"]}", "{rune: qsPea}", "{stances: 1}"),
+    ] {
+        std.test.assert_eq_str(schema, verdict(schema, valid)?, "")
+        std.test.assert_msg(verdict(schema, invalid)? != "", "$schema refuses $invalid")
+    }
+}
+
+test "a definition validates alone" {
+    let checker = Schema.parse("{\"$$schema\": \"https://json-schema.org/draft/2020-12/schema\", \"type\": \"integer\", \"$$defs\": {\"root\": {\"$$ref\": \"#\"}, \"by\": {\"type\": \"integer\", \"minimum\": -64, \"not\": {\"minimum\": 65}}}}", "x")?
+    let by = checker.definition("by")?
+    assert checker.verdict_at(by, "x")? == ": expected integer, got str ('x')\n: matches a forbidden form"
+    assert checker.verdict_at(by, "-65")? == ": must be >= -64, got -65"
+    let root = checker.definition("root")?
+    assert checker.verdict_at(root, "1")? == ""
+    assert checker.verdict_at(root, "true")? != ""
+    assert checker.verdict_at(root, "1.0")? != ""
+    assert (try checker.definition("nope")).is_err()
+}
+
+test "a false subschema refuses its value" {
+    assert verdict("{\"type\": \"object\", \"properties\": {\"a\": false}}", "{a: 1}")? == "a: False schema does not allow 1"
+    let items: str = "{\"type\": \"array\", \"items\": false}"
+    assert verdict(items, "[]")? == ""
+    assert verdict(items, "[qsDay, qsEat]")? == ": Expected at most 0 items but found 2 extra: ['qsDay', 'qsEat']"
+    assert verdict(items, "[qsDay]")? == ": Expected at most 0 items but found 1 extra: 'qsDay'"
+}
+
+// The annotated schema has a title or a description at every position a schema sits: the root, under `properties`, inside `anyOf` and under `$defs`.
+test "annotations change no check" {
+    let annotated: str = "{\"title\": \"Rune file\", \"description\": \"One rune per file.\", \"type\": \"object\", \"properties\": {\"rune\": {\"type\": \"string\", \"description\": \"The family name.\"}, \"stances\": {\"type\": \"array\", \"items\": {\"$$ref\": \"#/$$defs/stance\"}, \"minItems\": 1}}, \"anyOf\": [{\"required\": [\"rune\"], \"description\": \"A named rune.\"}], \"$$defs\": {\"stance\": {\"type\": \"object\", \"title\": \"Stance\", \"description\": \"One stance.\", \"minProperties\": 0}}}"
+    let projected: str = "{\"type\": \"object\", \"properties\": {\"rune\": {\"type\": \"string\"}, \"stances\": {\"type\": \"array\", \"items\": {\"$$ref\": \"#/$$defs/stance\"}, \"minItems\": 1}}, \"anyOf\": [{\"required\": [\"rune\"]}], \"$$defs\": {\"stance\": {\"type\": \"object\", \"minProperties\": 0}}}"
+    for text in ["{rune: qsPea, stances: [{}]}", "{rune: 1, stances: []}", "{stances: [1]}"] {
+        std.test.assert_eq_str(text, verdict(annotated, text)?, verdict(projected, text)?)
+    }
+    assert verdict(annotated, "{rune: 1, stances: []}")? != ""
+}
+
+test "the rune schema refuses broken documents" {
+    provide { std.sys.Host } {
+        let rune = Schema.load("../schema/rune.schema.json", "rune.schema.json")?
+        Schema.load("../schema/script.schema.json", "script.schema.json")?
+        assert rune.verdict_at(rune.whole(), IT)? == ""
+        for text in [
+            IT.replace("rune: qsIt\n", ""),
+            IT.replace("codepoint: 0xE670", "codepoint: 0xE670\nsequence: [qsIt, qsDay]"),
+            IT.replace("sole", "before-day"),
+            IT.replace("{x: 0}", "{x: 0, anchor: 3}"),
+            with_policy("  refuse:\n  - {exit: baseline, when: {left2: {family: qsDay}}}\n"),
+            with_policy("  refuse:\n  - {exit: baseline, when: {right: {family: qsDay, then: {family: qsMay}}}}\n"),
+            with_policy("  prefer:\n  - {stance: sole, mode: absolute, when: {word: final}}\n"),
+        ] {
+            std.test.assert_msg(rune.verdict_at(rune.whole(), text)? != "", text)
+        }
+    }
+}
+
+test "the kern schema takes the documented forms and nothing a kern record cannot say" {
+    provide { std.sys.Host } {
+        let rune = Schema.load("../schema/rune.schema.json", "rune.schema.json")?
+        let kern = rune.definition("kernRecord")?
+        for record in [
+            "{right: {family: qsBay}, by: -2}",
+            "{stance: flipped, right: {family: qsPea}, by: -2}",
+            "{stance: flipped, right: {family: qsTea, stance: half}, by: -1}",
+            "{entry: none, right: {family: [qsTea, qsOut_qsTea]}, by: 0}",
+            "{entry: baseline, bitmap: shortened-top, right: {class: talls}, by: 1, why: A note.}",
+            "{right: {family: qsTea, exit: none, bitmap: padded-left-1}, by: -1}",
+            "{right: {class: can-enter-at-baseline, except: [{family: qsNo}, {stance: half}]}, by: -1}",
+        ] {
+            std.test.assert_eq_str(record, rune.verdict_at(kern, record)?, "")
+        }
+        for (record, message) in [
+            ("{right: {family: qsBay}, by: -2, when: {right: {family: qsBay}}}", "unknown key 'when'"),
+            ("{right: {family: qsBay, then: {family: qsTea}}, by: -2}", "unknown key 'then'"),
+            ("{right: {is: boundary}, by: -2}", "unknown key 'is'"),
+            ("{right: {family: qsBay}, by: -2, exit: baseline}", "unknown key 'exit'"),
+            ("{right: {family: qsBay, except: [{except: [{family: qsTea}]}]}, by: -2}", "unknown key 'except'"),
+            ("{right: {family: qsBay}}", "missing required key 'by'"),
+            ("{by: -2}", "missing required key 'right'"),
+            ("{right: {family: qsBay}, by: 1.5}", "expected integer"),
+            ("{right: {}, by: -2}", "at least 1 keys"),
+        ] {
+            std.test.assert_msg(rune.verdict_at(kern, record)?.contains(message), "$record: $message")
+        }
+    }
+}

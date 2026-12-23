@@ -1,0 +1,102 @@
+// The spellings the messages and the documents share with Python: `repr`, `json.dumps`, mapping keys that compare equal, hexadecimal numbers, newlines and UTF-8 refusals.
+namespace ams_spec
+
+test "a float prints as Python prints it" {
+    for (value, text) in [
+        (1e16f64, "1e+16"),
+        (1e15, "1000000000000000.0"),
+        (0.0001, "0.0001"),
+        (0.00001, "1e-05"),
+        (1.5e-7, "1.5e-07"),
+        (-0.0, "-0.0"),
+        (2.5, "2.5"),
+        (1500.0, "1500.0"),
+    ] {
+        std.test.assert_eq_str(text, float_repr(value), text)
+    }
+}
+
+test "a string is quoted as Python quotes it" {
+    assert str_repr("sole") == "'sole'"
+    assert str_repr("a'b") == "\"a'b\""
+    assert str_repr("a'\"b") == "'a\\'\"b'"
+    assert str_repr("a\nb\\") == "'a\\nb\\\\'"
+    let text: str = "a"
+    for (c, after) in [(0xA0u32, "b"), (0x200B, "c"), (0xAD, "d"), (0xE650, "e"), (0x3000, ""), (0x2029, ""), (0x10FFFD, " é")] {
+        text.push_scalar(c)
+        text.push(after)
+    }
+    assert str_repr(text) == "'a\\xa0b\\u200bc\\xadd\\ue650e\\u3000\\u2029\\U0010fffd é'"
+    let t = Tree.new()
+    let items = [t.str("x"), t.none(), t.bool(true)]
+    assert t.repr(t.list(items)) == "['x', None, True]"
+}
+
+// The reader refuses two keys of one mapping that compare equal, so a dict never holds both.
+test "keys compare as Python compares them" {
+    let t = Tree.new()
+    let one = t.int(1)
+    let zero = t.int(0)
+    let nan = t.float(0.0 / 0.0)
+    for (a, b, same) in [
+        (one, t.bool(true), true),
+        (one, t.float(1.0), true),
+        (zero, t.float(-0.0), true),
+        (zero, t.bool(false), true),
+        (one, t.str("1"), false),
+        (t.float(1.5), one, false),
+        (t.none(), zero, false),
+        (nan, nan, false),
+    ] {
+        std.test.assert_msg(t.equal(a, b) == same, "${t.repr(a)} and ${t.repr(b)}")
+    }
+    for text in ["{1: a, true: b}", "{1: a, 1.0: b}", "{0: a, -0.0: b}"] { assert refusal_of_keys(text) }
+    assert !refusal_of_keys("{1: a, '1': b, .nan: c, 0.5: d, null: e}")
+}
+
+/// Whether the reader refuses a mapping for a key it holds twice.
+priv fn refusal_of_keys(text: str) -> bool { document_refusal(text).contains("is already in this mapping") }
+
+test "a code point is written in at least four digits" {
+    assert hex4(0xE670) == "E670"
+    assert hex4(0x20) == "0020"
+    assert hex4(-5) == "-005"
+}
+
+test "JSON strings escape as Python escapes them" {
+    let text: str = "a\"\\\n"
+    for c in [0x7Fu32, 0xE9, 0x1F600, 0x1] { text.push_scalar(c) }
+    let out: str = ""
+    push_json_str(mut out, text)
+    assert out == "\"a\\\"\\\\\\n\\u007f\\u00e9\\ud83d\\ude00\\u0001\""
+}
+
+test "the JSON writer places commas" {
+    let w = Writer.new()
+    w.begin_object()
+    w.key("a")
+    w.begin_array()
+    w.int(1)
+    w.null()
+    w.end_array()
+    w.key("b")
+    w.bool(true)
+    w.end_object()
+    assert w.out == "{\"a\":[1,null],\"b\":true}"
+}
+
+priv fn decode_refusal(bytes: [u8]) -> str {
+    try { decode_utf8(bytes)? } catch { PyErr { message, .. } => message }
+}
+
+test "decode errors follow CPython" {
+    let codec: str = "'utf-8' codec can't decode"
+    assert decode_refusal(b"ab\xff") == "$codec byte 0xff in position 2: invalid start byte"
+    assert decode_refusal(b"\xe2\x28\xa1") == "$codec byte 0xe2 in position 0: invalid continuation byte"
+    assert decode_refusal(b"\xf0\x9f\x98") == "$codec bytes in position 0-2: unexpected end of data"
+    assert decode_refusal(b"\xf0\x9f\x28") == "$codec bytes in position 0-1: invalid continuation byte"
+}
+
+test "newlines are universal" {
+    assert universal_newlines("a\r\nb\rc\n") == "a\nb\nc\n"
+}

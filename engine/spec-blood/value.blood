@@ -1,0 +1,372 @@
+// The values a YAML document reads to (null, booleans, integers, floats, strings, lists and mappings), held in one tree of slots and named by their places in it, so a value is a small number to pass around and nothing is shared by reference counts. A mapping keeps the order it is written in, and its keys are compared as Python compares them (`1 == 1.0 == True`).
+namespace ams_spec
+
+/// What a value is. `Absent` is the value a mapping gives a key it does not hold, and `None` a null.
+@derive(Copy, Eq)
+pub enum Kind {
+    Absent
+    None
+    Bool
+    Int
+    Float
+    Str
+    List
+    Dict
+}
+
+/// A value of a `Tree`, by its place there.
+@derive(Copy, Eq, Hash)
+pub struct Ref {
+    pub id: u32,
+}
+
+/// A mapping's entry.
+@derive(Copy)
+pub struct Entry {
+    pub key: Ref,
+    pub value: Ref,
+}
+
+/// A value's kind and content: a boolean or an integer in `int`, a string's place in the tree's texts in `first`, and a list's items or a mapping's keys and values, in turn, as the `count` values from `first`.
+@derive(Copy)
+priv struct Slot {
+    kind: Kind,
+    int: i64 = 0,
+    float: f64 = 0.0,
+    first: u32 = 0,
+    count: u32 = 0,
+}
+
+pub struct Tree {
+    priv slots: Vec<Slot>,
+    priv kids: Vec<Ref>,
+    /// The strings' texts, after an empty one.
+    priv texts: Vec<str>,
+}
+
+/// The value that is not there.
+pub const ABSENT: Ref = Ref { id: 0 }
+
+pub fn Tree.new() -> Tree {
+    Tree { slots: [Slot { kind: .Absent }], kids: [], texts: [""] }
+}
+
+priv fn Tree.add(mut t: Tree, slot: Slot) -> Ref {
+    let id = t.slots.len().to_u32()
+    t.slots.push(slot)
+    Ref { id }
+}
+
+priv fn Tree.slot(t: Tree, v: Ref) -> Slot { t.slots[v.id.to_u64()] }
+
+pub fn Tree.none(mut t: Tree) -> Ref { t.add(Slot { kind: .None }) }
+
+pub fn Tree.bool(mut t: Tree, flag: bool) -> Ref {
+    t.add(Slot { kind: .Bool, int: if flag { 1 } else { 0 } })
+}
+
+pub fn Tree.int(mut t: Tree, value: i64) -> Ref { t.add(Slot { kind: .Int, int: value }) }
+
+pub fn Tree.float(mut t: Tree, value: f64) -> Ref { t.add(Slot { kind: .Float, float: value }) }
+
+pub fn Tree.str(mut t: Tree, move text: str) -> Ref {
+    let first = t.texts.len().to_u32()
+    t.texts.push(text)
+    t.add(Slot { kind: .Str, first })
+}
+
+pub fn Tree.list(mut t: Tree, items: [Ref]) -> Ref {
+    let first = t.kids.len().to_u32()
+    for item in items { t.kids.push(item) }
+    t.add(Slot { kind: .List, first, count: items.len().to_u32() })
+}
+
+/// A mapping of the keys and values given in turn.
+pub fn Tree.dict(mut t: Tree, pairs: [Ref]) -> Ref {
+    let first = t.kids.len().to_u32()
+    for item in pairs { t.kids.push(item) }
+    t.add(Slot { kind: .Dict, first, count: pairs.len().to_u32() })
+}
+
+/// Makes the value at a place the one at another: what holds `v` holds `with`'s content from then on.
+pub fn Tree.replace(mut t: Tree, v: Ref, with: Ref) {
+    let slot = t.slot(with)
+    t.slots[v.id.to_u64()] = slot
+}
+
+pub fn Tree.kind(t: Tree, v: Ref) -> Kind { t.slots[v.id.to_u64()].kind }
+
+pub fn Tree.is_absent(t: Tree, v: Ref) -> bool { v.id == 0 || t.kind(v) == .Absent }
+
+/// Whether a value is there and is not a null.
+pub fn Tree.is_some(t: Tree, v: Ref) -> bool {
+    let kind = t.kind(v)
+    kind != .Absent && kind != .None
+}
+
+pub fn Tree.is_str(t: Tree, v: Ref) -> bool { t.kind(v) == .Str }
+
+pub fn Tree.is_list(t: Tree, v: Ref) -> bool { t.kind(v) == .List }
+
+pub fn Tree.is_dict(t: Tree, v: Ref) -> bool { t.kind(v) == .Dict }
+
+/// A string's text, and the empty text for any other value.
+pub fn Tree.text(t: Tree, v: Ref) -> view str {
+    let slot = t.slot(v)
+    t.texts[if slot.kind == .Str { slot.first.to_u64() } else { 0 }]
+}
+
+/// An integer's value, or a boolean's as 0 or 1.
+pub fn Tree.as_int(t: Tree, v: Ref) -> i64 { t.slot(v).int }
+
+pub fn Tree.as_float(t: Tree, v: Ref) -> f64 { t.slot(v).float }
+
+priv fn Tree.kids_of(t: Tree, slot: Slot) -> [Ref] {
+    let first = slot.first.to_u64()
+    t.kids.view_of()[first..first + slot.count.to_u64()]
+}
+
+/// A list's items, and none for any other value.
+pub fn Tree.items(t: Tree, v: Ref) -> [Ref] {
+    let slot = t.slot(v)
+    if slot.kind != .List { slot.count = 0 }
+    t.kids_of(slot)
+}
+
+/// How many items a list holds or entries a mapping holds.
+pub fn Tree.len(t: Tree, v: Ref) -> u64 {
+    let slot = t.slot(v)
+    match slot.kind {
+        .List => slot.count.to_u64(),
+        .Dict => slot.count.to_u64() / 2,
+        _ => 0,
+    }
+}
+
+pub fn Tree.entry(t: Tree, v: Ref, i: u64) -> Entry {
+    let first = t.slot(v).first.to_u64()
+    Entry { key: t.kids[first + 2 * i], value: t.kids[first + 2 * i + 1] }
+}
+
+/// The value a mapping gives a string key, and `ABSENT` when it holds none or the value is no mapping.
+pub fn Tree.get(t: Tree, v: Ref, key: str) -> Ref {
+    let slot = t.slot(v)
+    if slot.kind != .Dict { return ABSENT }
+    let at = slot.first.to_u64()
+    let end = at + slot.count.to_u64()
+    while at < end {
+        let k = t.slot(t.kids[at])
+        if k.kind == .Str && t.texts[k.first.to_u64()] == key { return t.kids[at + 1] }
+        at += 2
+    }
+    ABSENT
+}
+
+/// `get` with a key of the first value, then a key of what it gave.
+pub fn Tree.get2(t: Tree, v: Ref, one: str, two: str) -> Ref { t.get(t.get(v, one), two) }
+
+pub fn Tree.has(t: Tree, v: Ref, key: str) -> bool { t.get(v, key).id != 0 }
+
+/// Python truthiness.
+pub fn Tree.truthy(t: Tree, v: Ref) -> bool {
+    let slot = t.slot(v)
+    match slot.kind {
+        .Absent | .None => false,
+        .Bool | .Int => slot.int != 0,
+        .Float => slot.float != 0.0,
+        .Str => t.texts[slot.first.to_u64()].len() > 0,
+        .List | .Dict => slot.count > 0,
+    }
+}
+
+/// The Python type name a type error names.
+pub fn type_name(kind: Kind) -> str {
+    match kind {
+        .Absent | .None => "NoneType",
+        .Bool => "bool",
+        .Int => "int",
+        .Float => "float",
+        .Str => "str",
+        .List => "list",
+        .Dict => "dict",
+    }
+}
+
+/// Appends `repr(value)`.
+pub fn Tree.push_repr(t: Tree, mut out: str, v: Ref) {
+    let slot = t.slot(v)
+    match slot.kind {
+        .Absent | .None => out.push("None"),
+        .Bool => out.push(if slot.int != 0 { "True" } else { "False" }),
+        .Int => out.push_i64(slot.int),
+        .Float => out.push(float_repr(slot.float)),
+        .Str => push_str_repr(mut out, t.texts[slot.first.to_u64()]),
+        .List => {
+            out.push("[")
+            let items = t.kids_of(slot)
+            for i in 0..items.len() {
+                if i > 0 { out.push(", ") }
+                t.push_repr(mut out, items[i])
+            }
+            out.push("]")
+        }
+        .Dict => {
+            out.push("{")
+            let kids = t.kids_of(slot)
+            for i in 0..kids.len() {
+                if i % 2 == 1 { out.push(": ") } else if i > 0 { out.push(", ") }
+                t.push_repr(mut out, kids[i])
+            }
+            out.push("}")
+        }
+    }
+}
+
+pub fn Tree.repr(t: Tree, v: Ref) -> str {
+    let out: str = ""
+    t.push_repr(mut out, v)
+    out
+}
+
+/// `str(value)`: the text itself for a string, and the `repr` for everything else.
+pub fn Tree.py_str(t: Tree, v: Ref) -> str {
+    if t.kind(v) == .Str { t.text(v).to_owned() } else { t.repr(v) }
+}
+
+/// The key a scalar is found by among a mapping's: an integer stands for every number equal to it (`1`, `1.0`, `True`), and a float no integer equals for itself. A NaN, which equals no key, has none.
+@derive(Eq, Hash)
+pub enum ScalarKey {
+    None
+    Int(i64)
+    Float(u64)
+    Str(str)
+}
+
+pub fn scalar_key(kind: Kind, int: i64, float: f64, move text: str) -> Option<ScalarKey> {
+    match kind {
+        .Str => .Some(.Str(text)),
+        .Bool | .Int => .Some(.Int(int)),
+        .Float => {
+            if float.is_nan() { return .None }
+            let bound: f64 = 9223372036854775808.0
+            if float == std.f64.trunc(float) && float >= 0.0 - bound && float < bound {
+                return .Some(.Int(float.to_i64()))
+            }
+            .Some(.Float(float.to_bits()))
+        }
+        _ => .Some(.None),
+    }
+}
+
+/// Whether two numbers are equal, a boolean counting as 0 or 1.
+priv fn numbers_equal(a: Slot, b: Slot) -> bool {
+    if a.kind != .Float && b.kind != .Float { return a.int == b.int }
+    if a.kind == .Float && b.kind == .Float { return a.float == b.float }
+    let one = scalar_key(a.kind, a.int, a.float, "")
+    let two = scalar_key(b.kind, b.int, b.float, "")
+    if one is .Some(x) && two is .Some(y) { return x == y }
+    false
+}
+
+/// Python's `==` between two values: numbers by value, strings, lists and mappings item by item.
+pub fn Tree.equal(t: Tree, a: Ref, b: Ref) -> bool {
+    if a == b && t.kind(a) != .Float { return true }
+    let one = t.slot(a)
+    let two = t.slot(b)
+    match one.kind {
+        .Absent | .None => two.kind is .Absent | .None,
+        .Bool | .Int | .Float => two.kind is .Bool | .Int | .Float && numbers_equal(one, two),
+        .Str => two.kind == .Str && t.text(a) == t.text(b),
+        .List => {
+            if two.kind != .List || one.count != two.count { return false }
+            let xs = t.items(a)
+            let ys = t.items(b)
+            for i in 0..xs.len() {
+                if !t.equal(xs[i], ys[i]) { return false }
+            }
+            true
+        }
+        .Dict => {
+            if two.kind != .Dict || one.count != two.count { return false }
+            for i in 0..t.len(a) {
+                let entry = t.entry(a, i)
+                let found: bool = false
+                for j in 0..t.len(b) {
+                    let other = t.entry(b, j)
+                    if t.equal(entry.key, other.key) {
+                        found = t.equal(entry.value, other.value)
+                        break
+                    }
+                }
+                if !found { return false }
+            }
+            true
+        }
+    }
+}
+
+/// How many values the tree holds.
+pub fn Tree.size(t: Tree) -> u64 { t.slots.len() }
+
+/// A number's value as a float.
+pub fn Tree.number(t: Tree, v: Ref) -> f64 {
+    let slot = t.slot(v)
+    if slot.kind == .Float { slot.float } else { slot.int.to_f64() }
+}
+
+/// Whether a value is a number below another tree's.
+pub fn Tree.below(t: Tree, v: Ref, other: Tree, limit: Ref) -> bool {
+    let kind = t.kind(v)
+    if kind == .Int && other.kind(limit) == .Int { return t.as_int(v) < other.as_int(limit) }
+    (kind == .Int || kind == .Float) && t.number(v) < other.number(limit)
+}
+
+/// A mapping's entry with a string key, both `ABSENT` when it holds none.
+pub fn Tree.member(t: Tree, v: Ref, key: str) -> Entry {
+    for i in 0..if t.is_dict(v) { t.len(v) } else { 0 } {
+        let entry = t.entry(v, i)
+        if t.is_str(entry.key) && t.text(entry.key) == key { return entry }
+    }
+    Entry { key: ABSENT, value: ABSENT }
+}
+
+/// A mapping's entries whose keys are strings, and none for any other value.
+pub fn Tree.fields(t: Tree, v: Ref) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    if !t.is_dict(v) { return entries }
+    for i in 0..t.len(v) {
+        let entry = t.entry(v, i)
+        if t.is_str(entry.key) { entries.push(entry) }
+    }
+    entries
+}
+
+/// A name or a list of names as a list: the one string for a string, a list's strings, and nothing for any other value.
+pub fn Tree.as_tuple(t: Tree, v: Ref) -> Vec<str> {
+    let names: Vec<str> = []
+    if t.is_str(v) { names.push(t.text(v).to_owned()) }
+    for item in t.items(v) {
+        if t.is_str(item) { names.push(t.text(item).to_owned()) }
+    }
+    names
+}
+
+/// The string keys of a mapping, in order, and none for any other value.
+pub fn Tree.key_names(t: Tree, v: Ref) -> Vec<str> {
+    let names: Vec<str> = []
+    for entry in t.fields(v) { names.push(t.text(entry.key).to_owned()) }
+    names
+}
+
+/// A string's text, or None for any other value.
+pub fn Tree.opt_text(t: Tree, v: Ref) -> Option<str> {
+    if t.is_str(v) { .Some(t.text(v).to_owned()) } else { .None }
+}
+
+/// An integer's value, or None for any other value.
+pub fn Tree.opt_int(t: Tree, v: Ref) -> Option<i64> {
+    if t.kind(v) == .Int { .Some(t.as_int(v)) } else { .None }
+}
+
+/// An integer's value, and 0 for any other value.
+pub fn Tree.int_or_zero(t: Tree, v: Ref) -> i64 { if t.kind(v) == .Int { t.as_int(v) } else { 0 } }

@@ -1,0 +1,381 @@
+// The resolved spec, field for field as `engine/pipeline/model.py` declares the dataclasses `spec_load` rebuilds from the loader's answer: a mapping is a `Map` in the order Python's dict keeps, and a membership set a `NameSet`, which is sorted, as the dump writes it.
+//
+// The fields `model.py` marks `KERNEL_FIELD: False` are here too: `Rune.cosmetic`, `Rune.kern`, `ScriptRegistry.variation_sequences` and `kern_glyphs`, and `ResolvedSpec.kern_glyphs`, `kern_groups` and `narrowed`. The dump leaves them out; `kern_payload_json` and `extras_json` write them.
+namespace ams_spec
+
+/// A set of names, in order.
+@derive(Eq)
+pub struct NameSet {
+    priv names: Vec<str>
+}
+
+pub fn NameSet.new() -> NameSet { NameSet { names: [] } }
+
+pub fn NameSet.of(names: [str]) -> NameSet {
+    let set = NameSet.new()
+    set.insert_all(names)
+    set
+}
+
+/// Where a name is, or where it would go.
+priv fn NameSet.place(set: NameSet, name: str) -> u64 {
+    let low: u64 = 0
+    let high = set.names.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if set.names[middle] < name { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+pub fn NameSet.insert(mut set: NameSet, move name: str) {
+    let at = set.place(name)
+    if at < set.names.len() && set.names[at] == name { return }
+    try { set.names.insert(at, name)? } catch { NotFound => assert false }
+}
+
+pub fn NameSet.insert_all(mut set: NameSet, names: [str]) {
+    for name in names { set.insert(name.clone()) }
+}
+
+pub fn NameSet.contains(set: NameSet, name: str) -> bool {
+    let at = set.place(name)
+    at < set.names.len() && set.names[at] == name
+}
+
+pub fn NameSet.len(set: NameSet) -> u64 { set.names.len() }
+
+pub fn NameSet.is_empty(set: NameSet) -> bool { set.names.is_empty() }
+
+/// The names, in order.
+pub fn NameSet.all(set: NameSet) -> [str] { set.names.view_of() }
+
+/// The names both sets hold.
+pub fn NameSet.shared(a: NameSet, b: NameSet) -> NameSet {
+    let both = NameSet.new()
+    for name in a.names {
+        if b.contains(name) { both.names.push(name.clone()) }
+    }
+    both
+}
+
+/// The names of `a` that `b` does not hold.
+pub fn NameSet.without(a: NameSet, b: NameSet) -> NameSet {
+    let left = NameSet.new()
+    for name in a.names {
+        if !b.contains(name) { left.names.push(name.clone()) }
+    }
+    left
+}
+
+pub struct Provenance {
+    pub file: str
+    pub path: str
+}
+
+@derive(Eq)
+pub struct Condition {
+    pub family: Vec<str> = []
+    pub klass: Vec<str> = []
+    pub stance: Vec<str> = []
+    pub joined_at: Option<str> = .None
+    pub stroke: Option<str> = .None
+    pub is_token: Option<str> = .None
+    pub except: Vec<Condition> = []
+    pub then: Option<Box<Condition>> = .None
+}
+
+pub struct When {
+    pub left: Option<Condition> = .None
+    pub right: Option<Condition> = .None
+    pub self_entry: Option<str> = .None
+    pub self_exit: Option<str> = .None
+    pub word: Option<str> = .None
+    pub feature: Option<str> = .None
+}
+
+pub struct Stub {
+    pub cols: Vec<i64>
+    pub inks_when: str
+}
+
+pub struct SurfaceRow {
+    pub height: str
+    pub x: i64
+    pub stroke: Option<str> = .None
+    pub joined: Option<str> = .None
+    pub joined_x: Option<i64> = .None
+    pub unjoined: Option<str> = .None
+    pub stub: Option<Stub> = .None
+    pub scope: Vec<Condition> = []
+    pub selectable: bool = true
+    pub ink_y: Option<i64> = .None
+    pub x_off_convention: bool = false
+    pub provenance: Provenance
+}
+
+pub struct Pairing {
+    pub entry: str
+    pub exit: str
+}
+
+pub struct Pairings {
+    pub never: Vec<Pairing> = []
+    pub only: Option<Vec<Pairing>> = .None
+}
+
+pub struct CellBinding {
+    pub entry: str
+    pub exit: str
+    pub bitmap: str
+    pub entry_x: Option<i64>
+    pub exit_x: Option<i64>
+    pub provenance: Provenance
+}
+
+pub struct Unlock {
+    pub feature: str
+    pub entry: Option<str>
+    pub exit: Option<str>
+    pub pairing: Option<Pairing>
+    pub when: Option<When>
+    pub why: Option<str>
+    pub provenance: Provenance
+}
+
+pub struct Surface {
+    pub entries: Map<str, SurfaceRow> = Map.new()
+    pub exits: Map<str, SurfaceRow> = Map.new()
+    pub pairings: Pairings = Pairings {}
+    pub cells: Vec<CellBinding> = []
+    pub unlocks: Vec<Unlock> = []
+    pub require: Vec<str> = []
+}
+
+pub struct Bitmap {
+    pub rows: Vec<str>
+    pub y_offset: i64
+}
+
+pub struct Stance {
+    pub name: str
+    pub motion: str
+    pub traits: Vec<str>
+    pub bitmap: Bitmap
+    pub bitmaps: Map<str, Bitmap>
+    pub surface: Surface
+}
+
+/// A kind of policy record a rune's `policy:` lists and the dump writes.
+@derive(Copy, Eq)
+pub enum RecordKind {
+    Refuse
+    Prefer
+    Extend
+    Contract
+    Resolve
+}
+
+/// Every record kind, in the order the dump writes them.
+pub const RECORD_KINDS: [RecordKind; 5] = [.Refuse, .Prefer, .Extend, .Contract, .Resolve]
+
+pub fn RecordKind.name(kind: RecordKind) -> str {
+    match kind {
+        .Refuse => "refuse",
+        .Prefer => "prefer",
+        .Extend => "extend",
+        .Contract => "contract",
+        .Resolve => "resolve",
+    }
+}
+
+/// The kind of a name an outgoing declaration writes; a resolve is never inherited, so none names it.
+pub fn RecordKind.inherited(name: str) -> Option<RecordKind> {
+    match name {
+        "refuse" => .Some(.Refuse),
+        "prefer" => .Some(.Prefer),
+        "extend" => .Some(.Extend),
+        "contract" => .Some(.Contract),
+        _ => .None,
+    }
+}
+
+/// The record a resolve is against: its rune and its id.
+pub struct Against {
+    pub rune: str
+    pub id: Option<str>
+}
+
+/// One entry of a resolve's `pick:`, which may be any mapping the schema allows: the text of its value, or none and the kind of the value, which the dump refuses, as `kernel_io` does.
+pub struct Pick {
+    pub key: str
+    pub text: Option<str>
+    pub kind: Kind
+}
+
+pub struct PolicyRecord {
+    pub kind: RecordKind
+    pub when: When = When {}
+    pub id: Option<str> = .None
+    pub stance: Option<str> = .None
+    pub entry: Option<str> = .None
+    pub exit: Option<str> = .None
+    pub cell: Option<Map<str, str>> = .None
+    pub over: Option<Map<str, str>> = .None
+    pub mode: Option<str> = .None
+    pub by: Option<i64> = .None
+    pub ok: Option<(i64, i64)> = .None
+    pub bind: Option<str> = .None
+    pub trim: Option<i64> = .None
+    pub against: Option<Against> = .None
+    pub pick: Option<Vec<Pick>> = .None
+    pub why: Option<str> = .None
+    pub provenance: Provenance
+}
+
+pub struct Policy {
+    pub order: Vec<str> = []
+    /// The records of each kind, by the kind's place in `RECORD_KINDS`.
+    priv records: Vec<Vec<PolicyRecord>> = no_records()
+    pub groups: Map<str, NameSet> = Map.new()
+}
+
+priv fn no_records() -> Vec<Vec<PolicyRecord>> { [[], [], [], [], []] }
+
+priv fn RecordKind.place(kind: RecordKind) -> u64 {
+    match kind {
+        .Refuse => 0,
+        .Prefer => 1,
+        .Extend => 2,
+        .Contract => 3,
+        .Resolve => 4,
+    }
+}
+
+pub fn Policy.records(policy: Policy, kind: RecordKind) -> [PolicyRecord] {
+    policy.records[kind.place()].view_of()
+}
+
+pub fn Policy.add(mut policy: Policy, move record: PolicyRecord) {
+    let place = record.kind.place()
+    policy.records[place].push(record)
+}
+
+pub struct KernFollower {
+    pub family: Vec<str>
+    pub klass: Option<str>
+    pub stance: Option<str>
+    pub exit: Option<str>
+    pub bitmap: Option<str>
+    pub except: Vec<KernFollower>
+    pub glyph: Vec<str>
+}
+
+pub struct KernRecord {
+    pub rune: str
+    pub right: KernFollower
+    pub by: i64
+    pub stance: Option<str> = .None
+    pub entry: Option<str> = .None
+    pub bitmap: Option<str> = .None
+    pub why: Option<str> = .None
+    pub provenance: Provenance
+}
+
+pub struct KernBlock {
+    pub records: Vec<KernRecord> = []
+    pub inherits: Map<str, str> = Map.new()
+}
+
+pub struct CosmeticRecord {
+    pub rune: str
+    pub feature: str
+    pub stance: str
+    pub bitmap: Bitmap
+    pub provenance: Provenance
+}
+
+pub struct Rune {
+    pub name: str
+    pub codepoint: Option<i64> = .None
+    pub sequence: Option<Vec<str>> = .None
+    pub ductus: Map<str, str> = Map.new()
+    pub notes: Option<str> = .None
+    pub mono: Option<Bitmap> = .None
+    pub stances: Map<str, Stance> = Map.new()
+    pub policy: Policy = Policy {}
+    pub cosmetic: Vec<CosmeticRecord> = []
+    pub kern: KernBlock = KernBlock {}
+}
+
+@derive(Copy)
+pub struct BoundaryToken {
+    pub codepoint: i64
+    pub splits_runs: bool
+}
+
+pub struct FeatureInfo {
+    pub kind: str
+    pub description: str
+    pub overlay: Option<str>
+}
+
+pub struct FamilyInfo {
+    pub codepoint: Option<i64>
+    pub sequence: Option<Vec<str>>
+}
+
+pub struct VariationSelector {
+    pub selector: i64
+    pub fonts: Vec<str>
+    pub runes: Map<str, str>
+}
+
+pub struct ScriptRegistry {
+    pub heights: Map<str, i64>
+    pub boundary_tokens: Map<str, BoundaryToken>
+    pub features: Map<str, FeatureInfo>
+    pub interactions: Vec<Vec<str>>
+    pub predicate_classes: Map<str, NameSet>
+    pub families: Map<str, FamilyInfo>
+    pub variation_sequences: Vec<VariationSelector>
+    pub kern_glyphs: Vec<str>
+}
+
+/// A kern glyph's compiled record. `y_offset` is the glyph file's value, which nothing checks before the kern payload refuses one that is not an integer, as `kernel_io` does: its integer, or none and its kind.
+pub struct GlyphRecord {
+    pub name: str
+    pub bitmap: Vec<str>
+    pub y_offset: Option<i64>
+    pub y_offset_kind: Kind
+    pub advance_width: i64
+    pub provenance: str
+}
+
+pub struct KernGlyph {
+    pub name: str
+    pub record: GlyphRecord
+    pub kern: KernBlock
+}
+
+pub struct KernGroup {
+    pub name: str
+    pub glyphs: Vec<str>
+    pub kern: KernBlock
+}
+
+pub struct ResolvedSpec {
+    pub runes: Map<str, Rune>
+    pub registry: ScriptRegistry
+    pub kern_glyphs: Map<str, KernGlyph>
+    pub kern_groups: Map<str, KernGroup>
+    pub narrowed: bool
+}
+
+/// The value an optional text holds, and the empty text for none.
+pub fn text_or_empty(text: Option<str>) -> str {
+    if text is .Some(value) { value.clone() } else { "" }
+}
+
+/// Whether an optional text holds `wanted`.
+pub fn is_text(text: Option<str>, wanted: str) -> bool { text is .Some(value) && value == wanted }

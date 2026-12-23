@@ -1,0 +1,8 @@
+Package {
+    name: "ams_spec"
+    version: "0.1.0"
+    entry: "ams_spec.main"
+    deps: [
+        Dep { name: "regex", source: .Blood }
+    ]
+}

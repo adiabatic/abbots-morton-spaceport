@@ -1,0 +1,203 @@
+// The Python conventions the loader's messages print texts and numbers in, and how it decodes a file, as Python's `Path.read_text()` does: `repr`-style quoting (`'sole'`), a float's shortest digits, strict UTF-8 with `UnicodeDecodeError`'s text on a bad byte, and `\r\n` and a lone `\r` read as `\n`.
+namespace ams_spec
+
+/// An error the loader raises outside its own issues: a class name and the message.
+pub struct PyErr {
+    pub kind: str,
+    pub message: str,
+}
+
+pub fn is_whitespace(c: u32) -> bool {
+    if c < 0x80 { return c == ' ' || (c >= 9 && c <= 13) }
+    c == 0x85
+        || c == 0xA0
+        || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200A)
+        || c == 0x2028
+        || c == 0x2029
+        || c == 0x202F
+        || c == 0x205F
+        || c == 0x3000
+}
+
+/// Whether `str_repr` writes a character as an escape: a control character (U+0000–U+001F, U+007F–U+009F), a Unicode whitespace character other than U+0020, a zero-width or bidirectional format character (U+00AD, U+200B–U+200F, U+2028–U+202F, U+2060–U+206F, U+FEFF), or a private-use character (U+E000–U+F8FF, planes 15 and 16).
+pub fn is_escaped(c: u32) -> bool {
+    if c < 0x7F { return c < 0x20 }
+    c < 0xA0
+        || is_whitespace(c)
+        || c == 0xAD
+        || (c >= 0x200B && c <= 0x200F)
+        || (c >= 0x2028 && c <= 0x202F)
+        || (c >= 0x2060 && c <= 0x206F)
+        || c == 0xFEFF
+        || (c >= 0xE000 && c <= 0xF8FF)
+        || c >= 0xF0000
+}
+
+/// Appends the low `width` hexadecimal digits of a number, in lowercase.
+pub fn push_hex(mut out: str, x: u32, width: u32) {
+    let digits: str = "0123456789abcdef"
+    for i in 0..width {
+        let digit = ((x >> (4 * (width - 1 - i))) & 15).to_u64()
+        out.push(digits[digit..digit + 1])
+    }
+}
+
+/// Appends `repr(str)`: single quotes unless the text holds a single quote and no double one, with a backslash before the quote and the backslash, `\t`, `\n` and `\r`, and every other character `is_escaped` names as `\xNN`, `\uNNNN` or `\UNNNNNNNN` by its code point.
+pub fn push_str_repr(mut out: str, text: str) {
+    let quote: u32 = if text.contains("'") && !text.contains("\"") { '"' } else { '\'' }
+    out.push_scalar(quote)
+    for c in text.chars() {
+        if c == '\\' {
+            out.push("\\\\")
+        } else if c == '\t' {
+            out.push("\\t")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if c == quote {
+            out.push("\\")
+            out.push_scalar(c)
+        } else if !is_escaped(c) {
+            out.push_scalar(c)
+        } else if c < 0x100 {
+            out.push("\\x")
+            push_hex(mut out, c, 2)
+        } else if c < 0x10000 {
+            out.push("\\u")
+            push_hex(mut out, c, 4)
+        } else {
+            out.push("\\U")
+            push_hex(mut out, c, 8)
+        }
+    }
+    out.push_scalar(quote)
+}
+
+pub fn str_repr(text: str) -> str {
+    let out: str = ""
+    push_str_repr(mut out, text)
+    out
+}
+
+/// `repr` of a list of strings.
+pub fn str_list_repr(items: [str]) -> str {
+    let out: str = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(", ") }
+        push_str_repr(mut out, items[i])
+    }
+    out.push("]")
+    out
+}
+
+/// `repr(float)`: the shortest digits that read back to the same float, in exponent form when the decimal exponent is below -4 or at least 16.
+pub fn float_repr(value: f64) -> str {
+    if value.is_nan() { return "nan" }
+    let out: str = if std.f64.copysign(1.0, value) < 0.0 { "-" } else { "" }
+    if value.is_infinite() {
+        out.push("inf")
+        return out
+    }
+    if value == 0.0 {
+        out.push("0.0")
+        return out
+    }
+    // The digits without the zeros at either end, and how many of them stand before the decimal point.
+    let digits: str = ""
+    let point: i64 = 0
+    let exponent: i64 = 0
+    let shown = std.text.show(std.f64.copysign(value, 1.0))
+    let after_point: bool = false
+    for i in 0..shown.len() {
+        let b = shown.byte(i)
+        if b == 'e' {
+            exponent = std.num.parse_i64(shown[i + 1..]) ?? 0
+            break
+        }
+        if b == '.' {
+            after_point = true
+        } else {
+            if b != '0' || !digits.is_empty() {
+                digits.push_scalar(b.to_u32())
+                if !after_point { point += 1 }
+            } else if after_point {
+                point -= 1
+            }
+        }
+    }
+    point += exponent
+    let end = digits.len()
+    while end > 1 && digits.byte(end - 1) == '0' { end -= 1 }
+    let kept: view str = digits[0..end]
+    if point <= - 4 || point > 16 {
+        out.push(kept[0..1])
+        if end > 1 {
+            out.push(".")
+            out.push(kept[1..])
+        }
+        let power = point - 1
+        out.push(if power < 0 { "e-" } else { "e+" })
+        let size = if power < 0 { - power } else { power }
+        if size < 10 { out.push("0") }
+        out.push_i64(size)
+    } else if point <= 0 {
+        out.push("0.")
+        for _ in point..0 { out.push("0") }
+        out.push(kept)
+    } else if end.to_i64() <= point {
+        out.push(kept)
+        for _ in end.to_i64()..point { out.push("0") }
+        out.push(".0")
+    } else {
+        out.push(kept[0..point.to_u64()])
+        out.push(".")
+        out.push(kept[point.to_u64()..])
+    }
+    out
+}
+
+/// `format(value, "04X")`: upper-case hexadecimal, zero-padded to four digits, a minus sign counted among them.
+pub fn hex4(value: i64) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let negative = value < 0
+    let left: u64 = if negative { (- (value + 1)).to_u64() + 1 } else { value.to_u64() }
+    let backwards: Vec<u64> = []
+    while left > 0 {
+        backwards.push(left % 16)
+        left = left / 16
+    }
+    let width: u64 = if negative { 3 } else { 4 }
+    while backwards.len() < width { backwards.push(0) }
+    let out: str = if negative { "-" } else { "" }
+    for i in 0..backwards.len() {
+        let digit = backwards[backwards.len() - 1 - i]
+        out.push(digits[digit..digit + 1])
+    }
+    out
+}
+
+/// `str.strip()`: the text without the whitespace at either end.
+pub fn strip(text: str) -> str {
+    let from: u64 = 0
+    let to: u64 = 0
+    let at: u64 = 0
+    let started: bool = false
+    for c in text.chars() {
+        let width = if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        if !is_whitespace(c) && !(c >= 0x1C && c <= 0x1F) {
+            if !started { from = at }
+            started = true
+            to = at + width
+        }
+        at += width
+    }
+    text[from..to].clone()
+}
+
+/// Translates `\r\n` and a lone `\r` to `\n`.
+pub fn universal_newlines(text: str) -> str {
+    if !text.contains("\r") { return text.clone() }
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}

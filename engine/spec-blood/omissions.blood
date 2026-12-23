@@ -1,0 +1,532 @@
+// The ligature omissions: every right-facing selector that names a letter and leaves out a ligature beginning with it is held to the ledger, `engine/ligature-omissions.yaml` for the checkout's own store; an omission the ledger does not list is refused at the selector with the line that would list it, and a ledger entry that matches no omission is refused at the entry.
+namespace ams_spec
+
+priv const OMISSION_KEYS: [str; 5] = ["rune", "record", "selector", "lead", "ligature"]
+
+/// A selector that names `lead` and leaves out `ligature`. `dropped` marks one whose `except:` takes the letter out and leaves the ligature in.
+priv struct Omission {
+    rune: str
+    /// The record as one line of flow YAML, and as the text its key is made of.
+    record: RecordText
+    selector: str
+    lead: str
+    ligature: str
+    path: str
+    dropped: bool
+}
+
+@derive(Eq)
+priv struct RecordText {
+    flow: str
+    key: str
+}
+
+/// The text an omission and the ledger entry that lists it share.
+priv fn omission_key(rune: str, record_key: str, selector: str, lead: str, ligature: str) -> str {
+    let out: str = "["
+    push_json_str(mut out, rune)
+    out.push(", $record_key, ")
+    push_json_str(mut out, selector)
+    out.push(", ")
+    push_json_str(mut out, lead)
+    out.push(", ")
+    push_json_str(mut out, ligature)
+    out.push("]")
+    out
+}
+
+priv fn Omission.key(omission: Omission) -> str {
+    omission_key(omission.rune, omission.record.key, omission.selector, omission.lead, omission.ligature)
+}
+
+/// The ledger line that would list an omission.
+priv fn Omission.line(omission: Omission) -> str {
+    let out: str = "- {rune: "
+    push_flow_str(mut out, omission.rune)
+    out.push(", record: ${omission.record.flow}, selector: ")
+    push_flow_str(mut out, omission.selector)
+    out.push(", lead: ")
+    push_flow_str(mut out, omission.lead)
+    out.push(", ligature: ")
+    push_flow_str(mut out, omission.ligature)
+    out.push("}")
+    out
+}
+
+/// Appends `json.dumps(value)` with the default separators, its mappings' keys sorted when asked.
+priv fn Tree.push_dumps(t: Tree, mut out: str, v: Ref, sort_keys: bool) {
+    match t.kind(v) {
+        .Absent | .None => out.push("null"),
+        .Bool => out.push(if t.as_int(v) != 0 { "true" } else { "false" }),
+        .Int => out.push_i64(t.as_int(v)),
+        .Float => out.push(float_json(t.as_float(v))),
+        .Str => push_json_str(mut out, t.text(v)),
+        .List => {
+            out.push("[")
+            for i in 0..t.len(v) {
+                if i > 0 { out.push(", ") }
+                t.push_dumps(mut out, t.items(v)[i], sort_keys)
+            }
+            out.push("]")
+        }
+        .Dict => {
+            let fields: Vec<DumpedField> = []
+            for i in 0..t.len(v) {
+                let entry = t.entry(v, i)
+                let name: str = ""
+                match t.kind(entry.key) {
+                    .Str => name = t.text(entry.key).to_owned(),
+                    .Float => name = t.repr(entry.key),
+                    _ => t.push_dumps(mut name, entry.key, false),
+                }
+                fields.push(DumpedField { name, value: entry.value })
+            }
+            if sort_keys { fields.sort_by { a, b => std.text.cmp(a.name, b.name) } }
+            out.push("{")
+            for i in 0..fields.len() {
+                if i > 0 { out.push(", ") }
+                push_json_str(mut out, fields[i].name)
+                out.push(": ")
+                t.push_dumps(mut out, fields[i].value, sort_keys)
+            }
+            out.push("}")
+        }
+    }
+}
+
+priv struct DumpedField {
+    name: str
+    value: Ref
+}
+
+/// Whether a text is a letter of the Latin alphabet and then word characters, dots and hyphens, which flow YAML can write without quotes.
+priv fn is_plain_word(text: str) -> bool {
+    let first: bool = true
+    let ascii: bool = true
+    for c in text.chars() {
+        let letter = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+        if first && !letter { return false }
+        first = false
+        if c >= 0x80 { ascii = false }
+        if !letter && !is_digit(c) && c != '_' && c != '.' && c != '-' && c < 0x80 { return false }
+    }
+    if ascii { return !first }
+    // Which characters past ASCII are word characters is the regex package's to say.
+    let word = regex.Matcher.compile("\\A[\\w.-]*\\z", regex.CompileOptions {}) catch { regex.Refused { .. } => return false }
+    regex.is_match(word, text)
+}
+
+/// Appends a text in flow YAML, plain wherever YAML reads it back as the same text.
+priv fn push_flow_str(mut out: str, text: str) {
+    if is_plain_word(text) && plain_scalar(text).kind == .Str { out.push(text) } else { push_json_str(mut out, text) }
+}
+
+/// Appends a ledger value as one line of flow YAML.
+priv fn Tree.push_flow(t: Tree, mut out: str, v: Ref) {
+    match t.kind(v) {
+        .Dict => {
+            out.push("{")
+            for i in 0..t.len(v) {
+                let entry = t.entry(v, i)
+                if i > 0 { out.push(", ") }
+                out.push(t.py_str(entry.key))
+                out.push(": ")
+                t.push_flow(mut out, entry.value)
+            }
+            out.push("}")
+        }
+        .List => {
+            out.push("[")
+            for i in 0..t.len(v) {
+                if i > 0 { out.push(", ") }
+                t.push_flow(mut out, t.items(v)[i])
+            }
+            out.push("]")
+        }
+        .Str => push_flow_str(mut out, t.text(v)),
+        _ => t.push_dumps(mut out, v, false),
+    }
+}
+
+/// Every height some stance of a rune can be joined into from its left.
+priv fn entry_heights(t: Tree, raw: Ref) -> NameSet {
+    let heights = NameSet.new()
+    for stance in t.fields(t.get(raw, "stances")) {
+        let surface = t.get(stance.value, "surface")
+        for row in t.fields(t.get(surface, "entries")) {
+            if !t.has(row.value, "selectable") || t.truthy(t.get(row.value, "selectable")) {
+                heights.insert(t.text(row.key).to_owned())
+            }
+        }
+        for unlock in t.items(t.get(surface, "unlocks")) {
+            for height in [t.get(unlock, "entry"), t.get2(unlock, "pairing", "entry")] {
+                if t.is_str(height) && t.text(height) != "none" { heights.insert(t.text(height).to_owned()) }
+            }
+        }
+    }
+    heights
+}
+
+/// A right-facing selector a rune authors: its record, as the ledger writes it, its key path, its conditions, and the heights it joins at, none when it says none.
+priv struct Selector {
+    record: RecordText
+    path: str
+    toward: bool
+    conditions: Vec<Ref>
+    heights: NameSet
+}
+
+/// A record as the ledger writes it: its kind, the stance and the exit a row or an unlock stands under, and its own keys but for `when:` and `why:`.
+priv fn record_text(mut t: Tree, kind: str, stance: Ref, exit: Ref, raw: Ref) -> RecordText {
+    let pairs: Vec<Ref> = [t.str("kind"), t.str(kind.clone())]
+    if stance != ABSENT {
+        pairs.push(t.str("stance"))
+        pairs.push(stance)
+    }
+    if exit != ABSENT {
+        pairs.push(t.str("exit"))
+        pairs.push(exit)
+    }
+    for i in 0..if t.is_dict(raw) { t.len(raw) } else { 0 } {
+        let entry = t.entry(raw, i)
+        let name = t.text(entry.key).to_owned()
+        if t.is_str(entry.key) && (name == "when" || name == "why") { continue }
+        let held: bool = false
+        for j in 0..pairs.len() / 2 {
+            if t.is_str(entry.key) && t.text(pairs[2 * j]) == name {
+                pairs[2 * j + 1] = entry.value
+                held = true
+            }
+        }
+        if !held {
+            pairs.push(entry.key)
+            pairs.push(entry.value)
+        }
+    }
+    let record = t.dict(pairs)
+    let flow: str = ""
+    t.push_flow(mut flow, record)
+    let key: str = ""
+    t.push_dumps(mut key, record, true)
+    RecordText { flow, key }
+}
+
+priv fn Tree.named_heights(t: Tree, values: [Ref]) -> NameSet {
+    let heights = NameSet.new()
+    for value in values {
+        if t.is_str(value) && t.text(value) != "none" { heights.insert(t.text(value).to_owned()) }
+    }
+    heights
+}
+
+/// The heights a policy record joins at.
+priv fn record_heights(t: Tree, raw: Ref, kind: str, record: Ref) -> NameSet {
+    match kind {
+        "prefer" => t.named_heights([t.get2(record, "cell", "exit"), t.get2(record, "over", "exit")]),
+        "resolve" => t.named_heights([t.get2(record, "pick", "exit")]),
+        "pad_left" => {
+            let rows = stance_rows(t, raw)
+            let stance = t.text(t.get(record, "stance")).to_owned()
+            if stance.is_empty() && rows.len() > 0 { stance = rows.keys_view()[0].clone() }
+            if rows.get_view(stance) is .Some(held) { held.exits.clone() } else { NameSet.new() }
+        }
+        _ => t.named_heights([t.get(record, "exit")]),
+    }
+}
+
+/// Every right-facing selector a rune authors.
+priv fn right_facing_selectors(mut t: Tree, raw: Ref) -> Vec<Selector> {
+    let found: Vec<Selector> = []
+    for stance in t.fields(t.get(raw, "stances")) {
+        let base = "stances.${t.text(stance.key)}.surface"
+        let surface = t.get(stance.value, "surface")
+        for row in t.fields(t.get(surface, "exits")) {
+            let toward = t.get(row.value, "toward")
+            if !t.truthy(toward) { continue }
+            let height = t.text(row.key).to_owned()
+            let conditions: Vec<Ref> = []
+            for condition in t.items(toward) { conditions.push(condition) }
+            found.push(Selector {
+                record: record_text(mut t, "toward", stance.key, row.key, ABSENT),
+                path: "${base}.exits.${height}.toward",
+                toward: true,
+                conditions,
+                heights: NameSet.of([height]),
+            })
+        }
+        let unlocks = t.get(surface, "unlocks")
+        for i in 0..t.items(unlocks).len() {
+            let unlock = t.items(unlocks)[i]
+            let right = t.get2(unlock, "when", "right")
+            if !t.is_dict(right) { continue }
+            let exit = t.get(unlock, "exit")
+            if !t.truthy(exit) { exit = t.get2(unlock, "pairing", "exit") }
+            let heights = t.named_heights([exit])
+            found.push(Selector {
+                record: record_text(mut t, "unlock", stance.key, ABSENT, unlock),
+                path: "${base}.unlocks[$i].when.right",
+                toward: false,
+                conditions: [right],
+                heights,
+            })
+        }
+    }
+    for kind in POLICY_LISTS {
+        let records = t.get2(raw, "policy", kind)
+        for i in 0..t.items(records).len() {
+            let record = t.items(records)[i]
+            let right = t.get2(record, "when", "right")
+            if !t.is_dict(right) { continue }
+            let heights = record_heights(t, raw, kind, record)
+            found.push(Selector {
+                record: record_text(mut t, kind, ABSENT, ABSENT, record),
+                path: "policy.$kind[$i].when.right",
+                toward: false,
+                conditions: [right],
+                heights,
+            })
+        }
+    }
+    found
+}
+
+/// The ligatures of a store by the letter they begin with, and each one's entry heights.
+priv struct Ligatures {
+    by_lead: Map<str, Vec<str>>
+    entries: Map<str, NameSet>
+}
+
+/// A step of the search for the omissions of one selector: the rune it is in, and how far past the record's right neighbor the conditions stand.
+priv struct Search {
+    rune: str
+    groups: Map<str, NameSet>
+    record: RecordText
+    heights: NameSet
+}
+
+/// Whether a condition matches a ligature by its families, its classes and the `except:` entries that name nothing else.
+priv fn matches_ligature(t: Tree, search: Search, classes: Map<str, NameSet>, condition: Ref, ligature: str) -> bool {
+    if t.is_some(t.get(condition, "is")) { return false }
+    let families = t.as_tuple(t.get(condition, "family"))
+    if families.len() > 0 && !families.contains(ligature) { return false }
+    for klass in t.as_tuple(t.get(condition, "class")) {
+        let held: bool = false
+        if search.groups.get_view(klass) is .Some(members) {
+            held = members.contains(ligature)
+        } else if classes.get_view(klass) is .Some(members) {
+            held = members.contains(ligature)
+        }
+        if !held { return false }
+    }
+    for atom in t.items(t.get(condition, "except")) {
+        let plain = t.is_dict(atom)
+        for i in 0..if plain { t.len(atom) } else { 0 } {
+            if !(t.text(t.entry(atom, i).key) is "family" | "class") { plain = false }
+        }
+        if plain && matches_ligature(t, search, classes, atom, ligature) { return false }
+    }
+    true
+}
+
+/// The ligatures that begin with a letter and can be joined where a selector stands, `hop` letters past the record's right neighbor.
+priv fn Ligatures.joining(ligatures: Ligatures, lead: str, search: Search, hop: u64) -> Vec<str> {
+    let joining: Vec<str> = []
+    for ligature in ligatures.by_lead.lookup(lead) ?? [] {
+        if ligatures.entries.get_view(ligature) is .Some(heights) {
+            let bounded = hop == 0 && !search.heights.is_empty()
+            if if bounded { !heights.shared(search.heights).is_empty() } else { !heights.is_empty() } {
+                joining.push(ligature.clone())
+            }
+        }
+    }
+    joining
+}
+
+/// Notes the omissions of conditions that stand side by side, each with its key path.
+priv fn walk_selector(t: Tree, search: Search, ligatures: Ligatures, classes: Map<str, NameSet>, conditions: Vec<Ref>, paths: Vec<str>, selector: str, hop: u64, mut found: Map<str, Omission>) {
+    for i in 0..conditions.len() {
+        for lead in t.as_tuple(t.get(conditions[i], "family")) {
+            for ligature in ligatures.joining(lead, search, hop) {
+                let named: bool = false
+                for other in conditions {
+                    if matches_ligature(t, search, classes, other, ligature) { named = true }
+                }
+                if !named { note(search, lead, ligature, "${paths[i]}.family", "${selector}.family", false, mut found) }
+            }
+        }
+    }
+    for i in 0..conditions.len() {
+        let atoms = t.items(t.get(conditions[i], "except"))
+        for j in 0..atoms.len() {
+            let path = "${paths[i]}.except[$j]"
+            for lead in t.as_tuple(t.get(atoms[j], "family")) {
+                for ligature in ligatures.joining(lead, search, hop) {
+                    if matches_ligature(t, search, classes, conditions[i], ligature) {
+                        note(search, lead, ligature, "${path}.family", "${selector}.except", true, mut found)
+                    }
+                }
+            }
+            let then = t.get(atoms[j], "then")
+            if t.is_dict(then) {
+                walk_selector(t, search, ligatures, classes, [then], ["${path}.then"], "${selector}.except.then", hop + 1, mut found)
+            }
+        }
+        let then = t.get(conditions[i], "then")
+        if t.is_dict(then) {
+            walk_selector(t, search, ligatures, classes, [then], ["${paths[i]}.then"], "${selector}.then", hop + 1, mut found)
+        }
+    }
+}
+
+priv fn note(search: Search, lead: str, ligature: str, move path: str, move selector: str, dropped: bool, mut found: Map<str, Omission>) {
+    let omission = Omission {
+        rune: search.rune.clone(),
+        record: search.record.clone(),
+        selector,
+        lead: lead.clone(),
+        ligature: ligature.clone(),
+        path,
+        dropped,
+    }
+    let key = omission.key()
+    if !found.contains(key) { found.insert(key, omission) }
+}
+
+/// Every right-facing selector that names a letter and leaves out a ligature beginning with it, by its key.
+priv fn ligature_omissions(mut t: Tree, contexts: Vec<FileContext>, classes: Map<str, NameSet>, runes: Map<str, Rune>) -> Map<str, Omission> {
+    let found: Map<str, Omission> = []
+    let ligatures = Ligatures { by_lead: [], entries: [] }
+    for name in NameSet.of(runes.keys_view()).all() {
+        let raw = contexts[runes.index_of_opt(name) ?? 0].data
+        let sequence = t.as_tuple(t.get(raw, "sequence"))
+        if sequence.is_empty() { continue }
+        ligatures.by_lead.push_entry(sequence[0].clone(), name.clone())
+        ligatures.entries.insert(name.clone(), entry_heights(t, raw))
+    }
+    if ligatures.by_lead.is_empty() { return found }
+    for i in 0..contexts.len() {
+        let rune: view Rune = runes.values_view()[i]
+        for selector in right_facing_selectors(mut t, contexts[i].data) {
+            let paths: Vec<str> = []
+            for j in 0..selector.conditions.len() {
+                paths.push(if selector.toward { "${selector.path}[$j]" } else { selector.path.clone() })
+            }
+            let search = Search {
+                rune: rune.name.clone(),
+                groups: rune.policy.groups.clone(),
+                record: selector.record.clone(),
+                heights: selector.heights.clone(),
+            }
+            let name: str = if selector.toward { "toward" } else { "when.right" }
+            walk_selector(t, search, ligatures, classes, selector.conditions, paths, name, 0, mut found)
+        }
+    }
+    found
+}
+
+priv fn word_list(names: Vec<str>, conjunction: str) -> str {
+    if names.len() < 2 { return std.text.join(names, "") }
+    let last = names.len() - 1
+    "${std.text.join(names.slice(0, last), ", ")} $conjunction ${names[last]}"
+}
+
+/// The issue's message for omissions the ledger does not list, with the line that would list each.
+priv fn omission_message(omissions: Vec<Omission>, ledger: str) -> str {
+    let lead: view str = omissions[0].lead
+    let names: Vec<str> = []
+    let lines: Vec<str> = []
+    for omission in omissions {
+        names.push(omission.ligature.clone())
+        lines.push(omission.line())
+    }
+    let one = names.len() == 1
+    let them: str = if one { "it" } else { "them" }
+    let noun: str = if one { "the ligature that begins" } else { "the ligatures that begin" }
+    let usual = "as it usually does for a ligature that enters with $lead's own stroke at that height"
+    let these: str = if one { "this line" } else { "these lines" }
+    let paste = "add $these to $ledger:\n${std.text.join(lines, "\n")}"
+    if omissions[0].dropped {
+        let each: str = if one { "it" } else { "each" }
+        return "this except: drops $lead but not ${word_list(names, "or")}, $noun with it, so the record still applies to $them: an except: entry drops only the families it names, and the condition it narrows still matches $them. If the exclusion belongs on $them too, $usual, add an entry for $each right after the one naming $lead. If keeping $them is the author's decision, $paste"
+    }
+    "this right-facing selector names $lead but leaves out ${word_list(names, "and")}, $noun with it: a toward:, when.right or then: matches only the families it names, so the record does not reach $them. If the change belongs on $them too, $usual, add $them to this list right after $lead. If leaving $them out is the author's decision, $paste"
+}
+
+/// An entry of the ledger, by its place there.
+@derive(Copy)
+priv struct Listed {
+    index: u64
+    entry: Ref
+}
+
+/// The ledger's entries by key.
+priv fn ledger_entries(t: Tree, ledger: FileContext, mut report: Report) -> Map<str, Listed> {
+    let listed: Map<str, Listed> = []
+    let kind = t.kind(ledger.data)
+    if kind == .None || kind == .Absent { return listed }
+    if kind != .List {
+        ledger.error(mut report, "", "the ligature-omission ledger is a YAML list of entries")
+        return listed
+    }
+    let entries = t.items(ledger.data)
+    for i in 0..entries.len() {
+        let shaped = t.is_dict(entries[i]) && t.len(entries[i]) == 5
+        let parts: Vec<str> = []
+        for name in OMISSION_KEYS {
+            if !t.has(entries[i], name) { shaped = false }
+            let part: str = ""
+            t.push_dumps(mut part, t.get(entries[i], name), true)
+            parts.push(part)
+        }
+        if !shaped {
+            ledger.error(mut report, "[$i]", "an entry is a mapping of exactly rune, record, selector, lead, ligature, as the loader prints it: - {rune: qsShe, record: {kind: contract, exit: baseline, by: 1}, selector: when.right.family, lead: qsDay, ligature: qsDay_qsEat}")
+            continue
+        }
+        let key = "[${std.text.join(parts, ", ")}]"
+        if listed.get_view(key) is .Some(earlier) {
+            ledger.error(mut report, "[$i]", "this entry repeats [${earlier.index}]; delete it")
+            continue
+        }
+        listed.insert(key, Listed { index: i, entry: entries[i] })
+    }
+    listed
+}
+
+/// Holds the omissions to the ledger. A ledger the YAML reader refuses is the reader's one issue, and no omission is checked against it.
+pub fn check_ligature_omissions(mut t: Tree, contexts: Vec<FileContext>, classes: Map<str, NameSet>, runes: Map<str, Rune>, ledger_path: str, root: str, mut report: Report) needs { std.sys.Fs } fails { PyErr } {
+    let is_file = try { std.sys.Fs.stat(ledger_path)?.kind == .File } catch { std.sys.IoError { .. } => false }
+    let ledger: Option<FileContext> = .None
+    let listed: Map<str, Listed> = []
+    let label = ledger_path.clone()
+    if is_file {
+        let opened = FileContext.open(ledger_path, root, mut t, mut report)?
+        if opened.unreadable { return }
+        listed = ledger_entries(t, opened, mut report)
+        label = opened.file.clone()
+        ledger = .Some(opened)
+    }
+    let omissions = ligature_omissions(mut t, contexts, classes, runes)
+    let grouped: Map<(str, str, str), Vec<Omission>> = []
+    for i in 0..omissions.len() {
+        if listed.contains(omissions.keys_view()[i]) { continue }
+        let omission: view Omission = omissions.values_view()[i]
+        grouped.push_entry((omission.rune.clone(), omission.path.clone(), omission.lead.clone()), omission.to_owned())
+    }
+    for i in 0..grouped.len() {
+        let group: view Vec<Omission> = grouped.values_view()[i]
+        let at = runes.index_of_opt(group[0].rune) ?? 0
+        contexts[at].error(mut report, group[0].path.clone(), omission_message(group, label))
+    }
+    let .Some(held) = ledger else { return }
+    for i in 0..listed.len() {
+        if omissions.contains(listed.keys_view()[i]) { continue }
+        let entry = listed.values_view()[i].entry
+        let record: str = ""
+        t.push_flow(mut record, t.get(entry, "record"))
+        let rune = t.py_str(t.get(entry, "rune"))
+        let lead = t.py_str(t.get(entry, "lead"))
+        let selector = t.py_str(t.get(entry, "selector"))
+        let ligature = t.py_str(t.get(entry, "ligature"))
+        held.error(mut report, "[${listed.values_view()[i].index}]", "this entry matches no omission: no $record record of $rune names $lead at $selector and leaves out $ligature. The ligature was added there, the letter dropped, the record changed, or the ligature can no longer join in that place; delete this entry. A changed record that still leaves the ligature out is reported again with its new line.")
+    }
+}

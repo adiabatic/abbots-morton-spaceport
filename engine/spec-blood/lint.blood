@@ -1,0 +1,1048 @@
+// The lints: the design rules a rune file is held to beyond its schema.
+//
+// The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer without a `stance:` or a `cell:` or with an `over:` and no `cell:`, the right-side `then:` chain depth caps, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, height classes and row widths, and the constructs that can do nothing: a record written twice, a `by:` its record ignores, an `ok:` range that leaves out its own `by:`, a boundary beside a letter, a `then:` past a boundary, and a `joined_x:` without its `joined:`.
+namespace ams_spec
+
+pub const FORBIDDEN_ID_PATTERN: str = "(before|after|noentry|noexit|nonjoining|ss[0-9])"
+pub const SOLE_NAME: str = "sole"
+/// `model.RIGHT_CHAIN_CAP`: `RIGHT_WINDOW_SLOTS - 1`.
+pub const RIGHT_CHAIN_CAP: u64 = 3
+/// How many letters past the right neighbor an unlock, an extend, a contract or a `pad_left` may read. The kernel decides each of them from the two letters that follow (`Slots::pair` in `engine/kernel-rs/src/engine.rs`), so past those an extend or a contract would never apply and an unlock would grant whatever the letter is.
+pub const SHORT_CHAIN_CAP: u64 = 1
+/// The most blank columns a `pad_left` record may put before its stance's drawing; a wider pad is refused, so a mistyped `by:` cannot make the loader build an enormous drawing.
+pub const MAX_PAD_LEFT: i64 = 4096
+priv const NO_CODEPOINT: i64 = 0x110000
+
+priv const NAMING_RULE: str = "stance IDs and motion names describe pen motions, never neighbors, boundaries, or features, except that a single-stance rune names its only stance and only motion 'sole' (a reserved name; the pen-motion label lives in the ductus prose)"
+priv const WORD_RULE: str = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it"
+priv const WINDOW_RULE: str = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them"
+priv const ENTRY_UNLOCK_RULE: str = "an entry unlock must be decidable one position to the left of the rune it opens, because the letter before offers the join and sees only one letter past this rune, so right.then is forbidden on it: name only the next letter here, and have the letter before stand down with a prefer, which may read further"
+priv const BOUNDARY_THEN_RULE: str = "a then: beside is: can never see a letter, because past a boundary every further hop reads as the end of the text, whatever letters follow: drop the then:, or the is:"
+priv const OVER_RULE: str = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one"
+priv const PREFER_RULE: str = "a prefer favors a stance: or a cell:, and this one names neither, so it would favor nothing: say which it favors, or delete it"
+priv const KERN_LAST_RULE: str = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it"
+
+/// The kinds of `policy:` list a rune file may write.
+pub const POLICY_LISTS: [str; 6] = ["refuse", "prefer", "extend", "contract", "pad_left", "resolve"]
+
+/// The registry facts the lints and checks read.
+pub struct Registry {
+    pub families: Ref
+    pub classes: Ref
+    pub features: NameSet
+    pub cosmetic_features: NameSet
+    /// Each family's letters' code points, which order a list of families.
+    priv order: Map<str, Vec<i64>>
+}
+
+pub fn Registry.new(t: Tree, raw: Ref) -> Registry {
+    let features = NameSet.new()
+    let cosmetic_features = NameSet.new()
+    let listed = t.get(raw, "features")
+    for entry in t.fields(listed) {
+        let tag: view str = t.text(entry.key)
+        if tag == "interactions" { continue }
+        features.insert(tag.to_owned())
+        if t.text(t.get(entry.value, "overlay")) == "cosmetic" { cosmetic_features.insert(tag.to_owned()) }
+    }
+    let families = t.get(raw, "families")
+    let codes: Map<str, i64> = []
+    for entry in t.fields(families) {
+        let code = t.get(entry.value, "codepoint")
+        codes.insert(t.text(entry.key).to_owned(), if t.kind(code) == .Int { t.as_int(code) } else { NO_CODEPOINT })
+    }
+    let order: Map<str, Vec<i64>> = []
+    for entry in t.fields(families) {
+        let sequence = t.get(entry.value, "sequence")
+        let key: Vec<i64> = []
+        for part in t.items(sequence) { key.push(codes.lookup(t.text(part)) ?? NO_CODEPOINT) }
+        if !t.truthy(sequence) { key.push(codes.lookup(t.text(entry.key)) ?? NO_CODEPOINT) }
+        order.insert(t.text(entry.key).to_owned(), key)
+    }
+    Registry { families, classes: t.get(raw, "predicate_classes"), features, cosmetic_features, order }
+}
+
+pub fn Registry.has_family(registry: Registry, name: str) -> bool { registry.order.contains_str(name) }
+
+/// Whether the letters of one family come before another's.
+priv fn Registry.precedes(registry: Registry, one: str, other: str) -> bool {
+    let unknown: Vec<i64> = [NO_CODEPOINT]
+    let a = registry.order.lookup_str(one) ?? unknown.clone()
+    let b = registry.order.lookup_str(other) ?? unknown
+    for i in 0..a.len() {
+        if i >= b.len() || a[i] > b[i] { return false }
+        if a[i] < b[i] { return true }
+    }
+    a.len() < b.len()
+}
+
+/// The place of the first name that belongs before the one ahead of it.
+priv fn Registry.out_of_order(registry: Registry, names: Vec<str>) -> Option<u64> {
+    for i in 1..names.len() {
+        if registry.precedes(names[i], names[i - 1]) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn Registry.sorted(registry: Registry, names: [str]) -> Vec<str> {
+    let sorted: Vec<str> = []
+    for name in names {
+        let at = sorted.len()
+        while at > 0 && registry.precedes(name, sorted[at - 1]) { at -= 1 }
+        try { sorted.insert(at, name.clone())? } catch { NotFound => assert false }
+    }
+    sorted
+}
+
+priv fn chain_rule() -> str {
+    "a right-side then: chain may reach at most three letters past the immediate right neighbor — the depth-${RIGHT_CHAIN_CAP + 1} window edge, counting hops carried by except: entries"
+}
+
+/// The rule for the records `SHORT_CHAIN_CAP` holds, of which `owner` is one, with what ending each too long chain at the cap does. The kernel reads the letter past the second as unknown, and it applies an unlock on an unknown answer and leaves the others out. So a chain of an unlock's own condition reads as met and one of the others' as unmet, and each `except:` around a chain turns that over.
+priv fn short_chain_rule(t: Tree, owner: str, right: Ref) -> str {
+    let depths: Vec<u64> = []
+    t.overlong_depths(right, 0, 0, mut depths)
+    depths.sort()
+    let effects: Vec<str> = []
+    for depth in depths {
+        let what: str = "the record"
+        if depth > 0 {
+            what = "the exception"
+            for _ in 1..depth { what.push(" to the exception") }
+        }
+        if (owner == "an unlock") == (depth % 2 == 0) {
+            effects.push("$what already applies whatever letter comes next, so ending its chain there changes nothing")
+        } else {
+            effects.push("as written $what never applies, and with its chain ended there it applies whatever letter comes next")
+        }
+    }
+    let said = std.text.join(effects, "; ")
+    "$owner is decided by the two letters that follow, so its right-side then: chain may reach only one letter past the immediate right neighbor, counting hops carried by except: entries: end the chain there; $said"
+}
+
+/// The message for a pairing unlock with a right-side `then:` on a stance that takes `entry` only through a further unlock or join.
+priv fn pairing_unlock_rule(entry: str) -> str {
+    "this pairing unlock is the stance's only way to take $entry without a further unlock or join, so it must be decidable one position to the left, and right.then is forbidden on it: allow $entry with exit: none, or name only the next letter here"
+}
+
+/// Whether a list of pairings holds one of an entry with an exit left unjoined.
+priv fn Tree.lists_alone(t: Tree, pairs: Ref, entry: str) -> bool {
+    for pair in t.items(pairs) {
+        let held = t.get(pair, "entry")
+        if t.is_str(held) && t.text(held) == entry && t.text(t.get(pair, "exit")) == "none" { return true }
+    }
+    false
+}
+
+/// Whether a stance's `pairings:` and `require:` let it take a join at `entry` and leave its exit unjoined, with no unlock.
+priv fn Tree.entry_stands_alone(t: Tree, surface: Ref, entry: str) -> bool {
+    let pairings = t.get(surface, "pairings")
+    let only = t.get(pairings, "only")
+    if t.lists_alone(t.get(pairings, "never"), entry) { return false }
+    if only != ABSENT && !t.lists_alone(only, entry) { return false }
+    for side in t.items(t.get(surface, "require")) {
+        if t.text(side) == "exit" { return false }
+    }
+    true
+}
+
+/// How many `except:` entries stand around each chain that reads past `SHORT_CHAIN_CAP`, each depth once. The condition is `hops` past the record's right neighbor and `depth` entries deep.
+priv fn Tree.overlong_depths(t: Tree, raw: Ref, hops: u64, depth: u64, mut out: Vec<u64>) {
+    if hops > SHORT_CHAIN_CAP && !out.contains(depth) { out.push(depth) }
+    let then = t.get(raw, "then")
+    if then != ABSENT { t.overlong_depths(then, hops + 1, depth, mut out) }
+    for atom in t.items(t.get(raw, "except")) { t.overlong_depths(atom, hops, depth + 1, mut out) }
+}
+
+/// The message that steers a cosmetic set out of a condition or an unlock toward a `cosmetic:` record.
+priv fn cosmetic_steer_message(feature: str) -> str {
+    "feature ${str_repr(feature)} is a cosmetic set (`overlay: cosmetic`), which redraws unjoined shapes after joining has settled and never steers a join, so no `when:` condition or unlock may name it"
+}
+
+/// Whether a stance ID or a motion name holds what `FORBIDDEN_ID_PATTERN` matches.
+priv fn is_forbidden(name: str) -> bool {
+    for word in ["before", "after", "noentry", "noexit", "nonjoining"] {
+        if name.contains(word) { return true }
+    }
+    for i in 2..name.len() {
+        if name.byte(i - 2) == 's' && name.byte(i - 1) == 's' && is_digit(name.byte(i).to_u32()) { return true }
+    }
+    false
+}
+
+/// The height class a drawing's row count and `y_offset` name.
+pub fn height_class(rows: u64, y_offset: i64) -> Option<str> {
+    if rows == 6 && y_offset == 0 { return .Some("short") }
+    if rows == 9 && y_offset == 0 { return .Some("tall") }
+    if rows == 9 && y_offset == - 3 { return .Some("deep") }
+    .None
+}
+
+/// How many slots past its own a right condition's `then:` chains read, hops inside `except:` entries counted from their parent's slot.
+priv fn Tree.right_chain_reach(t: Tree, raw: Ref) -> u64 {
+    let reach: u64 = 0
+    let then = t.get(raw, "then")
+    if t.is_dict(then) { reach = 1 + t.right_chain_reach(then) }
+    for atom in t.items(t.get(raw, "except")) { reach = std.num.max(reach, t.right_chain_reach(atom)) }
+    reach
+}
+
+pub fn char_count(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}
+
+/// How a record is spelled out for a comparison: its values as Python's `==` compares them, whatever order its mappings are written in.
+@derive(Copy, Eq)
+priv enum Spelling {
+    /// As the file writes it.
+    Written
+    /// With every `family:` a list in order, each family once.
+    One
+    /// With every `family:` outside an `except:` left out, and each one inside in the one spelling.
+    Shape
+}
+
+/// Appends a text that is the same for two values exactly when they are equal in a spelling.
+priv fn Tree.push_spelled(t: Tree, mut out: str, v: Ref, spelling: Spelling, skipped: Vec<str>) {
+    match t.kind(v) {
+        .Absent | .None => out.push("n"),
+        .Bool | .Int => out.push("i${t.as_int(v)};"),
+        .Float => {
+            match scalar_key(.Float, 0, t.as_float(v), "") {
+                .Some(.Int(whole)) => out.push("i$whole;"),
+                _ => out.push("f${float_repr(t.as_float(v))};"),
+            }
+        }
+        .Str => {
+            let text: view str = t.text(v)
+            out.push("s${text.len()}:")
+            out.push(text)
+        }
+        .List => {
+            out.push("[")
+            for item in t.items(v) { t.push_spelled(mut out, item, spelling, []) }
+            out.push("]")
+        }
+        .Dict => {
+            let entries: Vec<str> = []
+            for i in 0..t.len(v) {
+                let entry = t.entry(v, i)
+                let name: view str = t.text(entry.key)
+                if t.is_str(entry.key) && skipped.contains(name) { continue }
+                let line: str = ""
+                t.push_spelled(mut line, entry.key, .Written, [])
+                if name == "family" && spelling != .Written {
+                    if spelling == .One {
+                        for family in NameSet.of(t.as_tuple(entry.value)).all() { line.push("s${family.len()}:$family") }
+                    }
+                } else if name == "except" && spelling == .Shape {
+                    t.push_spelled(mut line, entry.value, .One, [])
+                } else {
+                    t.push_spelled(mut line, entry.value, spelling, [])
+                }
+                entries.push(line)
+            }
+            entries.sort()
+            out.push("{")
+            for entry in entries { out.push(entry) }
+            out.push("}")
+        }
+    }
+}
+
+/// A record without its `id:` and `why:`, as it is written, or in the one spelling and without a `mode:` or an `ok:` that writes out what the record means with none.
+priv fn Tree.bare_spelling(t: Tree, record: Ref, normal: bool) -> str {
+    let skipped: Vec<str> = ["id", "why"]
+    if normal {
+        if t.text(t.get(record, "mode")) == "yields-to-joins" { skipped.push("mode") }
+        let by = t.get(record, "by")
+        let ok = t.items(t.get(record, "ok"))
+        if by != ABSENT && ok.len() == 2 && t.equal(ok[0], by) && t.equal(ok[1], by) { skipped.push("ok") }
+    }
+    let out: str = ""
+    t.push_spelled(mut out, record, if normal { .One } else { .Written }, skipped)
+    out
+}
+
+priv fn Tree.spelled(t: Tree, v: Ref, spelling: Spelling) -> str {
+    let out: str = ""
+    t.push_spelled(mut out, v, spelling, [])
+    out
+}
+
+/// A `family:` of a record, by the path of keys and positions that leads to it.
+priv struct FamilySlot {
+    path: str
+    families: NameSet
+}
+
+/// Each `family:` outside an `except:`.
+priv fn Tree.family_slots(t: Tree, v: Ref, path: str, mut out: Vec<FamilySlot>) {
+    if t.is_list(v) {
+        for i in 0..t.len(v) { t.family_slots(t.items(v)[i], join_key(path, "$i"), mut out) }
+    }
+    for entry in t.fields(v) {
+        let name: view str = t.text(entry.key)
+        let child = join_key(path, name)
+        if name == "family" {
+            out.push(FamilySlot { path: child, families: NameSet.of(t.as_tuple(entry.value)) })
+        } else if name != "except" {
+            t.family_slots(entry.value, child, mut out)
+        }
+    }
+}
+
+/// A stance's entry and exit heights, unlock rows included.
+pub struct StanceRows {
+    pub entries: NameSet
+    pub exits: NameSet
+}
+
+priv fn StanceRows.side(rows: StanceRows, side: str) -> view NameSet {
+    if side == "entry" { rows.entries } else { rows.exits }
+}
+
+/// Each stance's entry and exit heights, unlock rows included.
+pub fn stance_rows(t: Tree, raw: Ref) -> Map<str, StanceRows> {
+    let rows: Map<str, StanceRows> = []
+    for stance in t.fields(t.get(raw, "stances")) {
+        let surface = t.get(stance.value, "surface")
+        let entries = NameSet.of(t.key_names(t.get(surface, "entries")))
+        let exits = NameSet.of(t.key_names(t.get(surface, "exits")))
+        for unlock in t.items(t.get(surface, "unlocks")) {
+            let entry: view str = t.text(t.get(unlock, "entry"))
+            let exit: view str = t.text(t.get(unlock, "exit"))
+            if !entry.is_empty() { entries.insert(entry.to_owned()) }
+            if !exit.is_empty() { exits.insert(exit.to_owned()) }
+        }
+        rows.insert(t.text(stance.key).to_owned(), StanceRows { entries, exits })
+    }
+    rows
+}
+
+/// The stances whose values are mappings.
+priv fn Tree.stances(t: Tree, raw: Ref) -> Vec<Entry> {
+    let stances = t.fields(t.get(raw, "stances"))
+    stances.retain { stance => t.is_dict(stance.value) }
+    stances
+}
+
+/// The lints safe on any document shape, which run beside schema errors.
+pub fn lint_shallow(t: Tree, c: FileContext, mut report: Report) {
+    let raw = c.data
+    lint_identifiers(t, c, mut report)
+    lint_single_names(t, c, mut report)
+    lint_ductus_parity(t, c, mut report)
+    let policy = t.get(raw, "policy")
+    let refuse = t.items(t.get(policy, "refuse"))
+    for i in 0..refuse.len() {
+        if t.has(t.get2(refuse[i], "when", "right"), "then") {
+            c.error(mut report, "policy.refuse[$i].when.right.then", WINDOW_RULE.clone())
+        }
+    }
+    let prefer = t.items(t.get(policy, "prefer"))
+    for i in 0..prefer.len() {
+        let record = prefer[i]
+        if t.has(record, "over") && !t.has(record, "cell") {
+            c.error(mut report, "policy.prefer[$i].over", OVER_RULE.clone())
+        } else if t.is_dict(record) && !t.has(record, "stance") && !t.has(record, "cell") {
+            c.error(mut report, "policy.prefer[$i]", PREFER_RULE.clone())
+        }
+    }
+    lint_right_chain_depth(t, c, mut report)
+    if t.has(raw, "kern") {
+        let last = t.entry(raw, t.len(raw) - 1).key
+        if t.text(last) != "kern" { c.error(mut report, "kern", KERN_LAST_RULE.clone()) }
+    }
+}
+
+/// The lints that need a schema-clean document.
+pub fn lint_deep(t: Tree, c: FileContext, registry: Registry, mut report: Report) {
+    let rows = stance_rows(t, c.data)
+    lint_registry_consistency(t, c, registry, mut report)
+    lint_stances(t, c, registry, rows, mut report)
+    lint_policy(t, c, registry, rows, mut report)
+    lint_cosmetic(t, c, registry, mut report)
+    lint_family_order(t, c, registry, c.data, "", mut report)
+    lint_height_class(t, c, mut report)
+    lint_row_widths(t, c, mut report)
+    lint_repeated_records(t, c, mut report)
+}
+
+priv fn lint_identifiers(t: Tree, c: FileContext, mut report: Report) {
+    for stance in t.stances(c.data) {
+        let name: view str = t.text(stance.key)
+        if is_forbidden(name) {
+            c.error(mut report, "stances.$name", "stance ID ${str_repr(name)} matches the forbidden pattern $FORBIDDEN_ID_PATTERN; $NAMING_RULE")
+        }
+        let motion: view str = t.text(t.get(stance.value, "motion"))
+        if is_forbidden(motion) {
+            c.error(mut report, "stances.${name}.motion", "motion name ${str_repr(motion)} matches the forbidden pattern $FORBIDDEN_ID_PATTERN; $NAMING_RULE")
+        }
+    }
+    let ductus = t.get(c.data, "ductus")
+    if !t.is_dict(ductus) { return }
+    for i in 0..t.len(ductus) {
+        let key = t.entry(ductus, i).key
+        let name = t.py_str(key)
+        if is_forbidden(name) {
+            c.error(mut report, "ductus.$name", "motion name ${t.repr(key)} matches the forbidden pattern $FORBIDDEN_ID_PATTERN; $NAMING_RULE")
+        }
+    }
+}
+
+/// `sole` names the one stance of a single-stance rune and the one motion of a single-motion ductus, and nothing else.
+priv fn lint_single_names(t: Tree, c: FileContext, mut report: Report) {
+    let stances = t.stances(c.data)
+    if stances.len() == 1 {
+        let name: view str = t.text(stances[0].key)
+        if name != SOLE_NAME {
+            c.error(mut report, "stances.$name", "single-stance rune must name its only stance 'sole' (the reserved name for one-stance runes; the pen-motion label lives in the ductus prose), not ${str_repr(name)}")
+        }
+    }
+    if stances.len() > 1 {
+        for stance in stances {
+            if t.text(stance.key) == SOLE_NAME {
+                c.error(mut report, "stances.sole", "'sole' is reserved for the only stance of a single-stance rune; a rune with multiple stances may not use it")
+            }
+        }
+    }
+    let ductus = t.get(c.data, "ductus")
+    if !t.is_dict(ductus) { return }
+    if t.len(ductus) == 1 {
+        let name = t.py_str(t.entry(ductus, 0).key)
+        if name != SOLE_NAME {
+            c.error(mut report, "ductus.$name", "single-motion ductus must name its only motion 'sole' (the reserved name for one-motion runes; the pen-motion label lives in the ductus prose), not ${str_repr(name)}")
+        }
+    } else if t.has(ductus, SOLE_NAME) {
+        c.error(mut report, "ductus.sole", "'sole' is reserved for the only motion of a single-motion ductus; a rune with multiple motions may not use it")
+    }
+}
+
+priv fn lint_ductus_parity(t: Tree, c: FileContext, mut report: Report) {
+    let ductus = t.get(c.data, "ductus")
+    let motions: Vec<Ref> = []
+    for i in 0..if t.is_dict(ductus) { t.len(ductus) } else { 0 } { motions.push(t.entry(ductus, i).key) }
+    let used: Vec<Ref> = []
+    for stance in t.stances(c.data) {
+        let motion = t.get(stance.value, "motion")
+        used.push(motion)
+        if !t.any_equal(motions, motion) {
+            let name: view str = t.text(stance.key)
+            c.error(mut report, "stances.${name}.motion", "stance ${str_repr(name)} names motion ${t.repr(motion)}, which is not in the ductus")
+        }
+    }
+    let unused: Vec<str> = []
+    for motion in motions {
+        if !t.any_equal(used, motion) { unused.push(t.py_str(motion)) }
+    }
+    unused.sort()
+    for motion in unused {
+        c.error(mut report, "ductus.$motion", "motion ${str_repr(motion)} is realized in the ductus but no stance names it (ductus parity): name it in the motion: of the stance that draws it, or delete it from the ductus")
+    }
+}
+
+priv fn Tree.any_equal(t: Tree, values: Vec<Ref>, v: Ref) -> bool {
+    for value in values {
+        if t.equal(value, v) { return true }
+    }
+    false
+}
+
+/// What a kind of policy list calls its record in the short chain rule, and nothing for a kind held to `RIGHT_CHAIN_CAP`.
+priv fn short_chain_owner(kind: str) -> str {
+    match kind {
+        "extend" => "an extend",
+        "contract" => "a contract",
+        "pad_left" => "a pad_left",
+        _ => "",
+    }
+}
+
+priv fn lint_right_chain_depth(t: Tree, c: FileContext, mut report: Report) {
+    for kind in ["prefer", "resolve", "extend", "contract", "pad_left"] {
+        let owner = short_chain_owner(kind)
+        let cap = if owner.is_empty() { RIGHT_CHAIN_CAP } else { SHORT_CHAIN_CAP }
+        let records = t.items(t.get2(c.data, "policy", kind))
+        for i in 0..records.len() {
+            let right = t.get2(records[i], "when", "right")
+            if t.right_chain_reach(right) > cap {
+                let message = if owner.is_empty() { chain_rule() } else { short_chain_rule(t, owner, right) }
+                c.error(mut report, "policy.$kind[$i].when.right", message)
+            }
+        }
+    }
+    for stance in t.stances(c.data) {
+        let surface = t.get(stance.value, "surface")
+        let unlocks = t.items(t.get(surface, "unlocks"))
+        for i in 0..unlocks.len() {
+            let right = t.get2(unlocks[i], "when", "right")
+            let reach = t.right_chain_reach(right)
+            if reach == 0 { continue }
+            // The letter before offers its join after asking whether this rune accepts it, and that check reads one letter past this rune. An unlock whose `when:` reads two is granted there and may be refused once this rune settles, so a stance that needs the unlock to accept the join must not read the second.
+            let entry = t.get2(unlocks[i], "pairing", "entry")
+            let height: view str = t.text(entry)
+            let needed = t.is_str(entry) && height != "none" && !t.entry_stands_alone(surface, height)
+            let message = ENTRY_UNLOCK_RULE.clone()
+            if !t.has(unlocks[i], "entry") {
+                if needed {
+                    message = pairing_unlock_rule(height)
+                } else if reach > SHORT_CHAIN_CAP {
+                    message = short_chain_rule(t, "an unlock", right)
+                } else {
+                    continue
+                }
+            }
+            c.error(mut report, "stances.${t.text(stance.key)}.surface.unlocks[$i].when.right", message)
+        }
+    }
+}
+
+priv fn lint_registry_consistency(t: Tree, c: FileContext, registry: Registry, mut report: Report) {
+    let raw = c.data
+    let rune = t.get(raw, "rune")
+    let stem = c.stem()
+    if !t.is_str(rune) || t.text(rune) != stem {
+        c.error(mut report, "rune", "rune ${t.repr(rune)} does not match its file name ${str_repr(stem)}")
+    }
+    let info = if t.is_str(rune) { t.get(registry.families, t.text(rune)) } else { ABSENT }
+    if info == ABSENT {
+        c.error(mut report, "rune", "rune ${t.repr(rune)} is not in the registry's families table")
+        return
+    }
+    let codepoint = t.get(raw, "codepoint")
+    let registered = t.get(info, "codepoint")
+    if t.kind(codepoint) == .Int && !t.equal(registered, codepoint) {
+        let shown = match t.kind(registered) {
+            .Int => hex4(t.as_int(registered)),
+            .Absent | .None => hex4(0),
+            _ => t.repr(registered),
+        }
+        c.error(mut report, "codepoint", "codepoint 0x${hex4(t.as_int(codepoint))} disagrees with the registry's 0x$shown for ${t.text(rune)}")
+    }
+    let sequence = t.get(raw, "sequence")
+    let members = t.items(sequence)
+    if sequence != ABSENT {
+        let known = t.items(t.get(info, "sequence"))
+        let same = known.len() == members.len()
+        for i in 0..if same { members.len() } else { 0 } {
+            if !t.equal(known[i], members[i]) { same = false }
+        }
+        if !same {
+            c.error(mut report, "sequence", "sequence ${t.repr(sequence)} disagrees with the registry's ${t.repr(t.get(info, "sequence"))}")
+        }
+    }
+    if members.len() > 2 {
+        c.error(mut report, "sequence", "a ligature of ${members.len()} letters: the tables do not support one of more than two yet")
+    }
+    for i in 0..members.len() { check_family(c, registry, t.text(members[i]), "sequence[$i]", mut report) }
+}
+
+priv fn check_family(c: FileContext, registry: Registry, name: str, path: str, mut report: Report) {
+    if !registry.has_family(name) {
+        c.error(mut report, path.clone(), "unknown family ${str_repr(name)}; every family reference must resolve against the registry")
+    }
+}
+
+/// Checks what a condition, its `except:` entries and its `then:` name.
+priv fn check_condition(t: Tree, c: FileContext, registry: Registry, raw: Ref, path: str, mut report: Report) {
+    if !t.is_dict(raw) { return }
+    for family in t.as_tuple(t.get(raw, "family")) { check_family(c, registry, family, "${path}.family", mut report) }
+    for klass in t.as_tuple(t.get(raw, "class")) {
+        if t.has(registry.classes, klass) { continue }
+        let groups = t.get2(c.data, "policy", "groups")
+        if !t.has(groups, klass) && !t.as_tuple(groups).contains(klass) {
+            c.error(mut report, "${path}.class", "unknown class ${str_repr(klass)}; not a registry predicate class and not a rune-local group of this rune")
+        }
+    }
+    let boundary = t.get(raw, "is")
+    if t.is_str(boundary) {
+        for key in ["family", "class", "stance", "bitmap", "joined_at", "stroke"] {
+            if t.has(raw, key) {
+                c.error(mut report, "${path}.$key", "is: ${t.text(boundary)} matches a boundary and ${key}: only a letter, and no neighbor is both, so this condition matches nothing: keep one of the two")
+            }
+        }
+        if t.has(raw, "then") { c.error(mut report, "${path}.then", BOUNDARY_THEN_RULE.clone()) }
+    }
+    if t.has(raw, "trait") {
+        c.error(mut report, "${path}.trait", "trait qualifiers in conditions are not representable in the frozen model contract (Condition has no trait axis); use a predicate class or a rune-local group")
+    }
+    check_conditions(t, c, registry, t.get(raw, "except"), "${path}.except", mut report)
+    check_condition(t, c, registry, t.get(raw, "then"), "${path}.then", mut report)
+}
+
+priv fn check_conditions(t: Tree, c: FileContext, registry: Registry, conditions: Ref, path: str, mut report: Report) {
+    for i in 0..t.items(conditions).len() {
+        check_condition(t, c, registry, t.items(conditions)[i], "$path[$i]", mut report)
+    }
+}
+
+/// Checks a `feature:` that steers a join: registered, and no cosmetic set.
+priv fn check_steering_feature(t: Tree, c: FileContext, registry: Registry, feature: Ref, move path: str, mut report: Report) {
+    let tag: view str = t.text(feature)
+    if !registry.features.contains(tag) {
+        c.error(mut report, path, "feature ${t.repr(feature)} is not registered in script.yaml")
+    } else if registry.cosmetic_features.contains(tag) {
+        c.error(mut report, path, cosmetic_steer_message(tag))
+    }
+}
+
+priv fn check_when(t: Tree, c: FileContext, registry: Registry, raw: Ref, path: str, mut report: Report) {
+    check_condition(t, c, registry, t.get(raw, "left"), "${path}.left", mut report)
+    check_condition(t, c, registry, t.get(raw, "right"), "${path}.right", mut report)
+    let feature = t.get(raw, "feature")
+    if t.is_some(feature) { check_steering_feature(t, c, registry, feature, "${path}.feature", mut report) }
+}
+
+priv fn lint_word_position(t: Tree, c: FileContext, record: Ref, path: str, mut report: Report) {
+    if t.has(t.get(record, "when"), "word") && strip(t.text(t.get(record, "why"))).is_empty() {
+        c.error(mut report, "${path}.when.word", WORD_RULE.clone())
+    }
+}
+
+priv fn lint_stances(t: Tree, c: FileContext, registry: Registry, rows: Map<str, StanceRows>, mut report: Report) {
+    for stance in t.fields(t.get(c.data, "stances")) {
+        let name: view str = t.text(stance.key)
+        let shown = str_repr(name)
+        let base = "stances.${name}.surface"
+        let bitmaps = t.key_names(t.get(stance.value, "bitmaps"))
+        let surface = t.get(stance.value, "surface")
+        for entry in t.fields(t.get(surface, "entries")) {
+            let path = "${base}.entries.${t.text(entry.key)}"
+            check_conditions(t, c, registry, t.get(entry.value, "from"), "${path}.from", mut report)
+            let joined = t.get(entry.value, "joined")
+            if t.is_str(joined) && !bitmaps.contains(t.text(joined)) {
+                c.error(mut report, "${path}.joined", "joined binding ${t.repr(joined)} names no bitmaps: sibling")
+            }
+            if t.has(entry.value, "joined_x") && joined == ABSENT {
+                c.error(mut report, "${path}.joined_x", "joined_x: is the anchor's column in the drawing joined: names, and this row has no joined:, so nothing reads it: add the joined: or delete this")
+            }
+        }
+        for exit in t.fields(t.get(surface, "exits")) {
+            let path = "${base}.exits.${t.text(exit.key)}"
+            check_conditions(t, c, registry, t.get(exit.value, "toward"), "${path}.toward", mut report)
+            let unjoined = t.get(exit.value, "unjoined")
+            if t.is_str(unjoined) && t.text(unjoined) != "safe" && !bitmaps.contains(t.text(unjoined)) {
+                c.error(mut report, "${path}.unjoined", "unjoined binding ${t.repr(unjoined)} names no bitmaps: sibling")
+            }
+        }
+        let .Some(held) = rows.get_view_str(name) else { continue }
+        for key in ["never", "only"] {
+            let pairs = t.items(t.get2(surface, "pairings", key))
+            for i in 0..pairs.len() {
+                for side in ["entry", "exit"] {
+                    let height = t.get(pairs[i], side)
+                    if t.is_str(height) && t.text(height) != "none" && !held.side(side).contains(t.text(height)) {
+                        report.warnings.push("${c.file}: ${base}.pairings.$key[$i] names $side ${t.repr(height)}, which $shown never declares; the pairing is vacuous")
+                    }
+                }
+            }
+        }
+        let cells = t.items(t.get(surface, "cells"))
+        for i in 0..cells.len() {
+            let path = "${base}.cells[$i]"
+            let bitmap = t.get(cells[i], "bitmap")
+            if !t.is_str(bitmap) || !bitmaps.contains(t.text(bitmap)) {
+                c.error(mut report, "${path}.bitmap", "cell binding ${t.repr(bitmap)} names no bitmaps: sibling")
+            }
+            for side in ["entry", "exit"] {
+                let state = t.get(cells[i], side)
+                if !t.is_str(state) { continue }
+                let height = std.text.strip_suffix(t.text(state), "-unjoined") ?? t.text(state).to_owned()
+                if height != "none" && !held.side(side).contains(height) {
+                    c.error(mut report, "${path}.$side", "cell binding references $side ${t.repr(state)}, but $shown declares no $side row at ${str_repr(height)}")
+                }
+            }
+        }
+        let unlocks = t.items(t.get(surface, "unlocks"))
+        for i in 0..unlocks.len() {
+            let path = "${base}.unlocks[$i]"
+            check_steering_feature(t, c, registry, t.get(unlocks[i], "feature"), "${path}.feature", mut report)
+            check_when(t, c, registry, t.get(unlocks[i], "when"), "${path}.when", mut report)
+            lint_word_position(t, c, unlocks[i], path, mut report)
+            for side in ["entry", "exit"] {
+                let height = t.get2(unlocks[i], "pairing", side)
+                if t.is_str(height) && t.text(height) != "none" && !held.side(side).contains(t.text(height)) {
+                    c.error(mut report, "${path}.pairing.$side", "unlock pairing references $side ${t.repr(height)}, but $shown declares no $side row there")
+                }
+            }
+        }
+    }
+}
+
+priv fn lint_policy(t: Tree, c: FileContext, registry: Registry, rows: Map<str, StanceRows>, mut report: Report) {
+    let policy = t.get(c.data, "policy")
+    let order = t.items(t.get(policy, "order"))
+    for i in 0..order.len() {
+        if !t.is_str(order[i]) || !rows.contains_str(t.text(order[i])) {
+            c.error(mut report, "policy.order[$i]", "order names unknown stance ${t.repr(order[i])}")
+        }
+    }
+    for kind in ["refuse", "prefer", "extend", "contract"] {
+        let records = t.items(t.get(policy, kind))
+        for i in 0..records.len() { lint_record(t, c, registry, rows, kind, records[i], "policy.$kind[$i]", mut report) }
+    }
+    for kind in ["extend", "contract"] { lint_one_record_per_shape(t, c, registry, kind, mut report) }
+    let pads = t.items(t.get(policy, "pad_left"))
+    for i in 0..pads.len() {
+        lint_record(t, c, registry, rows, "pad_left", pads[i], "policy.pad_left[$i]", mut report)
+        lint_pad_left(t, c, rows, pads[i], "policy.pad_left[$i]", mut report)
+    }
+    let resolves = t.items(t.get(policy, "resolve"))
+    for i in 0..resolves.len() {
+        let path = "policy.resolve[$i]"
+        if strip(t.text(t.get(resolves[i], "why"))).is_empty() {
+            c.error(mut report, path.clone(), "a resolve is a judgment call and its why: is mandatory")
+        }
+        let against = t.get(resolves[i], "against")
+        if t.is_dict(against) {
+            check_family(c, registry, t.text(t.get(against, "rune")), "${path}.against.rune", mut report)
+        }
+        check_when(t, c, registry, t.get(resolves[i], "when"), "${path}.when", mut report)
+    }
+    for group in t.fields(t.get(policy, "groups")) {
+        let name: view str = t.text(group.key)
+        let path = "policy.groups.$name"
+        if t.has(registry.classes, name) {
+            c.error(mut report, path.clone(), "group ${str_repr(name)} shadows a registry predicate class")
+        }
+        for part in ["union", "minus"] {
+            let atoms = t.items(t.get(group.value, part))
+            for i in 0..atoms.len() {
+                for family in t.as_tuple(t.get(atoms[i], "family")) {
+                    check_family(c, registry, family, "${path}.$part[$i].family", mut report)
+                }
+                for klass in t.as_tuple(t.get(atoms[i], "class")) {
+                    if !t.has(registry.classes, klass) {
+                        c.error(mut report, "${path}.$part[$i].class", "group atom class ${str_repr(klass)} is not a registry predicate class")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn lint_record(t: Tree, c: FileContext, registry: Registry, rows: Map<str, StanceRows>, kind: str, record: Ref, path: str, mut report: Report) {
+    check_when(t, c, registry, t.get(record, "when"), "${path}.when", mut report)
+    lint_word_position(t, c, record, path, mut report)
+    let stance = t.get(record, "stance")
+    let named = t.is_str(stance)
+    let known = named && rows.contains_str(t.text(stance))
+    if named && !known {
+        c.error(mut report, "${path}.stance", "record names unknown stance ${t.repr(stance)}")
+    }
+    for side in ["entry", "exit"] {
+        let height = t.get(record, side)
+        if !t.is_str(height) { continue }
+        let offering = NameSet.new()
+        for i in 0..rows.len() {
+            if rows.values_view()[i].side(side).contains(t.text(height)) { offering.insert(rows.keys_view()[i].clone()) }
+        }
+        if named {
+            if known && !offering.contains(t.text(stance)) {
+                c.error(mut report, "${path}.$side", "stance ${t.repr(stance)} declares no $side row at ${t.repr(height)} (unlock rows included)")
+            }
+        } else if offering.is_empty() {
+            c.error(mut report, "${path}.$side", "no stance declares a $side row at ${t.repr(height)}")
+        } else if offering.len() > 1 && (kind == "extend" || kind == "contract") {
+            c.error(mut report, "${path}.$side", "$kind target is ambiguous: stances ${str_list_repr(offering.all())} all offer $side ${t.repr(height)}; declare stance: explicitly (refuse-to-guess)")
+        }
+    }
+    let by = t.get(record, "by")
+    if kind == "contract" && by != ABSENT {
+        let instead: Vec<str> = []
+        for key in ["bind", "trim"] {
+            if t.has(record, key) { instead.push("${key}:") }
+        }
+        if instead.len() > 0 {
+            c.error(mut report, "${path}.by", "a contract takes its shape from ${std.text.join(instead, " and ")} when it has one, so this by: is ignored: delete it, or keep it alone")
+        }
+    }
+    let ok = t.items(t.get(record, "ok"))
+    if t.kind(by) == .Int && ok.len() == 2 && t.kind(ok[0]) == .Int && t.kind(ok[1]) == .Int {
+        let low = t.as_int(ok[0])
+        let high = t.as_int(ok[1])
+        let own = t.as_int(by)
+        if low > high {
+            c.error(mut report, "${path}.ok", "ok: [$low, $high] runs backwards and accepts no extension: write the smaller number first")
+        } else if own < low || own > high {
+            c.error(mut report, "${path}.ok", "ok: [$low, $high] leaves out this record's own by: $own, the extension it adds: widen the range or change the by:")
+        }
+    }
+    let bind = t.get(record, "bind")
+    if t.is_str(bind) {
+        let stances = t.get(c.data, "stances")
+        let found: bool = false
+        for owner in t.fields(stances) {
+            if t.truthy(stance) && named && t.text(owner.key) != t.text(stance) { continue }
+            if t.has(t.get(owner.value, "bitmaps"), t.text(bind)) { found = true }
+        }
+        if !found {
+            c.error(mut report, "${path}.bind", "bind ${t.repr(bind)} names no bitmaps: sibling of the targeted stance")
+        }
+    }
+}
+
+priv fn lint_pad_left(t: Tree, c: FileContext, rows: Map<str, StanceRows>, record: Ref, path: str, mut report: Report) {
+    let by = t.int_or_zero(t.get(record, "by"))
+    if by > MAX_PAD_LEFT {
+        c.error(mut report, "${path}.by", "pad_left by $by pads more than $MAX_PAD_LEFT columns")
+    }
+    let name = t.text(t.get(record, "stance")).to_owned()
+    if name.is_empty() {
+        if rows.len() > 1 {
+            let sorted = NameSet.of(rows.keys_view())
+            c.error(mut report, path.clone(), "pad_left target is ambiguous: stances ${str_list_repr(sorted.all())}; declare stance: explicitly")
+            return
+        }
+        if rows.is_empty() { return }
+        name = rows.keys_view()[0].clone()
+    }
+    let .Some(held) = rows.get_view(name) else { return }
+    let shown = str_repr(name)
+    if held.exits.len() != 1 {
+        c.error(mut report, path.clone(), "pad_left binds its padded bitmap on the stance's one exit, but $shown has exits ${str_list_repr(held.exits.all())}")
+    }
+    let stance = t.get2(c.data, "stances", name)
+    let keys = NameSet.new()
+    for side in ["entries", "exits"] {
+        for row in t.fields(t.get2(stance, "surface", side)) {
+            for key in ["stub", "joined_x", "selectable", "ink_y", "x_off_convention"] {
+                if t.has(row.value, key) { keys.insert(key.clone()) }
+            }
+        }
+    }
+    if t.truthy(t.get(stance, "bitmaps")) {
+        c.error(mut report, path.clone(), "pad_left pads $shown's one bitmap, so the stance may not declare bitmaps:")
+    }
+    if !keys.is_empty() {
+        c.error(mut report, path.clone(), "pad_left re-places $shown's anchors by convention, so its rows may not set ${std.text.join(keys.names, ", ")}")
+    }
+}
+
+priv fn lint_family_order(t: Tree, c: FileContext, registry: Registry, v: Ref, path: str, mut report: Report) {
+    if t.is_dict(v) {
+        for i in 0..t.len(v) {
+            let entry = t.entry(v, i)
+            let kind = t.kind(entry.value)
+            if kind != .Dict && kind != .List || t.text(entry.key) == "sequence" { continue }
+            let child = join_key(path, t.py_str(entry.key))
+            if t.text(entry.key) != "family" || kind != .List {
+                lint_family_order(t, c, registry, entry.value, child, mut report)
+                continue
+            }
+            let families = t.as_tuple(entry.value)
+            if registry.out_of_order(families) is .Some(at) {
+                let ordered = std.text.join(registry.sorted(families), ", ")
+                c.error(mut report, child, "family list out of code-point order: ${families[at]} belongs before ${families[at - 1]}; write [$ordered], each ligature right after its lead letter")
+            }
+        }
+        return
+    }
+    let items = t.items(v)
+    let leads: Vec<str> = []
+    for item in items {
+        let families = t.as_tuple(t.get(item, "family"))
+        if families.len() > 0 { leads.push(families[0].clone()) }
+    }
+    if registry.out_of_order(leads) is .Some(at) {
+        c.error(mut report, path.clone(), "entries out of code-point order: the entry naming ${leads[at]} belongs before the one naming ${leads[at - 1]}; order the entries that name a family by their first family, each ligature right after its lead letter")
+    }
+    for i in 0..items.len() {
+        let kind = t.kind(items[i])
+        if kind == .Dict || kind == .List { lint_family_order(t, c, registry, items[i], "$path[$i]", mut report) }
+    }
+}
+
+/// A record's families and what it says without them.
+priv struct RecordShape {
+    slots: Vec<FamilySlot>
+    shape: str
+}
+
+/// The slots of one record whose families differ from another's, or None when the two do not write the same slots.
+priv fn differing_slots(one: Vec<FamilySlot>, other: Vec<FamilySlot>) -> Option<Vec<u64>> {
+    if one.len() != other.len() { return .None }
+    let differing: Vec<u64> = []
+    for i in 0..one.len() {
+        let .Some(at) = other.find_index({ slot => slot.path == one[i].path }) else { return .None }
+        if other[at].families != one[i].families { differing.push(i) }
+    }
+    .Some(differing)
+}
+
+priv fn lint_one_record_per_shape(t: Tree, c: FileContext, registry: Registry, kind: str, mut report: Report) {
+    let records = t.items(t.get2(c.data, "policy", kind))
+    let seen: Vec<RecordShape> = []
+    for i in 0..records.len() {
+        let slots: Vec<FamilySlot> = []
+        t.family_slots(records[i], "", mut slots)
+        let shape = t.spelled(records[i], .Shape)
+        let path = "policy.$kind[$i]"
+        for j in 0..seen.len() {
+            if seen[j].shape != shape { continue }
+            let .Some(differing) = differing_slots(slots, seen[j].slots) else { continue }
+            if differing.len() > 1 { continue }
+            let earlier = "policy.$kind[$j]"
+            if differing.is_empty() {
+                c.error(mut report, path.clone(), "$path repeats $earlier; delete it")
+                break
+            }
+            let at: view str = slots[differing[0]].path
+            let held = NameSet.new()
+            for slot in seen[j].slots {
+                if slot.path == at { held = slot.families.clone() }
+            }
+            let added = std.text.join(registry.sorted(slots[differing[0]].families.without(held).all()), ", ")
+            c.error(mut report, "${path}.$at", "$path repeats $earlier but for its $at: a rune keeps one record per shape, so add $added to ${earlier}.$at and delete this record")
+            break
+        }
+        seen.push(RecordShape { slots, shape })
+    }
+}
+
+/// Refuses a record that repeats an earlier one of its kind but for its `id:` and `why:`, and so can change nothing. Two policy records or unlocks are one where they say the same in other words (`Tree.bare_spelling`). A `kern:` record is compared as written, because the kern editor (`engine/review/kern_routes.py`) checks a save before it drops a record that says what the pair has without it. An extend or a contract that repeats one whole is `lint_one_record_per_shape`'s.
+priv fn lint_repeated_records(t: Tree, c: FileContext, mut report: Report) {
+    for kind in POLICY_LISTS {
+        let whole_reported = kind == "extend" || kind == "contract"
+        report_repeats(t, c, t.get2(c.data, "policy", kind), "policy.$kind", whole_reported, true, mut report)
+    }
+    report_repeats(t, c, t.get(c.data, "kern"), "kern", false, false, mut report)
+    for stance in t.stances(c.data) {
+        let base = "stances.${t.text(stance.key)}.surface.unlocks"
+        report_repeats(t, c, t.get2(stance.value, "surface", "unlocks"), base, false, true, mut report)
+    }
+}
+
+priv fn report_repeats(t: Tree, c: FileContext, listed: Ref, base: str, whole_reported: bool, normal: bool, mut report: Report) {
+    let records = t.items(listed)
+    if records.len() < 2 { return }
+    let seen: Map<str, u64> = []
+    for i in 0..records.len() {
+        let spelling = t.bare_spelling(records[i], normal)
+        if seen.lookup(spelling) is .Some(earlier) {
+            if whole_reported && t.spelled(records[i], .One) == t.spelled(records[earlier], .One) { continue }
+            c.error(mut report, "$base[$i]", "$base[$i] repeats $base[$earlier] and changes nothing; delete one of the two")
+        } else {
+            seen.insert(spelling, i)
+        }
+    }
+}
+
+/// A drawing of a rune file, by its key path.
+priv struct Drawing {
+    path: str
+    raw: Ref
+}
+
+/// Refuses a drawing whose rows are not all one width, at the first row that differs from most of them.
+priv fn lint_row_widths(t: Tree, c: FileContext, mut report: Report) {
+    let drawings: Vec<Drawing> = []
+    let mono = t.get(c.data, "mono")
+    if mono != ABSENT { drawings.push(Drawing { path: "mono", raw: mono }) }
+    for stance in t.stances(c.data) {
+        let base = "stances.${t.text(stance.key)}"
+        drawings.push(Drawing { path: base.clone(), raw: stance.value })
+        for sibling in t.fields(t.get(stance.value, "bitmaps")) {
+            drawings.push(Drawing { path: "${base}.bitmaps.${t.text(sibling.key)}", raw: sibling.value })
+        }
+    }
+    let cosmetic = t.items(t.get(c.data, "cosmetic"))
+    for i in 0..cosmetic.len() { drawings.push(Drawing { path: "cosmetic[$i]", raw: cosmetic[i] }) }
+    for drawing in drawings {
+        let rows = t.items(t.get(drawing.raw, "bitmap"))
+        let widths: Vec<u64> = []
+        for row in rows { widths.push(char_count(t.text(row))) }
+        // The width most rows have, the first of those that tie.
+        let usual: u64 = 0
+        let most: u64 = 0
+        for width in widths {
+            let count: u64 = 0
+            for other in widths {
+                if other == width { count += 1 }
+            }
+            if count > most {
+                most = count
+                usual = width
+            }
+        }
+        for i in 0..widths.len() {
+            if widths[i] != usual {
+                c.error(mut report, "${drawing.path}.bitmap[$i]", "row ${t.repr(rows[i])} is ${widths[i]} wide, where most rows of this drawing are $usual wide: every row takes the drawing's whole width, blanks included")
+                break
+            }
+        }
+    }
+}
+
+priv fn Tree.widest_row(t: Tree, rows: [Ref]) -> u64 {
+    let widest: u64 = 0
+    for row in rows { widest = std.num.max(widest, char_count(t.text(row))) }
+    widest
+}
+
+priv fn lint_cosmetic(t: Tree, c: FileContext, registry: Registry, mut report: Report) {
+    let records = t.items(t.get(c.data, "cosmetic"))
+    let seen: Map<str, u64> = []
+    for i in 0..records.len() {
+        let path = "cosmetic[$i]"
+        let feature = t.get(records[i], "feature")
+        let tag: view str = t.text(feature)
+        if !registry.features.contains(tag) {
+            c.error(mut report, "${path}.feature", "feature ${t.repr(feature)} is not registered in script.yaml")
+        } else if !registry.cosmetic_features.contains(tag) {
+            c.error(mut report, "${path}.feature", "feature ${t.repr(feature)} is not a cosmetic set: only a set the registry marks `overlay: cosmetic` can redraw an unjoined shape")
+        }
+        let name = t.get(records[i], "stance")
+        let shown = t.repr(name)
+        let stance = if t.is_str(name) { t.get2(c.data, "stances", t.text(name)) } else { ABSENT }
+        if !t.is_dict(stance) {
+            c.error(mut report, "${path}.stance", "cosmetic record names unknown stance $shown")
+            continue
+        }
+        if seen.lookup_str(t.text(name)) is .Some(earlier) {
+            c.error(mut report, "${path}.stance", "stance $shown is already redrawn by cosmetic[$earlier]")
+        } else {
+            seen.insert(t.text(name).to_owned(), i)
+        }
+        let rows = t.items(t.get(records[i], "bitmap"))
+        let base = t.items(t.get(stance, "bitmap"))
+        let width = t.widest_row(rows)
+        let base_width = t.widest_row(base)
+        if rows.len() != base.len() || width != base_width {
+            c.error(mut report, "${path}.bitmap", "the cosmetic drawing is ${width}x${rows.len()} but stance $shown is ${base_width}x${base.len()}: a cosmetic drawing keeps its stance's size, so the letter takes the same space")
+        }
+        let offset = t.int_or_zero(t.get(records[i], "y_offset"))
+        let base_offset = t.int_or_zero(t.get(stance, "y_offset"))
+        if offset != base_offset {
+            c.error(mut report, "${path}.y_offset", "the cosmetic drawing's y_offset $offset differs from stance $shown's $base_offset")
+        }
+    }
+}
+
+priv fn lint_height_class(t: Tree, c: FileContext, mut report: Report) {
+    let drawings: Vec<Drawing> = []
+    let mono = t.get(c.data, "mono")
+    if t.is_dict(mono) { drawings.push(Drawing { path: "mono", raw: mono }) }
+    for stance in t.stances(c.data) { drawings.push(Drawing { path: "stances.${t.text(stance.key)}", raw: stance.value }) }
+    for drawing in drawings {
+        let rows = t.items(t.get(drawing.raw, "bitmap")).len()
+        let y_offset = t.int_or_zero(t.get(drawing.raw, "y_offset"))
+        if height_class(rows, y_offset).is_none() {
+            c.error(mut report, "${drawing.path}.bitmap", "a drawing of $rows rows at y_offset $y_offset has no height class: draw it Short (6 rows), Tall (9 rows) or Deep (9 rows with y_offset: -3)")
+        }
+    }
+    for stance in t.stances(c.data) {
+        let rows = t.items(t.get(stance.value, "bitmap")).len()
+        let y_offset = t.int_or_zero(t.get(stance.value, "y_offset"))
+        for sibling in t.fields(t.get(stance.value, "bitmaps")) {
+            let own_rows = t.items(t.get(sibling.value, "bitmap")).len()
+            let own_offset = t.int_or_zero(t.get(sibling.value, "y_offset"))
+            if own_rows != rows || own_offset != y_offset {
+                c.error(mut report, "stances.${t.text(stance.key)}.bitmaps.${t.text(sibling.key)}.bitmap", "a sibling drawing redraws stance ${t.repr(stance.key)} and keeps its $rows rows and y_offset $y_offset; this one has $own_rows rows at y_offset $own_offset")
+            }
+        }
+    }
+}

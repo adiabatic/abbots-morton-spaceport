@@ -1,0 +1,133 @@
+// The command line: every input named, usage mistakes exiting 2, the `ams-spec-load/1` document for a store that loads and for one that does not, and `read-yaml` and `read-glyph-files` over texts on the standard input.
+namespace ams_spec
+
+/// What one command line did.
+priv struct Ran {
+    status: u8
+    out: str
+    err: str
+}
+
+priv fn ran(arguments: [str], stdin: str) -> Ran needs { std.sys.Fs } fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(stdin)
+        let status = run(arguments)
+        Ran { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
+    }
+}
+
+priv const LOADS: str = "spec_load_test_ductus_prose_survives_loading"
+priv const REFUSED: str = "spec_load_test_forbidden_stance_id"
+
+/// A loading subcommand's arguments for one of the pinned cases.
+priv fn case_arguments(command: str, name: str) -> Vec<str> {
+    let dir: str = "$CASES/$name"
+    [command.clone(), "$dir/runes", "$dir/script.yaml", "../schema", "--glyphs=$dir/punctuation.yaml", "--root=$dir", "--no-omissions"]
+}
+
+test "every input is named, or the command line is a usage mistake" {
+    provide { std.sys.Host } {
+        let full = case_arguments("dump", LOADS)
+        for missing in ["--glyphs=", "--root=", "--no-omissions"] {
+            let answer = ran(full.filter { argument => !argument.starts_with(missing) }, "")?
+            assert answer.status == 2
+            assert answer.out.is_empty()
+        }
+        let both = full.clone()
+        both.push("--omissions=x.yaml")
+        assert ran(both, "")?.status == 2
+        let unknown = full.clone()
+        unknown.push("--bogus")
+        assert ran(unknown, "")?.err.starts_with("ams-spec: dump does not take --bogus\n")
+        assert ran(["bogus"], "")?.status == 2
+        assert ran([], "")?.status == 2
+    }
+}
+
+test "a loaded store is one document holding the three documents" {
+    provide { std.sys.Host } {
+        let answer = ran(case_arguments("load", LOADS), "")?
+        assert answer.status == 0
+        assert answer.err.is_empty()
+        let document = std.json.Value.parse(answer.out)?
+        assert document.get("format")?.as_str() == .Some(LOAD_FORMAT.clone())
+        assert document.get("warnings")?.len() == 0
+        assert document.get("spec")?.get("format")?.as_str() == .Some(SPEC_FORMAT.clone())
+        assert document.get("kern")?.get("narrowed")?.as_bool() == .Some(false)
+        assert document.get("extras")?.get("cosmetic")?.is_object()
+        assert document.get("error")?.is_null()
+        let dumped = ran(case_arguments("dump", LOADS), "")?.out
+        assert answer.out.contains("\"spec\":${dumped.trim()},\"kern\":")
+    }
+}
+
+test "a refused store is one document holding each issue" {
+    provide { std.sys.Host } {
+        let answer = ran(case_arguments("load", REFUSED), "")?
+        assert answer.status == 1
+        assert answer.err.is_empty()
+        let document = std.json.Value.parse(answer.out)?
+        for key in ["spec", "kern", "extras"] { assert document.get(key)?.is_null() }
+        let error = document.get("error")?
+        assert error.get("kind")?.as_str() == .Some("SpecError")
+        let issue = error.get("issues")?.at(0)?
+        assert issue.get("file")?.as_str() == .Some("runes/qsIt.yaml")
+        let refused = ran(case_arguments("dump", REFUSED), "")?
+        assert refused.status == 1
+        assert refused.out.is_empty()
+        let message = error.get("message")?.as_str() ?? ""
+        assert refused.err == "$message\n"
+        assert message.starts_with("runes/qsIt.yaml:${issue.get("line")?.as_i64() ?? 0} at ${issue.get("path")?.as_str() ?? ""}: ")
+    }
+}
+
+test "a store without rune files is refused" {
+    provide { std.sys.Host } {
+        let arguments = case_arguments("dump", LOADS)
+        arguments[1] = "no-such-directory"
+        let answer = ran(arguments, "")?
+        assert answer.status == 1
+        assert answer.err == "no-such-directory: no rune files found under no-such-directory\n"
+    }
+}
+
+test "the named runes narrow every document" {
+    provide { std.sys.Host } {
+        let arguments = case_arguments("dump", LOADS)
+        arguments.push("--runes=qsNope")
+        let answer = ran(arguments, "")?
+        assert answer.status == 1
+        assert answer.err == "AMS_RUNES: names runes the store does not hold: qsNope\n"
+    }
+}
+
+test "read-yaml answers each text in one document" {
+    provide { std.sys.Host } {
+        let answer = ran(["read-yaml"], "[\"a: 1\\n\", \"a: 1\\na: 2\\n\", \"\"]")?
+        assert answer.status == 0
+        assert answer.err.is_empty()
+        assert answer.out == "{\"format\":\"ams-spec-yaml/1\",\"texts\":[{\"documents\":[{\"a\":1}]},{\"error\":\"the key 'a' is already in this mapping, at line 1\",\"line\":2},{\"documents\":[]}]}\n"
+    }
+}
+
+test "read-glyph-files answers each text in one document" {
+    provide { std.sys.Host } {
+        let answer = ran(["read-glyph-files"], "[\"metadata: {version: 17.100}\\n\", \"a: 1\\na: 2\\n\"]")?
+        assert answer.status == 0
+        assert answer.err.is_empty()
+        assert answer.out == "{\"format\":\"ams-spec-glyph-files/1\",\"texts\":[{\"documents\":[{\"metadata\":{\"version\":[17.1,\"17.100\"]}}],\"shared_bitmaps\":[[]]},{\"error\":\"the key 'a' is already in this mapping, at line 1\",\"line\":2}]}\n"
+    }
+}
+
+test "the readers refuse arguments and input that is not an array of texts" {
+    provide { std.sys.Host } {
+        for command in ["read-yaml", "read-glyph-files"] {
+            assert ran([command.clone(), "extra"], "[]")?.status == 2
+            for stdin in ["{}", "[1]", "not json"] {
+                let answer = ran([command.clone()], stdin)?
+                assert answer.status == 2
+                assert answer.out.is_empty()
+            }
+        }
+    }
+}

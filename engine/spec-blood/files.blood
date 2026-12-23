@@ -1,0 +1,230 @@
+// The files a load reads, their issues and the load's failures.
+//
+// A file is read as Python's `Path.read_text()` reads it: strict UTF-8 with `UnicodeDecodeError`'s text on a bad byte, `\r\n` and a lone `\r` as `\n`, and `OSError`'s `[Errno N] …: 'path'` text when it cannot be opened.
+namespace ams_spec
+
+/// One issue, as `spec_load.SpecIssue` prints it: `file:line at path: message`. `reader` marks an issue of the YAML reader's (`YamlError`).
+pub struct SpecIssue {
+    pub file: str
+    pub path: str
+    pub message: str
+    pub line: Option<i64> = .None
+    pub reader: bool = false
+}
+
+priv fn SpecIssue.push_to(issue: SpecIssue, mut out: str) {
+    out.push(issue.file)
+    if issue.line is .Some(line) { out.push(":$line") }
+    if !issue.path.is_empty() { out.push(" at ${issue.path}") }
+    out.push(": ${issue.message}")
+}
+
+/// The issues that stop a load.
+pub struct SpecError {
+    pub issues: Vec<SpecIssue>
+}
+
+/// A `SpecError` with one issue and no line, as `SpecError(file, path, message)` makes it.
+pub fn SpecError.single(file: str, move message: str) -> SpecError {
+    SpecError { issues: [SpecIssue { file: file.clone(), path: "", message }] }
+}
+
+/// Why a load stopped: a `SpecError`'s issues, or another failure (a file that does not open or decode, a schema that is not JSON) with the name of the Python exception `spec_load` raises it as and its text.
+pub enum LoadError {
+    Spec(Vec<SpecIssue>)
+    Py(PyErr)
+}
+
+/// The name of the Python exception `spec_load` raises.
+pub fn LoadError.kind(error: LoadError) -> str {
+    match error {
+        .Spec(_) => "SpecError",
+        .Py(raised) => raised.kind.clone(),
+    }
+}
+
+/// The exception's text: a `SpecError`'s issues, one a line.
+pub fn LoadError.message(error: LoadError) -> str {
+    match error {
+        .Spec(issues) => {
+            let out: str = ""
+            for i in 0..issues.len() {
+                if i > 0 { out.push("\n") }
+                issues[i].push_to(mut out)
+            }
+            out
+        }
+        .Py(raised) => raised.message.clone(),
+    }
+}
+
+/// What a load has to say so far. The line index of each file with an issue is built once, at its first.
+pub struct Report {
+    pub issues: Vec<SpecIssue> = []
+    pub warnings: Vec<str> = []
+    priv indexes: Map<str, LineIndex> = Map.new()
+}
+
+/// Stops the load when a stage found an issue.
+pub fn Report.stop(mut report: Report) fails { SpecError } {
+    if report.issues.len() > 0 { fail SpecError { issues: std.mem.take(mut report.issues) } }
+}
+
+/// One YAML file and its document, `ABSENT` where it holds none. A file the YAML reader refuses holds no document and is `unreadable`, so the stage that reads it reports the reader's issue alone.
+pub struct FileContext {
+    pub file: str
+    pub data: Ref
+    pub unreadable: bool
+    priv read: Option<Read>
+}
+
+/// Reads and loads the file, reporting each collection key as an issue (and loading no data then), and a file the YAML reader refuses as one issue at the line the reader names.
+pub fn FileContext.open(path: str, root: str, mut t: Tree, mut report: Report) -> FileContext needs { std.sys.Fs } fails { PyErr } {
+    let text = read_text(path)?
+    let label = relative_label(path, root)
+    try {
+        let read = read_document(text, mut t)?
+        let key_errors = std.mem.take(mut read.key_errors)
+        let context = FileContext { file: label.clone(), data: read.data, unreadable: false, read: .Some(read) }
+        for error in key_errors { context.error(mut report, error.path.clone(), error.message.clone()) }
+        context
+    } catch {
+        YamlError { message, line, path: at } => {
+            report.issues.push(SpecIssue { file: label.clone(), path: at, message, line, reader: true })
+            FileContext { file: label, data: ABSENT, unreadable: true, read: .None }
+        }
+    }
+}
+
+/// Records an issue at a key path, cited at the line of its longest indexed prefix.
+pub fn FileContext.error(c: FileContext, mut report: Report, move path: str, move message: str) {
+    if !report.indexes.contains(c.file) && c.read is .Some(read) {
+        report.indexes.insert(c.file.clone(), read.index())
+    }
+    let written = path
+    let line: Option<i64> = .None
+    if report.indexes.get_view(c.file) is .Some(index) {
+        if index.key_paths.get_view(written) is .Some(found) { written = found.to_owned() }
+        line = index.line_for(written)
+    }
+    report.issues.push(SpecIssue { file: c.file.clone(), path: written, message, line })
+}
+
+pub fn FileContext.provenance(c: FileContext, move path: str) -> Provenance {
+    Provenance { file: c.file.clone(), path }
+}
+
+/// `Path(self.file).stem`.
+pub fn FileContext.stem(c: FileContext) -> str {
+    let from: u64 = 0
+    if (try std.text.rfind(c.file, "/")).ok() is .Some(slash) { from = slash + 1 }
+    let name: view str = c.file[from..]
+    if (try std.text.rfind(name, ".")).ok() is .Some(dot) {
+        if dot > 0 && dot < name.len() - 1 { return name[0..dot].clone() }
+    }
+    name.to_owned()
+}
+
+/// A path's parts, without the empty ones and `.`.
+priv fn path_parts(path: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    parts
+}
+
+/// `str(path.relative_to(root))`, or the path itself when it does not lie under `root`.
+pub fn relative_label(path: str, root: str) -> str {
+    let parts = path_parts(path)
+    let above = path_parts(root)
+    if path.starts_with("/") != root.starts_with("/") || parts.len() < above.len() { return path.clone() }
+    for i in 0..above.len() {
+        if parts[i] != above[i] { return path.clone() }
+    }
+    if parts.len() == above.len() { return "." }
+    std.text.join(parts.slice(above.len(), parts.len()), "/")
+}
+
+pub fn join_path(directory: str, name: str) -> str {
+    match directory {
+        "." | "" => name.clone(),
+        "/" => "/$name",
+        _ => "$directory/$name",
+    }
+}
+
+/// `Path.read_text()`.
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { PyErr } {
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => fail os_error(kind, path),
+    }
+    universal_newlines(decode_utf8(bytes)?)
+}
+
+/// The `OSError` text Python prints for a failed open.
+pub fn os_error(kind: std.sys.IoKind, path: str) -> PyErr {
+    let shown = str_repr(path)
+    match kind {
+        .NotFound => PyErr { kind: "FileNotFoundError", message: "[Errno 2] No such file or directory: $shown" },
+        .Denied => PyErr { kind: "PermissionError", message: "[Errno 13] Permission denied: $shown" },
+        .IsDir => PyErr { kind: "IsADirectoryError", message: "[Errno 21] Is a directory: $shown" },
+        _ => {
+            let code: i64 = match kind {
+                .Other(errno) => errno.to_i64(),
+                .NotDir => 20,
+                .Exists => 17,
+                .Invalid => 22,
+                _ => 5,
+            }
+            PyErr { kind: "OSError", message: "[Errno $code] Input/output error: $shown" }
+        }
+    }
+}
+
+/// How many bytes follow a lead byte, and none for a byte no character starts with.
+priv fn continuation_count(lead: u8) -> u64 {
+    if lead >= 0xC2 && lead <= 0xDF { return 1 }
+    if lead >= 0xE0 && lead <= 0xEF { return 2 }
+    if lead >= 0xF0 && lead <= 0xF4 { return 3 }
+    0
+}
+
+/// Strict UTF-8 decoding with CPython's `UnicodeDecodeError` text.
+pub fn decode_utf8(bytes: [u8]) -> str fails { PyErr } {
+    if (try std.text.from_utf8_slice(bytes)).ok() is .Some(text) { return text.clone() }
+    let at: u64 = 0
+    let length: u64 = 0
+    let reason: str = "invalid start byte"
+    while at < bytes.len() {
+        let lead = bytes[at]
+        if lead < 0x80 {
+            at += 1
+            continue
+        }
+        let more = continuation_count(lead)
+        length = 1
+        if more == 0 { break }
+        while length <= more && at + length < bytes.len() {
+            let b = bytes[at + length]
+            let low: u8 = if length > 1 { 0x80 } else if lead == 0xE0 { 0xA0 } else if lead == 0xF0 { 0x90 } else { 0x80 }
+            let high: u8 = if length > 1 { 0xBF } else if lead == 0xED { 0x9F } else if lead == 0xF4 { 0x8F } else { 0xBF }
+            if b < low || b > high { break }
+            length += 1
+        }
+        if length <= more {
+            reason = if at + length == bytes.len() { "unexpected end of data" } else { "invalid continuation byte" }
+            break
+        }
+        at += length
+    }
+    let message: str = "'utf-8' codec can't decode "
+    if length == 1 {
+        message.push("byte 0x")
+        push_hex(mut message, bytes[at].to_u32(), 2)
+        message.push(" in position $at: $reason")
+    } else {
+        message.push("bytes in position $at-${at + length - 1}: $reason")
+    }
+    fail PyErr { kind: "UnicodeDecodeError", message }
+}

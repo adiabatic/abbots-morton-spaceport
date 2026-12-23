@@ -1,0 +1,376 @@
+// The YAML composer: the parser's events built into nodes, each with its line and its span, and each scalar typed by the YAML 1.2 core schema as `saphyr` 0.4.1 types it. A plain scalar is null (`~`, `null`, empty), a boolean (`true`, `false` in three casings), an integer (decimal, `0x` hexadecimal, `0o` octal) or a float (`.inf`, `.nan`, decimal with an optional exponent), and a string otherwise; a quoted scalar is a string. The YAML 1.1 forms a YAML 1.1 reader types (`yes`/`no`/`on`/`off`, `1_000`, `1:30`, timestamps, `<<` merge keys) are strings here.
+//
+// `compose` refuses what YAML 1.1 and 1.2 read differently or the store never writes: a plain integer with a leading zero (`017`, octal 15 in YAML 1.1 and 17 in 1.2), an integer outside the 64-bit range, a tag on any node (`!!str`, `!local`) and a `%` directive. It refuses, too, a second document when it reads a single one, a document nested past `MAX_DEPTH` levels and an alias to a collection that holds it, and the walk in lines.blood refuses a key a mapping already holds and a document whose aliases expand past `MAX_NODES` nodes. Each is a `YamlError` at a line, as is any syntax error the parser reports.
+//
+// An alias is the node its anchor names, so two places of a document can hold one node.
+namespace ams_spec
+
+/// The deepest nesting of collections a document may have.
+pub const MAX_DEPTH: u64 = 1000
+/// The most nodes a document may expand to through its aliases, a key counted as a node: about a hundred times the store's largest file.
+pub const MAX_NODES: u64 = 200000
+
+/// Why a text is not a document the loader reads: the message, the line (1-based) it is at, and the key path of the mapping it names, empty for the document or for no mapping.
+pub struct YamlError {
+    pub message: str,
+    pub line: Option<i64>,
+    pub path: str = "",
+}
+
+/// A composed node: its first line, its span in characters, and its content. A scalar's text as written (without quotes) is the text at `first`, and its value `int` or `float` as `kind` says; a sequence's items, or a mapping's keys and values in turn, are the `count` nodes from `first`.
+@derive(Copy)
+pub struct Node {
+    pub kind: Kind,
+    pub line: i64,
+    pub start: i64,
+    pub end: i64,
+    pub int: i64 = 0,
+    pub float: f64 = 0.0,
+    priv first: u32 = 0,
+    priv count: u32 = 0,
+}
+
+/// A text's composed documents, each by its root node, or None for an empty one.
+pub struct Composed {
+    priv nodes: Vec<Node>,
+    priv kids: Vec<u32>,
+    priv texts: Vec<str>,
+    pub roots: Vec<Option<u32>>,
+}
+
+pub fn Composed.node(c: Composed, id: u32) -> Node { c.nodes[id.to_u64()] }
+
+/// A scalar's text as written.
+pub fn Composed.text(c: Composed, node: Node) -> view str { c.texts[node.first.to_u64()] }
+
+/// A sequence's items, or a mapping's keys and values in turn.
+pub fn Composed.kids_of(c: Composed, node: Node) -> [u32] {
+    let first = node.first.to_u64()
+    c.kids.view_of()[first..first + node.count.to_u64()]
+}
+
+pub fn is_collection(kind: Kind) -> bool { kind == .List || kind == .Dict }
+
+/// A scalar's typed value.
+@derive(Copy)
+pub struct Scalar {
+    pub kind: Kind,
+    pub int: i64 = 0,
+    pub float: f64 = 0.0,
+}
+
+priv fn all_digits(text: str, from: u64, radix: u8) -> bool {
+    if from >= text.len() { return false }
+    for i in from..text.len() {
+        let b = text.byte(i)
+        let digit = if b >= '0' && b <= '9' {
+            b - '0'
+        } else if b >= 'a' && b <= 'f' {
+            b - 'a' + 10
+        } else if b >= 'A' && b <= 'F' {
+            b - 'A' + 10
+        } else {
+            99
+        }
+        if digit >= radix { return false }
+    }
+    true
+}
+
+/// The offset past a sign.
+priv fn past_sign(text: str) -> u64 {
+    if text.starts_with("-") || text.starts_with("+") { 1 } else { 0 }
+}
+
+/// A decimal float's text with a digit on both sides of its point, or None for a text that is no decimal float.
+priv fn decimal_float(text: str) -> Option<str> {
+    let at = past_sign(text)
+    let out: str = if text.starts_with("-") { "-" } else { "" }
+    let from = at
+    while at < text.len() && is_digit(text.byte(at).to_u32()) { at += 1 }
+    let whole = at - from
+    out.push(if whole > 0 { text[from..at] } else { "0" })
+    let part: u64 = 0
+    if at < text.len() && text.byte(at) == '.' {
+        at += 1
+        let start = at
+        while at < text.len() && is_digit(text.byte(at).to_u32()) { at += 1 }
+        part = at - start
+        if part > 0 {
+            out.push(".")
+            out.push(text[start..at])
+        }
+    }
+    if whole + part == 0 { return .None }
+    if at < text.len() && (text.byte(at) == 'e' || text.byte(at) == 'E') {
+        at += 1
+        out.push("e")
+        if at < text.len() && (text.byte(at) == '-' || text.byte(at) == '+') {
+            if text.byte(at) == '-' { out.push("-") }
+            at += 1
+        }
+        if !all_digits(text, at, 10) { return .None }
+        out.push(text[at..])
+        at = text.len()
+    }
+    if at < text.len() { .None } else { .Some(out) }
+}
+
+/// The value a plain scalar reads to.
+pub fn plain_scalar(text: str) -> Scalar {
+    if text.is_empty() { return Scalar { kind: .None } }
+    let first = text.byte(0)
+    let numeric = is_digit(first.to_u32()) || first == '-' || first == '+' || first == '.'
+    if !numeric {
+        return match text {
+            "~" | "null" | "Null" | "NULL" => Scalar { kind: .None },
+            "true" | "True" | "TRUE" => Scalar { kind: .Bool, int: 1 },
+            "false" | "False" | "FALSE" => Scalar { kind: .Bool },
+            _ => Scalar { kind: .Str },
+        }
+    }
+    let radix: u8 = if text.starts_with("0x") { 16 } else if text.starts_with("0o") { 8 } else { 10 }
+    if radix != 10 {
+        if all_digits(text, 2, radix) && (try std.num.parse_i64_radix(text[2..], radix)).ok() is .Some(n) {
+            return Scalar { kind: .Int, int: n }
+        }
+        return Scalar { kind: .Str }
+    }
+    if all_digits(text, past_sign(text), 10) {
+        let from: u64 = if first == '+' { 1 } else { 0 }
+        if (try std.num.parse_i64(text[from..])).ok() is .Some(n) { return Scalar { kind: .Int, int: n } }
+    }
+    match text {
+        ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => return Scalar { kind: .Float, float: std.f64.INFINITY },
+        "-.inf" | "-.Inf" | "-.INF" => return Scalar { kind: .Float, float: std.f64.NEG_INFINITY },
+        ".nan" | ".NaN" | ".NAN" => return Scalar { kind: .Float, float: std.f64.NAN },
+        _ => {}
+    }
+    if decimal_float(text) is .Some(decimal) && (try std.num.parse_f64(decimal)).ok() is .Some(x) {
+        return Scalar { kind: .Float, float: x }
+    }
+    Scalar { kind: .Str }
+}
+
+/// Refuses a plain integer the two YAML versions read differently: one with a leading zero, and one outside the 64-bit range, which YAML 1.2 does not read as an integer.
+priv fn check_integer(text: str, kind: Kind, line: i64) fails { YamlError } {
+    let from = past_sign(text)
+    let decimal = all_digits(text, from, 10)
+    if decimal && text.len() - from > 1 && text.byte(from) == '0' {
+        fail YamlError {
+            message: "the integer $text has a leading zero: write it without leading zeros, or quoted if a string is meant",
+            line: .Some(line),
+        }
+    }
+    if kind == .Int { return }
+    if decimal || (text.starts_with("0x") && all_digits(text, 2, 16)) || (text.starts_with("0o") && all_digits(text, 2, 8)) {
+        fail YamlError { message: "the integer $text is outside the 64-bit range", line: .Some(line) }
+    }
+}
+
+/// Refuses a tag on a node.
+priv fn check_tag(tag: Option<Tag>, line: i64) fails { YamlError } {
+    let .Some(found) = tag else { return }
+    let written = if found.handle == "tag:yaml.org,2002:" {
+        "!!${found.suffix}"
+    } else if found.handle.starts_with("!") || found.suffix.starts_with("!") {
+        "${found.handle}${found.suffix}"
+    } else {
+        "!<${found.handle}${found.suffix}>"
+    }
+    fail YamlError { message: "the tag $written is not allowed: write the value without it", line: .Some(line) }
+}
+
+/// Refuses a `%` directive in the text before a document's `---`: the characters from `from`, where the previous document ended (0 for the first), to `start`, where the `---` starts.
+priv fn check_directives(text: str, from: i64, start: i64) fails { YamlError } {
+    let line: i64 = 1
+    let at: i64 = 0
+    let held: str = ""
+    for c in text.chars() {
+        if at >= start { break }
+        if at >= from {
+            if c == '\n' { check_directive(held, line)? } else { held.push_scalar(c) }
+        }
+        if c == '\n' {
+            line += 1
+            held.clear()
+        }
+        at += 1
+    }
+    check_directive(held, line)?
+}
+
+priv fn check_directive(written: str, line: i64) fails { YamlError } {
+    let from: u64 = 0
+    while std.text.matches_at(written, from, "\u{FEFF}") { from += 3 }
+    if from >= written.len() || written.byte(from) != '%' { return }
+    let shown = str_repr(trim_end(written[from..]))
+    fail YamlError { message: "the directive $shown is not allowed: remove it", line: .Some(line) }
+}
+
+/// The text without the whitespace at its end.
+pub fn trim_end(text: str) -> str {
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in text.chars() {
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+        if !is_whitespace(c) { end = at }
+    }
+    text[0..end].clone()
+}
+
+/// A collection being composed: where its nodes start among those pending.
+@derive(Copy)
+priv struct Frame {
+    kind: Kind,
+    start: Mark,
+    anchor: u64,
+    pending: u64,
+}
+
+priv fn Composed.add(mut c: Composed, node: Node) -> u32 {
+    let id = c.nodes.len().to_u32()
+    c.nodes.push(node)
+    id
+}
+
+/// Composes every document of a text, in order, each None for an empty one, and refuses a second when `single`. An anchor names a node of its own document only.
+pub fn compose(text: str, single: bool) -> Composed fails { YamlError } {
+    let c = Composed { nodes: [], kids: [], texts: [], roots: [] }
+    compose_into(text, single, mut c) catch {
+        ScanError { message, line } => fail YamlError { message, line: .Some(line) },
+        YamlError { message, line, path } => fail YamlError { message, line, path },
+    }
+    c
+}
+
+priv fn compose_into(text: str, single: bool, mut c: Composed) fails { ScanError, YamlError } {
+    let parser = Parser.new(text)
+    let frames: Vec<Frame> = []
+    let pending: Vec<u32> = []
+    let anchors: Map<u64, u32> = []
+    let previous_end: i64 = 0
+    while parser.next_event()? is .Some(event) {
+        let line = event.start.line
+        let id: u32 = 0
+        match event.kind {
+            .StreamStart | .StreamEnd => continue,
+            .DocumentStart => {
+                if single && c.roots.len() > 0 {
+                    fail YamlError { message: "a file holds one YAML document, and this is a second", line: .Some(line) }
+                }
+                if event.explicit { check_directives(text, previous_end, event.start.index)? }
+                anchors.clear()
+                c.roots.push(.None)
+                continue
+            }
+            .DocumentEnd => {
+                previous_end = event.end.index
+                continue
+            }
+            .Scalar => {
+                check_tag(event.tag, line)?
+                let value = Scalar { kind: .Str }
+                if event.style == .Plain {
+                    value = plain_scalar(event.text)
+                    check_integer(event.text, value.kind, line)?
+                }
+                let first = c.texts.len().to_u32()
+                c.texts.push(event.text.clone())
+                id = c.add(Node {
+                    kind: value.kind,
+                    line,
+                    start: event.start.index,
+                    end: event.end.index,
+                    int: value.int,
+                    float: value.float,
+                    first,
+                })
+                if event.anchor > 0 { anchors.insert(event.anchor, id) }
+            }
+            .SequenceStart | .MappingStart => {
+                check_tag(event.tag, line)?
+                if frames.len() >= MAX_DEPTH {
+                    fail YamlError { message: "the document nests deeper than ${MAX_DEPTH} levels", line: .Some(line) }
+                }
+                let kind: Kind = if event.kind == .SequenceStart { .List } else { .Dict }
+                frames.push(Frame { kind, start: event.start, anchor: event.anchor, pending: pending.len() })
+                continue
+            }
+            .SequenceEnd | .MappingEnd => {
+                let .Some(frame) = (try frames.pop()).ok() else { continue }
+                let first = c.kids.len().to_u32()
+                let count = (pending.len() - frame.pending).to_u32()
+                for i in frame.pending..pending.len() { c.kids.push(pending[i]) }
+                pending.truncate(frame.pending)
+                id = c.add(Node {
+                    kind: frame.kind,
+                    line: frame.start.line,
+                    start: frame.start.index,
+                    end: event.end.index,
+                    first,
+                    count,
+                })
+                if frame.anchor > 0 { anchors.insert(frame.anchor, id) }
+            }
+            .Alias => {
+                let .Some(named) = anchors.lookup(event.anchor) else {
+                    let message = if single {
+                        "an alias names a collection that holds it"
+                    } else {
+                        "an alias names a collection that holds it, or an anchor of another document"
+                    }
+                    fail YamlError { message, line: .Some(line) }
+                }
+                id = named
+            }
+        }
+        if frames.is_empty() {
+            if c.roots.len() > 0 { c.roots[c.roots.len() - 1] = .Some(id) }
+        } else {
+            pending.push(id)
+        }
+    }
+}
+
+/// Counts one more node of a document's expansion, refusing the one past `MAX_NODES`.
+pub fn spend(mut budget: u64, line: i64) fails { YamlError } {
+    budget += 1
+    if budget > MAX_NODES {
+        fail YamlError { message: "the document's aliases expand it past ${MAX_NODES} nodes", line: .Some(line) }
+    }
+}
+
+/// Builds a node's value in a tree, a copy for each place an alias puts it.
+pub fn Composed.construct(c: Composed, id: u32, mut t: Tree) -> Ref {
+    let node = c.node(id)
+    match node.kind {
+        .Absent | .None => t.none(),
+        .Bool => t.bool(node.int != 0),
+        .Int => t.int(node.int),
+        .Float => t.float(node.float),
+        .Str => t.str(c.text(node).to_owned()),
+        .List | .Dict => {
+            let refs: Vec<Ref> = []
+            for kid in c.kids_of(node) { refs.push(c.construct(kid, mut t)) }
+            if node.kind == .List { t.list(refs) } else { t.dict(refs) }
+        }
+    }
+}
+
+/// A scalar node's value as Python's `str()` writes it.
+pub fn Composed.py_str(c: Composed, node: Node) -> str {
+    match node.kind {
+        .Str => c.text(node).to_owned(),
+        .Bool => if node.int != 0 { "True" } else { "False" },
+        .Int => "${node.int}",
+        .Float => float_repr(node.float),
+        _ => "None",
+    }
+}
+
+/// The error for a key a mapping holds twice.
+pub fn Composed.duplicate(c: Composed, key: Node, first: i64, move path: str) -> YamlError {
+    let shown = if key.kind == .Str { str_repr(c.text(key)) } else { c.py_str(key) }
+    YamlError { message: "the key $shown is already in this mapping, at line $first", line: .Some(key.line), path }
+}

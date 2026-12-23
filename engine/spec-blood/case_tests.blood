@@ -1,0 +1,95 @@
+// The loader's rules pinned case by case, over the case directories the Rust loader's tests own (`engine/spec-rs/tests/cases/`, whose runner, `engine/spec-rs/tests/cases.rs`, says what a case holds): each is a small rune store and the whole answer it gets, the warnings and then either the error with each issue or all three documents. These tests only read the directories; a change that is meant to change an answer is blessed through the Rust runner.
+namespace ams_spec
+
+priv const CASES: str = "../spec-rs/tests/cases"
+
+/// The loader's answer for one case, as `expected.json` holds it.
+priv fn case_answer(dir: str, with_ledger: bool) -> std.json.Value needs { std.sys.Fs } fails { std.json.Bad } {
+    let omissions: Option<str> = .None
+    if with_ledger { omissions = .Some("$dir/ligature-omissions.yaml") }
+    let loaded = load_spec(Inputs {
+        runes_dir: "$dir/runes",
+        registry: "$dir/script.yaml",
+        schema_dir: "../schema",
+        glyphs: "$dir/punctuation.yaml",
+        omissions,
+        whole: false,
+        root: dir.clone(),
+    })
+    let w = Writer.new()
+    w.begin_object()
+    w.key("warnings")
+    w.begin_array()
+    for warning in loaded.warnings { w.str(warning.replace(dir, "{case}")) }
+    w.end_array()
+    let answer: Result<Documents, LoadError> = match move loaded.result {
+        .Ok(spec) => try { Result<Documents, LoadError>.Ok(documents(spec)?) } catch { PyErr { kind, message } => .Err(.Py(PyErr { kind, message })) },
+        .Err(error) => .Err(error),
+    }
+    match answer {
+        .Ok(written) => {
+            w.key("spec")
+            w.str(written.spec.trim())
+            w.key("kern")
+            w.str(written.kern.trim())
+            w.key("extras")
+            w.str(written.extras.trim())
+        }
+        .Err(error) => {
+            w.key("error")
+            w.begin_object()
+            w.key("kind")
+            w.str(error.kind())
+            w.key("message")
+            w.str(error.message().replace(dir, "{case}"))
+            w.key("issues")
+            match error {
+                .Spec(issues) => {
+                    w.begin_array()
+                    for issue in issues {
+                        w.begin_object()
+                        w.key("file")
+                        w.str(issue.file.replace(dir, "{case}"))
+                        w.key("path")
+                        w.str(issue.path)
+                        w.key("line")
+                        w.opt_int(issue.line)
+                        w.key("message")
+                        w.str(issue.message.replace(dir, "{case}"))
+                        w.end_object()
+                    }
+                    w.end_array()
+                }
+                .Py(_) => w.null(),
+            }
+            w.end_object()
+        }
+    }
+    w.end_object()
+    std.json.Value.parse(w.out)?
+}
+
+/// Checks every fourth case from `first` on, so the cases run as four tests at once.
+priv fn check_cases(first: u64) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(CASES)? {
+        if entry.kind == .Dir { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    assert names.len() > 0
+    let at = first
+    while at < names.len() {
+        let dir = "$CASES/${names[at]}"
+        let case = std.json.Value.parse(std.sys.Fs.read_text("$dir/case.json")?)?
+        let with_ledger: bool = false
+        if case.get_view("omissions") is .Some(flag) { with_ledger = flag.as_bool() ?? false }
+        let expected = std.json.Value.parse(std.sys.Fs.read_text("$dir/expected.json")?)?
+        std.test.assert_eq_str(names[at], case_answer(dir, with_ledger)?.encode(), expected.encode())
+        at += 4
+    }
+}
+
+test "every case gets its pinned answer (1 of 4)" { provide { std.sys.Host } { check_cases(0)? } }
+test "every case gets its pinned answer (2 of 4)" { provide { std.sys.Host } { check_cases(1)? } }
+test "every case gets its pinned answer (3 of 4)" { provide { std.sys.Host } { check_cases(2)? } }
+test "every case gets its pinned answer (4 of 4)" { provide { std.sys.Host } { check_cases(3)? } }
