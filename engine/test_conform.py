@@ -1,6 +1,7 @@
 """Tests for conform.py: the alphabet and the configuration rosters, which partition the acceptance configurations by the registry, and the combinations, which with the settlement configurations are every subset of the registry's settlement sets. The conformance sweep itself, its merges, its summary and the kern assignment its facts carry are the crates' (engine/sweep-rs/tests/sweep_font.rs and sweep_run.rs, the unit tests of engine/sweep-rs/src/sweep_run.rs, and engine/build-rs/tests/sweep_facts.rs); what the deep sweep makes of the plan-time check is engine/test_deep_sweep.py's."""
 
 import dataclasses
+import importlib.util
 import itertools
 
 import pytest
@@ -158,6 +159,16 @@ class TestCombinations:
                 conform.renamed_runes(live, feature) for feature in conform.features_for_config(config)
             }
         assert len(conform.combined_groups(live, "ss03+ss04+ss05")) == 2
+
+    @pytest.mark.parametrize("on", [False, True])
+    def test_a_build_makes_the_table_for_them_exactly_when_the_sweeps_cover_them(self, monkeypatch, on):
+        """One edit turns both on, so no build ships the table for every combination with its combinations unswept, and no sweep holds the combinations to a font without it."""
+        monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", on)
+        found = importlib.util.find_spec("engine.pipeline.every_set")
+        assert found is not None and found.loader is not None
+        fresh = importlib.util.module_from_spec(found)
+        found.loader.exec_module(fresh)
+        assert fresh.ASKED is on
 
     def test_the_switch_decides_whether_the_sweeps_cover_them(self, live, monkeypatch):
         """Off, the sweeps cover the acceptance configurations and no combination has a trigger; on, they cover every combination and each cosmetic set beside every settlement set as well, after the acceptance configurations, which stay as they are."""

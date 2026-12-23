@@ -519,12 +519,14 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         f"{cb.KERNEL_RENDEZVOUS_NAME} = 10_000_000_000\n{cb.KERNEL_EVERY_SET_NAME} = 5_000_000_000\n",
         encoding="utf-8",
     )
-    switch = tree / cb.EVERY_SET_SOURCE
-    switch.write_text("ASKED = False\n", encoding="utf-8")
-    (tree / cb.CONFORM_SOURCE).write_text(
-        'SETTLEMENT_CONFIGS = ("a", "b", "c")\nOVERLAY_CONFIGS = ("d",)\nCOSMETIC_CONFIGS = ()\n',
-        encoding="utf-8",
-    )
+
+    def every_set_asked(on: bool) -> None:
+        (tree / cb.CONFORM_SOURCE).write_text(
+            f'SETTLEMENT_CONFIGS = ("a", "b", "c")\nOVERLAY_CONFIGS = ("d",)\nCOSMETIC_CONFIGS = ()\n{cb.EVERY_SET_SWITCH} = {on}\n',
+            encoding="utf-8",
+        )
+
+    every_set_asked(False)
     rows = cb.build_rows(
         [], {}, constants=CONSTANTS, host=HOST, recent=20, tolerance=0.0, constant_commit_times={}
     )
@@ -543,12 +545,12 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         in out
     )
     assert "every-set" not in out
-    switch.write_text("ASKED = True\n", encoding="utf-8")
+    every_set_asked(True)
     asked = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=48_000_000_000, cores=12, root=tree))
     assert "settlement configurations at once, booked at 35.00 GB of the 40.00 GB" in asked
     assert "default's own start, 33.00 GB" in asked and "the rendezvous, 35.00 GB" in asked
     assert "EVERY_SET_BYTES, 5.00 GB for the table every-set, is in each figure" in asked
-    switch.write_text("ASKED = False\n", encoding="utf-8")
+    every_set_asked(False)
     narrow = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=36_000_000_000, cores=12, root=tree))
     assert (
         "its delta wave runs 2 at 8.00 GB each out of 36.00 GB total, less a reserve of 8.00 GB, less 10.00 GB co-resident, capped at 2 ("

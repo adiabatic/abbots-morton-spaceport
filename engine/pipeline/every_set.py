@@ -1,6 +1,6 @@
 """Whether a build is asked for the table `every-set`, which is no configuration, in one place: everything its requests carry for it and what its answers must say of it.
 
-`ASKED` turns all of it on together, for a build of the whole settlement set (`asked`): the table build makes, commits, reuses and cleans up the table with the others (`tables`' `every_set`), the gates hold it to its head and walk it (`gates`' `every_set`), the glyph chain reads it after the configurations' tables, and the emission ships it (`chain.emit.ships`). The binary refuses some of these without the others, and with none of them it answers and writes what it does for the configurations alone. `configs` and `settlement_configs` keep naming the configurations.
+`ASKED`, which is `conform.COMBINED_CONFIGS_SWEPT`, turns all of it on together, for a build of the whole settlement set (`asked`): the table build makes, commits, reuses and cleans up the table with the others (`tables`' `every_set`), the gates hold it to its head and walk it (`gates`' `every_set`), the glyph chain reads it after the configurations' tables, and the emission ships it (`chain.emit.ships`). The binary refuses some of these without the others, and with none of them it answers and writes what it does for the configurations alone. `configs` and `settlement_configs` keep naming the configurations.
 
 The answer of a run gives what its second replay kernel held, the one that walks the combinations, as `peaks.combinations` (`COMBINATIONS`), which `run_build_exec` takes from a run that was asked and from no other. The summary of the emission names the table's rules apart from the configurations' (`every_set_rules`), and `summary_taken` holds it to that. `ships_taken` holds an answer to what was asked, in both directions: an answer that says a table was shipped when none was asked for, and one that says nothing when it was, are each refused, so a field left out of a request cannot ship the other kind of font unseen.
 """
@@ -17,7 +17,8 @@ TABLE = "every-set"
 RULES = "every_set_rules"
 # The key of a run's `peaks` after `replay`, for the kernel that replays the combinations of the stylistic sets.
 COMBINATIONS = "combinations"
-ASKED = False
+# On exactly when the sweeps cover the combinations, by one edit (`conform.COMBINED_CONFIGS_SWEPT`): a font with the table is swept over what the table is for, and a font without it shapes some texts wrongly under a combination.
+ASKED = conform.COMBINED_CONFIGS_SWEPT
 
 
 def asked(configs: Sequence[str]) -> bool:

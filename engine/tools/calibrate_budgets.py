@@ -74,8 +74,8 @@ KERNEL_MEMO_NAME = "DEFAULT_MEMO_BYTES"
 KERNEL_PARKED_NAME = "PARKED_FOLD_BYTES"
 KERNEL_RENDEZVOUS_NAME = "RENDEZVOUS_FOLD_BYTES"
 KERNEL_EVERY_SET_NAME = "EVERY_SET_BYTES"
-# Where the switch is that has a build make the table `every-set`, which EVERY_SET_BYTES books.
-EVERY_SET_SOURCE = "engine/pipeline/every_set.py"
+# The switch in CONFORM_SOURCE that has a build make the table `every-set`, which EVERY_SET_BYTES books.
+EVERY_SET_SWITCH = "COMBINED_CONFIGS_SWEPT"
 
 UNITS: tuple[Unit, ...] = (
     Unit(
@@ -250,14 +250,16 @@ def _acceptance_config_count(path: Path) -> int:
 
 
 def _every_set_asked(path: Path) -> bool:
-    """Whether builds make the table `every-set`: the module-scope `ASKED` of `path`, parsed with `ast` like the constants."""
+    """Whether builds make the table `every-set`: the module-scope `COMBINED_CONFIGS_SWEPT` of `path`, which `every_set.ASKED` is, parsed with `ast` like the constants."""
     for node in _parsed(path.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == ["ASKED"]:
+        if isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == [
+            EVERY_SET_SWITCH
+        ]:
             asked = ast.literal_eval(node.value)
             if isinstance(asked, bool):
                 return asked
     raise RuntimeError(
-        f"{path} assigns no True or False to ASKED: the kernel-build row reads it to tell whether a build books {KERNEL_EVERY_SET_NAME}. Point `EVERY_SET_SOURCE` at the file that defines it, or update this reader beside whatever moved it."
+        f"{path} assigns no True or False to {EVERY_SET_SWITCH}: the kernel-build row reads it to tell whether a build books {KERNEL_EVERY_SET_NAME}. Point `CONFORM_SOURCE` at the file that defines it, or update this reader beside whatever moved it."
     )
 
 
@@ -653,7 +655,7 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
         configs = _settlement_config_count(root / CONFORM_SOURCE)
         beside = (
             _int_constant(root / KERNEL_SOURCE, KERNEL_EVERY_SET_NAME)
-            if _every_set_asked(root / EVERY_SET_SOURCE)
+            if _every_set_asked(root / CONFORM_SOURCE)
             else 0
         )
         memo += beside
