@@ -88,7 +88,7 @@ FANOUTS: tuple[Fanout, ...] = (
         flags=("engine/review/build.py --scan-threads",),
     ),
     Fanout(
-        name="the deep replay (`make replay-deep`): a crate process per unit, one settlement configuration over the texts that end in one symbol",
+        name="the deep replay (`make replay-deep`): a crate process per unit, one combination of the stylistic sets held to one table, over the texts that end in one symbol",
         width=(f"{DEEP_REPLAY}:replay_threads",),
         pools=(f"{DEEP_REPLAY}:run_units",),
         constants=(f"{DEEP_REPLAY}:DEEP_REPLAY_PEAK_BYTES",),
