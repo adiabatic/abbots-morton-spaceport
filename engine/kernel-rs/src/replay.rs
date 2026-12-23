@@ -1334,6 +1334,42 @@ mod tests {
         }
     }
 
+    /// The boundaries before a letter settle apart in the table as in the engine where only a resolve of the next letter tells them apart, by its `left:` or its `word:`.
+    #[test]
+    fn a_next_letter_s_resolve_that_tells_boundaries_apart_builds_and_answers_as_the_engine() {
+        let dot = fixtures::condition(&[("is_token", "\"namer-dot\"")]);
+        let other = fixtures::condition(&[("except_", &fixtures::seq(&[&dot]))]);
+        let word = |position: &str| fixtures::when(&[("word", &fixtures::quote(position))]);
+        for (high, low, on_the_dot) in [
+            (
+                fixtures::when(&[("left", &dot)]),
+                fixtures::when(&[("left", &other)]),
+                "x-height",
+            ),
+            (word("initial"), word("medial"), "baseline"),
+        ] {
+            let index = crate::liveness::tests::follower_resolves_spec(&high, &low);
+            let (rules, _) = folded_with_classes(&index);
+            replay(&index, &rules)
+                .walk_texts(TextSet::all(6))
+                .unwrap_or_else(|error| panic!("{error}"));
+            for boundary in [crate::types::SPACE, crate::types::NAMER_DOT] {
+                let text = [
+                    boundary,
+                    fixtures::letter(&index, "qsPea"),
+                    fixtures::letter(&index, "qsTea"),
+                ];
+                let mut walk = replay(&index, &rules);
+                walk.walk_text(&text, &mut Vec::new(), &mut Report::default())
+                    .expect("the fixture's texts settle");
+                let settled = walk.walk.stream()[1].expect("a letter");
+                let junction = walk.walk.settled(settled).junction.expect("a join");
+                let at_the_dot = boundary == crate::types::NAMER_DOT;
+                assert_eq!(index.resolve(junction) == on_the_dot, at_the_dot, "{high}");
+            }
+        }
+    }
+
     /// A class at a deep slot that loses or gains a member is caught, and the error names the window the change misanswers. In `fixtures::deep_classes`' table, the `look3` rule and the `look4` rule over the class of `qsIt` and `qsPea` give `qsTea.full`. Dropping `qsPea` from either class sends the window with `qsPea` at that slot to a later rule that gives `qsTea.half`, and adding `qsTea` to the `look3` rule's class, or `qsMay` to the `look4` rule's, sends a window that settles to `qsTea.half` to the class's rule.
     #[test]
     fn a_class_changed_at_a_deep_slot_is_caught_and_its_window_named() {

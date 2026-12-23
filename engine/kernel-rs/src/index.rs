@@ -479,7 +479,7 @@ impl SpecIndex {
         self.runes.contains_key(&name)
     }
 
-    /// Whether a record or an entry scope of this rune can settle it one way after one kind of boundary and another way after another: a left condition that names the edge of the text, the space or the namer dot, itself or under an `except`, or a `word:`, since a namer dot breaks no word. Only the rune's own records read the token on its left when the rune settles, so where this is false its raw letter settles alike after all three. The ZWNJ is left out, because a raw letter never follows one: its lock output does.
+    /// Whether a record or an entry scope can settle this rune one way after one kind of boundary and another way after another: a left condition that names the edge of the text, the space or the namer dot, itself or under an `except`, or a `word:`, since a namer dot breaks no word. Two kinds of record read the token on the rune's left when it settles: its own, and a `resolve:` that another rune holds against one of its prefers, since a resolve's `when:` reads the first letter of the two whichever holds it (`Engine::apply_resolution`). So where this is false the raw letter settles alike after all three. The ZWNJ is left out, because a raw letter never follows one: its lock output does.
     pub fn tells_left_boundaries_apart(&self, name: Sym) -> bool {
         let kinds = [TokenKind::Edge, TokenKind::Space, TokenKind::NamerDot]
             .map(|kind| self.vocab.kind(kind));
@@ -518,6 +518,13 @@ impl SpecIndex {
                         .iter()
                         .filter_map(|unlock| unlock.when.as_ref())
                         .any(tells)
+            })
+            || self.runes().iter().any(|(holder, other)| {
+                self.bare(*holder) != self.bare(name)
+                    && other.policy.resolve.iter().any(|record| {
+                        record.against.is_some_and(|(target, _)| target == name)
+                            && tells(&record.when)
+                    })
             })
     }
 
@@ -1547,7 +1554,7 @@ mod tests {
     use super::*;
     use crate::types::{NONE_STATE, UNJOINED_SUFFIX};
 
-    /// Which records and entry scopes tell the boundaries on a letter's left apart: a kind named on the left, itself or under an `except`, or a `word:`, in each kind of record, in an unlock and in an entry's scope, and neither `is: boundary`, nor the ZWNJ, nor anything a right condition names.
+    /// Which records and entry scopes tell the boundaries on a letter's left apart: a kind named on the left, itself or under an `except`, or a `word:`, in each kind of record, in an unlock, in an entry's scope and in a resolve another rune holds against the letter, and neither `is: boundary`, nor the ZWNJ, nor anything a right condition names.
     #[test]
     fn a_kind_named_on_the_left_or_a_word_tells_left_boundaries_apart() {
         let is = |kind: &str| fixtures::condition(&[("is_token", &format!("\"{kind}\""))]);
@@ -1601,6 +1608,25 @@ mod tests {
             let entries = tells(&plain, &[("entries", &rows)]);
             assert_eq!(entries, *wanted, "{condition}");
             assert!(!tells(&plain, &[("exits", &rows)]), "{condition}");
+        }
+        for (when, wanted) in &whens {
+            let resolve = fixtures::record(&[
+                ("kind", "\"resolve\""),
+                ("against", r#"["qsPea",null]"#),
+                ("when", when),
+            ]);
+            let policy = fixtures::policy(&[("resolve", &fixtures::seq(&[&resolve]))]);
+            let index = fixtures::index_of(&fixtures::dump(
+                &fixtures::map(&[
+                    ("qsPea", &fixtures::rune("qsPea", &[])),
+                    ("qsTea", &fixtures::rune("qsTea", &[("policy", &policy)])),
+                    ("qsMay", &fixtures::rune("qsMay", &[])),
+                ]),
+                &fixtures::four_family_registry(),
+            ));
+            let of = |name: &str| index.tells_left_boundaries_apart(fixtures::sym(&index, name));
+            assert_eq!(of("qsPea"), *wanted, "against qsPea: {when}");
+            assert!(!of("qsMay"), "{when}");
         }
     }
 

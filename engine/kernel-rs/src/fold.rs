@@ -4682,10 +4682,10 @@ mod tests {
         assert_eq!(answers("periodcentered"), ("qsPea.d".to_owned(), dot));
     }
 
-    /// A product that has lost the rows of one letter after one kind of boundary and before one first right is refused where no record of the letter tells the boundaries on its left apart, though its records may tell those on its right apart, and the words lay the fault on the crate. A letter with such a record has rows that may part, so this check passes over its loss.
+    /// A product that has lost the rows of one letter after one kind of boundary and before one first right is refused where no record tells the boundaries on the letter's left apart, though its records may tell those on its right apart, and the words lay the fault on the crate. A letter with such a record has rows that may part, so this check passes over its loss.
     #[test]
     fn rows_lost_after_one_kind_of_boundary_are_refused_where_no_record_tells_them_apart() {
-        let cause = "no record of the letter tells one kind of boundary on its left from another, so the fault is in the crate's listing of the rows, not in the rune files";
+        let cause = "no record tells one kind of boundary on the letter's left from another, so the fault is in the crate's listing of the rows, not in the rune files";
         for (index, telling) in [
             (fixtures::mini(), &[][..]),
             (
