@@ -4,6 +4,7 @@ Rows marked AUTHORED-DATA FINDING assert what the authored rune data does where 
 """
 
 import itertools
+import json
 
 import pytest
 
@@ -174,6 +175,21 @@ def row_labels(row_settled):
 )
 def test_settlement_rows(row_labels, sequence, features, expected):
     assert row_labels[(sequence, features)] == expected
+
+
+def test_the_schema_says_where_an_unjoined_binding_is_used(row_labels):
+    """The kernel draws an exit's `unjoined` bitmap where a letter follows and does not join, and at no word's end, and the schema's text for the key, which an editor shows as its hover, says so."""
+    assert row_labels[("qsMay qsTea", ())][0] == "qsMay.loop.ex-bind-pulled-back"
+    ends = [("qsMay", ()), ("qsMay space qsTea", ("ss03",)), ("qsMay zwnj qsTea", ("ss03",))]
+    ends.append(("qsMay namer-dot qsIt", ()))
+    assert {row_labels[window][0] for window in ends} == {"qsMay.loop"}
+    defs = json.loads((spec_load.DEFAULT_SCHEMA_DIR / "rune.schema.json").read_text(encoding="utf-8"))[
+        "$defs"
+    ]
+    row = defs["exitRow"]["properties"]["unjoined"]["description"]
+    assert "when another letter follows" in row and "It isn't used at the end of a word" in row
+    assert "when another letter follows" in defs["unjoinedBinding"]["description"]
+    assert "another letter follows" in defs["entryRow"]["properties"]["joined"]["description"]
 
 
 def test_exit_extension_amount_is_recorded_on_the_junction(row_settled):
