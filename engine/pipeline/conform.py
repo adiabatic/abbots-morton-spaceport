@@ -35,7 +35,7 @@ COSMETIC_CONFIGS = ("ss06", "ss06+ss07")
 # Every configuration the font is accepted under: what the conformance sweep shapes and the Manual pins replay against.
 ACCEPTANCE_CONFIGS = SETTLEMENT_CONFIGS + OVERLAY_CONFIGS + COSMETIC_CONFIGS
 # Whether the font's rules come from the table for every combination of stylistic sets, which a build then makes, checks and ships (`every_set.ASKED` is this value), and whether the sweeps cover the combinations (`swept_configs`). The two go together: a font whose settlement lookup is folded from the `SETTLEMENT_CONFIGS` tables alone shapes some texts wrongly under a combination, which the sweeps would report, and a font with the table is only checked under them by the sweeps that cover them. Setting it to True is the only edit that turns both on: the build's requests, the sweeps' units, their counts, their arguments and the runs' reports all follow from it, and the edit makes a build, gate:conform and the deep sweep due, since their keys hash this file. The switch must be a source line in a file the tables' stamp hashes (`fingerprint.table_code_paths`), never an environment variable or a line in a file only the gates read: were it to move without the stamp, a `--kern-only` pass (`engine/pipeline/run_build.py`) could take the tables of a build that made `every-set` as current and publish a font of the six tables over it.
-COMBINED_CONFIGS_SWEPT = False
+COMBINED_CONFIGS_SWEPT = True
 SWEEP_MAX_LENGTH = 4
 # The overlay sweep's length, whatever the conformance sweep's maximum length. Single letters show that each cmap glyph maps to its copy, and pairs show that no pair forms, joins, or moves. Together with read-back's isolation check, that covers every text.
 OVERLAY_MAX_LENGTH = 2

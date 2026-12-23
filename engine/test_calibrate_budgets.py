@@ -544,7 +544,7 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         "it starts at most 2 of the heaviest deltas from scratch beside default, in whole tiers, booked at 39.00 GB"
         in out
     )
-    assert "every-set" not in out
+    assert cb.KERNEL_EVERY_SET_NAME not in out
     every_set_asked(True)
     asked = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=48_000_000_000, cores=12, root=tree))
     assert "settlement configurations at once, booked at 35.00 GB of the 40.00 GB" in asked

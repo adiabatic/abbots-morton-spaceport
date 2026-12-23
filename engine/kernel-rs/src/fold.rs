@@ -5773,7 +5773,7 @@ mod tests {
         );
     }
 
-    /// The rows of each configuration that the font's one settlement lookup answers otherwise than the configuration's table: every configuration's rules in canonical labels ([`SharedRules`]), kept at their first occurrence in [`Spellings::rank`] order and table order and stably sorted by [`crate::crossconfig::bucket`], as `emit_gsub._fold_rules` and `_ordered_settle_rules` ship them, then first-matched against every own row of every configuration in canonical labels. A key two configurations ship with two outcomes, which `_fold_rules` refuses, is a miss too.
+    /// The rows of each configuration that the settlement lookup of a font of the configurations' tables alone answers otherwise than the configuration's table: every configuration's rules in canonical labels ([`SharedRules`]), kept at their first occurrence in [`Spellings::rank`] order and table order and stably sorted by [`crate::crossconfig::bucket`], as `emit_gsub._fold_rules` and `_ordered_settle_rules` ship them, then first-matched against every own row of every configuration in canonical labels. A key two configurations ship with two outcomes, which `_fold_rules` refuses, is a miss too.
     fn shipped_misses(
         spellings: &Spellings,
         configs: &[(LabelRows<'_>, Vec<Rule>)],
@@ -5859,7 +5859,7 @@ mod tests {
     /// A fixture's products, one per configuration in list order.
     type Products = fn(&Bench) -> Vec<FixpointProduct>;
 
-    /// The property the exchange exists for: in the order the font ships every configuration's rules, every own row of every configuration first-matches its own outcome. Each fixture breaks it when each configuration folds alone, and the exchange restores it.
+    /// The property the exchange exists for: in the order a font of the configurations' tables alone ships their rules, every own row of every configuration first-matches its own outcome. Each fixture breaks it when each configuration folds alone, and the exchange restores it.
     #[test]
     fn the_shipped_order_answers_every_configuration_s_rows_once_they_exchange() {
         let bench = Bench::new();
