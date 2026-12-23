@@ -16,6 +16,7 @@ from engine.pipeline import (
     conform,
     fingerprint,
     fixtures,
+    kern,
     kernel_exec,
     minting,
     readback_exec,
@@ -32,6 +33,7 @@ from engine.pipeline.model import (
     VariationSelector,
     When,
 )
+from engine.review import kern_routes
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_shaper import Shaper
 from engine.tools import gsub_rules
@@ -281,13 +283,13 @@ def test_the_font_tells_apart_the_boundaries_a_record_tells_apart(tmp_path):
             assert all(got in want for got, want in zip(shaped, wanted)), (config, tokens, shaped, wanted)
 
 
-def kerned_spec(variation: bool):
-    """The mini fixture (`kernable_spec`) with `KERN_RECORDS`, and with `variation` a variation sequence that selects ·Tea's half stance."""
+def kerned_spec(variation: bool, records=KERN_RECORDS):
+    """The mini fixture (`kernable_spec`) with `records`, and with `variation` a variation sequence that selects ·Tea's half stance."""
     base = kernable_spec()
     runes = {
         name: (
-            dataclasses.replace(rune, kern=KernBlock(records=KERN_RECORDS[name], inherits=rune.kern.inherits))
-            if name in KERN_RECORDS
+            dataclasses.replace(rune, kern=KernBlock(records=records[name], inherits=rune.kern.inherits))
+            if name in records
             else rune
         )
         for name, rune in base.runes.items()
@@ -343,6 +345,36 @@ class TestTheKernLookup:
         copy = shaper.shape(IT + PEA, ss10, kern=False)[0]["x_advance"]
         assert shaper.shape(IT + PEA, ss10)[0]["x_advance"] == copy - 50
         assert shaper.shape(IT + ZWNJ + PEA, ss10)[0]["x_advance"] == copy - 50
+
+    def test_the_kern_preview_holds_the_kerning_a_build_of_the_edited_values_gives(self, kerned, tmp_path):
+        """`kern_routes.with_live_kern` over the built font and the resolution of edited records, resolved as the review server resolves them (over the built tables, with the records `engine/pipeline/minting.py` mints), gives the font a build of the edited records compiles: the same GPOS byte for byte, and every other table but `head` as the built font has it. The built font's own kerning is another."""
+        from fontTools.ttLib import TTFont
+
+        edited = {**KERN_RECORDS, "qsIt": (dataclasses.replace(KERN_RECORDS["qsIt"][0], by=-3),)}
+        spec = kerned_spec(variation=False, records=edited)
+        tables: dict[str, tuple] = {
+            config: kernel_exec.build_tables(
+                kerned_spec(variation=False), conform.features_for_config(config)
+            )
+            for config in CONFIGS
+        }
+        glyphs = minting.mint_cell_glyphs(spec, tables)
+        _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
+        resolution = kern.resolve(spec, tables, glyphs, ss10_copies)
+        preview = tmp_path / "Preview.otf"
+        preview.write_bytes(kern_routes.with_live_kern(kerned.kerned.read_bytes(), resolution, glyphs))
+        rebuilt = compiled(spec, tmp_path, "Rebuilt.otf").font
+        with TTFont(kerned.kerned) as source, TTFont(preview) as live, TTFont(rebuilt) as wanted:
+            assert live.getTableData("GPOS") == wanted.getTableData("GPOS") != source.getTableData("GPOS")
+            assert live.keys() == source.keys()
+            for tag in source.keys():
+                if tag not in ("GlyphOrder", "GPOS", "head"):
+                    assert live.getTableData(tag) == source.getTableData(tag), tag
+        none = frozenset()
+        advance = {
+            path: Shaper(path).shape(IT + PEA, none)[0]["x_advance"] for path in (kerned.kerned, preview)
+        }
+        assert advance[preview] == advance[kerned.kerned] - 100
 
     def test_the_kern_lookup_moves_the_font_content_digest(self, kerned):
         plain, with_kern = kerned.plain, kerned.kerned
