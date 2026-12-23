@@ -2714,8 +2714,6 @@ def test_make_test_exempt_classification():
         "reference/Quikscript Manual.pdf",
         "reference/Shaw Alphabet Reading Key.png",
         "site/quikscript-title.svg",
-        "site/gear-menu.js",
-        "site/shared.css",
         "site/print.typ",
         ".gitignore",
         ".markdownlint-cli2.yaml",
@@ -2732,6 +2730,8 @@ def test_make_test_exempt_classification():
         "test/test_outlines.py",
         "test/test_shared.py",
         "site/the-manual.html",
+        "site/gear-menu.js",
+        "site/shared.css",
         "site/shared.js",
         "conftest.py",
         "pyproject.toml",
@@ -2929,6 +2929,7 @@ def test_closure_files_apply_the_exemptions(tmp_path):
     assert ac.make_test_closure_files(root) == [
         "README.md",
         "reference/DepartureMono-Regular.otf",
+        "site/shared.css",
         "site/shared.js",
         "tools/reflow_yaml.py",
     ]
