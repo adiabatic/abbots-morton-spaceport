@@ -13,6 +13,7 @@
 use std::rc::Rc;
 
 use crate::engine::{CacheSize, Engine, EngineModes, Slots};
+use crate::every_set::Combinations;
 use crate::fixpoint::{EDGE_LABEL, locked_glyph_name, resident_kb, right_token_label};
 use crate::fold::NA_LABEL;
 use crate::guard::GuardState;
@@ -205,6 +206,8 @@ pub struct Walk<'i> {
     pub(crate) locked_labels: HashMap<Sym, u32>,
     /// The settled record of each formed token of the last text walked, `None` at a boundary.
     stream: Vec<Option<SettledId>>,
+    /// Over the spec of the table `every-set`, the combinations of the sets each letter stands under: a text whose letters disagree on a set is refused. The formed letters are the ones held to it, since a ligature is one letter under every set, whichever copies its parts are written as.
+    combinations: Option<Combinations>,
     /// How many windows the walk has settled, kept or not, and how many of them it kept in no memo because they spell out their text.
     settles: u64,
     pinned: u64,
@@ -235,6 +238,7 @@ impl<'i> Walk<'i> {
             input_labels: HashMap::default(),
             locked_labels: HashMap::default(),
             stream: Vec::new(),
+            combinations: index.is_every_set().then(|| Combinations::new(index)),
             settles: 0,
             pinned: 0,
         }
@@ -354,7 +358,7 @@ impl<'i> Walk<'i> {
         self.formation.form(raw, formed)
     }
 
-    /// The second half of [`Walk::walk_text`]: settles `formed`, which [`Walk::form`] has just formed from `raw`, left to right through the memos, leaving each formed token's settled record in [`Walk::stream`]. A window the engine refuses is an error naming the window and the text.
+    /// The second half of [`Walk::walk_text`]: settles `formed`, which [`Walk::form`] has just formed from `raw`, left to right through the memos, leaving each formed token's settled record in [`Walk::stream`]. A window the engine refuses is an error naming the window and the text, and so is a text over the spec of the table `every-set` whose letters disagree on a set.
     pub fn settle_formed(
         &mut self,
         raw: &[RightToken],
@@ -370,6 +374,14 @@ impl<'i> Walk<'i> {
         mut on_fresh: impl FnMut(&Labels, &Fresh),
     ) -> Result<(), String> {
         self.stream.clear();
+        if let Some(combinations) = &self.combinations
+            && combinations.of_all(formed.iter().copied()) == 0
+        {
+            return Err(format!(
+                "no text holds {}: its letters disagree on a set",
+                spell_text(self.index, raw)
+            ));
+        }
         let mut labels: Vec<u32> = Vec::with_capacity(formed.len());
         for token in formed.iter() {
             labels.push(self.token_label(*token));

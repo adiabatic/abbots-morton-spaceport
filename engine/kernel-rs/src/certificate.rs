@@ -15,8 +15,10 @@
 use std::cell::Cell;
 #[cfg(test)]
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use crate::crossconfig::{ImportedRow, Spellings};
+use crate::every_set::Combinations;
 use crate::fixpoint::right_token_label;
 use crate::fold::{KeyedRows, LabelRows, Rule, boundaryish, first_match, rules_by_input};
 use crate::hash::{HashMap, HashSet};
@@ -53,22 +55,32 @@ pub trait Chains {
 
     /// The rows of `row`'s chain, the start row first and `row` itself last, or `None` for an unreached row.
     fn chain(&self, row: usize) -> Option<Vec<usize>> {
-        let length = self.length(row);
-        if length == UNREACHED {
-            return None;
-        }
-        let mut chain: Vec<usize> = Vec::with_capacity(length as usize + 1);
-        let mut at = row;
-        loop {
-            chain.push(at);
-            if self.length(at) == 0 {
-                break;
-            }
-            at = self.parent(at) as usize;
-        }
-        chain.reverse();
-        Some(chain)
+        walked_chain(self, row)
     }
+
+    /// Every chain held for `row`, as [`Chains::chain`] gives one: none for an unreached row, and one for each combination of the sets that reaches it over the table `every-set` ([`ParkedChains::under_each`]), the shortest first.
+    fn every_chain(&self, row: usize) -> Vec<Vec<usize>> {
+        self.chain(row).into_iter().collect()
+    }
+}
+
+/// [`Chains::chain`] from the lengths and the parents.
+fn walked_chain(chains: &(impl Chains + ?Sized), row: usize) -> Option<Vec<usize>> {
+    let length = chains.length(row);
+    if length == UNREACHED {
+        return None;
+    }
+    let mut chain: Vec<usize> = Vec::with_capacity(length as usize + 1);
+    let mut at = row;
+    loop {
+        chain.push(at);
+        if chains.length(at) == 0 {
+            break;
+        }
+        at = chains.parent(at) as usize;
+    }
+    chain.reverse();
+    Some(chain)
 }
 
 /// Every row's shortest row chain a row at a time: the row it is reached from, and how many rows the chain holds before it (zero for a start row), [`UNREACHED`] for a row no start row reaches. Only the tests hold chains this way, eight bytes a row: the reference search fills it ([`RowChains::over_reference`]), and the search the build runs ([`ParkedChains::over`]) is checked against it.
@@ -190,6 +202,7 @@ impl RowChains {
             dists: Vec::with_capacity(count),
             parents: Vec::with_capacity(count),
             last: Cell::new(0),
+            combinations: Vec::new(),
         };
         for row in (0..dist.len()).filter(|&row| opens(row)) {
             let length = match dist[row] {
@@ -236,11 +249,21 @@ pub struct ParkedChains {
     dists: Vec<u8>,
     parents: Vec<u32>,
     last: Cell<usize>,
+    /// Over the table `every-set`, the chains under each combination of the sets, whose rows' letters all agree with it. A row's own length is then the shortest of theirs, and the parent its stretch holds is that combination's index here. Empty for a configuration.
+    combinations: Vec<ParkedChains>,
 }
 
 impl ParkedChains {
     /// Finds every row's shortest row chain, as stretches. Because the rows are in key order, a row's successors are a few contiguous runs found by binary search, one for each slot at which a successor's window may stop carrying slots, and a run gives every row it newly reaches the same parent and length, so the search records one [`Reached`] a run where a table by row would take eight bytes a row. The rows are searched breadth first from the start rows, and the runs, in the order they were reached, list the rows in the order the search visits them, so they are its queue, and a visited row's length is its run's. Each distinct successor query is searched only for the first producer in queue order that asks it: an equal query yields the same runs, whose rows the first producer has already reached. Distinct queries are still searched even when their runs overlap, and a run is scanned at most once. A query and a search key are label ids and their ranks ([`LabelPool::ranks`]), which order as the texts do. A row the search never reaches reads [`UNREACHED`], which the fold ranks as the longest chain. A chain length past what a stretch's byte holds is refused.
     pub fn over(rows: &LabelRows<'_>) -> Result<ParkedChains, String> {
+        Self::over_those(rows, |_| true)
+    }
+
+    /// [`ParkedChains::over`] among the rows whose labels `stands` admits, every other row unreached.
+    pub fn over_those(
+        rows: &LabelRows<'_>,
+        stands: impl Fn(&[Label; 6]) -> bool,
+    ) -> Result<ParkedChains, String> {
         let count = rows.len();
         u32::try_from(count).map_err(|_| {
             format!("{count} label-grain rows are past what a row's four bytes hold")
@@ -258,7 +281,7 @@ impl ParkedChains {
         let mut scanned: HashSet<(u32, u32)> = HashSet::default();
         let mut open: Option<Reached> = None;
         for row in 0..count {
-            if !boundary[rows.base(row).left.0 as usize] {
+            if !boundary[rows.base(row).left.0 as usize] || !stands(&rows.ids(row)) {
                 runs.extend(open.take());
                 continue;
             }
@@ -324,7 +347,8 @@ impl ParkedChains {
                     }
                     let mut open: Option<Reached> = None;
                     for next in first..last {
-                        if reached[next / 64] & (1 << (next % 64)) != 0 {
+                        if reached[next / 64] & (1 << (next % 64)) != 0 || !stands(&rows.ids(next))
+                        {
                             runs.extend(open.take());
                             continue;
                         }
@@ -362,6 +386,7 @@ impl ParkedChains {
             dists: Vec::new(),
             parents: Vec::new(),
             last: Cell::new(0),
+            combinations: Vec::new(),
         };
         let mut push = |start: u32, dist: u8, parent: u32| {
             if parked.dists.last() != Some(&dist) || parked.parents.last() != Some(&parent) {
@@ -385,6 +410,56 @@ impl ParkedChains {
         parked.dists.shrink_to_fit();
         parked.parents.shrink_to_fit();
         Ok(parked)
+    }
+
+    /// The stretches of consecutive rows that a start row reaches.
+    pub fn reached(&self, count: usize) -> impl Iterator<Item = Range<usize>> {
+        let ends = self.starts.iter().skip(1).map(|&start| start as usize);
+        let ranges = self.starts.iter().map(|&start| start as usize);
+        ranges
+            .zip(ends.chain([count]))
+            .zip(&self.dists)
+            .filter(|(_, dist)| **dist != PARKED_UNREACHED)
+            .map(|((start, end), _)| start..end)
+    }
+
+    /// These chains over the rows `place` keeps: it gives how many of the rows before a row are kept, and every reached row is.
+    pub fn renumbered(self, place: impl Fn(usize) -> u32) -> ParkedChains {
+        let mut kept = StretchWriter::default();
+        for ((start, dist), parent) in self.starts.iter().zip(&self.dists).zip(&self.parents) {
+            let parent = match *parent {
+                UNREACHED => UNREACHED,
+                parent => place(parent as usize),
+            };
+            kept.push(place(*start as usize), *dist, parent);
+        }
+        kept.finish(Vec::new())
+    }
+
+    /// The chains of the table `every-set`'s rows from the chains under each combination of the sets.
+    pub fn under_each(combinations: Vec<ParkedChains>) -> ParkedChains {
+        let mut starts: Vec<u32> = combinations
+            .iter()
+            .flat_map(|chains| chains.starts.iter().copied())
+            .collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let mut lengths: Vec<ChainLengths<'_>> =
+            combinations.iter().map(ParkedChains::lengths).collect();
+        let mut best = StretchWriter::default();
+        for start in starts {
+            let shortest = lengths
+                .iter_mut()
+                .enumerate()
+                .map(|(at, lengths)| (lengths.length(start as usize), at))
+                .min()
+                .expect("there is a combination of no sets");
+            match shortest {
+                (UNREACHED, _) => best.push(start, PARKED_UNREACHED, UNREACHED),
+                (length, at) => best.push(start, length as u8, at as u32),
+            }
+        }
+        best.finish(combinations)
     }
 
     /// The stretch row `row` lies in.
@@ -417,6 +492,52 @@ impl ParkedChains {
         self.starts.capacity() * size_of::<u32>()
             + self.dists.capacity()
             + self.parents.capacity() * size_of::<u32>()
+            + self
+                .combinations
+                .iter()
+                .map(ParkedChains::bytes)
+                .sum::<usize>()
+    }
+}
+
+/// Stretches written in row order: one that starts where the last one does replaces it, and one with the last one's length and parent joins it.
+#[derive(Default)]
+struct StretchWriter {
+    starts: Vec<u32>,
+    dists: Vec<u8>,
+    parents: Vec<u32>,
+}
+
+impl StretchWriter {
+    fn push(&mut self, start: u32, dist: u8, parent: u32) {
+        if self.starts.last() == Some(&start) {
+            self.starts.pop();
+            self.dists.pop();
+            self.parents.pop();
+        }
+        if self.dists.last() != Some(&dist) || self.parents.last() != Some(&parent) {
+            self.starts.push(start);
+            self.dists.push(dist);
+            self.parents.push(parent);
+        }
+    }
+
+    fn finish(self, combinations: Vec<ParkedChains>) -> ParkedChains {
+        let Self {
+            mut starts,
+            mut dists,
+            mut parents,
+        } = self;
+        starts.shrink_to_fit();
+        dists.shrink_to_fit();
+        parents.shrink_to_fit();
+        ParkedChains {
+            starts,
+            dists,
+            parents,
+            last: Cell::new(0),
+            combinations,
+        }
     }
 }
 
@@ -462,7 +583,28 @@ impl Chains for ParkedChains {
     }
 
     fn parent(&self, row: usize) -> u32 {
-        self.parents[self.stretch(row)]
+        let parent = self.parents[self.stretch(row)];
+        match self.combinations.get(parent as usize) {
+            Some(under) => under.parent(row),
+            None => parent,
+        }
+    }
+
+    fn chain(&self, row: usize) -> Option<Vec<usize>> {
+        self.every_chain(row).into_iter().next()
+    }
+
+    fn every_chain(&self, row: usize) -> Vec<Vec<usize>> {
+        if self.combinations.is_empty() {
+            return walked_chain(self, row).into_iter().collect();
+        }
+        let under = self.combinations.iter();
+        let mut chains: Vec<Vec<usize>> = under
+            .filter_map(|chains| walked_chain(chains, row))
+            .collect();
+        chains.sort_by_key(Vec::len);
+        chains.dedup();
+        chains
     }
 }
 
@@ -506,6 +648,7 @@ pub fn certify<'a>(
     guard: &mut GuardHook<'_>,
 ) -> Result<Vec<Vec<String>>, String> {
     let by_input = rules_by_input(rules);
+    let combinations = Combinations::new(index);
     let mut certificates: Vec<Vec<String>> = Vec::with_capacity(rules.len());
     for (rule_index, rule) in rules.iter().enumerate() {
         if first_rows[rule_index].is_empty() {
@@ -517,32 +660,32 @@ pub fn certify<'a>(
         let mut unspellable_any = false;
         let mut unreached: Option<usize> = None;
         'rows: for &row in &first_rows[rule_index] {
-            let (tokens, position) = match fixed_tokens(index, chains, rows, row) {
-                Ok(Some(fixed)) => fixed,
-                Ok(None) => {
-                    unreached.get_or_insert(row);
-                    continue;
-                }
-                Err(_) => {
+            let every_chain = chains.every_chain(row);
+            if every_chain.is_empty() {
+                unreached.get_or_insert(row);
+            }
+            for chain in every_chain {
+                let Ok((tokens, position)) = chain_tokens(index, rows, &chain) else {
                     unspellable_any = true;
-                    continue;
-                }
-            };
-            spelled_any = true;
-            let mut completed: Vec<Vec<RightToken>> = Vec::new();
-            completions(index, options, tokens, COMPLETION_DEPTH, &mut completed)?;
-            for candidate in completed {
-                let key = window_at(
-                    index,
-                    &candidate,
-                    position,
-                    rows.input_glyph(row),
-                    rows.left(row),
-                );
-                let spelled: [&str; 6] = [&key[0], &key[1], &key[2], &key[3], &key[4], &key[5]];
-                if first_match(&by_input, spelled) == Some(rule_index) {
-                    found = Some(candidate);
-                    break 'rows;
+                    continue 'rows;
+                };
+                spelled_any = true;
+                let mut completed: Vec<Vec<RightToken>> = Vec::new();
+                let depth = COMPLETION_DEPTH;
+                completions(index, options, &combinations, tokens, depth, &mut completed)?;
+                for candidate in completed {
+                    let key = window_at(
+                        index,
+                        &candidate,
+                        position,
+                        rows.input_glyph(row),
+                        rows.left(row),
+                    );
+                    let spelled: [&str; 6] = key.each_ref().map(String::as_str);
+                    if first_match(&by_input, spelled) == Some(rule_index) {
+                        found = Some(candidate);
+                        break 'rows;
+                    }
                 }
             }
         }
@@ -582,7 +725,7 @@ pub fn certify<'a>(
 }
 
 /// One window as an error message writes it, in the order a text reads: the input, the settled letter or boundary before it, and what follows it up to the end of the window's reach.
-fn window_text(key: &[&str; 6]) -> String {
+pub(crate) fn window_text(key: &[&str; 6]) -> String {
     let [input, left, rights @ ..] = key;
     let rights: Vec<&str> = rights
         .iter()
@@ -669,7 +812,9 @@ pub fn guard_certificate(
     let input = spellings.translate(receiver, source, &imported.key[0]);
     let left = spellings.translate(receiver, source, &imported.key[1]);
     let mut completed: Vec<Vec<RightToken>> = Vec::new();
-    completions(index, options, tokens, COMPLETION_DEPTH, &mut completed)?;
+    let combinations = Combinations::new(index);
+    let depth = COMPLETION_DEPTH;
+    completions(index, options, &combinations, tokens, depth, &mut completed)?;
     for candidate in completed {
         let window = window_at(index, &candidate, position, &input, &left);
         let spelled: [String; 6] =
@@ -744,9 +889,19 @@ pub(crate) fn fixed_tokens<'a>(
     rows: &impl KeyedRows<'a>,
     row: usize,
 ) -> Result<Option<(Vec<RightToken>, usize)>, String> {
-    let Some(chain) = chains.chain(row) else {
-        return Ok(None);
-    };
+    match chains.chain(row) {
+        Some(chain) => chain_tokens(index, rows, &chain).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// [`fixed_tokens`] for the last row of one chain.
+fn chain_tokens<'a>(
+    index: &SpecIndex,
+    rows: &impl KeyedRows<'a>,
+    chain: &[usize],
+) -> Result<(Vec<RightToken>, usize), String> {
+    let row = chain[chain.len() - 1];
     let mut tokens: Vec<RightToken> = Vec::with_capacity(chain.len() + 5);
     if let Some(boundary) = slot_token(index, rows.left(chain[0]))? {
         tokens.push(boundary);
@@ -763,7 +918,7 @@ pub(crate) fn fixed_tokens<'a>(
             None => break,
         }
     }
-    Ok(Some((tokens, position)))
+    Ok((tokens, position))
 }
 
 /// The letter token for a row's input label: the family before any stance or lock suffix.
@@ -966,6 +1121,7 @@ fn ordered(index: &SpecIndex, candidates: impl Iterator<Item = RightToken>) -> V
 fn completions(
     index: &SpecIndex,
     options: &mut WindowOptions<'_>,
+    combinations: &Combinations,
     tokens: Vec<RightToken>,
     depth: usize,
     out: &mut Vec<Vec<RightToken>>,
@@ -989,7 +1145,10 @@ fn completions(
                 }
                 let mut extended = tokens.clone();
                 extended.push(candidate);
-                completions(index, options, extended, depth - 1, out)?;
+                if combinations.of_all(extended.iter().copied()) == 0 {
+                    continue;
+                }
+                completions(index, options, combinations, extended, depth - 1, out)?;
                 if out.len() >= COMPLETION_CAP {
                     break;
                 }
@@ -1066,6 +1225,7 @@ mod tests {
             cells: Vec::new(),
             settled_records: Vec::new(),
             notes: vec![Vec::new()],
+            passed_over: Vec::new(),
         };
         let fold = product
             .transitions
@@ -1736,6 +1896,7 @@ mod tests {
             completions(
                 &index,
                 &mut options,
+                &Combinations::new(&index),
                 tokens,
                 COMPLETION_DEPTH,
                 &mut completed,

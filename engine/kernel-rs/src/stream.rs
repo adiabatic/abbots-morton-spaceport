@@ -99,6 +99,8 @@ pub struct FixpointProduct {
     pub cells: Vec<CellId>,
     pub settled_records: Vec<Settled>,
     pub notes: Vec<Vec<String>>,
+    /// The windows of the table `every-set` whose letters disagree on a set and whose records conflict, each as its six labels, in no order. They have no row: no text holds one, and [`crate::fold::Prepared::held`] refuses a product where a text could. Empty for a configuration.
+    pub passed_over: Vec<[Label; 6]>,
 }
 
 /// Compares labels by text through each product's own pool, because label ids from separate enumerations are unrelated.
@@ -368,6 +370,7 @@ mod tests {
             ],
             settled_records: settled_table(index),
             notes: noted(),
+            passed_over: Vec::new(),
             outcomes: outcomes(&mut labels),
             labels,
         }

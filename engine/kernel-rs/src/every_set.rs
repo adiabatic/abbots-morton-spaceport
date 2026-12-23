@@ -4,7 +4,9 @@
 //!
 //! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate, except a prefer. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer has such a `right:` too, and is about its letter's exit alone, or it belongs to a renamed letter, whose copies carry the gate: a prefer counts as met where a look ahead has not read the letter on the right, and only one about the exit then changes nothing (`Copies::speaks_ahead`). A renamed letter's own gated prefer that lists the letter on its right also names only the copies of it with the set on, so that settlement ranks the two kinds as the rune files do (`Copies::record`). [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
 //!
-//! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. Such a window's rows ship and match no text. Each has to settle all the same, so a `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
+//! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. A window whose raw letters disagree on a set ([`Combinations`]) and in which records conflict is passed over: it gets no row and is counted ([`crate::stream::FixpointProduct::passed_over`]). The other mixed windows get rows, which the fold reads so that the letters of a rule stay together, and [`crate::fold::Prepared::held`] then drops every row no text reaches, and with them the rules that answer nothing else, so none is written and every certificate is a text whose letters agree. The set a left letter needed shows in no name, so a window whose raw letters agree can still be one no text reaches, as its left cell settles only under another combination: such a row is dropped like the others, but a conflict there stops the build.
+//!
+//! A `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
 //!
 //! The derivation loses one thing: whether a rune's cells after a ZWNJ carry the `locked` adjustment is a question about all of its unlocks, whichever sets they need ([`SpecIndex::is_entry_bearing`]). [`SpecIndex::every_set`] answers it, and the late-formation guard, from the original spec, which it keeps beside the derived one.
 
@@ -20,6 +22,8 @@ use crate::model::{
     When,
 };
 use crate::specificity;
+use crate::stream::{Label, LabelPool};
+use crate::types::RightToken;
 
 /// The table's name, where a configuration's table has its token. It names no configuration: the sets of the letters differ from row to row.
 pub const TOKEN: &str = "every-set";
@@ -490,6 +494,18 @@ fn reads_only_the_letter(cond: &Condition) -> bool {
 pub fn derive(index: &SpecIndex) -> Result<Derived, SettleError> {
     let mut spec = index.spec().clone();
     let markers = marker_features(index);
+    let sets: BTreeSet<&str> = markers
+        .iter()
+        .flat_map(|(_, sets)| sets)
+        .map(|set| index.resolve(*set))
+        .collect();
+    if sets.len() > MOST_SETS {
+        let sets: Vec<&str> = sets.into_iter().collect();
+        return Err(SettleError::Plain(format!(
+            "{} each rename a letter, and the table for every set holds the combinations of {MOST_SETS} sets at most",
+            sets.join(", ")
+        )));
+    }
     let mut copies: HashMap<Sym, Vec<(Vec<Sym>, Sym)>> = HashMap::default();
     for (name, features) in &markers {
         let rune = index.rune(*name).expect("a marker rune is modeled");
@@ -580,6 +596,95 @@ fn sets_text(on: &BTreeSet<&str>, off: &BTreeSet<&str>) -> String {
         (true, _) => format!("with {} off", listed(off)),
         (_, true) => format!("with {} on", listed(on)),
         _ => format!("with {} on and {} off", listed(on), listed(off)),
+    }
+}
+
+/// Under which combinations of the sets each raw letter of the table `every-set` can stand in a text, a bit a combination: a copy under those that turn on, of its letter's sets, the copy's own and no other, and every other letter under all of them. The letters of one text always agree on the sets, so letters whose bits have none in common stand together in no text. Over any other spec there is one combination, and every letter stands under it.
+#[derive(Debug)]
+pub struct Combinations {
+    of: HashMap<Sym, u32>,
+    every: u32,
+}
+
+/// The most sets that may rename letters: a [`Combinations`] holds a bit a combination in four bytes, and [`derive`] refuses a spec with more.
+const MOST_SETS: usize = 5;
+
+impl Combinations {
+    pub fn new(index: &SpecIndex) -> Self {
+        let copies: Vec<(Sym, &Copy)> = index
+            .runes()
+            .iter()
+            .filter_map(|(name, _)| Some((*name, index.copy(*name)?)))
+            .collect();
+        let mut sets: Vec<Sym> = copies
+            .iter()
+            .flat_map(|(_, copy)| &copy.sets)
+            .copied()
+            .collect();
+        sets.sort_unstable();
+        sets.dedup();
+        assert!(
+            sets.len() <= MOST_SETS,
+            "the derivation refuses more sets than the bits hold"
+        );
+        let own = |bare: Sym| -> Vec<Sym> {
+            let held = copies.iter().filter(|(_, copy)| copy.bare == bare);
+            held.flat_map(|(_, copy)| &copy.sets).copied().collect()
+        };
+        let of = copies
+            .iter()
+            .map(|(name, copy)| {
+                let own = own(copy.bare);
+                let stands = (0..1usize << sets.len()).filter(|on| {
+                    sets.iter().enumerate().all(|(at, set)| {
+                        !own.contains(set) || copy.sets.contains(set) == (on >> at & 1 == 1)
+                    })
+                });
+                (*name, stands.fold(0u32, |bits, on| bits | 1 << on))
+            })
+            .collect();
+        Self {
+            of,
+            every: u32::MAX >> (u32::BITS as usize - (1 << sets.len())),
+        }
+    }
+
+    /// The combinations a text that holds `token` can stand under. A boundary stands under all of them.
+    pub fn of(&self, token: RightToken) -> u32 {
+        token
+            .rune()
+            .and_then(|rune| self.of.get(&rune))
+            .map_or(self.every, |bits| *bits)
+    }
+
+    /// The combinations a text that holds all of `tokens` can stand under: 0 when no text does.
+    pub fn of_all(&self, tokens: impl IntoIterator<Item = RightToken>) -> u32 {
+        tokens
+            .into_iter()
+            .fold(self.every, |bits, token| bits & self.of(token))
+    }
+
+    /// How many combinations there are.
+    pub fn len(&self) -> usize {
+        self.every.count_ones() as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// The combinations each label of `labels` can stand under, by its id. An input label carries its letter's stance or lock after the letter's name, and a label that names no copy, a boundary or a slot the window does not carry among them, stands under every combination.
+    pub fn of_labels(&self, index: &SpecIndex, labels: &LabelPool) -> Vec<u32> {
+        (0..labels.len())
+            .map(|id| {
+                let text = labels.text(Label(id as u16));
+                let name = text.split('.').next().unwrap_or(text);
+                index
+                    .sym_of(name)
+                    .and_then(|rune| self.of.get(&rune))
+                    .map_or(self.every, |bits| *bits)
+            })
+            .collect()
     }
 }
 
@@ -1058,7 +1163,11 @@ mod tests {
     use super::fixture::{Letter, busy_letters, family, index_of, letters, rule, unlock};
     use super::*;
     use crate::engine::{Engine, EngineModes, Slots};
+    use crate::fixpoint::{EnumerationModes, enumerate_transitions};
+    use crate::fold::fold_product;
     use crate::index::fixtures::{condition, map, names, quote, sym};
+    use crate::replay::{Replay, TextSet};
+    use crate::stream::{FixpointProduct, TransitionRow};
     use crate::types::{EDGE, LeftContext, NAMER_DOT, RightToken, SPACE, Settled, TokenKind, ZWNJ};
     use crate::walk::{Walk, spell_text};
 
@@ -2106,9 +2215,9 @@ mod tests {
         assert_eq!(named, vec![vec!["qsTea@ss05", "qsTea@ss03_ss05"]; 4]);
     }
 
-    /// ·It ends at the x-height only with ss04 on, and then two of its prefers conflict between one ·It and the next, which its own resolve settles. In a window that mixes ·It with ss04 on and ·It with ss04 off they conflict as well, so the resolve has to hold there too.
+    /// ·It ends at the x-height only with ss04 on, and then two of its prefers conflict between one ·It and the next, which its own resolve settles. In a window that mixes ·It with ss04 on and ·It with ss04 off they conflict as well, and the resolve holds there too, so no window is passed over.
     #[test]
-    fn a_letters_own_gated_resolve_settles_the_texts_that_mix_its_copies() {
+    fn a_letters_own_gated_resolve_settles_the_windows_that_mix_its_copies() {
         let it = family(&["qsIt"]);
         let cell = |side: &str, height: &str| map(&[(side, &quote(height))]);
         let prefer = |slot: &str, id: &str, cell: &str| {
@@ -2139,50 +2248,287 @@ mod tests {
         ];
         let letters = [own, Letter::new("qsNo", &["baseline"], &["baseline"])];
         every_short_text_settles_as_under_its_sets(&letters);
-        every_text_of_copies_settles(&letters);
+        assert_eq!(tabled(&letters, 5), 0);
     }
 
-    /// Settles every text of up to four letters over the copies of `letters`, those that mix the copies of a letter included.
-    fn every_text_of_copies_settles(letters: &[Letter<'_>]) {
+    fn enumerated(index: &SpecIndex) -> Result<FixpointProduct, String> {
+        enumerate_transitions(index, &sets_of(index), EnumerationModes::default())
+    }
+
+    /// Whether the letters of one window or one certificate, by name, all stand under some combination of the sets.
+    fn agree<'t>(index: &SpecIndex, names: impl Iterator<Item = &'t str>) -> bool {
+        let letters = names.filter_map(|name| {
+            let name = name.split('.').next().expect("a split has a first part");
+            index.letter(index.sym_of(name)?)
+        });
+        Combinations::new(index).of_all(letters) != 0
+    }
+
+    /// The table `every-set` of `letters` with how many windows it passed over: every certificate is a text whose letters agree, and under each combination of the sets every text of up to `length` symbols settles over the letters as written to what the table's rules answer.
+    fn tabled(letters: &[Letter<'_>], length: usize) -> usize {
         let index = index_of(letters);
         let every = index.every_set().expect("the spec derives");
-        let mut walk = Walk::new(&every, sets_of(&index), EngineModes::default());
-        let tokens = typed(&every);
-        for length in 1..=4 {
-            for mut at in 0..tokens.len().pow(length) {
-                let text: Vec<RightToken> = (0..length)
-                    .map(|_| {
-                        let token = tokens[at % tokens.len()];
-                        at /= tokens.len();
-                        token
-                    })
-                    .collect();
-                if let Err(error) = settled(&mut walk, &text) {
-                    panic!("{}: {error}", spell_text(&every, &text));
+        let product = enumerated(&every).expect("every window settles or is passed over");
+        for window in &product.passed_over {
+            let [input, _, rights @ ..] = product.labels.spelled(window);
+            assert!(!agree(&every, [input].into_iter().chain(rights)));
+        }
+        let passed_over = product.passed_over.len();
+        let decision = fold_product(&every, product)
+            .expect("the table folds")
+            .decision;
+        assert_eq!(decision.passed_over, Some(passed_over));
+        assert_eq!(decision.certificates.len(), decision.rules.len());
+        for certificate in &decision.certificates {
+            let names = certificate.iter().map(String::as_str);
+            assert!(agree(&every, names), "{certificate:?}");
+        }
+        for row in &decision.transitions {
+            let [input, _, rights @ ..] = row.key(&decision.labels);
+            let members = rights.map(|label| {
+                let classes = &decision.deep_classes;
+                let class = classes.iter().find(|(token, _)| token == label);
+                class.map_or_else(|| vec![label.to_owned()], |(_, members)| members.clone())
+            });
+            let [first, second, thirds, fourths] = members;
+            for third in &thirds {
+                for fourth in &fourths {
+                    let window = [input, &first[0], &second[0], third, fourth];
+                    assert!(agree(&every, window.into_iter()), "{window:?}");
                 }
             }
         }
+        for on in subsets(&sets_of(&index)) {
+            let modes = EngineModes::default();
+            let mut replay = Replay::against_every_set(&index, on, modes, &decision.rules);
+            replay
+                .walk_texts(TextSet::all(length))
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        passed_over
     }
 
-    /// The enumeration visits windows that mix the copies of a letter, which no text holds, and each has to settle.
+    /// ·It, which ends at the x-height too with ss04 on, with two prefers between one ·It and the next that conflict unless `settles` holds: one asks the first ·It of three for the x-height, the other the second ·It for the baseline.
+    fn doubled_it(settles: &[String]) -> [Letter<'static>; 2] {
+        let it = family(&["qsIt"]);
+        let cell = |side: &str, height: &str| map(&[(side, &quote(height))]);
+        let prefer = |gates: &[(&str, &str)], id: &str, cell: &str| {
+            let own = [("id", id), ("mode", "\"absolute\""), ("cell", cell)];
+            rule("prefer", gates, &own)
+        };
+        let between = [("left", it.as_str()), ("right", it.as_str())];
+        let mut own = Letter::new("qsIt", &["baseline", "x-height"], &["baseline"]);
+        own.unlocks = vec![unlock("ss04", None, Some("x-height"), None)];
+        let mut prefers = vec![
+            prefer(&between, "\"mine\"", &cell("exit", "x-height")),
+            prefer(&between[..1], "\"theirs\"", &cell("entry", "baseline")),
+        ];
+        prefers.extend_from_slice(settles);
+        own.policy = vec![("prefer", prefers)];
+        [own, Letter::new("qsNo", &["baseline"], &["baseline"])]
+    }
+
+    /// Two records that conflict only where one ·It has ss04 on and the next has it off leave the table without rows for those windows, counted, and nothing a text reads goes missing. The same two in a text's own windows stop the build.
     #[test]
-    fn a_text_that_mixes_copies_settles() {
-        let index = index_of(&busy_letters());
-        let every = index.every_set().expect("the spec derives");
-        let sets: Vec<Sym> = ["ss03", "ss04", "ss05", "ss07"]
-            .map(|set| sym(&every, set))
-            .to_vec();
-        let mut walk = Walk::new(&every, sets, EngineModes::default());
+    fn a_conflict_in_windows_no_text_holds_is_passed_over_and_counted() {
+        let it = family(&["qsIt"]);
+        let settles = rule(
+            "prefer",
+            &[("left", &it), ("right", &it), ("feature", "\"ss04\"")],
+            &[
+                ("id", "\"settles\""),
+                ("mode", "\"absolute\""),
+                ("cell", &map(&[("exit", &quote("baseline"))])),
+            ],
+        );
+        assert!(tabled(&doubled_it(&[settles]), 6) > 0);
+        let every = index_of(&doubled_it(&[]))
+            .every_set()
+            .expect("the spec derives");
+        let error = enumerated(&every).expect_err("a text holds the conflict");
+        assert!(error.contains("E-INCOMPARABLE"), "{error}");
+        assert!(error.contains("ss04 on"), "{error}");
+        assert!(!error.contains("no text holds"), "{error}");
+    }
+
+    /// ·It after a ·Tea that ends at the x-height, which needs ss05, conflicts with the ·Tea after it, and ·It's resolve holds under ss05 alone. Every combination has its table. The table for every set also meets that settled ·Tea before an ·It and a ·Tea with ss05 off, whose letters agree, and the build stops there, since only letters that disagree on a set are passed over. A resolve under every set settles it.
+    #[test]
+    fn a_conflict_only_the_settled_letter_on_the_left_mixes_stops_the_build() {
+        let (tea, it) = (family(&["qsTea"]), family(&["qsIt"]));
+        let raised = condition(&[
+            ("family", &names(&["qsTea"])),
+            ("joined_at", &quote("x-height")),
+        ]);
+        let cell = |side: &str, height: &str| map(&[(side, &quote(height))]);
+        let prefer = |gates: &[(&str, &str)], id: &str, cell: &str| {
+            let own = [("id", id), ("mode", "\"absolute\""), ("cell", cell)];
+            rule("prefer", gates, &own)
+        };
+        let letters = |gate: &[(&str, &str)]| {
+            let heights = ["baseline", "x-height"];
+            let mut own = Letter::new("qsTea", &["baseline", "x-height"], &["baseline"]);
+            assert_eq!(own.entries, heights);
+            own.unlocks = vec![unlock("ss05", None, Some("x-height"), None)];
+            let raises = [("right", it.as_str()), ("feature", "\"ss05\"")];
+            own.policy = vec![(
+                "prefer",
+                vec![
+                    prefer(&[("left", &it)], "\"theirs\"", &cell("entry", "baseline")),
+                    prefer(&raises, "\"raises\"", &cell("exit", "x-height")),
+                ],
+            )];
+            let mut between =
+                Letter::new("qsIt", &["baseline", "x-height"], &["baseline", "x-height"]);
+            let mine = [("left", raised.as_str()), ("right", tea.as_str())];
+            let resolve = rule(
+                "resolve",
+                &[&[("right", tea.as_str())], gate].concat(),
+                &[
+                    ("against", &names(&["qsTea", "theirs"])),
+                    ("pick", &cell("exit", "x-height")),
+                ],
+            );
+            between.policy = vec![
+                (
+                    "prefer",
+                    vec![prefer(&mine, "\"mine\"", &cell("exit", "x-height"))],
+                ),
+                ("resolve", vec![resolve]),
+            ];
+            index_of(&[own, between])
+        };
+        let gated = letters(&[("feature", "\"ss05\"")]);
+        for on in subsets(&sets_of(&gated)) {
+            enumerate_transitions(&gated, &on, EnumerationModes::default())
+                .unwrap_or_else(|error| panic!("each combination has a table: {error}"));
+        }
+        let every = gated.every_set().expect("the spec derives");
+        let error = enumerated(&every).expect_err("its letters agree");
+        assert!(error.contains("E-INCOMPARABLE"), "{error}");
+        assert!(error.contains("with ss05 off"), "{error}");
+        let every = letters(&[]).every_set().expect("the spec derives");
+        enumerated(&every).expect("the resolve settles it");
+    }
+
+    /// The same texts, over letters that agree on every set, settle to cells that name no set, and a text whose letters disagree on one is refused.
+    #[test]
+    fn a_text_whose_letters_disagree_on_a_set_is_refused() {
+        let every = index_of(&busy_letters())
+            .every_set()
+            .expect("the spec derives");
+        let combinations = Combinations::new(&every);
+        let mut walk = Walk::new(&every, sets_of(&every), EngineModes::default());
         let letters = typed(&every);
         let mut draws = Draws(2);
+        let mut refused = 0;
         for _ in 0..5000 {
             let text = draws.text(&letters);
-            let records = settled(&mut walk, &text).unwrap_or_else(|error| panic!("{error}"));
-            for record in records.iter().flatten() {
-                let rune = record.cell.rune;
+            let mut formed = Vec::new();
+            let walked = walk.walk_text(&text, &mut formed);
+            let agree = combinations.of_all(formed.iter().copied()) != 0;
+            assert_eq!(walked.is_ok(), agree, "{walked:?}");
+            if let Err(error) = walked {
+                assert!(error.contains("disagree on a set"), "{error}");
+                refused += 1;
+                continue;
+            }
+            for id in walk.stream().iter().flatten() {
+                let rune = walk.settled(*id).cell.rune;
                 assert_eq!(every.bare(rune), rune, "a settled cell names no set");
             }
         }
+        assert!((500..4500).contains(&refused), "{refused} of 5000");
+    }
+
+    /// A window a text can hold that the enumeration passed over stops the build, and a table that lost such a window's rows in silence does not get past the replay: a text that reads it settles to something else than the table's rules answer.
+    #[test]
+    fn a_window_a_text_reaches_without_a_row_is_found() {
+        let index = index_of(&busy_letters());
+        let every = index.every_set().expect("the spec derives");
+        let whole = enumerated(&every).expect("the fixpoint closes");
+        let stands = Combinations::new(&every).of_labels(&every, &whole.labels);
+        let starts: Vec<[Label; 6]> = whole
+            .transitions
+            .iter()
+            .map(TransitionRow::labels)
+            .filter(|labels| {
+                let raw = [labels[0], labels[2], labels[3], labels[4], labels[5]];
+                let under = raw.map(|label| stands[label.0 as usize]);
+                &**whole.labels.text(labels[1]) == "#EDGE"
+                    && under.iter().fold(u32::MAX, |bits, own| bits & own) != 0
+            })
+            .collect();
+        let mut found = 0;
+        for window in starts.iter().step_by(starts.len() / 12) {
+            let mut counted = whole.clone();
+            counted.passed_over.push(*window);
+            let error = fold_product(&every, counted).expect_err("a text can hold it");
+            assert!(error.contains("a text can hold it"), "{error}");
+
+            let mut silent = whole.clone();
+            silent
+                .transitions
+                .retain(|row| row.labels()[..3] != window[..3]);
+            assert!(silent.transitions.len() < whole.transitions.len());
+            let Ok(folded) = fold_product(&every, silent) else {
+                found += 1;
+                continue;
+            };
+            let walked = subsets(&sets_of(&index)).into_iter().try_for_each(|on| {
+                let (modes, rules) = (EngineModes::default(), &folded.decision.rules);
+                Replay::against_every_set(&index, on, modes, rules)
+                    .walk_texts(TextSet::all(3))
+                    .map(drop)
+            });
+            found += usize::from(walked.is_err());
+        }
+        assert!(found > 0, "no lost window was found");
+    }
+
+    /// A table built where a text's window conflicts, as if the conflict had been passed over, is caught by the replay: the letters as written refuse the text under the set.
+    #[test]
+    fn a_replay_finds_a_conflict_a_table_was_built_without() {
+        let it = family(&["qsIt"]);
+        let settles = rule(
+            "prefer",
+            &[("left", &it), ("right", &it), ("feature", "\"ss04\"")],
+            &[
+                ("id", "\"settles\""),
+                ("mode", "\"absolute\""),
+                ("cell", &map(&[("exit", &quote("baseline"))])),
+            ],
+        );
+        let every = index_of(&doubled_it(&[settles]))
+            .every_set()
+            .expect("the spec derives");
+        let product = enumerated(&every).expect("the fixpoint closes");
+        let rules = fold_product(&every, product)
+            .expect("the table folds")
+            .decision
+            .rules;
+        let index = index_of(&doubled_it(&[]));
+        let ss04 = vec![sym(&index, "ss04")];
+        for (on, agrees) in [(Vec::new(), true), (ss04, false)] {
+            let modes = EngineModes::default();
+            let mut replay = Replay::against_every_set(&index, on, modes, &rules);
+            let walked = replay.walk_texts(TextSet::all(4));
+            assert_eq!(walked.is_ok(), agrees);
+            if let Err(error) = walked {
+                assert!(error.finding().contains("E-INCOMPARABLE"));
+            }
+        }
+    }
+
+    /// Six sets that each rename a letter have more combinations than the enumeration keeps apart.
+    #[test]
+    fn a_spec_with_more_sets_than_the_table_keeps_apart_is_refused() {
+        let mut letters = letters();
+        letters[0].unlocks = ["ss01", "ss02", "ss03", "ss04", "ss05", "ss06"]
+            .map(|set| unlock(set, None, Some("x-height"), None))
+            .to_vec();
+        let refused = refusal(&letters);
+        assert!(refused.contains("ss01, ss02"), "{refused}");
+        assert!(refused.contains("5 sets at most"), "{refused}");
     }
 
     #[test]

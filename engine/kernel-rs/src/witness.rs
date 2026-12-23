@@ -6,7 +6,7 @@
 //!
 //! A certificate's tokens are rune names and the three boundary labels ([`crate::fixpoint::right_token_label`]). A ligature rune stands for its components, which the walk's formation forms back into it. A guard rule's certificate is `[GUARD_MARKER, source, tokens…]` ([`crate::certificate::guard_certificate`]): the rule exists only because `source`, another configuration, keeps a window live, so its tokens are settled under `source`'s features, each window is spelled in this configuration's labels ([`Spellings::translate`]), and this configuration's rules must fire the rule at some position.
 //!
-//! The table `every-set` is checked over the spec it was folded from, the one [`crate::every_set`] derives, with every set on, so its certificates name copies, and one certificate may name copies of a letter that no text holds together: a rule only such a window reaches is in the table, and has to fire on it. A failure names each copy as its letter and the sets it is for.
+//! The table `every-set` is checked over the spec it was folded from, the one [`crate::every_set`] derives, with every set on, so its certificates name copies. The copies in one certificate agree on every set, and the walk refuses a certificate whose copies do not. A failure names each copy as its letter and the sets it is for.
 //!
 //! The check is O(rules) walks of a few tokens each, through one walk a configuration and one more for each configuration its guard certificates name, each keeping every window it settles.
 

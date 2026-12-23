@@ -12,7 +12,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::ops::Range;
 use std::rc::Rc;
@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use crate::certificate;
 use crate::crossconfig::{ImportedRow, Imports, Spellings};
+use crate::every_set::{self, Combinations};
 use crate::fanout::claim_positions;
+use crate::fixpoint::deep_label;
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::options::WindowOptions;
@@ -124,6 +126,8 @@ pub struct DecisionTable {
     /// The same two sets beside the namer dot.
     pub namer_dot_before: Vec<String>,
     pub namer_dot_after: Vec<String>,
+    /// For the table `every-set`, how many windows the enumeration passed over ([`FixpointProduct::passed_over`]), which the windows head carries as `passed_over`; `None` for a configuration.
+    pub passed_over: Option<usize>,
 }
 
 impl DecisionTable {
@@ -652,6 +656,10 @@ pub fn fold_with(
     let imports = Imports::default();
     let mut folds = prepared.unfolded();
     prepared.fold_inputs(index, &imports, None, &mut folds)?;
+    let prepared = match index.is_every_set() {
+        true => prepared.held(index)?,
+        false => prepared,
+    };
     prepared
         .park()?
         .finish(index, options, folds, &imports, None, &|| 1, None)
@@ -700,6 +708,162 @@ impl Prepared {
         })
     }
 
+    /// The product of the table `every-set` with only the rows a text reaches, whose rules were folded over all of them. The enumeration visits windows whose letters disagree on a set, or whose left cell only another combination of the sets settles; the fold reads their rows, because without them the letters of one block part and the rules of a table double, and nothing after it does. One chain search for each combination of the sets, among the rows whose letters all stand under it ([`Combinations`]), finds what a text reaches: a row none of them reaches is dropped, and a class row keeps the members of its deep slots that are left, as several rows where they are not all left beside each other.
+    ///
+    /// A window the enumeration passed over ([`FixpointProduct::passed_over`]) has no row to settle a text by. One whose letters stand together under some combination is refused here, so no table is written that leaves a text's window to a rule's default.
+    pub fn held(self, index: &SpecIndex) -> Result<Self, String> {
+        let Self {
+            mut product,
+            mut fold_rows,
+            ..
+        } = self;
+        let combinations = Combinations::new(index);
+        let stands = combinations.of_labels(index, &product.labels);
+        let under = |ids: &[Label; 6]| {
+            let raw = [ids[0], ids[2], ids[3], ids[4], ids[5]];
+            raw.iter()
+                .fold(u32::MAX, |bits, label| bits & stands[label.0 as usize])
+        };
+        if let Some(window) = product.passed_over.iter().find(|ids| under(ids) != 0) {
+            return Err(format!(
+                "the window {} was passed over and has no row, and a text can hold it",
+                certificate::window_text(&product.labels.spelled(window))
+            ));
+        }
+        let rows = LabelRows::new(&product, &fold_rows);
+        let mut held = vec![0u64; rows.len().div_ceil(64)];
+        let mut chains: Vec<certificate::ParkedChains> = Vec::with_capacity(combinations.len());
+        for combination in 0..combinations.len() {
+            let stands = |ids: &[Label; 6]| under(ids) >> combination & 1 == 1;
+            let found = certificate::ParkedChains::over_those(&rows, stands)?;
+            for row in found.reached(rows.len()).flatten() {
+                held[row / 64] |= 1 << (row % 64);
+            }
+            chains.push(found);
+        }
+        let is_held = |row: usize| held[row / 64] >> (row % 64) & 1 == 1;
+        let mut before: Vec<u32> = Vec::with_capacity(held.len() + 1);
+        let mut kept = 0;
+        for word in &held {
+            before.push(kept);
+            kept += word.count_ones();
+        }
+        before.push(kept);
+        let place = |row: usize| {
+            let below = held
+                .get(row / 64)
+                .map_or(0, |word| word & ((1 << (row % 64)) - 1));
+            before[row / 64] + below.count_ones()
+        };
+        let chains = chains
+            .into_iter()
+            .map(|chains| chains.renumbered(place))
+            .collect();
+        let chains = certificate::ParkedChains::under_each(chains);
+
+        let class = std::mem::take(&mut product.transitions);
+        let mut deep = DeepNames::default();
+        let mut transitions: Vec<TransitionRow> = Vec::with_capacity(class.len());
+        // The rows that are kept move to the front, over rows of runs already read.
+        let mut moved = 0;
+        let mut start = 0;
+        while start < fold_rows.len() {
+            let near = |at: usize| near_slots(&class[fold_rows[at].class_row() as usize]);
+            let mut end = start + 1;
+            while end < fold_rows.len() && near(end) == near(start) {
+                end += 1;
+            }
+            let run: Vec<FoldRow> = (start..end)
+                .filter(|&row| is_held(row))
+                .map(|row| fold_rows[row])
+                .collect();
+            start = end;
+            let mut by_class: BTreeMap<u32, Vec<FoldRow>> = BTreeMap::new();
+            for row in &run {
+                by_class.entry(row.class_row()).or_default().push(*row);
+            }
+            let mut split: Vec<(TransitionRow, Vec<Label>, Vec<Label>)> = Vec::new();
+            for (at, members) in by_class {
+                // The members come in the order of their third letters and then of their fourth.
+                let mut thirds: Vec<(Label, Vec<Label>, bool)> = Vec::new();
+                for row in &members {
+                    match thirds.last_mut().filter(|(third, ..)| *third == row.right3) {
+                        Some((_, fourths, joint)) => {
+                            fourths.push(row.right4);
+                            *joint |= row.joint();
+                        }
+                        None => thirds.push((row.right3, vec![row.right4], row.joint())),
+                    }
+                }
+                let mut parts: Vec<(Vec<Label>, Vec<Label>, bool)> = Vec::new();
+                for (third, fourths, joint) in thirds {
+                    match parts.iter_mut().find(|(_, held, _)| *held == fourths) {
+                        Some((thirds, _, any)) => {
+                            thirds.push(third);
+                            *any |= joint;
+                        }
+                        None => parts.push((vec![third], fourths, joint)),
+                    }
+                }
+                for (thirds, fourths, joint) in parts {
+                    let mut row = class[at as usize];
+                    row.right3 = deep.label(&mut product.labels, &thirds);
+                    row.right4 = deep.label(&mut product.labels, &fourths);
+                    row.joint = joint;
+                    split.push((row, thirds, fourths));
+                }
+            }
+            split.sort_by(|(left, ..), (right, ..)| {
+                left.key(&product.labels).cmp(&right.key(&product.labels))
+            });
+            let mut named: HashMap<[Label; 2], usize> = HashMap::default();
+            for (row, thirds, fourths) in split {
+                for third in &thirds {
+                    for fourth in &fourths {
+                        named.insert([*third, *fourth], transitions.len());
+                    }
+                }
+                transitions.push(row);
+            }
+            for row in run {
+                let class_row = named[&[row.right3, row.right4]];
+                fold_rows[moved] = FoldRow::new(class_row, row.right3, row.right4, row.joint());
+                moved += 1;
+            }
+        }
+        drop((class, held, before));
+        fold_rows.truncate(moved);
+        fold_rows.shrink_to_fit();
+        transitions.shrink_to_fit();
+        product.transitions = transitions;
+        product.deep_classes = deep.classes;
+        let mut settled_into = vec![false; product.settled_records.len()];
+        for row in &product.transitions {
+            settled_into[row.settled.index()] = true;
+        }
+        let reached: HashSet<&CellId> = product
+            .settled_records
+            .iter()
+            .zip(&settled_into)
+            .filter(|(_, into)| **into)
+            .map(|(settled, _)| &settled.cell)
+            .collect();
+        product.cells = std::mem::take(&mut product.cells)
+            .into_iter()
+            .filter(|cell| reached.contains(cell))
+            .collect();
+        assert_key_sorted(&product)?;
+        let members = DeepMembers::interning(&mut product);
+        let runs = input_runs(&LabelRows::new(&product, &fold_rows));
+        Ok(Self {
+            product,
+            fold_rows,
+            members,
+            runs,
+            chains,
+        })
+    }
+
     /// The configuration's own label-grain rows.
     pub fn rows(&self) -> LabelRows<'_> {
         LabelRows::new(&self.product, &self.fold_rows)
@@ -707,6 +871,10 @@ impl Prepared {
 
     pub fn chains(&self) -> &certificate::ParkedChains {
         &self.chains
+    }
+
+    pub fn product(&self) -> &FixpointProduct {
+        &self.product
     }
 
     /// One empty slot per input, for [`Prepared::fold_inputs`] to fill.
@@ -1042,14 +1210,26 @@ impl Parked {
         let labels = &product.labels;
         let mut rules: Vec<Rule> = Vec::new();
         let mut identity_guards: i64 = 0;
+        let mut lefts: Vec<HashSet<Rc<str>>> = Vec::with_capacity(folds.len());
         let mut replay_lefts: ReplayLefts = HashMap::default();
-        for ((start, _end), fold) in self.runs.iter().zip(folds) {
-            let input_glyph = rows.input_glyph(*start);
-            let fold =
-                fold.ok_or_else(|| format!("{input_glyph}: the input's rules were never folded"))?;
+        for fold in folds {
+            let fold = fold.ok_or("an input's rules were never folded")?;
             identity_guards += fold.identity_guards;
             rules.extend(fold.rules);
-            replay_lefts.insert(Rc::clone(input_glyph), fold.replay_lefts);
+            lefts.push(fold.replay_lefts);
+        }
+        if index.is_every_set() {
+            // The rows a text reaches need not have the same keys at every left of a block, so no left speaks for another.
+            for pair in &self.pairs {
+                replay_lefts
+                    .entry(Rc::clone(labels.text(pair.input)))
+                    .or_default()
+                    .insert(Rc::clone(labels.text(pair.left)));
+            }
+        } else {
+            for ((start, _end), lefts) in self.runs.iter().zip(lefts) {
+                replay_lefts.insert(Rc::clone(rows.input_glyph(*start)), lefts);
+            }
         }
 
         let mut settled_into = vec![false; product.settled_records.len()];
@@ -1125,7 +1305,16 @@ impl Parked {
         join_rows.sort();
 
         let started = report.is_some().then(Instant::now);
-        let (first_rows, replay_threads) = self.first_rows(&rules, &replay_lefts, threads())?;
+        let (mut first_rows, replay_threads) = self.first_rows(&rules, &replay_lefts, threads())?;
+        if index.is_every_set() {
+            // A rule that first-matches no row a text reaches answers nothing, and without it every other row keeps its first match.
+            let answers: Vec<bool> = first_rows.iter().map(|rows| !rows.is_empty()).collect();
+            let mut answered = answers.iter();
+            rules.retain(|_| *answered.next().expect("one answer a rule"));
+            first_rows.retain(|rows| !rows.is_empty());
+            let guards = rules.iter().filter(|rule| rule.outcome == rule.input_glyph);
+            identity_guards = guards.count() as i64;
+        }
         let imported_first = imported_first_rows(&rules, imports, crossing)?;
         assert_reached(&rules, |rule| {
             !first_rows[rule].is_empty() || !imported_first[rule].is_empty()
@@ -1221,6 +1410,7 @@ impl Parked {
             zwnj_after: beside.zwnj.1,
             edge_before: beside.edge.0,
             edge_after: beside.edge.1,
+            passed_over: (config == every_set::TOKEN).then_some(product.passed_over.len()),
             namer_dot_before: beside.namer_dot.0,
             namer_dot_after: beside.namer_dot.1,
         };
@@ -1986,6 +2176,31 @@ fn expand_into(
         expanded[run..]
             .sort_by_key(|row| (ranks[row.right3.0 as usize], ranks[row.right4.0 as usize]));
         start = end;
+    }
+}
+
+/// The deep classes of a product being written, each named and listed the first time a row takes it ([`crate::fixpoint::deep_label`]).
+#[derive(Default)]
+struct DeepNames {
+    classes: Vec<(String, Vec<String>)>,
+    named: HashSet<String>,
+    labels: HashMap<Vec<Label>, Label>,
+}
+
+impl DeepNames {
+    /// The label of the deep slot whose members are `members`, in the order of their texts.
+    fn label(&mut self, pool: &mut LabelPool, members: &[Label]) -> Label {
+        if let [one] = members {
+            return *one;
+        }
+        if let Some(label) = self.labels.get(members) {
+            return *label;
+        }
+        let names = members.iter().map(|label| pool.text(*label).to_string());
+        let name = deep_label(&mut self.classes, &mut self.named, names.collect());
+        let label = pool.intern(&name);
+        self.labels.insert(members.to_vec(), label);
+        label
     }
 }
 
@@ -3505,6 +3720,7 @@ mod tests {
                 labels,
                 outcomes: self.outcomes.borrow().clone(),
                 notes: vec![Vec::new()],
+                passed_over: Vec::new(),
             }
         }
     }

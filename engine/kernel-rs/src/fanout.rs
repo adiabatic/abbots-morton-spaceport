@@ -876,6 +876,11 @@ fn table_thread<'a>(
         let rules = SharedRules::of(run.spellings, listed, &fold::Prepared::rules(&folds));
         run.board.publish(listed, Some(rules), None);
     }
+    let prepared = match run.index.is_every_set() {
+        true => prepared.held(run.index).map_err(fail)?,
+        false => prepared,
+    };
+    let passed_over = prepared.product().passed_over.len();
     let parked = prepared.park().map_err(fail)?;
     if run.report.cache_stats {
         timed.push(format!(
@@ -885,6 +890,9 @@ fn table_thread<'a>(
             parked.fold_rows(),
             parked.stretches()
         ));
+        if run.index.is_every_set() {
+            timed.push(format!("[c] {token} passed_over windows={passed_over}"));
+        }
     }
     let mut folding = started.elapsed();
     run.board.give_slot();
@@ -2366,7 +2374,7 @@ mod tests {
         std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
     }
 
-    /// Every rule of the table `every-set` fires on its certificate, which can name copies no text holds together, and a certificate that belongs to another rule is a failure told in letters and sets.
+    /// Every rule of the table `every-set` fires on its certificate, a text whose copies agree on every set, and a certificate that belongs to another rule is a failure told in letters and sets.
     #[test]
     fn the_rules_of_the_table_every_set_fire_on_their_certificates() {
         let index = every_set::fixture::index_of(&every_set::fixture::busy_letters());
@@ -2434,9 +2442,13 @@ mod tests {
             copies.len() > 1
         };
         assert!(
-            certificates.iter().any(mixes),
-            "no certificate mixes copies"
+            !certificates.iter().any(mixes),
+            "a certificate mixes copies"
         );
+        assert_eq!(head["passed_over"], 0);
+        let configuration = std::fs::read_to_string(root.join("windows-default.tsv"))
+            .expect("the build wrote the windows");
+        assert!(!configuration.contains("\"passed_over\""));
 
         let place = certificates
             .iter()

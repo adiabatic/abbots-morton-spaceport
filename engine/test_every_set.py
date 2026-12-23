@@ -127,11 +127,39 @@ def test_the_one_table_answers_every_row_of_every_combination(spec, built, tmp_p
 
 
 def test_the_one_table_answers_its_own_rows(built, tmp_path):
-    """Its windows name every copy side by side, mixed ones no text holds among them, and the shipped order gives each the outcome the table gives it."""
+    """Its windows name the copies of every combination, and the shipped order gives each window the outcome the table gives it."""
     classes = head_of(built, TOKEN)["deep_classes"]
     context = "".join(f"class\t{token}\t{' '.join(members)}\n" for token, members in classes)
     walked = walk(built, tmp_path, TOKEN, shipped_rows(built), context)
     assert walked.returncode == 0, walked.stderr[:2000]
+
+
+def disagreeing(names) -> bool:
+    """Whether the letters `names` give disagree on a set, so that no text holds them together."""
+    own = {"qsTea": {"ss03", "ss05"}, "qsIt": {"ss04"}, "qsOwe": {"ss07"}}
+    states: dict[str, set[bool]] = {}
+    for name in names:
+        letter, _, on = name.partition("@")
+        for feature in own.get(letter, ()):
+            states.setdefault(feature, set()).add(feature in on.split("_"))
+    return any(len(held) > 1 for held in states.values())
+
+
+def test_no_window_and_no_certificate_mixes_the_sets(built):
+    """The table holds no window and no certificate whose letters disagree on a set, and says how many windows were left out because records conflict in them."""
+    head = head_of(built, TOKEN)
+    assert head["passed_over"] == 0
+    assert "passed_over" not in head_of(built, "ss05")
+    assert not any(map(disagreeing, head["certificates"]))
+    classes = dict(head["deep_classes"])
+    windows = 0
+    with (built / f"windows-{TOKEN}.tsv").open() as rows:
+        for line in itertools.islice(rows, 2, None):
+            cells = line.rstrip("\n").split("\t")
+            slots = [[cells[0].split(".")[0]], *(classes.get(cell, [cell]) for cell in cells[2:6])]
+            windows += 1
+            assert not any(map(disagreeing, itertools.product(*slots))), line
+    assert windows > 0
 
 
 def test_a_table_short_of_the_rules_for_one_copy_is_caught(spec, built, tmp_path):
@@ -224,7 +252,7 @@ def test_a_rule_only_a_combination_needs_is_found_missing(spec, built, tmp_path)
 
 
 def test_every_rule_of_the_one_table_fires_on_its_certificate(spec, built, tmp_path):
-    """The certificates are settled over the spec derived from the rune files, where one text can hold two copies of ·Tea."""
+    """The certificates are settled over the spec derived from the rune files, and each is a text whose copies agree on every set."""
     certificates = head_of(built, TOKEN)["certificates"]
     listed = tmp_path / "certificates.tsv"
     listed.write_text("".join("\t".join(tokens) + "\n" for tokens in certificates))

@@ -1064,6 +1064,9 @@ fn enumerate_from_seeds<'i>(
         );
     }
 
+    // The windows whose letters disagree on a set and whose records conflict: they get no row and lead to no other window.
+    let combinations = every_set::Combinations::new(index);
+    let mut passed_over: HashSet<WindowKey> = HashSet::default();
     while let Some(id) = worklist.pop() {
         if access
             .stop
@@ -1278,18 +1281,51 @@ fn enumerate_from_seeds<'i>(
                                     pending.get(row).settled()
                                 }
                                 Ok(None) => {
-                                    let trace = engine
-                                        .transition_trace(
-                                            &left,
-                                            token,
-                                            Slots::new(
-                                                right1,
-                                                right2,
-                                                traced_r3_member,
-                                                traced_r4_member.unwrap_or(EDGE),
-                                            ),
-                                        )
-                                        .map_err(error_message)?;
+                                    let trace = engine.transition_trace(
+                                        &left,
+                                        token,
+                                        Slots::new(
+                                            right1,
+                                            right2,
+                                            traced_r3_member,
+                                            traced_r4_member.unwrap_or(EDGE),
+                                        ),
+                                    );
+                                    let trace = match trace {
+                                        Ok(trace) => trace,
+                                        Err(error) => {
+                                            let fourths =
+                                                members4.clone().unwrap_or_else(|| vec![EDGE]);
+                                            let windows = admitted3.iter().flat_map(|third| {
+                                                fourths.iter().map(|fourth| (*third, *fourth))
+                                            });
+                                            let windows: Vec<(RightToken, RightToken)> =
+                                                windows.collect();
+                                            if !conflicts(&error)
+                                                || windows.iter().any(|(third, fourth)| {
+                                                    combinations.of_all([
+                                                        token, right1, right2, *third, *fourth,
+                                                    ]) != 0
+                                                })
+                                            {
+                                                return Err(error_message(error));
+                                            }
+                                            for (third, fourth) in windows {
+                                                passed_over.insert([
+                                                    input_label,
+                                                    left_label,
+                                                    right1_label,
+                                                    right2_label,
+                                                    labels.token(index, third),
+                                                    match members4 {
+                                                        Some(_) => labels.token(index, fourth),
+                                                        None => labels.intern(NA_LABEL),
+                                                    },
+                                                ]);
+                                            }
+                                            continue;
+                                        }
+                                    };
                                     let settled =
                                         settled_pool.intern(&index.collapsed(&trace.settled));
                                     let provenance = notes.intern(trace.notes);
@@ -1435,18 +1471,33 @@ fn enumerate_from_seeds<'i>(
                             }
                             Ok(Some(settled)) => settled,
                             Ok(None) => {
-                                let trace = engine
-                                    .transition_trace(
-                                        &left,
-                                        token,
-                                        Slots::new(
+                                let trace = engine.transition_trace(
+                                    &left,
+                                    token,
+                                    Slots::new(
+                                        right1,
+                                        right2,
+                                        right3.unwrap_or(EDGE),
+                                        right4.unwrap_or(EDGE),
+                                    ),
+                                );
+                                let trace = match trace {
+                                    Ok(trace) => trace,
+                                    Err(error) => {
+                                        let window = [
+                                            token,
                                             right1,
                                             right2,
                                             right3.unwrap_or(EDGE),
                                             right4.unwrap_or(EDGE),
-                                        ),
-                                    )
-                                    .map_err(error_message)?;
+                                        ];
+                                        if !conflicts(&error) || combinations.of_all(window) != 0 {
+                                            return Err(error_message(error));
+                                        }
+                                        passed_over.insert(window_key);
+                                        continue;
+                                    }
+                                };
                                 let settled = settled_pool.intern(&index.collapsed(&trace.settled));
                                 let row = LogRow::new(
                                     slots,
@@ -1744,6 +1795,7 @@ fn enumerate_from_seeds<'i>(
         cells,
         settled_records: settled_table,
         notes: notes.into_table(),
+        passed_over: passed_over.into_iter().collect(),
     };
     if let Some(deriver) = deriver.as_mut() {
         let mut check = DeepPartitionCheck {
@@ -1869,6 +1921,14 @@ fn boundary_left_label(kind: TokenKind) -> &'static str {
     }
 }
 
+/// Whether the settlement refused a window because records conflict in it.
+fn conflicts(error: &SettleError) -> bool {
+    matches!(
+        error,
+        SettleError::Incomparable(_) | SettleError::Ambiguous(_)
+    )
+}
+
 /// A settlement error as a one-line message. Every fixpoint error is a plain string, because the subcommand reports any of them by printing it to stderr and exiting with status 1.
 fn error_message(error: SettleError) -> String {
     error.to_string()
@@ -1906,7 +1966,7 @@ fn left_state_text(index: &SpecIndex, settled: Option<&Settled>) -> String {
 /// The label of one deep-slot member set: the bare letter for a class of one, and otherwise a content-addressed id, which is recorded in the class map the first time it appears.
 ///
 /// A class of one gets no id. Downstream expansion reads a bare label as itself, so an id would only add a map entry and show consumers a `#C` token for a slot that names one letter.
-fn deep_label(
+pub(crate) fn deep_label(
     classes: &mut Vec<(String, Vec<String>)>,
     named: &mut HashSet<String>,
     members: Vec<String>,
