@@ -1,6 +1,6 @@
 //! The sweep driver, `ams-sweep sweep-run <request> [--lifeline=<path>] [--plan]`: everything around the `sweep-font` units ([`crate::sweep`]) of gate:conform's per-edit sweep (`run_build_gates.run_font_conformance`) and of `make conform-deep` in both its modes (`deep_sweep.run_sweep`, `run_targeted`). It cuts the units, runs them `jobs` at a time, each one `sweep-font` process of this executable, merges their results per configuration and across, checks the text counts, writes the summary and answers the summary and the peaks. It exits 0 for a run whose units diverged as for a clean one: only the answer's `summary.pass` says whether the font passed. `engine/tools/sweep_run_exec.py` writes the request and reads the answer, and `tests/sweep_run.rs` holds whole runs over the mini build to goldens.
 //!
-//! **The request**, one JSON object read from a file or from standard input for `-`, with exactly these fields: `format` ([`REQUEST_FORMAT`]); `driver`, `conform` for gate:conform's sweep or `deep` for `make conform-deep`'s, which names the sweep in the count check's message and allows the deep sweep's fields; `spec`, the `ams-spec/1` dump every unit reads; `facts`, the facts file `ams-build sweep-facts` wrote for the font, whose `alphabet` the units are cut over; `font`, the font's path as the summary's `font` writes it; `summary`, where the summary is written; `jobs`, at least one; `memo_windows`, null or the window ceiling each walk releases its memos at; `settlement_flags`, the flags `kernel_exec.settlement_flags` writes, each passed to every unit; `report_seconds`, null or the interval of the deep sweep's progress report ([`crate::sweep_report`]); `relink_lock`, the relink lock `sweep_binary.LOCK_PATH` names, held shared around each unit's spawn as `sweep_binary.spawn` holds it, never across a wait; `unit_program`, null for this executable or another program each unit runs, which takes `sweep-font`'s arguments and answers as it does (the tests' stand-ins); `configs`, the configurations the sweep covers in `conform.swept_configs` order, settlement, overlay, cosmetic and combined, each `{name, roster, features, settle_features, cosmetic, overlay}`: its name, the roster it is listed in (`settlement`, `overlay`, `cosmetic` or `combined`), its features and its settlement features as `sweep_run_exec.settle_features` gives them, sorted, and whether it is a cosmetic configuration (its features differ from its settlement features) and whether the isolated overlay is active under it, which decide its units' arguments ([`unit_arguments`]); `overlay_max_length`, `cosmetic_max_length` and `combined_max_length`, `conform`'s constants; and `texts`, the mode: `{"kind": "exhaustive", "max_length": N, "triggers": {config: [[code point, …], …]}}`, every text up to `N` symbols, a settlement or combined configuration listed in `triggers` shaping only the texts that hold a letter of each of its groups, and a combined configuration no text longer than `combined_max_length`, or, for `deep` alone, `{"kind": "targeted", "build": <directory>, "unit_texts": N}`, the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build` and cut into units of at least `N` texts ([`crate::sweep_targeted`]). `conform` takes no triggers but a combined configuration's, no window ceiling and no report.
+//! **The request**, one JSON object read from a file or from standard input for `-`, with exactly these fields: `format` ([`REQUEST_FORMAT`]); `driver`, `conform` for gate:conform's sweep or `deep` for `make conform-deep`'s, which names the sweep in the count check's message and allows the deep sweep's fields; `spec`, the `ams-spec/1` dump every unit reads; `facts`, the facts file `ams-build sweep-facts` wrote for the font, whose `alphabet` the units are cut over; `font`, the font's path as the summary's `font` writes it; `summary`, where the summary is written; `jobs`, at least one; `memo_windows`, null or the window ceiling each walk releases its memos at; `settlement_flags`, the flags `kernel_exec.settlement_flags` writes, each passed to every unit; `report_seconds`, null or the interval of the deep sweep's progress report ([`crate::sweep_report`]); `relink_lock`, the relink lock `sweep_binary.LOCK_PATH` names, held shared around each unit's spawn as `sweep_binary.spawn` holds it, never across a wait; `unit_program`, null for this executable or another program each unit runs, which takes `sweep-font`'s arguments and answers as it does (the tests' stand-ins); `configs`, the configurations the sweep covers in `conform.swept_configs` order, settlement, overlay, cosmetic and combined, each `{name, roster, features, settle_features, cosmetic, overlay}`: its name, the roster it is listed in (`settlement`, `overlay`, `cosmetic` or `combined`), its features and its settlement features as `sweep_run_exec.settle_features` gives them, sorted, and whether it is a cosmetic configuration (its features differ from its settlement features) and whether the isolated overlay is active under it, which decide its units' arguments ([`unit_arguments`]); `overlay_max_length`, `cosmetic_max_length` and `combined_max_length`, `conform`'s constants; and `texts`, the mode: `{"kind": "exhaustive", "max_length": N, "triggers": {config: [[code point, …], …]}}`, every text up to `N` symbols, a settlement or combined configuration listed in `triggers` shaping only the texts that hold a letter of each of its groups, and a combined configuration no text longer than `combined_max_length`, or, for `deep` alone, `{"kind": "targeted", "build": <directory>, "unit_texts": N}`, the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build` and cut into units of at least `N` texts ([`crate::sweep_targeted`]), with `"every_set": true` beside them where the build ships the table for every combination of the stylistic sets, whose rules alone then give the texts, to the combined configurations too. `conform` takes no triggers but a combined configuration's, no window ceiling and no report.
 //!
 //! **The units** are [`sweep_units`]' for the exhaustive mode: each overlay configuration whole, then each cosmetic configuration whole, then one unit per settlement configuration and symbol, of the texts that end in that symbol, and each combined configuration whole, largest first and otherwise in configuration and then alphabet order; and [`crate::sweep_targeted`]'s for the targeted mode. A unit's arguments are [`unit_arguments`]', with `--progress` and, last, `--lifeline=` naming the read end of the units' lifeline ([`crate::sweep_proc::UnitLifeline`]); a cosmetic configuration given a last symbol, triggers or texts, and an overlay configuration given triggers or texts, are refused before any unit starts. A targeted unit's texts are spelled on its thread and written to its standard input.
 //!
@@ -158,6 +158,7 @@ pub enum Texts {
     },
     Targeted {
         build: PathBuf,
+        every_set: bool,
         unit_texts: u64,
     },
 }
@@ -427,8 +428,17 @@ pub fn parse_request(source: &str) -> Result<Request, String> {
             }
         }
         Some("targeted") => {
-            let mode = record(mode, "texts", &["kind", "build", "unit_texts"])?;
+            let mut fields = vec!["kind", "build", "unit_texts"];
+            let every_set = mode.get("every_set");
+            if every_set.is_some() {
+                fields.push("every_set");
+            }
+            if every_set.is_some_and(|asked| *asked != Value::Bool(true)) {
+                return Err("texts.every_set is there and is not true".to_owned());
+            }
+            let mode = record(mode, "texts", &fields)?;
             Texts::Targeted {
+                every_set: every_set.is_some(),
                 build: PathBuf::from(text(&mode["build"], "texts.build")?),
                 unit_texts: count(&mode["unit_texts"], "texts.unit_texts")?,
             }
@@ -776,18 +786,26 @@ pub fn cut(request: &Request, stopped: &AtomicBool) -> Result<Work, String> {
             sweep_units(request, &alphabet, *max_length, triggers)?,
             None,
         ),
-        Texts::Targeted { build, unit_texts } => {
-            let settlement: Vec<(usize, String)> = request
+        Texts::Targeted {
+            build,
+            every_set,
+            unit_texts,
+        } => {
+            let covered: Vec<(usize, String)> = request
                 .configs
                 .iter()
                 .enumerate()
-                .filter(|(_, config)| config.roster == Roster::Settlement)
+                .filter(|(_, config)| {
+                    config.roster == Roster::Settlement
+                        || (*every_set && config.roster == Roster::Combined)
+                })
                 .map(|(at, config)| (at, config.name.clone()))
                 .collect();
-            let names: Vec<String> = settlement.iter().map(|(_, name)| name.clone()).collect();
+            let names: Vec<String> = covered.iter().map(|(_, name)| name.clone()).collect();
             let plan = sweep_targeted::plan(
                 build,
                 &names,
+                *every_set,
                 &alphabet,
                 &request.spec,
                 *unit_texts,
@@ -797,7 +815,7 @@ pub fn cut(request: &Request, stopped: &AtomicBool) -> Result<Work, String> {
                 .slices
                 .iter()
                 .map(|slice| Unit {
-                    config: settlement[slice.config].0,
+                    config: covered[slice.config].0,
                     last: None,
                     texts: slice.texts,
                     triggers: Vec::new(),
@@ -1987,7 +2005,12 @@ fn summarize(
         Texts::Targeted { .. } => None,
     };
     for (at, config) in request.configs.iter().enumerate() {
-        if expected.is_none() && config.roster != Roster::Settlement {
+        let planned = work
+            .targeted
+            .iter()
+            .flat_map(|plan| &plan.configs)
+            .find(|texts| texts.config == config.name);
+        if expected.is_none() && planned.is_none() {
             continue;
         }
         let units: Vec<(String, &ConfigResult)> = work
@@ -2005,7 +2028,7 @@ fn summarize(
             })
             .collect::<Result<_, String>>()?;
         let result = merge_unit_results(&config.name, &units)?;
-        match (&expected, &work.targeted) {
+        match (&expected, planned) {
             (Some(expected), _) => {
                 if result.sequences != expected[at] {
                     let groups = match &request.texts {
@@ -2023,12 +2046,8 @@ fn summarize(
                     ));
                 }
             }
-            (None, Some(plan)) => {
-                let planned = plan
-                    .configs
-                    .iter()
-                    .find(|texts| texts.config == config.name)
-                    .map_or(0, |texts| texts.texts);
+            (None, Some(texts)) => {
+                let planned = texts.texts;
                 if result.sequences != planned {
                     return Err(format!(
                         "{label}[{}]: its targeted units shaped {} texts, not the {planned} planned for it",
@@ -2977,10 +2996,30 @@ mod tests {
         assert!(matches!(
             parse_request(&targeted).expect("a targeted request").texts,
             Texts::Targeted {
+                every_set: false,
                 unit_texts: 65_536,
                 ..
             }
         ));
+        let asked = |value: &str| {
+            parse_request(&request_text(
+                &format!(
+                    r#"{{"kind": "targeted", "build": "/b", "unit_texts": 65536, "every_set": {value}}}"#
+                ),
+                "",
+            ))
+        };
+        assert!(matches!(
+            asked("true").expect("a targeted request").texts,
+            Texts::Targeted {
+                every_set: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            asked("false").err().as_deref(),
+            Some("texts.every_set is there and is not true")
+        );
         let mut cosmetic = request(&exhaustive(3, r#"{"ss03": [[97]]}"#));
         cosmetic.configs[1].cosmetic = true;
         let unit = Unit {

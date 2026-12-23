@@ -28,7 +28,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import IO, cast
 
-from engine.pipeline import conform, kernel_exec
+from engine.pipeline import conform, every_set, kernel_exec
 from engine.pipeline.labels import features_for_config
 from engine.pipeline.model import (
     ResolvedSpec,
@@ -181,8 +181,13 @@ def plan_texts(planned: Mapping, configs: Sequence[str]) -> dict[str, int]:
 
 
 def targeted_texts(build: Path, unit_texts: int) -> dict:
-    """The targeted mode: the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build`, cut into units of at least `unit_texts` texts (`deep_sweep.TARGETED_UNIT_TEXTS`)."""
-    return {"kind": "targeted", "build": str(build), "unit_texts": unit_texts}
+    """The targeted mode: the `settle:bk1-la4` rules' texts read from the settlement tables' heads in `build`, or from the head of `every-set` alone where a build ships that table (`every_set.field`), cut into units of at least `unit_texts` texts (`deep_sweep.TARGETED_UNIT_TEXTS`)."""
+    return {
+        "kind": "targeted",
+        "build": str(build),
+        "unit_texts": unit_texts,
+        **every_set.field(conform.SETTLEMENT_CONFIGS),
+    }
 
 
 @contextmanager

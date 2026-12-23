@@ -20,6 +20,8 @@ A green run also refreshes gate:conform's green record, when the per-edit sweep'
 
 `--targeted` runs the same per-text checks over the texts the `settle:bk1-la4` rules give instead of over every text up to a maximum length. Such a rule reads one glyph before its input and four after it (`targeted_rule`), so it can match only a run of at least six glyphs, and no text at the sweep's default maximum length reaches one. For each such rule in each settlement configuration's table the mode shapes its certificate, the token stream the crate built to make it fire (`table.DecisionTable.certificates`, which otherwise only the witness stage settles), and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each alphabet symbol, so the backtrack letter's own left varies too. The driver reads the rules and certificates from the settlement tables' heads, spells the texts, deduplicates each configuration's and cuts them into units of at least TARGETED_UNIT_TEXTS texts (`engine/sweep-rs/src/sweep_targeted.rs`), and runs each as it runs a settlement unit: one `ams-sweep sweep-font` process over the unit's texts, handed to it on its standard input in sweep order, its walk's horizon the unit's longest text. The walk keeps and releases its memos as a settlement unit's does, so DEEP_SWEEP_MEMO_WINDOWS bounds a unit and `settlement_unit_bytes` prices it, and the run reports per configuration how many of these rules' certificates it shaped. It is targeted, not exhaustive: it misses a fault that appears only where these rules meet other rules in contexts the enumeration does not produce, and it places no ZWNJ where no context class names one. The plan must count, for every settlement configuration in order, the `settle:bk1-la4` rules this tool counted in the heads it keyed the run on (`targeted_key`), and the answer the rules, guards and texts the plan counted, or the run stops with the mismatch and records nothing. Its green record (`cycle_paths.TARGETED_SWEEP_GREEN`) is keyed on `targeted_lines`, and `--targeted --status` asks whether it is due (`targeted_status`). It runs on demand: the artifact cycle neither runs nor reports it, and a green targeted run refreshes no other record.
 
+Where a build ships the table `every-set` (`every_set.asked`), the font's rules are that table's, so the targeted mode takes its `settle:bk1-la4` rules in place of the settlement configurations' (`targeted_tables`) and shapes their texts under every combination of the stylistic sets (`targeted_configs`). A rule of that table names each letter it reads after its backtrack with that letter's sets, so it gives a combination only the texts of the letters the combination's sets pick, and a rule that asks for one set both on and off matches no text and gives none. A combination shapes only the texts in which each of its sets changes a letter, since any other text settles and shapes as it does under fewer sets, where it is shaped too.
+
 Run as: uv run python -m engine.tools.deep_sweep, or through `make conform-deep`.
 
 """
@@ -44,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from engine.pipeline import conform, fingerprint, kern, run_build, table
+from engine.pipeline import conform, every_set, fingerprint, kern, run_build, table
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.table import DecisionTable, Rule
 from engine.tools import (
@@ -418,9 +420,20 @@ def targeted_rule(rule: Rule) -> bool:
     return rule.backtrack is not None and rule.look4 is not None
 
 
+def targeted_tables() -> tuple[str, ...]:
+    """The tables whose `settle:bk1-la4` rules the targeted mode takes: the one the font's rules come from, `every-set`, where a build ships it (`every_set.asked`), and otherwise each settlement configuration's."""
+    return (every_set.TABLE,) if every_set.asked(conform.SETTLEMENT_CONFIGS) else conform.SETTLEMENT_CONFIGS
+
+
+def targeted_configs(spec: ResolvedSpec) -> tuple[str, ...]:
+    """The configurations the targeted mode shapes texts under: the settlement configurations, and every other combination of the stylistic sets (`conform.combined_configs`) where the rules are `every-set`'s, in the order the driver's request lists them."""
+    combined = conform.combined_configs(spec) if every_set.asked(conform.SETTLEMENT_CONFIGS) else ()
+    return (*conform.SETTLEMENT_CONFIGS, *combined)
+
+
 @dataclass(frozen=True)
 class TargetedPlan:
-    """What the targeted mode settles before it starts any unit, from the driver's plan over the tables' heads (`sweep_run_exec.plan`): the spec, how many units the driver cuts, each settlement configuration's `settle:bk1-la4` rules, those whose certificate is a guard certificate shaped under the configuration it names, and texts, and the window ceiling each unit's walk releases its memos at (`sweep_memo_windows`). The answer must count the same (`counts`)."""
+    """What the targeted mode settles before it starts any unit, from the driver's plan over the tables' heads (`sweep_run_exec.plan`): the spec, how many units the driver cuts, the `settle:bk1-la4` rules of each configuration's table (all of `every-set`'s for each, where the rules are that table's), those whose certificate is a guard certificate shaped under the configuration it names, and texts, and the window ceiling each unit's walk releases its memos at (`sweep_memo_windows`). The answer must count the same (`counts`)."""
 
     spec: ResolvedSpec
     units: int
@@ -430,7 +443,7 @@ class TargetedPlan:
     memo_windows: int
 
     def counts(self) -> dict[str, dict[str, int]]:
-        """Each settlement configuration's rules, guards and texts, as the answer's `targeted` counts them."""
+        """Each configuration's rules, guards and texts, as the answer's `targeted` counts them."""
         return {
             config: {"rules": self.rules[config], "guards": self.guards[config], "texts": self.texts[config]}
             for config in self.rules
@@ -453,7 +466,9 @@ def _driven(call: Callable[[], _Driven], what: str = "the sweep") -> _Driven:
 
 
 def plan_targeted(inputs: SweepInputs, memo_windows: int, rules: Mapping[str, int]) -> TargetedPlan:
-    """Ask the driver for the targeted mode's plan over the stamped tables' heads in engine/out/build, each unit walked under the window ceiling `memo_windows`. Raises `sweep_binary.SweepRunError` for a plan that counts other configurations than the settlement ones, in order, other texts for a configuration than its targeted counts give, or other rules than `rules`, the counts of the heads the run is keyed on (`targeted_key`)."""
+    """Ask the driver for the targeted mode's plan over the stamped tables' heads in engine/out/build, each unit walked under the window ceiling `memo_windows`. Raises `sweep_binary.SweepRunError` for a plan that counts other configurations than `targeted_configs`, in order, other texts for a configuration than its targeted counts give, or other rules than `rules`, the count of each of `targeted_tables`' heads, which the run is keyed on (`targeted_key`)."""
+    configs = targeted_configs(inputs.spec)
+    read = {config: rules[every_set.TABLE if every_set.TABLE in rules else config] for config in configs}
     planned = sweep_run_exec.plan(
         _request(
             inputs,
@@ -464,18 +479,18 @@ def plan_targeted(inputs: SweepInputs, memo_windows: int, rules: Mapping[str, in
             REPORT_SECONDS_DEFAULT,
         )
     )
-    texts = sweep_run_exec.plan_texts(planned, conform.SETTLEMENT_CONFIGS)
+    texts = sweep_run_exec.plan_texts(planned, configs)
     counts = planned["targeted"] or {}
-    if list(counts) != list(conform.SETTLEMENT_CONFIGS):
+    if list(counts) != list(configs):
         raise sweep_binary.SweepRunError(
             f"sweep-run planned other than it was asked to: targeted counts for {list(counts)}"
         )
     plan = TargetedPlan(
         spec=inputs.spec,
         units=len(planned["units"]),
-        rules={config: counts[config]["rules"] for config in conform.SETTLEMENT_CONFIGS},
-        guards={config: counts[config]["guards"] for config in conform.SETTLEMENT_CONFIGS},
-        texts={config: counts[config]["texts"] for config in conform.SETTLEMENT_CONFIGS},
+        rules={config: counts[config]["rules"] for config in configs},
+        guards={config: counts[config]["guards"] for config in configs},
+        texts={config: counts[config]["texts"] for config in configs},
         memo_windows=memo_windows,
     )
     wrong = [
@@ -484,11 +499,7 @@ def plan_targeted(inputs: SweepInputs, memo_windows: int, rules: Mapping[str, in
             if plan.texts == texts
             else [f"the targeted texts {plan.texts} against the configurations' {texts}"]
         ),
-        *(
-            []
-            if plan.rules == dict(rules)
-            else [f"the rules {plan.rules}, not the {dict(rules)} in the heads"]
-        ),
+        *([] if plan.rules == read else [f"the rules {plan.rules}, not the {read} in the heads"]),
     ]
     if wrong:
         raise sweep_binary.SweepRunError(f"sweep-run planned other than it was asked to: {'; '.join(wrong)}")
@@ -528,19 +539,19 @@ def targeted_rules_digest(decision: DecisionTable) -> str:
 
 
 def targeted_key(root: Path = ROOT) -> tuple[list[str], dict[str, int]] | None:
-    """Return the targeted mode's record key lines and, from the same reads, how many `settle:bk1-la4` rules each settlement configuration's table head holds, which the driver's plan must count (`plan_targeted`). The lines are the deep sweep's (`deep_sweep_skip_lines`) and one `settle:bk1-la4[<config>]` line per settlement configuration with `targeted_rules_digest` over the table head its build left, read from its head file through its windows head (`table.read_windows_head`). A rune edit that changes a settle:bk1-la4 rule or its certificate therefore makes the mode due, as does a change in the deep sweep's lines, and a rune edit that changes none leaves it current. None when there is no behavior-class sidecar or a head or head file is missing, unreadable or not what its head records."""
+    """Return the targeted mode's record key lines and, from the same reads, how many `settle:bk1-la4` rules the head of each of `targeted_tables` holds, which the driver's plan must count (`plan_targeted`). The lines are the deep sweep's (`deep_sweep_skip_lines`) and one `settle:bk1-la4[<table>]` line per table with `targeted_rules_digest` over the table head its build left, read from its head file through its windows head (`table.read_windows_head`). A rune edit that changes a settle:bk1-la4 rule or its certificate therefore makes the mode due, as does a change in the deep sweep's lines, and a rune edit that changes none leaves it current. None when there is no behavior-class sidecar or a head or head file is missing, unreadable or not what its head records."""
     lines = deep_sweep_skip_lines(root)
     if lines is None:
         return None
     out_dir = root / "engine" / "out" / "build"
     rules: dict[str, int] = {}
-    for config in conform.SETTLEMENT_CONFIGS:
+    for name in targeted_tables():
         try:
-            _stamp, decision = table.read_windows_head(out_dir, config)
+            _stamp, decision = table.read_windows_head(out_dir, name)
         except OSError, ValueError:
             return None
-        lines.append(f"{TARGETED_CLASS}[{config}]\t{targeted_rules_digest(decision)}")
-        rules[config] = sum(1 for rule in decision.rules if targeted_rule(rule))
+        lines.append(f"{TARGETED_CLASS}[{name}]\t{targeted_rules_digest(decision)}")
+        rules[name] = sum(1 for rule in decision.rules if targeted_rule(rule))
     return lines, rules
 
 
@@ -589,10 +600,15 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
         )
         counts = "; ".join(
             f"{config} {console.fmt_count(plan.rules[config])} rules, {console.fmt_count(plan.texts[config])} texts"
-            for config in conform.SETTLEMENT_CONFIGS
+            for config in plan.rules
+        )
+        scope = (
+            f"over every combination of the stylistic sets, each combination the texts that hold a letter of each of its sets, by the rules of the one table {every_set.TABLE}"
+            if every_set.TABLE in rules
+            else "over every settlement configuration"
         )
         print(
-            f"deep sweep: targeted at the {TARGETED_CLASS} rules, every rule's certificate and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each of the {len(conform.spec_alphabet(plan.spec))} symbols, over every settlement configuration ({counts}) at {jobs} jobs {source}, one ams-sweep process per unit, {plan.units} units of at least {console.fmt_count(TARGETED_UNIT_TEXTS)} texts but each configuration's last; "
+            f"deep sweep: targeted at the {TARGETED_CLASS} rules, every rule's certificate and every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, alone and after each of the {len(conform.spec_alphabet(plan.spec))} symbols, {scope} ({counts}) at {jobs} jobs {source}, one ams-sweep process per unit, {plan.units} units of at least {console.fmt_count(TARGETED_UNIT_TEXTS)} texts but each configuration's last; "
             f"a unit's walk releases its memos before they pass {plan.memo_windows} windows, so it is priced at {peak_rss.format_gb(settlement_bytes)} GB, {DEEP_SWEEP_WINDOW_BYTES} bytes a window beside {peak_rss.format_gb(DEEP_SWEEP_UNIT_BYTES)} GB; "
             f"{sweep_width_derivation(settlement_bytes, plan.units)}; a progress report every {console.fmt_duration(report_every)}",
             flush=True,
@@ -611,7 +627,7 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
     summary, peaks = answer.deep_summary(), answer.peaks
     print(json.dumps(summary, indent=2))
     shaped = summary.get("sequences_by_config", {})
-    for config in conform.SETTLEMENT_CONFIGS:
+    for config in plan.rules:
         guarded = plan.guards[config]
         under = f" ({guarded} of them under the configuration their guard names)" if guarded else ""
         peak = (
@@ -619,8 +635,14 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
             if config in peaks
             else ""
         )
+        count = f"{console.fmt_count(plan.rules[config])} {TARGETED_CLASS} rules"
+        certificates = (
+            f"the certificates of {every_set.TABLE}'s {count} that its sets pick"
+            if every_set.TABLE in rules
+            else f"the certificates of its {count}"
+        )
         print(
-            f"deep sweep[{config}]: targeted, {console.fmt_count(shaped.get(config, 0))} texts, the certificates of its {console.fmt_count(plan.rules[config])} {TARGETED_CLASS} rules among them{under}{peak}",
+            f"deep sweep[{config}]: targeted, {console.fmt_count(shaped.get(config, 0))} texts, {certificates} among them{under}{peak}",
             flush=True,
         )
     print(f"[t] {TARGETED_CHECK} {elapsed:.1f}s", flush=True)
@@ -641,7 +663,7 @@ def run_targeted_mode(args: argparse.Namespace, argv: list[str] | None) -> int:
         elapsed_s=elapsed,
         peak_rss_bytes=peak_rss.peak_rss_children_bytes(),
         worker_peak_footprint_bytes=peaks,
-        worker_estimate_bytes={config: settlement_bytes for config in conform.SETTLEMENT_CONFIGS},
+        worker_estimate_bytes={config: settlement_bytes for config in plan.rules},
     )
     if not green:
         clear_contradicted_green(cycle_paths.TARGETED_SWEEP_GREEN, key)

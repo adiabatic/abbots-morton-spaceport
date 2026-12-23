@@ -4,6 +4,8 @@
 //!
 //! **The texts.** For each such rule of each settlement configuration, its certificate is spelled under its own configuration, or a guard certificate ([`GUARD_MARKER`] and a configuration) under the configuration it names, and its contexts are every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, a family being the letters of the rune a label names before its first `.` or `@`, or a boundary label's character ([`crate::spelling::Spelling`]). A configuration's bases are its contexts and the certificates shaped under it, ordered by length and then by rank over the alphabet, the order the exhaustive sweep walks texts in. Each base gives a group: itself, unless an earlier group already holds it, and when it is a context, itself after each alphabet symbol. The groups keep no record of the texts placed: a base is already placed exactly when its text less its first symbol is a context, since that context's group, earlier in the order, holds the base as one of its variants, and no variant is ever placed twice, since a variant is one symbol longer than its base and every base of that length comes later. So a configuration is held as its bases alone, a few hundred thousand on the live tables, where its texts number in the millions.
 //!
+//! **The table for every combination.** Where a build ships the table `every-set` ([`EVERY_SET`]), the font's rules are that table's, so the plan reads its head alone and gives its rules' texts to every configuration of the request, the combinations of stylistic sets among them, which must hold every combination the spec has. A label of that table after the rule's backtrack names a letter with the sets it is under, `qsTea@ss05` for ·Tea with ss05 on and `qsTea` for ·Tea with none of its sets on ([`ams_kernel::every_set`]), and a rule gives a configuration the texts of the labels that the configuration's sets pick ([`Letter::under`]): none, where its slots ask for one set both on and off, as a row that matches no text does. A settled letter keeps no sets in its name, so a backtrack label is every configuration's. A set no letter of a text reads changes nothing in it, so a configuration shapes only the texts that each of its sets has a letter in; the same text under fewer sets is another configuration's. So a context without a letter of one of its configuration's sets is shaped only after the symbols that read every set it leaves out ([`Reads::before`]). A certificate is shaped under each configuration whose sets pick its letters and all have a letter in it. The table has no guard certificate, since no other configuration's windows are in it. Each configuration counts all of the table's rules.
+//!
 //! **The units.** Each configuration's groups, in order, are cut into units of at least the request's unit size, its last unit holding the rest, so a context's variants share one walk; a unit is a run of bases ([`Slice`]), and its texts are spelled, in sweep order, only when the unit is about to start ([`texts_input`]), in the form a unit reads on its standard input ([`crate::sweep::TextList`]), the one `sweep_exec._texts_input` writes for `shape`.
 
 use std::collections::{HashMap, HashSet};
@@ -11,23 +13,35 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ams_kernel::certificate::GUARD_MARKER;
+use ams_kernel::every_set;
+use ams_kernel::index::SpecIndex;
 
 use crate::spelling::Spelling;
 use crate::windows;
 
-/// One base: its text as alphabet positions, whether it is a context, and whether its group holds it.
+/// The table a build ships for every combination of the stylistic sets, as its files name it.
+pub const EVERY_SET: &str = "every-set";
+
+/// The stylistic sets of a configuration or a letter, a bit each in [`Reads::sets`]' order.
+type Sets = u32;
+
+/// The set a configuration names and no letter reads, so no text is shaped under it.
+const UNREAD: Sets = 1 << 31;
+
+/// One base: its text as alphabet positions, the symbols it is shaped after when it is a context (an index into [`ConfigTexts::before`]), and whether its group holds it.
 #[derive(Clone, Debug)]
 struct Base {
     symbols: Box<[u8]>,
-    context: bool,
+    before: Option<usize>,
     fresh: bool,
 }
 
-/// One configuration's targeted texts: its bases in sweep order, its own `settle:bk1-la4` rules, those among them whose certificate is a guard's, and its texts in all.
+/// One configuration's targeted texts: its bases in sweep order, the lists of symbols its contexts are shaped after, the `settle:bk1-la4` rules of its table, those among them whose certificate is a guard's, and its texts in all.
 #[derive(Clone, Debug)]
 pub struct ConfigTexts {
     pub config: String,
     bases: Vec<Base>,
+    before: Vec<Box<[u8]>>,
     pub rules: u64,
     pub guards: u64,
     pub texts: u64,
@@ -42,7 +56,7 @@ pub struct Slice {
     pub texts: u64,
 }
 
-/// The targeted mode's plan: each settlement configuration's texts, in the request's order, the alphabet, and the units.
+/// The targeted mode's plan: each configuration's texts, in the request's order, the alphabet, and the units.
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub configs: Vec<ConfigTexts>,
@@ -63,10 +77,123 @@ struct HeadRules {
     certificates: Vec<Vec<String>>,
 }
 
-/// Plans the targeted mode, as the module docstring says, over the heads in `build` for the settlement configurations `configs`, the alphabet `alphabet` and the spec dump at `spec`, cutting units of at least `unit_texts` texts. `stopped` is read between configurations, so a stop signal is not held up by the whole plan.
+/// What a label or a certificate's token stands for in a text: its symbols, the sets that change its letter, and which of them are on in it. A letter no set changes, a boundary and a settled letter have none.
+#[derive(Clone, Debug)]
+struct Letter {
+    symbols: Box<[u8]>,
+    own: Sets,
+    on: Sets,
+}
+
+impl Letter {
+    /// Whether a text under the sets `config` can hold it.
+    fn under(&self, config: Sets) -> bool {
+        config & self.own == self.on
+    }
+}
+
+/// Which sets each letter of the alphabet reads: a letter with a copy for a set, or a component of a ligature with one, as a text names a ligature through its components.
+struct Reads {
+    sets: Vec<String>,
+    symbols: Vec<Sets>,
+    /// Each name the table gives a letter that a set changes, with that letter's rune, its sets and the ones on.
+    copies: HashMap<String, (String, Sets, Sets)>,
+}
+
+impl Reads {
+    /// What the letters of `index`'s spec read, spelled by `spelling` over the alphabet's `positions`.
+    fn of(
+        index: &SpecIndex,
+        spelling: &Spelling,
+        positions: &HashMap<u32, u8>,
+    ) -> Result<Self, String> {
+        let mut sets: Vec<String> = every_set::sets_of(index)
+            .into_iter()
+            .map(|set| index.resolve(set).to_owned())
+            .collect();
+        sets.sort_unstable();
+        if sets.len() >= 31 {
+            return Err(format!(
+                "{} stylistic sets change a letter, more than a targeted plan holds",
+                sets.len()
+            ));
+        }
+        let mut symbols = vec![0; positions.len()];
+        let mut copies = HashMap::new();
+        for (rune, own) in every_set::marker_features(index) {
+            let rune = index.resolve(rune).to_owned();
+            let names: Vec<&str> = own.iter().map(|set| index.resolve(*set)).collect();
+            let bits: Vec<Sets> = names
+                .iter()
+                .map(|name| {
+                    sets.iter()
+                        .position(|set| set == name)
+                        .map_or(0, |at| 1 << at)
+                })
+                .collect();
+            let all = bits.iter().fold(0, |all, bit| all | bit);
+            for codepoint in spelling.spell(std::slice::from_ref(&rune))? {
+                if let Some(at) = positions.get(&codepoint) {
+                    symbols[usize::from(*at)] |= all;
+                }
+            }
+            for chosen in 0u32..1 << names.len() {
+                let on: Vec<usize> = (0..names.len())
+                    .filter(|at| chosen & (1 << at) != 0)
+                    .collect();
+                let label: Vec<&str> = on.iter().map(|at| names[*at]).collect();
+                copies.insert(
+                    every_set::copy_label(&rune, &label),
+                    (
+                        rune.clone(),
+                        all,
+                        on.iter().fold(0, |state, at| state | bits[*at]),
+                    ),
+                );
+            }
+        }
+        Ok(Self {
+            sets,
+            symbols,
+            copies,
+        })
+    }
+
+    /// The sets a configuration's name says are on, one no letter reads as [`UNREAD`].
+    fn config(&self, name: &str) -> Sets {
+        if name == ams_kernel::stream::DEFAULT_CONFIG {
+            return 0;
+        }
+        name.split('+').fold(0, |on, set| {
+            on | self
+                .sets
+                .iter()
+                .position(|known| known == set)
+                .map_or(UNREAD, |at| 1 << at)
+        })
+    }
+
+    /// The sets of `config` that no letter of `text` reads.
+    fn missing(&self, config: Sets, text: &[u8]) -> Sets {
+        text.iter()
+            .fold(config, |left, at| left & !self.symbols[usize::from(*at)])
+    }
+
+    /// The symbols that read every one of `missing`, every symbol when none is.
+    fn before(&self, missing: Sets) -> Box<[u8]> {
+        (0u8..=u8::MAX)
+            .zip(&self.symbols)
+            .filter(|(_, reads)| *reads & missing == missing)
+            .map(|(at, _)| at)
+            .collect()
+    }
+}
+
+/// Plans the targeted mode, as the module docstring says, over the heads in `build` for the configurations `configs`, from the table [`EVERY_SET`] where `every` says a build ships it and otherwise from each settlement configuration's own, the alphabet `alphabet` and the spec dump at `spec`, cutting units of at least `unit_texts` texts. `stopped` is read between configurations, so a stop signal is not held up by the whole plan.
 pub fn plan(
     build: &Path,
     configs: &[String],
+    every: bool,
     alphabet: &[u32],
     spec: &str,
     unit_texts: u64,
@@ -84,10 +211,17 @@ pub fn plan(
         .map(|(codepoint, position)| (*codepoint, position))
         .collect();
     let text = crate::read_input(spec)?;
-    let spelling = Spelling::of(
-        &ams_kernel::parse::parse_spec(&text).map_err(|error| format!("{spec}: {error}"))?,
-    );
+    let parsed =
+        ams_kernel::parse::parse_spec(&text).map_err(|error| format!("{spec}: {error}"))?;
     drop(text);
+    let spelling = Spelling::of(&parsed);
+    if every {
+        let index = SpecIndex::new(parsed);
+        return plan_every_set(
+            build, configs, alphabet, &positions, &spelling, &index, unit_texts, stopped,
+        );
+    }
+    drop(parsed);
     let place = |codepoints: &[u32], what: &dyn Fn() -> String| -> Result<Box<[u8]>, String> {
         codepoints
             .iter()
@@ -175,73 +309,175 @@ pub fn plan(
             });
         }
     }
-    let mut planned = Vec::with_capacity(configs.len());
-    let mut slices = Vec::new();
-    let symbols = u64::try_from(alphabet.len()).unwrap_or(u64::MAX);
+    let reads = Reads {
+        sets: Vec::new(),
+        symbols: vec![0; alphabet.len()],
+        copies: HashMap::new(),
+    };
+    let mut plan = Plan {
+        configs: Vec::with_capacity(configs.len()),
+        alphabet: alphabet.to_vec(),
+        slices: Vec::new(),
+    };
     for (at, config) in configs.iter().enumerate() {
-        let own_contexts = std::mem::take(&mut contexts[at]);
-        let own_certificates = std::mem::take(&mut certificates[at]);
-        let mut texts: Vec<Box<[u8]>> = own_contexts
-            .iter()
-            .chain(own_certificates.difference(&own_contexts))
-            .cloned()
-            .collect();
-        texts.sort_unstable_by(|left, right| sweep_order(left, right));
-        let bases: Vec<Base> = texts
-            .into_iter()
-            .map(|symbols| {
-                let context = own_contexts.contains(&symbols);
-                let fresh = symbols.is_empty() || !own_contexts.contains(&symbols[1..]);
-                Base {
-                    symbols,
-                    context,
-                    fresh,
-                }
-            })
-            .collect();
-        drop(own_contexts);
-        let mut total = 0u64;
-        let mut pending = 0u64;
-        let mut start = 0usize;
-        for (index, base) in bases.iter().enumerate() {
-            let group = u64::from(base.fresh) + if base.context { symbols } else { 0 };
-            if group == 0 {
-                continue;
+        plan.add(
+            config,
+            (rules[at], guards[at]),
+            (0, &reads),
+            std::mem::take(&mut contexts[at]),
+            &std::mem::take(&mut certificates[at]),
+            unit_texts,
+        );
+    }
+    Ok(plan)
+}
+
+/// The plan over the table [`EVERY_SET`]'s rules alone, each configuration's texts those its sets pick, as the module docstring says.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what `plan` read of the spec and the request, handed on once"
+)]
+fn plan_every_set(
+    build: &Path,
+    configs: &[String],
+    alphabet: &[u32],
+    positions: &HashMap<u32, u8>,
+    spelling: &Spelling,
+    index: &SpecIndex,
+    unit_texts: u64,
+    stopped: &AtomicBool,
+) -> Result<Plan, String> {
+    if let Some((missing, _)) = every_set::combinations(index)
+        .into_iter()
+        .find(|(token, _)| !configs.contains(token))
+    {
+        return Err(format!(
+            "the table {EVERY_SET} is for every combination of the stylistic sets, and the sweep covers no {missing}"
+        ));
+    }
+    let reads = Reads::of(index, spelling, positions)?;
+    let mut letters: HashMap<String, Letter> = HashMap::new();
+    let mut letter = |label: &str, settled: bool| -> Result<Letter, String> {
+        let name = label.split('.').next().unwrap_or(label);
+        let key = if settled {
+            name.split(every_set::COPY_SEPARATOR).next().unwrap_or(name)
+        } else {
+            name
+        };
+        let mut found = match letters.get(key) {
+            Some(found) => found.clone(),
+            None => {
+                let (rune, own, on) = reads
+                    .copies
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| (key.to_owned(), 0, 0));
+                let symbols = spelling
+                    .spell(&[rune])
+                    .map_err(|error| format!("{EVERY_SET}: {label} does not spell: {error}"))?
+                    .iter()
+                    .map(|codepoint| {
+                        positions.get(codepoint).copied().ok_or_else(|| {
+                            format!(
+                                "{EVERY_SET}'s {label} holds U+{codepoint:04X}, which is not a symbol of the alphabet"
+                            )
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                let found = Letter { symbols, own, on };
+                letters.insert(key.to_owned(), found.clone());
+                found
             }
-            total += group;
-            pending += group;
-            if pending >= unit_texts {
-                slices.push(Slice {
-                    config: at,
-                    start,
-                    end: index + 1,
-                    texts: pending,
-                });
-                start = index + 1;
-                pending = 0;
-            }
+        };
+        if settled {
+            (found.own, found.on) = (0, 0);
         }
-        if pending > 0 {
-            slices.push(Slice {
-                config: at,
-                start,
-                end: bases.len(),
-                texts: pending,
+        Ok(found)
+    };
+    let head = read_rules(build, EVERY_SET)?;
+    let mut rules: Vec<[Vec<Letter>; 6]> = Vec::new();
+    let mut certificates: Vec<Vec<Letter>> = Vec::new();
+    for (rule, tokens) in head.rules.iter().zip(&head.certificates) {
+        let Some(rule) = rule else {
+            continue;
+        };
+        if tokens.first().map(String::as_str) == Some(GUARD_MARKER) {
+            return Err(format!(
+                "{EVERY_SET}: a rule carries a guard certificate, which only a configuration's table has"
+            ));
+        }
+        certificates.push(
+            tokens
+                .iter()
+                .map(|token| letter(token, false))
+                .collect::<Result<_, _>>()?,
+        );
+        let mut slots: [Vec<Letter>; 6] = Default::default();
+        for (at, slot) in rule.slots.iter().enumerate() {
+            slots[at] = slot
+                .iter()
+                .map(|label| letter(label, at == 0))
+                .collect::<Result<_, _>>()?;
+        }
+        rules.push(slots);
+    }
+    drop(head);
+    let count = u64::try_from(rules.len()).unwrap_or(u64::MAX);
+    let mut plan = Plan {
+        configs: Vec::with_capacity(configs.len()),
+        alphabet: alphabet.to_vec(),
+        slices: Vec::new(),
+    };
+    for config in configs {
+        if stopped.load(Ordering::SeqCst) {
+            return Err("stopped while planning".to_owned());
+        }
+        let on = reads.config(config);
+        let mut reached: HashMap<Sets, bool> = HashMap::new();
+        let mut contexts: HashSet<Box<[u8]>> = HashSet::new();
+        for slots in &rules {
+            let spellings: Vec<Vec<Box<[u8]>>> = slots
+                .iter()
+                .map(|slot| {
+                    let mut found: Vec<Box<[u8]>> = Vec::new();
+                    for letter in slot.iter().filter(|letter| letter.under(on)) {
+                        if !found.contains(&letter.symbols) {
+                            found.push(letter.symbols.clone());
+                        }
+                    }
+                    found
+                })
+                .collect();
+            for_each_product(&spellings, &mut |text| {
+                let missing = reads.missing(on, &text);
+                if *reached
+                    .entry(missing)
+                    .or_insert_with(|| !reads.before(missing).is_empty())
+                {
+                    contexts.insert(text.into());
+                }
             });
         }
-        planned.push(ConfigTexts {
-            config: config.clone(),
-            bases,
-            rules: rules[at],
-            guards: guards[at],
-            texts: total,
-        });
+        let certified: HashSet<Box<[u8]>> = certificates
+            .iter()
+            .filter(|tokens| tokens.iter().all(|token| token.under(on)))
+            .map(|tokens| {
+                tokens
+                    .iter()
+                    .flat_map(|token| token.symbols.iter().copied())
+                    .collect::<Box<[u8]>>()
+            })
+            .collect();
+        plan.add(
+            config,
+            (count, 0),
+            (on, &reads),
+            contexts,
+            &certified,
+            unit_texts,
+        );
     }
-    Ok(Plan {
-        configs: planned,
-        alphabet: alphabet.to_vec(),
-        slices,
-    })
+    Ok(plan)
 }
 
 /// The exhaustive sweep's order: by length, then by rank over the alphabet, which for texts of one length is their positions' order.
@@ -278,19 +514,98 @@ fn hex(codepoints: &[u32]) -> String {
 }
 
 impl Plan {
+    /// Adds a configuration's texts and units: its contexts and the certificates shaped under it, for the `counts` of its table's rules and guards, under the sets `on` as `reads` reads them.
+    fn add(
+        &mut self,
+        config: &str,
+        (rules, guards): (u64, u64),
+        (on, reads): (Sets, &Reads),
+        contexts: HashSet<Box<[u8]>>,
+        certificates: &HashSet<Box<[u8]>>,
+        unit_texts: u64,
+    ) {
+        let at = self.configs.len();
+        let mut texts: Vec<Box<[u8]>> = contexts
+            .iter()
+            .chain(certificates.difference(&contexts))
+            .cloned()
+            .collect();
+        texts.sort_unstable_by(|left, right| sweep_order(left, right));
+        let mut lists: HashMap<Sets, usize> = HashMap::new();
+        let mut before: Vec<Box<[u8]>> = Vec::new();
+        let bases: Vec<Base> = texts
+            .into_iter()
+            .map(|symbols| {
+                let missing = reads.missing(on, &symbols);
+                let list = contexts.contains(&symbols).then(|| {
+                    *lists.entry(missing).or_insert_with(|| {
+                        before.push(reads.before(missing));
+                        before.len() - 1
+                    })
+                });
+                let fresh =
+                    missing == 0 && (symbols.is_empty() || !contexts.contains(&symbols[1..]));
+                Base {
+                    symbols,
+                    before: list,
+                    fresh,
+                }
+            })
+            .collect();
+        drop(contexts);
+        let mut total = 0u64;
+        let mut pending = 0u64;
+        let mut start = 0usize;
+        for (index, base) in bases.iter().enumerate() {
+            let variants = base.before.map_or(0, |list| before[list].len());
+            let group = u64::from(base.fresh) + u64::try_from(variants).unwrap_or(u64::MAX);
+            if group == 0 {
+                continue;
+            }
+            total += group;
+            pending += group;
+            if pending >= unit_texts {
+                self.slices.push(Slice {
+                    config: at,
+                    start,
+                    end: index + 1,
+                    texts: pending,
+                });
+                start = index + 1;
+                pending = 0;
+            }
+        }
+        if pending > 0 {
+            self.slices.push(Slice {
+                config: at,
+                start,
+                end: bases.len(),
+                texts: pending,
+            });
+        }
+        self.configs.push(ConfigTexts {
+            config: config.to_owned(),
+            bases,
+            before,
+            rules,
+            guards,
+            texts: total,
+        });
+    }
+
     /// The texts of `slice` in sweep order, as alphabet positions.
     pub fn texts(&self, slice: &Slice) -> Vec<Box<[u8]>> {
-        let symbols = u8::try_from(self.alphabet.len().saturating_sub(1)).unwrap_or(u8::MAX);
+        let config = &self.configs[slice.config];
         let mut texts: Vec<Box<[u8]>> =
             Vec::with_capacity(usize::try_from(slice.texts).unwrap_or(0));
-        for base in &self.configs[slice.config].bases[slice.start..slice.end] {
+        for base in &config.bases[slice.start..slice.end] {
             if base.fresh {
                 texts.push(base.symbols.clone());
             }
-            if base.context {
-                for symbol in 0..=symbols {
+            if let Some(list) = base.before {
+                for symbol in &config.before[list] {
                     let mut variant = Vec::with_capacity(base.symbols.len() + 1);
-                    variant.push(symbol);
+                    variant.push(*symbol);
                     variant.extend_from_slice(&base.symbols);
                     texts.push(variant.into());
                 }
@@ -492,7 +807,7 @@ mod tests {
     fn base(symbols: &[u8], context: bool, fresh: bool) -> Base {
         Base {
             symbols: symbols.into(),
-            context,
+            before: context.then_some(0),
             fresh,
         }
     }
@@ -532,6 +847,7 @@ mod tests {
                     base(&[2, 0], false, true),
                     base(&[0, 1], true, false),
                 ],
+                before: vec![[0, 1, 2].into()],
                 rules: 1,
                 guards: 0,
                 texts: 1 + 3 + 1 + 3,
