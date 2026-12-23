@@ -107,7 +107,7 @@ def every_text(spec: ResolvedSpec, max_length: int) -> int:
 
 
 def walks(spec: ResolvedSpec, max_length: int) -> tuple[Walk, ...]:
-    """Return what the replay holds to what: each settlement configuration to its own table over every text, and where a build ships the table `every-set` (`every_set.asked`), that table to every combination of the sets as well, no set and the settlement configurations among them, each over the texts that hold a letter of each of its sets' groups (`conform.combined_groups`), since any other text settles as it does under fewer sets. The ss10 overlay and the cosmetic configurations have no tables to replay."""
+    """Return what the replay holds to what: each settlement configuration to its own table over every text, and where a build ships the table `every-set` (`every_set.asked`), that table to every combination of the sets as well, no set and the settlement configurations among them, each over the texts that hold a letter of each of its sets' groups (`conform.combined_groups`), since any other text settles as it does under fewer sets. A combination with a set that renames no rune of the spec, as a narrowed alphabet can have, is left out: the kernel refuses to walk it, and the combination without that set covers its texts. The ss10 overlay and the cosmetic configurations have no tables to replay."""
     every = every_text(spec, max_length)
     own = tuple(Walk(config, False, every) for config in conform.SETTLEMENT_CONFIGS)
     if not every_set.asked(conform.SETTLEMENT_CONFIGS):
@@ -115,6 +115,8 @@ def walks(spec: ResolvedSpec, max_length: int) -> tuple[Walk, ...]:
     alphabet = conform.spec_alphabet(spec)
     shipped = []
     for config in targeted_configs(spec):
+        if not all(conform.renamed_runes(spec, feature) for feature in conform.features_for_config(config)):
+            continue
         groups = [conform.trigger_letters(spec, runes) for runes in conform.combined_groups(spec, config)]
         texts = sum(texts_holding(alphabet, groups, length) for length in range(1, max_length + 1))
         shipped.append(Walk(config, True, texts))

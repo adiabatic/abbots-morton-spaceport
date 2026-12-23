@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 
-from engine.pipeline import conform, every_set
+from engine.pipeline import conform, every_set, spec_load
 from engine.pipeline.model import ResolvedSpec
 from engine.tools import artifact_cycle as ac
 from engine.tools import cycle_paths, memory_budget
@@ -580,6 +580,7 @@ def _stub_shipped_walk(monkeypatch, calls: list, taken: dict[str, int], wrong: s
     monkeypatch.setattr(every_set, "ASKED", True)
     monkeypatch.setattr(deep_replay, "targeted_configs", lambda spec: COMBINED)
     monkeypatch.setattr(conform, "combined_groups", lambda spec, config: ["few"] if "+" in config else [])
+    monkeypatch.setattr(conform, "renamed_runes", lambda spec, config: frozenset({"qsTea"}))
     monkeypatch.setattr(conform, "trigger_letters", lambda spec, runes: runes)
     monkeypatch.setattr(
         deep_replay,
@@ -676,6 +677,21 @@ def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, mon
     ):
         deep_replay.main(["--all", "--threads", "1"])
     assert ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
+
+
+def test_a_combination_with_a_set_that_renames_no_letter_of_the_alphabet_is_not_walked(monkeypatch):
+    """Over an alphabet without the letters ss07 renames, the table that ships is walked under every combination of the other sets and under none with ss07, which the kernel refuses to walk. Over the whole alphabet no combination is left out."""
+    monkeypatch.setattr(every_set, "ASKED", True)
+    live = spec_load.load_default_spec()
+
+    def shipped(spec: ResolvedSpec) -> set[str]:
+        return {walk.config for walk in deep_replay.walks(spec, 5) if walk.every_set}
+
+    assert shipped(live) == set(deep_replay.targeted_configs(live))
+    few = spec_load.narrowed(live, ("qsIt", "qsPea", "qsTea"))
+    assert conform.renamed_runes(live, "ss07") and not conform.renamed_runes(few, "ss07")
+    assert shipped(few) == {config for config in shipped(live) if "ss07" not in config}
+    assert {"default", "ss03+ss04+ss05"} <= shipped(few)
 
 
 def test_units_that_miss_a_text_record_nothing(bench, monkeypatch):
