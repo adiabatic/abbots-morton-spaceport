@@ -4,7 +4,7 @@
 //!
 //! What a set changes on a letter that no set renames is said by the letter on its right. Its refuse, extend, contract or resolve record gated on a set has a `right:` that names only letters the set renames, and the derived record names only their copies with the set on, and carries no gate, except a prefer. The letter on its left cannot say it: once a letter has settled, its glyph's name keeps no set, so a left condition always names every copy of a letter or none. A gated prefer has such a `right:` too, and is about its letter's exit alone, or it belongs to a renamed letter, whose copies carry the gate: a prefer counts as met where a look ahead has not read the letter on the right, and only one about the exit then changes nothing (`Copies::speaks_ahead`). A renamed letter's own gated prefer that lists the letter on its right also names only the copies of it with the set on, so that settlement ranks the two kinds as the rune files do (`Copies::record`). [`derive`] refuses a record the derived spec cannot say, with a sentence that says what to write instead.
 //!
-//! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. A window whose raw letters disagree on a set ([`Combinations`]) and in which records conflict is passed over: it gets no row and is counted ([`crate::stream::FixpointProduct::passed_over`]). The other mixed windows get rows, which the fold reads so that the letters of a rule stay together, and [`crate::fold::Prepared::held`] then drops every row no text reaches, and with them the rules that answer nothing else, so none is written and every certificate is a text whose letters agree. The set a left letter needed shows in no name, so a window whose raw letters agree can still be one no text reaches, as its left cell settles only under another combination: such a row is dropped like the others, but a conflict there stops the build.
+//! The letters of one text always agree on the sets, while the enumeration also visits windows that mix them, such as `qsTea@ss05` before `qsTea`. A window whose raw letters disagree on a set ([`LetterCombinations`]) and in which records conflict is passed over: it gets no row and is counted ([`crate::stream::FixpointProduct::passed_over`]). The other mixed windows get rows, which the fold reads so that the letters of a rule stay together, and [`crate::fold::Prepared::held`] then drops every row no text reaches, and with them the rules that answer nothing else, so none is written and every certificate is a text whose letters agree. The set a left letter needed shows in no name, so a window whose raw letters agree can still be one no text reaches, as its left cell settles only under another combination: such a row is dropped like the others, but a conflict there stops the build.
 //!
 //! A `resolve:` whose `against:` names a marker rune becomes one record for each of its copies, its own rune's included.
 //!
@@ -601,15 +601,15 @@ fn sets_text(on: &BTreeSet<&str>, off: &BTreeSet<&str>) -> String {
 
 /// Under which combinations of the sets each raw letter of the table `every-set` can stand in a text, a bit a combination: a copy under those that turn on, of its letter's sets, the copy's own and no other, and every other letter under all of them. The letters of one text always agree on the sets, so letters whose bits have none in common stand together in no text. Over any other spec there is one combination, and every letter stands under it.
 #[derive(Debug)]
-pub struct Combinations {
+pub struct LetterCombinations {
     of: HashMap<Sym, u32>,
     every: u32,
 }
 
-/// The most sets that may rename letters: a [`Combinations`] holds a bit a combination in four bytes, and [`derive`] refuses a spec with more.
+/// The most sets that may rename letters: a [`LetterCombinations`] holds a bit a combination in four bytes, and [`derive`] refuses a spec with more.
 const MOST_SETS: usize = 5;
 
-impl Combinations {
+impl LetterCombinations {
     pub fn new(index: &SpecIndex) -> Self {
         let copies: Vec<(Sym, &Copy)> = index
             .runes()
@@ -2257,7 +2257,7 @@ mod tests {
             let name = name.split('.').next().expect("a split has a first part");
             index.letter(index.sym_of(name)?)
         });
-        Combinations::new(index).of_all(letters) != 0
+        LetterCombinations::new(index).of_all(letters) != 0
     }
 
     /// The table `every-set` of `letters` with how many windows it passed over: every certificate is a text whose letters agree, and under each combination of the sets every text of up to `length` symbols settles over the letters as written to what the table's rules answer.
@@ -2412,7 +2412,7 @@ mod tests {
         let every = index_of(&busy_letters())
             .every_set()
             .expect("the spec derives");
-        let combinations = Combinations::new(&every);
+        let combinations = LetterCombinations::new(&every);
         let mut walk = Walk::new(&every, sets_of(&every), EngineModes::default());
         let letters = typed(&every);
         let mut draws = Draws(2);
@@ -2442,7 +2442,7 @@ mod tests {
         let index = index_of(&busy_letters());
         let every = index.every_set().expect("the spec derives");
         let whole = enumerated(&every).expect("the fixpoint closes");
-        let stands = Combinations::new(&every).of_labels(&every, &whole.labels);
+        let stands = LetterCombinations::new(&every).of_labels(&every, &whole.labels);
         let starts: Vec<[Label; 6]> = whole
             .transitions
             .iter()

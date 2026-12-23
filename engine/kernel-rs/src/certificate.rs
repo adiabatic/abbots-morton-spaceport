@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use crate::crossconfig::{ImportedRow, Spellings};
-use crate::every_set::Combinations;
+use crate::every_set::LetterCombinations;
 use crate::fixpoint::right_token_label;
 use crate::fold::{KeyedRows, LabelRows, Rule, boundaryish, first_match, rules_by_input};
 use crate::hash::{HashMap, HashSet};
@@ -273,7 +273,7 @@ pub struct ParkedChains {
     dists: Vec<u8>,
     parents: Vec<u32>,
     last: Cell<usize>,
-    /// Over the table `every-set`, the combinations of the sets each stretch's chain stands under, a bit a combination ([`Combinations`]), and none for a stretch no text reaches. Every row of the chain holds those bits too. Empty for a configuration.
+    /// Over the table `every-set`, the combinations of the sets each stretch's chain stands under, a bit a combination ([`LetterCombinations`]), and none for a stretch no text reaches. Every row of the chain holds those bits too. Empty for a configuration.
     under: Vec<u32>,
     /// Over the table `every-set`, the chains of the rows that some combinations reach later than others: the second of each row, the third, and so on, each with the combinations the ones before it lack. This one holds the first of each row, which is its shortest.
     later: Vec<ParkedChains>,
@@ -806,7 +806,7 @@ pub fn certify<'a>(
     guard: &mut GuardHook<'_>,
 ) -> Result<Vec<Vec<String>>, String> {
     let by_input = rules_by_input(rules);
-    let combinations = Combinations::new(index);
+    let combinations = LetterCombinations::new(index);
     let mut certificates: Vec<Vec<String>> = Vec::with_capacity(rules.len());
     for (rule_index, rule) in rules.iter().enumerate() {
         if first_rows[rule_index].is_empty() {
@@ -973,7 +973,7 @@ pub fn guard_certificate(
     let input = spellings.translate(receiver, source, &imported.key[0]);
     let left = spellings.translate(receiver, source, &imported.key[1]);
     let mut completed: Vec<Vec<RightToken>> = Vec::new();
-    let combinations = Combinations::new(index);
+    let combinations = LetterCombinations::new(index);
     let depth = COMPLETION_DEPTH;
     completions(index, options, &combinations, tokens, depth, &mut completed)?;
     for candidate in completed {
@@ -1282,7 +1282,7 @@ fn ordered(index: &SpecIndex, candidates: impl Iterator<Item = RightToken>) -> V
 fn completions(
     index: &SpecIndex,
     options: &mut WindowOptions<'_>,
-    combinations: &Combinations,
+    combinations: &LetterCombinations,
     tokens: Vec<RightToken>,
     depth: usize,
     out: &mut Vec<Vec<RightToken>>,
@@ -2057,7 +2057,7 @@ mod tests {
             completions(
                 &index,
                 &mut options,
-                &Combinations::new(&index),
+                &LetterCombinations::new(&index),
                 tokens,
                 COMPLETION_DEPTH,
                 &mut completed,
@@ -2084,7 +2084,7 @@ mod tests {
             .expect("the fixpoint closes");
         let fold_rows = expand(&mut product);
         let rows = LabelRows::new(&product, &fold_rows);
-        let combinations = Combinations::new(&every);
+        let combinations = LetterCombinations::new(&every);
         let stands = combinations.of_labels(&every, &product.labels);
         let own = |ids: &[Label; 6]| {
             let raw = [ids[0], ids[2], ids[3], ids[4], ids[5]];

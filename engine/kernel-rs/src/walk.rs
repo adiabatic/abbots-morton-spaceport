@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use crate::engine::{CacheSize, Engine, EngineModes, Slots};
-use crate::every_set::Combinations;
+use crate::every_set::LetterCombinations;
 use crate::fixpoint::{EDGE_LABEL, locked_glyph_name, resident_kb, right_token_label};
 use crate::fold::NA_LABEL;
 use crate::guard::GuardState;
@@ -207,7 +207,7 @@ pub struct Walk<'i> {
     /// The settled record of each formed token of the last text walked, `None` at a boundary.
     stream: Vec<Option<SettledId>>,
     /// Over the spec of the table `every-set`, the combinations of the sets each letter stands under: a text whose letters disagree on a set is refused. The formed letters are the ones held to it, since a ligature is one letter under every set, whichever copies its parts are written as.
-    combinations: Option<Combinations>,
+    combinations: Option<LetterCombinations>,
     /// How many windows the walk has settled, kept or not, and how many of them it kept in no memo because they spell out their text.
     settles: u64,
     pinned: u64,
@@ -238,7 +238,7 @@ impl<'i> Walk<'i> {
             input_labels: HashMap::default(),
             locked_labels: HashMap::default(),
             stream: Vec::new(),
-            combinations: index.is_every_set().then(|| Combinations::new(index)),
+            combinations: index.is_every_set().then(|| LetterCombinations::new(index)),
             settles: 0,
             pinned: 0,
         }

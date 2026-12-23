@@ -1627,7 +1627,7 @@ mod tests {
     /// The rules of the table `every-set` answer every row of every combination of the sets, with its letters read as the copies for those sets. A table that lost the rows of a window a text can hold, as one passed over by mistake would have, and whose rules were folded without them, is found by the combinations that hold the window.
     #[test]
     fn a_table_folded_without_a_window_a_text_holds_is_found() {
-        use crate::every_set::{Combinations, copies_under, fixture, sets_of};
+        use crate::every_set::{LetterCombinations, copies_under, fixture, sets_of};
         use crate::fixpoint::locked_glyph_name;
         use crate::stream::{Label, TransitionRow};
         let index = fixture::index_of(&fixture::busy_letters());
@@ -1671,7 +1671,7 @@ mod tests {
         for (decision, context) in &own {
             walk(decision, &rules, context).expect("the one table answers the combination");
         }
-        let stands = Combinations::new(&every).of_labels(&every, &whole.labels);
+        let stands = LetterCombinations::new(&every).of_labels(&every, &whole.labels);
         let mut windows: Vec<[Label; 3]> = whole
             .transitions
             .iter()

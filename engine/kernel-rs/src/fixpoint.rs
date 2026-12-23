@@ -1065,7 +1065,7 @@ fn enumerate_from_seeds<'i>(
     }
 
     // The windows whose letters disagree on a set and whose records conflict: they get no row and lead to no other window.
-    let combinations = every_set::Combinations::new(index);
+    let combinations = every_set::LetterCombinations::new(index);
     let mut passed_over: HashSet<WindowKey> = HashSet::default();
     while let Some(id) = worklist.pop() {
         if access

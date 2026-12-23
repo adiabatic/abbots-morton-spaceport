@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use crate::certificate;
 use crate::crossconfig::{ImportedRow, Imports, Spellings};
-use crate::every_set::{self, Combinations};
+use crate::every_set::{self, LetterCombinations};
 use crate::fanout::claim_positions;
 use crate::fixpoint::deep_label;
 use crate::hash::{HashMap, HashSet};
@@ -708,7 +708,7 @@ impl Prepared {
         })
     }
 
-    /// The product of the table `every-set` with only the rows a text reaches, whose rules were folded over all of them. The enumeration visits windows whose letters disagree on a set, or whose left cell only another combination of the sets settles; the fold reads their rows, because without them the letters of one block part and the rules of a table double, and nothing after it does. One chain search, which follows each combination of the sets through the rows whose letters stand under it ([`Combinations`], [`certificate::ParkedChains::over_each`]), finds what a text reaches: a row no combination reaches is dropped, and a class row keeps the members of its deep slots that are left, as several rows where they are not all left beside each other.
+    /// The product of the table `every-set` with only the rows a text reaches, whose rules were folded over all of them. The enumeration visits windows whose letters disagree on a set, or whose left cell only another combination of the sets settles; the fold reads their rows, because without them the letters of one block part and the rules of a table double, and nothing after it does. One chain search, which follows each combination of the sets through the rows whose letters stand under it ([`LetterCombinations`], [`certificate::ParkedChains::over_each`]), finds what a text reaches: a row no combination reaches is dropped, and a class row keeps the members of its deep slots that are left, as several rows where they are not all left beside each other.
     ///
     /// A window the enumeration passed over ([`FixpointProduct::passed_over`]) has no row to settle a text by. One whose letters stand together under some combination is refused here, so no table is written that leaves a text's window to a rule's default.
     pub fn held(self, index: &SpecIndex) -> Result<Self, String> {
@@ -717,7 +717,7 @@ impl Prepared {
             mut fold_rows,
             ..
         } = self;
-        let combinations = Combinations::new(index);
+        let combinations = LetterCombinations::new(index);
         let stands = combinations.of_labels(index, &product.labels);
         let under = |ids: &[Label; 6]| {
             let raw = [ids[0], ids[2], ids[3], ids[4], ids[5]];
