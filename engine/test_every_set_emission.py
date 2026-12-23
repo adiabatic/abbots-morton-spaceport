@@ -1,38 +1,49 @@
-"""Tests of the GSUB emission over the table `every-set`, the one table that covers every combination of the stylistic sets (`emit_gsub.EverySet`). Its rules ship in place of the fold of the configurations' tables, so a font of it shapes every combination as settlement over the rune files does, where a font of the fold shapes only the configurations it folds.
+"""Tests of the emission of the table `every-set`, the one table that covers every combination of the stylistic sets (`engine/build-rs/src/emit_gsub.rs`). Its rules ship in place of the fold of the configurations' tables, so a font of it shapes every combination as settlement over the rune files does, where a font of the fold shapes only the configurations it folds.
 
-The table is the `every-set` fixture of `engine/build-rs/tests/fixtures/make_emit_fixtures.py`: six runes of the rune files, every letter a settlement set changes (·Tea, ·It and ·Owe) and ·Tea's ligature with ·Oy among them. The crate emits the same texts from it (`engine/build-rs/tests/emit.rs` and engine/test_emit_fixtures.py hold both to one golden), so what the Python emitters' font shows here holds for the crate's.
+The table is the `every-set` fixture of `engine/build-rs/tests/fixtures/make_emit_fixtures.py`: six runes of the rune files, every letter a settlement set changes (·Tea, ·It and ·Owe) and ·Tea's ligature with ·Oy among them. The texts the crate emits from it are that crate's goldens (`engine/build-rs/tests/emit.rs`).
 """
 
 from __future__ import annotations
 
+import importlib.util
 import itertools
 import json
+import sys
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from engine.pipeline import (
-    build_exec,
     compile_exec,
     conform,
-    emit_gpos,
-    emit_gsub,
+    every_set,
     fixtures,
-    glyph_chain_exec,
     kernel_exec,
     labels,
     settle,
     table_build_exec,
 )
 from engine.pipeline.model import CellId, ResolvedSpec, marker_glyph_name
-from engine.test_emit_fixtures import writer
-from engine.test_emitted_order import walked
-from engine.test_python_emitters import _edit_head
+from engine.test_emission import edit_head, walked
 from engine.test_shaper import Shaper
 
-FIXTURE = next(fixture for fixture in writer.FIXTURES if fixture.name == emit_gsub.EVERY_SET)
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WRITER = REPO_ROOT / "engine" / "build-rs" / "tests" / "fixtures" / "make_emit_fixtures.py"
+
+
+def _writer():
+    spec = importlib.util.spec_from_file_location("make_emit_fixtures", WRITER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("make_emit_fixtures", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+writer = _writer()
+FIXTURE = next(fixture for fixture in writer.FIXTURES if fixture.name == every_set.TABLE)
 STAMP = "every-set-fold"
 # The length of the longest text each font is shaped over. A window reaches four letters ahead, and a text of four letters holds every combination of ·Tea, ·It and ·Owe with a letter to spare.
 MAX_LENGTH = 4
@@ -45,12 +56,11 @@ BOUNDARY_GLYPHS = {
 
 @dataclass(frozen=True)
 class Built:
-    """The fixture's spec, its build directory, the table as the emitter takes it, the glyphs the crate's chain minted over it, and the sets settlement reads, sorted."""
+    """The fixture's spec, its build directory, what the crate emits for the table, and the sets settlement reads, sorted."""
 
     spec: ResolvedSpec
     build: Path
-    ships: emit_gsub.EverySet
-    chain: glyph_chain_exec.GlyphChain
+    emission: fixtures.Emission
     sets: tuple[str, ...]
 
     def subsets(self) -> list[frozenset[str]]:
@@ -61,9 +71,16 @@ class Built:
         ]
 
 
-def _request(spec: ResolvedSpec, build: Path) -> dict:
-    return glyph_chain_exec.request_document(
-        spec, build, FIXTURE.configs, FIXTURE.stamp, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
+def _emission(spec: ResolvedSpec, build: Path) -> fixtures.Emission:
+    """What the crate emits for the fixture's table under `build`."""
+    extras = json.loads(FIXTURE.extras.read_text())
+    return fixtures.emission(
+        spec,
+        build,
+        FIXTURE.configs,
+        inputs=FIXTURE.stamp,
+        ships=every_set.TABLE,
+        extras={key: extras[key] for key in writer.EXTRAS_KEYS},
     )
 
 
@@ -72,49 +89,36 @@ def built(tmp_path_factory) -> Built:
     build = tmp_path_factory.mktemp("every-set")
     writer.stage(FIXTURE, build)
     spec = writer.spec_of(FIXTURE)
-    request = _request(spec, build)
-    extras = json.loads(FIXTURE.extras.read_text())
-    request.update({key: extras[key] for key in writer.EXTRAS_KEYS})
-    chain = glyph_chain_exec.run(spec, request).chain
-    ships = emit_gsub.EverySet(writer.read_tables(build, FIXTURE.configs)[emit_gsub.EVERY_SET][0])
     sets = tuple(sorted({feature for features in spec.marker_features.values() for feature in features}))
-    return Built(spec, build, ships, chain, sets)
+    return Built(spec, build, _emission(spec, build), sets)
 
 
 @pytest.fixture(scope="module")
-def folded(built, tmp_path_factory) -> tuple[Path, dict[str, tuple]]:
-    """The same alphabet's tables under the settlement configurations, which the kernel builds."""
+def folded(built, tmp_path_factory) -> tuple[Path, fixtures.Emission]:
+    """The same alphabet's tables under the settlement configurations, which the kernel builds, and what the crate emits for their fold."""
     out_dir = tmp_path_factory.mktemp("every-set-fold")
-    tables, _digests = table_build_exec.build_tables(built.spec, out_dir, inputs=STAMP)
-    return out_dir, tables
+    table_build_exec.build_tables(built.spec, out_dir, inputs=STAMP)
+    return out_dir, fixtures.emission(built.spec, out_dir, conform.SETTLEMENT_CONFIGS, inputs=STAMP)
 
 
-def _shaper(built: Built, ships, path: Path) -> Shaper:
-    """The font the Python emitters and the crate's compile make of `ships`, over the glyphs minted for the table `every-set`."""
-    groups = built.chain.glyphs
-    glyphs = {**groups["cells"], **groups["bare"], **groups["copies"], **groups["cosmetic"]}
-    plan = emit_gsub.emit_gsub(
-        built.spec,
-        ships,
-        glyphs={**groups["cells"], **groups["bare"]},
-        ss10_copies=built.chain.ss10_copies,
-        cosmetic_substitutions=built.chain.cosmetic_substitutions,
-    )
-    features = plan.fea_text + "\n" + emit_gpos.emit_gpos(glyphs, spec=built.spec)
-    compile_exec.build_font({**glyphs, **groups["dots"]}, features, path)
+def _shaper(emission: fixtures.Emission, path: Path) -> Shaper:
+    """The font the crate's compile makes of `emission`."""
+    compile_exec.build_font(emission.glyphs, emission.features(), path)
     return Shaper(path)
 
 
 @pytest.fixture(scope="module")
 def shaper(built, tmp_path_factory) -> Shaper:
-    return _shaper(built, built.ships, tmp_path_factory.mktemp("every-set-font") / "EverySet.otf")
+    return _shaper(built.emission, tmp_path_factory.mktemp("every-set-font") / "EverySet.otf")
 
 
 def _expected(built: Built, texts: list[str], features: frozenset[str]) -> list[list[set[str]]]:
     """The glyphs settlement over the rune files gives each text with `features` on, a set for each position: the settled cell's glyph, or what a font can show for a boundary."""
     spec = built.spec
     guard = kernel_exec.guard_sweep(spec)
-    names: dict[CellId, str] = {cell: record.name for cell, record in built.chain.glyphs["cells"].items()}
+    names: dict[CellId, str] = {
+        cell: record.name for cell, record in built.emission.chain.glyphs["cells"].items()
+    }
     tokens = [
         settle.form_ligatures(
             spec, settle.tokens_from_codepoints(spec, [ord(character) for character in text]), guard
@@ -156,8 +160,8 @@ def test_the_font_of_the_one_table_shapes_every_combination_as_settlement_does(b
 
 def test_the_font_of_the_fold_shapes_every_combination_it_does_not_fold_wrongly(built, folded, tmp_path):
     """The control of the test above: over the same alphabet and texts, the fold of the configurations' tables is right for each configuration and wrong for every other combination."""
-    _out_dir, tables = folded
-    wrong = _wrong_texts(built, _shaper(built, tables, tmp_path / "Folded.otf"))
+    _out_dir, emission = folded
+    wrong = _wrong_texts(built, _shaper(emission, tmp_path / "Folded.otf"))
     combinations = {"+".join(sorted(features)) or "default" for features in built.subsets()}
     assert set(wrong) == combinations - set(conform.SETTLEMENT_CONFIGS)
     assert len(wrong) == 10
@@ -205,7 +209,7 @@ def test_the_marker_lookups_stand_in_the_lookup_list_in_the_order_they_compose_i
 
 def test_a_set_that_only_redraws_and_the_isolated_set_stand_beside_every_combination(built, shaper):
     """ss06 swaps the glyphs its records redraw after settlement, and ss10 replaces every letter before it, so neither needs a state of its own in the table."""
-    redrawn = built.chain.cosmetic_substitutions["ss06"]
+    redrawn = built.emission.chain.cosmetic_substitutions["ss06"]
     assert redrawn
     alphabet = sorted(labels.spec_alphabet(built.spec))
     changed = 0
@@ -220,38 +224,22 @@ def test_a_set_that_only_redraws_and_the_isolated_set_stand_beside_every_combina
     assert changed
 
 
-def test_every_row_of_every_configuration_reaches_its_outcome_in_the_one_table_s_shipped_order(built, folded):
+def test_every_row_of_every_configuration_reaches_its_outcome_in_the_one_table_s_shipped_order(
+    built, folded, tmp_path
+):
     """The shipped-order walk (`replay-emitted`) over the configurations' own rows and the order the one table ships in, which no configuration's table had a part in. Without one of the rules the walk fails."""
-    out_dir, tables = folded
-    order = fixtures.emitted_order_tsv(built.spec, built.ships)
-    assert set(tables) == set(conform.SETTLEMENT_CONFIGS)
-    for config in tables:
-        walk = walked(built.spec, tables, out_dir, config, order)
+    out_dir, emission = folded
+    order = built.emission.texts["emitted_order"]
+    for config, context in emission.contexts.items():
+        walk = walked(out_dir, config, order, context, tmp_path)
         assert walk.returncode == 0, walk.stderr
     lines = order.splitlines(keepends=True)
     last = max(at for at, line in enumerate(lines) if line.startswith("qsTea\t"))
     without = "".join(lines[:last] + lines[last + 1 :])
-    walks = [walked(built.spec, tables, out_dir, config, without) for config in tables]
+    walks = [
+        walked(out_dir, config, without, context, tmp_path) for config, context in emission.contexts.items()
+    ]
     assert {walk.returncode for walk in walks} == {0, 3}
-
-
-def _crate_refusal(spec: ResolvedSpec, build: Path, out_dir: Path) -> list[str]:
-    """What the crate's emission of the table `every-set` under `build` is refused with, its exception and message."""
-    request = _request(spec, build)
-    request["emit"] = {
-        "midword": [],
-        "outputs": dict.fromkeys(
-            ("substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan")
-        ),
-        "answered": [],
-        "contexts": False,
-        "ships": emit_gsub.EVERY_SET,
-    }
-    path = out_dir / "request.json"
-    path.write_text(json.dumps(request))
-    build_exec.ensure_built()
-    answer = json.loads(build_exec.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
-    return answer["emission"]["refused"]
 
 
 @pytest.mark.parametrize(
@@ -293,24 +281,17 @@ def _crate_refusal(spec: ResolvedSpec, build: Path, out_dir: Path) -> list[str]:
         ),
     ],
 )
-def test_a_table_the_emitter_cannot_ship_is_refused_by_both_emitters_in_the_same_words(
-    built, tmp_path, edit, message
-):
+def test_a_table_that_cannot_ship_is_refused(built, tmp_path, edit, message):
     build = tmp_path / "edited"
     writer.stage(FIXTURE, build)
-    _edit_head(build, emit_gsub.EVERY_SET, edit)
-    ships = emit_gsub.EverySet(writer.read_tables(build, FIXTURE.configs)[emit_gsub.EVERY_SET][0])
-    with pytest.raises(emit_gsub.EmitError) as python:
-        emit_gsub._fold_rules(ships, built.spec)
-    assert message in str(python.value)
-    assert _crate_refusal(built.spec, build, tmp_path) == ["EmitError", str(python.value)]
+    edit_head(build, every_set.TABLE, edit)
+    refused = _emission(built.spec, build).refused
+    assert refused is not None
+    error, said = refused
+    assert error == "EmitError" and message in said
 
 
-def test_the_table_is_no_configuration_s(built, folded):
-    """The one table never folds with the configurations' tables, and no configuration's table ships in its place, the configuration that turns every set on among them."""
-    _out_dir, tables = folded
-    with pytest.raises(emit_gsub.EmitError, match="it is not a configuration"):
-        emit_gsub._fold_rules({**tables, emit_gsub.EVERY_SET: built.ships.table}, built.spec)
-    renamed = replace(built.ships.table, config="+".join(built.sets))
-    with pytest.raises(emit_gsub.EmitError, match=r"given for it is ss03\+ss04\+ss05\+ss07's"):
-        emit_gsub._fold_rules(emit_gsub.EverySet(renamed), built.spec)
+def test_the_table_never_folds_with_the_configurations(built):
+    """The one table is no configuration's, so given among the tables of a fold it is refused."""
+    fold = fixtures.emission(built.spec, built.build, FIXTURE.configs, inputs=FIXTURE.stamp)
+    assert fold.refused is not None and "it is not a configuration" in fold.refused[1]
