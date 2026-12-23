@@ -520,6 +520,16 @@ impl ParkedChains {
         chain
     }
 
+    /// The combinations of the sets under which a text reaches the row, over the table `every-set`; every bit for a configuration.
+    pub fn reached_under(&self, row: usize) -> u32 {
+        if self.under.is_empty() {
+            return u32::MAX;
+        }
+        std::iter::once(self)
+            .chain(&self.later)
+            .fold(0, |bits, layer| bits | layer.under[layer.stretch(row)])
+    }
+
     /// The stretch row `row` lies in.
     fn stretch(&self, row: usize) -> usize {
         let at = stretch_of(&self.starts, self.last.get(), row);

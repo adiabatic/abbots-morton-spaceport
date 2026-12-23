@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::certificate;
-use crate::crossconfig::{ImportedRow, Imports, Spellings};
+use crate::crossconfig::{ImportedRow, Imports, Spellings, TAG_SEPARATOR};
 use crate::every_set::{self, LetterCombinations};
 use crate::fanout::claim_positions;
 use crate::fixpoint::deep_label;
@@ -1135,13 +1135,14 @@ impl Parked {
             - 1]
     }
 
-    /// The outcome-partition replay of the rows `lefts` covers: the rows kept for each rule, as [`first_match_rows_open`] returns them with the chain lengths as ranks, and how many threads it ran on, at most `threads` and no more than there are input letters ([`replay_letters`]).
+    /// The outcome-partition replay of the rows `lefts` covers: the rows kept for each rule, as [`first_match_rows_open`] returns them with the chain lengths as ranks, the rows whose open slots are still to be tried, and how many threads it ran on, at most `threads` and no more than there are input letters ([`replay_letters`]).
     fn first_rows(
         &self,
         rules: &[Rule],
         lefts: &ReplayLefts,
         threads: usize,
-    ) -> Result<(Vec<Vec<usize>>, usize), String> {
+        every_set: Option<&SpecIndex>,
+    ) -> Result<(FirstRows, usize), String> {
         let labels = &self.product.labels;
         let mut letters: Vec<Vec<Range<usize>>> = Vec::new();
         let mut last_input: Option<Label> = None;
@@ -1168,7 +1169,7 @@ impl Parked {
             self.coded(),
             &self.product.outcomes,
             &self.chains.lengths(),
-            &IndexedMatcher::new(labels, rules),
+            &IndexedMatcher::new(labels, rules, every_set),
             &letters,
             threads,
         )
@@ -1297,7 +1298,13 @@ impl Parked {
         join_rows.sort();
 
         let started = report.is_some().then(Instant::now);
-        let (mut first_rows, replay_threads) = self.first_rows(&rules, &replay_lefts, threads())?;
+        let every_set = index.is_every_set().then_some(index);
+        let (replayed, replay_threads) =
+            self.first_rows(&rules, &replay_lefts, threads(), every_set)?;
+        let FirstRows {
+            of_rules: mut first_rows,
+            doubtful,
+        } = replayed;
         if index.is_every_set() {
             // A rule that first-matches no row a text reaches answers nothing, and without it every other row keeps its first match.
             let answers: Vec<bool> = first_rows.iter().map(|rows| !rows.is_empty()).collect();
@@ -1307,6 +1314,11 @@ impl Parked {
             let guards = rules.iter().filter(|rule| rule.outcome == rule.input_glyph);
             identity_guards = guards.count() as i64;
         }
+        if !doubtful.is_empty() {
+            let matcher = IndexedMatcher::new(labels, &rules, every_set);
+            assert_continuations(&matcher, &doubtful, |row| self.chains.reached_under(row))?;
+        }
+        drop(doubtful);
         let imported_first = imported_first_rows(&rules, imports, crossing)?;
         assert_reached(&rules, |rule| {
             !first_rows[rule].is_empty() || !imported_first[rule].is_empty()
@@ -2462,6 +2474,8 @@ fn assert_reachable_cells(
 
 /// The outcome-partition invariant, a hard build invariant: replays the reachable rows against the ordered rules under first-match-wins and requires the rules to predict every outcome settlement enumerated.
 ///
+/// A slot a row leaves open (`#NA` after a letter) says settlement gives the row's outcome whatever follows, so the replay reads the rules there with every label they name, and a rule of another outcome that matches some such text is a mismatch even though no rule names `#NA`.
+///
 /// `lefts` is the reduction the rule fold returns: one representative of every committed left block plus every member of the boundary block. `None` replays every row, which only a small fixture can afford.
 ///
 /// The same pass records which rule each replayed row first-matches, and a rule that no replayed row reaches is an error just as an outcome mismatch is. Such a rule is dead GSUB, and the replay is where the fold learns which rule won each row. Recording it costs little, because the replay already stops at the first match.
@@ -2514,15 +2528,31 @@ struct IndexedRule {
     position: usize,
     outcome: u16,
     slots: [Option<Box<[u16]>>; 5],
+    /// For each slot, what [`IndexedMatcher::stands`] holds for the labels of its class together.
+    stands: [u32; 5],
 }
 
 struct IndexedMatcher {
     by_input: HashMap<u16, Vec<IndexedRule>>,
+    /// The text of every label the ids name, as owned text, so the threads of the replay can share the matcher.
+    labels: Vec<Box<str>>,
+    /// The combinations of the sets under which a text of the rows' table can hold each label, a bit a combination. In a configuration's table there is one combination, and every label stands under it but a marker rune's glyph under other sets ([`TAG_SEPARATOR`]), which its texts never hold. In the table `every-set` a copy stands under those of [`LetterCombinations`].
+    stands: Vec<u32>,
+    na: u16,
+    boundaries: Vec<u16>,
+}
+
+/// What the rules do to one row.
+struct Matched<'m> {
+    /// The rule that first-matches the row read literally, `#NA` being in no class.
+    rule: Option<&'m IndexedRule>,
+    /// Whether a rule ahead of it fits every slot the row carries, names, at each slot it reads past those, a label that can stand there, and has another outcome than the row settled to. Such a rule answers a continuation of the row wrongly unless one ahead of it answers that continuation right ([`IndexedMatcher::wrong_continuation`]).
+    doubtful: bool,
 }
 
 impl IndexedMatcher {
-    /// Compiles the ordered rules [`first_match`] reads into sorted classes of ids in `labels`, the pool of the rows the matcher is asked about. The cloned pool keeps every existing row ID, the expansion's deep labels included ([`expand`] interns them), and rule members that the pool lacks are interned after them. The IDs are used only to test membership, so the order they are minted in affects no result.
-    fn new(labels: &LabelPool, rules: &[Rule]) -> Self {
+    /// Compiles the ordered rules [`first_match`] reads into sorted classes of ids in `labels`, the pool of the rows the matcher is asked about. The cloned pool keeps every existing row ID, the expansion's deep labels included ([`expand`] interns them), and rule members that the pool lacks are interned after them. The IDs are used only to test membership, so the order they are minted in affects no result. `every_set` is the spec of the rows where they are the table `every-set`'s, and `None` for a configuration's.
+    fn new(labels: &LabelPool, rules: &[Rule], every_set: Option<&SpecIndex>) -> Self {
         let mut labels = labels.clone();
         let mut by_input: HashMap<u16, Vec<IndexedRule>> = HashMap::default();
         for (position, rule) in rules.iter().enumerate() {
@@ -2543,25 +2573,163 @@ impl IndexedMatcher {
                 position,
                 outcome,
                 slots,
+                stands: [0; 5],
             });
         }
-        Self { by_input }
+        let na = labels.intern(NA_LABEL).0;
+        let boundaries = BOUNDARY_LOOKAHEAD_CLASS
+            .iter()
+            .chain([&crate::fixpoint::EDGE_LABEL])
+            .map(|label| labels.intern(label).0)
+            .collect();
+        let stands: Vec<u32> = match every_set {
+            Some(index) => LetterCombinations::new(index).of_labels(index, &labels),
+            None => (0..labels.len())
+                .map(|id| u32::from(!labels.text(Label(id as u16)).contains(TAG_SEPARATOR)))
+                .collect(),
+        };
+        for rule in by_input.values_mut().flatten() {
+            for (stand, class) in rule.stands.iter_mut().zip(&rule.slots) {
+                *stand = class
+                    .iter()
+                    .flat_map(|class| class.iter())
+                    .fold(0, |bits, label| bits | stands[usize::from(*label)]);
+            }
+        }
+        Self {
+            by_input,
+            stands,
+            labels: (0..labels.len())
+                .map(|id| Box::from(&**labels.text(Label(id as u16))))
+                .collect(),
+            na,
+            boundaries,
+        }
     }
 
-    /// [`first_match`] over one row's six labels, as ids of the pool the matcher was compiled for.
-    fn first_match(&self, key: [Label; 6]) -> Option<&IndexedRule> {
+    /// The first of a rule's five slots that a row with these labels leaves open ([`open_slot`]), or 5.
+    fn open(&self, slots: &[Label; 5]) -> usize {
+        match slots.iter().position(|label| label.0 == self.na) {
+            Some(open) if open == 1 || !self.boundaries.contains(&slots[open - 1].0) => open,
+            _ => 5,
+        }
+    }
+
+    /// The combinations of the sets all of a row's raw letters stand under together. The left is settled, and its label names no set.
+    fn under(&self, key: [Label; 6]) -> u32 {
+        let [input, _, rights @ ..] = key;
+        let stands = |label: Label| self.stands[usize::from(label.0)];
+        rights
+            .iter()
+            .fold(stands(input), |bits, label| bits & stands(*label))
+    }
+
+    /// [`first_match`] over one row's six labels, as ids of the pool the matcher was compiled for, with what the rules ahead of that match say of the row's open slots, given the label it `settled` to.
+    fn first_match(&self, key: [Label; 6], settled: Label) -> Matched<'_> {
         let [input, slots @ ..] = key;
+        let mut doubtful = false;
         for rule in self.by_input.get(&input.0).map_or(&[][..], Vec::as_slice) {
-            if rule.slots.iter().zip(slots).any(|(class, label)| {
+            let refusing = rule.slots.iter().zip(slots).position(|(class, label)| {
                 class
                     .as_deref()
                     .is_some_and(|class| !admits(class, label.0))
-            }) {
-                continue;
+            });
+            let Some(refusing) = refusing else {
+                return Matched {
+                    rule: Some(rule),
+                    doubtful,
+                };
+            };
+            if slots[refusing].0 == self.na
+                && rule.outcome != settled.0
+                && !doubtful
+                && self.open(&slots) <= refusing
+            {
+                let under = self.under(key);
+                doubtful = (refusing..slots.len())
+                    .all(|slot| rule.slots[slot].is_none() || rule.stands[slot] & under != 0);
             }
-            return Some(rule);
         }
-        None
+        Matched {
+            rule: None,
+            doubtful,
+        }
+    }
+
+    /// Labels for a row's open slots that make the rules give another outcome than the one the row `settled` to, and that outcome, or `None` when every continuation a text can hold after the row, under one of the combinations `under` of the sets, gets the right one. At each open slot it is enough to try the labels some rule still in play names there and one that none names, which only the rules open from that slot on can answer.
+    fn wrong_continuation(
+        &self,
+        key: [Label; 6],
+        settled: Label,
+        under: u32,
+    ) -> Option<(Vec<u16>, u16)> {
+        let [input, slots @ ..] = key;
+        let open = self.open(&slots);
+        let fitting: Vec<&IndexedRule> = self
+            .by_input
+            .get(&input.0)?
+            .iter()
+            .filter(|rule| {
+                rule.slots[..open].iter().zip(slots).all(|(class, label)| {
+                    class.as_deref().is_none_or(|class| admits(class, label.0))
+                })
+            })
+            .collect();
+        let mut past = Vec::new();
+        self.wrong_past(&fitting, open, (input.0, settled.0), under, &mut past)
+            .map(|outcome| (past, outcome))
+    }
+
+    /// The part of [`IndexedMatcher::wrong_continuation`] from `slot` on, over the rules that admit the labels `past` puts in the open slots before it. On a wrong outcome, `past` is left holding the labels that give it.
+    fn wrong_past(
+        &self,
+        rules: &[&IndexedRule],
+        slot: usize,
+        (input, settled): (u16, u16),
+        under: u32,
+        past: &mut Vec<u16>,
+    ) -> Option<u16> {
+        let reads = |rule: &IndexedRule| rule.slots[slot..].iter().any(Option::is_some);
+        let answer = |rules: &mut dyn Iterator<Item = &&IndexedRule>| {
+            let outcome = rules.next().map_or(input, |rule| rule.outcome);
+            (outcome != settled).then_some(outcome)
+        };
+        if !rules.first().is_some_and(|rule| reads(rule)) {
+            return answer(&mut rules.iter());
+        }
+        let mut named: Vec<u16> = rules
+            .iter()
+            .filter_map(|rule| rule.slots[slot].as_deref())
+            .flatten()
+            .copied()
+            .filter(|&label| self.stands[usize::from(label)] & under != 0)
+            .collect();
+        named.sort_unstable();
+        named.dedup();
+        for label in named {
+            let mut admitting = rules.iter().copied().filter(|rule| {
+                rule.slots[slot]
+                    .as_deref()
+                    .is_none_or(|class| admits(class, label))
+            });
+            past.push(label);
+            let wrong = if self.boundaries.contains(&label) {
+                let ends = |rule: &&IndexedRule| rule.slots[slot + 1..].iter().all(Option::is_none);
+                admitting
+                    .find(ends)
+                    .map_or(Some(input), |rule| Some(rule.outcome))
+                    .filter(|outcome| *outcome != settled)
+            } else {
+                let admitting: Vec<&IndexedRule> = admitting.collect();
+                let under = under & self.stands[usize::from(label)];
+                self.wrong_past(&admitting, slot + 1, (input, settled), under, past)
+            };
+            if wrong.is_some() {
+                return wrong;
+            }
+            past.pop();
+        }
+        answer(&mut rules.iter().filter(|rule| !reads(rule)))
     }
 
     /// The positions of input `input`'s rules in the table, which lie together, or an empty range at the front for an input with none.
@@ -2727,13 +2895,14 @@ pub fn first_match_rows_open(
     replay(rows, rules, &covered, keep, dist)
 }
 
-/// What a first-match-wins replay found over some rows, taken in row order: for every rule of `rules`, a range of the table, up to `keep` of the rows that first-match it, those with the lowest rank, rows that tie keeping row order, each beside its rank; how many rows' first match gives another outcome than they settled to; and the first [`NAMED_MISMATCHES`] of those.
+/// What a first-match-wins replay found over some rows, taken in row order: for every rule of `rules`, a range of the table, up to `keep` of the rows that first-match it, those with the lowest rank, rows that tie keeping row order, each beside its rank; how many rows' first match gives another outcome than they settled to; the first [`NAMED_MISMATCHES`] of those; and the rows whose open slots are still to be tried ([`assert_continuations`]).
 struct Tally {
     rules: Range<usize>,
     keep: usize,
     kept: Vec<Vec<(u32, usize)>>,
     mismatches: usize,
     named: Vec<Mismatch>,
+    doubtful: Vec<DoubtfulRow>,
 }
 
 /// How many mismatched rows a failed replay names.
@@ -2746,6 +2915,13 @@ struct Mismatch {
     rule: Option<usize>,
 }
 
+/// A row the rules answer right as it stands, with a rule that may answer it wrong for some labels in its open slots ([`Matched::doubtful`]).
+struct DoubtfulRow {
+    row: usize,
+    key: [Label; 6],
+    settled: Label,
+}
+
 impl Tally {
     fn over(rules: Range<usize>, keep: usize) -> Self {
         Self {
@@ -2754,6 +2930,7 @@ impl Tally {
             rules,
             mismatches: 0,
             named: Vec::new(),
+            doubtful: Vec::new(),
         }
     }
 
@@ -2766,7 +2943,10 @@ impl Tally {
         settled: Label,
         rank: impl FnOnce() -> u32,
     ) {
-        let matched = matcher.first_match(key);
+        let Matched {
+            rule: matched,
+            doubtful,
+        } = matcher.first_match(key, settled);
         if let Some(rule) = matched {
             let rank = rank();
             let kept = &mut self.kept[rule.position - self.rules.start];
@@ -2785,6 +2965,8 @@ impl Tally {
                     rule: matched.map(|rule| rule.position),
                 });
             }
+        } else if doubtful {
+            self.doubtful.push(DoubtfulRow { row, key, settled });
         }
     }
 
@@ -2796,24 +2978,23 @@ impl Tally {
         self.mismatches += later.mismatches;
         self.named.extend(later.named);
         self.named.truncate(NAMED_MISMATCHES);
+        self.doubtful.extend(later.doubtful);
         self
     }
 
-    /// The rows kept for each rule, or an error naming the first mismatches.
-    fn first_rows(self, labels: &LabelPool, rules: &[Rule]) -> Result<Vec<Vec<usize>>, String> {
+    /// The rows kept for each rule and the doubtful ones, or an error naming the first mismatches.
+    fn first_rows(self, labels: &LabelPool, rules: &[Rule]) -> Result<FirstRows, String> {
         if self.mismatches > 0 {
             let named: Vec<String> = self
                 .named
                 .iter()
                 .map(|row| {
+                    let key = key_repr(labels.spelled(&row.key));
+                    let settled = labels.text(row.settled);
                     let predicted = row
                         .rule
                         .map_or(labels.text(row.key[0]), |rule| &rules[rule].outcome);
-                    format!(
-                        "{}: settlement says {}, rules say {predicted}",
-                        key_repr(labels.spelled(&row.key)),
-                        labels.text(row.settled)
-                    )
+                    format!("{key}: settlement says {settled}, rules say {predicted}")
                 })
                 .collect();
             return Err(format!(
@@ -2822,12 +3003,59 @@ impl Tally {
                 named.join("; ")
             ));
         }
-        Ok(self
-            .kept
-            .into_iter()
-            .map(|kept| kept.into_iter().map(|(_, row)| row).collect())
-            .collect())
+        let kept = self.kept.into_iter();
+        Ok(FirstRows {
+            of_rules: kept
+                .map(|kept| kept.into_iter().map(|(_, row)| row).collect())
+                .collect(),
+            doubtful: self.doubtful,
+        })
     }
+}
+
+/// A replay without a mismatch: the rows kept for each rule, as [`first_match_rows_open`] returns them, and the rows whose open slots are still to be tried ([`assert_continuations`]).
+struct FirstRows {
+    of_rules: Vec<Vec<usize>>,
+    doubtful: Vec<DoubtfulRow>,
+}
+
+/// Requires the rules of `matcher` to give each of these rows its outcome whatever stands in its open slots ([`IndexedMatcher::wrong_continuation`]), under the combinations of the sets that reach the row (`reached`). It is apart from the replay because the table `every-set` loses, after the replay, the rules that answer no row a text reaches, and what counts is the rules it is written with.
+fn assert_continuations(
+    matcher: &IndexedMatcher,
+    doubtful: &[DoubtfulRow],
+    reached: impl Fn(usize) -> u32,
+) -> Result<(), String> {
+    let text = |id: u16| &*matcher.labels[usize::from(id)];
+    let mut count = 0usize;
+    let mut named: Vec<String> = Vec::new();
+    for DoubtfulRow { row, key, settled } in doubtful {
+        let under = matcher.under(*key) & reached(*row);
+        let Some((past, outcome)) = matcher.wrong_continuation(*key, *settled, under) else {
+            continue;
+        };
+        count += 1;
+        if named.len() == NAMED_MISMATCHES {
+            continue;
+        }
+        let past = if past.is_empty() {
+            "a letter no rule names".to_owned()
+        } else {
+            past.into_iter().map(text).collect::<Vec<_>>().join(" ")
+        };
+        named.push(format!(
+            "{}: settlement says {} whatever follows, rules say {} before {past} there",
+            key_repr(key.map(|label| text(label.0))),
+            text(settled.0),
+            text(outcome)
+        ));
+    }
+    if count > 0 {
+        return Err(format!(
+            "{count} first-match-wins replay mismatches: {}",
+            named.join("; ")
+        ));
+    }
+    Ok(())
 }
 
 /// The first-match-wins replay of the rows in `covered`, spans in row order, against the ordered rules: for every rule, up to `keep` of the replayed rows that first-match it, as indices into `rows`, those `dist` ranks lowest where it ranks the rows and otherwise the first, rows that tie keeping row order. A replayed row whose first match gives another outcome than it settled to is an error. A parked product's replay is [`replay_letters`].
@@ -2839,14 +3067,16 @@ fn replay(
     dist: Option<&[u32]>,
 ) -> Result<Vec<Vec<usize>>, String> {
     let labels = rows.pool();
-    let matcher = IndexedMatcher::new(labels, rules);
+    let matcher = IndexedMatcher::new(labels, rules, None);
     let mut tally = Tally::over(0..rules.len(), keep);
     for row in covered.iter().cloned().flatten() {
         let settled = rows.product.outcomes[rows.base(row).settled.index()];
         let rank = || dist.map_or(0, |dist| dist[row]);
         tally.take(&matcher, row, rows.ids(row), settled, rank);
     }
-    tally.first_rows(labels, rules)
+    let first_rows = tally.first_rows(labels, rules)?;
+    assert_continuations(&matcher, &first_rows.doubtful, |_| u32::MAX)?;
+    Ok(first_rows.of_rules)
 }
 
 /// [`replay`] over a parked product, one input letter at a time, on `threads` threads: a tally for each of `letters`, in their order, each letter given as the spans of its rows the replay covers. A row's first match is one of its own input's rules, which lie together in the table, so the letters' tallies share no rule, and the whole replay's answer is theirs joined in order ([`Tally::and`]), whatever the threads.
@@ -3001,11 +3231,14 @@ mod tests {
         let rows = LabelRows::new(&product, &fold_rows);
         let rules = &folded.decision.rules;
         let by_input = rules_by_input(rules);
-        let indexed = IndexedMatcher::new(rows.pool(), rules);
+        let indexed = IndexedMatcher::new(rows.pool(), rules, None);
         for row in 0..rows.len() {
             assert_eq!(
                 first_match(&by_input, rows.key(row)),
-                indexed.first_match(rows.ids(row)).map(|rule| rule.position),
+                indexed
+                    .first_match(rows.ids(row), Label(0))
+                    .rule
+                    .map(|rule| rule.position),
                 "{}",
                 key_repr(rows.key(row))
             );
@@ -3176,9 +3409,13 @@ mod tests {
                 first_match_rows_open(&rows, table, Some(lefts), certificate::ROW_CAP, Some(&dist));
             failed += usize::from(expected.is_err());
             for threads in [0, 1, 2, 5, 64] {
-                let split = parked.first_rows(table, lefts, threads);
+                let split = parked.first_rows(table, lefts, threads, None);
                 widest = widest.max(split.as_ref().map_or(0, |(_, threads)| *threads));
-                assert_eq!(split.map(|(first, _)| first), expected, "{threads} threads");
+                assert_eq!(
+                    split.map(|(first, _)| first.of_rules),
+                    expected,
+                    "{threads} threads"
+                );
             }
         }
         assert!(failed > 24, "{failed} of {} tables fail", tables.len());
@@ -3832,14 +4069,17 @@ mod tests {
             },
         ];
         let by_input = rules_by_input(&rules);
-        let indexed = IndexedMatcher::new(rows.pool(), &rules);
+        let indexed = IndexedMatcher::new(rows.pool(), &rules, None);
         let mut saw_identity = false;
         for row in 0..rows.len() {
             let key = rows.key(row);
             let reference = first_match(&by_input, key);
             assert_eq!(
                 reference,
-                indexed.first_match(rows.ids(row)).map(|rule| rule.position),
+                indexed
+                    .first_match(rows.ids(row), Label(0))
+                    .rule
+                    .map(|rule| rule.position),
                 "{}",
                 key_repr(key)
             );
@@ -3861,6 +4101,149 @@ mod tests {
             saw_identity,
             "the fixture stopped exercising input fallback"
         );
+    }
+
+    /// Over the table `every-set`, a row's open slots are tried with the copies its own letters agree with on the sets, and with those of a combination that reaches the row, each beside the copies put before it.
+    #[test]
+    fn an_open_slot_is_tried_with_the_copies_a_text_can_hold_there() {
+        let every = every_set::fixture::index_of(&every_set::fixture::letters())
+            .every_set()
+            .expect("the spec derives");
+        let mut labels = LabelPool::default();
+        let settled = labels.intern("qsPea.right");
+        let key = ["qsPea", "qsTea.sole", "qsTea@ss03", "#NA", "#NA", "#NA"];
+        let row = DoubtfulRow {
+            row: 0,
+            key: key.map(|label| labels.intern(label)),
+            settled,
+        };
+        let rule = |looks: &[&str], outcome: &str| {
+            let look = |at: usize| looks.get(at).map(|label| vec![Rc::from(*label)]);
+            Rule {
+                input_glyph: Rc::from("qsPea"),
+                backtrack: None,
+                look1: look(0),
+                look2: look(1),
+                look3: look(2),
+                look4: look(3),
+                outcome: Rc::from(outcome),
+                provenance: Vec::new(),
+                joint: false,
+            }
+        };
+        let tried = |past: &[&str], reached: u32| {
+            let looks = [&["qsTea@ss03"], past].concat();
+            let rules = [
+                rule(&looks, "qsPea.wrong"),
+                rule(&["qsTea@ss03"], "qsPea.right"),
+            ];
+            let matcher = IndexedMatcher::new(&labels, &rules, Some(&every));
+            assert!(matcher.first_match(row.key, settled).rule.is_some());
+            assert_continuations(&matcher, std::slice::from_ref(&row), |_| reached)
+        };
+        let wrong = |past: &str| {
+            Err(format!(
+                "1 first-match-wins replay mismatches: ('qsPea', 'qsTea.sole', 'qsTea@ss03', '#NA', '#NA', '#NA'): settlement says qsPea.right whatever follows, rules say qsPea.wrong before {past} there"
+            ))
+        };
+        assert_eq!(tried(&["qsMay"], u32::MAX), wrong("qsMay"));
+        assert_eq!(tried(&["qsTea@ss03"], u32::MAX), wrong("qsTea@ss03"));
+        assert_eq!(tried(&["qsTea"], u32::MAX), Ok(()));
+        assert_eq!(tried(&["qsTea@ss03_ss05"], u32::MAX), Ok(()));
+        assert_eq!(tried(&["qsIt@ss04"], u32::MAX), wrong("qsIt@ss04"));
+        assert_eq!(
+            tried(&["qsMay", "qsIt@ss04"], u32::MAX),
+            wrong("qsMay qsIt@ss04")
+        );
+        assert_eq!(tried(&["qsIt@ss04", "qsIt"], u32::MAX), Ok(()));
+        let with_ss04 = LetterCombinations::new(&every)
+            .of_labels(&every, &{
+                let mut named = LabelPool::default();
+                named.intern("qsIt@ss04");
+                named
+            })
+            .remove(0);
+        assert_eq!(tried(&["qsIt@ss04"], with_ss04), wrong("qsIt@ss04"));
+        assert_eq!(tried(&["qsIt@ss04"], !with_ss04), Ok(()));
+    }
+
+    /// A row that leaves a slot open is replayed with each letter and boundary the rules name there: a rule ahead of the row's own answers some of them otherwise and stops the fold, unless a rule ahead of that one answers those right, or it names only a marker rune's glyph under other sets, which the row's configuration never spells.
+    #[test]
+    fn an_open_slot_is_replayed_with_every_label_the_rules_name_there() {
+        let bench = Bench::new();
+        let row = ["qsPea", "qsTea.y", "a", "b", "#NA", "#NA", "qsPea.y"];
+        let product = || bench.product(vec![bench.row(row, 0, false)], Vec::new());
+        let replayed = |rules: &[(&[&[&str]], &str)]| {
+            let rules: Vec<Rule> = rules
+                .iter()
+                .map(|(looks, outcome)| {
+                    let look = |at: usize| {
+                        let members = looks.get(at)?;
+                        Some(members.iter().map(|label| Rc::from(*label)).collect())
+                    };
+                    Rule {
+                        input_glyph: Rc::from("qsPea"),
+                        backtrack: None,
+                        look1: look(0),
+                        look2: look(1),
+                        look3: look(2),
+                        look4: look(3),
+                        outcome: Rc::from(*outcome),
+                        provenance: Vec::new(),
+                        joint: false,
+                    }
+                })
+                .collect();
+            let mut product = product();
+            let fold = expand(&mut product);
+            first_match_rows_open(&LabelRows::new(&product, &fold), &rules, None, 1, None)
+                .map(|_| ())
+        };
+        let own: (&[&[&str]], &str) = (&[&["a"], &["b"]], "qsPea.y");
+        let before = |labels: &str| {
+            Err(format!(
+                "1 first-match-wins replay mismatches: ('qsPea', 'qsTea.y', 'a', 'b', '#NA', '#NA'): settlement says qsPea.y whatever follows, rules say qsPea.x before {labels} there"
+            ))
+        };
+        assert_eq!(replayed(&[own]), Ok(()));
+        assert_eq!(
+            replayed(&[(&[&["a"], &["b"], &["a"]], "qsPea.x"), own]),
+            before("a")
+        );
+        assert_eq!(
+            replayed(&[own, (&[&["a"], &["b"], &["a"]], "qsPea.x")]),
+            Ok(())
+        );
+        assert_eq!(
+            replayed(&[(&[&["a"], &["b"], &["space"]], "qsPea.x"), own]),
+            before("space")
+        );
+        assert_eq!(
+            replayed(&[
+                (&[&["a"], &["b"], &["a", "qsMay@"], &["b"]], "qsPea.x"),
+                own
+            ]),
+            before("a b")
+        );
+        for foreign in [
+            &[&["a"][..], &["b"], &["qsMay@"]][..],
+            &[&["a"], &["b"], &["a"], &["qsMay@ss03", "qsMay.noentry@"]],
+            &[&["a"], &["c"], &["a"]],
+        ] {
+            assert_eq!(
+                replayed(&[(foreign, "qsPea.x"), own]),
+                Ok(()),
+                "{foreign:?}"
+            );
+        }
+        let right: (&[&[&str]], &str) = (&[&["a"], &["b"], &["a"], &["b", "space"]], "qsPea.y");
+        let deep: (&[&[&str]], &str) = (&[&["a"], &["b"], &["a"], &["b", "space"]], "qsPea.x");
+        assert_eq!(replayed(&[right, deep, own]), Ok(()));
+        let shallow: (&[&[&str]], &str) = (&[&["a"], &["b"], &["a"]], "qsPea.x");
+        assert_eq!(replayed(&[right, shallow, own]), before("a"));
+        let after_a_boundary: (&[&[&str]], &str) =
+            (&[&["a"], &["b"], &["space"], &["a"]], "qsPea.x");
+        assert_eq!(replayed(&[after_a_boundary, own]), Ok(()));
     }
 
     #[test]
