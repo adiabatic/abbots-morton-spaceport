@@ -7,7 +7,7 @@
 //! - *Every window a text reaches has its row.* The search starts at each boundary, before every letter, and goes on from each row it reaches: the row's outcome is the next letter's left cell, its lookahead the next letter and what follows, and a slot the row leaves unread (`#NA`) may hold anything. A row is followed for the combinations of the sets it was reached under, and in each only a letter's copy for that combination comes next, so the letters of a text agree. Only the row before says what follows a letter: what an earlier row read past it is not remembered where the row between leaves the slot unread, so the search can reach a window whose text contradicts itself, and never misses one a text holds. Where a ligature's letters stand side by side, or a ligature itself, a window counts only if some text forms so by the original spec ([`crate::text::Formation`]).
 //! - *The rules answer each such row as the row says*, first match first, also where a rule reads a slot the row leaves unread, for each token a text can have there.
 //! - *Each rule has a certificate*, a text whose letters agree on the sets, in which the rule is the first to match somewhere, and which the rules settle as the original spec does under those sets.
-//! - `settlement-every-set.tsv` holds the head's rules, `joins-every-set.tsv` a line for each two cells a text sets side by side, and `cited_provenance` every policy record and unlock a rule cites.
+//! - `settlement-every-set.tsv` holds the head's rules, `joins-every-set.tsv` a line for each two cells a text sets side by side, and `cited_provenance` every record a rule cites.
 //!
 //! **What it does not see.**
 //!
@@ -501,7 +501,7 @@ impl Table {
             for record in notes
                 .filter_map(Value::as_str)
                 .flat_map(str::split_whitespace)
-                .filter(|word| word.contains(":policy.") || word.contains(".unlocks["))
+                .filter(|word| word.contains(".yaml:"))
             {
                 if !cited.contains(record) && !uncited.contains(record) {
                     uncited.insert(record.to_owned());
@@ -1896,14 +1896,24 @@ mod tests {
         let mut files = Files::new();
         files.with_head(|head| head["passed_over"] = 7.into());
         assert!(files.said("count").ends_with("the kernel passed over 7"));
-        let mut files = Files::new();
-        let record = "glyph_data/runes/qsTea.yaml:policy.refuse[1]";
-        files.with_head(|head| {
-            head["rules"][0][7] = serde_json::json!([format!("prefer applied: {record}")])
-        });
-        assert!(files.said("cited").contains(&format!(
-            "records a rule cites and `cited_provenance` does not (1):\n    `{record}`"
-        )));
+        for (note, record) in [
+            (
+                "prefer applied: ",
+                "glyph_data/runes/qsTea.yaml:policy.refuse[1]",
+            ),
+            (
+                "",
+                "glyph_data/runes/qsTea.yaml:stances.half.surface.exits.baseline",
+            ),
+        ] {
+            let mut files = Files::new();
+            files.with_head(|head| {
+                head["rules"][0][7] = serde_json::json!([format!("{note}{record}")])
+            });
+            assert!(files.said("cited").contains(&format!(
+                "records a rule cites and `cited_provenance` does not (1):\n    `{record}`"
+            )));
+        }
         let mut files = Files::new();
         files.with_head(|head| head["config"] = "default".into());
         assert!(files.said("other").contains("is of the table \"default\""));

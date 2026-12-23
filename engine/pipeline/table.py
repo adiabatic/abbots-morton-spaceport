@@ -111,7 +111,7 @@ class DecisionTable:
     identity_guard_rules: int = 0
     cited_provenance: frozenset[str] = (
         frozenset()
-    )  # YAML pointers of every record the engine fired while tabulating this configuration (Engine.fired); the dead-policy check reads them to decide which records are exercised
+    )  # YAML pointers of every record the engine fired while tabulating this configuration (Engine.fired) and of every record a rule cites; the dead-policy check reads them to decide which records are exercised
     deep_classes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     certificates: tuple[tuple[str, ...], ...] = (
         ()

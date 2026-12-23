@@ -85,7 +85,7 @@ impl LabelPool {
 
 /// Everything one configuration's fixpoint produces. The rows arrive sorted on [`TransitionRow::key`]. The fold's expansion and its per-input rule fold rely on that order, and `fold::assert_key_sorted` fails on a product that is out of it.
 ///
-/// `cells` and `cited_provenance` are sets held as vectors in the order the fixpoint gathered them, so a reader that lists them sorts them and drops repeats, as the windows writer does ([`crate::artifacts`]). `deep_classes` is empty at label grain and in the pinned mode set.
+/// `cited_provenance` names the records that fired ([`crate::engine::Engine::fired`]); the fold adds those its rules cite besides. It and `cells` are sets held as vectors in the order the fixpoint gathered them, so a reader that lists them sorts them and drops repeats, as the windows writer does ([`crate::artifacts`]). `deep_classes` is empty at label grain and in the pinned mode set.
 ///
 /// `settled_records` and `notes` are the tables that each row's [`SettledId`]s and [`NotesId`] index: one entry per distinct settled record and one per distinct provenance list, each in the order the fixpoint first reached it. [`FixpointProduct::settled`], [`FixpointProduct::left_settled`], and [`FixpointProduct::provenance`] read a row's values back. The label pool and the outcome table (indexed by settled id) pass unchanged into the decision table.
 #[derive(Clone, Debug, Default, Eq)]

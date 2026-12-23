@@ -74,6 +74,14 @@ pub struct Rule {
     pub joint: bool,
 }
 
+/// The records a rule cites, by pointer. A rule can cite one that did not fire: a stance's exit row whose `toward:` keeps the stance out before some letter is why the letter takes another stance there, and it fires only where it lets a neighbor in.
+fn cited_records(rule: &Rule) -> impl Iterator<Item = &str> {
+    rule.provenance
+        .iter()
+        .flat_map(|note| note.split_whitespace())
+        .filter(|word| word.contains(".yaml:"))
+}
+
 impl Rule {
     /// The five constrained slots in the order a replay tests them.
     fn slots(&self) -> [&Option<Vec<Rc<str>>>; 5] {
@@ -107,6 +115,7 @@ pub struct DecisionTable {
     pub outcomes: Vec<Label>,
     pub rules: Vec<Rule>,
     pub identity_guard_rules: i64,
+    /// The pointers of the records that fired while the table was built ([`crate::engine::Engine::fired`]) and of those its rules cite.
     pub cited_provenance: Vec<String>,
     pub deep_classes: Vec<(String, Vec<String>)>,
     pub cells: Vec<CellId>,
@@ -1384,6 +1393,15 @@ impl Parked {
         let buckets = crossing.map_or_else(Vec::new, |(spellings, own)| {
             crate::crossconfig::rule_buckets(spellings, own, &rules)
         });
+        let mut cited_provenance = product.cited_provenance;
+        let mut cited: HashSet<&str> = cited_provenance.iter().map(String::as_str).collect();
+        let unfired: Vec<String> = rules
+            .iter()
+            .flat_map(cited_records)
+            .filter(|record| cited.insert(record))
+            .map(str::to_owned)
+            .collect();
+        cited_provenance.extend(unfired);
         let decision = DecisionTable {
             config: product.config,
             transitions: Transitions(Held::Parked(class_rows)),
@@ -1391,7 +1409,7 @@ impl Parked {
             outcomes: product.outcomes,
             rules,
             identity_guard_rules: identity_guards,
-            cited_provenance: product.cited_provenance,
+            cited_provenance,
             deep_classes: product.deep_classes,
             cells: product.cells,
             certificates,
@@ -3210,6 +3228,62 @@ mod tests {
         assert!(!folded.decision.transitions.is_empty());
         assert!(!folded.joins.rows.is_empty());
         assert!(!folded.decision.cited_provenance.is_empty());
+    }
+
+    /// A stance whose one exit goes `toward:` a letter outside the alphabet loses to the next stance, and the rule that says so cites the exit's row. The row never fires, and the table lists it among the records cited all the same.
+    #[test]
+    fn a_record_only_a_rule_cites_is_among_the_records_cited() {
+        let row = |overrides: &[(&str, &str)]| {
+            fixtures::map(&[("baseline", &fixtures::row("baseline", overrides))])
+        };
+        let toward = fixtures::condition(&[("family", &fixtures::names(&["qsOoze"]))]);
+        let scoped = row(&[
+            ("scope", &fixtures::seq(&[&toward])),
+            ("provenance", r#"["qsPea.yaml","exits.baseline"]"#),
+        ]);
+        let stance = |name: &str, side: &str, rows: &str| {
+            fixtures::stance(name, &[("surface", &fixtures::surface(&[(side, rows)]))])
+        };
+        let pea = fixtures::rune(
+            "qsPea",
+            &[(
+                "stances",
+                &fixtures::map(&[
+                    ("scoped", &stance("scoped", "exits", &scoped)),
+                    ("free", &stance("free", "exits", &row(&[]))),
+                ]),
+            )],
+        );
+        let tea = fixtures::rune(
+            "qsTea",
+            &[(
+                "stances",
+                &fixtures::map(&[("plain", &stance("plain", "entries", &row(&[])))]),
+            )],
+        );
+        let index = fixtures::index_of(&fixtures::dump(
+            &fixtures::map(&[("qsPea", &pea), ("qsTea", &tea)]),
+            &fixtures::four_family_registry(),
+        ));
+        let product =
+            enumerate_transitions(&index, &[], DEFAULT_MODES).expect("the fixpoint closes");
+        let record = "qsPea.yaml:exits.baseline".to_owned();
+        assert!(
+            !product.cited_provenance.contains(&record),
+            "it never fires"
+        );
+        let decision = fold_product(&index, product).expect("and folds").decision;
+        assert!(
+            decision
+                .rules
+                .iter()
+                .any(|rule| rule.provenance.contains(&record))
+        );
+        let named = decision
+            .cited_provenance
+            .iter()
+            .filter(|cited| **cited == record);
+        assert_eq!(named.count(), 1);
     }
 
     /// The ordered rules predict every row under the whole-table replay, which the fixture is small enough to afford, and under the reduced replay the build runs.
