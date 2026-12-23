@@ -1,6 +1,6 @@
 //! The lints: the design rules a rune file is held to beyond its schema.
 //!
-//! The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer without a `stance:` or a `cell:` or with an `over:` and no `cell:`, the right-side `then:` chain depth caps, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, height classes and row widths, and the constructs that can do nothing: a record written twice, a `by:` its record ignores, an `ok:` range that leaves out its own `by:`, a boundary beside a letter, and a `joined_x:` without its `joined:`.
+//! The shallow lints run on any document whose keys are strings, beside the schema errors: stance and motion naming, the reserved `sole` name, ductus parity, no `right.then` on refusals, no prefer without a `stance:` or a `cell:` or with an `over:` and no `cell:`, the right-side `then:` chain depth caps, and `kern:` as the file's last key. They read shapes the schema has not vouched for, so each skips a value of a shape it does not expect, where the schema's own issue says what is wrong with it. The deep lints run on a schema-clean document: registry and reference checks, families in code-point order, one extend or contract record per shape, a `why:` beside every `word:` condition, pairings and cell bindings against the declared rows, cosmetic records, height classes and row widths, and the constructs that can do nothing: a record written twice, a `by:` its record ignores, an `ok:` range that leaves out its own `by:`, a boundary beside a letter, a `then:` past a boundary, and a `joined_x:` without its `joined:`.
 
 use std::collections::BTreeSet;
 
@@ -28,6 +28,7 @@ const NAMING_RULE: &str = "stance IDs and motion names describe pen motions, nev
 const WORD_RULE: &str = "a join is decided by the two letters that bound it, never by where a letter sits in its word: name the neighbors in left: and right: instead. A word: condition stands only where The Manual mandates word-position treatment, and then the record carries the user's why: citing it";
 const WINDOW_RULE: &str = "refuse and require records must be decidable one position to the left of the rune they constrain, so right.then is forbidden on them";
 const ENTRY_UNLOCK_RULE: &str = "an entry unlock must be decidable one position to the left of the rune it opens, because the letter before offers the join and sees only one letter past this rune, so right.then is forbidden on it: name only the next letter here, and have the letter before stand down with a prefer, which may read further";
+const BOUNDARY_THEN_RULE: &str = "a then: beside is: can never see a letter, because past a boundary every further hop reads as the end of the text, whatever letters follow: drop the then:, or the is:";
 const OVER_RULE: &str = "a prefer's over: names the candidates its cell: outranks, so over: takes effect only beside a cell: and needs one";
 const PREFER_RULE: &str = "a prefer favors a stance: or a cell:, and this one names neither, so it would favor nothing: say which it favors, or delete it";
 const KERN_LAST_RULE: &str = "kern: is the last key of a rune file, so the kern editor can rewrite the block from its first line to the end of the file without touching anything before it";
@@ -658,6 +659,9 @@ impl<'a> Linter<'a> {
                         ),
                     );
                 }
+            }
+            if has(condition, "then") {
+                self.error(&format!("{path}.then"), BOUNDARY_THEN_RULE);
             }
         }
         if has(condition, "trait") {

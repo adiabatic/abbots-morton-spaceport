@@ -1761,6 +1761,59 @@ fn a_boundary_stands_beside_no_letter() {
     ]);
 }
 
+/// Past a boundary every further hop reads as the end of the text, so a `then:` stands beside no `is:`, wherever in a right condition the two are; an `is:` at the end of a letter's chain stands.
+#[test]
+fn a_then_stands_beside_no_boundary() {
+    const MESSAGE: &str = "a then: beside is: can never see a letter, because past a boundary every further hop reads as the end of the text, whatever letters follow: drop the then:, or the is:";
+    let prefer = |right: &str| {
+        with_policy(&format!(
+            "  prefer:\n  - {{stance: sole, when: {{right: {{{right}}}}}}}\n"
+        ))
+    };
+    for boundary in ["boundary", "namer-dot"] {
+        let beside = format!("is: {boundary}, then: {{family: qsDay}}");
+        let right = "policy.prefer[0].when.right";
+        for (text, path) in [
+            (prefer(&beside), format!("{right}.then")),
+            (
+                prefer(&format!("is: {boundary}, then: {{is: boundary}}")),
+                format!("{right}.then"),
+            ),
+            (
+                prefer(&format!("family: qsDay, then: {{{beside}}}")),
+                format!("{right}.then.then"),
+            ),
+            (
+                prefer(&format!("except: [{{family: qsDay}}, {{{beside}}}]")),
+                format!("{right}.except[1].then"),
+            ),
+            (
+                with_policy(&format!(
+                    "  extend:\n  - {{exit: baseline, by: 1, when: {{right: {{{beside}}}}}}}\n"
+                )),
+                "policy.extend[0].when.right.then".to_string(),
+            ),
+            (
+                format!(
+                    "{MINIMAL_RUNE}      unlocks:\n      - {{feature: ss04, exit: x-height, when: {{right: {{{beside}}}}}}}\n"
+                ),
+                "stances.sole.surface.unlocks[0].when.right.then".to_string(),
+            ),
+        ] {
+            refused(&[(text, &path, MESSAGE)]);
+        }
+        for right in [
+            format!("is: {boundary}"),
+            format!("family: qsDay, then: {{is: {boundary}}}"),
+            format!("family: qsDay, then: {{family: qsDay, then: {{is: {boundary}}}}}"),
+            format!("family: qsDay, except: [{{family: qsDay, then: {{is: {boundary}}}}}]"),
+            format!("except: [{{is: {boundary}}}], then: {{family: qsDay}}"),
+        ] {
+            it(&prefer(&right)).spec();
+        }
+    }
+}
+
 #[test]
 fn a_joined_x_needs_its_joined() {
     refused(&[(
