@@ -20,7 +20,7 @@ use crate::pystr::repr;
 
 /// The value of every answer's `format` key.
 pub const ANSWER_FORMAT: &str = "ams-inventory-check/1";
-/// Font units per pixel, `geometry.PIXEL`.
+/// Font units per pixel.
 pub const PIXEL: i64 = PIXEL_SIZE;
 /// A shaped ZWNJ's names: its own glyph's label and the space glyph HarfBuzz draws it as.
 pub const ZWNJ_SHAPED_NAMES: [&str; 2] = ["space", "uni200C"];

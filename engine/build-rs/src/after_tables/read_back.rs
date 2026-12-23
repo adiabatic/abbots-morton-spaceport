@@ -8,7 +8,7 @@ use crate::pyjson::{Json, indented};
 use crate::readback::{self, PlanSource};
 use crate::readback_intent::{self, IntentSources};
 
-/// The line [`divergence_message`] adds when a divergence holds the font to the build's intent, so an author who changed a compile's rule on purpose learns where the other statement of the rule lives. `readback.INTENT_NOTE` is the same line for a scratch build.
+/// The line [`divergence_message`] adds when a divergence holds the font to the build's intent, so an author who changed a compile's rule on purpose learns where the other statement of the rule lives.
 pub const INTENT_NOTE: &str = "the summary's advance, glyphs, cmap, GDEF, ink, Latin kern, ccmp, mark and tables lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs, and ink.rs, latin.rs and face.rs beside it, compute by their own statement of the compile's rules";
 /// The settlement lookup's size figures a report gives, in the order the `[t] readback` line carries them, under the names the timings journal reads them by (`cycle_timings.READBACK_TOKENS`): each token's name and the path of its figure under the report's `checked`. They are the format-2 and format-3 subtable counts of the lookup's outer and nested lookups together, the subtable-offset headroom of the GSUB's tightest lookup, the GSUB lookup count, the merged rule count, and the largest packed group's rule bytes. A figure the report lacks, as when the font has no settlement lookup, is left out.
 const FIGURES: [(&str, &[&str]); 6] = [
@@ -205,7 +205,7 @@ mod tests {
         }
     }
 
-    /// The red line counts every divergence and names the summary, and adds the note that names the intent's other statement only when a divergence is the intent's.
+    /// The red line counts every divergence and names the summary, and adds the note that names the intent's other statement only when a divergence is the intent's. The files the note names are there.
     #[test]
     fn the_divergence_message_is_the_build_s() {
         assert_eq!(
@@ -218,6 +218,14 @@ mod tests {
                 "1 read-back divergence(s) between the compiled font and the plan; see s.json\n{INTENT_NOTE}"
             )
         );
+        let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/readback_intent");
+        assert!(INTENT_NOTE.contains("engine/build-rs/src/readback_intent/senior.rs"));
+        for name in ["senior.rs", "ink.rs", "latin.rs", "face.rs"] {
+            assert!(
+                INTENT_NOTE.contains(name) && sources.join(name).is_file(),
+                "{name}"
+            );
+        }
     }
 
     /// The tokens are the commit, when there is one, and then the figures the report gave, in the line's order.

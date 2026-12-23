@@ -7,7 +7,7 @@
 //! Four rejections are stricter than Python's, and a canonical dump triggers none of them:
 //!
 //! - An integer outside `i64`, which a Python `int` can hold.
-//! - JSON nested deeper than serde_json's limit of 128 levels. Python's recursion limit is several times higher, but `then:` chains are lint-capped at `model.RIGHT_CHAIN_CAP` hops, so a real dump nests a couple dozen levels at most.
+//! - JSON nested deeper than serde_json's limit of 128 levels. Python's recursion limit is several times higher, but `then:` chains are lint-capped at `RIGHT_CHAIN_CAP` hops (`engine/spec-rs/src/lint.rs`), so a real dump nests a couple dozen levels at most.
 //! - A lone surrogate escape. A Python `str` can hold one, but a Rust `String` cannot, and `spec_load` reads UTF-8 YAML, which cannot produce one.
 //! - A ligature `sequence` with exactly one component, which `kernel_io.spec_of` accepts. Settlement reads of a sequence assume at least two components and would otherwise panic in the window options.
 //!

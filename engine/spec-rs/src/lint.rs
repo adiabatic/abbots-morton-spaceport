@@ -13,7 +13,7 @@ use crate::raw::{as_tuple, get, has, items, join, list, text};
 
 pub const FORBIDDEN_ID_PATTERN: &str = "(before|after|noentry|noexit|nonjoining|ss[0-9])";
 pub const SOLE_NAME: &str = "sole";
-/// `model.RIGHT_CHAIN_CAP`: `RIGHT_WINDOW_SLOTS - 1`.
+/// The most `then:` hops past the immediate right neighbor a prefer or a resolve may take, hops inside `except:` entries among them: `model.RIGHT_WINDOW_SLOTS` less one.
 pub const RIGHT_CHAIN_CAP: usize = 3;
 /// How many letters past the right neighbor an unlock, an extend, a contract or a `pad_left` may read. The kernel decides each of them from the two letters that follow (`Slots::pair` in `engine/kernel-rs/src/engine.rs`), so past those an extend or a contract would never apply and an unlock would grant whatever the letter is.
 pub const SHORT_CHAIN_CAP: usize = 1;

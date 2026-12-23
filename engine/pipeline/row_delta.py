@@ -14,9 +14,9 @@ The materialized form of an output is its head, base and segments merged and re-
 
 One rule decides when a writer writes a new base instead of a segment, the fold: when a head's segments' row bytes reach the base's or their count reaches the output's cap (`SEGMENT_CAP` in the writer), the next writer writes the materialized form as the next generation's base, and no segment follows the new base in that pass. Neither a segment's share of its base nor a stamp that moved makes a writer write a new base (#618's decision 74): a table build re-derives every row cold, so it writes a segment of the rows that differ on every pass, an alphabet change, a structure-stamp move and a crate edit included, whatever its size, and each output's route is decided from its head before its writer writes anything, never from a count of what the writer writes.
 
-At most one output folds a pass, so the largest fold a pass writes is one base. The pass is the artifact cycle's run (`AMS_CYCLE_RUN`, which every process of a pass inherits), whose claim is one small file in the cycle's directory (`cycle_paths.CYCLE_VAR`, `cycle_paths.FOLD_CLAIM_NAME`) holding the run and the output that holds it, or, outside a cycle, the process, which holds its claim in memory, one for each cycle directory it names, so a test's own directory starts with none. An output whose fold is due and that does not hold the claim writes a segment and waits for a later pass, up to the writer's `FOLD_OVERRUN` segments past its cap, where it folds whether or not another output folded that pass.
+At most one output folds a pass, so the largest fold a pass writes is one base. The pass is the artifact cycle's run (`AMS_CYCLE_RUN`, which every process of a pass inherits), whose claim is one small file in the cycle's directory (`cycle_paths.CYCLE_VAR`, `windows_parts::FOLD_CLAIM_NAME`) holding the run and the output that holds it, or, outside a cycle, the process, which holds its claim in memory, one for each cycle directory it names, so a test's own directory starts with none. An output whose fold is due and that does not hold the claim writes a segment and waits for a later pass, up to the writer's `FOLD_OVERRUN` segments past its cap, where it folds whether or not another output folded that pass.
 
-The head's `content` is the output's identity for a reader that takes it from the file: a writer moves it when the rows move and keeps it when it writes the head alone, or when a fold writes a base whose rows are the ones the head already served (`Head.identity`).
+The head's `content` is the output's identity for a reader that takes it from the file: a writer moves it when the rows move and keeps it when it writes the head alone, or when a fold writes a base whose rows are the ones the head already served.
 """
 
 from __future__ import annotations
@@ -94,14 +94,6 @@ class Head:
     @property
     def parts(self) -> tuple[Part, ...]:
         return (self.base, *self.segments)
-
-    @property
-    def segment_rows_bytes(self) -> int:
-        return sum(part.rows_bytes for part in self.segments)
-
-    @property
-    def identity(self) -> str:
-        return f"{self.output}@{self.content}"
 
     def document(self) -> dict:
         return {

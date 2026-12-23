@@ -12,7 +12,6 @@ from dataclasses import dataclass
 
 KERNEL = "engine/pipeline/kernel_exec.py"
 GATES = "engine/pipeline/run_build_gates.py"
-CONFORM = "engine/pipeline/conform.py"
 RUN_BUILD_EXEC = "engine/pipeline/run_build_exec.py"
 TABLE_BUILD_EXEC = "engine/pipeline/table_build_exec.py"
 CYCLE = "engine/tools/artifact_cycle.py"

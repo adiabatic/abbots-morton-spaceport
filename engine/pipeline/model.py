@@ -19,13 +19,7 @@ from typing import Collection, Literal, Mapping
 
 Height = str  # "baseline" | "x-height" | "y6" | "top" (registry-validated)
 
-NONE_STATE = "none"
-UNJOINED_SUFFIX = "-unjoined"
-
-RIGHT_WINDOW_SLOTS = 4  # right1..rightN, the raw window settlement sees. table.py checks its Window and Rule slot counts against this at import, so raising the chain cap without widening the table fails at import instead of emitting records that read past the window.
-RIGHT_CHAIN_CAP = (
-    RIGHT_WINDOW_SLOTS - 1
-)  # the most then: hops past the immediate right neighbor that the spec loader's lint allows a prefer or a resolve (engine/spec-rs/src/lint.rs, whose SHORT_CHAIN_CAP holds the records the kernel decides from two letters to one hop), counting hops inside except: entries; derived from the window size
+RIGHT_WINDOW_SLOTS = 4  # right1..rightN, the raw window settlement sees. table.py checks its Window and Rule slot counts against this at import, so raising it without widening the table fails at import instead of emitting records that read past the window. The spec loader's lint caps a prefer's and a resolve's `then:` hops one below it (`RIGHT_CHAIN_CAP` in engine/spec-rs/src/lint.rs).
 
 KERNEL_FIELD = (
     "kernel"  # dataclass field metadata key; a field that sets it to False stays out of kernel_io's spec dump
@@ -538,18 +532,6 @@ def cosmetic_record(spec: ResolvedSpec, cell: CellId, features: Collection[str])
         if record.stance == cell.stance and record.feature in features:
             return record
     return None
-
-
-def cosmetic_renames(
-    spec: ResolvedSpec, features: Collection[str], glyph_names: Mapping[CellId, str]
-) -> dict[str, str]:
-    """Map the name of each cell glyph in `glyph_names` that a cosmetic set in `features` redraws (`cosmetic_record`) to its cosmetic copy's name. The emitted font's cosmetic lookups make exactly these substitutions after settlement, so a configuration's expected stream is its settlement configuration's with these names replaced."""
-    renames: dict[str, str] = {}
-    for cell, name in glyph_names.items():
-        record = cosmetic_record(spec, cell, features)
-        if record is not None:
-            renames[name] = cosmetic_copy_name(name, record.feature)
-    return renames
 
 
 def cosmetic_copies(

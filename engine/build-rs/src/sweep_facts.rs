@@ -22,7 +22,7 @@
 //! - `alphabet`: the modeled runes' code points and the boundary tokens', ascending (`labels.spec_alphabet`);
 //! - `cells`: each minted cell's `[label, glyph name]` in label order (`settle.cell_label`, the name the cell was minted under);
 //! - `overlay`: null for a registry that marks no feature `overlay: isolated`; otherwise `{"features", "labels"}`, those features sorted and the glyph each alphabet symbol renders as under them: a letter's `.ss10` copy, a boundary token's own glyph, the label the kernel gives its cell (`ams_kernel::types::cell_label`);
-//! - `cosmetic`: for each of [`COSMETIC_CONFIGS`] whose features differ from the features it settles under (its features less the registry's `overlay: cosmetic` sets, less any feature the registry does not know), `[features, renames]`: its features sorted, and each minted cell glyph a `cosmetic:` record among those features redraws, `[glyph, copy]` sorted, the copy the glyph's name and the record's feature joined by `.` (`model.cosmetic_renames`).
+//! - `cosmetic`: for each of [`COSMETIC_CONFIGS`] whose features differ from the features it settles under (its features less the registry's `overlay: cosmetic` sets, less any feature the registry does not know), `[features, renames]`: its features sorted, and each minted cell glyph a `cosmetic:` record among those features redraws, `[glyph, copy]` sorted, the copy the glyph's name and the record's feature joined by `.` (`model.cosmetic_copy_name`).
 //!
 //! # The answer
 //!

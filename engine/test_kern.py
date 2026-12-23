@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
-import json
-import os
 import warnings
 from pathlib import Path
 
@@ -20,6 +18,7 @@ import yaml
 from engine.pipeline import (
     build_exec,
     compile_exec,
+    fixtures,
     geometry,
     kern,
     kernel_exec,
@@ -909,8 +908,8 @@ class TestTheCoverageTable:
         rows = breaks(
             (LIGATURE_FULL, IT), (cell("qsDay", "sole"), IT), (UTTER, IT), (NO_LOOP, TEA_FULL), (IT, NO_LOOP)
         )
-        resolution = kern.run_stage(spec, tables(spec, rows), glyphs(spec, rows), tmp_path)
-        lines = (tmp_path / kern.KERN_TSV).read_text().splitlines()
+        resolution = kern.resolve(spec, tables(spec, rows), glyphs(spec, rows))
+        lines = kern.kern_tsv(resolution).splitlines()
         assert lines[0] == kern.TSV_COMMENT
         assert lines[1].split("\t") == list(kern.TSV_COLUMNS)
         assert [line.split("\t")[0] for line in lines[2:]] == [
@@ -929,22 +928,6 @@ class TestTheCoverageTable:
         spec = load(tmp_path)
         ordered = sorted(spec.runes, key=lambda name: kern.rune_order_key(spec, name))
         assert ordered == ["qsTea", "qsDay", "qsDay_qsUtter", "qsNo", "qsIt", "qsUtter"]
-
-    def test_an_unchanged_table_is_left_in_place(self, tmp_path):
-        spec = load(tmp_path)
-        rows = breaks((IT, NO_LOOP))
-        kern.run_stage(spec, tables(spec, rows), glyphs(spec, rows), tmp_path)
-        written = tmp_path / kern.KERN_TSV
-        os.utime(written, ns=(1_000_000_000, 1_000_000_000))
-        kern.run_stage(spec, tables(spec, rows), glyphs(spec, rows), tmp_path)
-        assert written.stat().st_mtime_ns == 1_000_000_000
-
-    def test_a_failing_stage_writes_no_table(self, tmp_path):
-        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
-        rows = breaks((IT, NO_LOOP))
-        with pytest.raises(kern.KernError):
-            kern.run_stage(spec, tables(spec, rows), glyphs(spec, rows), tmp_path)
-        assert not (tmp_path / kern.KERN_TSV).exists()
 
 
 class TestKerningStaysOutOfTheKernel:
@@ -973,15 +956,6 @@ class TestKerningStaysOutOfTheKernel:
         assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
         assert kernel_io.registry_payload(kerned.registry) == kernel_io.registry_payload(bare.registry)
         assert run_build.memo_structure_stamp(kerned) == bare_stamp
-
-    def test_the_stage_writes_kern_tsv_alone_under_its_directory(self, tmp_path):
-        """The crate's inputs go in on pipes (`kernel_exec.resolve_kern`), so the stage writes nothing under its directory but `kern.tsv`; a kern-only pass publishes every file it finds there (`run_build._publish_kern_only`)."""
-        spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsTea"}, "by": -1}]})
-        rows = breaks((NO_LOOP, TEA_FULL), (IT, TEA_FULL))
-        out = tmp_path / "out"
-        out.mkdir()
-        kern.run_stage(spec, tables(spec, rows), glyphs(spec, rows), out, {"qsIt": "qsIt.ss10"})
-        assert sorted(path.name for path in out.iterdir()) == [kern.KERN_TSV]
 
     def test_a_parsed_dump_carries_no_kern_records(self, tmp_path):
         kerned = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
@@ -1186,11 +1160,10 @@ class TestTheKernLookup:
         assert set(kerning_of(resolution, cells, tmp_path).values()) == {-50}
 
 
-def _facing_value(path, left: str, right: str) -> int | None:
-    """The kern `kern-classes.json` at `path` gives `left` before `right` in font units, as the sweep's facts read it (`read_kern_classes` in engine/build-rs/src/sweep_facts.rs): the value of the facing pair of `left`'s leading side and `right`'s following side, or None when either glyph has no side on that face or the two sides never face."""
-    document = json.loads(path.read_text())
+def _facing_value(document: dict, left: str, right: str) -> int | None:
+    """The kern `document` (`kern.classes_document`) gives `left` before `right` in font units, as the sweep's facts read it (`read_kern_classes` in engine/build-rs/src/sweep_facts.rs): the value of the facing pair of `left`'s leading side and `right`'s following side, or None when either glyph has no side on that face or the two sides never face."""
     lead, follow = document["leading"].get(left), document["following"].get(right)
-    values = {(leading, following): by * geometry.PIXEL for leading, following, by in document["values"]}
+    values = {(leading, following): by * fixtures.PIXEL for leading, following, by in document["values"]}
     return None if lead is None or follow is None else values.get((lead, follow))
 
 
@@ -1200,27 +1173,23 @@ class TestTheClassesDocument:
         rows = breaks((NO_LOOP, IT), (IT, NO_LOOP))
         cells = realized(spec, {IT, NO_LOOP})
         resolution = kern.resolve(spec, tables(spec, rows), cells)
-        kern.write_classes(resolution, cells, tmp_path)
-        document = json.loads((tmp_path / kern.KERN_CLASSES_JSON).read_text())
+        document = kern.classes_document(resolution, cells)
         assert document["format"] == kern.KERN_CLASSES_FORMAT
         assert document["leading"] == {"qsIt.sole": "qsIt", "qsNo.loop": "qsNo"}
         assert document["values"] == [["qsNo", "qsIt", -1], ["qsIt", "qsNo", 0]]
-        path = tmp_path / kern.KERN_CLASSES_JSON
-        assert _facing_value(path, "qsNo.loop", "qsIt.sole") == -50
-        assert _facing_value(path, "qsIt.sole", "qsNo.loop") == 0
-        assert _facing_value(path, "qsIt.sole", "qsTea.full") is None
+        assert _facing_value(document, "qsNo.loop", "qsIt.sole") == -50
+        assert _facing_value(document, "qsIt.sole", "qsNo.loop") == 0
+        assert _facing_value(document, "qsIt.sole", "qsTea.full") is None
 
     def test_a_break_missing_from_the_stage_s_list_leaves_two_sides_that_never_face(self, tmp_path):
         """The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, and the two never face: the assignment gives the pair no value, so HarfBuzz shaping `·It ·It` reaches a break the conformance sweep reports as `kern-side` (`engine/sweep-rs/src/sweep.rs`'s `check_break_advances`) instead of reading it as an unkerned facing pair, while `·It ·No` is a facing pair with no kern."""
         spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
         rows = breaks((NO_LOOP, IT), (IT, NO_LOOP))
         cells = realized(spec, {IT, NO_LOOP})
-        kern.write_classes(kern.resolve(spec, tables(spec, rows), cells), cells, tmp_path)
-        path = tmp_path / kern.KERN_CLASSES_JSON
-        document = json.loads(path.read_text())
+        document = kern.classes_document(kern.resolve(spec, tables(spec, rows), cells), cells)
         assert "qsIt.sole" in document["leading"] and "qsIt.sole" in document["following"]
-        assert _facing_value(path, "qsIt.sole", "qsIt.sole") is None
-        assert _facing_value(path, "qsIt.sole", "qsNo.loop") == 0
+        assert _facing_value(document, "qsIt.sole", "qsIt.sole") is None
+        assert _facing_value(document, "qsIt.sole", "qsNo.loop") == 0
 
 
 class TestTheCrateResolution:

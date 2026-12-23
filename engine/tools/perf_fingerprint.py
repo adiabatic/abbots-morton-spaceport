@@ -95,14 +95,6 @@ def corpus_digests(corpus: Path, font_digest: Callable[[Path], str]) -> dict:
     return {"digest": sha256_bytes(lines.encode()), "files": files}
 
 
-def _without_at(value: object) -> object:
-    if isinstance(value, dict):
-        return {key: _without_at(item) for key, item in value.items() if key != "at"}
-    if isinstance(value, list):
-        return [_without_at(item) for item in value]
-    return value
-
-
 def store_digest(path: Path) -> str | None:
     """Digest a verdict store's projection: its format, the sorted (unit, verdict, note) of its records and the sorted unit ids it cleared, which leaves out the store's stamps and every record's `at`. The `cleared` list holds `{unit, at}` entries, or bare unit ids in an older file, and keeps a duplicate as often as the file holds it. The store holds the verdicts made since the last accept, so it is parsed whole. None for a missing store."""
     if not path.is_file():

@@ -223,7 +223,7 @@ def _isolated_without_a_live_exit(rune):
 
 
 def build_mini(directory: Path) -> SimpleNamespace:
-    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the crate for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_fea` appended, again with `_swapping_fea`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment the kern stage writes beside the font (`kern_classes`), and the glyph inventory."""
+    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the crate for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_fea` appended, again with `_swapping_fea`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
     base = build_mini_spec()
     runes = {
         name: (
@@ -257,7 +257,8 @@ def build_mini(directory: Path) -> SimpleNamespace:
         directory / "SeniorUncosmetic.otf",
     )
     resolution = kern.resolve(spec, tables, cell_glyphs, emission.chain.ss10_copies)
-    kern.write_classes(resolution, cell_glyphs, directory)
+    classes = directory / kern.KERN_CLASSES_JSON
+    classes.write_text(json.dumps(kern.classes_document(resolution, cell_glyphs), indent=1) + "\n")
     return SimpleNamespace(
         spec=spec,
         font=font,
@@ -265,7 +266,7 @@ def build_mini(directory: Path) -> SimpleNamespace:
         swapped=swapped,
         uncosmetic=uncosmetic,
         tables=tables,
-        kern_classes=directory / kern.KERN_CLASSES_JSON,
+        kern_classes=classes,
         glyphs=cell_glyphs,
     )
 

@@ -1,12 +1,12 @@
-"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, and writes the coverage table `kern.tsv`. The build crate turns the resolution into the font's `kern` lookup (`engine/build-rs/src/emit_gpos.rs`), and the defect gates place each kerned break where the font draws it (`member_values`).
+"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, for the review server's kern routes and the tests. The build crate turns the resolution into the font's `kern` lookup (`engine/build-rs/src/emit_gpos.rs`), and the defect gates place each kerned break where the font draws it (`member_values`).
 
-The build runs the build crate's port of this stage (`engine/build-rs/src/kern_stage.rs`, in its glyph chain), which resolves in process through the kernel modules named below and plans the kern lookup from its resolution in the same process (`engine/build-rs/src/emit_gpos.rs`); engine/test_glyph_chain_exec.py decodes the crate's resolution into a `KernResolution` and holds it to this module's. This module resolves the records for the review server's kern routes and the scratch build (`run_stage`). The resolution is the kernel's: `resolve` hands the inputs below to one `resolve-kern` process (`kernel_exec.resolve_kern`) and decodes its answer into a `KernResolution`. That process collects the breaks (`engine/kernel-rs/src/kern_breaks.rs`), splits each rune's cells into sides (`engine/kernel-rs/src/kern_sides.rs`, **Sides.**), matches the records against the breaks and decides each break's value (`engine/kernel-rs/src/kern_records.rs`: **Matching and precedence.**, **Ligature inheritance.** and **Kern groups.**), and groups the breaks into facing pairs, raising the authoring errors (`engine/kernel-rs/src/kern_pairs.rs`, **Errors.**). Those modules' docs are the specification of each step. The stage's inputs:
+A build runs the build crate's own stage (`engine/build-rs/src/kern_stage.rs`, in its glyph chain), which resolves in process through the kernel modules named below, plans the kern lookup from its resolution in the same process (`engine/build-rs/src/emit_gpos.rs`), and writes the coverage table `kern.tsv` and `kern-classes.json`; engine/test_glyph_chain_exec.py decodes the crate's resolution into a `KernResolution` and holds it, and both files' text, to this module's. The resolution is the kernel's either way: `resolve` hands the inputs below to one `resolve-kern` process (`kernel_exec.resolve_kern`) and decodes its answer into a `KernResolution`. That process collects the breaks (`engine/kernel-rs/src/kern_breaks.rs`), splits each rune's cells into sides (`engine/kernel-rs/src/kern_sides.rs`, **Sides.**), matches the records against the breaks and decides each break's value (`engine/kernel-rs/src/kern_records.rs`: **Matching and precedence.**, **Ligature inheritance.** and **Kern groups.**), and groups the breaks into facing pairs, raising the authoring errors (`engine/kernel-rs/src/kern_pairs.rs`, **Errors.**). Those modules' docs are the specification of each step. The stage's inputs:
 
 - The spec's kern records (`model.KernBlock`), which the spec loader parses and checks (`engine/spec-rs/src/kern.rs`), `spec_load` rebuilds from its kern payload, and the kernel's spec dump leaves out. A rune's `kern:` block sits beside its `policy:`, not in it, because policy shapes settlement and kerning reads settlement's result.
 - The join tables of every settlement configuration, as the build parsed them from `joins-<config>.tsv`. The collection asserts over every row the invariant the design rests on (`kern_breaks::Collection::check_join_rows`): a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
 - The pairs a ZWNJ separates, which no join row records. Each configuration's windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, from the crate's `fold::boundary_cells`), and every cell of the first set meets every cell of the second across a ZWNJ in some text, so the collection takes their product as that configuration's breaks (`kern_breaks::Collection::zwnj_breaks`). A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`kern_breaks::zwnj_reachable`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
 - The letters' ss10 copies (`minting.mint_raw_glyphs`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`kern_breaks::Collection::ss10_breaks`). A copy is drawn from its letter's isolated cell (`geometry.isolated_cell`) with its anchors stripped, so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
-- The realized glyph records, which give each cell its ink and its advance as the font compile advances them (engine/build-rs/src/assembly.rs; `kern_sides::advance`): the drawing's width plus `geometry.INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel.
+- The realized glyph records, which give each cell its ink and its advance as the font compile advances them (engine/build-rs/src/assembly.rs; `kern_sides::advance`): the drawing's width plus `kern_sides::INK_X_OFFSET` blank pixels on each side, less the Senior tightening's pixel.
 
 - The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. The collection gives each its breaks with the letters (`kern_breaks::Collection::glyph_breaks`): the cells each configuration's windows head lists beside the run edge, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`kern_breaks::mark_pairs`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
 - The kern groups (`ResolvedSpec.kern_groups`): named sets of kern glyphs that share a kern list, which each member takes below its own (`engine/kernel-rs/src/kern_records.rs`).
@@ -15,21 +15,19 @@ The build runs the build crate's port of this stage (`engine/build-rs/src/kern_s
 
 **Facing pairs.** A facing pair is a leading side and a following side with at least one reachable break between their cells, in any settlement configuration, across a ZWNJ, or under the overlay. `resolve` keeps each one's configurations and its member cell pairs.
 
-**`kern.tsv`** has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (settlement configurations in table order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name. The file is written only when its bytes change (`output_sink.write_output`).
+**`kern.tsv`** (`kern_tsv`) has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (settlement configurations in table order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name.
 
-**`kern-classes.json`** (`classes_document`, which the build crate's kern stage writes as the build's and `write_classes` as the scratch build's, each once read-back has passed) is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. The sweep checks every shaped break against it, as the facts carry it (`read_kern_classes` in engine/build-rs/src/sweep_facts.rs): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
+**`kern-classes.json`** (`classes_document`, which the build crate writes once read-back has passed) is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. The sweep checks every shaped break against it, as the facts carry it (`read_kern_classes` in engine/build-rs/src/sweep_facts.rs): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
 
 `KernResolution` holds what a GPOS class assignment and the review server's kern routes need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, and the records `resolve` realized for overlay source cells no settlement reaches. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `lookup_document` hands the crate what it plans the GPOS lookup from, for the review server's preview, and `check_joins` refuses a resolution whose lookup could move a join.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
-from engine.pipeline import geometry, kernel_exec, output_sink, surface
+from engine.pipeline import geometry, kernel_exec, surface
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -406,22 +404,3 @@ def lookup_document(resolution: KernResolution, glyphs: Mapping[CellId, GlyphRec
             anchors[record.name] = [entry, record.exit]
     kerned = replace(resolution, pairs=tuple(pair for pair in resolution.pairs if pair.by))
     return {"classes": classes_document(kerned, glyphs), "anchors": anchors}
-
-
-def write_classes(resolution: KernResolution, glyphs: Mapping[CellId, GlyphRecord], out_dir: Path) -> None:
-    """Write `kern-classes.json` under `out_dir`, leaving the file in place when its bytes come out the same."""
-    text = json.dumps(classes_document(resolution, glyphs), indent=1) + "\n"
-    output_sink.write_output(Path(out_dir) / KERN_CLASSES_JSON, text, keep_if_equal=True)
-
-
-def run_stage(
-    spec: ResolvedSpec,
-    tables: Mapping[str, object],
-    glyphs: Mapping[CellId, GlyphRecord],
-    out_dir: Path,
-    ss10_copies: Mapping[str, str] | None = None,
-) -> KernResolution:
-    """Resolve the kern records (`resolve`) and write `kern.tsv` under `out_dir`, leaving the file in place when its bytes come out the same. Raises before writing anything when `resolve` does."""
-    resolution = resolve(spec, tables, glyphs, ss10_copies)
-    output_sink.write_output(Path(out_dir) / KERN_TSV, kern_tsv(resolution), keep_if_equal=True)
-    return resolution

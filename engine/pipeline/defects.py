@@ -1,6 +1,6 @@
 """The defect gates over the alphabet.
 
-`run_gates` checks the decision and join tables and the realized glyph records before any font exists. Errors fail the build and flags are only reported. The build runs the build crate's port of these gates (`engine/build-rs/src/defects.rs`, in its glyph chain), and this module checks kerned breaks for the review server's kern routes (`check_kerned_breaks`); engine/test_glyph_chain_exec.py holds the port to `run_gates`. Every defect carries a signature. A defect whose signature is in the `allow` set (the reviewed entries of `engine/contact-allow.yaml`) is reported as blessed instead of as an error or flag. The dead-policy check produces lists, not defects, and takes no allow set.
+`run_gates` checks the decision and join tables and the realized glyph records before any font exists. Errors fail the build and flags are only reported. Every build runs them in the build crate (`engine/build-rs/src/defects.rs`, in its glyph chain). This module checks kerned breaks for the review server's kern routes (`check_kerned_breaks`), and `run_gates` is the tests' second statement of the gates, which engine/test_glyph_chain_exec.py holds the crate's findings to. Every defect carries a signature. A defect whose signature is in the `allow` set (the reviewed entries of `engine/contact-allow.yaml`) is reported as blessed instead of as an error or flag. The dead-policy check produces lists, not defects, and takes no allow set.
 
 A signature names its fault's size where an edit to a drawing can make the same fault worse, so an allow-list entry blesses the fault as large as it was reviewed, and a larger or a smaller one is asked about again: the pixels of a dangle (`dangle:G:exit:baseline:reach2`) and the blank between them and the rest of the letter, when there is any (`dangle:G:exit:baseline:reach2:apart1`), an anchor's distance from its ink (`anchor:G:exit:off+1`, or `no-ink`), a junction's gap (`unrealized:L:R:baseline:gap-1`, or, where a side has no ink on the junction row, the smallest gap of any row, `unrealized:L:R:baseline:unread:gap-1`), an extension (`band:L:R:baseline:3`), the pixels of an overlap (`contact:L:R:overlap:px4`), and the pixel edges a kern makes touch and the pixels it carries one letter past the other (`contact:L:R:touch:edges3:kern-1`, `contact:L:R:past:px6:kern-4`). A joined pair's contact at a row (`contact:L:R:y1`) carries none: the row either touches or does not, one more row is a finding of its own, and ink that goes on into the neighbor's is an overlap.
 
@@ -56,11 +56,6 @@ class DefectReport:
     unused_records: list[str] = field(default_factory=list)
     unmatched_allows: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-
-    def fail_if_broken(self) -> None:
-        if self.errors:
-            lines = [f"{d.code} [{d.signature}]: {d.message}" for d in self.errors]
-            raise AssertionError("defect gates failed:\n" + "\n".join(lines))
 
 
 def _decision_and_joins(value) -> tuple[object, object]:
@@ -538,7 +533,7 @@ def run_gates(
     kern: Mapping[tuple[CellId, CellId], int] | None = None,
     extra_records: Mapping[CellId, GlyphRecord] | None = None,
 ) -> DefectReport:
-    """Run every gate. `kern` maps each break a kern record moves to its value in pixels (`kern.KernResolution.member_values`) and `extra_records` holds the records of the cells such a break names that `glyphs` does not (the overlay's source cells the kern stage realized), so E-CONTACT places every kerned break where the font draws it."""
+    """Run every gate, for the tests, which hold the build crate's findings to this one's. `kern` maps each break a kern record moves to its value in pixels (`kern.KernResolution.member_values`) and `extra_records` holds the records of the cells such a break names that `glyphs` does not (the overlay's source cells the kern stage realized), so E-CONTACT places every kerned break where the font draws it."""
     report = DefectReport()
     _check_dangle(report, allow, glyphs)
     _check_anchors(report, allow, glyphs)
