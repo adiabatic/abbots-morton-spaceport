@@ -60,6 +60,12 @@ def _without_certificates(build: Path) -> Path:
     return build
 
 
+@pytest.fixture(autouse=True)
+def _patient_with_other_workers(monkeypatch):
+    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary runs cargo under that lock, and the workers take turns."""
+    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
+
+
 @pytest.fixture(scope="module")
 def builds(tmp_path_factory):
     root = tmp_path_factory.mktemp("accept-sweep")
