@@ -1139,7 +1139,7 @@ pub fn emit(
     }
     let _ = writeln!(fea, "@qs_lock_input = [{}];", lock_inputs.join(" "));
     let _ = writeln!(fea, "@qs_lock_output = [{}];", lock_outputs.join(" "));
-    // Each part is followed by the newline `"\n".join(parts)` puts between it and the next.
+    // A blank line stands between the class definitions and the first lookup, and between each two lookups after it.
     fea.push('\n');
     let ss10 = &minted.ss10_copies;
     if !ss10.is_empty() {
@@ -2588,6 +2588,36 @@ mod tests {
         }
     }
 
+    /// An `ignore sub` line that the emission did not plan is refused, listing at most three, and a planned one is not, whatever comment follows it.
+    #[test]
+    fn an_ignore_line_the_emission_did_not_plan_is_refused() {
+        let (named, locked, lock_inputs) = Default::default();
+        let checked = Checked {
+            named: &named,
+            locked: &locked,
+            boundary: &[],
+            lock_inputs: &lock_inputs,
+        };
+        let allowed = HashSet::from_iter(["ignore sub a b';"]);
+        let check = |fea: &str| {
+            let fold = Fold {
+                rows: Vec::new(),
+                order: Vec::new(),
+            };
+            assert_invariants(&Labels::default(), &fold, &checked, fea, &allowed, &[])
+        };
+        let planned = "lookup x {\n    ignore sub a b'; # why\n    sub a b' by c;\n} x;\n";
+        assert_eq!(check(planned), Ok(()));
+        assert_eq!(
+            check(&format!("{planned}    ignore sub c d'; # stray\n")),
+            Err("selection-semantics ignore sub leaked into the emitted FEA: [\"    ignore sub c d'; # stray\"]".to_owned())
+        );
+        assert_eq!(
+            check("ignore sub c;\nignore sub d;\nignore sub e;\nignore sub f;\n"),
+            Err("selection-semantics ignore sub leaked into the emitted FEA: ['ignore sub c;', 'ignore sub d;', 'ignore sub e;']".to_owned())
+        );
+    }
+
     /// The four ways a settlement rule could match across a ZWNJ under HarfBuzz's skip are each refused with a message of their own, a lookahead member the lock does not replace listing at most five.
     #[test]
     fn a_rule_that_could_match_across_a_zwnj_is_refused() {
@@ -2870,7 +2900,7 @@ mod tests {
         );
     }
 
-    /// A guard's blocking row takes the letters it matches, so a guarded ligature that starts inside the blocked one there is refused with both names, a doubled ligature before a third of its letter among them; one that starts at a letter the guard does not block before, or at a ZWNJ, and a row that forms are not.
+    /// A guard's blocking row takes the letters it matches, so a guarded ligature that starts inside the blocked one there is refused with both names, a doubled ligature before a third of its letter and one that runs past the last letter the row looks at among them; one that starts at a letter the guard does not block before, or at a ZWNJ, and a row that forms are not.
     #[test]
     fn a_guarded_ligature_that_starts_where_a_guard_blocks_another_is_refused() {
         let index = mini();
@@ -2894,6 +2924,14 @@ mod tests {
             rows.extend(forming());
             assert_eq!(check(&rows), refusal, "{blocked:?}");
         }
+        assert_eq!(
+            check(&[
+                row(&day, &[&["qsTea"]], None),
+                row(&day, &[], Some("day")),
+                row(&["qsUtter", "qsTea", "qsOy"], &[], Some("long")),
+            ]),
+            Err("the guard of day (qsDay qsUtter) blocks it where long (qsUtter qsTea qsOy) starts at the qsUtter inside it: the row that blocks day takes its letters, so the font never tries long there, where settlement can form it — inexpressible in the pre-marker formation lookup".to_owned())
+        );
         for (lookahead, ligature) in [
             (&["qsLow"], None),
             (&["uni200C"], None),
