@@ -6,6 +6,10 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ### Unreleased
 
+- Quikscript Senior joins letters properly when two or more of the stylistic sets ss03, ss04, ss05, and ss07 are on at once. Text with only one of them on, or with ss03 and ss05 alone, is unchanged. For example:
+  - With ss04 and ss05 on, ·Tea joins ·It: `·Tea.half ~x~ ·It`, not `·Tea | ·It`.
+  - With ss04 and ss07 on, ·Owe joins ·It: `·Owe ~x~ ·It`, not `·Owe | ·It`.
+  - With ss05 and ss07 on, ·Day joins the letters on both sides of it: `·Owe ~x~ ·Day ~b~ ·Tea`, not `·Owe ~x~ ·Day | ·Tea`.
 - Mono's two stylistic sets have names in apps' font menus: “Classic ampersand” (ss01) and “Centered asterisk” (ss02).
 - All six fonts say where an underline goes, for apps that ask: a pixel thick, two pixels below the baseline.
 - The release zip includes the fonts' license, the SIL Open Font License, and Departure Mono's.
