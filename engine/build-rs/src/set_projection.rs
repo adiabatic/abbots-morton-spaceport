@@ -4,7 +4,7 @@
 //!
 //! **What is proved.** For every subset of the settlement sets, keep of each letter in the derived spec only the copy that subset picks, and spell it bare. The result must be the original spec as that subset sees it: every record and unlock the subset leaves off dropped, and everything else as the rune files give it, field by field and in the rune files' order.
 //!
-//! No single subset shows a breach of the rules below, because the table also settles texts that mix two states of one letter, which nobody can type, because the specificity order counts the letters a record names and the axes it constrains, and because the engine reads some conditions where the letter is out of sight.
+//! No single subset shows a breach of the rules below, because the kernel also settles texts that mix two states of one letter, which nobody can type, because the specificity order counts the letters a record names and the axes it constrains, and because the engine reads some conditions where the letter is out of sight.
 //!
 //! - Every condition, group and class names all of a letter's copies or none. The left slot holds a settled cell, whose name carries no set, and in a right slot fewer copies than the rune file means make a record more specific than it is, or one that is counted as met where the slot is unknown.
 //! - The exception is the `right:` of a record that the rune file turns on with a set ([`Spelling::gates_of`]). Of each letter the set changes, its own `family:` may name exactly the copies with that set on. For a set that does not change the record's own letter it has to, which is how the derived spec says when the record applies. A prefer, extend or contract of a letter the set changes is held by the copies with the set on alone, and may name either all copies or those, whichever ranks it as the rune files do. Its `right:` may also have an `except:` that names exactly the copies with the set off, which says the same where the `right:` asks by class ([`Spelling::spares_copies_off`]). Its refuses and resolves name every copy: they are not ranked, and a resolve that leaves some out leaves a conflict open in the texts that mix two states.
@@ -13,7 +13,7 @@
 //! - Every `against:` of a `resolve:` that names a letter is there once for each of its copies, the letter's own `resolve:` against itself included.
 //! - A record that a set turns on, of a letter that set does not change, has a `right:` that lists letters in its `family:`, each of which the set changes, and a prefer among them is about how its letter exits and nothing else ([`prefer_beyond_the_exit`]). No other is taken to say when it applies. The left slot does not show a set. A prefer is also read where the letter in `right:` is out of sight and the condition counts as met, so one about more than the exit would apply with the set off; an unlock that asks for a second set is read the same way. A resolve is read only when the letter to the right has a record in the conflict, so its right slot is always known. This rule reads the original spec alone, and when it fails nothing else is checked.
 //!
-//! **What it does not see.** How the kernel reads the derived spec: that it takes a left cell back to the bare letter, asks the original spec which ligatures form, and asks the original letter whether an entry an unlock adds makes it lockable after a ZWNJ. Nor whether every text that mixes two states of one letter settles without an error.
+//! **What it does not see.** How the kernel reads the derived spec: that it takes a left cell back to the bare letter, asks the original spec which ligatures form, and asks the original letter whether an entry an unlock adds makes it lockable after a ZWNJ. Nor whether the table built over it answers every text, which [`crate::set_table`] checks.
 //!
 //! The renamed letters, their sets and the subsets come from the original spec ([`crate::markers::marker_features`], which also decides the marker copies the font substitutes). The check shares no code with the derivation. Both specs are compared as the documents the kernel's emitter writes, so a field the model gains is compared without being named here. A message says what is wrong, in which record and under which sets; what to write instead is the kernel's to say, whose own refusals come first in a build.
 
@@ -39,7 +39,7 @@ const KINDS: [&str; 5] = ["refuse", "prefer", "extend", "contract", "resolve"];
 const RANKED_KINDS: [&str; 3] = ["prefer", "extend", "contract"];
 
 /// Some of the settlement sets: the ones a subset turns on, or the ones a copy stands for.
-type Sets = BTreeSet<String>;
+pub type Sets = BTreeSet<String>;
 
 /// What a derived spec that passes was checked over.
 #[derive(Debug)]
@@ -227,7 +227,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 /// Every subset of `sets`, in mask order.
-fn subsets(sets: &[String]) -> Vec<Sets> {
+pub fn subsets(sets: &[String]) -> Vec<Sets> {
     (0u64..1 << sets.len())
         .map(|mask| {
             sets.iter()
@@ -240,7 +240,7 @@ fn subsets(sets: &[String]) -> Vec<Sets> {
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn listed<T: AsRef<str>>(items: &[T]) -> String {
+pub fn listed<T: AsRef<str>>(items: &[T]) -> String {
     joined(items, "and")
 }
 
@@ -510,7 +510,7 @@ struct Spelling {
 }
 
 /// The name of a letter's copy for one state of its sets.
-fn copy_name(letter: &str, state: &Sets) -> String {
+pub fn copy_name(letter: &str, state: &Sets) -> String {
     if state.is_empty() {
         return letter.to_owned();
     }
@@ -972,7 +972,7 @@ impl Spelling {
                         &rune_label(owner),
                         None,
                         place,
-                        format!("has an `against:` that names {named} of the {} copies of {target}. It must name every copy, because the table also settles texts in which two letters stand side by side in different states.", held.len()),
+                        format!("has an `against:` that names {named} of the {} copies of {target}. It must name every copy, because the kernel also settles texts in which two letters stand side by side in different states.", held.len()),
                     );
                 }
             }

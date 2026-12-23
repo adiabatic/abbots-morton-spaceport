@@ -208,7 +208,7 @@ fn probe_settles_any_combination_of_the_sets() {
     );
 }
 
-/// `check-sets` answers one line for a derived spec that gives back the original, and exits 1 with every fault on a line of its own, and nothing on stdout, for one that does not; a missing dump, a flag and a third path are the mistakes every subcommand has.
+/// `check-sets` answers one line for a derived spec that gives back the original, and exits 1 with every fault on a line of its own, and nothing on stdout, for one that does not; with a table's directory it answers a second line, or exits 1 with what the table lacks. A missing dump or directory, a flag and a fourth path are the mistakes every subcommand has.
 #[test]
 fn check_sets_answers_or_lists_every_fault() {
     let fixture = |name: &str| {
@@ -236,11 +236,20 @@ fn check_sets_answers_or_lists_every_fault() {
         stderr.contains("\n  ·Owe: the copy with ss07 on is missing, so no text with those sets can be spelled\n"),
         "{stderr}"
     );
+    let (small, small_derived) = (
+        fixture("table/original.json"),
+        fixture("table/derived.json"),
+    );
+    assert_eq!(
+        answer(&["check-sets", &small, &small_derived, &fixture("table")]),
+        "all 4 combinations of ss03 and ss05 give back the original spec; the sets change ·Tea\nthe table answers every window a text reaches: 1496 windows, 36 rules, each with its certificate; 0 windows no text reaches have a row, and the kernel passed over 0\n"
+    );
     for (line, code) in [
         (vec!["check-sets", original.as_str()], 2),
-        (vec!["check-sets", &original, &derived, &derived], 2),
+        (vec!["check-sets", &original, &derived, "tables", "more"], 2),
         (vec!["check-sets", &original, &derived, "--timings"], 2),
         (vec!["check-sets", &original, "missing.json"], 1),
+        (vec!["check-sets", &original, &derived, "missing"], 1),
     ] {
         assert_eq!(run(&line).status.code(), Some(code), "{line:?}");
     }

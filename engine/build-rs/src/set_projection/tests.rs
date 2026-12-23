@@ -709,7 +709,7 @@ fn a_self_resolve_names_every_copy() {
     assert_eq!(
         fault_lines(&original, &own),
         [
-            "·Tea: `policy.resolve[0]` in made-up.yaml has an `against:` that names 1 of the 4 copies of ·Tea. It must name every copy, because the table also settles texts in which two letters stand side by side in different states."
+            "·Tea: `policy.resolve[0]` in made-up.yaml has an `against:` that names 1 of the 4 copies of ·Tea. It must name every copy, because the kernel also settles texts in which two letters stand side by side in different states."
         ]
     );
 }
