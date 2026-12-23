@@ -303,6 +303,63 @@ def test_the_targeted_sweep_refuses_a_guard_certificate_in_the_table_that_ships(
             deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 1})
 
 
+@pytest.mark.parametrize(
+    ("look3", "certificate", "message"),
+    [
+        (
+            ("qsTea", "qsTea@ss03"),
+            ("qsIt", "qsTea@ss05", "qsOwe", "qsIt", "qsTea@ss05", "qsAh"),
+            "every-set: rule 2 is one no text holds, since it asks for one set both on and off: input qsTea with ss05 on and ss03 off, lookahead 3 qsTea with ss03, ss05 off or qsTea with ss03 on and ss05 off",
+        ),
+        (
+            ("qsTea", "qsTea@ss05"),
+            ("qsIt", "qsTea@ss05", "qsOwe", "qsIt", "qsTea", "qsAh"),
+            "every-set: rule 2 has a certificate no text holds, since it asks for one set both on and off: qsTea with ss05 on and ss03 off, qsTea with ss03, ss05 off",
+        ),
+        (
+            ("qsTea", "qsTea@ss05"),
+            ("qsIt", "qsTea@ss05", "qsOwe", "qsIt", "qsTea@ss05", "qsAh"),
+            None,
+        ),
+    ],
+    ids=["a rule", "a certificate", "a label of a rule"],
+)
+def test_the_targeted_sweep_refuses_a_rule_no_text_holds_in_the_table_that_ships(
+    spec, asked, tmp_path, monkeypatch, look3, certificate, message
+):
+    """Every configuration passes by a rule or a certificate that asks for one set both on and off, so the sweep would end green having shaped nothing for it. The plan refuses the table and says which letters ask for it. A rule some combination reaches stands, though one slot also lists the letter as another combination has it."""
+    directory = tmp_path / "build"
+    _built(spec, directory, "run-1")
+    monkeypatch.setattr(conform, "COMBINED_CONFIGS_SWEPT", True)
+    held = table.Rule(
+        "qsTea@ss05", ("qsIt.sole",), ("qsOwe",), ("qsIt",), ("qsAh",), ("qsAh",), "qsTea.full", (), False
+    )
+    rule = table.Rule(
+        "qsTea@ss05", ("qsIt.sole",), ("qsOwe",), ("qsIt",), look3, ("qsAh",), "qsTea.full", (), False
+    )
+    certificates = (("qsIt", "qsTea@ss05", "qsOwe", "qsIt", "qsAh", "qsAh"), certificate)
+    _write_heads(
+        tmp_path,
+        {
+            every_set.TABLE: table.DecisionTable(
+                every_set.TABLE, rules=(held, rule), certificates=certificates
+            )
+        },
+    )
+    with sweep_run_exec.facts_written(
+        spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
+    ) as facts:
+        monkeypatch.setattr(run_build, "OUT_DIR", tmp_path / "engine" / "out" / "build")
+        inputs = deep_sweep.SweepInputs(spec, facts, directory / sweep_run_exec.FONT_NAME)
+        if message is None:
+            plan = deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 2})
+            assert dict(plan.texts)["ss05"] > 0
+            return
+        with pytest.raises(sweep_binary.SweepRunError) as refused:
+            deep_sweep.plan_targeted(inputs, 1_000_000, {every_set.TABLE: 2})
+        assert message in str(refused.value)
+
+
 def test_the_deep_replay_holds_the_table_that_ships_to_every_combination(spec, asked, tmp_path, monkeypatch):
     """At the deep replay's length, a walk takes from each combination exactly the texts it counts for it and finds the table right under all of them, the configurations included. A wrong rule only a combination reaches is found, where the configurations' own tables show nothing."""
     directory = tmp_path / "build"

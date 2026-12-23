@@ -590,7 +590,7 @@ pub fn derive(index: &SpecIndex) -> Result<Derived, SettleError> {
 }
 
 /// Which sets are on and which are off, as a message says it: `with ss05 on and ss03 off`.
-fn sets_text(on: &BTreeSet<&str>, off: &BTreeSet<&str>) -> String {
+pub fn sets_text(on: &BTreeSet<&str>, off: &BTreeSet<&str>) -> String {
     let listed = |sets: &BTreeSet<&str>| sets.iter().copied().collect::<Vec<_>>().join(", ");
     match (on.is_empty(), off.is_empty()) {
         (true, _) => format!("with {} off", listed(off)),

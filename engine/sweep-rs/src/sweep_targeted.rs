@@ -4,11 +4,11 @@
 //!
 //! **The texts.** For each such rule of each settlement configuration, its certificate is spelled under its own configuration, or a guard certificate ([`GUARD_MARKER`] and a configuration) under the configuration it names, and its contexts are every text whose six positions take a family from its backtrack class, its input and its four lookahead classes, a family being the letters of the rune a label names before its first `.` or `@`, or a boundary label's character ([`crate::spelling::Spelling`]). A configuration's bases are its contexts and the certificates shaped under it, ordered by length and then by rank over the alphabet, the order the exhaustive sweep walks texts in. Each base gives a group: itself, unless an earlier group already holds it, and when it is a context, itself after each alphabet symbol. The groups keep no record of the texts placed: a base is already placed exactly when its text less its first symbol is a context, since that context's group, earlier in the order, holds the base as one of its variants, and no variant is ever placed twice, since a variant is one symbol longer than its base and every base of that length comes later. So a configuration is held as its bases alone, a few hundred thousand on the live tables, where its texts number in the millions.
 //!
-//! **The table for every combination.** Where a build ships the table `every-set` ([`EVERY_SET`]), the font's rules are that table's, so the plan reads its head alone and gives its rules' texts to every configuration of the request, the combinations of stylistic sets among them, which must hold every combination the spec has. A label of that table after the rule's backtrack names a letter with the sets it is under, `qsTea@ss05` for ·Tea with ss05 on and `qsTea` for ·Tea with none of its sets on ([`ams_kernel::every_set`]), and a rule gives a configuration the texts of the labels that the configuration's sets pick ([`Letter::under`]): none, where its slots ask for one set both on and off, as a row that matches no text does. A settled letter keeps no sets in its name, so a backtrack label is every configuration's. A set no letter of a text reads changes nothing in it, so a configuration shapes only the texts that each of its sets has a letter in; the same text under fewer sets is another configuration's. So a context without a letter of one of its configuration's sets is shaped only after the symbols that read every set it leaves out ([`Reads::before`]). A certificate is shaped under each configuration whose sets pick its letters and all have a letter in it. The table has no guard certificate, since no other configuration's windows are in it. Each configuration counts all of the table's rules.
+//! **The table for every combination.** Where a build ships the table `every-set` ([`EVERY_SET`]), the font's rules are that table's, so the plan reads its head alone and gives its rules' texts to every configuration of the request, the combinations of stylistic sets among them, which must hold every combination the spec has. A label of that table after the rule's backtrack names a letter with the sets it is under, `qsTea@ss05` for ·Tea with ss05 on and `qsTea` for ·Tea with none of its sets on ([`ams_kernel::every_set`]), and a rule gives a configuration the texts of the labels that the configuration's sets pick ([`Letter::under`]): none, where one of its slots has no label that they pick. A settled letter keeps no sets in its name, so a backtrack label is every configuration's. A set no letter of a text reads changes nothing in it, so a configuration shapes only the texts that each of its sets has a letter in; the same text under fewer sets is another configuration's. So a context without a letter of one of its configuration's sets is shaped only after the symbols that read every set it leaves out ([`Reads::before`]). A certificate is shaped under each configuration whose sets pick its letters and all have a letter in it. The table has no guard certificate, since no other configuration's windows are in it. A rule or a certificate that asks for one set both on and off is no text's under any combination, and the table has none ([`ams_kernel::fold::Prepared::held`] keeps such windows out of it), so the plan refuses a table with one ([`Reads::untextual`]) where every configuration would pass it by in silence. Each configuration counts all of the table's rules.
 //!
 //! **The units.** Each configuration's groups, in order, are cut into units of at least the request's unit size, its last unit holding the rest, so a context's variants share one walk; a unit is a run of bases ([`Slice`]), and its texts are spelled, in sweep order, only when the unit is about to start ([`texts_input`]), in the form a unit reads on its standard input ([`crate::sweep::TextList`]), the one `sweep_exec._texts_input` writes for `shape`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -27,6 +27,15 @@ type Sets = u32;
 
 /// The set a configuration names and no letter reads, so no text is shaped under it.
 const UNREAD: Sets = 1 << 31;
+
+/// A rule's slots after its backtrack, as a message names them.
+const SLOTS: [&str; 5] = [
+    "input",
+    "lookahead 1",
+    "lookahead 2",
+    "lookahead 3",
+    "lookahead 4",
+];
 
 /// One base: its text as alphabet positions, the symbols it is shaped after when it is a context (an index into [`ConfigTexts::before`]), and whether its group holds it.
 #[derive(Clone, Debug)]
@@ -92,12 +101,15 @@ impl Letter {
     }
 }
 
+/// A letter that a set changes, as one name of the table has it: its rune, its sets and the ones on.
+type State = (String, Sets, Sets);
+
 /// Which sets each letter of the alphabet reads: a letter with a copy for a set, or a component of a ligature with one, as a text names a ligature through its components.
 struct Reads {
     sets: Vec<String>,
     symbols: Vec<Sets>,
     /// Each name the table gives a letter that a set changes, with that letter's rune, its sets and the ones on.
-    copies: HashMap<String, (String, Sets, Sets)>,
+    copies: HashMap<String, State>,
 }
 
 impl Reads {
@@ -171,6 +183,60 @@ impl Reads {
                 .position(|known| known == set)
                 .map_or(UNREAD, |at| 1 << at)
         })
+    }
+
+    /// Whether some one of the configurations' sets `configs` picks a letter from each of `slots`, so that a text can hold them side by side.
+    fn textual<'l>(configs: &[Sets], slots: impl Iterator<Item = &'l [Letter]> + Clone) -> bool {
+        configs.iter().any(|on| {
+            slots
+                .clone()
+                .all(|slot| slot.iter().any(|letter| letter.under(*on)))
+        })
+    }
+
+    /// Why no text holds what `slots` ask for, each a slot's name, empty for a certificate's token, with its labels: in order, the slots that hold nothing but letters a set changes and name one with a set that these slots ask for both on and off, each label as its letter and its sets.
+    fn untextual(&self, slots: &[(&str, &[String])]) -> String {
+        let copies: Vec<(&str, Vec<&State>)> = slots
+            .iter()
+            .filter_map(|(slot, labels)| {
+                let named = labels
+                    .iter()
+                    .map(|label| self.copies.get(label.split('.').next().unwrap_or(label)));
+                Some((*slot, named.collect::<Option<_>>()?))
+            })
+            .collect();
+        let (on, off) = copies
+            .iter()
+            .flat_map(|(_, letters)| letters)
+            .fold((0, 0), |(on, off), (_, own, held)| {
+                (on | held, off | (own & !held))
+            });
+        let named = |bits: Sets| -> BTreeSet<&str> {
+            let sets = self.sets.iter().enumerate();
+            sets.filter(|(at, _)| bits & (1 << at) != 0)
+                .map(|(_, set)| set.as_str())
+                .collect()
+        };
+        let asked: Vec<String> = copies
+            .iter()
+            .filter(|(_, letters)| letters.iter().any(|(_, own, _)| own & on & off != 0))
+            .map(|(slot, letters)| {
+                let letters: Vec<String> = letters
+                    .iter()
+                    .map(|(rune, own, held)| {
+                        let sets = every_set::sets_text(&named(*held), &named(own & !held));
+                        format!("{rune} {sets}")
+                    })
+                    .collect();
+                format!("{slot} {}", letters.join(" or "))
+                    .trim_start()
+                    .to_owned()
+            })
+            .collect();
+        format!(
+            "no text holds, since it asks for one set both on and off: {}",
+            asked.join(", ")
+        )
     }
 
     /// The sets of `config` that no letter of `text` reads.
@@ -397,7 +463,8 @@ fn plan_every_set(
     let head = read_rules(build, EVERY_SET)?;
     let mut rules: Vec<[Vec<Letter>; 6]> = Vec::new();
     let mut certificates: Vec<Vec<Letter>> = Vec::new();
-    for (rule, tokens) in head.rules.iter().zip(&head.certificates) {
+    let ons: Vec<Sets> = configs.iter().map(|config| reads.config(config)).collect();
+    for (at, (rule, tokens)) in head.rules.iter().zip(&head.certificates).enumerate() {
         let Some(rule) = rule else {
             continue;
         };
@@ -406,18 +473,36 @@ fn plan_every_set(
                 "{EVERY_SET}: a rule carries a guard certificate, which only a configuration's table has"
             ));
         }
-        certificates.push(
-            tokens
-                .iter()
-                .map(|token| letter(token, false))
-                .collect::<Result<_, _>>()?,
-        );
+        let certificate: Vec<Letter> = tokens
+            .iter()
+            .map(|token| letter(token, false))
+            .collect::<Result<_, _>>()?;
+        if !Reads::textual(&ons, certificate.chunks(1)) {
+            let named: Vec<(&str, &[String])> = tokens.chunks(1).map(|token| ("", token)).collect();
+            return Err(format!(
+                "{EVERY_SET}: rule {} has a certificate {}",
+                at + 1,
+                reads.untextual(&named)
+            ));
+        }
+        certificates.push(certificate);
         let mut slots: [Vec<Letter>; 6] = Default::default();
-        for (at, slot) in rule.slots.iter().enumerate() {
-            slots[at] = slot
+        for (place, slot) in rule.slots.iter().enumerate() {
+            slots[place] = slot
                 .iter()
-                .map(|label| letter(label, at == 0))
+                .map(|label| letter(label, place == 0))
                 .collect::<Result<_, _>>()?;
+        }
+        if !Reads::textual(&ons, slots.iter().map(Vec::as_slice)) {
+            let named: Vec<(&str, &[String])> = SLOTS
+                .into_iter()
+                .zip(rule.slots[1..].iter().map(Vec::as_slice))
+                .collect();
+            return Err(format!(
+                "{EVERY_SET}: rule {} is one {}",
+                at + 1,
+                reads.untextual(&named)
+            ));
         }
         rules.push(slots);
     }
