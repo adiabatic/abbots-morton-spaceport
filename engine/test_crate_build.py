@@ -369,6 +369,10 @@ def test_an_edit_the_build_keys_leave_out_leaves_the_binary_usable_where_nothing
         assert not crate_build.current(module.BINARY, record, module.sources_digest())
     source.write_text("// A comment.\nfn walk() {}\n", encoding="utf-8")
     assert not module.runs_other_code()
+    if module is build_exec:
+        with monkeypatch.context() as unread:
+            unread.setattr(module, "code_digest", lambda: pytest.fail("the sources have not moved"))
+            assert not module.runs_other_code()
     module.BINARY.write_text("another binary", encoding="utf-8")
     assert module.runs_other_code()
 
