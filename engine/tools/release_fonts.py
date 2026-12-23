@@ -7,6 +7,7 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 - the version is missing or not of the form X.YYY;
 - the working tree is not clean (an untracked file counts, since the build reads the tree), or HEAD is on no branch of origin as last fetched, so the tag would name a commit the remote does not have;
 - the six fonts in site/ are not what `make all` publishes for the tree (`fonts_staleness`): the build's Senior is not current (`build_fonts.senior_staleness`, the check `make all` builds on), site/'s Senior is not its copy, or site/'s Mono and Junior are not the bytes a build of them into a scratch directory writes. The command never builds; `make all` does;
+- the font suite or the engine suite has not passed over the tree (`suites_unproven`): `make test` or `make test-engine` would run it, since the green record it keeps, which the artifact cycle's gates write too, is absent or of other inputs. The command never runs a suite;
 - a font's version (`head.fontRevision` and name ID 5, read to three decimals) is not the metadata's;
 - the metadata's `copyright_year`, the year the fonts' copyright notice names, is not the year the command runs in (`current_year`), which `make bump-minor` and `make bump-major` set it to;
 - FONTLOG.md has no `### <version>` section with text in it, read as the workflow's `awk` reads it for the release notes (`changelog_section`);
@@ -14,7 +15,7 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 
 A draft release for the tag may exist, and `--apply` deletes it. `--apply` then creates the draft release for the tag, targeting HEAD's commit, titled with the tag and with the FONTLOG section as its notes, uploads the six OTFs from site/ and `fonts.json` (`MANIFEST_FORMAT`: the commit, the version, and each font's file name, size and sha256), and checks the draft's assets against what it uploaded by name, size and, where GitHub reports it, digest. It never tags or pushes: it prints the two commands that finish the release, `git tag release/<version> <commit>` and `git push origin release/<version>`. Every `git` and `gh` call goes through `run_command`, which the tests replace.
 
-`--rehearse` is the rehearsal form, which exercises the workflow's GitHub steps with no public effect. It makes the same checks and the same calls, and uploads the same six fonts and manifest, to a draft release for the tag `rehearsal/<version>-<commit>` (`REHEARSAL_PREFIX` and the first `SHORT_COMMIT` hex digits of HEAD), titled and noted as a rehearsal that is safe to delete. The workflow's tag push takes only `release/*` tags, and the draft's tag is never created, so no push can publish it. It relaxes the refusals that exist only to protect a release, printing each one it relaxes as `relaxed`: a published release for the version, the FONTLOG.md section, and the version's tag on origin or here; it replaces only a draft for its own tag. It keeps every other refusal and adds one: HEAD must be the tip of a branch of origin as last fetched, because the rehearsal run checks out that branch's tip and checks fonts.json's commit against it. In place of the two finishing commands it prints the `gh workflow run` command that starts the workflow's rehearsal on that branch (`rehearsal_run_command`), and it never starts it. `--rehearse --delete` lists the rehearsal drafts, and with `--apply` deletes each one after reading it back by id as a draft whose tag starts with `REHEARSAL_PREFIX` (`rehearsal_problem`), so it never deletes a published release or a release whose tag starts with `release/`.
+`--rehearse` is the rehearsal form, which exercises the workflow's GitHub steps with no public effect. It makes the same checks and the same calls, and uploads the same six fonts and manifest, to a draft release for the tag `rehearsal/<version>-<commit>` (`REHEARSAL_PREFIX` and the first `SHORT_COMMIT` hex digits of HEAD), titled and noted as a rehearsal that is safe to delete. The workflow's tag push takes only `release/*` tags, and the draft's tag is never created, so no push can publish it. It relaxes the refusals that exist only to protect a release, printing each one it relaxes as `relaxed`: a suite that has not passed, the copyright year, a published release for the version, the FONTLOG.md section, and the version's tag on origin or here; it replaces only a draft for its own tag. It keeps every other refusal and adds one: HEAD must be the tip of a branch of origin as last fetched, because the rehearsal run checks out that branch's tip and checks fonts.json's commit against it. In place of the two finishing commands it prints the `gh workflow run` command that starts the workflow's rehearsal on that branch (`rehearsal_run_command`), and it never starts it. `--rehearse --delete` lists the rehearsal drafts, and with `--apply` deletes each one after reading it back by id as a draft whose tag starts with `REHEARSAL_PREFIX` (`rehearsal_problem`), so it never deletes a published release or a release whose tag starts with `release/`.
 
 `uv run python -m engine.tools.release_fonts verify DIR --version V [--commit SHA]` is the workflow's check of the fonts it downloaded into DIR: the six OTFs under their shipped names and no other OTF, and, when DIR holds `fonts.json`, the manifest's format, version and commit (when `--commit` is given) and each font's size and sha256. With `--commit`, as on a tag push, a missing manifest is an error; without it, as on a redeploy from a release that predates the manifest, a DIR without `fonts.json` is checked by its file names alone.
 """
@@ -221,6 +222,36 @@ def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
     return None
 
 
+def suites_unproven(root: Path = REPO_ROOT) -> dict[str, str]:
+    """Each suite's command that has not passed over the tree on disk, `make test` or `make test-engine`, with what its green record says instead. A suite has passed when its command would skip (`artifact_cycle.make_test_skippable`, `contracts_closure.prepare_run`), so an edit to a file neither suite reads, as FONTLOG.md is, asks for no new run."""
+    from engine.tools import contracts_closure
+    from engine.tools.artifact_cycle import (
+        make_test_closure_fingerprint,
+        make_test_skippable,
+        read_make_test_green,
+    )
+
+    fonts = read_make_test_green()
+    engine = contracts_closure.prepare_run(root)
+    passed = {
+        "make test": (
+            fonts,
+            fonts is not None
+            and make_test_skippable(make_test_closure_fingerprint(root), fonts["fingerprint"], force=False),
+        ),
+        "make test-engine": (engine.previous, engine.skippable),
+    }
+    return {
+        command: (
+            "it has no green run on record"
+            if record is None
+            else f"its last green run, at {record.get('finished_at')}, was over other files"
+        )
+        for command, (record, current) in passed.items()
+        if not current
+    }
+
+
 def manifest_document(commit: str, version: str, fonts: Sequence[FontFile]) -> dict:
     return {
         "format": MANIFEST_FORMAT,
@@ -322,6 +353,21 @@ def _check_fonts(release: Release, root: Path) -> None:
         )
     else:
         release.ok(f"the fonts in site/ carry version {release.version}")
+
+
+def _check_suites(release: Release, root: Path) -> None:
+    unproven = suites_unproven(root)
+    if not unproven:
+        release.ok("`make test` and `make test-engine` have passed over this tree")
+        return
+    problem = "; ".join(
+        f"`{command}` has not passed over this tree: {reason}" for command, reason in unproven.items()
+    )
+    remedy = f"run {' and '.join(f'`{command}`' for command in unproven)}"
+    release.refuse_release(
+        f"{problem}; {remedy}",
+        f"{problem}; {remedy} before the release; a rehearsal's draft is never published",
+    )
 
 
 def _check_copyright_year(release: Release, root: Path) -> None:
@@ -453,6 +499,7 @@ def prepare(root: Path = REPO_ROOT, runner: Runner = run_command, rehearsal: boo
         release.version = None
     _check_tree(release, runner)
     _check_fonts(release, root)
+    _check_suites(release, root)
     _check_copyright_year(release, root)
     if release.version is not None:
         _check_fontlog(release, root)

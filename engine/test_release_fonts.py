@@ -18,6 +18,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 from engine.pipeline import build_family, fingerprint, spec_exec
 from engine.test_build_fonts import _fake_build
+from engine.tools import artifact_cycle as ac
 from engine.tools import build_fonts, release_fonts
 from engine.tools.release_fonts import Completed, FontFile
 
@@ -67,7 +68,7 @@ def _font(path: Path, version: float) -> None:
 
 @pytest.fixture
 def root(tmp_path, monkeypatch) -> Path:
-    """A root that passes every file check: the metadata's version and its copyright year, the year the release runs in, a FONTLOG section for the version, and the six fonts in site/ carrying it, with the currency check passed, since `fonts_staleness` has tests of its own below."""
+    """A root that passes every file check: the metadata's version and its copyright year, the year the release runs in, a FONTLOG section for the version, and the six fonts in site/ carrying it, with the currency check and the suites' check passed, since `fonts_staleness` and `suites_unproven` have tests of their own below."""
     root = tmp_path / "root"
     (root / "glyph_data").mkdir(parents=True)
     (root / "glyph_data" / "metadata.yaml").write_text(
@@ -79,6 +80,7 @@ def root(tmp_path, monkeypatch) -> Path:
     for name in release_fonts.release_font_names():
         _font(root / "site" / name, float(VERSION))
     monkeypatch.setattr(release_fonts, "fonts_staleness", lambda at: None)
+    monkeypatch.setattr(release_fonts, "suites_unproven", lambda at: {})
     return root
 
 
@@ -297,6 +299,13 @@ REFUSALS = {
         {},
         "AbbotsMortonSpaceportSansJunior-Bold.otf carries 16.000",
     ),
+    "a suite that has not passed": (
+        lambda root, mp: mp.setattr(
+            release_fonts, "suites_unproven", lambda at: {"make test": "x", "make test-engine": "y"}
+        ),
+        {},
+        "`make test` has not passed over this tree: x; `make test-engine` has not passed over this tree: y; run `make test` and `make test-engine`",
+    ),
     "a copyright year other than the release's": (
         lambda root, mp: mp.setattr(release_fonts, "current_year", lambda: YEAR + 1),
         {},
@@ -388,6 +397,12 @@ class TestTheRehearsal:
         )
         assert out.rstrip().endswith(f"\n  {RUN_COMMAND}")
         assert github.writes() == []
+
+    def test_it_warns_of_a_suite_that_has_not_passed_and_goes_on(self, root, monkeypatch, capsys):
+        monkeypatch.setattr(release_fonts, "suites_unproven", lambda at: {"make test-engine": "y"})
+        assert release_fonts.main(["--rehearse"], root=root, runner=FakeGitHub()) == 0
+        [line] = _status_lines(capsys.readouterr().out, "relaxed")
+        assert line.startswith("`make test-engine` has not passed over this tree: y; run `make test-engine`")
 
     def test_apply_uploads_the_release_files_to_a_rehearsal_draft_through_the_release_calls(
         self, root, capsys
@@ -736,6 +751,37 @@ def _workflow() -> dict:
     # YAML 1.1 reads the bare key `on` as the boolean true.
     document["on"] = document.pop(True, document.get("on"))
     return document
+
+
+class TestTheSuitesCheck:
+    """The check over the records `make test` and `make test-engine` keep, with each suite's inputs a stand-in the test moves; `engine/conftest.py` points the records under the test's directory."""
+
+    @pytest.fixture
+    def inputs(self, monkeypatch) -> dict[str, str | None]:
+        inputs: dict[str, str | None] = {"make test": "f1", "make test-engine": "e1"}
+        monkeypatch.setattr(ac, "make_test_closure_fingerprint", lambda root: inputs["make test"])
+
+        def closure(root):
+            key = inputs["make test-engine"]
+            return key, None if key is None else {}
+
+        monkeypatch.setattr(ac, "contracts_closure", closure)
+        return inputs
+
+    def test_a_suite_has_passed_only_while_its_command_would_skip(self, tmp_path, inputs):
+        none = "it has no green run on record"
+        assert release_fonts.suites_unproven(tmp_path) == {"make test": none, "make test-engine": none}
+        ac.record_make_test_green("f1")
+        assert release_fonts.suites_unproven(tmp_path) == {"make test-engine": none}
+        ac.record_green(ac.contracts_green(), "e1", files={})
+        assert release_fonts.suites_unproven(tmp_path) == {}
+        for command in ("make test", "make test-engine"):
+            before = inputs[command]
+            for moved in ("other", None):
+                inputs[command] = moved
+                assert list(release_fonts.suites_unproven(tmp_path)) == [command]
+                assert "was over other files" in release_fonts.suites_unproven(tmp_path)[command]
+            inputs[command] = before
 
 
 def _step(job: str, name: str) -> dict:
