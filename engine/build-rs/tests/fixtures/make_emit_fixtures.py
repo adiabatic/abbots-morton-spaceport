@@ -1,15 +1,13 @@
-"""Write the emission's command-line fixtures and their goldens (`engine/build-rs/tests/emit.rs`), the goldens from the Python emitters, so the expected texts are what `emit_gsub` and `emit_gpos` write over the same inputs, not only what the crate writes. The build emits through the crate; the Python emitters stay for the scratch build (`engine/tools/scratch_build.py`), the review app's kern splice (`kern_routes`) and Junior's namer dot (`build_family`), and the golden writing, with `engine/test_emit_fixtures.py`, which holds the goldens to it, goes with them.
+"""Write the inputs of the emission's command-line tests (`engine/build-rs/tests/emit.rs`), which `engine/test_every_set_emission.py` compiles a font from too. The texts the crate emits over them are the goldens under `golden/emit/` beside `fixtures/`, which that test writes again under its bless mode, as its module docs say.
 
 The fixtures (`FIXTURES`), each a spec dump, the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them) and its configurations' tables (`head-<config>.txt`, the head file's line unpacked, and `joins-<config>.tsv`):
 
 - `letters`: the dump and the extras of `glyph-chain/letters/`, the extras under `emit/letters/` without ·It's kern record and the `stops` group's, which reach ·Tea's coverage-only entry (the command-line test's `KernPlanError` case keeps them), and its tables under the six settlement configurations, built with ·Tea's `policy.order` `(full, half)` as that fixture's own tables were.
 - `marked`: `glyph-chain/marked/`'s inputs as they are, under `default`.
-- `narrowed`: under `emit/narrowed/`, the rune files narrowed to `NARROWED_RUNES`' dump, extras with no kern record and no kern glyph, and its tables under the six configurations, of which `NARROWED_CONFIGS` are kept: `ss04`'s holds a marker tag, `qsLow@ss03`. Each kept head leaves out the certificates and imports, which neither emitter reads, and keeps the rules `kept_rule` keeps, with their buckets. The alphabet forms ·See+Utter under a guard whose blocking followers make a class, and its rules carry joint rows and lookahead slots past the first.
-- `every-set`: under `emit/every-set/`, the rune files narrowed to `EVERY_SET_RUNES`' dump, extras as `narrowed`'s, and the one table that covers every combination of the sets, whose rules ship in place of the configurations' (`emit_gsub.EverySet`), its head without the certificates. The alphabet holds every letter a set changes, ·Tea, ·It and ·Owe, and ·Tea's ligature with ·Oy. `engine/test_every_set_emission.py` compiles it and shapes it under every combination.
+- `narrowed`: under `emit/narrowed/`, the rune files narrowed to `NARROWED_RUNES`' dump, extras with no kern record and no kern glyph, and its tables under the six configurations, of which `NARROWED_CONFIGS` are kept: `ss04`'s holds a marker tag, `qsLow@ss03`. Each kept head leaves out the certificates and imports, which the emission does not read, and keeps the rules `kept_rule` keeps, with their buckets. The alphabet forms ·See+Utter under a guard whose blocking followers make a class, and its rules carry joint rows and lookahead slots past the first.
+- `every-set`: under `emit/every-set/`, the rune files narrowed to `EVERY_SET_RUNES`' dump, extras as `narrowed`'s, and the one table that covers every combination of the sets, whose rules ship in place of the configurations', its head without the certificates. The alphabet holds every letter a set changes, ·Tea, ·It and ·Owe, and ·Tea's ligature with ·Oy. `engine/test_every_set_emission.py` compiles it and shapes it under every combination.
 
-The goldens (`goldens`), under `golden/emit/<fixture>/` beside `fixtures/`: the texts `emit.rs` names but `behavior_classes.json`, and each configuration's context, written by the Python emitters over the crate's glyph chain (`glyph_chain_exec.run`) with the request the command-line test writes (`python_texts`: the GSUB text, the `curs` and kern texts, the plan as `readback_exec.plan_text` writes it from the Python objects, and the shipped order and contexts as the test fixtures write them, `fixtures.emitted_order_tsv` and `fixtures.emitted_context_tsv`), and `golden/emit/units/hand.fea`, the feature text `hand_fea` writes over hand-made tables of the pipeline's mini fixture, which `emit_gsub.rs`'s unit tests hold the crate to. `behavior_classes.json` has no Python writer, so its goldens are the crate's own, rewritten as `emit.rs`'s module docs say, and this writer leaves them as they are.
-
-Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_emit_fixtures.py` writes the goldens over the checked-in inputs, `behavior_classes.json` left as it is; `--tables` first builds every fixture's tables again through the kernel (`table_build_exec.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand; `--every-set KERNEL` first writes `every-set`'s dump, extras and table again from the rune files, the table through the `ams-kernel` binary KERNEL, which must take `build-tables --every-set`, and `--tables` leaves that table as it is. `engine/test_emit_fixtures.py` holds the checked-in goldens to what `goldens` and `hand_fea` write over the checked-in inputs.
+Run it from the repository root: `uv run python engine/build-rs/tests/fixtures/make_emit_fixtures.py` writes `letters`' extras again; `--tables` also builds `letters`' and `narrowed`'s tables again through the kernel (`table_build_exec.build_tables`) from their checked-in dumps; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand; and `--every-set` writes `every-set`'s dump, extras and table again from the rune files. Write the goldens again after it.
 """
 
 from __future__ import annotations
@@ -31,44 +29,20 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT))
 
-from engine.pipeline import (
+from engine.pipeline import (  # noqa: E402
     conform,
-    emit_gpos,
-    emit_gsub,
-    fixtures,
+    every_set,
     glyph_chain_exec,
-    readback_exec,
+    kernel_exec,
+    kernel_io,
+    spec_load,
     table_build_exec,
 )
-from engine.pipeline import kernel_io, spec_load
-from engine.pipeline import table as table_module  # noqa: E402
-from engine.pipeline.model import (
-    CellId,
-    GlyphRecord,
-    KernBlock,
-    KernGlyph,
-    KernGroup,
-    ResolvedSpec,
-)  # noqa: E402
-from engine.pipeline.settle import cell_label  # noqa: E402
-from engine.pipeline.table import DecisionTable, Rule  # noqa: E402
+from engine.pipeline.model import KernBlock, KernGlyph, KernGroup, ResolvedSpec  # noqa: E402
 
-GOLDEN = HERE.parent / "golden" / "emit"
-MINI_DUMP = HERE / "mini-spec.json"
-# The namer dot's mid-word glyphs every fixture's request names.
-MIDWORD = ("a", "A", "eacute", "one")
 NARROWED_RUNES = "qsExam,qsIt,qsLow,qsSee,qsUtter,qsSee_qsUtter"
 NARROWED_CONFIGS = ("default", "ss04", "ss03+ss05")
 EVERY_SET_RUNES = "qsTea,qsIt,qsOwe,qsAh,qsOy,qsTea_qsOy"
-# Each emitted text the Python emitters write, with the file the command-line test writes it to: every one `emit.rs` names but `behavior_classes.json`, the crate's alone.
-FILES = {
-    "substitution": "substitution.fea",
-    "cursive": "cursive.fea",
-    "kern": "kern.fea",
-    "emitted_order": "emitted-order.tsv",
-    "plan": "plan.json",
-}
-BEHAVIOR_CLASSES = "behavior_classes.json"
 EXTRAS_KEYS = ("kern", "cosmetic", "variation_sequences", "namer_dots", "allow")
 
 
@@ -114,7 +88,7 @@ FIXTURES = (
         HERE / "emit" / "every-set" / "spec.json",
         HERE / "emit" / "every-set" / "extras.json",
         HERE / "emit" / "every-set",
-        (emit_gsub.EVERY_SET,),
+        (every_set.TABLE,),
         "emit-cli",
     ),
 )
@@ -170,110 +144,6 @@ def stage(fixture: Fixture, directory: Path) -> None:
         shutil.copyfile(fixture.tables / f"joins-{config}.tsv", directory / f"joins-{config}.tsv")
 
 
-def read_tables(build: Path, configs: tuple[str, ...]) -> dict[str, tuple]:
-    """Each configuration's decision table, read through its windows head (`table.read_windows_head`), and its join table, as `table_build_exec.build_tables` hands them to the emitters."""
-    return {
-        config: (
-            table_module.read_windows_head(build, config)[1],
-            table_module.read_join_tsv(build / f"joins-{config}.tsv"),
-        )
-        for config in configs
-    }
-
-
-def shipping(tables: dict[str, tuple]) -> dict[str, tuple] | emit_gsub.EverySet:
-    """What the emitters ship of `tables`: the table `every-set` when it is the one there, and otherwise the fold of the configurations' tables."""
-    if tuple(tables) == (emit_gsub.EVERY_SET,):
-        return emit_gsub.EverySet(tables[emit_gsub.EVERY_SET][0])
-    return tables
-
-
-def python_texts(
-    spec: ResolvedSpec, tables: dict[str, tuple], chain: glyph_chain_exec.GlyphChain
-) -> dict[str, str]:
-    """The Python emitters' texts over `tables` and the chain's records, by the file each golden is: the GSUB text, the `curs` and kern texts, the shipped order, the plan, and each configuration's context. Raises `SystemExit` naming the refusal when the emitters refuse."""
-    groups = chain.glyphs
-    cells = groups["cells"]
-    try:
-        kern_plan = emit_gpos.kern_plan(fixtures.kern_resolution(spec, chain), cells)
-        gsub = emit_gsub.emit_gsub(
-            spec,
-            shipping(tables),
-            glyphs={**cells, **groups["bare"], **groups["variation"]},
-            ss10_copies=chain.ss10_copies,
-            cosmetic_substitutions=chain.cosmetic_substitutions,
-            namer_midword=MIDWORD,
-        )
-    except (emit_gsub.EmitError, emit_gpos.KernPlanError) as error:
-        raise SystemExit(f"the Python emitters refuse it: {type(error).__name__}: {error}") from None
-    curs_glyphs = {**cells, **groups["bare"], **groups["copies"], **groups["cosmetic"]}
-    cursive = emit_gpos.cursive_registrations(curs_glyphs, spec=spec)
-    texts = {
-        FILES["substitution"]: gsub.fea_text,
-        FILES["cursive"]: emit_gpos.emit_curs(curs_glyphs, spec=spec),
-        FILES["kern"]: emit_gpos.emit_kern(kern_plan),
-        FILES["emitted_order"]: fixtures.emitted_order_tsv(spec, shipping(tables)),
-        FILES["plan"]: readback_exec.plan_text(gsub, cursive, kern_plan),
-    }
-    texts.update(
-        {
-            f"context-{config}.tsv": fixtures.emitted_context_tsv(spec, config, decision)
-            for config, (decision, _joins) in tables.items()
-        }
-    )
-    return texts
-
-
-def goldens(fixture: Fixture, scratch: Path) -> dict[str, str]:
-    """The fixture's golden files the Python emitters write, by name: their texts and each configuration's context, over the crate's glyph chain on the request the command-line test writes."""
-    build = scratch / fixture.name
-    stage(fixture, build)
-    spec = spec_of(fixture)
-    request = glyph_chain_exec.request_document(
-        spec, build, fixture.configs, fixture.stamp, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
-    )
-    extras = json.loads(fixture.extras.read_text())
-    request.update({key: extras[key] for key in EXTRAS_KEYS})
-    chain = glyph_chain_exec.run(spec, request).chain
-    try:
-        return python_texts(spec, read_tables(build, fixture.configs), chain)
-    except SystemExit as error:
-        raise SystemExit(f"{fixture.name}: {error}") from None
-
-
-# The hand-made tables `hand_fea` emits over, `engine/test_emit.py`'s fixture rules over the pipeline's mini fixture: the settled cells whose glyphs the rules name, and the rules of one configuration.
-HAND_CELLS = (
-    CellId("qsIt", "sole", None, None, ()),
-    CellId("qsIt", "sole", None, "baseline", ()),
-    CellId("qsIt", "sole", "x-height", "baseline", ()),
-    CellId("qsTea", "full", None, None, ()),
-    CellId("qsTea", "half", None, "x-height", ()),
-    CellId("qsMay", "loop", None, "x-height", ()),
-    CellId("qsMay", "loop", "baseline", "x-height", ()),
-    CellId("qsOy", "sole", None, None, ()),
-    CellId("qsTea_qsOy", "sole", None, "baseline", ()),
-    CellId("qsTea", "full", None, None, ("locked",)),
-    CellId("qsPea", "full", "y6", None, ()),
-)
-
-
-def hand_fea() -> str:
-    """The Python emitter's feature text over the hand-made tables: four rules of one configuration (two with a lookahead, one of them with a boundary class, a joint backtrack rule and a marker copy's rule) over the mini fixture's cells, named by their labels, with no ss10 copy and no mid-word glyph."""
-    spec = kernel_io.spec_of(MINI_DUMP.read_text())
-    glyphs = {cell: GlyphRecord(name=cell_label(spec, cell), bitmap=("#",)) for cell in HAND_CELLS}
-    it_ex = cell_label(spec, HAND_CELLS[1])
-    may_en = cell_label(spec, HAND_CELLS[6])
-    tea_half = cell_label(spec, HAND_CELLS[4])
-    rules = (
-        Rule("qsIt", None, ("qsMay",), ("uni200C", "space"), None, None, it_ex, ("p1",), False),
-        Rule("qsIt", None, ("qsMay",), None, None, None, it_ex, ("p1",), False),
-        Rule("qsMay", (it_ex,), None, None, None, None, may_en, ("p2",), True),
-        Rule("qsTea.ss03", (may_en,), None, None, None, None, tea_half, ("p3",), False),
-    )
-    table = DecisionTable(config="default", rules=rules)
-    return emit_gsub.emit_gsub(spec, {"default": table}, glyphs=glyphs).fea_text
-
-
 def kept_rule(index: int, rule: list[Any]) -> bool:
     """Whether a `narrowed` head keeps a rule: one that names a marker tag, one with a lookahead slot past the first, and every fifth."""
     tagged = any("@" in member for slot in rule[1:6] if slot for member in slot)
@@ -325,12 +195,13 @@ def narrowed_dump(fixture: Fixture, runes_wanted: str = NARROWED_RUNES) -> None:
     fixture.extras.write_text(json.dumps({key: request[key] for key in EXTRAS_KEYS}, indent=1) + "\n")
 
 
-def every_set_table(fixture: Fixture, kernel: Path, scratch: Path) -> None:
-    """Write `every-set`'s head and join table from its dump through the `ams-kernel` binary `kernel`, the head without the certificates and imports, which neither emitter reads."""
+def every_set_table(fixture: Fixture, scratch: Path) -> None:
+    """Write `every-set`'s head and join table from its dump through the kernel, the head without the certificates and imports, which the emission does not read."""
+    kernel_exec.ensure_built()
     build = scratch / "tables-every-set"
     subprocess.run(
         [
-            str(kernel),
+            str(kernel_exec.BINARY),
             "build-tables",
             str(fixture.dump),
             str(build),
@@ -341,14 +212,14 @@ def every_set_table(fixture: Fixture, kernel: Path, scratch: Path) -> None:
         check=True,
         stdout=subprocess.DEVNULL,
     )
-    with (build / f"windows-{emit_gsub.EVERY_SET}.tsv").open() as windows:
+    with (build / f"windows-{every_set.TABLE}.tsv").open() as windows:
         marker, payload = windows.readline().rstrip("\n").split("\t", 1)
     head = json.loads(payload)
     for key in ("certificates", "imports"):
         head.pop(key, None)
     line = f"{marker}\t{json.dumps(head, separators=(',', ':'))}\n"
-    (fixture.tables / f"head-{emit_gsub.EVERY_SET}.txt").write_text(line)
-    joins = f"joins-{emit_gsub.EVERY_SET}.tsv"
+    (fixture.tables / f"head-{every_set.TABLE}.txt").write_text(line)
+    joins = f"joins-{every_set.TABLE}.tsv"
     shutil.copyfile(build / joins, fixture.tables / joins)
 
 
@@ -361,16 +232,15 @@ def letters_extras() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Write the emission's command-line fixtures and goldens.")
-    parser.add_argument("--tables", action="store_true", help="build every fixture's tables again first")
+    parser = argparse.ArgumentParser(description="Write the inputs of the emission's command-line tests.")
+    parser.add_argument(
+        "--tables", action="store_true", help="build the letters and narrowed fixtures' tables again too"
+    )
     parser.add_argument(
         "--narrowed-dump", action="store_true", help="write the narrowed fixture's dump again first"
     )
     parser.add_argument(
-        "--every-set",
-        type=Path,
-        metavar="KERNEL",
-        help="write the every-set fixture's dump and table again first, the table through this ams-kernel binary",
+        "--every-set", action="store_true", help="write the every-set fixture's dump and table again too"
     )
     args = parser.parse_args(argv)
     by_name = {fixture.name: fixture for fixture in FIXTURES}
@@ -380,21 +250,10 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as scratch:
         if args.every_set:
             narrowed_dump(by_name["every-set"], EVERY_SET_RUNES)
-            every_set_table(by_name["every-set"], args.every_set.resolve(), Path(scratch))
+            every_set_table(by_name["every-set"], Path(scratch))
         if args.tables:
             for name in ("letters", "narrowed"):
                 build_tables(by_name[name], Path(scratch))
-        for fixture in FIXTURES:
-            directory = GOLDEN / fixture.name
-            directory.mkdir(parents=True, exist_ok=True)
-            written = goldens(fixture, Path(scratch))
-            for path in directory.iterdir():
-                if path.name not in written and path.name != BEHAVIOR_CLASSES:
-                    path.unlink()
-            for name, text in written.items():
-                (directory / name).write_text(text)
-    (GOLDEN / "units").mkdir(parents=True, exist_ok=True)
-    (GOLDEN / "units" / "hand.fea").write_text(hand_fea())
     return 0
 
 

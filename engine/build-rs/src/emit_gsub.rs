@@ -2363,21 +2363,23 @@ mod tests {
         "settle:zwnj-in-lookahead",
     ];
 
-    /// Over `engine/test_emit.py`'s tables the feature text is the Python emitter's (`tests/golden/emit/units/hand.fea`, which `tests/fixtures/make_emit_fixtures.py` writes and `engine/test_emit_fixtures.py` holds to it): the stages in definition order, the composite marker lookups, the ZWNJ lock's classes, a `subtable;` between each two families, the joint row's comment, and the namer dot before the Short letters' cells with no mid-word row; and its behavior classes are exactly [`HAND_TOKENS`].
+    /// Over the hand-made tables the feature text is its golden (`tests/golden/emit/units/hand.fea`, which `AMS_BLESS_GOLDEN=1` writes again): the stages in definition order, the composite marker lookups, the ZWNJ lock's classes, a `subtable;` between each two families, the joint row's comment, and the namer dot before the Short letters' cells with no mid-word row; and its behavior classes are exactly [`HAND_TOKENS`].
     #[test]
-    fn the_hand_tables_emit_the_python_emitter_s_text() {
+    fn the_hand_tables_emit_the_golden_text() {
         let index = mini();
         let view = View::new(&index);
         let mut labels = Labels::default();
         let shipping = hand_rules(&mut labels);
         let minted = hand_minted(view);
         let (plan, fold) = hand_emit(&index, &mut labels, &shipping, &minted, &[]).expect("emits");
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden/emit/units/hand.fea");
+        if std::env::var_os("AMS_BLESS_GOLDEN").is_some() {
+            std::fs::write(&golden, &plan.fea).expect("writable");
+        }
         assert_eq!(
             plan.fea,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/golden/emit/units/hand.fea"
-            ))
+            std::fs::read_to_string(&golden).expect("the golden")
         );
         assert_eq!(plan.rule_count, 4);
         assert!(plan.fea.contains(
