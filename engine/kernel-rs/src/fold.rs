@@ -4999,7 +4999,7 @@ mod tests {
         }
     }
 
-    /// The exchange `fanout::run_configs_tables` runs across threads, run here on one: every configuration folds its own rows, publishes and parks, then in each round every configuration evaluates every configuration's rules over its own rows for the inputs refolded last, and every configuration takes in what it was sent and refolds, until a round moves nothing, and then no two configurations may publish one key with two outcomes. The products are each configuration's, in list order.
+    /// The exchange `fanout::run_configs_tables` runs across threads, run here on one: every configuration folds its own rows, publishes and parks, then in each round every configuration evaluates every configuration's rules over its own rows for the inputs refolded last, and every configuration takes in what it was sent and refolds, until a round moves nothing, one round over the keys two configurations publish with two outcomes included, and then there may be no such key. The products are each configuration's, in list order.
     fn exchange(
         index: &SpecIndex,
         spellings: &Spellings,
@@ -5027,6 +5027,7 @@ mod tests {
             .map(|(at, config)| SharedRules::of(spellings, at, &config.rules()))
             .collect();
         let mut refolded: Option<HashSet<Box<str>>> = None;
+        let mut splitting = false;
         for _round in 0..16 {
             let everyone: Vec<&SharedRules> = published.iter().collect();
             let mut mail: Vec<Vec<Vec<ForeignRow>>> = held
@@ -5043,9 +5044,10 @@ mod tests {
                     chains: config.parked.chains(),
                     published: &everyone,
                 };
-                for (receiver, rows) in crate::crossconfig::exports(&from, refolded.as_ref())
-                    .into_iter()
-                    .enumerate()
+                for (receiver, rows) in
+                    crate::crossconfig::exports(&from, refolded.as_ref(), splitting)
+                        .into_iter()
+                        .enumerate()
                 {
                     mail[receiver][source] = rows;
                 }
@@ -5077,11 +5079,18 @@ mod tests {
             }
             if next.is_empty() {
                 let everyone: Vec<&SharedRules> = published.iter().collect();
-                for config in 0..held.len() {
-                    one_outcome_per_key(spellings, config, &everyone)?;
+                let contested = crate::crossconfig::contested(&everyone);
+                if splitting || contested.is_empty() {
+                    for config in 0..held.len() {
+                        one_outcome_per_key(spellings, config, &everyone)?;
+                    }
+                    return Ok(held);
                 }
-                return Ok(held);
+                splitting = true;
+                refolded = Some(contested);
+                continue;
             }
+            splitting = false;
             refolded = Some(next);
         }
         Err("the exchange did not end".to_owned())

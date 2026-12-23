@@ -4,7 +4,7 @@
 //!
 //! For any window, the rule the shipped lookup fires is the first match of the earliest configuration (in fold order) whose table holds it, and that configuration's own first match: the emitter's sort never moves a later rule of one table ahead of an earlier rule of that table that matches some window both match, because within one table a later rule that overlaps an earlier one is never in an earlier [`bucket`] (a backtrack-free rule never precedes a backtrack rule it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes; `fold.rs`'s `the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` checks this), and `_fold_rules` keeps each rule at its first occurrence. So the fired rule is whichever configuration's own first match ships earliest, and the shipped lookup answers every window every configuration keeps live exactly when, for every such window, no configuration's first match that gives another outcome ships ahead of every first match that gives the window's own. Where a rule ships is its [`bucket`] under the emitter's sort, then, inside a bucket, the [`Spellings::rank`] of the earliest configuration that holds it. This module enforces that statement on the tables before they are written. Both are this module's model of the emitter's order, so each table carries them to the emitter ([`Spellings::fold_order`], [`rule_buckets`], the windows head's `fold_order` and `buckets`), and `emit_gsub._fold_rules` raises where its own order disagrees. Since `_fold_rules` folds the rules two tables share into one, it also refuses a key two tables give two outcomes. So a source also sends a configuration the rows its own rule answers when that configuration publishes the rule's key with another outcome, and the exchange ends only with one outcome per key ([`one_outcome_per_key`]).
 //!
-//! The exchange runs in rounds between the configurations of one build ([`crate::fanout::run_configs_tables`]). Each configuration publishes its current rules ([`SharedRules`]). Each configuration then reads every configuration's rules and, as a source, evaluates them over its own rows ([`exports`]), and sends each configuration exactly the rows whose wrong answer there would ship first, and the rows its own rule answers where that configuration publishes the rule's key with another outcome ([`ForeignRow`]). A receiver takes them in ([`Imports::absorb`]), refolds the inputs that gained rows, and publishes again. The next round evaluates only the inputs some configuration refolded, and the rounds stop when no configuration sends anything. An imported row is a row like the configuration's own to [`crate::rulefold`], so the refolded rules answer it, and the fold's replay checks that they do. The rules an imported row is the only reason for are guard rules, and each carries a certificate settled under the configuration the row is live in ([`crate::certificate::guard_certificate`]).
+//! The exchange runs in rounds between the configurations of one build ([`crate::fanout::run_configs_tables`]). Each configuration publishes its current rules ([`SharedRules`]). Each configuration then reads every configuration's rules and, as a source, evaluates them over its own rows ([`exports`]), and sends each configuration exactly the rows whose wrong answer there would ship first, and the rows its own rule answers where that configuration publishes the rule's key with another outcome ([`ForeignRow`]). A receiver takes them in ([`Imports::absorb`]), refolds the inputs that gained rows, and publishes again. The next round evaluates only the inputs some configuration refolded, and the rounds stop when no configuration sends anything. If two configurations then still publish a key with two outcomes, one more round, over the inputs of such keys ([`contested`]), also sends a configuration the rows it answers wrongly with such a rule, which can show each of the two the slot its rule left out; the rounds go on from there, and the key is refused when that round moves nothing. An imported row is a row like the configuration's own to [`crate::rulefold`], so the refolded rules answer it, and the fold's replay checks that they do. The rules an imported row is the only reason for are guard rules, and each carries a certificate settled under the configuration the row is live in ([`crate::certificate::guard_certificate`]).
 //!
 //! Labels cross between configurations through [`Spellings`]. A rune has a marker copy for each set of its marker features: the stylistic sets its unlock rows name, plus each policy-only set (one no rune's unlock rows name) that one of its own policy records is gated on. Each configuration renames the rune's raw labels to its own copy before settlement (`model.raw_rename_map`). So a raw label means a different glyph under two configurations that set the rune's features differently. Between configurations the crate writes such a label as a tag, `<raw>@<features>`, naming the features the source configuration sets for the rune (`qsTea@` for the bare rune, `qsTea.noentry@ss03_ss05` for a locked copy under both sets), and a configuration writes its own copy as the raw label. A tag in a configuration's rules names a glyph its own stream never holds, so the crate's replays never match it, and the emitter spells it as the marker copy it names (`emit_gsub._renamed`). The crate never needs a marker copy's name. The late-formation guard (`guard.rs`) quantifies over the policy-only sets too, so its verdicts hold under every configuration. `engine/test_settle.py`'s per-configuration guard sweep checks that, not the conform sweep, whose two sides form ligatures from the same quantified verdicts.
 //!
@@ -340,6 +340,27 @@ pub fn one_outcome_per_key(
     Ok(())
 }
 
+/// The canonical inputs of the rules whose key two configurations publish with two outcomes ([`one_outcome_per_key`]).
+pub fn contested(published: &[&SharedRules]) -> HashSet<Box<str>> {
+    let mut inputs: HashSet<Box<str>> = HashSet::default();
+    for (at, rules) in published.iter().enumerate() {
+        for (input, rules) in &rules.by_input {
+            let two = |rule: &SharedRule| {
+                published[at + 1..].iter().any(|theirs| {
+                    theirs
+                        .keys
+                        .get(&rule.key)
+                        .is_some_and(|outcome| *outcome != rule.outcome)
+                })
+            };
+            if !inputs.contains(input) && rules.iter().any(two) {
+                inputs.insert(input.clone());
+            }
+        }
+    }
+    inputs
+}
+
 /// One row a source sends a receiver: its key and outcome in canonical labels, the configuration it is live in (by list position), the source row's provenance and joint flag, and the tokens a row chain to it fixes with its input's position among them (`certificate::fixed_tokens`), which a guard rule's certificate is completed from.
 #[derive(Clone, Debug)]
 pub struct ForeignRow {
@@ -402,7 +423,7 @@ fn overlapping(
     ))
 }
 
-/// One rule of another configuration in the source's own labels: each class sorted, without the members that are tags here, which no row of the source carries. On the source's own rules, `collides` holds a bit per list position for each configuration that publishes the rule's key with another outcome.
+/// One rule of another configuration in the source's own labels: each class sorted, without the members that are tags here, which no row of the source carries. `collides` holds a bit per list position for each configuration that publishes the rule's key with another outcome than the rule's own configuration does.
 struct Compiled {
     slots: [Option<Vec<Box<str>>>; 5],
     outcome: Box<str>,
@@ -458,7 +479,7 @@ fn compile(spellings: &Spellings, source: usize, rules: &[SharedRule]) -> Vec<Co
         .collect()
 }
 
-/// The configurations whose first match on some window of a row's key gives an outcome other than `outcome` from a rule that ships ahead of every first match that gives it, as a bit per list position, never the source's own. `candidates` holds each configuration's rules for the row's input that admit its left, in rule order. The key's slots up to its open slot must match as they stand, and from the open slot on every continuation counts ([`open_slot`]). A first match's place in the shipped order is its [`bucket`] and then, inside a bucket, the configuration's [`Spellings::rank`] for a wrong rule and `shipped_rank` for a right one (where its earliest holder ships it). A wrong rule at the same place as a right one is its configuration's own and precedes it in that table. The configurations that publish the key of the source's own first match with another outcome (its `collides`) are flagged too, wherever their own rules ship.
+/// The configurations whose first match on some window of a row's key gives an outcome other than `outcome` from a rule that ships ahead of every first match that gives it, as a bit per list position, never the source's own. `candidates` holds each configuration's rules for the row's input that admit its left, in rule order. The key's slots up to its open slot must match as they stand, and from the open slot on every continuation counts ([`open_slot`]). A first match's place in the shipped order is its [`bucket`] and then, inside a bucket, the configuration's [`Spellings::rank`] for a wrong rule and `shipped_rank` for a right one (where its earliest holder ships it). A wrong rule at the same place as a right one is its configuration's own and precedes it in that table. The configurations that publish the key of the source's own first match with another outcome (its `collides`) are flagged too, wherever their own rules ship, and so is a configuration whose wrong first match has a key that another one publishes with another outcome.
 fn misanswering(
     candidates: &[Vec<&Compiled>],
     key: [&str; 6],
@@ -495,7 +516,7 @@ fn misanswering(
             }
             if let Some(first) = list.first()
                 && &*first.outcome != outcome
-                && (first.bucket, ranks[config]) <= right
+                && ((first.bucket, ranks[config]) <= right || first.collides != 0)
             {
                 flagged |= 1 << config;
             }
@@ -683,12 +704,13 @@ pub(crate) fn find_row<'a>(
 
 /// The rows of the source `from` that each other configuration's rules answer wrongly where the shipped order lets that answer fire, and the rows the source's own rule answers where that configuration publishes the rule's key with another outcome, one list per configuration in list order (the source's own empty), each sorted by key. `inputs` limits the evaluation to those canonical inputs, `None` meaning every input.
 ///
-/// The shipped first match on a window is the first match of whichever configuration's own first match ships earliest, since the emitter's sort keeps each table's order among the rules that match one window and the fold keeps a rule at its first occurrence. So a row is sent to a configuration when that configuration's first match on some window of the row gives another outcome and ships ahead of every first match, in any configuration, that gives the row's outcome (`misanswering`). The source's own first match is one of those, so a wrong rule shipped after it never needs a row; this is how a marker-copy rule's head start in the shipped order already protects the windows that name the copy. A row whose outcome no configuration's rule gives, because it settles to the input, is sent to every configuration whose rule matches it. A row is also sent to every configuration that publishes the key of the source's own first match on it with another outcome, since the emitter ships one rule for that key.
+/// The shipped first match on a window is the first match of whichever configuration's own first match ships earliest, since the emitter's sort keeps each table's order among the rules that match one window and the fold keeps a rule at its first occurrence. So a row is sent to a configuration when that configuration's first match on some window of the row gives another outcome and ships ahead of every first match, in any configuration, that gives the row's outcome (`misanswering`). The source's own first match is one of those, so a wrong rule shipped after it never needs a row; this is how a marker-copy rule's head start in the shipped order already protects the windows that name the copy. A row whose outcome no configuration's rule gives, because it settles to the input, is sent to every configuration whose rule matches it. In a `splitting` round, a row is also sent to a configuration whose wrong first match has a key that another configuration, the source or a third, publishes with another outcome, wherever that rule ships: two configurations can each hold the rows of only one of two outcomes under a glyph neither spells, and shorten their rules to one key, and the rows of the other outcome are what makes each rule name the slot that tells the two apart. A row is also sent to every configuration that publishes the key of the source's own first match on it with another outcome, since the emitter ships one rule for that key.
 ///
 /// For each input, each class of lefts that share their rows and that every configuration's backtrack classes admit alike is evaluated once, over its first left's rows, and every left of the class sends the rows found. A row with a boundary in some slot also sends the rows that differ from it only by another boundary there, which the source holds beside it: the receiver's boundary lefts must keep one signature, and a boundary rule and the fallback behind it each need a row to reach them.
 pub fn exports<'a, R: KeyedRows<'a>, C: Chains>(
     from: &Source<'_, R, C>,
     inputs: Option<&HashSet<Box<str>>>,
+    splitting: bool,
 ) -> Vec<Vec<ForeignRow>> {
     let Source {
         index,
@@ -710,15 +732,15 @@ pub fn exports<'a, R: KeyedRows<'a>, C: Chains>(
             .min()
             .unwrap_or(usize::MAX)
     };
-    let collides = |key: &str| -> u64 {
-        let Some(mine) = published[source].keys.get(key) else {
+    let collides = |of: usize, key: &str| -> u64 {
+        let Some(mine) = published[of].keys.get(key) else {
             return 0;
         };
         published
             .iter()
             .enumerate()
             .filter(|(config, rules)| {
-                *config != source && rules.keys.get(key).is_some_and(|theirs| theirs != mine)
+                *config != of && rules.keys.get(key).is_some_and(|theirs| theirs != mine)
             })
             .fold(0, |bits, (config, _)| bits | 1 << config)
     };
@@ -748,8 +770,13 @@ pub fn exports<'a, R: KeyedRows<'a>, C: Chains>(
                     .unwrap_or_default()
             })
             .collect();
-        for rule in &mut compiled[source] {
-            rule.collides = collides(&rule.key);
+        for (of, rules) in compiled.iter_mut().enumerate() {
+            if of != source && !splitting {
+                continue;
+            }
+            for rule in rules {
+                rule.collides = collides(of, &rule.key);
+            }
         }
         if compiled
             .iter()
@@ -1508,6 +1535,28 @@ mod tests {
                 ),
                 flagged,
                 "configuration 1's rule ships after the source's, so only the collision sends the row"
+            );
+        }
+    }
+
+    /// Two configurations can publish one key with two outcomes from rows a third sent them. The third's rows go to each of the two whose rule answers them wrongly, though its rule ships after the right one, so that each folds the key apart.
+    #[test]
+    fn a_wrong_rule_whose_key_a_third_configuration_ships_otherwise_gets_the_row() {
+        let ranks = [0, 1, 2];
+        let shipped_rank = |_: &Compiled| -> usize { 0 };
+        let row = ["I", "L", "a", "b", "#NA", "#NA"];
+        let own = rule([None, Some(&["a"]), Some(&["b"]), None, None], "Y", 3);
+        let slots: [Option<&[&str]>; 5] = [None, Some(&["a"]), None, None, None];
+        let right = rule(slots, "Y", 3);
+        for (collides, flagged) in [(0b100, 0b10), (0, 0)] {
+            let wrong = Compiled {
+                collides,
+                ..rule(slots, "W", 3)
+            };
+            let candidates = [vec![&own], vec![&wrong], vec![&right]];
+            assert_eq!(
+                misanswering(&candidates, row, "Y", 0, &ranks, &shipped_rank),
+                flagged
             );
         }
     }

@@ -288,7 +288,7 @@ const EXCHANGE_ROUNDS: usize = 64;
 /// Every configuration runs on a thread of its own from its enumeration to its files, because its product and window options hold `Rc`s and cannot cross threads (`EnumeratedTables`). The threads meet on a `Board`, which grants `workers` slots in ticket order and holds the rendezvous of the exchange:
 ///
 /// - Each configuration enumerates, then prepares its fold ([`fold::Prepared`]), folds its rules from its own rows, publishes them in canonical labels ([`crossconfig::SharedRules`]), and parks its prepared product ([`fold::Parked`]), all inside one slot, so that every product waits compact beside the deltas still enumerating.
-/// - Once every configuration has published and parked, the exchange runs in rounds ([`crossconfig`]), each configuration reading its parked product in place. In each, every configuration evaluates every configuration's rules over its own rows, for the inputs any configuration refolded in the last round, and leaves each other configuration the rows that configuration answers wrongly where the shipped order lets that answer fire, and the rows one of the evaluator's own rules answers where that configuration publishes the rule's key with another outcome, wherever that configuration's own rule ships ([`crossconfig::exports`]); then every configuration takes in what it was left, refolds the inputs that gained rows, and publishes again. The rounds end when no configuration took in anything, and a configuration fails if another still publishes one of its rule keys with another outcome ([`crossconfig::one_outcome_per_key`]), which the emitter refuses. The exchange holds no slot: what a configuration holds through it is its parked product, the few blocks of it its reader keeps decoded, and one input decoded while that input refolds.
+/// - Once every configuration has published and parked, the exchange runs in rounds ([`crossconfig`]), each configuration reading its parked product in place. In each, every configuration evaluates every configuration's rules over its own rows, for the inputs any configuration refolded in the last round, and leaves each other configuration the rows that configuration answers wrongly where the shipped order lets that answer fire, and the rows one of the evaluator's own rules answers where that configuration publishes the rule's key with another outcome, wherever that configuration's own rule ships ([`crossconfig::exports`]); then every configuration takes in what it was left, refolds the inputs that gained rows, and publishes again. When no configuration took in anything and two still publish a key with two outcomes, one round over those keys' inputs sends more ([`crossconfig::exports`]'s `splitting`). The rounds end when no configuration took in anything and there is no such key or that round was the last, and a configuration fails if another still publishes one of its rule keys with another outcome ([`crossconfig::one_outcome_per_key`]), which the emitter refuses. The exchange holds no slot: what a configuration holds through it is its parked product, the few blocks of it its reader keeps decoded, and one input decoded while that input refolds.
 /// - Each configuration then finishes its fold inside a slot, still from its parked product: the partition replay over its own and its imported rows, the certificates, the three artifact files, with the merge of its window rows against its previous ones when it has any, and the digest.
 ///
 /// When `default_memo_sharing` is on and the set has the no-feature configuration and at least one other, `default` enumerates on the calling thread, taking no slot. Beside it, the head of [`delta_worklist`] that [`scratch_tiers`] takes from at most `scratch_beside_default` entries, capped at one less than `workers`, enumerates from scratch on threads of their own from the start, each taking a slot in that order; with none of them, `default` enumerates alone. `default` keeps its memo only while a delta is left to read it ([`default_access`]). The calling thread then continues as `default`'s thread, whose preparation takes the next slot, while each remaining delta takes a slot in [`delta_worklist`] order and reads `default`'s memo behind an exclusion of its own unlocking runes; `default`'s memo is freed when the last delta has enumerated. A failure or a panic in `default`'s enumeration halts the board, so the configurations enumerating beside it stop at their next turn. When `default_memo_sharing` is off, or the set has no `default` or nothing beside it, there is no in-process memo to share, and every configuration enumerates from scratch, reading no memo and keeping none, and takes its slot in list order.
@@ -998,6 +998,7 @@ fn exchange_windows(
         }
         run.board.meet()?;
     }
+    let mut contested: Option<HashSet<Box<str>>> = None;
     for round in 0.. {
         if round == EXCHANGE_ROUNDS {
             return Err(fail(format!(
@@ -1018,6 +1019,8 @@ fn exchange_windows(
                 _ => None,
             };
         }
+        let splitting = contested.is_some();
+        let inputs = contested.take().or(inputs);
         if inputs.as_ref().is_none_or(|inputs| !inputs.is_empty()) {
             let published: Vec<&SharedRules> = everyone.iter().map(|rules| &**rules).collect();
             let source = Source {
@@ -1029,7 +1032,7 @@ fn exchange_windows(
                 chains: parked.chains(),
                 published: &published,
             };
-            let sent = crossconfig::exports(&source, inputs.as_ref());
+            let sent = crossconfig::exports(&source, inputs.as_ref(), splitting);
             for (receiver, rows) in sent.into_iter().enumerate() {
                 if receiver != listed {
                     run.board.deliver(receiver, listed, rows);
@@ -1067,14 +1070,19 @@ fn exchange_windows(
         exchanging += started.elapsed();
         run.board.meet()?;
         if run.board.settled() {
-            break;
+            let everyone: Vec<Arc<SharedRules>> = (0..run.board.count)
+                .map(|config| run.board.rules_of(config).0)
+                .collect();
+            let published: Vec<&SharedRules> = everyone.iter().map(|rules| &**rules).collect();
+            let inputs = crossconfig::contested(&published);
+            if splitting || inputs.is_empty() {
+                crossconfig::one_outcome_per_key(run.spellings, listed, &published)
+                    .map_err(fail)?;
+                break;
+            }
+            contested = Some(inputs);
         }
     }
-    let everyone: Vec<Arc<SharedRules>> = (0..run.board.count)
-        .map(|config| run.board.rules_of(config).0)
-        .collect();
-    let published: Vec<&SharedRules> = everyone.iter().map(|rules| &**rules).collect();
-    crossconfig::one_outcome_per_key(run.spellings, listed, &published).map_err(fail)?;
     if run.report.timings {
         timed.push(fold_timing_line(
             &format!("fold.exchange[{token}]"),
@@ -2294,6 +2302,66 @@ mod tests {
             Report::timed(false),
         )
         .map(|answers| answers.into_iter().map(|answer| answer.report).collect())
+    }
+
+    /// ·It exits at the x-height before any letter, any letter and then ·May, and at the baseline before any other text, and ·Pea has a form of its own under ss04 and another under ss03 and ss04 together. Neither of those two has windows of its own before the ·Pea of `default`, and each answers another one of `default`'s windows before `·May·Pea` wrongly: from that window alone, one folds a rule that joins ·It at the x-height there and the other a rule with the same slots that joins it at the baseline. The round over such rules gives each the other's window, and both read the letter after ·Pea.
+    #[test]
+    fn two_configurations_that_shorten_their_rules_to_one_key_are_given_the_window_that_parts_them()
+    {
+        use every_set::fixture::{Letter, unlock};
+        let any = fixtures::names(&["qsIt", "qsMay", "qsPea"]);
+        let third = fixtures::condition(&[("family", &fixtures::names(&["qsMay"]))]);
+        let second = fixtures::condition(&[("family", &any), ("then", &third)]);
+        let first = fixtures::condition(&[("family", &any), ("then", &second)]);
+        let mut it = Letter::new("qsIt", &[], &["baseline", "x-height"]);
+        it.policy = vec![(
+            "prefer",
+            vec![every_set::fixture::rule(
+                "prefer",
+                &[("right", &first)],
+                &[("cell", r#"{"exit":"x-height"}"#)],
+            )],
+        )];
+        let may = Letter::new("qsMay", &["baseline", "x-height"], &[]);
+        let mut pea = Letter::new("qsPea", &["baseline", "x-height"], &[]);
+        pea.unlocks = vec![
+            unlock("ss04", None, None, None),
+            unlock("ss03", None, None, None),
+        ];
+        let index = every_set::fixture::index_of(&[it, may, pea]);
+        let configs = requested(&index, &["default", "ss04", "ss03+ss04"]);
+        let root = scratch("one-key-two-outcomes");
+        run_configs_tables(
+            &index,
+            &configs,
+            DEFAULT_MODES,
+            &root,
+            INPUTS,
+            2,
+            Report::timed(false),
+            MemoSharing::default(),
+            &[],
+            &[],
+        )
+        .expect("the tables build");
+        for answer in run_configs_replay(
+            &index,
+            &configs,
+            DEFAULT_MODES,
+            Settlements {
+                directory: &root,
+                sha256: &[],
+            },
+            ReplayRules::Own,
+            replay::TextSet::all(6),
+            2,
+            Report::timed(false),
+        )
+        .expect("the rules agree with the engine")
+        {
+            assert!(answer.report.texts > 0);
+        }
+        std::fs::remove_dir_all(&root).expect("the scratch directory is removable");
     }
 
     /// The one table answers every combination as the original spec settles it, those with no table of their own among them. A wrong rule that only a text under ss03 and ss04 reaches is found by their combination, whose texts of four letters are the only ones to hold its window, and by no configuration that has a table, in a message that names letters and no copy.
