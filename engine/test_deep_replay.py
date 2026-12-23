@@ -47,6 +47,9 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(deep_replay.kernel_exec, "ensure_built", lambda: None)
     monkeypatch.setattr(deep_replay, "ROOT", tmp_path)
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", store)
+    monkeypatch.setattr(
+        cycle_paths, "DEEP_REPLAY_EVERY_SET_GREEN", store.with_name("deep-replay-every-set-green.json")
+    )
     monkeypatch.setattr(deep_replay, "tables_stamped", lambda: True)
     IMPORTS["digest"] = "imports-1"
     monkeypatch.setattr(deep_replay, "tables_imports_digest", lambda root=None: IMPORTS["digest"])
@@ -475,7 +478,7 @@ def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench
 def test_the_structure_stamp_hashes_the_crate_the_semantics_the_structure_and_the_capabilities(
     tmp_path, monkeypatch
 ):
-    """The deep replay's structure stamp moves with the crate's code, manifest and lock, the semantics tokens, the cross-rune structure and the capability features, and with the switch that has a build ship the table `every-set`, which a walk without it held to nothing. A whole-line Rust comment and an edit to the build-side Python leave it alone."""
+    """The deep replay's structure stamp moves with the crate's code, manifest and lock, the semantics tokens, the cross-rune structure and the capability features. A whole-line Rust comment and an edit to the build-side Python leave it alone."""
     kernel = tmp_path / "engine" / "kernel-rs"
     (kernel / "src").mkdir(parents=True)
     (kernel / "Cargo.toml").write_text('[package]\nname = "kernel"\n')
@@ -493,11 +496,7 @@ def test_the_structure_stamp_hashes_the_crate_the_semantics_the_structure_and_th
         "engine.pipeline.spec_load.capability_features", lambda spec: list(inputs["capabilities"])
     )
     spec = cast(ResolvedSpec, Spec())
-    monkeypatch.setattr(every_set, "ASKED", False)
     base = ac.deep_replay_structure_stamp(tmp_path, spec)
-    monkeypatch.setattr(every_set, "ASKED", True)
-    assert ac.deep_replay_structure_stamp(tmp_path, spec) != base
-    monkeypatch.setattr(every_set, "ASKED", False)
     emitter.write_text("RULES = 2\n")
     engine.write_text("// settles one window\nfn settle() -> u8 {\n    1\n}\n")
     assert ac.deep_replay_structure_stamp(tmp_path, spec) == base
@@ -572,27 +571,29 @@ def test_the_units_partition_every_text_and_each_configuration_merges_its_own(be
         )
 
 
-def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, monkeypatch, capsys):
-    """Where a build ships `every-set`, a walk holds that table to every combination beside each settlement configuration's own table, takes a combination of few texts in one unit and the rest a symbol at a time, and reports each walk and its peak under its own name. A combination whose texts are not the ones it is counted to take records nothing."""
-    from engine.tools import cycle_timings
+FEW = 7
+COMBINED = ("default", "ss03+ss04")
 
-    few = 7
-    combined = ("default", "ss03+ss04")
+
+def _stub_shipped_walk(monkeypatch, calls: list, taken: dict[str, int], wrong: set | None = None) -> None:
+    """Have a build ship `every-set`, for `COMBINED` alone, and stub `kernel_exec.replay_strings` as `_stub_walk` does: `calls` gets each unit's configuration, last symbol and whether it is held to `every-set`, `taken` says how many texts a combination walked whole takes, and a unit held to a table in `wrong`, True for `every-set`, disagrees."""
     monkeypatch.setattr(every_set, "ASKED", True)
-    monkeypatch.setattr(deep_replay, "targeted_configs", lambda spec: combined)
+    monkeypatch.setattr(deep_replay, "targeted_configs", lambda spec: COMBINED)
     monkeypatch.setattr(conform, "combined_groups", lambda spec, config: ["few"] if "+" in config else [])
     monkeypatch.setattr(conform, "trigger_letters", lambda spec, runes: runes)
     monkeypatch.setattr(
         deep_replay,
         "texts_holding",
-        lambda alphabet, groups, length: int(length == 5) * few if groups else len(alphabet) ** length,
+        lambda alphabet, groups, length: int(length == 5) * FEW if groups else len(alphabet) ** length,
     )
-    calls: list = []
-    taken = {"ss03+ss04": few}
 
     def replay(spec, out_dir, configs, *, max_length, last, every_set, on_peak, **_):
         (config,) = configs
         calls.append((config, last, every_set))
+        if every_set in (wrong or ()):
+            raise deep_replay.kernel_exec.ReplayDisagreement(
+                "replay disagreement at position 1 of qsTea qsPea"
+            )
         on_peak(10)
         if last is None:
             texts, skipped = taken[config], every_text(max_length) - taken[config]
@@ -601,6 +602,53 @@ def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, mon
         return {config: {"texts": texts, "windows": 1, "skipped": skipped}}
 
     monkeypatch.setattr(deep_replay.kernel_exec, "replay_strings", replay)
+
+
+def test_a_green_deep_sweep_of_a_font_with_every_set_leaves_the_configurations_own_tables_due(
+    bench, monkeypatch, capsys
+):
+    """The sweep shapes the font, whose rules are then `every-set`'s, so its refresh records that table's half alone. The status names the half that is due, the next walk takes the settlement configurations' own tables and nothing of `every-set`'s, and then nothing is due."""
+    calls: list = []
+    _stub_shipped_walk(monkeypatch, calls, {"ss03+ss04": FEW})
+    assert deep_sweep.refresh_deep_replay(5, dict(RUNES), "structure-1", "imports-1") == 5
+    own = bench / "engine" / "out" / "deep-replay-green.json"
+    assert ac.read_green_record(own) is None
+    status, note = ac.deep_replay_status(bench)
+    assert status == "never-run"
+    assert "the configurations' own tables: no deep replay has been recorded" in note
+    assert note.endswith("the table every-set: maximum length 5")
+    assert deep_replay.main(["--threads", "1"]) == 0
+    assert calls == [(config, symbol, False) for config in conform.SETTLEMENT_CONFIGS for symbol in ALPHABET]
+    assert (
+        "every-set, under every combination of the stylistic sets: nothing moved" in capsys.readouterr().out
+    )
+    assert ac.deep_replay_status(bench) == ("current", "maximum length 5")
+    calls.clear()
+    assert deep_replay.main([]) == 0
+    assert calls == []
+
+
+def test_a_disagreement_withdraws_only_the_record_of_the_table_it_is_in(bench, monkeypatch):
+    """A fault in one half says nothing of the other's table, so the other keeps its record."""
+    own = bench / "engine" / "out" / "deep-replay-green.json"
+    shipped = own.with_name("deep-replay-every-set-green.json")
+    for every, kept, gone in ((True, own, shipped), (False, shipped, own)):
+        _stub_shipped_walk(monkeypatch, [], {"ss03+ss04": FEW}, wrong={every})
+        for path in (own, shipped):
+            ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path, imports="imports-1")
+        assert deep_replay.main(["--all", "--threads", "1"]) == 1
+        assert ac.read_green_record(kept) is not None and ac.read_green_record(gone) is None
+        assert ac.deep_replay_status(bench)[0] == "never-run"
+
+
+def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, monkeypatch, capsys):
+    """Where a build ships `every-set`, a walk holds that table to every combination beside each settlement configuration's own table, takes a combination of few texts in one unit and the rest a symbol at a time, and reports each walk and its peak under its own name. A combination whose texts are not the ones it is counted to take records nothing."""
+    from engine.tools import cycle_timings
+
+    few, combined = FEW, COMBINED
+    calls: list = []
+    taken = {"ss03+ss04": few}
+    _stub_shipped_walk(monkeypatch, calls, taken)
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
     assert calls == [
         *((config, symbol, False) for config in conform.SETTLEMENT_CONFIGS for symbol in ALPHABET),
@@ -608,7 +656,10 @@ def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, mon
         ("ss03+ss04", None, True),
     ]
     out = capsys.readouterr().out
-    assert "every combination of the stylistic sets to the table that ships, every-set" in out
+    assert (
+        "every text held to the table that ships, every-set, under every combination of the stylistic sets"
+        in out
+    )
     assert f"deep replay[every-set, default]: {every_text(5)} texts" in out
     assert f"deep replay[every-set, ss03+ss04]: {few} texts" in out
     (pool,) = cycle_timings.load_pool_records(cycle_timings.JOURNAL)
@@ -616,7 +667,9 @@ def test_the_table_that_ships_is_walked_beside_the_configurations_own(bench, mon
         *conform.SETTLEMENT_CONFIGS,
         *(f"every-set, {config}" for config in combined),
     }
-    (bench / "engine" / "out" / "deep-replay-green.json").unlink()
+    for half in ("deep-replay-green.json", "deep-replay-every-set-green.json"):
+        assert (ac.read_green_record(bench / "engine" / "out" / half) or {})["files"] == RUNES
+        (bench / "engine" / "out" / half).unlink()
     taken["ss03+ss04"] = few - 1
     with pytest.raises(
         RuntimeError, match=f"every-set, ss03.ss04.* not every one of the {few} texts it takes"
@@ -663,6 +716,7 @@ def test_the_shipped_walk_cost_walks_more_units_than_configurations_on_both_flee
 
 def test_a_green_deep_sweep_refreshes_the_replays_record(tmp_path, monkeypatch):
     """The deep HarfBuzz sweep settles every text it shapes, in `default` alone where a configuration settles it as `default` does, so a passing sweep at the replay's maximum length covers the replay. Its refresh records every rune at the digest the sweep read before it started, under the structure stamp and imported windows the caller read then."""
+    monkeypatch.setattr(every_set, "ASKED", False)
     monkeypatch.setattr(
         cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "engine" / "out" / "deep-replay-green.json"
     )

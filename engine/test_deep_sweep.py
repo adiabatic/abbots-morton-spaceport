@@ -436,6 +436,12 @@ def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_
     out = capsys.readouterr().out
     assert "deep sweep[ss03+ss04]: " in out
     assert f"every text up to length {conform.COMBINED_MAX_LENGTH} was settled here" in out
+    assert "deep replay: green too" in out
+    monkeypatch.setattr(every_set, "ASKED", True)
+    assert deep_sweep.main(["--max-length", "6"]) == 0
+    out = capsys.readouterr().out
+    assert "deep replay: green for the table every-set" in out
+    assert "still walks the configurations' own tables, which the font does not hold" in out
 
 
 def _planned(spec: ResolvedSpec, request: dict, units: int = 10) -> dict:

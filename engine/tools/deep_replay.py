@@ -6,7 +6,7 @@ Where a build ships the table `every-set` (`every_set.asked`), the font's rules 
 
 The walk runs in units, as the deep sweep does (`walk_units`): each walk once per alphabet symbol, over the texts that end in that symbol, or in one unit when it takes few texts, each unit one `replay-strings` call of its own on one thread (`kernel_exec.replay_strings` with `last`). A `--families` walk narrows every unit to the texts naming those runes. Every window whose right slots reach a text's end names the unit's symbol, so a unit keeps that reuse within its memo, and only the windows a boundary cuts short before the text's end are settled again in each unit whose texts reach them. The units go to a pool of `replay_threads` at once: the machine's memory over `DEEP_REPLAY_PEAK_BYTES`, capped at its cores, so the walk is not held to one core per configuration, and each crate call walks a fraction of a configuration's texts, far inside its limit (`kernel_exec.replay_timeout`). Each walk's counts merge over its units, and before anything is recorded its texts and skipped texts must sum to every text of its lengths (`every_text`), and in a walk over every text its texts must be all the walk takes, so a lost or doubled unit cannot pass as a green. A disagreement in any unit stops the units not yet started; the units already running finish, and every disagreement they found is reported. The check line's peak is the largest unit's crate process (`peak_rss.peak_rss_children_bytes`), not the sum of the units running at once.
 
-The green record (`cycle_paths.DEEP_REPLAY_GREEN`) stores every rune's prose-insensitive digest, one maximum length, the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`: the crate, the semantics tokens, the cross-rune structure and the capability features) and the tables' imported windows (`artifact_cycle.tables_imports_digest`). The walk reads the digests, the stamp and the windows between two checks that each find the tables on disk built from the sources on disk (`deep_sweep.tables_stamped`), and refuses when either check fails. The checks show that match at two moments, not throughout, and after the second the walk builds the crate from the sources on disk and reads the tables, so a source change that lands after the first check can leave the record naming other sources than the tables the walk read. The walk compares the rune digests again once it ends and records nothing when they differ, so the gap is left by a change that moves no rune digest, such as one to the crate, the semantics tokens or the cross-rune structure, or by a rune change undone before the walk ends. That gap errs toward due while the sources and tables on disk differ from what the record names, since the status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk at that depth checked under the sources the record names. `artifact_cycle.record_deep_replay_green` decides the maximum length it holds after a walk or a deep sweep's refresh, and the green line names that length when it differs from the walk's. The next walk covers the runes whose digest changed since, closed under `spec_load.rune_closure` (every rune whose records read a changed rune's content), which the window locality rule permits while the whole-store half of the rule's key (`run_build.locality_lines`) holds. The structure stamp hashes part of that half: the crate, the semantics tokens, the capability features, and the cross-rune structure, which covers the rule's class-ranked exception: a rune joining or leaving a predicate class re-ranks every record that names the class, even in windows that name neither rune. It leaves out the build-side Python and the non-rune data files, so an edit there leaves the record current unless it moves a rune digest, the imported windows or something the stamp hashes; the build's own replay, keyed by `run_build.replay_structure_stamp`, checks such an edit at its own maximum length. The rule's imported-windows exception is the other one a narrowed walk must honor: each configuration's table takes in the windows other configurations keep live, so a rune edit can reshape a configuration's rules for texts that name no edited rune. So a walk without `--families` walks every text when the record's imported windows differ from the tables on disk or its structure stamp differs from the current one, and says which before it starts. A walk without `--families` or `--all` deeper than the record's maximum length (or over a record without one, or with no record at all) walks every text instead, whether or not a rune moved, because only a walk over every text raises the record's depth, and with no record there is no last walk to cut a delta against; it says so before it starts. A walk that finds a disagreement withdraws what the record claims for the runes it walked (`withdraw_walked`). After a family walk the status reports the walked runes due and the next bare walk covers them again; after a walk over every text, however it was chosen, the record is gone and the status reports `never-run`.
+The settlement configurations' own tables have one green record and the table `every-set`, where a build ships it, another (`halves`), since a deep sweep refreshes only the record of the table the font's rules come from; each is due, walked and withdrawn by itself, and one run walks what both owe. A green record (`cycle_paths.DEEP_REPLAY_GREEN`, `cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN`) stores every rune's prose-insensitive digest, one maximum length, the deep replay's structure stamp (`artifact_cycle.deep_replay_structure_stamp`: the crate, the semantics tokens, the cross-rune structure and the capability features) and the tables' imported windows (`artifact_cycle.tables_imports_digest`). The walk reads the digests, the stamp and the windows between two checks that each find the tables on disk built from the sources on disk (`deep_sweep.tables_stamped`), and refuses when either check fails. The checks show that match at two moments, not throughout, and after the second the walk builds the crate from the sources on disk and reads the tables, so a source change that lands after the first check can leave the record naming other sources than the tables the walk read. The walk compares the rune digests again once it ends and records nothing when they differ, so the gap is left by a change that moves no rune digest, such as one to the crate, the semantics tokens or the cross-rune structure, or by a rune change undone before the walk ends. That gap errs toward due while the sources and tables on disk differ from what the record names, since the status compares the record with them and reports what moved. It errs toward current when they return to what the record names before the next status, as when the change is undone and the tables rebuilt: the status can then read current for tables no walk at that depth checked under the sources the record names. `artifact_cycle.record_deep_replay_green` decides the maximum length it holds after a walk or a deep sweep's refresh, and the green line names that length when it differs from the walk's. The next walk covers the runes whose digest changed since, closed under `spec_load.rune_closure` (every rune whose records read a changed rune's content), which the window locality rule permits while the whole-store half of the rule's key (`run_build.locality_lines`) holds. The structure stamp hashes part of that half: the crate, the semantics tokens, the capability features, and the cross-rune structure, which covers the rule's class-ranked exception: a rune joining or leaving a predicate class re-ranks every record that names the class, even in windows that name neither rune. It leaves out the build-side Python and the non-rune data files, so an edit there leaves the record current unless it moves a rune digest, the imported windows or something the stamp hashes; the build's own replay, keyed by `run_build.replay_structure_stamp`, checks such an edit at its own maximum length. The rule's imported-windows exception is the other one a narrowed walk must honor: each configuration's table takes in the windows other configurations keep live, so a rune edit can reshape a configuration's rules for texts that name no edited rune. So a walk without `--families` walks every text when the record's imported windows differ from the tables on disk or its structure stamp differs from the current one, and says which before it starts. A walk without `--families` or `--all` deeper than the record's maximum length (or over a record without one, or with no record at all) walks every text instead, whether or not a rune moved, because only a walk over every text raises the record's depth, and with no record there is no last walk to cut a delta against; it says so before it starts. A walk that finds a disagreement withdraws what the record claims for the runes it walked (`withdraw_walked`). After a family walk the status reports the walked runes due and the next bare walk covers them again; after a walk over every text, however it was chosen, the record is gone and the status reports `never-run`.
 
 Run as: uv run python -m engine.tools.deep_replay, or through `make replay-deep`. `--families` names the runes to walk instead of reading them from the record, at any depth; the walk adds the runes whose records read them, as the record's own delta does (`with_readers`). `--all` walks every text at any depth, which on the live alphabet takes minutes on the 18-core M5 Pro. `--threads` sets how many units walk at once.
 """
@@ -93,10 +93,11 @@ class Walk:
 
 @dataclass(frozen=True)
 class WalkUnit:
-    """One crate process's share of a walk (`walk_units`): the walk, and the symbol its texts end in, or None for a walk one process takes whole."""
+    """One crate process's share of a walk (`walk_units`): the walk, the symbol its texts end in, or None for a walk one process takes whole, and the families it is narrowed to, or None for every text."""
 
     walk: Walk
     last: str | None
+    families: tuple[str, ...] | None
 
 
 def every_text(spec: ResolvedSpec, max_length: int) -> int:
@@ -120,12 +121,14 @@ def walks(spec: ResolvedSpec, max_length: int) -> tuple[Walk, ...]:
     return (*own, *shipped)
 
 
-def walk_units(spec: ResolvedSpec, walked: Sequence[Walk], max_length: int) -> tuple[WalkUnit, ...]:
-    """Return the units of `walked` in the order the pool takes them: each walk in turn, once per symbol of the spec's alphabet in its order, over the texts of length 1 to `max_length` that end in that symbol, as the deep sweep's settlement units are cut without trigger letters (`sweep_units` in `engine/sweep-rs/src/sweep_run.rs`). A walk that takes no more texts than one symbol ends is one unit whole, since most of what its units took would be reading the spec and the table again."""
+def walk_units(
+    spec: ResolvedSpec, walked: Sequence[Walk], max_length: int, families: Sequence[str] | None = None
+) -> tuple[WalkUnit, ...]:
+    """Return the units of `walked`, narrowed to `families` when given, in the order the pool takes them: each walk in turn, once per symbol of the spec's alphabet in its order, over the texts of length 1 to `max_length` that end in that symbol, as the deep sweep's settlement units are cut without trigger letters (`sweep_units` in `engine/sweep-rs/src/sweep_run.rs`). A walk that takes no more texts than one symbol ends is one unit whole, since most of what its units took would be reading the spec and the table again."""
     alphabet = conform.spec_alphabet(spec)
     one_symbol = sum(len(alphabet) ** (length - 1) for length in range(1, max_length + 1))
     return tuple(
-        WalkUnit(walk, symbol)
+        WalkUnit(walk, symbol, None if families is None else tuple(families))
         for walk in walked
         for symbol in ((None,) if walk.texts <= one_symbol else alphabet)
     )
@@ -136,11 +139,10 @@ def run_units(
     units: Sequence[WalkUnit],
     *,
     max_length: int,
-    families: list[str] | None,
     width: int,
     memo_windows: int,
-) -> tuple[dict[str, dict[str, int]], dict[str, int], list[str]]:
-    """Walk every unit, `width` at a time, each in a `replay-strings` call of its own over its walk's combination and the texts ending in its symbol, narrowed to `families` when given, and return, by each walk's name, its counts summed over its units, its highest unit peak RSS (`kernel_exec.replay_strings`'s `on_peak`; a unit whose peak cannot be read adds none), and the disagreement each disagreeing unit reported, in unit order. The calls are subprocesses, so the pool's threads only wait on them. Units are started as slots free up, only after every unit that finished in the same wait has been read and only while no unit has disagreed, so the first disagreement starts nothing after it, and the units already running finish. Any other failure is raised once the running units have finished."""
+) -> tuple[dict[str, dict[str, int]], dict[str, int], list[tuple[Walk, str]]]:
+    """Walk every unit, `width` at a time, each in a `replay-strings` call of its own over its walk's combination and the texts ending in its symbol, narrowed to its families when it has some, and return, by each walk's name, its counts summed over its units, its highest unit peak RSS (`kernel_exec.replay_strings`'s `on_peak`; a unit whose peak cannot be read adds none), and each disagreeing unit's walk with the disagreement it reported, in unit order. The calls are subprocesses, so the pool's threads only wait on them. Units are started as slots free up, only after every unit that finished in the same wait has been read and only while no unit has disagreed, so the first disagreement starts nothing after it, and the units already running finish. Any other failure is raised once the running units have finished."""
     answered = {unit.walk.name: {"texts": 0, "windows": 0, "skipped": 0} for unit in units}
     peaks: dict[str, int] = {}
     found: dict[int, str] = {}
@@ -155,7 +157,7 @@ def run_units(
             run_build.OUT_DIR,
             [unit.walk.config],
             max_length=max_length,
-            families=families,
+            families=None if unit.families is None else list(unit.families),
             threads=1,
             memo_windows=memo_windows,
             last=unit.last,
@@ -197,7 +199,7 @@ def run_units(
         except BaseException:
             pool.shutdown(wait=True, cancel_futures=True)
             raise
-    return answered, peaks, [found[slot] for slot in sorted(found)]
+    return answered, peaks, [(units[slot].walk, found[slot]) for slot in sorted(found)]
 
 
 def record_walk_peaks(peaks: dict[str, int], *, width: int) -> None:
@@ -234,19 +236,70 @@ def families_to_walk(spec, record: dict | None, runes: dict[str, str]) -> list[s
     return with_readers(spec, moved) if moved else []
 
 
-def withdraw_walked(record: dict | None, families: list[str] | None) -> None:
-    """Withdraw what the green record claims for the texts a red walk covered: delete the record after a full replay (`families` None), and rewrite it without the walked runes' digests after a family walk. The record's maximum length, structure stamp, imported windows and claims for runes the walk did not cover stay."""
+def withdraw_walked(record: dict | None, families: list[str] | None, path: Path) -> None:
+    """Withdraw what the green record at `path` claims for the texts a red walk covered: delete the record after a full replay (`families` None), and rewrite it without the walked runes' digests after a family walk. The record's maximum length, structure stamp, imported windows and claims for runes the walk did not cover stay."""
     if record is None:
         return
     max_length = recorded_max_length(record)
     if families is None or not isinstance(record.get("files"), dict) or not isinstance(max_length, int):
-        cycle_paths.DEEP_REPLAY_GREEN.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
         return
     kept = {name: digest for name, digest in record["files"].items() if name not in families}
     if kept != record["files"]:
         record_deep_replay_green(
-            {}, max_length, record.get("structure"), carry=kept, imports=record.get("imports")
+            {}, max_length, record.get("structure"), carry=kept, path=path, imports=record.get("imports")
         )
+
+
+@dataclass(frozen=True)
+class Half:
+    """The walks one green record covers: the settlement configurations' over their own tables, or every combination's over the table `every-set`."""
+
+    name: str
+    green: Path
+    walks: tuple[Walk, ...]
+
+
+def halves(spec: ResolvedSpec, max_length: int) -> tuple[Half, ...]:
+    """Return the replay's walks (`walks`) by the record that covers them (`artifact_cycle.deep_replay_green_path`). Each half keeps a record of its own, because a deep sweep vouches only for the table the font's rules come from (`deep_sweep.refresh_deep_replay`), so one can be current while the other is due."""
+    taken = walks(spec, max_length)
+    own = tuple(walk for walk in taken if not walk.every_set)
+    shipped = tuple(walk for walk in taken if walk.every_set)
+    found = (Half("each configuration's own table", cycle_paths.DEEP_REPLAY_GREEN, own),)
+    if shipped:
+        name = f"the table that ships, {every_set.TABLE}, under every combination of the stylistic sets"
+        found += (Half(name, cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN, shipped),)
+    return found
+
+
+def families_due(
+    spec: ResolvedSpec,
+    record: dict | None,
+    *,
+    max_length: int,
+    runes: dict[str, str],
+    structure: str,
+    imports: str | None,
+) -> tuple[list[str] | None, str]:
+    """Return what a walk without `--families` or `--all` covers of a half whose green record is `record`, and the sentence that says why: None for every text, the moved runes' families and their readers', or an empty list when nothing moved."""
+    if record is None:
+        return None, "there is no record to cut a delta against, so this walk covers every text"
+    recorded = recorded_max_length(record)
+    if not isinstance(recorded, int) or recorded < max_length:
+        held = f"maximum length {recorded}" if isinstance(recorded, int) else "no maximum length"
+        return None, f"the record holds {held}, so raising it to {max_length} walks every text"
+    if record.get("imports") != imports:
+        return (
+            None,
+            "the windows the tables import from one another moved since the last walk, so this walk covers every text",
+        )
+    if record.get("structure") != structure:
+        return (
+            None,
+            "the crate, the semantics tokens, the cross-rune structure or the capability features moved since the last walk, so this walk covers every text",
+        )
+    families = families_to_walk(spec, record, runes)
+    return families, "" if families else f"nothing moved since the last walk at maximum length {recorded}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -298,60 +351,47 @@ def main(argv: list[str] | None = None) -> int:
     imports = tables_imports_digest(ROOT)
     if not tables_stamped():
         raise SystemExit(STALE_TABLES)
-    record = read_green_record(cycle_paths.DEEP_REPLAY_GREEN)
-    if args.all:
-        families = None
-    elif args.families:
+    stated: list[str] | None = None
+    if args.families and not args.all:
         named = {name.strip() for name in args.families.split(",") if name.strip()}
         unknown = sorted(name for name in named if name not in spec.runes)
         if unknown:
             raise SystemExit(f"--families names runes this spec does not model: {', '.join(unknown)}")
         # The record will call the named runes current, so no later walk's delta reaches the runes that read them; this walk covers those too.
-        families = with_readers(spec, named)
-    elif record is None:
-        print(
-            "deep replay: there is no record to cut a delta against, so this walk covers every text",
-            flush=True,
-        )
-        families = None
-    else:
-        recorded = recorded_max_length(record)
-        if not isinstance(recorded, int) or recorded < args.max_length:
-            held = f"maximum length {recorded}" if isinstance(recorded, int) else "no maximum length"
-            print(
-                f"deep replay: the record holds {held}, so raising it to {args.max_length} walks every text",
-                flush=True,
+        stated = with_readers(spec, named)
+    found = halves(spec, args.max_length)
+
+    def told(half: Half) -> str:
+        return f"deep replay, {half.name}" if len(found) > 1 else "deep replay"
+
+    due: list[tuple[Half, dict | None, list[str] | None]] = []
+    for half in found:
+        record = read_green_record(half.green)
+        families, why = stated, ""
+        if not args.all and not args.families:
+            families, why = families_due(
+                spec, record, max_length=args.max_length, runes=runes, structure=structure, imports=imports
             )
-            families = None
-        elif record.get("imports") != imports:
-            print(
-                "deep replay: the windows the tables import from one another moved since the last walk, so this walk covers every text",
-                flush=True,
-            )
-            families = None
-        elif record.get("structure") != structure:
-            print(
-                "deep replay: the crate, the semantics tokens, the cross-rune structure or the capability features moved since the last walk, so this walk covers every text",
-                flush=True,
-            )
-            families = None
-        else:
-            families = families_to_walk(spec, record, runes)
-            if not families:
-                print(f"deep replay: nothing moved since the last walk at maximum length {recorded}")
-                return 0
-    replayed = walks(spec, args.max_length)
-    units = walk_units(spec, replayed, args.max_length)
+        if why:
+            print(f"{told(half)}: {why}", flush=True)
+        if families is None or families:
+            due.append((half, record, families))
+    if not due:
+        return 0
+    units = tuple(
+        unit
+        for half, _record, families in due
+        for unit in walk_units(spec, half.walks, args.max_length, families)
+    )
     width = min(max(1, args.threads) if args.threads is not None else replay_threads(), len(units))
     memo_windows = replay_memo_windows()
-    walked = "every text" if families is None else f"{len(families)} families ({', '.join(families)})"
-    held = (
-        f", each settlement configuration held to its own table and every combination of the stylistic sets to the table that ships, {every_set.TABLE}"
-        if any(walk.every_set for walk in replayed)
-        else ""
-    )
+    covered_texts = [
+        ("every text" if families is None else f"{len(families)} families ({', '.join(families)})")
+        + (f" held to {half.name}" if len(found) > 1 else "")
+        for half, _record, families in due
+    ]
     print(
-        f"deep replay: maximum length {args.max_length} over {walked}{held}, in {len(units)} units of one configuration and one last symbol, {width} at a time, at most {memo_windows} windows memoized per walk",
+        f"deep replay: maximum length {args.max_length} over {" and ".join(covered_texts)}, in {len(units)} units of one configuration and one last symbol, {width} at a time, at most {memo_windows} windows memoized per walk",
         flush=True,
     )
     started = time.perf_counter()
@@ -360,14 +400,13 @@ def main(argv: list[str] | None = None) -> int:
         spec,
         units,
         max_length=args.max_length,
-        families=families,
         width=width,
         memo_windows=memo_windows,
     )
     if disagreements:
         failures = [
             f"the tables disagree with the engine at maximum length {args.max_length}: {error}"
-            for error in disagreements
+            for _walk, error in disagreements
         ]
         for failure in failures:
             print(f"deep replay: {failure}", file=sys.stderr)
@@ -377,12 +416,16 @@ def main(argv: list[str] | None = None) -> int:
             elapsed_s=time.perf_counter() - started,
             peak_rss_bytes=peak_rss.peak_rss_children_bytes(),
         )
-        withdraw_walked(record, families)
+        wrong = {walk for walk, _error in disagreements}
+        for half, record, families in due:
+            if wrong.intersection(half.walks):
+                withdraw_walked(record, families, half.green)
         return 1
     elapsed = time.perf_counter() - started
     print(f"[t] {CHECK} {elapsed:.1f}s", flush=True)
     every = every_text(spec, args.max_length)
-    for walk in replayed:
+    walked = [(walk, families) for half, _record, families in due for walk in half.walks]
+    for walk, families in walked:
         counts = answered[walk.name]
         if counts["texts"] + counts["skipped"] != every or (
             families is None and counts["texts"] != walk.texts
@@ -398,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if memo_windows == DEEP_REPLAY_MEMO_WINDOWS and peaks:
         record_walk_peaks(peaks, width=width)
-    for walk in replayed:
+    for walk, _families in walked:
         counts = answered[walk.name]
         print(
             f"deep replay[{walk.name}]: {counts['texts']} texts, {counts['windows']} window settles, {counts['skipped']} skipped"
@@ -406,16 +449,21 @@ def main(argv: list[str] | None = None) -> int:
     if fingerprint.rune_digests(ROOT) != runes:
         print("deep replay: green, but the runes changed while it ran — green not recorded", flush=True)
         return 0
-    covered = dict(runes) if families is None else {name: runes[name] for name in families if name in runes}
-    recorded = record_deep_replay_green(covered, args.max_length, structure, carry=runes, imports=imports)
-    store = cycle_paths.DEEP_REPLAY_GREEN.name
-    if recorded > args.max_length:
-        note = f"{store} keeps maximum length {recorded} from an earlier walk over the same runes"
-    elif recorded < args.max_length:
-        note = f"{store} stays at maximum length {recorded}, the depth the runes this walk did not cover were walked to"
-    else:
-        note = f"recorded in {store}"
-    print(f"deep replay: green at maximum length {args.max_length} — {note}", flush=True)
+    for half, _record, families in due:
+        covered = (
+            dict(runes) if families is None else {name: runes[name] for name in families if name in runes}
+        )
+        recorded = record_deep_replay_green(
+            covered, args.max_length, structure, carry=runes, path=half.green, imports=imports
+        )
+        store = half.green.name
+        if recorded > args.max_length:
+            note = f"{store} keeps maximum length {recorded} from an earlier walk over the same runes"
+        elif recorded < args.max_length:
+            note = f"{store} stays at maximum length {recorded}, the depth the runes this walk did not cover were walked to"
+        else:
+            note = f"recorded in {store}"
+        print(f"{told(half)}: green at maximum length {args.max_length} — {note}", flush=True)
     return 0
 
 

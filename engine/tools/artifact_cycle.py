@@ -875,8 +875,8 @@ def tables_imports_digest(root: Path | None = None) -> str | None:
 
 
 def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | None = None) -> str:
-    """Return the deep replay record's structure stamp: the hash of the crate's manifest, lock and sources (the crate's members of `fingerprint.table_code_paths`, through `fingerprint.path_lines`, whose `code_file_digest` drops the Rust sources' whole-line comments but hashes Cargo.toml and Cargo.lock as raw bytes, so a comment-only manifest edit moves the stamp), the semantics tokens (`kernel_exec.enumeration_tokens`), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`), and the table `every-set` where a build ships it (`every_set.asked`), so a walk that never held that table to the engine is no record for one that does. `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the build-side Python and the non-rune data files, which `run_build.locality_lines` hashes for the build's own replay, so an edit there leaves the deep replay current unless it moves a rune digest, the tables' imported windows or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
-    from engine.pipeline import conform, every_set, fingerprint, kernel_exec, spec_load
+    """Return the deep replay record's structure stamp: the hash of the crate's manifest, lock and sources (the crate's members of `fingerprint.table_code_paths`, through `fingerprint.path_lines`, whose `code_file_digest` drops the Rust sources' whole-line comments but hashes Cargo.toml and Cargo.lock as raw bytes, so a comment-only manifest edit moves the stamp), the semantics tokens (`kernel_exec.enumeration_tokens`), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`). `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the build-side Python and the non-rune data files, which `run_build.locality_lines` hashes for the build's own replay, so an edit there leaves the deep replay current unless it moves a rune digest, the tables' imported windows or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
+    from engine.pipeline import fingerprint, kernel_exec, spec_load
 
     root = Path(ROOT if root is None else root)
     if spec is None:
@@ -894,8 +894,6 @@ def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | N
         f"structure\t{spec_load.spec_structure_digest(spec)}",
         "capabilities\t" + ",".join(spec_load.capability_features(spec)),
     ]
-    if every_set.asked(conform.SETTLEMENT_CONFIGS):
-        lines.append(f"ships\t{every_set.TABLE}")
     return _digest_lines(lines)
 
 
@@ -912,11 +910,12 @@ def deep_replay_moved(record: dict | None, runes: dict[str, str]) -> list[str]:
     return sorted(name for name, digest in runes.items() if recorded.get(name) != digest)
 
 
-def deep_replay_green_path(root: Path | None = None) -> Path:
-    """Return where a tree keeps the deep replay's record: `cycle_paths.DEEP_REPLAY_GREEN` for the live repo, and the same relative place under any other root, so a status for an invented tree never opens the live record. The root defaults at call time, so a test that re-roots the module re-roots this too."""
+def deep_replay_green_path(root: Path | None = None, *, shipped: bool = False) -> Path:
+    """Return where a tree keeps the deep replay's record of the settlement configurations' own tables, or with `shipped` its record of the table `every-set`, which a build that ships it has (`every_set.asked`): `cycle_paths.DEEP_REPLAY_GREEN` or `cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN` for the live repo, and the same relative place under any other root, so a status for an invented tree never opens the live record. The root defaults at call time, so a test that re-roots the module re-roots this too."""
     if root is None or Path(root).resolve() == ROOT.resolve():
-        return cycle_paths.DEEP_REPLAY_GREEN
-    return Path(root) / "engine" / "out" / "deep-replay-green.json"
+        return cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN if shipped else cycle_paths.DEEP_REPLAY_GREEN
+    name = "deep-replay-every-set-green.json" if shipped else "deep-replay-green.json"
+    return Path(root) / "engine" / "out" / name
 
 
 def _deep_replay_command(max_length: int) -> str:
@@ -929,26 +928,47 @@ def _deep_replay_command(max_length: int) -> str:
 def deep_replay_status(
     root: Path | None = None, max_length: int = DEEP_REPLAY_MAX_LENGTH_DEFAULT
 ) -> tuple[str, str]:
-    """Return whether the deep replay is current for the runes and tables on disk, as (status, note) for the cycle's one-line report beside the deep sweep's. `current` means the record has every rune at its current digest, was walked over the tables' current imported windows (`tables_imports_digest`) under the current structure stamp (`deep_replay_structure_stamp`), and reached this depth or deeper. `due` names what moved since the recorded walk: the imported windows, what the structure stamp hashes, the runes whose content changed, or the shallower depth it reached, and the `make replay-deep` that clears it at this depth. That is the bare walk at this depth, which walks every text when the imported windows or the structure stamp moved, since the record then carries no claim, or when the record is shallower than it, since a walk over the moved runes alone carries the rest at the depth the record holds (`record_deep_replay_green`). `never-run` means there is no record `read_green_record` can read, and names the same bare walk at this depth, which walks every text because there is no last walk to cut a delta against. This only reports: the deep replay is never a cycle gate, for the cost `engine/tools/deep_replay.py` states."""
-    from engine.pipeline import fingerprint
+    """Return whether the deep replay is current for the runes and tables on disk, as (status, note) for the cycle's one-line report beside the deep sweep's. Where a build ships the table `every-set` (`every_set.asked`), the deep replay holds two records, one of the settlement configurations' own tables and one of that table (`deep_replay_green_path`), and it is current only when both are; when they answer differently, the note says each one's. `current` means the record has every rune at its current digest, was walked over the tables' current imported windows (`tables_imports_digest`) under the current structure stamp (`deep_replay_structure_stamp`), and reached this depth or deeper. `due` names what moved since the recorded walk: the imported windows, what the structure stamp hashes, the runes whose content changed, or the shallower depth it reached, and the `make replay-deep` that clears it at this depth. That is the bare walk at this depth, which walks every text when the imported windows or the structure stamp moved, since the record then carries no claim, or when the record is shallower than it, since a walk over the moved runes alone carries the rest at the depth the record holds (`record_deep_replay_green`). `never-run` means there is no record `read_green_record` can read, and names the same bare walk at this depth, which walks every text because there is no last walk to cut a delta against. This only reports: the deep replay is never a cycle gate, for the cost `engine/tools/deep_replay.py` states."""
+    from engine.pipeline import conform, every_set, fingerprint
 
     root = ROOT if root is None else root
-    record = read_green_record(deep_replay_green_path(root))
+    own = read_green_record(deep_replay_green_path(root))
+    two = every_set.asked(conform.SETTLEMENT_CONFIGS)
+    shipped = read_green_record(deep_replay_green_path(root, shipped=True)) if two else None
+    if own is None and shipped is None:
+        return _deep_replay_record_status(None, {}, "", None, max_length)
+    held = (fingerprint.rune_digests(root), deep_replay_structure_stamp(root), tables_imports_digest(root))
+    status, note = _deep_replay_record_status(own, *held, max_length)
+    if not two:
+        return status, note
+    shipped_status, shipped_note = _deep_replay_record_status(shipped, *held, max_length)
+    if (shipped_status, shipped_note) == (status, note):
+        return status, note
+    return (
+        shipped_status if status == "current" else status,
+        f"the configurations' own tables: {note}; the table {every_set.TABLE}: {shipped_note}",
+    )
+
+
+def _deep_replay_record_status(
+    record: dict | None, runes: dict[str, str], structure: str, imports: str | None, max_length: int
+) -> tuple[str, str]:
+    """`deep_replay_status` of one record, held to the runes' digests, the structure stamp and the imported windows of the tree."""
     if record is None:
         return (
             "never-run",
             f"no deep replay has been recorded; run {_deep_replay_command(max_length)}, which walks every text",
         )
-    moved = deep_replay_moved(record, fingerprint.rune_digests(root))
+    moved = deep_replay_moved(record, runes)
     recorded = recorded_max_length(record)
     shallow = not isinstance(recorded, int) or recorded < max_length
     command = _deep_replay_command(max_length)
-    if record.get("imports") != tables_imports_digest(root):
+    if record.get("imports") != imports:
         return (
             "due",
             f"the windows the tables import from one another moved since the last length-{recorded} walk, which can reshape rules for texts that name no edited rune; run {command}, which walks every text",
         )
-    if record.get("structure") != deep_replay_structure_stamp(root):
+    if record.get("structure") != structure:
         return (
             "due",
             f"the crate, the semantics tokens, the cross-rune structure or the capability features moved since the last length-{recorded} walk; run {command}, which walks every text",
