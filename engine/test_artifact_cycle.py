@@ -1559,20 +1559,8 @@ def test_a_caught_stop_signal_takes_the_interrupt_path_and_names_itself(signum, 
     assert json.loads(cycle_paths.CYCLE_SUMMARY.read_text())["exit"] == "interrupted"
 
 
-@pytest.fixture
-def _stop_dispositions():
-    """Set the three stop signals to the dispositions a pass started from a terminal inherits, and restore them afterwards. A worker started under `nohup`, or in the background of a shell without job control, inherits SIGHUP or SIGINT ignored, and `stop_signals` leaves an ignored signal alone, so without this fixture the tests below would depend on how the suite was launched."""
-    before = {signum: signal.getsignal(signum) for signum in ac.STOP_SIGNALS}
-    signal.signal(signal.SIGINT, signal.default_int_handler)
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    signal.signal(signal.SIGHUP, signal.SIG_DFL)
-    yield
-    for signum, handler in before.items():
-        signal.signal(signum, signal.SIG_DFL if handler is None else handler)
-
-
 def test_stop_signals_raises_once_leaves_an_ignored_signal_alone_and_restores_the_handlers(
-    _stop_dispositions,
+    stop_dispositions,
 ):
     """The handler raises for the first signal and ignores the rest, because a group signal reaches the driver twice (directly and forwarded by its `uv run` wrapper) and the second must not interrupt the cleanup the first started. A signal ignored on entry stays ignored, as `nohup` leaves SIGHUP, and every replaced handler is restored on exit. The test calls the handler directly, so the test process receives no signal."""
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -7717,7 +7705,7 @@ def test_main_hands_its_run_id_and_its_counts_file_to_every_child_through_the_en
     assert not seen["counts"].exists()
 
 
-def test_main_runs_the_pass_under_the_stop_handlers(tmp_path, monkeypatch, _stop_dispositions):
+def test_main_runs_the_pass_under_the_stop_handlers(tmp_path, monkeypatch, stop_dispositions):
     """`main` runs `_run_cycle` with SIGTERM and SIGHUP handlers that raise `CycleStopped`, so a signal that reaches only the driver still reaps the children, and it restores the previous handlers when the pass returns."""
     _settled_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(ac, "server_listening", lambda port=ac.REVIEW_PORT: False)

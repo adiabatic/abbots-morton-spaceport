@@ -1521,10 +1521,13 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
 
 # A process that runs `accept.run`'s `--apply` over a checkout `_stopped_checkout` made, with the readiness check, the sweep and the reload stubbed, and stops where its second argument says: in the sweep (`sweep`), or in the reload it sends the open tabs (`tell`), each saying so in the file `driver-at`; or, with `build-read`, it puts a FIFO where a windows head of the build is once the refusals before the section are clear, so the binary waits on it inside its section, before its take installs anything.
 _ACCEPT_DRIVER = """
-import os, sys, time
+import os, signal, sys, time
 from pathlib import Path
 from engine.pipeline import fixtures
 from engine.review import accept, accept_sweep
+
+# A suite in the background of a shell without job control starts this with SIGINT ignored.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 root, stop_at = Path(sys.argv[1]), sys.argv[2]
 tables = root / "build"
