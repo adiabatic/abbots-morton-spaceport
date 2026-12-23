@@ -340,7 +340,7 @@ pub fn one_outcome_per_key(
     Ok(())
 }
 
-/// One row a source sends a receiver: its key and outcome in canonical labels, the configuration it is live in (by list position), the source row's provenance and joint flag, and the tokens its shortest row chain fixes with its input's position among them (`certificate::fixed_tokens`), which a guard rule's certificate is completed from.
+/// One row a source sends a receiver: its key and outcome in canonical labels, the configuration it is live in (by list position), the source row's provenance and joint flag, and the tokens a row chain to it fixes with its input's position among them (`certificate::fixed_tokens`), which a guard rule's certificate is completed from.
 #[derive(Clone, Debug)]
 pub struct ForeignRow {
     pub key: [String; 6],
