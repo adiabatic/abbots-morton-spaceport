@@ -1,0 +1,413 @@
+// The settled-window walk: one text's raw tokens formed into ligatures, then settled left to right a window at a time through a memo, each settled cell fed forward as the next window's left. The string replay, the witness check and the kern inventory's witness search all settle their texts here, so they read one settlement of every text.
+//
+// A window's key is one word: the letter's code, the codes of the four slots after it, and its left, which is a boundary's code or a settled record's id. Two records with one label are refused when the second is met, so the key tells apart exactly the windows whose six labels differ, which is how the settlement rules tell them apart.
+namespace ams_kernel
+
+/// A text the walk could not form or settle.
+pub struct WalkError { pub message: str }
+
+/// The code of a right slot past a boundary or past the end of the text, which a rule reads as `#NA`.
+priv const NA_CODE: u32 = UNKNOWN.bits
+/// What a settled record's id is raised by to be a key's left, past the four boundaries' codes.
+priv const LEFT_RECORDS: u32 = 3
+/// The suffix of the label a letter's locked copy has.
+pub const LOCKED_SUFFIX: str = ".noentry"
+
+/// The parts of a window's key: the letter's code, the code of a right slot, and the left.
+pub fn key_letter(key: u64) -> u32 { (key & 0x7F).to_u32() }
+pub fn key_right(key: u64, slot: u64) -> u32 { ((key >> (7 + 7 * slot)) & 0x7F).to_u32() }
+priv fn key_left(key: u64) -> u32 { (key >> 35).to_u32() }
+
+/// The key of the letter at `at` of a formed text, whose left is `left`. A slot past the end holds the edge, and every slot after a boundary holds `#NA`.
+@inline
+priv fn walk_window_key(formed: [Token], at: u64, left: u32) -> u64 {
+    let key = formed[at].code().to_u64() | (left.to_u64() << 35)
+    let shift: u64 = 7
+    let reach = true
+    for slot in at + 1..at + 5 {
+        let code = NA_CODE
+        if reach {
+            code = if slot < formed.len() { formed[slot].code() } else { EDGE.bits }
+            reach = code > 3
+        }
+        key |= code.to_u64() << shift
+        shift += 7
+    }
+    key
+}
+
+/// Whether a slot's code ends the window's reach.
+@inline
+priv fn stops_reach(code: u32) -> bool { code <= LETTER_BASE }
+
+/// One ligature: the codes of its letters and its own.
+priv struct Sequence {
+    parts: Vec<u32>,
+    name: Token,
+}
+
+/// The ligatures by their first letter's code, the longest first and then in declaration order, with the late-formation guard.
+priv struct Formation {
+    by_lead: Vec<Vec<Sequence>>,
+    guard: Guard,
+}
+
+priv fn Formation.new(index: Index) -> Formation {
+    let by_lead: Vec<Vec<Sequence>> = []
+    for _ in 0..128 { by_lead.push([]) }
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        let .Some(sequence) = index.rune_at(code).sequence else { continue }
+        let parts: Vec<u32> = []
+        for part in sequence { parts.push(index.names.code(part)) }
+        by_lead[parts[0].to_u64()].push(Sequence { parts, name: Token { bits: code } })
+    }
+    for sequences in mut by_lead { sequences.sort_by() { a, b => b.parts.len().cmp(a.parts.len()) } }
+    Formation { by_lead, guard: Guard.new(index) }
+}
+
+/// Forms ligatures over one text, left to right and the longest first. A match is skipped when the guard blocks it over the two raw tokens after it. A ligature takes any copies of its letters, since a set renames a letter after formation.
+priv fn Formation.form(mut f: Formation, index: Index, raw: [Token], mut formed: Vec<Token>) fails { SettleError } {
+    formed.clear()
+    let at: u64 = 0
+    while at < raw.len() {
+        let token = raw[at]
+        let width: u64 = 1
+        if token.is_letter() {
+            let lead = index.bare_code(token.code()).to_u64()
+            for option in 0..f.by_lead[lead].len() {
+                let end = at + f.by_lead[lead][option].parts.len()
+                if end > raw.len() || !spells(index, f.by_lead[lead][option].parts, raw[at..end]) { continue }
+                let right1 = if end < raw.len() { raw[end] } else { EDGE }
+                let right2 = if end + 1 < raw.len() { raw[end + 1] } else { EDGE }
+                let name = f.by_lead[lead][option].name
+                if f.guard.blocks(index, name, right1, right2)? { continue }
+                token = name
+                width = end - at
+                break
+            }
+        }
+        formed.push(token)
+        at += width
+    }
+}
+
+priv fn spells(index: Index, parts: Vec<u32>, tokens: [Token]) -> bool {
+    for at in 0..parts.len() { if !tokens[at].is_letter() || index.bare_code(tokens[at].code()) != parts[at] { return false } }
+    true
+}
+
+/// One window the walk has just settled: where its letter sits in the formed text, its key, and the settled record's id.
+@derive(Copy)
+pub struct Fresh {
+    pub at: u64,
+    pub key: u64,
+    pub id: u32,
+}
+
+/// One configuration's walk: its engine, the memos of the windows it has settled, and the settled records it has met.
+pub struct Walk {
+    pub engine: Engine,
+    priv formation: Formation,
+    /// Which letters stand together in some text, over the index of the table for every set alone.
+    priv agreement: Option<LetterCombinations>,
+    /// The labels of the windows' slots and cells. A replay gives the walk its table's pool, so that the two share ids.
+    pub labels: LabelPool,
+    /// The settled record of each window by its key.
+    pub memo: WordMap<u32>,
+    /// The windows a text ending in another symbol can meet again ([`Walk.crosses`]), which a release after a unit keeps.
+    pub side: WordMap<u32>,
+    /// The longest text of a walk taken a last symbol at a time, or zero while every window stays in `memo`.
+    pub partition: u64,
+    /// The length in raw tokens of the longest text, when windows that spell out their text are kept in no memo, or zero.
+    priv horizon: u64,
+    /// The settled records, each on its bare rune. Id zero is the empty list, which stands for no record.
+    priv records: ListPool<u64>,
+    /// Each record's label, and what it is as the left of the next window, by id.
+    pub id_labels: Vec<u16>,
+    priv lefts: Vec<Left>,
+    /// The record's id by the engine's own id for it, zero until it is met. A release of the engine empties it.
+    priv of_engine: Vec<u32>,
+    /// The labels of each letter's input, raw and after a ZWNJ, by code: `NO_LABEL` until one is asked for.
+    priv raw_labels: Vec<u16>,
+    priv locked_labels: Vec<u16>,
+    /// The settled record of each formed token of the last text settled, zero at a boundary.
+    pub stream: Vec<u32>,
+    /// The windows of the last text that no memo held, in order.
+    pub fresh: Vec<Fresh>,
+    priv settles: u64,
+    priv pinned: u64,
+}
+
+/// A walk for the features one configuration resolved to. `modes` chooses how prospects and followers are read; the walk's engine always keeps its trace memo and no ranking.
+pub fn Walk.new(index: Index, features: Vec<Sym>, modes: Modes) -> Walk { Walk.over(index, features, modes, LabelPool.new()) }
+
+/// [`Walk.new`] with the labels of a table already interned.
+pub fn Walk.over(index: Index, features: Vec<Sym>, modes: Modes, move labels: LabelPool) -> Walk {
+    let own = modes
+    own.trace_memo = true
+    own.explain = false
+    for label in [EDGE_LABEL, NA_LABEL, SPACE_LABEL, ZWNJ_LABEL, NAMER_DOT_LABEL] { labels.intern(label) }
+    Walk {
+        engine: Engine.new(index, features, own), formation: Formation.new(index), agreement: if index.is_every_set() { .Some(LetterCombinations.new(index)) } else { .None }, labels: move labels, memo: WordMap.new(0), side: WordMap.new(0), partition: 0,
+        horizon: 0, records: ListPool.new(), id_labels: [NO_LABEL], lefts: [Left.boundary(.Edge)], of_engine: [], raw_labels: Vec.filled(128, NO_LABEL),
+        locked_labels: Vec.filled(128, NO_LABEL), stream: [], fresh: [], settles: 0, pinned: 0,
+    }
+}
+
+/// Names the length in raw tokens of the longest text the walk will take, so that a window that spells out its whole text is settled and kept in no memo. A longer text is then an error.
+pub fn Walk.with_horizon(mut w: Walk, horizon: u64) { w.horizon = horizon }
+
+/// The settled record an id of the stream names, as the packed words [`settled_of`] reads. Ids last as long as the walk.
+pub fn Walk.settled_words(w: Walk, id: u32) -> [u64] from { w } { w.records.get(id) }
+pub fn Walk.settled(w: Walk, id: u32) -> Settled { settled_of(w.records.get(id)) }
+
+/// How many records the walk has met.
+pub fn Walk.record_count(w: Walk) -> u64 { w.records.len() - 1 }
+
+/// How many windows the memos hold together.
+pub fn Walk.memo_windows(w: Walk) -> u64 { w.memo.len() + w.side.len() }
+
+/// How many windows the walk has settled, counting one settled again after a release each time, and how many of them it kept in no memo.
+pub fn Walk.settles(w: Walk) -> u64 { w.settles }
+pub fn Walk.pinned_settles(w: Walk) -> u64 { w.pinned }
+
+/// Clears the walk's memos and the engine's. The records stay, so every id keeps its meaning.
+pub fn Walk.release(mut w: Walk) { w.clear_memos(true) }
+
+/// Clears the engine's memos and keeps the walk's, so no window the walk holds is settled again.
+pub fn Walk.release_engine(mut w: Walk) {
+    w.engine.release_memos()
+    w.of_engine.clear()
+}
+
+/// Clears the walk memo and the engine's memos, and the side memo when `side` says so.
+pub fn Walk.clear_memos(mut w: Walk, side: bool) {
+    w.memo.clear()
+    if side { w.side.clear() }
+    w.release_engine()
+}
+
+/// The first half of [`Walk.walk_text`]: forms one text's ligatures into `formed`.
+pub fn Walk.form(mut w: Walk, index: Index, raw: [Token], mut formed: Vec<Token>) fails { WalkError } {
+    if w.horizon != 0 && raw.len() > w.horizon {
+        fail WalkError { message: "${spell_text(index, raw)} has ${raw.len()} raw tokens, past the walk's horizon of ${w.horizon}" }
+    }
+    w.formation.form(index, raw, mut formed) catch { SettleError { message, .. } => fail WalkError { message } }
+}
+
+/// Forms one text's ligatures, then settles it, leaving each formed token's record in `stream` and the windows no memo held in `fresh`. `formed` is a buffer the caller reuses.
+pub fn Walk.walk_text(mut w: Walk, index: Index, raw: [Token], mut formed: Vec<Token>) fails { WalkError } {
+    w.form(index, raw, mut formed)?
+    w.settle_formed(index, raw, formed)?
+}
+
+/// The second half of [`Walk.walk_text`]: settles `formed`, which [`Walk.form`] made of `raw`, left to right. A window the engine refuses is an error that names the window and the text.
+pub fn Walk.settle_formed(mut w: Walk, index: Index, raw: [Token], formed: [Token]) fails { WalkError } {
+    w.stream.clear()
+    w.fresh.clear()
+    if w.agreement is .Some(agreement) {
+        if !(agreement.of_all(formed) != 0) { fail WalkError { message: "no text holds ${spell_text(index, raw)}: its letters disagree on a set" } }
+    }
+    let left: u32 = EDGE.bits
+    for at in 0..formed.len() {
+        if !formed[at].is_letter() {
+            w.stream.push(0)
+            left = formed[at].code()
+            continue
+        }
+        let key = walk_window_key(formed, at, left)
+        let crosses = w.partition != 0 && w.crosses(key)
+        let held = if crosses { w.side.get(key) } else { w.memo.get(key) }
+        let id = if held is .Some(found) { found } else { w.settle_fresh(index, raw, formed, at, key, crosses)? }
+        w.stream.push(id)
+        left = id + LEFT_RECORDS
+    }
+}
+
+/// Settles a window no memo holds and files it: in the side memo when it crosses units, in no memo when it spells out its text, and in the walk memo otherwise.
+priv fn Walk.settle_fresh(mut w: Walk, index: Index, raw: [Token], formed: [Token], at: u64, key: u64, crosses: bool) -> u32 fails { WalkError } {
+    let pinned = w.pins(raw.len(), formed, at)
+    let behind = key_left(key)
+    let left = if behind > LEFT_RECORDS { w.lefts[(behind - LEFT_RECORDS).to_u64()] } else { Left { bits: behind, extension: 0 } }
+    let slot = at + 1
+    let slots = Slots.new(token_at(formed, slot), token_at(formed, slot + 1), token_at(formed, slot + 2), token_at(formed, slot + 3))
+    let tried = try w.engine.settled_id(Cx { index }, left, formed[at], slots, !pinned)
+    let found: u32 = match tried {
+        .Ok(done) => done,
+        .Err(error) => {
+            let named = if behind > LEFT_RECORDS { error.naming(index, w.settled(behind - LEFT_RECORDS)) } else { error.clone() }
+            fail WalkError { message: "the engine refused the window ${w.spell_window(index, key)} reached at position $at of ${spell_text(index, raw)}: ${named.message}" }
+        },
+    }
+    let id = w.record_of(index, found)?
+    w.settles += 1
+    w.input_label(index, key)
+    w.fresh.push(Fresh { at, key, id })
+    if pinned {
+        w.pinned += 1
+    } else if crosses {
+        w.side.put(key, id)
+    } else {
+        w.memo.put(key, id)
+    }
+    id
+}
+
+@inline
+priv fn token_at(formed: [Token], at: u64) -> Token { if at < formed.len() { formed[at] } else { EDGE } }
+
+/// The walk's id for a record the engine settled, on its bare rune. A record whose label another one has is an error, since a window's key names its left by its label.
+priv fn Walk.record_of(mut w: Walk, index: Index, found: u32) -> u32 fails { WalkError } {
+    let from = found.to_u64()
+    while w.of_engine.len() <= from { w.of_engine.push(0) }
+    if w.of_engine[from] != 0 { return w.of_engine[from] }
+    let settled = settled_of(w.engine.settled_words(found))
+    settled.head = (settled.head >> 7 << 7) | index.bare_code(settled.code()).to_u64()
+    let id = w.intern(index, settled)?
+    w.of_engine[from] = id
+    id
+}
+
+/// The id of a record on its bare rune, with its label, given the first time the record is met.
+fn Walk.intern(mut w: Walk, index: Index, settled: Settled) -> u32 fails { WalkError } {
+    let words: Vec<u64> = [settled.head]
+    for word in settled.adjustments { words.push(word) }
+    let id = w.records.intern(words)
+    if id.to_u64() < w.id_labels.len() { return id }
+    let label = w.labels.intern(cell_label(index, settled))
+    for held in 1..w.id_labels.len() {
+        if w.id_labels[held] != label { continue }
+        let other = w.settled(held.to_u32())
+        fail WalkError {
+            message: "two settled records share the label ${w.labels.text(label)}, which a window's memo key names its left by: ${junction_text(index, other)}, ${other.extension()} and ${junction_text(index, settled)}, ${settled.extension()}",
+        }
+    }
+    w.id_labels.push(label)
+    w.lefts.push(Left.of(settled))
+    id
+}
+
+priv fn junction_text(index: Index, settled: Settled) -> str { if settled.junction() == 0 { "no junction" } else { index.height_text(settled.junction()).to_owned() } }
+
+/// Whether a window can come again in a text ending in another symbol, read from its key and the longest length. Its text holds at least the left, the letter, and each slot up to the first that ends the reach, a ligature counted as one token; when a letter or a boundary ends that and there is room for one more token, the text can go on to any last symbol. A window that ends its text cannot. Counting a ligature as one token can only add windows to the side memo.
+priv fn Walk.crosses(w: Walk, key: u64) -> bool {
+    let tokens: u64 = if key_left(key) == EDGE.bits { 1 } else { 2 }
+    for slot in 0..4 {
+        let code = key_right(key, slot)
+        if code == EDGE.bits { return false }
+        tokens += 1
+        if stops_reach(code) { break }
+    }
+    tokens < w.partition
+}
+
+/// Whether the window at a formed position spells out its whole text, so that no other text within the horizon asks for it. Its slots have to reach the last token with no boundary before it, and either the slot after that is the edge or the text is as long as any; and the window starts the text, or in a text as long as any it is the second.
+priv fn Walk.pins(w: Walk, raw_length: u64, formed: [Token], at: u64) -> bool {
+    if w.horizon == 0 { return false }
+    let last = formed.len() - 1
+    let at_horizon = raw_length == w.horizon
+    if at > 1 || (at == 1 && !at_horizon) || last > at + 4 { return false }
+    for slot in at + 1..last { if !formed[slot].is_letter() { return false } }
+    // The slot after a last token that is a boundary is `#NA`, not the edge.
+    at_horizon || (last < at + 4 && (last == at || formed[last].is_letter()))
+}
+
+/// The key of each letter's window in the text last settled, whose formed tokens are `formed`.
+pub fn Walk.rule_windows(w: Walk, formed: [Token]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let left: u32 = EDGE.bits
+    for at in 0..formed.len() {
+        if formed[at].is_letter() {
+            out.push(walk_window_key(formed, at, left))
+            left = w.stream[at] + LEFT_RECORDS
+        } else {
+            left = formed[at].code()
+        }
+    }
+    out
+}
+
+/// The six labels a rule reads at a window: the input's, the left's and the four rights'. After a ZWNJ the input is its locked copy's label, whether or not the letter can be entered.
+pub fn Walk.window_labels(mut w: Walk, index: Index, key: u64) -> [u16; 6] {
+    let left = key_left(key)
+    let behind = if left > LEFT_RECORDS { w.id_labels[(left - LEFT_RECORDS).to_u64()] } else { w.slot_label(index, left) }
+    [
+        w.input_label(index, key), behind, w.slot_label(index, key_right(key, 0)), w.slot_label(index, key_right(key, 1)), w.slot_label(index, key_right(key, 2)),
+        w.slot_label(index, key_right(key, 3)),
+    ]
+}
+
+/// The label a rule's input slot reads at a window.
+pub fn Walk.input_label(mut w: Walk, index: Index, key: u64) -> u16 {
+    let raw = w.slot_label(index, key_letter(key))
+    if key_left(key) != ZWNJ.bits { return raw }
+    let code = key_letter(key).to_u64()
+    if w.locked_labels[code] == NO_LABEL { w.locked_labels[code] = w.labels.intern("${index.rune_text(key_letter(key))}$LOCKED_SUFFIX") }
+    w.locked_labels[code]
+}
+
+/// The label of a raw slot by its code: a letter's name, a boundary's label, or `#NA`.
+pub fn Walk.slot_label(mut w: Walk, index: Index, code: u32) -> u16 {
+    let at = code.to_u64()
+    if w.raw_labels[at] == NO_LABEL { w.raw_labels[at] = w.labels.intern(slot_text(index, code)) }
+    w.raw_labels[at]
+}
+
+/// How many letters' labels have been asked for, raw and locked.
+pub fn Walk.label_counts(w: Walk) -> (u64, u64) {
+    let raw: u64 = 0
+    let locked: u64 = 0
+    for code in LETTER_BASE.to_u64() + 1..128 {
+        if w.raw_labels[code] != NO_LABEL { raw += 1 }
+        if w.locked_labels[code] != NO_LABEL { locked += 1 }
+    }
+    (raw, locked)
+}
+
+/// The label of a raw slot by its code.
+pub fn slot_text(index: Index, code: u32) -> str {
+    match code {
+        0 => EDGE_LABEL,
+        1 => SPACE_LABEL,
+        2 => ZWNJ_LABEL,
+        3 => NAMER_DOT_LABEL,
+        5 => NA_LABEL,
+        _ => index.rune_text(code).to_owned(),
+    }
+}
+
+/// One window as error messages write it: the letter, then the left's and the four rights' labels.
+pub fn Walk.spell_window(w: Walk, index: Index, key: u64) -> str {
+    let left = key_left(key)
+    let out = "(${index.rune_text(key_letter(key))}, "
+    if left > LEFT_RECORDS { out.push(w.labels.text(w.id_labels[(left - LEFT_RECORDS).to_u64()])) } else { out.push(slot_text(index, left)) }
+    for slot in 0..4 {
+        out.push(", ")
+        out.push(slot_text(index, key_right(key, slot)))
+    }
+    out.push(")")
+    out
+}
+
+/// One raw text as error messages write it: a letter by its rune name and a boundary by its kind.
+pub fn spell_text(index: Index, raw: [Token]) -> str {
+    let out = ""
+    for at in 0..raw.len() {
+        if at > 0 { out.push(" ") }
+        if raw[at].is_letter() { out.push(index.rune_text(raw[at].code())) } else { out.push(raw[at].kind().text()) }
+    }
+    out
+}
+
+/// The walk's `[c]` lines, reporting under `config`: its memos and tables, the engine's memos, how many windows it settled, and the process's resident size.
+pub fn Walk.cache_stats(w: Walk, config: str) -> Vec<str> needs { std.sys.Process } {
+    let lines: Vec<str> = [
+        cache_line(config, "walk_memo", w.memo.len(), w.memo.capacity()), cache_line(config, "side_memo", w.side.len(), w.side.capacity()),
+        cache_line(config, "walk_pool", w.record_count(), w.records.capacity()), cache_line(config, "walk_labels", w.labels.len(), w.labels.len()),
+    ]
+    for size in w.engine.cache_stats() { lines.push(cache_line(config, size.name, size.len, size.capacity)) }
+    lines.push("[c] $config elimination_text bytes=0")
+    lines.push("[c] $config walk_settles count=${w.settles} pinned=${w.pinned}")
+    lines.push("[c] $config resident kb=${resident_kb()}")
+    lines
+}

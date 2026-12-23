@@ -1,0 +1,115 @@
+// The every-set table with only the rows a text reaches: which rows stay, what they still say, and what the chains over them are.
+namespace ams_kernel
+
+test "the rows that stay are the ones a text of some combination of the sets reaches, each as it was" {
+    let every = busy_every_set()
+    let before = Grain.of(enumerated_sets(every))
+    let combinations = LetterCombinations.new(every)
+    let stands = combinations.of_labels(every, before.product.labels)
+    let shortest = Vec.filled(before.len(), UNREACHED)
+    for bit in 0u32..32 {
+        if ((combinations.every() >> bit) & 1) == 0 { continue }
+        let lengths = plain_lengths(before, stands, 1u32 << bit)
+        for row in 0..lengths.len() { if lengths[row] < shortest[row] { shortest[row] = lengths[row] } }
+    }
+    let wanted: Vec<str> = []
+    let lengths: Vec<u32> = []
+    for row in 0..before.len().to_u32() {
+        if shortest[row.to_u64()] == UNREACHED { continue }
+        let class = before.class_of(row)
+        wanted.push("${row_line(before, row)} ${class.notes} ${class.flags & 1} ${before.deep[row.to_u64()].joint()}")
+        lengths.push(shortest[row.to_u64()])
+    }
+    assert !wanted.is_empty() && wanted.len() < before.len()
+    let g = move before
+    let chains = g.keep_held(every)?
+    assert g.len() == wanted.len()
+    for row in 0..g.len().to_u32() {
+        let class = g.class_of(row)
+        assert "${row_line(g, row)} ${class.notes} ${class.flags & 1} ${g.deep[row.to_u64()].joint()}" == wanted[row.to_u64()]
+        assert chains.length(row) == lengths[row.to_u64()]
+        check_chain(g, chains.chain(row), row)
+    }
+    // The class rows stand for exactly the rows, in key order, and each has the joint flag of some row of its own.
+    let spelled = spelled_out(g.product)
+    assert spelled.len() == g.len()
+    let joint = Vec.filled(g.product.rows.len(), false)
+    for row in 0..g.len().to_u32() {
+        assert spelled[row.to_u64()].0 == g.spelled(row) && spelled[row.to_u64()].1 == g.deep[row.to_u64()].class_row().to_u64()
+        if g.deep[row.to_u64()].joint() { joint[g.deep[row.to_u64()].class_row().to_u64()] = true }
+    }
+    for at in 0..joint.len() { assert g.product.rows[at].joint() == joint[at] }
+    for at in 0..g.product.bases.len() {
+        for row in g.starts[at]..g.starts[at + 1] { assert g.base_of(row) == at }
+        let from = g.product.bases[at].from
+        let to = g.product.bases[at].to
+        for row in from + 1..to {
+            let one = g.product.key(g.product.bases[at], g.product.rows[(row - 1).to_u64()])
+            let other = g.product.key(g.product.bases[at], g.product.rows[row.to_u64()])
+            assert std.text.join(one, "\t").cmp(std.text.join(other, "\t")) == .Less
+        }
+    }
+    for class in g.product.classes { assert g.product.labels.text(class.label) == class_label(g.product.labels.spelled(class.members)) }
+    // No record is listed as reached that no row settles into.
+    let settled: Set<u32> = Set.new()
+    for row in g.product.rows { settled.insert(row.settled.to_u32()) }
+    assert settled.len() == g.product.reached.len()
+    for id in g.product.reached { assert settled.contains(id) }
+}
+
+test "a window with no row is refused where its letters stand under one combination of the sets" {
+    let every = busy_every_set()
+    let cases: Vec<([str; 6], bool)> = [
+        (["qsPea", "#EDGE", "qsTea@ss03", "qsMay", "#NA", "#NA"], true), (["qsPea", "#EDGE", "qsTea@ss03", "qsTea@ss03", "qsIt@ss04", "#NA"], true),
+        (["qsPea", "#EDGE", "qsTea@ss03", "qsTea", "#NA", "#NA"], false), (["qsIt", "#EDGE", "qsMay", "qsMay", "qsMay", "qsIt@ss04"], false),
+        // The left names no set, since it has settled.
+        (["qsTea@ss03", "qsTea.sole", "qsMay", "qsMay", "#NA", "#NA"], true),
+    ]
+    for case in cases {
+        let p = product_of(every, [hand_row(["qsPea", "#EDGE", "qsMay", "#NA", "#NA", "#NA", "qsPea.x"])])
+        let ids: Vec<u64> = []
+        for slot in 0..6 { ids.push(p.labels.intern(case.0[slot]).to_u64()) }
+        p.passed_over.push((ids[0] | (ids[1] << 16) | (ids[2] << 32) | (ids[3] << 48), ids[4] | (ids[5] << 16)))
+        let g = Grain.of(move p)
+        let tried = try g.keep_held(every)
+        let said = match tried {
+            .Ok(chains) => "",
+            .Err(error) => error.message.clone(),
+        }
+        assert said.contains("was passed over and has no row, and a text can hold it") == case.1 && said.is_empty() != case.1
+    }
+}
+
+/// Names a class of a hand-written product, and gives the label its rows hold for it.
+priv fn add_class(mut p: Product, members: [str]) {
+    let ids: Vec<u16> = []
+    for name in members { ids.push(p.labels.intern(name)) }
+    p.classes.push(DeepClass { label: p.labels.intern(class_label(members)), members: ids })
+}
+
+test "a class row is divided where its members no longer stand beside the same letters" {
+    let every = busy_every_set()
+    let thirds: Vec<str> = ["qsIt@ss04", "qsMay"]
+    let fourths: Vec<str> = ["qsIt", "qsIt@ss04"]
+    // Of the two rows for ·May, the letter after contradicts only the guess of the first.
+    let leader = hand_row(["qsPea", "#EDGE", "qsMay", "qsMay", class_label(thirds), class_label(fourths), "qsPea.x"])
+    leader.prospect = true
+    let joining = hand_row(["qsMay", "qsPea.x", "qsMay", "qsMay", "qsIt@ss04", "#NA", "qsMay.y"])
+    joining.joins = true
+    let p = product_of(every, [leader, joining, hand_row(["qsMay", "qsPea.x", "qsMay", "qsMay", "qsIt", "#NA", "qsMay.z"])])
+    add_class(mut p, thirds)
+    add_class(mut p, fourths)
+    let g = Grain.of(move p)
+    let chains = g.keep_held(every)?
+    let got: Vec<str> = []
+    for base in g.product.bases {
+        for at in base.from.to_u64()..base.to.to_u64() { got.push("${std.text.join(g.product.key(base, g.product.rows[at]), " ")}${if g.product.rows[at].joint() { " joint" } else { "" }}") }
+    }
+    // One letter of the two sets of a copy cannot stand beside the other.
+    let halves: Vec<str> = ["qsPea #EDGE qsMay qsMay qsMay ${class_label(fourths)} joint", "qsPea #EDGE qsMay qsMay qsIt@ss04 qsIt@ss04"]
+    halves.sort()
+    let wanted: Vec<str> = ["qsMay qsPea.x qsMay qsMay qsIt #NA", "qsMay qsPea.x qsMay qsMay qsIt@ss04 #NA"]
+    for line in halves { wanted.push(line.clone()) }
+    assert got == wanted
+    assert g.len() == 5 && g.product.classes.len() == 1 && chains.length(row_named(g, "qsMay qsPea.x qsMay qsMay qsIt #NA")) == 1
+}

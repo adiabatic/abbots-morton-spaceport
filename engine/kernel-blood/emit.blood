@@ -1,0 +1,512 @@
+// Writes a spec dump as canonical JSON, byte for byte what Python's `json.dumps(payload, separators=(",", ":"))` writes.
+//
+// The writer sorts nothing. It writes every mapping and list in the order the model holds it, and every record's fields in the order `engine/pipeline/model.py` declares them, which is the order of the Python dump. It reads only the model, never a parsed document, so an echo that matches a dump shows that the model lost nothing.
+namespace ams_kernel
+
+/// Writes compact JSON, placing the commas.
+pub struct Emitter {
+    pub out: str,
+    /// Whether the next entry is the first of its array or object.
+    priv first: bool,
+}
+
+pub fn Emitter.new() -> Emitter { Emitter { out: "", first: true } }
+
+/// The comma before an array's entry, except before the first.
+pub fn Emitter.item(mut e: Emitter) {
+    if !e.first { e.out.push(",") }
+    e.first = false
+}
+
+/// Opens an array or object with its bracket.
+pub fn Emitter.open(mut e: Emitter, bracket: str) {
+    e.out.push(bracket)
+    e.first = true
+}
+
+/// Closes an array or object with its bracket.
+pub fn Emitter.close(mut e: Emitter, bracket: str) {
+    e.out.push(bracket)
+    e.first = false
+}
+
+/// An object's key and its colon.
+pub fn Emitter.name(mut e: Emitter, key: str) {
+    e.item()
+    push_json_str(mut e.out, key)
+    e.out.push(":")
+}
+
+pub fn Emitter.null(mut e: Emitter) { e.out.push("null") }
+
+pub fn Emitter.flag(mut e: Emitter, value: bool) { e.out.push(if value { "true" } else { "false" }) }
+
+priv fn opt_symbol(mut e: Emitter, pool: Interner, value: Option<Sym>) {
+    if value is .Some(symbol) { push_json_str(mut e.out, pool.resolve(symbol)) } else { e.null() }
+}
+
+priv fn opt_number(mut e: Emitter, value: Option<i64>) {
+    if value is .Some(number) { e.out.push_i64(number) } else { e.null() }
+}
+
+priv fn opt_prose(mut e: Emitter, value: Option<str>) {
+    if value is .Some(text) { push_json_str(mut e.out, text) } else { e.null() }
+}
+
+priv fn emit_symbols(mut e: Emitter, pool: Interner, items: [Sym]) {
+    e.open("[")
+    for symbol in items {
+        e.item()
+        push_json_str(mut e.out, pool.resolve(symbol))
+    }
+    e.close("]")
+}
+
+priv fn emit_symbol_lists(mut e: Emitter, pool: Interner, table: [(Sym, Vec<Sym>)]) {
+    e.open("{")
+    for i in 0..table.len() {
+        e.name(pool.resolve(table[i].0))
+        emit_symbols(mut e, pool, table[i].1)
+    }
+    e.close("}")
+}
+
+priv fn emit_opt_symbol_table(mut e: Emitter, pool: Interner, value: Option<Vec<(Sym, Sym)>>) {
+    if value is .Some(table) {
+        e.open("{")
+        for (key, item) in table {
+            e.name(pool.resolve(key))
+            push_json_str(mut e.out, pool.resolve(item))
+        }
+        e.close("}")
+    } else {
+        e.null()
+    }
+}
+
+priv fn emit_opt_pair(mut e: Emitter, value: Option<(i64, i64)>) {
+    if value is .Some(pair) {
+        e.out.push("[")
+        e.out.push_i64(pair.0)
+        e.out.push(",")
+        e.out.push_i64(pair.1)
+        e.out.push("]")
+    } else {
+        e.null()
+    }
+}
+
+priv fn emit_opt_provenance(mut e: Emitter, pool: Interner, value: Option<Provenance>) {
+    if value is .Some(p) {
+        e.out.push("[")
+        push_json_str(mut e.out, pool.resolve(p.file))
+        e.out.push(",")
+        push_json_str(mut e.out, pool.resolve(p.path))
+        e.out.push("]")
+    } else {
+        e.null()
+    }
+}
+
+/// The canonical text of a parsed dump, without the newline that ends its file.
+pub fn emit_spec(spec: Spec) -> str {
+    let e = Emitter.new()
+    let pool: Interner = spec.symbols
+    e.open("{")
+    e.name("format")
+    push_json_str(mut e.out, SPEC_FORMAT)
+    e.name("runes")
+    e.open("{")
+    for i in 0..spec.root.runes.len() {
+        e.name(pool.resolve(spec.root.runes[i].0))
+        emit_rune(mut e, pool, spec.root.runes[i].1)
+    }
+    e.close("}")
+    e.name("registry")
+    emit_registry(mut e, pool, spec.root.registry)
+    e.close("}")
+    move e.out
+}
+
+priv fn emit_rune(mut e: Emitter, pool: Interner, rune: Rune) {
+    e.open("{")
+    e.name("name")
+    push_json_str(mut e.out, pool.resolve(rune.name))
+    e.name("codepoint")
+    opt_number(mut e, rune.codepoint)
+    e.name("sequence")
+    if rune.sequence is .Some(symbols) { emit_symbols(mut e, pool, symbols) } else { e.null() }
+    e.name("ductus")
+    e.open("{")
+    for i in 0..rune.ductus.len() {
+        e.name(pool.resolve(rune.ductus[i].0))
+        push_json_str(mut e.out, rune.ductus[i].1)
+    }
+    e.close("}")
+    e.name("notes")
+    opt_prose(mut e, rune.notes)
+    e.name("mono")
+    if rune.mono is .Some(bitmap) { emit_bitmap(mut e, pool, bitmap) } else { e.null() }
+    e.name("stances")
+    e.open("{")
+    for i in 0..rune.stances.len() {
+        e.name(pool.resolve(rune.stances[i].0))
+        emit_stance(mut e, pool, rune.stances[i].1)
+    }
+    e.close("}")
+    e.name("policy")
+    emit_policy(mut e, pool, rune.policy)
+    e.close("}")
+}
+
+priv fn emit_policy(mut e: Emitter, pool: Interner, policy: Policy) {
+    e.open("{")
+    e.name("order")
+    emit_symbols(mut e, pool, policy.order)
+    e.name("refuse")
+    emit_records(mut e, pool, policy.refuse)
+    e.name("prefer")
+    emit_records(mut e, pool, policy.prefer)
+    e.name("extend")
+    emit_records(mut e, pool, policy.extend)
+    e.name("contract")
+    emit_records(mut e, pool, policy.contract)
+    e.name("resolve")
+    emit_records(mut e, pool, policy.resolve)
+    e.name("groups")
+    emit_symbol_lists(mut e, pool, policy.groups)
+    e.close("}")
+}
+
+priv fn emit_records(mut e: Emitter, pool: Interner, records: [PolicyRecord]) {
+    e.open("[")
+    for record in records {
+        e.item()
+        emit_record(mut e, pool, record)
+    }
+    e.close("]")
+}
+
+priv fn emit_record(mut e: Emitter, pool: Interner, record: PolicyRecord) {
+    e.open("{")
+    e.name("kind")
+    push_json_str(mut e.out, pool.resolve(record.kind))
+    e.name("when")
+    emit_when(mut e, pool, record.when)
+    e.name("id")
+    opt_symbol(mut e, pool, record.id)
+    e.name("stance")
+    opt_symbol(mut e, pool, record.stance)
+    e.name("entry")
+    opt_symbol(mut e, pool, record.entry)
+    e.name("exit")
+    opt_symbol(mut e, pool, record.exit)
+    e.name("cell")
+    emit_opt_symbol_table(mut e, pool, record.cell)
+    e.name("over")
+    emit_opt_symbol_table(mut e, pool, record.over)
+    e.name("mode")
+    opt_symbol(mut e, pool, record.mode)
+    e.name("by")
+    opt_number(mut e, record.by)
+    e.name("ok")
+    emit_opt_pair(mut e, record.ok)
+    e.name("bind")
+    opt_symbol(mut e, pool, record.bind)
+    e.name("trim")
+    opt_number(mut e, record.trim)
+    e.name("split")
+    emit_opt_pair(mut e, record.split)
+    e.name("against")
+    if record.against is .Some(against) {
+        e.out.push("[")
+        push_json_str(mut e.out, pool.resolve(against.0))
+        e.out.push(",")
+        opt_symbol(mut e, pool, against.1)
+        e.out.push("]")
+    } else {
+        e.null()
+    }
+    e.name("pick")
+    emit_opt_symbol_table(mut e, pool, record.pick)
+    e.name("why")
+    opt_prose(mut e, record.why)
+    e.name("provenance")
+    emit_opt_provenance(mut e, pool, record.provenance)
+    e.close("}")
+}
+
+priv fn emit_when(mut e: Emitter, pool: Interner, when: When) {
+    e.open("{")
+    e.name("left")
+    if when.left is .Some(c) { emit_condition(mut e, pool, c) } else { e.null() }
+    e.name("right")
+    if when.right is .Some(c) { emit_condition(mut e, pool, c) } else { e.null() }
+    e.name("self_entry")
+    opt_symbol(mut e, pool, when.self_entry)
+    e.name("self_exit")
+    opt_symbol(mut e, pool, when.self_exit)
+    e.name("word")
+    opt_symbol(mut e, pool, when.word)
+    e.name("feature")
+    opt_symbol(mut e, pool, when.feature)
+    e.close("}")
+}
+
+priv fn emit_condition(mut e: Emitter, pool: Interner, c: Condition) {
+    e.open("{")
+    e.name("family")
+    emit_symbols(mut e, pool, c.family)
+    e.name("klass")
+    emit_symbols(mut e, pool, c.klass)
+    e.name("stance")
+    emit_symbols(mut e, pool, c.stance)
+    e.name("joined_at")
+    opt_symbol(mut e, pool, c.joined_at)
+    e.name("stroke")
+    opt_symbol(mut e, pool, c.stroke)
+    e.name("is_token")
+    opt_symbol(mut e, pool, c.is_token)
+    e.name("except_")
+    emit_conditions(mut e, pool, c.except_)
+    e.name("then")
+    if c.then.is_empty() { e.null() } else { emit_condition(mut e, pool, c.then[0]) }
+    e.close("}")
+}
+
+priv fn emit_conditions(mut e: Emitter, pool: Interner, conditions: [Condition]) {
+    e.open("[")
+    for c in conditions {
+        e.item()
+        emit_condition(mut e, pool, c)
+    }
+    e.close("]")
+}
+
+priv fn emit_stance(mut e: Emitter, pool: Interner, stance: Stance) {
+    e.open("{")
+    e.name("name")
+    push_json_str(mut e.out, pool.resolve(stance.name))
+    e.name("motion")
+    push_json_str(mut e.out, pool.resolve(stance.motion))
+    e.name("traits")
+    emit_symbols(mut e, pool, stance.traits)
+    e.name("bitmap")
+    emit_bitmap(mut e, pool, stance.bitmap)
+    e.name("bitmaps")
+    e.open("{")
+    for i in 0..stance.bitmaps.len() {
+        e.name(pool.resolve(stance.bitmaps[i].0))
+        emit_bitmap(mut e, pool, stance.bitmaps[i].1)
+    }
+    e.close("}")
+    e.name("surface")
+    emit_surface(mut e, pool, stance.surface)
+    e.close("}")
+}
+
+priv fn emit_bitmap(mut e: Emitter, pool: Interner, bitmap: Bitmap) {
+    e.open("{")
+    e.name("rows")
+    emit_symbols(mut e, pool, bitmap.rows)
+    e.name("y_offset")
+    e.out.push_i64(bitmap.y_offset)
+    e.close("}")
+}
+
+priv fn emit_surface(mut e: Emitter, pool: Interner, surface: Surface) {
+    e.open("{")
+    e.name("entries")
+    emit_rows(mut e, pool, surface.entries)
+    e.name("exits")
+    emit_rows(mut e, pool, surface.exits)
+    e.name("pairings")
+    e.open("{")
+    e.name("never")
+    emit_pairings(mut e, pool, surface.pairings.never)
+    e.name("only")
+    if surface.pairings.only is .Some(only) { emit_pairings(mut e, pool, only) } else { e.null() }
+    e.close("}")
+    e.name("cells")
+    e.open("[")
+    for cell in surface.cells {
+        e.item()
+        emit_cell_binding(mut e, pool, cell)
+    }
+    e.close("]")
+    e.name("unlocks")
+    e.open("[")
+    for unlock in surface.unlocks {
+        e.item()
+        emit_unlock(mut e, pool, unlock)
+    }
+    e.close("]")
+    e.name("require")
+    emit_symbols(mut e, pool, surface.require)
+    e.close("}")
+}
+
+priv fn emit_rows(mut e: Emitter, pool: Interner, rows: [(Sym, SurfaceRow)]) {
+    e.open("{")
+    for i in 0..rows.len() {
+        e.name(pool.resolve(rows[i].0))
+        emit_row(mut e, pool, rows[i].1)
+    }
+    e.close("}")
+}
+
+priv fn emit_row(mut e: Emitter, pool: Interner, row: SurfaceRow) {
+    e.open("{")
+    e.name("height")
+    push_json_str(mut e.out, pool.resolve(row.height))
+    e.name("x")
+    e.out.push_i64(row.x)
+    e.name("stroke")
+    opt_symbol(mut e, pool, row.stroke)
+    e.name("joined")
+    opt_symbol(mut e, pool, row.joined)
+    e.name("joined_x")
+    opt_number(mut e, row.joined_x)
+    e.name("unjoined")
+    opt_symbol(mut e, pool, row.unjoined)
+    e.name("stub")
+    if row.stub is .Some(stub) {
+        e.open("{")
+        e.name("cols")
+        e.open("[")
+        for col in stub.cols {
+            e.item()
+            e.out.push_i64(col)
+        }
+        e.close("]")
+        e.name("inks_when")
+        push_json_str(mut e.out, pool.resolve(stub.inks_when))
+        e.close("}")
+    } else {
+        e.null()
+    }
+    e.name("scope")
+    emit_conditions(mut e, pool, row.scope)
+    e.name("selectable")
+    e.flag(row.selectable)
+    e.name("ink_y")
+    opt_number(mut e, row.ink_y)
+    e.name("x_off_convention")
+    e.flag(row.x_off_convention)
+    e.name("provenance")
+    emit_opt_provenance(mut e, pool, row.provenance)
+    e.close("}")
+}
+
+priv fn emit_pairing(mut e: Emitter, pool: Interner, pairing: Pairing) {
+    e.open("{")
+    e.name("entry")
+    push_json_str(mut e.out, pool.resolve(pairing.entry))
+    e.name("exit")
+    push_json_str(mut e.out, pool.resolve(pairing.exit))
+    e.close("}")
+}
+
+priv fn emit_pairings(mut e: Emitter, pool: Interner, pairings: [Pairing]) {
+    e.open("[")
+    for pairing in pairings {
+        e.item()
+        emit_pairing(mut e, pool, pairing)
+    }
+    e.close("]")
+}
+
+priv fn emit_cell_binding(mut e: Emitter, pool: Interner, cell: CellBinding) {
+    e.open("{")
+    e.name("entry")
+    push_json_str(mut e.out, pool.resolve(cell.entry))
+    e.name("exit")
+    push_json_str(mut e.out, pool.resolve(cell.exit))
+    e.name("bitmap")
+    push_json_str(mut e.out, pool.resolve(cell.bitmap))
+    e.name("entry_x")
+    opt_number(mut e, cell.entry_x)
+    e.name("exit_x")
+    opt_number(mut e, cell.exit_x)
+    e.name("provenance")
+    emit_opt_provenance(mut e, pool, cell.provenance)
+    e.close("}")
+}
+
+priv fn emit_unlock(mut e: Emitter, pool: Interner, unlock: Unlock) {
+    e.open("{")
+    e.name("feature")
+    push_json_str(mut e.out, pool.resolve(unlock.feature))
+    e.name("entry")
+    opt_symbol(mut e, pool, unlock.entry)
+    e.name("exit")
+    opt_symbol(mut e, pool, unlock.exit)
+    e.name("pairing")
+    if unlock.pairing is .Some(pairing) { emit_pairing(mut e, pool, pairing) } else { e.null() }
+    e.name("when")
+    if unlock.when is .Some(when) { emit_when(mut e, pool, when) } else { e.null() }
+    e.name("why")
+    opt_prose(mut e, unlock.why)
+    e.name("provenance")
+    emit_opt_provenance(mut e, pool, unlock.provenance)
+    e.close("}")
+}
+
+priv fn emit_registry(mut e: Emitter, pool: Interner, registry: ScriptRegistry) {
+    e.open("{")
+    e.name("heights")
+    e.open("{")
+    for (key, y) in registry.heights {
+        e.name(pool.resolve(key))
+        e.out.push_i64(y)
+    }
+    e.close("}")
+    e.name("boundary_tokens")
+    e.open("{")
+    for (key, token) in registry.boundary_tokens {
+        e.name(pool.resolve(key))
+        e.open("{")
+        e.name("codepoint")
+        e.out.push_i64(token.codepoint)
+        e.name("splits_runs")
+        e.flag(token.splits_runs)
+        e.close("}")
+    }
+    e.close("}")
+    e.name("features")
+    e.open("{")
+    for i in 0..registry.features.len() {
+        e.name(pool.resolve(registry.features[i].0))
+        e.open("{")
+        e.name("kind")
+        push_json_str(mut e.out, pool.resolve(registry.features[i].1.kind))
+        e.name("description")
+        push_json_str(mut e.out, registry.features[i].1.description)
+        e.name("overlay")
+        opt_symbol(mut e, pool, registry.features[i].1.overlay)
+        e.close("}")
+    }
+    e.close("}")
+    e.name("interactions")
+    e.open("[")
+    for interaction in registry.interactions {
+        e.item()
+        emit_symbols(mut e, pool, interaction)
+    }
+    e.close("]")
+    e.name("predicate_classes")
+    emit_symbol_lists(mut e, pool, registry.predicate_classes)
+    e.name("families")
+    e.open("{")
+    for i in 0..registry.families.len() {
+        e.name(pool.resolve(registry.families[i].0))
+        e.open("{")
+        e.name("codepoint")
+        opt_number(mut e, registry.families[i].1.codepoint)
+        e.name("sequence")
+        if registry.families[i].1.sequence is .Some(symbols) { emit_symbols(mut e, pool, symbols) } else { e.null() }
+        e.close("}")
+    }
+    e.close("}")
+    e.close("}")
+}

@@ -1,0 +1,150 @@
+// What each configuration of a build publishes for the others: its rules in canonical labels ([`CommonLabels`]), each with its key, which the emitter ships one rule for, and its bucket, which says where the emitter ships it.
+namespace ams_kernel
+
+impl Word for u16 {
+    fn word(v: u16) -> u64 { v.to_u64() }
+}
+
+/// One published rule. A slot is the id of its class plus one, or zero for a slot the rule does not read.
+@derive(Copy)
+pub struct SharedRule {
+    pub slots: [u32; 5],
+    pub key: u32,
+    pub outcome: u16,
+    pub bucket: u8,
+}
+
+/// Every configuration's rules. The classes and the keys are pooled over all of them, so that two rules the emitter would ship as one have one key.
+pub struct Published {
+    /// The members of each class, in the order the rule lists them.
+    pub classes: ListPool<u16>,
+    /// The configurations whose texts hold some member of each class, a bit for each.
+    pub class_carried: Vec<u64>,
+    priv class_early: Vec<bool>,
+    /// Each key: the input and the five slots.
+    priv keys: ListPool<u32>,
+    /// The rules by configuration and canonical input, in table order.
+    pub rules: Vec<Vec<Vec<SharedRule>>>,
+    /// The outcome a configuration publishes for a key, that of its first rule with it, by configuration and key; [`NO_LABEL`] for none.
+    priv outcomes: Vec<Vec<u16>>,
+}
+
+/// Where the emitter ships a rule: the rules with a backtrack ahead of those without, and inside each, the ones whose lookahead names a letter's copy for some sets, or the ZWNJ, ahead of the rest. A lower bucket ships earlier. Inside a bucket the rules ship by [`Spellings`]'s ranks of the configurations that hold them, and then in table order.
+pub fn rule_bucket(backtrack: bool, early: bool) -> u8 { (if backtrack { 0u8 } else { 2u8 }) | (if early { 0u8 } else { 1u8 }) }
+
+/// The bucket of each rule of a configuration's table, which the windows file carries for the emitter to check against its own order.
+pub fn rule_buckets(s: Spellings, config: u64, table: RuleTable) -> Vec<i64> {
+    let early: Vec<bool> = Vec.with_capacity(table.labels.len())
+    for id in 0..table.labels.len() { early.push(ships_early(s.canonical(config, table.labels.text(id.to_u16()).to_owned()))) }
+    let out: Vec<i64> = Vec.with_capacity(table.rules.len())
+    for rule in table.rules {
+        let named = false
+        for slot in 1u64..5 { for label in rule.slots[slot].members { named = named || early[label.to_u64()] } }
+        out.push(rule_bucket(!rule.slots[0].members.is_empty(), named).to_i64())
+    }
+    out
+}
+
+pub fn Published.new(configs: u64, labels: CommonLabels) -> Published {
+    let p = Published { classes: ListPool.new(), class_carried: [0], class_early: [false], keys: ListPool.new(), rules: [], outcomes: [] }
+    for _ in 0..configs {
+        let inputs: Vec<Vec<SharedRule>> = Vec.with_capacity(labels.pool.len())
+        for _ in 0..labels.pool.len() { inputs.push([]) }
+        p.rules.push(move inputs)
+        p.outcomes.push([])
+    }
+    p
+}
+
+/// The slot that holds a class, given an id the first time it is seen.
+priv fn Published.slot(mut p: Published, labels: CommonLabels, members: [u16]) -> u32 {
+    let id = p.classes.intern(members)
+    if id.to_u64() == p.class_carried.len() {
+        let carried: u64 = 0
+        let early = false
+        for label in members {
+            carried |= labels.carried[label.to_u64()]
+            early = early || labels.early[label.to_u64()]
+        }
+        p.class_carried.push(carried)
+        p.class_early.push(early)
+    }
+    id + 1
+}
+
+/// Publishes a configuration's rules for one input in place of the ones it published before.
+pub fn Published.publish(mut p: Published, labels: CommonLabels, config: u64, input: u16, rules: [Rule]) {
+    let common = labels.of_own[config][input.to_u64()]
+    for rule in p.rules[config][common.to_u64()] { p.outcomes[config][rule.key.to_u64()] = NO_LABEL }
+    let out: Vec<SharedRule> = Vec.with_capacity(rules.len())
+    let members: Vec<u16> = []
+    for rule in rules {
+        let slots: [u32; 5] = [0; 5]
+        let early = false
+        for slot in 0u64..5 {
+            if !rule.slots[slot].constrained { continue }
+            members.clear()
+            for label in rule.slots[slot].members { members.push(labels.of_own[config][label.to_u64()]) }
+            slots[slot] = p.slot(labels, members)
+            if slot > 0 && p.class_early[(slots[slot] - 1).to_u64()] { early = true }
+        }
+        let key = p.keys.intern([common.to_u32(), slots[0], slots[1], slots[2], slots[3], slots[4]])
+        let outcome = labels.outcome(config, input, rule.outcome)
+        while p.outcomes[config].len() <= key.to_u64() { p.outcomes[config].push(NO_LABEL) }
+        if p.outcomes[config][key.to_u64()] == NO_LABEL { p.outcomes[config][key.to_u64()] = outcome }
+        out.push(SharedRule { slots, key, outcome, bucket: rule_bucket(!rule.slots[0].members.is_empty(), early) })
+    }
+    p.rules[config][common.to_u64()] = move out
+}
+
+/// The outcome a configuration publishes for a key, or [`NO_LABEL`].
+@inline
+pub fn Published.outcome(p: Published, config: u64, key: u32) -> u16 { if key.to_u64() < p.outcomes[config].len() { p.outcomes[config][key.to_u64()] } else { NO_LABEL } }
+
+/// The configurations that publish a key with another outcome than `config` does, a bit for each.
+pub fn Published.collisions(p: Published, config: u64, key: u32) -> u64 {
+    let mine = p.outcome(config, key)
+    let bits: u64 = 0
+    for other in 0..p.rules.len() {
+        let theirs = p.outcome(other, key)
+        if theirs != NO_LABEL && theirs != mine { bits |= 1u64 << other }
+    }
+    bits
+}
+
+/// The canonical inputs of the rules whose key two configurations publish with two outcomes, by label.
+pub fn Published.contested(p: Published) -> Vec<bool> {
+    let inputs: u64 = if p.rules.is_empty() { 0 } else { p.rules[0].len() }
+    let out = Vec.filled(inputs, false)
+    for config in 0..p.rules.len() {
+        for input in 0..inputs {
+            if out[input] { continue }
+            for rule in p.rules[config][input] {
+                for other in config + 1..p.rules.len() {
+                    let theirs = p.outcome(other, rule.key)
+                    if theirs != NO_LABEL && theirs != rule.outcome { out[input] = true }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Requires that no other configuration publishes a key of `config`'s rules with another outcome, since the emitter ships one rule for a key. The error names the first such rule in the inputs' name order.
+pub fn Published.check_one_outcome(p: Published, s: Spellings, labels: CommonLabels, config: u64) fails { SettleError } {
+    let order: Vec<u16> = Vec.filled(labels.pool.len(), 0u16)
+    let ranks = labels.pool.ranks()
+    for id in 0..ranks.len() { order[ranks[id].to_u64()] = id.to_u16() }
+    for input in order {
+        for rule in p.rules[config][input.to_u64()] {
+            for other in 0..p.rules.len() {
+                if other == config { continue }
+                let theirs = p.outcome(other, rule.key)
+                if theirs == NO_LABEL || theirs == rule.outcome { continue }
+                let shown: Vec<str> = [labels.pool.text(input).to_owned()]
+                for slot in rule.slots { shown.push(if slot == 0 { "-" } else { std.text.join(labels.pool.spelled(p.classes.get(slot - 1)), " ") }) }
+                fail plain_error("${s.tokens[config]}: the rule (${std.text.join(shown, ", ")}) gives ${labels.pool.text(rule.outcome)} here and ${labels.pool.text(theirs)} under ${s.tokens[other]}; the emitter folds the rules two tables share into one, so one shipped lookup cannot give both")
+            }
+        }
+    }
+}

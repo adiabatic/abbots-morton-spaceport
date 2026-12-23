@@ -1,0 +1,409 @@
+// Writes the spec of the table `every-set` from the spec the letters are written in: a rune for each copy of a marker rune (every_set.blood), holding the unlocks and the own-rune records of its own sets and no others. Every condition, class and group that names a marker rune names all of its copies, and a `resolve:` whose `against:` names one becomes a record for each copy.
+//
+// What a set changes on a letter that no set renames is said by the letter on its right. Such a record's `right:` names only letters the set renames, and the derived record names only their copies with the set on. The letter on its left cannot say it, because a settled glyph's name keeps no set, so a left condition always names every copy of a letter or none. A record the derived spec cannot say is refused, with a sentence that says what to write instead.
+//
+// Whether a rune's cells after a ZWNJ carry the `locked` adjustment is a question about all of its unlocks, whichever sets they need, and the late-formation guard forms ligatures before the sets are read. Both are answered from the original spec's index, which the derived one's keeps ([`Index.every_set`]).
+namespace ams_kernel
+
+/// The code point of the first copy, in the second-to-last private use plane. No text holds one and no glyph has one; each copy has its own, so that code that keys on code points tells copies apart.
+priv const FIRST_COPY_CODEPOINT: i64 = 0xF0000
+
+/// A derived spec and what each copy in it stands for, the bare marker runes among them with no sets, in the spec's order.
+pub struct Derived {
+    pub spec: Spec,
+    pub copies: Vec<RuneCopy>,
+}
+
+/// The marker runes and their copies, while a derivation writes conditions over them.
+priv struct Copies {
+    markers: Vec<Marker>,
+    /// The copies of every marker, those of one marker beside each other in the order of the subsets.
+    copies: Vec<RuneCopy>,
+    /// Where each marker's copies start, and past the last marker's the end.
+    starts: Vec<u64>,
+    /// By token code, a marker's position plus one, or zero for a letter no set renames.
+    marker_at: Vec<u8>,
+}
+
+/// The position of a marker rune, or None for any other name.
+priv fn Copies.marker(c: Copies, index: Index, name: Sym) -> Option<u64> {
+    let at = c.marker_at[index.names.code(name).to_u64()]
+    if at == 0 { .None } else { .Some(at.to_u64() - 1) }
+}
+
+priv fn Copies.renames(c: Copies, index: Index, rune: Sym, set: Sym) -> bool {
+    if c.marker(index, rune) is .Some(at) { c.markers[at].sets.contains(set) } else { false }
+}
+
+/// The names with every marker rune's copies in its place.
+priv fn Copies.expand(c: Copies, index: Index, names: [Sym]) -> Vec<Sym> {
+    let out: Vec<Sym> = Vec.with_capacity(names.len())
+    for name in names {
+        if c.marker(index, name) is .Some(at) {
+            for copy in c.starts[at]..c.starts[at + 1] { out.push(c.copies[copy].name) }
+        } else {
+            out.push(name)
+        }
+    }
+    out
+}
+
+priv fn Copies.condition(c: Copies, index: Index, mut cond: Condition) {
+    if !cond.family.is_empty() { cond.family = c.expand(index, cond.family) }
+    for excepted in mut cond.except_ { c.condition(index, mut excepted) }
+    for next in mut cond.then { c.condition(index, mut next) }
+}
+
+priv fn Copies.side(c: Copies, index: Index, side: Option<Condition>) -> Option<Condition> {
+    let .Some(cond) = side else { return .None }
+    let out = cond.clone()
+    c.condition(index, mut out)
+    .Some(move out)
+}
+
+priv fn Copies.when(c: Copies, index: Index, mut when: When) {
+    when.left = c.side(index, when.left)
+    when.right = c.side(index, when.right)
+}
+
+/// Whether a condition's `family:` names only letters a set renames, and at least one.
+priv fn Copies.names_only_renamed(c: Copies, index: Index, side: Option<Condition>, set: Sym) -> bool {
+    let .Some(cond) = side else { return false }
+    for name in cond.family { if !c.renames(index, name, set) { return false } }
+    !cond.family.is_empty()
+}
+
+/// Writes one of a rune's policy records over the copies. A gate on one of the owner's own sets stays, and picks the copies that keep the record. Any other gate moves into the record's right slot, which then names only the copies with the set on, whatever the rest of the `when:` admits.
+///
+/// Settlement ranks prefers of two letters against each other by whether one's match set lies inside the other's (specificity.blood), and the derived records have to rank as the authored ones do. So each prefer gated on a set whose match set lists the next letter names, of the letters the set renames there, only the copies with it on, whether the set is its owner's or another letter's, and keeps its gate. Any two prefers then rank as they did:
+///
+/// - Both gated on one set and listing the next letter: each list covers whole letters, and every letter has a copy with the set on, so one narrowed list lies inside the other just when the authored one did.
+/// - Both gated on one set, one leaving the next letter open: the open one lies inside no list, before or after, and the other lies inside it as it did.
+/// - One gated and one not: the one with no gate leaves the set open, so it is never inside the other. This is why the gate stays.
+/// - Gated on two sets: neither is inside the other, by the gates alone.
+///
+/// No text notices the narrowing, because where the copy that holds the record has the set on, so has every letter of the text that the set renames.
+///
+/// A record of another kind gated on its owner's own set names every copy. A refuse and a resolve are never ranked, and an extend or a contract is ranked only within its own rune, where the kept gate says the same. A resolve has to, because the enumeration also settles windows that mix copies, where the conflict it settles stands as well.
+priv fn Copies.record(c: Copies, index: Index, owner: u32, mut record: PolicyRecord) fails { SettleError } {
+    let .Some(set) = record.when.feature else {
+        c.when(index, mut record.when)
+        return
+    }
+    let own = c.renames(index, index.names.rune_syms[owner.to_u64()], set)
+    if !own {
+        let ahead = speaks_ahead(index, owner, record)
+        if ahead.is_some() || !c.names_only_renamed(index, record.when.right, set) { fail c.unsayable(index, owner, record, set, ahead) }
+    }
+    let prefer = index.resolve(record.kind) == "prefer"
+    let narrowed = !own || (prefer && lists_the_next_letter(index, record.when, owner)?)
+    c.when(index, mut record.when)
+    if !own && !prefer { record.when.feature = .None }
+    if narrowed { record.when.right = c.with_the_set_on(record.when.right, set) }
+}
+
+/// Takes the copies with a set off out of what a condition admits at its own slot, a letter the set does not rename keeping every copy: out of its `family:`, or, where it lists letters another way, by one more `except:` entry that names them.
+priv fn Copies.with_the_set_on(c: Copies, side: Option<Condition>, set: Sym) -> Option<Condition> {
+    let .Some(cond) = side else { return .None }
+    let off: Vec<Sym> = []
+    for at in 0..c.markers.len() {
+        if !c.markers[at].sets.contains(set) { continue }
+        for copy in c.starts[at]..c.starts[at + 1] { if !c.copies[copy].sets.contains(set) { off.push(c.copies[copy].name) } }
+    }
+    let out = cond.clone()
+    if out.family.is_empty() {
+        out.except_.push(Condition { family: off, klass: [], stance: [], joined_at: .None, stroke: .None, is_token: .None, except_: [], then: [] })
+    } else {
+        out.family.retain { name => !off.contains(name) }
+    }
+    .Some(move out)
+}
+
+/// Whether a condition reads which letter or boundary is there and nothing of how the letter is drawn or joined.
+priv fn reads_only_the_letter(cond: Condition) -> bool {
+    if !cond.stance.is_empty() || cond.joined_at.is_some() || cond.stroke.is_some() { return false }
+    for excepted in cond.except_ { if !reads_only_the_letter(excepted) { return false } }
+    true
+}
+
+/// Whether a pattern names no side but one.
+priv fn only_side(pattern: Vec<(Sym, Sym)>, side: Sym) -> bool {
+    for item in pattern { if item.0 != side { return false } }
+    true
+}
+
+/// Whether a `cell:` and an `over:` name no side but one.
+priv fn about_one_side(cell: Vec<(Sym, Sym)>, over: Option<Vec<(Sym, Sym)>>, side: Sym) -> bool {
+    if !only_side(cell, side) { return false }
+    if over is .Some(pattern) { only_side(pattern, side) } else { true }
+}
+
+/// Whether a record is about its letter's entry alone and reads nothing but the letters before it, all of them ones a set renames: then the letter before can say it of its own exit.
+priv fn Copies.moves_across(c: Copies, index: Index, record: PolicyRecord, set: Sym) -> bool {
+    let when: view When = record.when
+    let about = if record.cell is .Some(cell) { about_one_side(cell, record.over, index.names.vocab.entry) } else { record.entry.is_some() && record.exit.is_none() }
+    let .Some(left) = when.left else { return false }
+    about && reads_only_the_letter(left) && left.klass.is_empty() && left.is_token.is_none() && left.except_.is_empty() && left.then.is_empty()
+        && c.names_only_renamed(index, when.left, set) && record.stance.is_none() && when.right.is_none() && when.word.is_none()
+        && when.self_entry.is_none() && when.self_exit.is_none()
+}
+
+/// Whether a record gated on another letter's set can act where the letter on its owner's right is unknown, so that no `right:` confines it. The answer is what the record would have to be to stay silent there, for the refusal to say, or None when it is.
+///
+/// Only a prefer can: a refuse, an extend or a contract needs a definite match, and a resolve is read only where the records of two known letters collide. A prefer counts as met there, while the letter before the owner settles inside a prospect whose window ends at the owner. Every cell the owner has there ends without a join, so a prefer about the exit alone holds for all of them or for none, and narrows nothing. That takes a pattern and an `over:` that name no entry and no stance, conditions that read the same whichever cell the letter before takes, and an owner that has some cell whether or not the letter before joins it ([`stands_unjoined`]).
+priv fn speaks_ahead(index: Index, owner: u32, record: PolicyRecord) -> Option<str> {
+    if index.resolve(record.kind) != "prefer" { return .None }
+    let when: view When = record.when
+    let about = if record.cell is .Some(cell) { about_one_side(cell, record.over, index.names.vocab.exit) } else { false }
+    if !about || record.stance.is_some() { return .Some("it is about its `exit:` alone") }
+    if when.self_entry.is_some() || when.self_exit.is_some() { return .Some("its `self:` says nothing of how its own letter is joined") }
+    if when.left is .Some(left) {
+        if !reads_only_the_letter(left) { return .Some("its `left:` says only which letters come before, not how they are drawn or joined") }
+    }
+    if stands_unjoined(index, owner) { return .None }
+    .Some("${index.resolve(index.names.rune_syms[owner.to_u64()])} has a stance that can stand with no join on either side, whatever is beside it")
+}
+
+/// Whether some stance of a rune has a cell that joins neither neighbor whatever they are: it requires no join, its pairings admit the cell, and no refuse record is about the stance alone.
+priv fn stands_unjoined(index: Index, owner: u32) -> bool {
+    let rune: view Rune = index.spec.root.runes[owner.to_u64()].1
+    let none = index.names.vocab.none
+    let unjoined = Pairing { entry: none, exit: none }
+    for held in rune.stances {
+        let surface: view Surface = held.1.surface
+        let stands = surface.require.is_empty() && !surface.pairings.never.contains(unjoined)
+        if surface.pairings.only is .Some(only) { stands = stands && only.contains(unjoined) }
+        for record in rune.policy.refuse {
+            if record.stance == .Some(held.0) && record.entry.is_none() && record.exit.is_none() { stands = false }
+        }
+        if stands { return true }
+    }
+    false
+}
+
+priv fn defect(message: str) -> SettleError { SettleError { kind: .Plain, message: message.clone() } }
+
+/// Where a record was written, or `None` when the dump does not say.
+priv fn written_at(index: Index, place: Option<Provenance>) -> str {
+    if place is .Some(held) { index.place_text(held) } else { "None" }
+}
+
+priv fn file_names(letters: Vec<str>) -> str {
+    let files: Vec<str> = []
+    for letter in letters { files.push("$letter.yaml") }
+    std.text.join(files, " or ")
+}
+
+/// The refusal of a record whose gate no copy can carry, saying what to write instead.
+priv fn Copies.unsayable(c: Copies, index: Index, owner: u32, record: PolicyRecord, feature: Sym, ahead: Option<str>) -> SettleError {
+    let when: view When = record.when
+    let families: Vec<Sym> = []
+    if when.left is .Some(cond) { for name in cond.family { families.push(name) } }
+    if when.right is .Some(cond) { for name in cond.family { families.push(name) } }
+    let renamed: Vec<str> = []
+    let named: Vec<str> = []
+    for marker in c.markers {
+        if !marker.sets.contains(feature) { continue }
+        renamed.push(index.resolve(marker.rune).to_owned())
+        if families.contains(marker.rune) { named.push(index.resolve(marker.rune).to_owned()) }
+    }
+    let files = file_names(if named.is_empty() { renamed } else { named })
+    let set = index.resolve(feature).to_owned()
+    let kind = index.resolve(record.kind).to_owned()
+    let letter = index.resolve(index.names.rune_syms[owner.to_u64()]).to_owned()
+    let left_alone = c.names_only_renamed(index, when.left, feature) && !c.names_only_renamed(index, when.right, feature)
+    let said = "so it needs a `right: family:` that names only those letters"
+    if kind == "resolve" {
+        if record.against is .Some(against) {
+            if c.renames(index, against.0, feature) {
+                said.push(", or, for a pair that $letter ends, a place in ${index.resolve(against.0)}.yaml, with `against:` naming the record of $letter it settles")
+            }
+        }
+    } else if left_alone {
+        let there = "take its `feature:` off"
+        if c.moves_across(index, record, feature) {
+            there = "write the record in $files instead, on its `exit:`, with `right: {family: [$letter]}` and `feature: $set`"
+            if kind == "prefer" {
+                there.push(", which is close and not the same, since it is weighed when the letter before settles and against that letter's other records, so check the pair in longer words")
+            }
+        } else if ahead.is_none() {
+            there.push(", or name those letters in its `right:`")
+        }
+        said = "and it names them only in its `left:`, where a letter that has settled keeps no trace of the set: $there"
+    } else if ahead is .Some(unless) {
+        said = "but a gated `prefer:` of another letter applies while the letters after it are still unknown, whichever sets are on, unless $unless: say here what must not join, with a `refuse:` gated on the same set whose `right: family:` names only those letters"
+    }
+    defect("${written_at(index, record.provenance)}: $letter's `$kind:` is gated on $set, which changes only ${std.text.join(renamed, ", ")}, $said")
+}
+
+/// Refuses an unlock whose own `when:` is gated on a set its rune has no copies for.
+priv fn Copies.unlock(c: Copies, index: Index, owner: Sym, stance: Sym, unlock: Unlock) fails { SettleError } {
+    let .Some(when) = unlock.when else { return }
+    let .Some(gate) = when.feature else { return }
+    if c.renames(index, owner, gate) { return }
+    let letter = index.resolve(owner).to_owned()
+    fail defect("${written_at(index, unlock.provenance)}: the ${index.resolve(unlock.feature)} unlock of $letter.${index.resolve(stance)} is gated on ${index.resolve(gate)} in its `when:`, a set $letter has no unlock for: drop that gate")
+}
+
+/// The refusal of a ligature that a set changes.
+priv fn ligature_refusal(index: Index, rune: Rune, sets: Vec<Sym>) -> SettleError {
+    let letters: Vec<str> = if rune.sequence is .Some(sequence) { texts_of(index, sequence) } else { [] }
+    defect("${index.resolve(rune.name)} is a ligature and changes with ${std.text.join(texts_of(index, sets), ", ")}, but a ligature forms before the font reads which sets are on, so it has one form under all of them: write the change in ${file_names(letters)}, or take the set off")
+}
+
+priv fn Copies.records(c: Copies, index: Index, owner: u32, mut list: Vec<PolicyRecord>) fails { SettleError } {
+    for record in mut list { c.record(index, owner, mut record)? }
+}
+
+/// Each resolve whose `against:` names a marker rune, once for each of its copies, and the others as they are.
+priv fn Copies.resolves(c: Copies, index: Index, list: [PolicyRecord]) -> Vec<PolicyRecord> {
+    let out: Vec<PolicyRecord> = []
+    for record in list {
+        let whole = true
+        if record.against is .Some(against) {
+            if c.marker(index, against.0) is .Some(at) {
+                whole = false
+                for copy in c.starts[at]..c.starts[at + 1] {
+                    let named = record.clone()
+                    named.against = .Some((c.copies[copy].name, against.1))
+                    out.push(move named)
+                }
+            }
+        }
+        if whole { out.push(record.clone()) }
+    }
+    out
+}
+
+priv fn Copies.scopes(c: Copies, index: Index, mut rows: Vec<(Sym, SurfaceRow)>) {
+    for row in mut rows {
+        for cond in mut row.1.scope { c.condition(index, mut cond) }
+    }
+}
+
+/// A rune with its conditions, groups and gated records written over the copies, before it is copied itself.
+priv fn Copies.rewritten(c: Copies, index: Index, owner: u32) -> Rune fails { SettleError } {
+    let rune: Rune = index.spec.root.runes[owner.to_u64()].1.clone()
+    c.records(index, owner, mut rune.policy.refuse)?
+    c.records(index, owner, mut rune.policy.prefer)?
+    c.records(index, owner, mut rune.policy.extend)?
+    c.records(index, owner, mut rune.policy.contract)?
+    c.records(index, owner, mut rune.policy.resolve)?
+    for group in mut rune.policy.groups { group.1 = c.expand(index, group.1) }
+    rune.policy.resolve = c.resolves(index, rune.policy.resolve)
+    let name = index.names.rune_syms[owner.to_u64()]
+    for held in mut rune.stances {
+        for unlock in mut held.1.surface.unlocks {
+            c.unlock(index, name, held.1.name, unlock)?
+            if unlock.when is .Some(gate) {
+                let when = gate.clone()
+                c.when(index, mut when)
+                unlock.when = .Some(move when)
+            }
+        }
+        c.scopes(index, mut held.1.surface.entries)
+        c.scopes(index, mut held.1.surface.exits)
+    }
+    rune
+}
+
+/// Whether a copy holds what a gate admits: anything but what one of the letter's own sets gates that is off in the copy. A gate on any other set is a prefer's, whose right slot carries it ([`Copies.record`]), so every copy holds that record.
+priv fn gate_holds(gate: Option<Sym>, sets: Vec<Sym>, own: Vec<Sym>) -> bool {
+    let .Some(set) = gate else { return true }
+    sets.contains(set) || !own.contains(set)
+}
+
+priv fn unlock_holds(unlock: Unlock, sets: Vec<Sym>, own: Vec<Sym>) -> bool {
+    if !sets.contains(unlock.feature) { return false }
+    if unlock.when is .Some(when) { gate_holds(when.feature, sets, own) } else { true }
+}
+
+/// One copy of a rewritten marker rune: of what the rune's own sets gate, the unlocks and records under the copy's sets alone.
+priv fn copied(rune: Rune, copy: RuneCopy, own: Vec<Sym>, codepoint: Option<i64>) -> Rune {
+    let out = rune.clone()
+    out.name = copy.name
+    out.codepoint = codepoint
+    for held in mut out.stances {
+        let unlocks = std.mem.take(mut held.1.surface.unlocks)
+        unlocks.retain { unlock => unlock_holds(unlock, copy.sets, own) }
+        held.1.surface.unlocks = move unlocks
+    }
+    out.policy.refuse.retain { record => gate_holds(record.when.feature, copy.sets, own) }
+    out.policy.prefer.retain { record => gate_holds(record.when.feature, copy.sets, own) }
+    out.policy.extend.retain { record => gate_holds(record.when.feature, copy.sets, own) }
+    out.policy.contract.retain { record => gate_holds(record.when.feature, copy.sets, own) }
+    out.policy.resolve.retain { record => gate_holds(record.when.feature, copy.sets, own) }
+    out
+}
+
+/// Names every copy, in the pool of the spec being derived. Refuses more sets than the enumeration keeps apart, and a marker rune that is a ligature.
+priv fn name_copies(index: Index, mut symbols: Interner) -> Copies fails { SettleError } {
+    let markers = marker_features(index)
+    let sets: Vec<str> = []
+    for marker in markers {
+        for text in texts_of(index, marker.sets) { if !sets.contains(text) { sets.push(text.clone()) } }
+    }
+    if sets.len() > MOST_SETS {
+        sets.sort()
+        fail defect("${std.text.join(sets, ", ")} each rename a letter, and the table for every set holds the combinations of $MOST_SETS sets at most")
+    }
+    let copies: Vec<RuneCopy> = []
+    let starts: Vec<u64> = [0]
+    let marker_at: Vec<u8> = std.Vec.filled(128, 0)
+    for at in 0..markers.len() {
+        let name = markers[at].rune
+        let code = index.names.code(name)
+        let rune = index.rune_at(code)
+        if rune.sequence.is_some() { fail ligature_refusal(index, rune, markers[at].sets) }
+        for on in subsets(markers[at].sets) {
+            let label = copy_label(index.resolve(name).to_owned(), texts_of(index, on))
+            copies.push(RuneCopy { name: symbols.intern(label), bare: name, sets: on.clone() })
+        }
+        starts.push(copies.len())
+        marker_at[code.to_u64()] = at.to_u8() + 1
+    }
+    Copies { markers, copies, starts, marker_at }
+}
+
+/// The spec of the table `every-set`, or the refusal of a record or a ligature it has no form for. The copies of a rune follow it, and the rest keeps the original's order.
+pub fn derive(index: Index) -> Derived fails { SettleError } {
+    let symbols = index.spec.symbols.clone()
+    let c = name_copies(index, mut symbols)?
+    let codepoints: Vec<Option<i64>> = std.Vec.filled(c.copies.len(), .None)
+    let runes: Vec<(Sym, Rune)> = []
+    for at in 0..index.spec.root.runes.len() {
+        let name = index.spec.root.runes[at].0
+        let rune = c.rewritten(index, at.to_u32())?
+        let .Some(marker) = c.marker(index, name) else {
+            runes.push((name, move rune))
+            continue
+        }
+        for i in c.starts[marker]..c.starts[marker + 1] {
+            let codepoint: Option<i64> = if c.copies[i].sets.is_empty() { rune.codepoint } else { .Some(FIRST_COPY_CODEPOINT + runes.len().to_i64()) }
+            codepoints[i] = codepoint
+            runes.push((c.copies[i].name, copied(rune, c.copies[i], c.markers[marker].sets, codepoint)))
+        }
+    }
+    let registry: ScriptRegistry = index.spec.root.registry.clone()
+    for class in mut registry.predicate_classes {
+        class.1 = c.expand(index, class.1)
+        class.1.sort_by() { a, b => symbols.resolve(a).cmp(symbols.resolve(b)) }
+    }
+    let families: Vec<(Sym, FamilyInfo)> = []
+    for item in registry.families {
+        families.push((item.0, item.1.clone()))
+        if c.marker(index, item.0) is .Some(marker) {
+            for i in c.starts[marker] + 1..c.starts[marker + 1] {
+                families.push((c.copies[i].name, FamilyInfo { codepoint: codepoints[i], sequence: item.1.sequence.clone() }))
+            }
+        }
+    }
+    registry.families = move families
+    Derived { spec: Spec { symbols, root: ResolvedSpec { runes, registry } }, copies: c.copies.clone() }
+}
+
+/// The index of the every-set spec derived from this index's ([`derive`]), which keeps the original's beside it. This index is of a spec as written, never of a derived one.
+pub fn Index.every_set(index: Index) -> Index fails { SettleError } {
+    let derived = derive(index)?
+    Index.build(move derived.spec, [Derivation { original: [index.clone()], copies: move derived.copies }])
+}

@@ -1,0 +1,34 @@
+// The lines a run writes on standard error when it is asked to time itself or to report its caches: `[t]` for a stage's wall time and `[c]` for a table's size.
+namespace ams_kernel
+
+/// One table's entry count and how many entries it has room for.
+pub struct CacheSize {
+    pub name: str,
+    pub len: u64,
+    pub capacity: u64,
+}
+
+/// One table's `[c]` line under a label.
+pub fn cache_line(label: str, name: str, len: u64, capacity: u64) -> str { "[c] $label $name len=$len cap=$capacity" }
+
+/// The process's resident size in kibibytes as the system's `ps` reports it, or zero when that fails.
+pub fn resident_kb() -> u64 needs { std.sys.Process } {
+    let command = std.sys.command("/bin/ps")
+    command.args = ["-o", "rss=", "-p", "${std.os.current_pid()}"]
+    let .Some(output) = (try std.sys.Process.run(command)).ok() else { return 0 }
+    parse_count(output.stdout.trim()) ?? 0
+}
+
+/// One stage's `[t]` line: its label and its seconds to one decimal place, the exact half rounded to even as Rust writes it.
+pub fn timing_line(label: str, elapsed: u64) -> str {
+    let tenths = elapsed / 100_000_000
+    let rest = elapsed % 100_000_000
+    if rest > 50_000_000 || (rest == 50_000_000 && tenths % 2 == 1) { tenths += 1 }
+    "[t] $label ${tenths / 10}.${tenths % 10}s"
+}
+
+test "a stage's time is written in seconds to one decimal place" {
+    assert timing_line("spec_parse", 0) == "[t] spec_parse 0.0s"
+    assert timing_line("x", 1_249_999_999) == "[t] x 1.2s"
+    assert timing_line("x", 12_960_000_000) == "[t] x 13.0s"
+}

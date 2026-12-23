@@ -1,0 +1,55 @@
+// The files of a table build besides the windows: the settlement and join tables, each replaced whole. A table whose text has not changed is left alone, so its modification time says when it last did.
+namespace ams_kernel
+
+/// What a table's name gains while its new text is being written.
+priv const STAGING_SUFFIX: str = ".partial"
+
+/// Removes a file that may not be there. A directory is refused, though `Fs.remove` takes an empty one, with the error number `io_of` would tell as a lack of permission.
+priv fn remove_if_there(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        if std.sys.Fs.lstat(path)?.kind == .Dir { fail std.sys.IoError { kind: .Other(std.os.EPERM), path: path.clone() } }
+        std.sys.Fs.remove(path)?
+    } catch { std.sys.IoError { kind, path: at } => { if kind is .NotFound { return }; fail std.sys.IoError { kind, path: at } } }
+}
+
+/// Whether a path is a regular file that holds exactly these bytes.
+priv fn holds_exactly(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { kind, path: at } => { if kind is .NotFound { return false }; fail std.sys.IoError { kind, path: at } } }
+    if found.kind != .File || found.len != bytes.len() { return false }
+    std.bytes.eq(std.sys.Fs.read(path)?, bytes)
+}
+
+/// Writes bytes to the file a path opens as, and so through a link. `Fs.write` would put a new file in the place of the link, readable by its owner alone.
+priv fn write_opened(path: str, how: std.sys.OpenHow, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 0o666)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, bytes)?
+}
+
+/// Writes a table's text to a path, unless a regular file there holds it already. Where the path is free or a regular file, the text goes to a file beside it that then takes its name, so the path holds the whole of the old text or of the new at every moment. Anything else there, such as a pipe, is written to.
+pub fn write_table(path: str, text: str) needs { std.sys.Fs } fails { RunError } {
+    let staging = "$path$STAGING_SUFFIX"
+    let bytes = std.bytes.of_str(text)
+    let same = holds_exactly(path, bytes) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
+    if same {
+        remove_if_there(staging) catch { std.sys.IoError { kind, .. } => fail failed("$staging: ${io_text(kind)}") }
+        return
+    }
+    let replaceable = try { std.sys.Fs.lstat(path)?.kind == .File } catch { std.sys.IoError { kind, .. } => { if kind is .NotFound { true } else { fail failed("$path: ${io_text(kind)}") } } }
+    if !replaceable {
+        write_opened(path, .Truncate, bytes) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
+        return
+    }
+    let staged = try {
+        remove_if_there(staging)?
+        write_opened(staging, .CreateNew, bytes)?
+    }
+    if staged is .Err(error) {
+        let _ = try remove_if_there(staging)
+        fail failed("$staging: ${io_text(error.kind)}")
+    }
+    std.sys.Fs.rename(staging, path) catch { std.sys.IoError { kind, .. } => {
+        let _ = try remove_if_there(staging)
+        fail failed("$path: ${io_text(kind)}")
+    } }
+}

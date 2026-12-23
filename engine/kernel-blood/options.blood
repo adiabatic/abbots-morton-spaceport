@@ -1,0 +1,315 @@
+// Which raw tokens can stand in each slot of a window. Ligatures form before settlement and greedily, so two letters a ligature is made of stand side by side unformed only where the late-formation guard makes the ligature yield, and a formed ligature stands only where it does not. These tables say so in the labels of a formed text, where a ligature is one letter, while the guard reads the raw letters.
+//
+// Sets of tokens are masks over their codes. A list of tokens is always the boundaries and then the letters in name order, with some left out: the enumeration and the probes walk it in that order, and the first letter of a class is the one the class is settled at.
+namespace ams_kernel
+
+/// The most letters a ligature can have in a table: a run of three labels lies inside one window wherever it starts, so the options can drop the label that completes it.
+priv const LONGEST_LIGATURE: u64 = 3
+
+/// Where a pair of letters that forms a ligature stands unformed: the letters after it under which it does, and for some of them the tokens that must then come second. A letter that is named and not limited allows anything there.
+pub struct FollowerMap {
+    pub named: Mask,
+    pub limited: Mask,
+    /// By the code of a limited letter.
+    priv allowed: Vec<Mask>,
+}
+
+/// The tokens that may follow a named letter, or None where it allows anything or is not named.
+pub fn FollowerMap.after(m: FollowerMap, follower: u32) -> Option<Mask> {
+    if m.limited.has(follower) { .Some(m.allowed[follower.to_u64()]) } else { .None }
+}
+
+/// The codes a token can have.
+pub const CODES: u64 = 128
+
+pub struct Options {
+    pub guard: Guard,
+    /// The boundaries and then the letters, in the order every list keeps.
+    pub order: Vec<Token>,
+    /// The letters in name order.
+    pub letters: Vec<Token>,
+    /// All of `order` as a mask.
+    pub all: Mask,
+    /// The letters that make a formation pair with each letter before them, by its code.
+    pub pairs: Vec<Mask>,
+    /// The part of `pairs` that never stands unformed.
+    pub impossible: Vec<Mask>,
+    /// For a pair by the codes of its two letters, the place of its follower map plus one, or zero.
+    priv unformed: Vec<u16>,
+    pub maps: Vec<FollowerMap>,
+    /// The ligatures.
+    pub ligatures: Mask,
+    /// Each ligature's letters by code, by the ligature's code.
+    priv sequences: Vec<Vec<u32>>,
+    /// The codes of the ligatures of three letters.
+    priv long: Vec<u32>,
+    /// What can stand past the window: the boundaries and the letters that are no ligature.
+    raw: Vec<Token>,
+}
+
+priv fn plain_error(message: str) -> SettleError { SettleError { kind: .Plain, message: message.clone() } }
+
+priv fn component(index: Index, sequence: [Sym], at: u64) -> Token {
+    let .Some(token) = index.letter(sequence[at]) else { assert false }
+    token
+}
+
+pub fn Options.new(index: Index) -> Options fails { SettleError } {
+    let letters = letters_by_name(index)
+    let order: Vec<Token> = [EDGE, SPACE, ZWNJ, NAMER_DOT]
+    for token in letters { order.push(token) }
+    let all = NO_BITS
+    for token in order { all.add(token.code()) }
+    let ligatures = NO_BITS
+    let sequences: Vec<Vec<u32>> = []
+    for _ in 0..CODES { sequences.push([]) }
+    let long: Vec<u32> = []
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        if index.rune_at(code).sequence is .Some(sequence) {
+            if sequence.is_empty() { continue }
+            ligatures.add(code)
+            for at in 0..sequence.len() { sequences[code.to_u64()].push(component(index, sequence, at).code()) }
+            if sequence.len() > 2 { long.push(code) }
+        }
+    }
+    let raw: Vec<Token> = []
+    for token in order { if !ligatures.has(token.code()) { raw.push(token) } }
+    let options = Options {
+        guard: Guard.new(index), order, letters, all, pairs: std.Vec.filled(CODES, NO_BITS), impossible: std.Vec.filled(CODES, NO_BITS),
+        unformed: std.Vec.filled(CODES * CODES, 0), maps: [], ligatures, sequences, long, raw,
+    }
+    options.refuse_unsupported(index)?
+    options.find_pairs(index)
+    options.find_unformed(index)?
+    for lead in 0..CODES {
+        let held = options.pairs[lead]
+        for trail in LETTER_BASE + 1..CODES.to_u32() {
+            if held.has(trail) && options.unformed[lead * CODES + trail.to_u64()] == 0 { options.impossible[lead].add(trail) }
+        }
+    }
+    options
+}
+
+/// Refuses the ligatures the tables cannot place: one of more than three letters, whose letters can reach past the window that would drop it, and one of three that the guard makes yield somewhere, whose letters then stand unformed under a condition on two more tokens that no slot carries.
+priv fn Options.refuse_unsupported(mut o: Options, index: Index) fails { SettleError } {
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        let count = o.sequences[code.to_u64()].len()
+        if count <= 2 { continue }
+        let name = index.rune_text(code).to_owned()
+        if count > LONGEST_LIGATURE { fail plain_error("$name is a ligature of $count letters, and the tables hold none of more than $LONGEST_LIGATURE") }
+        for follower in o.letters {
+            if o.ligatures.has(follower.code()) { continue }
+            for second in o.raw {
+                if o.guard.blocks(index, Token { bits: code }, follower, second)? {
+                    let after = index.rune_text(follower.code()).to_owned()
+                    fail plain_error("$name yields to its letters before $after, and the tables hold no ligature of three letters that yields: give it an exit $after can join, or drop its sequence to two letters")
+                }
+            }
+        }
+    }
+}
+
+/// The codes of every copy of a rune, itself among them.
+priv fn copy_codes(index: Index, code: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in index.copies(index.rune_sym(code)) { out.push(index.names.code(name)) }
+    out
+}
+
+/// Gathers the formation pairs: the two letters of each ligature of two, and its first letter before every ligature that begins with its second, since a formed ligature stands for its first letter. A set renames a letter after ligatures form, so every copy of a letter forms what the letter forms.
+priv fn Options.find_pairs(mut o: Options, index: Index) {
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        if o.sequences[code.to_u64()].len() != 2 { continue }
+        let lead = o.sequences[code.to_u64()][0]
+        let trail = o.sequences[code.to_u64()][1]
+        o.add_pair(index, lead, trail)
+        for other in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+            if !o.sequences[other.to_u64()].is_empty() && o.sequences[other.to_u64()][0] == trail { o.add_pair(index, lead, other) }
+        }
+    }
+}
+
+priv fn Options.add_pair(mut o: Options, index: Index, lead: u32, trail: u32) {
+    for first in copy_codes(index, lead) {
+        for second in copy_codes(index, trail) { o.pairs[first.to_u64()].add(second) }
+    }
+}
+
+priv fn Options.keep_map(mut o: Options, index: Index, lead: u32, trail: u32, move map: FollowerMap) {
+    if map.named.is_empty() { return }
+    o.maps.push(move map)
+    let id = o.maps.len().to_u16()
+    for first in copy_codes(index, lead) {
+        for second in copy_codes(index, trail) { o.unformed[first.to_u64() * CODES + second.to_u64()] = id }
+    }
+}
+
+/// The raw token a label stands for at the guard's second slot: a ligature's first letter.
+pub fn Options.raw_of(o: Options, token: Token) -> Token {
+    if o.ligatures.has(token.code()) { Token { bits: o.sequences[token.code().to_u64()][0] } } else { token }
+}
+
+/// Reads the guard into a follower map for each formation pair. A follower that is a formed ligature fills both of the slots the guard reads, and so does the rest of a ligature that follows a lead, so those entries limit nothing. A ligature that would yield where its last letter forms another at the end of a word is refused, since the maps are keyed by letters.
+priv fn Options.find_unformed(mut o: Options, index: Index) fails { SettleError } {
+    let order = o.order.clone()
+    let letters = o.letters.clone()
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        if o.sequences[code.to_u64()].len() != 2 { continue }
+        let liga = Token { bits: code }
+        let lead = o.sequences[code.to_u64()][0]
+        let trail = o.sequences[code.to_u64()][1]
+        let map = FollowerMap { named: NO_BITS, limited: NO_BITS, allowed: std.Vec.filled(CODES, NO_BITS) }
+        for follower in letters {
+            let at = follower.code().to_u64()
+            if o.ligatures.has(follower.code()) {
+                let first = Token { bits: o.sequences[at][0] }
+                let second = Token { bits: o.sequences[at][1] }
+                if o.guard.blocks(index, liga, first, second)? { map.named.add(follower.code()) }
+                continue
+            }
+            let allowed = NO_BITS
+            for option in order {
+                if o.guard.blocks(index, liga, follower, o.raw_of(option))? { allowed.add(option.code()) }
+            }
+            if !allowed.is_empty() {
+                map.named.add(follower.code())
+                map.limited.add(follower.code())
+                map.allowed[at] = allowed
+            }
+        }
+        o.keep_map(index, lead, trail, move map)
+        for other in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+            if other == code || o.sequences[other.to_u64()].is_empty() || o.sequences[other.to_u64()][0] != trail { continue }
+            let second = Token { bits: o.sequences[other.to_u64()][1] }
+            let before = FollowerMap { named: NO_BITS, limited: NO_BITS, allowed: [] }
+            for follower in letters {
+                if o.guard.blocks(index, liga, second, o.raw_of(follower))? { before.named.add(follower.code()) }
+            }
+            for boundary in [EDGE, SPACE, ZWNJ, NAMER_DOT] {
+                if o.guard.blocks(index, liga, second, boundary)? {
+                    let name = index.rune_text(code).to_owned()
+                    let last = index.rune_text(second.code()).to_owned()
+                    let formed = index.rune_text(other).to_owned()
+                    let middle = index.rune_text(trail).to_owned()
+                    fail plain_error("$name yields to its letters before $last at the end of a word, where $formed then forms, and the tables have no window for that: refuse $middle's join before $last, with a `refuse:` in $middle.yaml whose `right: family:` names $last, or drop one of the two ligatures")
+                }
+            }
+            o.keep_map(index, lead, other, move before)
+        }
+    }
+}
+
+/// The place of the follower map of a pair, or None for a pair that forms nothing or never stands unformed.
+@inline
+pub fn Options.map_of(o: Options, lead: u32, trail: u32) -> Option<u64> {
+    let id = o.unformed[lead.to_u64() * CODES + trail.to_u64()]
+    if id == 0 { .None } else { .Some(id.to_u64() - 1) }
+}
+
+/// Whether a formed ligature can stand before two neighbors, which is where the guard does not make it yield on the raw tokens they stand for. Without a second neighbor the slot lies past the window, and one raw token that lets it stand is enough. A ligature as the first neighbor fills both slots from its own letters.
+pub fn Options.stands_before(mut o: Options, index: Index, liga: u32, next: Token, second: Option<Token>) -> bool fails { SettleError } {
+    if !next.is_letter() { return true }
+    let name = Token { bits: liga }
+    let at = next.code().to_u64()
+    if o.ligatures.has(next.code()) {
+        return !o.guard.blocks(index, name, Token { bits: o.sequences[at][0] }, Token { bits: o.sequences[at][1] })?
+    }
+    if second is .Some(token) { return !o.guard.blocks(index, name, next, o.raw_of(token))? }
+    for option in o.raw { if !o.guard.blocks(index, name, next, option)? { return true } }
+    false
+}
+
+/// Whether the raw letters behind some labels, from the first label's own, begin with a ligature of three that the first label is not itself. No formed text holds such labels, because formation takes the longest ligature and one of three never yields.
+pub fn Options.forms_longer(o: Options, index: Index, labels: [Token]) -> bool {
+    let raw: Vec<u32> = []
+    let own: u64 = 0
+    for label in labels {
+        if !label.is_letter() { break }
+        if o.ligatures.has(label.code()) {
+            for code in o.sequences[label.code().to_u64()] { raw.push(code) }
+        } else {
+            raw.push(index.bare_code(label.code()))
+        }
+        if own == 0 { own = raw.len() }
+    }
+    for code in o.long {
+        let sequence: view Vec<u32> = o.sequences[code.to_u64()]
+        if sequence.len() <= own || raw.len() < sequence.len() { continue }
+        let same = true
+        for at in 0..sequence.len() { if raw[at] != sequence[at] { same = false } }
+        if same { return true }
+    }
+    false
+}
+
+/// Whether an option after some labels completes a ligature of three that starts at any of them.
+pub fn Options.completes_longer(o: Options, index: Index, nearer: [Token], option: Token) -> bool {
+    if o.long.is_empty() { return false }
+    let labels = nearer.to_vec()
+    labels.push(option)
+    for from in 0..nearer.len() { if o.forms_longer(index, labels[from..]) { return true } }
+    false
+}
+
+/// Drops the options that complete a ligature of three.
+priv fn Options.drop_longer(o: Options, index: Index, nearer: [Token], mut kept: Mask) {
+    if o.long.is_empty() { return }
+    let gone = NO_BITS
+    for option in o.order { if kept.has(option.code()) && o.completes_longer(index, nearer, option) { gone.add(option.code()) } }
+    kept = kept.without(gone)
+}
+
+/// The options for the second slot after a letter's first one. `map` is the place of the follower map the pair of the input and that letter stands unformed under, and `restriction` what the text that led here allows.
+pub fn Options.second(mut o: Options, index: Index, input: Token, right1: Token, map: Option<u64>, restriction: Option<Mask>) -> Mask fails { SettleError } {
+    let lead = right1.code()
+    let kept = o.all.without(o.impossible[lead.to_u64()])
+    o.drop_longer(index, [input, right1], mut kept)
+    if map is .Some(at) { kept = kept.both(o.maps[at].named) }
+    if restriction is .Some(allowed) { kept = kept.both(allowed) }
+    if o.ligatures.has(input.code()) { kept = o.standing(index, input.code(), .Some(right1), kept)? }
+    if o.ligatures.has(lead) { kept = o.standing(index, lead, .None, kept)? }
+    kept
+}
+
+/// The options for the third slot, whose two nearer slots hold letters.
+pub fn Options.third(mut o: Options, index: Index, right1: Token, right2: Token, map: Option<u64>) -> Mask fails { SettleError } {
+    let first = right1.code()
+    let second = right2.code()
+    let kept = o.all.without(o.impossible[second.to_u64()])
+    o.drop_longer(index, [right1, right2], mut kept)
+    if map is .Some(at) { if o.maps[at].after(second) is .Some(allowed) { kept = kept.both(allowed) } }
+    if o.pairs[first.to_u64()].has(second) { kept = kept.both(o.named_after(first, second)) }
+    if o.ligatures.has(first) { kept = o.standing(index, first, .Some(right2), kept)? }
+    if o.ligatures.has(second) { kept = o.standing(index, second, .None, kept)? }
+    kept
+}
+
+/// The options for the fourth slot, whose three nearer slots hold letters.
+pub fn Options.fourth(mut o: Options, index: Index, right1: Token, right2: Token, right3: Token) -> Mask fails { SettleError } {
+    let second = right2.code()
+    let third = right3.code()
+    let kept = o.all.without(o.impossible[third.to_u64()])
+    o.drop_longer(index, [right2, right3], mut kept)
+    if o.map_of(right1.code(), second) is .Some(at) { if o.maps[at].after(third) is .Some(allowed) { kept = kept.both(allowed) } }
+    if o.pairs[second.to_u64()].has(third) { kept = kept.both(o.named_after(second, third)) }
+    if o.ligatures.has(second) { kept = o.standing(index, second, .Some(right3), kept)? }
+    if o.ligatures.has(third) { kept = o.standing(index, third, .None, kept)? }
+    kept
+}
+
+/// The letters under which a formation pair stands unformed.
+priv fn Options.named_after(o: Options, lead: u32, trail: u32) -> Mask {
+    if o.map_of(lead, trail) is .Some(at) { o.maps[at].named } else { NO_BITS }
+}
+
+/// The options before which a ligature can still stand: as its second neighbor behind `next`, or as its first.
+priv fn Options.standing(mut o: Options, index: Index, liga: u32, next: Option<Token>, kept: Mask) -> Mask fails { SettleError } {
+    let out = NO_BITS
+    for at in 0..o.order.len() {
+        let option = o.order[at]
+        if !kept.has(option.code()) { continue }
+        let stands = if next is .Some(first) { o.stands_before(index, liga, first, .Some(option))? } else { o.stands_before(index, liga, option, .None)? }
+        if stands { out.add(option.code()) }
+    }
+    out
+}

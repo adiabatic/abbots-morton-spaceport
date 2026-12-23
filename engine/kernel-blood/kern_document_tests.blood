@@ -1,0 +1,167 @@
+// Tests of the inventory's document, over the world of kern_ladder_tests.blood.
+namespace ams_kernel
+
+test "a rune is labeled by its letter names" {
+    let cases: Vec<(str, str)> = [
+        ("qsNo", "·No"), ("qsIng", "·-ing"), ("qsJai", "·J’ai"), ("qsDay_qsUtter", "·Day+Utter"), ("qsDay_qsJai", "·Day+J’ai"), ("qsIng_qsTea", "·-ing+Tea"),
+        ("period", "·period"),
+    ]
+    for (rune, label) in cases { assert rune_label(rune) == label }
+}
+
+test "a mark is labeled by its character, or else by its glyph name" {
+    let cases: Vec<(str, u32, str)> = [
+        ("period", 0x2E, "."), ("quotedblleft", 0x201C, "“"), ("periodcentered.lowered", 0xB7, "periodcentered.lowered"), ("qsAngleParenLeft", 0xE66E, "qsAngleParenLeft"),
+    ]
+    for (name, point, label) in cases { assert glyph_label(name, point)? == label }
+    let nothing = try glyph_label("odd", 0xD800)
+    let .Some(error) = nothing.err() else { assert false }
+    assert !error.refusal && error.message == "0xD800 is no character, so odd has no label"
+}
+
+/// The pen positions of some slots, or the refusal.
+priv fn placed(w: LadderWorld, cells: CellSpace, slots: Vec<KernSlot>) -> str {
+    let positions: Vec<i64> = []
+    let done = try place_glyphs(w.collection, cells, slots, mut positions)
+    if done is .Err(error) { return error.message.clone() }
+    let out: Vec<str> = []
+    for x in positions { out.push("$x") }
+    std.text.join(out, " ")
+}
+
+test "a pen position follows each glyph's advance or anchor" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let zwnj = boundary_slot(mut cells, ZWNJ_LABEL)
+    let space = boundary_slot(mut cells, SPACE_LABEL)
+    let tea = KernSlot.cell(TEA_CELL)
+    let it = KernSlot.cell(IT_CELL)
+    assert placed(w, cells, [tea, it]) == "0 4"
+    assert placed(w, cells, [tea, zwnj, it]) == "0 4 4"
+    assert placed(w, cells, [KernSlot.cell(NO_CELL)]) == "0"
+    assert placed(w, cells, cell_slots([IT_OUT, NO_IN])) == "0 1"
+    assert placed(w, cells, cell_slots([IT_OUT, IT_CELL])) == "qsIt.sole.ex-y0 | qsIt.sole: a pair joins exactly when its left cell has a live exit and its right cell a live entry"
+    assert placed(w, cells, [tea, space, it]) == "the inventory places letters and ZWNJs, not space"
+    // A mark's drawing has no advance of its own here, so it takes a letter's.
+    let marked = world_over(kern_dump(true), world_sketch([("quotedblleft", 0x201C), ("period", 0x2E)], []))?
+    assert placed(marked, marked.cells(), cell_slots([5, IT_CELL, 6])) == "0 2 4"
+}
+
+test "a join with no anchor is refused" {
+    let sketch = world_sketch([], [])
+    sketch.cells[2] = swapped(sketch.cells[2], "\"entry\":[0,0]", "\"entry\":null")
+    let w = world_over(kern_dump(true), sketch)?
+    assert placed(w, w.cells(), cell_slots([IT_OUT, NO_IN])) == "qsIt.sole.ex-y0 | qsNo.loop.en-y0: a join with no anchor to place it by"
+}
+
+/// A text's notation.
+priv fn notation_of(index: Index, cells: CellSpace, slots: Vec<KernSlot>) -> str fails { InventoryFault } {
+    let gaps: Vec<LetterGap> = []
+    read_gaps(cells, slots, mut gaps)?
+    let known: Vec<str> = []
+    let out: str = ""
+    push_notation(index, cells, slots, gaps, mut known, mut out)?
+    out
+}
+
+test "a text is written in letter-name notation" {
+    let full: str = "\"name\":\"full\",\"motion\":\"stroke\",\"traits\":"
+    let dump = swapped(kern_dump(true), "$full[]", "$full[\"half\",\"alt\"]")
+    let w = world_over(dump, world_sketch([("period", 0x2E)], []))?
+    let cells = w.cells()
+    let zwnj = boundary_slot(mut cells, ZWNJ_LABEL)
+    assert notation_of(w.index, cells, cell_slots([IT_OUT, NO_IN, TEA_CELL]))? == "·It ~b~ ·No | ·Tea.alt.half"
+    assert notation_of(w.index, cells, [KernSlot.cell(TEA_CELL), zwnj, KernSlot.cell(IT_CELL)])? == "·Tea.alt.half | ◊ZWNJ | ·It"
+    assert notation_of(w.index, cells, cell_slots([5, IT_CELL]))? == "period | ·It"
+    assert notation_of(w.index, cells, [zwnj])? == ""
+}
+
+test "one drawing is kept for each pair of facing edges" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    // ·No entered and plain reach their right edges alike, as does ·It, and ·It exiting is drawn a pixel short of its advance.
+    let drawings = JunctionDrawings.new(cells)
+    let kept = drawings.distinct(w.collection, cells, [(NO_IN, TEA_CELL), (NO_CELL, TEA_CELL), (IT_CELL, TEA_CELL), (IT_OUT, TEA_CELL), (IT_OUT, IT_CELL)])?
+    assert kept == [(NO_IN, TEA_CELL), (IT_OUT, TEA_CELL)]
+}
+
+/// The document over what a stand's answers witness, and its summary line.
+priv fn document_of(w: LadderWorld, mut cells: CellSpace, mut stand: Stand) -> (str, str) fails { InventoryFault } {
+    let found = witnesses_of(w, mut cells, mut stand)?
+    let out: str = ""
+    push_inventory(w.inputs(), cells, found, mut out)?
+    (out, inventory_summary(found))
+}
+
+/// A side with no key but its rune, and one cell.
+priv fn whole_side(facing: str, name: str, rune: u64, glyph: u64) -> str {
+    fill(r#"{"facing":"@","name":"@","rune":@,"stance":null,"state":null,"bitmap":null,"mixed":false,"cells":[@]}"#, [facing.clone(), name.clone(), "$rune", "$glyph"])
+}
+
+test "the document is laid out byte for byte" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let stand = full_stand(mut cells)
+    let (document, summary) = document_of(w, mut cells, mut stand)?
+    let sides: Vec<str> = [
+        whole_side("leading", "qsTea", 0, 4), whole_side("leading", "qsNo", 1, 2), whole_side("leading", "qsIt", 2, 0), whole_side("following", "qsTea", 0, 4),
+        whole_side("following", "qsNo", 1, 2), whole_side("following", "qsIt", 2, 0),
+    ]
+    let expected: Vec<str> = [
+        r#"{"format":"ams-kern-inventory/1","stamp":{"tables":"tables-1","manual":"manual-1"},"ink_x":1,"configs":["default","ss10","ss12"],"#,
+        r#""runes":[{"name":"qsTea","label":"·Tea","letters":[58962]},{"name":"qsNo","label":"·No","letters":[58982]},{"name":"qsIt","label":"·It","letters":[58992]},{"name":"qsIt_qsNo","label":"·It+No","letters":[58992,58982]}],"#,
+        r####""glyphs":[{"name":"qsIt.sole","rune":2,"rows":["#"],"y":0,"adv":2},{"name":"qsIt.sole.ex-y0","rune":2,"rows":["# "],"y":0,"adv":3},{"name":"qsNo.loop","rune":1,"rows":["##"],"y":0,"adv":3},{"name":"qsNo.loop.en-y0","rune":1,"rows":["##"],"y":0,"adv":3},{"name":"qsTea.full","rune":0,"rows":["###"],"y":0,"adv":4}],"####,
+        fill(r#""sides":[@],"#, [std.text.join(sides, ",")]),
+        r#""pairs":[{"lead":0,"follow":3,"configs":[1,2],"reach":["ss10"],"members":1,"member":[4,4],"witness":4,"at":0},"#,
+        r#"{"lead":0,"follow":5,"configs":[0,1,2],"reach":["zwnj","ss10"],"members":1,"member":[4,0],"witness":3,"at":0},"#,
+        r#"{"lead":1,"follow":3,"configs":[0],"reach":["word"],"members":1,"member":[2,4],"witness":0,"at":0},"#,
+        r#"{"lead":2,"follow":3,"configs":[1,2],"reach":["ss10"],"members":1,"member":[0,4],"witness":5,"at":0},"#,
+        r#"{"lead":2,"follow":4,"configs":[0],"reach":["word"],"members":1,"member":[0,2],"witness":2,"at":0},"#,
+        r#"{"lead":2,"follow":5,"configs":[1,2],"reach":["ss10"],"members":1,"member":[0,0],"witness":6,"at":0}],"#,
+        r#""joined":[{"lead":2,"lead_stance":"sole","follow":1,"follow_stance":"loop","height":"baseline","configs":[0],"members":1,"member":[1,3],"witness":1,"at":0}],"#,
+        r#""texts":[{"cp":[58982,58962],"config":0,"glyphs":[2,4],"x":[0,3],"gaps":[2],"joins":[null],"zwnj":[],"manual":false,"notation":"·No | ·Tea"},"#,
+        r#"{"cp":[58992,58982],"config":0,"glyphs":[1,3],"x":[0,1],"gaps":[-1],"joins":[0],"zwnj":[],"manual":false,"notation":"·It ~b~ ·No"},"#,
+        r#"{"cp":[58992,58982,58962],"config":0,"glyphs":[0,2,4],"x":[0,2,5],"gaps":[4,2],"joins":[null,null],"zwnj":[],"manual":false,"notation":"·It | ·No | ·Tea"},"#,
+        r#"{"cp":[58962,8204,58992],"config":0,"glyphs":[4,0],"x":[0,4],"gaps":[1],"joins":[null],"zwnj":[0],"manual":false,"notation":"·Tea | ◊ZWNJ | ·It"},"#,
+        r#"{"cp":[58962,58962],"config":1,"glyphs":[4,4],"x":[0,4],"gaps":[0],"joins":[null],"zwnj":[],"manual":false,"notation":"·Tea | ·Tea"},"#,
+        r#"{"cp":[58992,58962],"config":1,"glyphs":[0,4],"x":[0,2],"gaps":[3],"joins":[null],"zwnj":[],"manual":false,"notation":"·It | ·Tea"},"#,
+        r#"{"cp":[58992,58992],"config":1,"glyphs":[0,0],"x":[0,2],"gaps":[5],"joins":[null],"zwnj":[],"manual":false,"notation":"·It | ·It"}],"#,
+        r#""rune_pairs":[{"lead":0,"follow":0,"pairs":[0],"rep":0,"rep_member":[4,4],"joined":[],"manual":[]},{"lead":0,"follow":2,"pairs":[1],"rep":1,"rep_member":[4,0],"joined":[],"manual":[]},"#,
+        r#"{"lead":1,"follow":0,"pairs":[2],"rep":2,"rep_member":[2,4],"joined":[],"manual":[]},{"lead":2,"follow":0,"pairs":[3],"rep":3,"rep_member":[0,4],"joined":[],"manual":[]},"#,
+        r#"{"lead":2,"follow":1,"pairs":[4],"rep":4,"rep_member":[0,2],"joined":[0],"manual":[]},{"lead":2,"follow":2,"pairs":[5],"rep":5,"rep_member":[0,0],"joined":[],"manual":[]}]}"#,
+        "\n",
+    ]
+    assert document == std.text.join(expected, "")
+    assert summary == r#"{"texts":7,"pairs":6,"settled":13,"sources":{"context":1,"letters":1,"ss10":3,"zwnj":1}}"#
+}
+
+test "a rune pair names its Manual texts and takes its one pair as representative" {
+    let w = plain_world([[IT_POINT, NO_POINT, TEA_POINT], [NO_POINT, TEA_POINT]])?
+    let cells = w.cells()
+    let stand = stand_of([("", [IT_POINT, NO_POINT, TEA_POINT], cell_slots([IT_CELL, NO_CELL, TEA_CELL])), ("", [NO_POINT, TEA_POINT], cell_slots([NO_CELL, TEA_CELL]))])
+    let (document, _) = document_of(w, mut cells, mut stand)?
+    assert document.contains(r#"{"lead":1,"follow":0,"pairs":[2],"rep":2,"rep_member":[2,4],"joined":[],"manual":[0,1]}"#)
+    assert document.contains(r#"{"lead":2,"follow":1,"pairs":[4],"rep":4,"rep_member":[0,2],"joined":[0],"manual":[1]}"#)
+    assert document.contains(r#"{"lead":0,"follow":0,"pairs":[0],"rep":0,"rep_member":[4,4],"joined":[],"manual":[]}"#)
+    assert document.contains(r#""texts":[{"cp":[58982,58962],"config":0,"glyphs":[2,4],"x":[0,3],"gaps":[2],"joins":[null],"zwnj":[],"manual":true,"#)
+}
+
+test "what only a combination reaches names the one its witness settles under" {
+    let w = every_set_world()?
+    let cells = w.cells()
+    let stand = combination_stand()
+    let (document, _) = document_of(w, mut cells, mut stand)?
+    assert !document.contains(EVERY_SET)
+    assert document.contains(r#""configs":["default","ss10","ss12","ss05","ss03+ss05"]"#)
+    assert document.contains(r#"{"lead":2,"follow":4,"configs":[4],"reach":["word"],"#)
+    assert document.contains(r#""height":"baseline","configs":[3],"#)
+    assert document.contains(r#"{"lead":1,"follow":3,"configs":[0],"reach":["word"],"#)
+    assert document.contains(r#"{"cp":[58992,58982,58962],"config":4,"#)
+
+    // With no witness it names none.
+    let nothing = stand_of([])
+    let (bare, _) = document_of(w, mut cells, mut nothing)?
+    assert !bare.contains(EVERY_SET)
+    assert bare.contains(r#""configs":["default","ss10","ss12"]"#)
+    assert bare.contains(r#"{"lead":2,"follow":4,"configs":[],"reach":["word"],"members":1,"member":[0,2],"witness":null,"at":null}"#)
+}

@@ -1,0 +1,85 @@
+// The writing of a table's file: when it is left alone, what takes its place, and what is written through.
+namespace ams_kernel
+
+/// What a table's write says when it cannot go on.
+priv fn write_refusal(path: str, text: str) -> str needs { std.sys.Fs } {
+    let tried = try write_table(path, text)
+    match tried {
+        .Ok(done) => { assert false },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a table whose text has not changed keeps its file, and any other text is written" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-table")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settlement-default.tsv"
+        write_table(path, "rule one\n")?
+        let written = std.sys.Fs.stat(path)?
+        // Whoever may read the files beside it may read the table.
+        let beside = "${dir.path()}/beside"
+        let ports = Ports.new()
+        defer Ports.close(move ports)
+        Ports.create(mut ports, beside)?
+        assert written.mode == std.sys.Fs.stat(beside)?.mode
+        write_table(path, "rule one\n")?
+        assert std.sys.Fs.stat(path)? == written
+        // The length alone says nothing.
+        write_table(path, "rule two\n")?
+        assert std.sys.Fs.read_text(path)? == "rule two\n" && std.sys.Fs.stat(path)?.inode != written.inode
+        write_table(path, "")?
+        assert std.sys.Fs.read_text(path)? == ""
+    }
+}
+
+test "a changed table is a new file under the old name, whatever stands at its staging name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-staging")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/settlement-default.tsv"
+        let staging = "$path.partial"
+        let other = "${dir.path()}/other"
+        std.sys.write_text(other, "kept\n")?
+        write_table(path, "rule one\n")?
+        assert !std.sys.Fs.exists(staging)?
+        let held = "${dir.path()}/held"
+        std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str(held))?
+        // What a killed write leaves is taken away, whether or not the table changes.
+        for text in ["rule one\n", "rule two\n"] {
+            std.sys.write_text(staging, "rule t")?
+            write_table(path, text)?
+            assert std.sys.Fs.read_text(path)? == text && !std.sys.Fs.exists(staging)?
+        }
+        std.sys.Fs.symlink(other, staging)?
+        write_table(path, "rule three\n")?
+        assert std.sys.Fs.read_text(path)? == "rule three\n" && std.sys.Fs.read_text(other)? == "kept\n"
+        assert std.sys.Fs.lstat(path)?.kind == .File
+        assert std.sys.Fs.read_text(held)? == "rule one\n"
+        // Where nothing can be staged, the table stays as it was.
+        std.sys.Fs.make_dir_all(staging)?
+        assert write_refusal(path, "rule four\n") == "$staging: Operation not permitted (os error 1)" && std.sys.Fs.read_text(path)? == "rule three\n"
+        assert write_refusal(path, "rule three\n") == "$staging: Operation not permitted (os error 1)" && std.sys.Fs.exists(staging)?
+    }
+}
+
+test "a path that is no regular file is written to and stays what it is" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-link")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let link = "${dir.path()}/joins-default.tsv"
+        std.sys.Fs.symlink("/dev/null", link)?
+        write_table(link, "join\n")?
+        assert std.sys.Fs.lstat(link)?.kind == .Symlink && !std.sys.Fs.exists("$link.partial")?
+        let target = "${dir.path()}/target"
+        let through = "${dir.path()}/through.tsv"
+        std.sys.write_text(target, "old\n")?
+        std.sys.Fs.symlink(target, through)?
+        write_table(through, "new\n")?
+        assert std.sys.Fs.lstat(through)?.kind == .Symlink && std.sys.Fs.read_text(target)? == "new\n"
+        let occupied = "${dir.path()}/occupied"
+        std.sys.Fs.make_dir_all(occupied)?
+        assert write_refusal(occupied, "rule\n").starts_with("$occupied: ") && !std.sys.Fs.exists("$occupied.partial")?
+        assert write_refusal("${dir.path()}/missing/settlement.tsv", "rule\n").starts_with("${dir.path()}/missing/settlement.tsv")
+    }
+}

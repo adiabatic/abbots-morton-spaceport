@@ -1,0 +1,13 @@
+// How configurations spell each other's letters, over a small spec.
+namespace ams_kernel
+
+test "a configuration's plain name for a letter a set changes is a tag in another's labels" {
+    let index = mini_index()
+    let .Some(set) = index.sym_of("ss03") else { assert false }
+    let s = Spellings.new(index, [Configuration { token: DEFAULT_CONFIG, features: [] }, Configuration { token: "ss03", features: [set] }])
+    let cases: Vec<(u64, u64, str, str)> = [
+        (0, 1, "qsMay", "qsMay@"), (1, 0, "qsMay", "qsMay@ss03"), (1, 0, "qsMay.noentry", "qsMay.noentry@ss03"), (1, 0, "qsMay@", "qsMay"),
+        (0, 0, "qsMay", "qsMay"), (1, 0, "qsPea", "qsPea"), (1, 0, "qsMay.bare", "qsMay.bare"), (0, 1, "x@y", "x@y"),
+    ]
+    for case in cases { assert s.translate(case.0, case.1, case.2) == case.3 }
+}

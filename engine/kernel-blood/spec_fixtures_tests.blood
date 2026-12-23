@@ -1,0 +1,209 @@
+// Small specs for the tests, written as the dumps the parser reads: each record is the text of one object with every field its form declares, and a test names only the fields it cares about.
+namespace ams_kernel
+
+priv const EMPTY_WHEN: str = "{\"left\":null,\"right\":null,\"self_entry\":null,\"self_exit\":null,\"word\":null,\"feature\":null}"
+priv const EMPTY_POLICY: str = "{\"order\":[],\"refuse\":[],\"prefer\":[],\"extend\":[],\"contract\":[],\"resolve\":[],\"groups\":{}}"
+priv const EMPTY_SURFACE: str = "{\"entries\":{},\"exits\":{},\"pairings\":{\"never\":[],\"only\":null},\"cells\":[],\"unlocks\":[],\"require\":[]}"
+priv const EMPTY_BITMAP: str = "{\"rows\":[],\"y_offset\":0}"
+
+/// A JSON object of the declared fields, each with the value `given` has for it or else its own. A name no field has traps, so a misspelled one is not passed over.
+priv fn object(declared: [(str, str)], given: [(str, str)]) -> str {
+    for item in given {
+        let known = false
+        for field in declared { if field.0 == item.0 { known = true } }
+        assert known
+    }
+    let fields: Vec<(str, str)> = []
+    for field in declared {
+        let value = field.1.clone()
+        for item in given { if item.0 == field.0 { value = item.1.clone() } }
+        fields.push((field.0.clone(), value))
+    }
+    mapping(fields)
+}
+
+/// A JSON object of these keys and values.
+pub fn mapping(entries: [(str, str)]) -> str {
+    let out = "{"
+    for at in 0..entries.len() {
+        if at > 0 { out.push(",") }
+        out.push("\"")
+        out.push(entries[at].0)
+        out.push("\":")
+        out.push(entries[at].1)
+    }
+    out.push("}")
+    out
+}
+
+/// A JSON array of strings.
+pub fn name_list(items: [str]) -> str {
+    let out = "["
+    for at in 0..items.len() {
+        if at > 0 { out.push(",") }
+        push_json_str(mut out, items[at])
+    }
+    out.push("]")
+    out
+}
+
+pub fn condition_json(given: [(str, str)]) -> str {
+    object([("family", "[]"), ("klass", "[]"), ("stance", "[]"), ("joined_at", "null"), ("stroke", "null"), ("is_token", "null"), ("except_", "[]"), ("then", "null")], given)
+}
+
+pub fn when_json(given: [(str, str)]) -> str {
+    object([("left", "null"), ("right", "null"), ("self_entry", "null"), ("self_exit", "null"), ("word", "null"), ("feature", "null")], given)
+}
+
+pub fn record_json(given: [(str, str)]) -> str {
+    object(
+        [
+            ("kind", "\"extend\""), ("when", EMPTY_WHEN), ("id", "null"), ("stance", "null"), ("entry", "null"), ("exit", "null"), ("cell", "null"), ("over", "null"),
+            ("mode", "null"), ("by", "null"), ("ok", "null"), ("bind", "null"), ("trim", "null"), ("split", "null"), ("against", "null"), ("pick", "null"), ("why", "null"),
+            ("provenance", "null"),
+        ],
+        given,
+    )
+}
+
+pub fn policy_json(given: [(str, str)]) -> str {
+    object([("order", "[]"), ("refuse", "[]"), ("prefer", "[]"), ("extend", "[]"), ("contract", "[]"), ("resolve", "[]"), ("groups", "{}")], given)
+}
+
+/// One surface row at a height, as the entry of a mapping.
+pub fn row_json(height: str, given: [(str, str)]) -> (str, str) {
+    let all: Vec<(str, str)> = [("height", json_str(height))]
+    for item in given { all.push(item.clone()) }
+    let row = object(
+        [
+            ("height", "null"), ("x", "0"), ("stroke", "null"), ("joined", "null"), ("joined_x", "null"), ("unjoined", "null"), ("stub", "null"), ("scope", "[]"),
+            ("selectable", "true"), ("ink_y", "null"), ("x_off_convention", "false"), ("provenance", "null"),
+        ],
+        all,
+    )
+    (height.clone(), row)
+}
+
+/// One stance, as the entry of a mapping, with these fields of its surface and these sibling bitmaps.
+pub fn stance_json(name: str, surface: [(str, str)], bitmaps: [str]) -> (str, str) {
+    let drawn: Vec<(str, str)> = []
+    for bitmap in bitmaps { drawn.push((bitmap.clone(), EMPTY_BITMAP)) }
+    let faces = object(
+        [("entries", "{}"), ("exits", "{}"), ("pairings", "{\"never\":[],\"only\":null}"), ("cells", "[]"), ("unlocks", "[]"), ("require", "[]")],
+        surface,
+    )
+    let stance = object(
+        [("name", "null"), ("motion", "\"flat\""), ("traits", "[]"), ("bitmap", EMPTY_BITMAP), ("bitmaps", "{}"), ("surface", EMPTY_SURFACE)],
+        [("name", json_str(name)), ("surface", faces), ("bitmaps", mapping(drawn))],
+    )
+    (name.clone(), stance)
+}
+
+/// One rune, as the entry of a mapping.
+pub fn rune_json(name: str, stances: [(str, str)], given: [(str, str)]) -> (str, str) {
+    let all: Vec<(str, str)> = [("name", json_str(name)), ("stances", mapping(stances))]
+    for item in given { all.push(item.clone()) }
+    let rune = object(
+        [("name", "null"), ("codepoint", "null"), ("sequence", "null"), ("ductus", "{}"), ("notes", "null"), ("mono", "null"), ("stances", "{}"), ("policy", EMPTY_POLICY)],
+        all,
+    )
+    (name.clone(), rune)
+}
+
+/// The dump of some runes over a registry of four letters, the two heights, and the boundary tokens named here. `families` are more registered families, as entries.
+pub fn dump_json(runes: [(str, str)], namer_dot: bool, families: [(str, str)]) -> str {
+    let boundaries: Vec<(str, str)> = [("space", "{\"codepoint\":32,\"splits_runs\":true}"), ("zwnj", "{\"codepoint\":8204,\"splits_runs\":false}")]
+    if namer_dot { boundaries.push(("namer-dot", "{\"codepoint\":183,\"splits_runs\":false}")) }
+    let registered: Vec<(str, str)> = [
+        ("qsPea", "{\"codepoint\":58960,\"sequence\":null}"), ("qsTea", "{\"codepoint\":58962,\"sequence\":null}"),
+        ("qsMay", "{\"codepoint\":58981,\"sequence\":null}"), ("qsIt", "{\"codepoint\":58992,\"sequence\":null}"),
+    ]
+    for entry in families { registered.push(entry.clone()) }
+    let registry = mapping([
+        ("heights", "{\"baseline\":0,\"x-height\":5}"), ("boundary_tokens", mapping(boundaries)),
+        ("features", "{\"ss03\":{\"kind\":\"capability\",\"description\":\"\",\"overlay\":null}}"), ("interactions", "[]"), ("predicate_classes", "{}"),
+        ("families", mapping(registered)),
+    ])
+    mapping([("format", "\"ams-spec/1\""), ("runes", mapping(runes)), ("registry", registry)])
+}
+
+/// The index of a dump.
+pub fn index_of_dump(text: str) -> Index {
+    let spec = parse_spec(text) catch { IngestError { message } => {
+        dbg(message.clone())
+        assert false
+    } }
+    Index.new(move spec)
+}
+
+/// Four letters, two boundaries and no ligature. ·Pea enters at the baseline and exits at the x-height. ·Tea has two stances with an order between them, and refuses its non-joining cells. ·May can be entered only under `ss03`. ·It has no side at all.
+pub fn mini_index() -> Index {
+    let pea = rune_json("qsPea", [stance_json("half", [("entries", mapping([row_json("baseline", [])])), ("exits", mapping([row_json("x-height", [])]))], [])], [])
+    let half = stance_json(
+        "half",
+        [
+            ("entries", mapping([row_json("baseline", [("stroke", "\"horizontal\"")]), row_json("x-height", [("stroke", "\"rising\""), ("selectable", "false")])])),
+            ("exits", mapping([row_json("x-height", []), row_json("baseline", [("unjoined", "\"pulled-back\"")])])),
+        ],
+        ["pulled-back"],
+    )
+    let refusal = record_json([("kind", "\"refuse\""), ("provenance", "[\"qsTea.yaml\",\"policy.refuse[0]\"]")])
+    let tea = rune_json("qsTea", [half, stance_json("full", [], [])], [("policy", policy_json([("order", "[\"ghost\",\"full\"]"), ("refuse", "[$refusal]")]))])
+    let unlock = "{\"feature\":\"ss03\",\"entry\":\"x-height\",\"exit\":null,\"pairing\":null,\"when\":null,\"why\":null,\"provenance\":[\"qsMay.yaml\",\"stances.alt.unlocks[0]\"]}"
+    let alt = stance_json("alt", [("entries", mapping([row_json("x-height", [("selectable", "false")])])), ("unlocks", "[$unlock]")], [])
+    let may = rune_json("qsMay", [stance_json("bare", [("exits", mapping([row_json("baseline", [])]))], []), alt], [])
+    let it = rune_json("qsIt", [stance_json("solo", [], [])], [])
+    index_of_dump(dump_json([pea, tea, may, it], false, []))
+}
+
+/// The token of a letter the fixture models.
+pub fn letter_named(index: Index, name: str) -> Token {
+    let .Some(found) = index.sym_of(name) else { assert false }
+    let .Some(token) = index.letter(found) else { assert false }
+    token
+}
+
+/// Every text of length one through `longest` over some symbols, by length and then position by position.
+pub fn texts_to(symbols: Vec<Token>, longest: u64) -> Vec<Vec<Token>> {
+    let out: Vec<Vec<Token>> = []
+    let before: Vec<Vec<Token>> = [[]]
+    for _ in 0..longest {
+        let grown: Vec<Vec<Token>> = []
+        for text in before {
+            for symbol in symbols {
+                let next = text.clone()
+                next.push(symbol)
+                grown.push(next)
+            }
+        }
+        for text in grown { out.push(text.clone()) }
+        before = grown
+    }
+    out
+}
+
+/// The settled records of the last text a walk settled.
+pub fn stream_of(w: Walk) -> Vec<Settled> {
+    let out: Vec<Settled> = []
+    for id in w.stream { if id != 0 { out.push(w.settled(id)) } }
+    out
+}
+
+/// A table with one rule for each window the texts up to a length hold, which answers every one of them as the engine does.
+pub fn table_of_every_window(index: Index, longest: u64) -> RuleTable {
+    let w = Walk.new(index, [], PLAIN_MODES)
+    let formed: Vec<Token> = []
+    let rules: Vec<Rule> = []
+    let symbols = alphabet(index) catch { WalkError { .. } => { assert false } }
+    for raw in texts_to(symbols, longest) {
+        w.walk_text(index, raw, mut formed) catch { WalkError { .. } => { assert false } }
+        let fresh = w.fresh.clone()
+        for window in fresh {
+            let labels = w.window_labels(index, window.key)
+            let slots: Vec<RuleSlot> = []
+            for at in 1..6 { slots.push(RuleSlot { constrained: true, members: [labels[at]] }) }
+            rules.push(Rule { input: labels[0], slots, outcome: w.id_labels[window.id.to_u64()], provenance: [], joint: false })
+        }
+    }
+    RuleTable { labels: std.mem.replace(mut w.labels, LabelPool.new()), rules }
+}

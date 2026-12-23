@@ -1,0 +1,175 @@
+// What the kern stage's tests share: a small spec, and kern requests over it in the form `kernel_io` writes.
+//
+// The spec has ·It (one stance, `sole`), ·No (`loop` and `flipped`), ·Tea (`full` and `half`) and the ligature `qsIt_qsNo` (`joined`), the boundary tokens, two isolated overlays, `ss12` and `ss10` in that order, and the class `shorts`, which holds ·It.
+namespace ams_kernel
+
+/// A template with each `@` replaced by the next part.
+priv fn fill(template: str, parts: Vec<str>) -> str {
+    let out: str = ""
+    let next: u64 = 0
+    for i in 0..template.len() {
+        if template.byte(i) == '@' {
+            out.push(parts[next])
+            next += 1
+        } else {
+            out.push(template[i..i + 1])
+        }
+    }
+    out
+}
+
+/// A name in quotes, or `null` for an empty one.
+priv fn quoted(name: str) -> str { if name.is_empty() { "null" } else { json_str(name) } }
+
+/// Some names as a JSON array.
+priv fn kern_name_list(names: Vec<str>) -> str {
+    let out: str = ""
+    push_json_strs(mut out, names)
+    out
+}
+
+/// The spec's runes in order.
+priv const KERN_RUNES: [str; 4] = ["qsIt", "qsNo", "qsTea", "qsIt_qsNo"]
+
+priv fn kern_rune_json(name: str, codepoint: str, sequence: str, stances: Vec<str>) -> str {
+    let drawn: Vec<str> = []
+    for stance in stances {
+        drawn.push(fill(r#""@":{"name":"@","motion":"stroke","traits":[],"bitmap":{"rows":[],"y_offset":0},"bitmaps":{},"surface":{"entries":{},"exits":{},"pairings":{"never":[],"only":null},"cells":[],"unlocks":[],"require":[]}}"#, [stance.clone(), stance.clone()]))
+    }
+    fill(r#""@":{"name":"@","codepoint":@,"sequence":@,"ductus":{},"notes":null,"mono":null,"stances":{@},"policy":{"order":[],"refuse":[],"prefer":[],"extend":[],"contract":[],"resolve":[],"groups":{"mine":["qsTea"]}}}"#, [name.clone(), name.clone(), codepoint.clone(), sequence.clone(), std.text.join(drawn, ",")])
+}
+
+priv fn point_json(typed: bool, text: str) -> str { if typed { text.clone() } else { "null" } }
+
+/// The spec's dump. With `typed` false no rune has a code point, so no letter settles beside a boundary.
+priv fn kern_dump(typed: bool) -> str {
+    let runes: Vec<str> = [
+        kern_rune_json("qsIt", point_json(typed, "58992"), "null", ["sole"]), kern_rune_json("qsNo", point_json(typed, "58982"), "null", ["loop", "flipped"]),
+        kern_rune_json("qsTea", point_json(typed, "58962"), "null", ["full", "half"]), kern_rune_json("qsIt_qsNo", "null", r#"["qsIt","qsNo"]"#, ["joined"]),
+    ]
+    fill(r#"{"format":"ams-spec/1","runes":{@},"registry":{"heights":{"baseline":0,"x-height":5},"boundary_tokens":{"space":{"codepoint":32,"splits_runs":true},"zwnj":{"codepoint":8204,"splits_runs":false},"namer-dot":{"codepoint":183,"splits_runs":false}},"features":{"ss03":{"kind":"capability","description":"","overlay":null},"ss12":{"kind":"taste","description":"","overlay":"isolated"},"ss10":{"kind":"taste","description":"","overlay":"isolated"}},"interactions":[],"predicate_classes":{"shorts":["qsIt"]},"families":{"qsIt":{"codepoint":58992,"sequence":null},"qsNo":{"codepoint":58982,"sequence":null}}}}"#, [std.text.join(runes, ",")])
+}
+
+priv fn kern_index(typed: bool) -> Index fails { IngestError } { Index.new(parse_spec(kern_dump(typed))?) }
+
+/// A glyph record of some rows.
+priv fn drawn_json(name: str, rows: Vec<str>) -> str {
+    fill(r#"{"name":"@","bitmap":@,"y_offset":0,"entry":null,"exit":null,"entry_curs_only":null,"advance_width":null,"exit_ink_y":null,"convention_exempt":[],"safety_checks":[],"provenance":""}"#, [name.clone(), kern_name_list(rows)])
+}
+
+/// A cell entry with its adjustments and rows, its record named `label`.
+priv fn drawn_cell(rune: str, stance: str, entry: str, exit: str, adjustments: Vec<str>, rows: Vec<str>, label: str) -> str {
+    fill(r#"{"cell":["@","@",@,@,@],"record":@}"#, [rune.clone(), stance.clone(), quoted(entry), quoted(exit), kern_name_list(adjustments), drawn_json(label, rows)])
+}
+
+/// A cell entry with no adjustments and one pixel of ink.
+priv fn plain_cell(rune: str, stance: str, entry: str, exit: str, label: str) -> str { drawn_cell(rune, stance, entry, exit, [], ["#"], label) }
+
+/// An own-side key among `key=value;` entries, as JSON.
+priv fn own_json(own: str, key: str) -> str {
+    let .Some(parts) = split_once(own, "$key=") else { return "null" }
+    quoted(if split_once(parts.1, ";") is .Some(rest) { rest.0.clone() } else { parts.1.clone() })
+}
+
+/// A record of `rune` with some fields of its `right` and its own-side keys given, `kern[at]` its path.
+priv fn kern_record_json(rune: str, right: str, by: i64, own: str, at: u64) -> str {
+    let follower: str = ""
+    for (key, empty) in [("family", "[]"), ("klass", "null"), ("stance", "null"), ("exit", "null"), ("bitmap", "null"), ("except_", "[]"), ("glyph", "[]")] {
+        if !follower.is_empty() { follower.push(",") }
+        follower.push(json_str(key))
+        follower.push(":")
+        let given = split_once(right, "$key=")
+        if given is .Some(parts) {
+            let value = parts.1.clone()
+            follower.push(if split_once(value, ";") is .Some(rest) { rest.0.clone() } else { value })
+        } else {
+            follower.push(empty)
+        }
+    }
+    fill(r#"{"rune":"@","right":{@},"by":@,"stance":@,"entry":@,"bitmap":@,"why":null,"provenance":["@.yaml","kern[@]"]}"#, [rune.clone(), follower, "$by", own_json(own, "stance"), own_json(own, "entry"), own_json(own, "bitmap"), rune.clone(), "$at"])
+}
+
+/// A request under construction: the blocks by rune, the kern glyphs, the groups, the cells, the tables and the ss10 copies, each entry JSON, and the inventory section.
+struct KernSketch {
+    narrowed: bool,
+    blocks: Vec<(str, Vec<str>, str)>,
+    marks: Vec<(str, Vec<str>)>,
+    groups: Vec<(str, Vec<str>, Vec<str>)>,
+    cells: Vec<str>,
+    realized: Vec<str>,
+    /// Each configuration, its rows as `left right junction`, and its beside object.
+    tables: Vec<(str, Vec<str>, str)>,
+    copies: Vec<(str, u64)>,
+    inventory: str,
+}
+
+priv fn kern_sketch(cells: Vec<str>) -> KernSketch {
+    KernSketch { narrowed: false, blocks: [], marks: [], groups: [], cells: cells.clone(), realized: [], tables: [("default", [], "null")], copies: [], inventory: "null" }
+}
+
+/// The sketch's request as text.
+fn KernSketch.text(sketch: KernSketch) -> str {
+    let runes: Vec<str> = []
+    for name in KERN_RUNES {
+        let records: Vec<str> = []
+        let inherits: str = "{}"
+        for i in 0..sketch.blocks.len() {
+            if sketch.blocks[i].0 != name { continue }
+            records = sketch.blocks[i].1.clone()
+            inherits = sketch.blocks[i].2.clone()
+        }
+        runes.push(fill(r#""@":{"records":[@],"inherits":@}"#, [name.clone(), std.text.join(records, ","), inherits]))
+    }
+    let marks: Vec<str> = []
+    for i in 0..sketch.marks.len() {
+        let name = sketch.marks[i].0.clone()
+        marks.push(fill(r#""@":{"name":"@","record":@,"kern":{"records":[@],"inherits":{}}}"#, [name.clone(), name.clone(), drawn_json(name, ["#"]), std.text.join(sketch.marks[i].1, ",")]))
+    }
+    let groups: Vec<str> = []
+    for i in 0..sketch.groups.len() {
+        let name = sketch.groups[i].0.clone()
+        groups.push(fill(r#""@":{"name":"@","glyphs":@,"kern":{"records":[@],"inherits":{}}}"#, [name.clone(), name.clone(), kern_name_list(sketch.groups[i].1), std.text.join(sketch.groups[i].2, ",")]))
+    }
+    let tables: Vec<str> = []
+    for i in 0..sketch.tables.len() { tables.push(fill(r#"{"config":"@","joins":"joins-@.tsv","beside":@}"#, [sketch.tables[i].0.clone(), sketch.tables[i].0.clone(), sketch.tables[i].2.clone()])) }
+    let copies: Vec<str> = []
+    for i in 0..sketch.copies.len() { copies.push("[\"${sketch.copies[i].0}\",${sketch.copies[i].1}]") }
+    fill(r#"{"format":"ams-kern-request/1","kern":{"narrowed":@,"runes":{@},"kern_glyphs":{@},"kern_groups":{@}},"cells":[@],"realized":[@],"tables":[@],"ss10":[@],"inventory":@}"#, [
+        "${sketch.narrowed}", std.text.join(runes, ","), std.text.join(marks, ","), std.text.join(groups, ","), std.text.join(sketch.cells, ","),
+        std.text.join(sketch.realized, ","), std.text.join(tables, ","), std.text.join(copies, ","), sketch.inventory.clone(),
+    ])
+}
+
+/// The collection over the sketch's request and join rows.
+fn KernSketch.collection(sketch: KernSketch, index: Index) -> Collection fails { KernFault } {
+    let request = parse_kern_request(sketch.text()) catch { IngestError { message } => fail KernFault { message } }
+    let joins: Vec<KernJoins> = []
+    for i in 0..sketch.tables.len() {
+        let rows: Vec<JoinRow> = []
+        for row in sketch.tables[i].1 {
+            let fields = split_once(row, " ") ?? ("", "")
+            let rest = split_once(fields.1, " ") ?? ("", "")
+            rows.push(JoinRow { left: fields.0.clone(), right: rest.0.clone(), junction: rest.1.clone(), extension: 0 })
+        }
+        joins.push(KernJoins.of(mut request.symbols, JoinTable { config: sketch.tables[i].0.clone(), rows }))
+    }
+    Collection.new(index, move request, move joins)?
+}
+
+/// A beside object, its lists in `BESIDE_KEYS` order.
+priv fn beside_json(lists: Vec<Vec<str>>) -> str {
+    let fields: Vec<str> = []
+    for i in 0..BESIDE_KEYS.len() { fields.push("\"${BESIDE_KEYS[i]}\":${kern_name_list(lists[i])}") }
+    fill("{@}", [std.text.join(fields, ",")])
+}
+
+/// Breaks as text: each pair's cells and its configurations, `0-4:0,1`.
+priv fn breaks_text(breaks: Breaks) -> str {
+    let out: Vec<str> = []
+    for i in 0..breaks.len() {
+        let configs: Vec<str> = []
+        for config in breaks.configs(i) { configs.push("$config") }
+        out.push("${breaks.pairs[i].0}-${breaks.pairs[i].1}:${std.text.join(configs, ",")}")
+    }
+    std.text.join(out, " ")
+}

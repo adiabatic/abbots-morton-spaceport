@@ -1,0 +1,502 @@
+// Tests of the inventory's settlers and its witness search, over a small world of five cells.
+//
+// The world has the spec of kern_fixtures_tests.blood, one table, `default`, and the ss10 copies of ·It and ·Tea. The table joins ·It to ·No and breaks between ·No and ·Tea and between ·It and ·No, and its head lists ·Tea before a ZWNJ and ·It after one.
+namespace ams_kernel
+
+priv const IT_POINT: u32 = 0xE670
+priv const NO_POINT: u32 = 0xE666
+priv const TEA_POINT: u32 = 0xE652
+
+/// ·It with no live side.
+priv const IT_CELL: u32 = 0
+/// ·It exiting at the baseline, its exit anchor at x 1, drawn with a blank column after its ink, so that its leading edge is not the other cells'.
+priv const IT_OUT: u32 = 1
+/// ·No entered at the baseline, its entry anchor at x 0.
+priv const NO_IN: u32 = 2
+/// ·No with no live side.
+priv const NO_CELL: u32 = 3
+/// ·Tea with no live side.
+priv const TEA_CELL: u32 = 4
+
+/// The world's facing pairs, in the resolution's order.
+priv const TEA_TEA: u64 = 0
+priv const TEA_IT: u64 = 1
+priv const NO_TEA: u64 = 2
+priv const IT_TEA: u64 = 3
+priv const IT_NO: u64 = 4
+priv const IT_IT: u64 = 5
+
+priv const WORLD_ROWS: [str; 3] = ["qsIt.sole.ex-y0 qsNo.loop.en-y0 baseline", "qsNo.loop qsTea.full break", "qsIt.sole qsNo.loop break"]
+
+/// Everything a search reads, over one request.
+struct LadderWorld {
+    index: Index,
+    collection: Collection,
+    breaks: Breaks,
+    reached: ReachedBreaks,
+    resolution: Resolution,
+}
+
+/// The request's sketch, with kern glyphs, each with its code point, and the Manual's words.
+priv fn world_sketch(marks: Vec<(str, u32)>, words: Vec<Vec<u32>>) -> KernSketch {
+    let exiting = swapped(drawn_cell("qsIt", "sole", "", "baseline", [], ["# "], "qsIt.sole.ex-y0"), "\"exit\":null", "\"exit\":[1,0]")
+    let entered = swapped(drawn_cell("qsNo", "loop", "baseline", "", [], ["##"], "qsNo.loop.en-y0"), "\"entry\":null", "\"entry\":[0,0]")
+    let sketch = kern_sketch([plain_cell("qsIt", "sole", "", "", "qsIt.sole"), exiting, entered, drawn_cell("qsNo", "loop", "", "", [], ["##"], "qsNo.loop"), drawn_cell("qsTea", "full", "", "", [], ["###"], "qsTea.full")])
+    let tea: Vec<str> = ["qsTea.full"]
+    let it: Vec<str> = ["qsIt.sole"]
+    sketch.tables = [("default", WORLD_ROWS.to_vec(), beside_json([tea.clone(), it.clone(), tea.clone(), it.clone(), tea.clone(), it.clone()]))]
+    sketch.copies = [("qsIt.ss10", 0), ("qsTea.ss10", 4)]
+    let typed: Vec<(str, str)> = []
+    for i in 0..marks.len() {
+        sketch.marks.push((marks[i].0.clone(), []))
+        typed.push((marks[i].0.clone(), "${marks[i].1}"))
+    }
+    let lists: Vec<str> = []
+    for word in words { lists.push(points_json(word)) }
+    sketch.inventory = fill(r#"{"words":[@],"marks":@,"stamp":{"tables":"tables-1","manual":"manual-1"}}"#, [std.text.join(lists, ","), mapping(typed)])
+    sketch
+}
+
+priv fn points_json(points: [u32]) -> str {
+    let out: Vec<str> = []
+    for point in points { out.push("$point") }
+    "[${std.text.join(out, ",")}]"
+}
+
+priv fn world_over(dump: str, sketch: KernSketch) -> LadderWorld fails { KernFault } {
+    let index = index_of_dump(dump)
+    let collection = sketch.collection(index)?
+    let breaks = collection.collect()?
+    let reached = collection.collect_reaches()?
+    let outcome = resolve_breaks(index, collection, breaks)?
+    let .Resolved(resolution) = outcome else { assert false }
+    LadderWorld { index, collection, breaks, reached, resolution }
+}
+
+/// The world with no kern glyph.
+priv fn plain_world(words: Vec<Vec<u32>>) -> LadderWorld fails { KernFault } { world_over(kern_dump(true), world_sketch([], words))? }
+
+/// The plain world where `ss05` changes ·It and `ss03` changes ·Tea, with the table `every-set` beside `default`'s. The table holds what `default`'s does and, as no configuration does, the ·It·No join and the break between the two.
+priv fn every_set_world() -> LadderWorld fails { KernFault } { world_over(every_set_dump(), every_set_sketch())? }
+
+priv fn every_set_sketch() -> KernSketch {
+    let sketch = world_sketch([], [])
+    sketch.tables.push((EVERY_SET, WORLD_ROWS.to_vec(), sketch.tables[0].2.clone()))
+    sketch.tables[0].1 = [WORLD_ROWS[1]]
+    sketch
+}
+
+priv fn every_set_dump() -> str {
+    let dump = kern_dump(true)
+    for (stance, set) in [("sole", "ss05"), ("full", "ss03")] {
+        let .Some(parts) = split_once(dump, "\"name\":\"$stance\"") else { assert false }
+        let unlock = fill(r#""unlocks":[{"feature":"@","entry":null,"exit":null,"pairing":null,"when":null,"why":null,"provenance":["runes.yaml","unlocks"]}]"#, [set.clone()])
+        dump = std.text.join([parts.0.clone(), swapped(parts.1, "\"unlocks\":[]", unlock)], "\"name\":\"$stance\"")
+    }
+    dump
+}
+
+fn LadderWorld.inputs(w: LadderWorld) -> LadderInputs from { w } {
+    LadderInputs { index: w.index, collection: w.collection, breaks: w.breaks, reached: w.reached, resolution: w.resolution }
+}
+
+fn LadderWorld.cells(w: LadderWorld) -> CellSpace { CellSpace.new(w.collection.request, w.resolution.cells) }
+
+/// A stand-in for the kernel. It answers the texts it lists, each under one configuration or, for an empty name, under every one, and then any text whose code points it names, each with its slot. It refuses every other text, and keeps the batches it is asked.
+struct Stand {
+    answers: Vec<(str, Vec<u32>, Vec<KernSlot>)>,
+    letters: Vec<(u32, KernSlot)>,
+    asked: Vec<(str, Vec<Vec<u32>>)>,
+}
+
+priv fn stand_of(answers: Vec<(str, Vec<u32>, Vec<KernSlot>)>) -> Stand { Stand { answers: answers.clone(), letters: [], asked: [] } }
+
+priv fn Stand.answer(s: Stand, config: str, text: [u32]) -> Option<Vec<KernSlot>> {
+    for i in 0..s.answers.len() {
+        if (s.answers[i].0.is_empty() || s.answers[i].0 == config) && s.answers[i].1 == text.to_vec() { return .Some(s.answers[i].2.clone()) }
+    }
+    if s.letters.is_empty() { return .None }
+    let out: Vec<KernSlot> = []
+    for point in text { for (named, slot) in s.letters { if named == point { out.push(slot) } } }
+    if out.len() == text.len() { .Some(out) } else { .None }
+}
+
+impl Settle for Stand {
+    fn settle(mut s: Stand, index: Index, mut cells: CellSpace, texts: KernTexts, config: str, mut out: KernAnswers) fails { KernFault } {
+        let batch: Vec<Vec<u32>> = []
+        for i in 0..texts.len() {
+            batch.push(texts.of(i).to_vec())
+            let found = s.answer(config, texts.of(i))
+            if found is .Some(slots) { for slot in slots { out.push(slot) } }
+            out.close(found.is_none())
+        }
+        s.asked.push((config.clone(), batch))
+    }
+}
+
+priv fn cell_slots(cells: Vec<u32>) -> Vec<KernSlot> {
+    let out: Vec<KernSlot> = []
+    for cell in cells { out.push(KernSlot.cell(cell)) }
+    out
+}
+
+priv fn boundary_slot(mut cells: CellSpace, label: str) -> KernSlot { KernSlot.boundary(cells.names.intern(label)) }
+
+/// The answers that witness every facing pair a text can in the world: ·No·Tea breaks, ·It·No joins, ·It·No·Tea breaks twice, and ·Tea and ·It meet across a ZWNJ.
+priv fn full_stand(mut cells: CellSpace) -> Stand {
+    let zwnj = boundary_slot(mut cells, ZWNJ_LABEL)
+    let tea = KernSlot.cell(TEA_CELL)
+    let it = KernSlot.cell(IT_CELL)
+    stand_of([
+        ("", [NO_POINT, TEA_POINT], cell_slots([NO_CELL, TEA_CELL])), ("", [IT_POINT, NO_POINT], cell_slots([IT_OUT, NO_IN])),
+        ("", [IT_POINT, NO_POINT, TEA_POINT], cell_slots([IT_CELL, NO_CELL, TEA_CELL])), ("", [TEA_POINT, ZWNJ_POINT], [tea, zwnj]),
+        ("", [ZWNJ_POINT, IT_POINT], [zwnj, it]), ("", [TEA_POINT, ZWNJ_POINT, IT_POINT], [tea, zwnj, it]),
+    ])
+}
+
+/// The answers that show, in the every-set world, what no configuration does: the ·It·No join with `ss05` on, and the break between the two, before ·Tea, with both sets on.
+priv fn combination_stand() -> Stand {
+    stand_of([
+        ("default", [NO_POINT, TEA_POINT], cell_slots([NO_CELL, TEA_CELL])), ("ss05", [IT_POINT, NO_POINT], cell_slots([IT_OUT, NO_IN])),
+        ("ss03+ss05", [IT_POINT, NO_POINT, TEA_POINT], cell_slots([IT_CELL, NO_CELL, TEA_CELL])),
+    ])
+}
+
+/// What the search finds.
+priv fn witnesses_of(w: LadderWorld, mut cells: CellSpace, mut stand: Stand) -> Witnesses fails { InventoryFault } {
+    provide { std.sys.Clock.Fixed } { find_witnesses(w.inputs(), mut cells, mut stand)? }
+}
+
+/// The refusal a search ends with when the Manual's one word, ·No·Tea, settles to these slots.
+priv fn search_refusal(w: LadderWorld, mut cells: CellSpace, slots: Vec<KernSlot>) -> str {
+    let stand = stand_of([("", [NO_POINT, TEA_POINT], slots.clone())])
+    let found = provide { std.sys.Clock.Fixed } { try find_witnesses(w.inputs(), mut cells, mut stand) }
+    match found {
+        .Ok(done) => "nothing is refused",
+        .Err(error) => if error.refusal { error.message.clone() } else { "a fault: ${error.message}" },
+    }
+}
+
+/// A facing pair's witness as its text, its step, its configuration and its gap.
+priv fn pair_witness(w: Witnesses, pair: u64) -> str {
+    let .Some(found) = w.pairs[pair] else { return "none" }
+    let text = found.text.to_u64()
+    "${text_name(w.texts.points(text))} ${w.texts.sources[text].text()} ${w.texts.configs[text]} ${found.gap}"
+}
+
+/// Settles texts under a configuration, each as its slots' text, or `refused`.
+priv fn settled_texts<S: Settle>(mut settler: S, index: Index, mut cells: CellSpace, texts: Vec<Vec<u32>>, config: str) -> Vec<str> fails { KernFault } {
+    let batch = KernTexts.new()
+    for text in texts { batch.add(text) }
+    let out = KernAnswers.new()
+    settler.settle(index, mut cells, batch, config, mut out)?
+    answer_texts(cells, out, texts.len())
+}
+
+priv fn answer_texts(cells: CellSpace, answers: KernAnswers, count: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..count {
+        let parts: Vec<str> = []
+        for slot in answers.of(i) { parts.push(if slot.as_cell() is .Some(cell) { cells.labels[cell].clone() } else { "<${cells.names.resolve(slot.label())}>" }) }
+        out.push(if answers.refused(i) { "refused" } else { std.text.join(parts, " ") })
+    }
+    out
+}
+
+test "what only a combination of sets reaches is witnessed under one" {
+    let w = every_set_world()?
+    let cells = w.cells()
+    let stand = combination_stand()
+    let found = witnesses_of(w, mut cells, mut stand)?
+    // Four configurations come before the combinations: the two tables and the two overlays.
+    assert found.combinations == ["ss03", "ss05", "ss03+ss05"]
+    assert pair_witness(found, IT_NO) == "E670:E666:E652 context 6 0"
+    let .Some(join) = found.groups[0] else { assert false }
+    assert text_name(found.texts.points(join.text.to_u64())) == "E670:E666"
+    assert found.texts.configs[join.text] == 5
+    // `default` reaches ·Tea before ·It across a ZWNJ, so no combination is asked for that.
+    let first = true
+    for batch in stand.asked {
+        assert batch.0 != EVERY_SET
+        if batch.0 != "ss03" { continue }
+        if first { assert batch.1 == [[IT_POINT, NO_POINT]] }
+        first = false
+        for text in batch.1 { assert !text.contains(ZWNJ_POINT) }
+    }
+    assert !first
+}
+
+priv fn combination_names(w: LadderWorld) -> Vec<str> { [one.token.clone() for one in searched_combinations(w.index, w.collection)] }
+
+test "the combinations are the ones with no table of their own" {
+    let w = every_set_world()?
+    assert combination_names(w) == ["ss03", "ss05", "ss03+ss05"]
+    let sketch = every_set_sketch()
+    sketch.tables[0].0 = "ss05"
+    let other = world_over(every_set_dump(), sketch)?
+    assert combination_names(other) == ["default", "ss03", "ss03+ss05"]
+    assert combination_names(plain_world([])?).is_empty()
+}
+
+test "a gap is across a ZWNJ, and no other boundary is allowed" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let zwnj = boundary_slot(mut cells, ZWNJ_LABEL)
+    let space = boundary_slot(mut cells, SPACE_LABEL)
+    let gaps: Vec<LetterGap> = []
+    let slots: Vec<KernSlot> = [zwnj, KernSlot.cell(1), zwnj, KernSlot.cell(2), KernSlot.cell(3)]
+    assert (try read_gaps(cells, slots, mut gaps)).is_ok()
+    assert gaps == [LetterGap { left: 1, right: 2, across: true }, LetterGap { left: 2, right: 3, across: false }]
+    let refused = try read_gaps(cells, [KernSlot.cell(1), space, KernSlot.cell(2)], mut gaps)
+    let .Some(error) = refused.err() else { assert false }
+    assert error.refusal && error.message == "a witness text holds the boundary space; only a ZWNJ may"
+}
+
+test "each step of the ladder witnesses what the earlier ones left" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let stand = full_stand(mut cells)
+    let found = witnesses_of(w, mut cells, mut stand)?
+    assert pair_witness(found, NO_TEA) == "E666:E652 letters 0 0"
+    // One letter of context after ·No breaks the join.
+    assert pair_witness(found, IT_NO) == "E670:E666:E652 context 0 0"
+    assert pair_witness(found, TEA_IT) == "E652:200C:E670 zwnj 0 0"
+    // The pairs only the overlay reaches take their two letters under `ss10`, the first overlay configuration.
+    assert pair_witness(found, TEA_TEA) == "E652:E652 ss10 1 0"
+    assert pair_witness(found, IT_TEA) == "E670:E652 ss10 1 0"
+    assert pair_witness(found, IT_IT) == "E670:E670 ss10 1 0"
+    assert found.groups == [.Some(Witness { text: 1, gap: 0 })]
+    assert found.texts.slots(1).to_vec() == cell_slots([IT_OUT, NO_IN])
+    assert found.representatives.len() == 1
+    let noted = found.representatives[0]
+    assert cells.names.resolve(noted.lead) == "qsNo" && cells.names.resolve(noted.follow) == "qsTea"
+    assert noted.pair.to_u64() == NO_TEA && noted.cells == (NO_CELL, TEA_CELL)
+    assert found.source_counts() == [("context", 1), ("letters", 1), ("ss10", 3), ("zwnj", 1)]
+    assert found.reach(TEA_IT, .Zwnj) && found.reach(TEA_IT, .Overlay) && !found.reach(TEA_IT, .Word)
+    // Each batch is sorted and distinct, and `settled` counts them all.
+    let batches: Vec<Vec<Vec<u32>>> = [
+        [[TEA_POINT, TEA_POINT], [TEA_POINT, IT_POINT], [NO_POINT, TEA_POINT], [IT_POINT, TEA_POINT], [IT_POINT, NO_POINT], [IT_POINT, IT_POINT]],
+        [[IT_POINT, NO_POINT], [IT_POINT, NO_POINT, TEA_POINT]],
+        [[TEA_POINT, ZWNJ_POINT], [NO_POINT, TEA_POINT, ZWNJ_POINT]],
+        [[ZWNJ_POINT, IT_POINT], [ZWNJ_POINT, IT_POINT, NO_POINT]],
+        [[TEA_POINT, ZWNJ_POINT, IT_POINT]],
+    ]
+    assert stand.asked.len() == batches.len()
+    for i in 0..batches.len() { assert stand.asked[i].0 == "default" && stand.asked[i].1 == batches[i] }
+    assert found.settled == 13
+}
+
+test "the Manual's words come first, in order, and each is kept" {
+    let w = plain_world([[IT_POINT], [NO_POINT, TEA_POINT], [IT_POINT]])?
+    let cells = w.cells()
+    let stand = full_stand(mut cells)
+    stand.answers.push(("", [IT_POINT], cell_slots([IT_CELL])))
+    let found = witnesses_of(w, mut cells, mut stand)?
+    assert found.texts.points(0).to_vec() == [NO_POINT, TEA_POINT] && found.texts.points(1).to_vec() == [IT_POINT]
+    assert found.texts.sources[0] == .Manual && found.texts.sources[1] == .Manual
+    assert found.pairs[NO_TEA] == .Some(Witness { text: 0, gap: 0 })
+    assert stand.asked[0].1 == [[NO_POINT, TEA_POINT], [IT_POINT]]
+}
+
+test "a pair nothing witnesses is bare" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let stand = stand_of([])
+    let found = witnesses_of(w, mut cells, mut stand)?
+    assert found.pairs[NO_TEA].is_none() && found.pairs[IT_NO].is_none()
+    assert pair_witness(found, TEA_IT) == "E652:E670 ss10 1 0"
+    assert found.source_counts() == [("bare", 2), ("ss10", 4)]
+}
+
+test "a break or a join the tables do not hold is refused" {
+    let w = plain_world([[NO_POINT, TEA_POINT]])?
+    let cells = w.cells()
+    let zwnj = boundary_slot(mut cells, ZWNJ_LABEL)
+    assert search_refusal(w, mut cells, cell_slots([NO_IN, TEA_CELL])) == "E666:E652 breaks between qsNo.loop.en-y0 and qsTea.full under default, which no facing pair holds"
+    assert search_refusal(w, mut cells, cell_slots([IT_OUT, TEA_CELL])) == "E666:E652 joins qsIt.sole.ex-y0 to qsTea.full, which no join row of default holds"
+    // A join the table does hold is no join across a ZWNJ.
+    let across: Vec<KernSlot> = [KernSlot.cell(IT_OUT), zwnj, KernSlot.cell(NO_IN)]
+    assert search_refusal(w, mut cells, across) == "E666:E652 joins qsIt.sole.ex-y0 to qsNo.loop.en-y0, which no join row of default holds"
+}
+
+test "a pair a word reaches takes no witness across a ZWNJ before that step" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let across: Vec<KernSlot> = [KernSlot.cell(IT_CELL), boundary_slot(mut cells, ZWNJ_LABEL), KernSlot.cell(NO_CELL)]
+    let stand = stand_of([("", [IT_POINT, NO_POINT], across)])
+    assert witnesses_of(w, mut cells, mut stand)?.pairs[IT_NO].is_none()
+}
+
+test "a rune is typed with its code point, or with its components' for a ligature" {
+    let points: Vec<u32> = []
+    let index = index_of_dump(kern_dump(true))
+    assert (try push_rune_points(index, "qsNo", mut points)).is_ok()
+    assert (try push_rune_points(index, "qsIt_qsNo", mut points)).is_ok()
+    assert points == [NO_POINT, IT_POINT, NO_POINT]
+    let bare = try push_rune_points(index_of_dump(kern_dump(false)), "qsNo", mut points)
+    let .Some(untyped) = bare.err() else { assert false }
+    assert untyped.refusal && untyped.message == "qsNo has no code point, so no text can be typed with it"
+    let unknown = try push_rune_points(index, "qsZoo", mut points)
+    let .Some(fault) = unknown.err() else { assert false }
+    assert !fault.refusal && fault.message == "qsZoo is no rune of the spec"
+}
+
+test "a text is named by its code points" { assert text_name([0x2E, 0xE670, 0x1_F600]) == "002E:E670:1F600" }
+
+test "a batch holds each text once and sorts them by their code points" {
+    let texts = KernTexts.new()
+    let added: Vec<Vec<u32>> = [[3, 1], [], [2, 9, 9], [2, 9], [3, 1], []]
+    for text in added { texts.add(text) }
+    texts.sort()
+    assert texts.len() == 4
+    assert texts.of(0).is_empty() && texts.of(1).to_vec() == [2, 9] && texts.of(2).to_vec() == [2, 9, 9] && texts.of(3).to_vec() == [3, 1]
+}
+
+/// Settles texts under `default`, in order, through the mark cuts of the world with four kern glyphs, whose cells are 5 to 8. `letters` are the answers of its stand, and a namer dot answers with its boundary.
+priv fn mark_settled(letters: Vec<(u32, u32)>, texts: Vec<Vec<u32>>) -> (Vec<str>, Vec<(str, Vec<Vec<u32>>)>) fails { KernFault } {
+    let marks: Vec<(str, u32)> = [("period", 0x2E), ("periodcentered", 0xB7), ("periodcentered.lowered", 0xB7), ("quotedblleft", 0x201C)]
+    let w = world_over(kern_dump(true), world_sketch(marks, []))?
+    let cells = w.cells()
+    let stand = stand_of([])
+    for (point, cell) in letters { stand.letters.push((point, KernSlot.cell(cell))) }
+    stand.letters.push((0xB7, boundary_slot(mut cells, NAMER_DOT_LABEL)))
+    stand.letters.push((ZWNJ_POINT, boundary_slot(mut cells, ZWNJ_LABEL)))
+    let batch = KernTexts.new()
+    for text in texts { batch.add(text) }
+    let out = KernAnswers.new()
+    settle_marked(MarkCuts.new(w.collection.request), w.collection, mut stand, w.index, mut cells, batch, "default", mut out)?
+    (answer_texts(cells, out, texts.len()), stand.asked.clone())
+}
+
+test "a text of two marks settles to their two cells" {
+    let (found, asked) = mark_settled([(IT_POINT, IT_CELL)], [[0x2E, 0x201C], [0x201C, 0xB7], [0x201C, 0xB7, IT_POINT], [0xB7, 0x2E]])?
+    assert found == ["period quotedblleft", "quotedblleft periodcentered", "quotedblleft periodcentered.lowered qsIt.sole", "periodcentered period"]
+    assert asked.len() == 1
+}
+
+test "a text is cut at each mark and settled piece by piece" {
+    let (found, asked) = mark_settled([(IT_POINT, IT_CELL), (TEA_POINT, TEA_CELL)], [[0x201C, IT_POINT, TEA_POINT, 0x2E], [TEA_POINT, 0x2E, IT_POINT, TEA_POINT], [0x2E]])?
+    assert found == ["quotedblleft qsIt.sole qsTea.full period", "qsTea.full period qsIt.sole qsTea.full", "period"]
+    // The marks never reach the settler.
+    assert asked.len() == 1 && asked[0].1 == [[TEA_POINT], [IT_POINT, TEA_POINT]]
+}
+
+test "a namer dot becomes the glyph the font draws there" {
+    let (found, asked) = mark_settled([(IT_POINT, IT_CELL), (NO_POINT, NO_CELL)], [[0xB7, IT_POINT], [0xB7, NO_POINT], [IT_POINT, 0xB7], [0xB7, ZWNJ_POINT, IT_POINT], [0xB7, 0x2E, IT_POINT]])?
+    assert found == ["periodcentered.lowered qsIt.sole", "periodcentered qsNo.loop", "qsIt.sole periodcentered", "periodcentered <uni200C> qsIt.sole", "periodcentered period qsIt.sole"]
+    assert asked.len() == 1
+}
+
+test "a refused piece refuses its text" {
+    let (found, asked) = mark_settled([(TEA_POINT, TEA_CELL)], [[IT_POINT, 0x2E, TEA_POINT], [TEA_POINT, 0x2E]])?
+    assert found == ["refused", "qsTea.full period"]
+    assert asked.len() == 1
+}
+
+test "with no kern glyph a batch passes through" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let stand = stand_of([])
+    let batch = KernTexts.new()
+    batch.add([TEA_POINT, 0x2E])
+    batch.add([])
+    let out = KernAnswers.new()
+    assert (try settle_marked(MarkCuts.new(w.collection.request), w.collection, mut stand, w.index, mut cells, batch, "ss03", mut out)).is_ok()
+    let whole: Vec<Vec<u32>> = [[TEA_POINT, 0x2E], []]
+    assert stand.asked.len() == 1 && stand.asked[0].0 == "ss03" && stand.asked[0].1 == whole
+}
+
+test "canned answers answer by configuration and then for every one" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let text = r#"{"format":"ams-settle-answers/1","unlisted":"error","answers":[[null,[58992],[["qsIt","sole",null,null,[]]]],["ss03",[58992],[["qsIt","sole","baseline",null,["locked"]],"uni200C"]],[null,[58982],null]]}"#
+    let answers = parse_settle_answers(mut cells.names, text)?
+    let canned = CannedSettle.new(w.index, answers, mut cells)?
+    // A cell the request does not hold takes the next index past the request's.
+    assert cells.labels[cells.known] == "qsIt.sole.en-y0.locked" && cells.names.resolve(cells.rune(cells.known)) == "qsIt"
+    let texts: Vec<Vec<u32>> = [[IT_POINT], [NO_POINT]]
+    let plain = settled_texts(mut canned, w.index, mut cells, texts, "default")?
+    assert plain == ["qsIt.sole", "refused"]
+    let under = settled_texts(mut canned, w.index, mut cells, texts, "ss03")?
+    assert under == ["qsIt.sole.en-y0.locked <uni200C>", "refused"]
+    for _ in 0..2 {
+        let missing = try settled_texts(mut canned, w.index, mut cells, [[TEA_POINT]], "default")
+        let .Some(error) = missing.err() else { assert false }
+        assert error.message == "the canned answers hold no answer for the text E652 under default"
+    }
+}
+
+test "the walks settle each text to its cells and labels" {
+    let w = plain_world([])?
+    let cells = w.cells()
+    let walks = WalkSettle.new(PLAIN_MODES)
+    walks.name("default", [], "")
+    walks.name("ss99", [], "ss99 is a feature this spec never mentions")
+    let found = settled_texts(mut walks, w.index, mut cells, [[IT_POINT, ZWNJ_POINT, IT_POINT], [0x41]], "default")?
+    assert found == ["qsIt.sole <uni200C> qsIt.sole", "refused"]
+    // The letter settles to a cell the request holds.
+    assert cells.labels.len() == cells.known.to_u64()
+    let failed_batch = try settled_texts(mut walks, w.index, mut cells, [[IT_POINT]], "ss99")
+    let .Some(error) = failed_batch.err() else { assert false }
+    assert error.message == "ss99 is a feature this spec never mentions"
+}
+
+/// A spec where ·It before ·May is ambiguous: two prefers with one condition demand a stance each, and ·May joins either. With `ligature` it also models the ligature of ·May and ·It.
+priv fn ambiguous_index(ligature: bool) -> Index {
+    let before_may = when_json([("right", condition_json([("family", "[\"qsMay\"]")]))])
+    let prefers: Vec<str> = []
+    for stance in ["solo", "wide"] {
+        let provenance = "[\"qsIt.yaml\",\"policy.prefer[${prefers.len()}]\"]"
+        prefers.push(record_json([("kind", "\"prefer\""), ("stance", json_str(stance)), ("when", before_may.clone()), ("provenance", provenance)]))
+    }
+    let exits = mapping([row_json("baseline", [])])
+    let it = rune_json("qsIt", [stance_json("solo", [("exits", exits.clone())], []), stance_json("wide", [("exits", exits)], [])], [("policy", policy_json([("prefer", "[${std.text.join(prefers, ",")}]")]))])
+    let runes: Vec<(str, str)> = [it, rune_json("qsMay", [stance_json("bare", [("entries", mapping([row_json("baseline", [])]))], [])], [])]
+    if ligature { runes.push(rune_json("qsMay_qsIt", [stance_json("joined", [], [])], [("sequence", "[\"qsMay\",\"qsIt\"]")])) }
+    index_of_dump(dump_json(runes, true, []))
+}
+
+test "a walk refuses a refused window's text, and fails on a guard that cannot answer" {
+    let it: u32 = 0xE670
+    let may: u32 = 0xE665
+    let empty = CellSpace.new(plain_world([])?.collection.request, KernCells { faces: [], labels: [] })
+    let index = ambiguous_index(false)
+    let cells = empty.clone()
+    let walks = WalkSettle.new(PLAIN_MODES)
+    walks.name("default", [], "")
+    // One of the texts after the refused one shares every other window with it.
+    let found = settled_texts(mut walks, index, mut cells, [[it], [may, it, may], [it, 0x20, may], [may, it]], "default")?
+    assert found == ["qsIt.solo", "refused", "qsIt.solo <space> qsMay.bare", "qsMay.bare qsIt.solo"]
+
+    // Whether the ligature forms before ·May hangs on the ambiguous window.
+    let modeled = ambiguous_index(true)
+    let guarded = WalkSettle.new(PLAIN_MODES)
+    guarded.name("default", [], "")
+    let others = empty.clone()
+    let torn = try settled_texts(mut guarded, modeled, mut others, [[it], [may, it, may]], "default")
+    let .Some(error) = torn.err() else { assert false }
+    assert error.message.starts_with("under default, the text E665:E670:E665: ") && error.message.contains("E-AMBIGUOUS")
+    let again = WalkSettle.new(PLAIN_MODES)
+    again.name("default", [], "")
+    let formed = settled_texts(mut again, modeled, mut others, [[may, it]], "default")?
+    assert formed == ["qsMay_qsIt.joined"]
+}
+
+test "a kern inventory names its spec, its request and its canned answers" {
+    let timed = plan("kern-inventory", ["spec.json", "-", "--settle-answers=/dev/fd/7", "--candidacy-prospect", "--timings", "--cache-stats"])
+    let .Some(flags) = timed else { assert false }
+    assert flags.positionals == ["spec.json", "-"] && flags.text("settle-answers") == .Some("/dev/fd/7")
+    let modes = flagged_modes(flags)
+    assert !modes.simulated && modes.follower_slots
+    assert flags.has("timings") && flags.has("cache-stats")
+    let bare = plan("kern-inventory", ["/dev/fd/5", "request.json"])
+    let .Some(none) = bare else { assert false }
+    assert none.text("settle-answers").is_none() && flagged_modes(none).simulated && flagged_modes(none).follower_slots
+    assert !none.has("timings") && !none.has("cache-stats")
+    let refused: Vec<Vec<str>> = [
+        ["spec.json"], ["spec.json", "-", "extra"], ["-", "request.json"], ["spec.json", "-", "--settle-answers=-"], ["spec.json", "-", "--settle-answers="],
+        ["spec.json", "-", "--settle-answers=a", "--settle-answers=b"], ["spec.json", "-", "--deep-classes-off"], ["spec.json", "-", "--config=default"],
+        ["spec.json", "-", "--configs=default"], ["spec.json", "-", "--threads=2"],
+    ]
+    for arguments in refused { assert plan("kern-inventory", arguments).is_none() }
+}

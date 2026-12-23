@@ -1,0 +1,241 @@
+// The tables of several configurations folded together. Each configuration folds its own rows and publishes its rules. Then, in rounds, every configuration tries all the published rules on its own rows and sends each other one the rows it answers wrongly, and every configuration takes in what it was sent, folds the inputs that gained rows again, and publishes those. A round looks only at the inputs some configuration folded again in the round before, and the rounds stop when no configuration takes in anything.
+//
+// If two configurations then still publish one key with two outcomes, one more round over the inputs of such keys also sends the rows that show each of the two the slot its rule left out ([`send_rows`]). The rounds go on from there, and the key is refused when that round moves nothing.
+//
+// A round reads only what the rounds before it published, and a receiver takes its rows in the configurations' order, so the outcome does not depend on the number of threads.
+namespace ams_kernel
+
+/// How many rounds the exchange has before it is given up. Each round but the last takes in a window no round before it did, so only a fault of the exchange itself comes to this.
+pub const EXCHANGE_ROUNDS: u64 = 64
+
+/// One configuration between its enumeration and its tables: its rows, their chains, and its rules so far, input by input.
+pub struct Folding {
+    pub grain: Grain,
+    pub chains: Chains,
+    pub options: Options,
+    pub runs: Vec<InputRun>,
+    pub folds: Vec<RuleFold>,
+    pub imports: Imports,
+}
+
+/// What an exchange came to.
+@derive(Copy, Eq)
+pub struct ExchangeCounts {
+    pub rounds: u64,
+    pub splitting_rounds: u64,
+}
+
+/// Readies one configuration's rows and folds its rules from them alone.
+pub fn Folding.of(index: Index, move made: Enumeration) -> Folding fails { SettleError } {
+    let product = std.mem.replace(mut made.product, Product.empty())
+    let options = move made.options
+    let grain = Grain.of(move product)
+    let chains = Chains.over(grain)?
+    let runs = grain.inputs()
+    let folds: Vec<RuleFold> = Vec.with_capacity(runs.len())
+    let none: Vec<ImportedRow> = []
+    for run in runs { folds.push(grain.fold_input(index, run, none)?) }
+    Folding { grain, chains, options, runs, folds, imports: Imports.new() }
+}
+
+priv fn no_grain() -> Grain { Grain.of(Product.empty()) }
+
+/// The tables of one configuration after the exchange. `receiver` is its place among the build's configurations, whose spellings are `s`.
+pub fn Folding.finish(move f: Folding, index: Index, s: Spellings, receiver: u64) -> Folded fails { SettleError } {
+    let runs = std.mem.take(mut f.runs)
+    let guards = Guards { imports: std.mem.take(mut f.imports.rows), first: [], spellings: s.clone(), receiver }
+    let options = move f.options
+    finish_fold(index, mut options, std.mem.replace(mut f.grain, no_grain()), std.mem.replace(mut f.chains, NO_CHAINS.clone()), std.mem.take(mut f.folds), runs, move guards)?
+}
+
+/// An error of one configuration, with its token in front.
+pub fn SettleError.under(error: SettleError, token: str) -> SettleError { SettleError { kind: error.kind, message: "$token: ${error.message}" } }
+
+/// One configuration's part of a round: its imports, the inputs that gained a row, and what stopped it, if anything did.
+priv struct Receiving {
+    imports: Imports,
+    gained: Vec<u16>,
+    failure: Vec<SettleError>,
+}
+
+/// The place of an input among a configuration's runs.
+priv fn run_of(runs: [InputRun], input: u16) -> Option<u64> {
+    for at in 0..runs.len() { if runs[at].input == input { return .Some(at) } }
+    .None
+}
+
+/// The rows each configuration sends each other one in a round, by receiver and source, in row order. `wanted` limits the round to some canonical inputs.
+priv fn collect_sent(from: Senders, runs: [Vec<InputRun>], p: Published, labels: CommonLabels, ranks: [u32], wanted: [bool], splitting: bool, workers: u64) -> Vec<Vec<Vec<u32>>> needs { std.tasks.Tasks } {
+    let count = from.grains.len()
+    let items: Vec<(u64, u64)> = []
+    for source in 0..count {
+        for at in 0..runs[source].len() { if wanted[labels.of_own[source][runs[source][at].input.to_u64()].to_u64()] { items.push((source, at)) } }
+    }
+    let list = Worklist.new(items.len())
+    let made = std.tasks.run_workers(worker_count(workers, items.len())) { _ =>
+        let mine: WorkerAnswers<Vec<(u32, u64)>, SettleError> = WorkerAnswers.new()
+        while mine.next(list) is .Some(at) {
+            let source = items[at].0
+            let run = runs[source][items[at].1]
+            mine.put(list, at, .Ok(send_rows(from.grains[source], run, p, labels, ranks, source, labels.of_own[source][run.input.to_u64()], splitting)))
+        }
+        mine
+    }
+    let out: Vec<Vec<Vec<u32>>> = []
+    for _ in 0..count {
+        let empty: Vec<Vec<u32>> = []
+        for _ in 0..count { empty.push([]) }
+        out.push(move empty)
+    }
+    match gather(move made, items.len()) {
+        .Ok(answers) => {
+            for at in 0..answers.len() {
+                for item in answers[at] {
+                    let bits = item.1
+                    for receiver in 0..count { if ((bits >> receiver) & 1) == 1 { out[receiver][items[at].0].push(item.0) } }
+                }
+            }
+        },
+        .Err(error) => { assert false },
+    }
+    for receiver in 0..count { for source in 0..count { out[receiver][source].sort() } }
+    out
+}
+
+/// Runs the exchange between some configurations, leaving in each its imports and the rules folded over them. `s` spells them in list order. An error is that of the earliest configuration in the list among those a round stopped.
+pub fn exchange(index: Index, s: Spellings, mut foldings: Vec<Folding>, workers: u64) -> ExchangeCounts needs { std.tasks.Tasks } fails { SettleError } {
+    let count = foldings.len()
+    let counts = ExchangeCounts { rounds: 0, splitting_rounds: 0 }
+    let pools: Vec<LabelPool> = []
+    for folding in mut foldings { pools.push(std.mem.replace(mut folding.grain.product.labels, LabelPool.new())) }
+    let labels = CommonLabels.of(s, mut pools)
+    pools.reverse()
+    let from = Senders { grains: [], chains: [], texts: [] }
+    let runs: Vec<Vec<InputRun>> = []
+    let folds: Vec<Vec<RuleFold>> = []
+    let states: Vec<Receiving> = []
+    for folding in mut foldings {
+        let grain = std.mem.replace(mut folding.grain, no_grain())
+        grain.product.labels = pools.pop() catch { std.NotFound {} => { assert false } }
+        grain.order = LabelOrder.of(mut grain.product.labels)
+        from.texts.push(Texts.new(index, grain.product.labels))
+        from.grains.push(move grain)
+        from.chains.push(std.mem.replace(mut folding.chains, NO_CHAINS.clone()))
+        runs.push(folding.runs.clone())
+        folds.push(std.mem.take(mut folding.folds))
+        states.push(Receiving { imports: Imports.new(), gained: [], failure: [] })
+    }
+    let p = Published.new(count, labels)
+    for config in 0..count { for fold in folds[config] { p.publish(labels, config, fold.input, fold.rules) } }
+    let wanted = Vec.filled(labels.pool.len(), true)
+    let splitting = false
+    while true {
+        if counts.rounds == EXCHANGE_ROUNDS { fail plain_error("the cross-configuration exchange still moved windows after $EXCHANGE_ROUNDS rounds").under(s.tokens[0]) }
+        counts.rounds += 1
+        if splitting { counts.splitting_rounds += 1 }
+        let sent = collect_sent(from, runs, p, labels, s.ranks, wanted, splitting, workers)
+        // Each chunk is one thread's, so no more than `workers` run.
+        let width = std.num.max(std.num.min(workers, count), 1)
+        let chunk = (count + width - 1) / width
+        std.tasks.par_for_chunks_mut(mut states, chunk) { at, mut part =>
+            for step in 0..part.len() { take_in(mut part[step], index, s, labels, from, at * chunk + step, sent) }
+        }
+        refold(index, s, from, runs, states, mut folds, workers)?
+        wanted = Vec.filled(labels.pool.len(), false)
+        let moved = false
+        for config in 0..count {
+            for input in states[config].gained {
+                moved = true
+                wanted[labels.of_own[config][input.to_u64()].to_u64()] = true
+                if run_of(runs[config], input) is .Some(at) { p.publish(labels, config, input, folds[config][at].rules) }
+            }
+        }
+        if moved {
+            splitting = false
+            continue
+        }
+        let contested = p.contested()
+        if splitting || !contested.contains(true) {
+            for config in 0..count { p.check_one_outcome(s, labels, config) catch { error => fail error.under(s.tokens[config]) } }
+            break
+        }
+        splitting = true
+        wanted = move contested
+    }
+    from.grains.reverse()
+    from.chains.reverse()
+    folds.reverse()
+    states.reverse()
+    for folding in mut foldings {
+        folding.grain = from.grains.pop() catch { std.NotFound {} => { assert false } }
+        folding.chains = from.chains.pop() catch { std.NotFound {} => { assert false } }
+        folding.folds = folds.pop() catch { std.NotFound {} => { assert false } }
+        let state = states.pop() catch { std.NotFound {} => { assert false } }
+        folding.imports = std.mem.replace(mut state.imports, Imports.new())
+    }
+    counts
+}
+
+priv fn take_in(mut state: Receiving, index: Index, s: Spellings, labels: CommonLabels, from: Senders, receiver: u64, sent: [Vec<Vec<u32>>]) {
+    state.gained = state.imports.absorb(index, s, labels, from, receiver, sent[receiver]) catch { SettleError { kind, message } => {
+        state.failure.push(SettleError { kind, message })
+        return
+    } }
+}
+
+/// Folds one input's own rows with the ones imported for it.
+priv fn fold_again(index: Index, g: Grain, run: InputRun, imports: Imports, token: str) -> RuleFold fails { SettleError } {
+    let span = imports.of_input(g.order, run.input)
+    g.fold_input(index, run, imports.rows[span.0..span.1]) catch { SettleError { kind, message } => fail SettleError { kind, message }.under(token) }
+}
+
+/// Folds again every input that gained a row. When some configuration could not take in what it was sent, the ones before it still fold, because an error of theirs comes first.
+priv fn refold(index: Index, s: Spellings, from: Senders, runs: [Vec<InputRun>], states: [Receiving], mut folds: Vec<Vec<RuleFold>>, workers: u64) needs { std.tasks.Tasks } fails { SettleError } {
+    let items: Vec<(u64, u64)> = []
+    let refused: Option<u64> = .None
+    for config in 0..states.len() {
+        if !states[config].failure.is_empty() {
+            refused = .Some(config)
+            break
+        }
+        for input in states[config].gained { if run_of(runs[config], input) is .Some(at) { items.push((config, at)) } }
+    }
+    let list = Worklist.new(items.len())
+    let made = std.tasks.run_workers(worker_count(workers, items.len())) { _ =>
+        let mine: WorkerAnswers<RuleFold, SettleError> = WorkerAnswers.new()
+        while mine.next(list) is .Some(at) {
+            let config = items[at].0
+            mine.put(list, at, try fold_again(index, from.grains[config], runs[config][items[at].1], states[config].imports, s.tokens[config]))
+        }
+        mine
+    }
+    // The items are in the configurations' order, so the first that failed is the earliest configuration's first input.
+    match move gather(move made, items.len()) {
+        .Ok(answers) => {
+            let at: u64 = 0
+            for fold in move answers {
+                folds[items[at].0][items[at].1] = fold
+                at += 1
+            }
+        },
+        .Err(error) => { fail error },
+    }
+    if refused is .Some(config) { fail states[config].failure[0].under(s.tokens[config]) }
+}
+
+/// Folds the enumerations of a build's configurations into their tables, each with the windows it takes from the others. An error has the configuration's token in front.
+pub fn fold_together(index: Index, configs: Vec<Configuration>, move enumerations: Vec<Enumeration>, workers: u64) -> Vec<Folded> needs { std.tasks.Tasks } fails { SettleError } {
+    let s = Spellings.new(index, configs)
+    let foldings: Vec<Folding> = []
+    for made in move enumerations {
+        let token = s.tokens[foldings.len()].clone()
+        foldings.push(Folding.of(index, move made) catch { SettleError { kind, message } => fail SettleError { kind, message }.under(token) })
+    }
+    exchange(index, s, mut foldings, workers)?
+    let out: Vec<Folded> = []
+    for folding in move foldings {
+        let at = out.len()
+        out.push(folding.finish(index, s, at) catch { SettleError { kind, message } => fail SettleError { kind, message }.under(s.tokens[at]) })
+    }
+    out
+}

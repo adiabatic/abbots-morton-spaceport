@@ -1,0 +1,400 @@
+// The row chains: for every row of a table, the shortest run of rows a text passes through to reach it, from a row whose left is a boundary. The rows of a chain settle one after another: each one's outcome is the next one's left. A certificate is written from a rule's row chains, and a row no chain reaches is in no text.
+//
+// The search finds rows in runs, and what is kept is stretches: consecutive rows with one length and one parent.
+namespace ams_kernel
+
+/// The length of a row no start row reaches.
+pub const UNREACHED: u32 = 0xFFFF_FFFF
+/// The byte a stretch holds for [`UNREACHED`].
+priv const FAR: u8 = 255
+
+/// Every row's shortest chain, as stretches of rows.
+pub struct Chains {
+    pub starts: Vec<u32>,
+    /// How many rows a chain has before the row.
+    pub dists: Vec<u8>,
+    pub parents: Vec<u32>,
+    /// In the every-set table, the combinations of the sets each stretch's chain stands under, and none for a stretch no text reaches; empty for a configuration.
+    pub under: Vec<u32>,
+    /// In the every-set table, the chains of the rows that some combinations reach later than others: the second of each row, the third, and so on, each with the combinations the ones before it lack.
+    pub later: Vec<Chains>,
+}
+
+pub const NO_CHAINS: Chains = Chains { starts: [], dists: [], parents: [], under: [], later: [] }
+
+/// The stretch a row lies in.
+pub fn Chains.stretch(c: Chains, row: u32) -> u64 {
+    let low: u64 = 0
+    let high = c.starts.len()
+    while low + 1 < high {
+        let mid = low + (high - low) / 2
+        if c.starts[mid] <= row { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// The stretch of a row at or after the first row of stretch `last`.
+@inline
+pub fn Chains.stretch_from(c: Chains, last: u64, row: u32) -> u64 {
+    let at = last
+    let steps: u64 = 0
+    while at + 1 < c.starts.len() && c.starts[at + 1] <= row {
+        at += 1
+        steps += 1
+        if steps > 8 { return c.stretch(row) }
+    }
+    at
+}
+
+@inline
+priv fn length_of(dist: u8) -> u32 { if dist == FAR { UNREACHED } else { dist.to_u32() } }
+
+@inline
+pub fn Chains.length_at(c: Chains, stretch: u64) -> u32 { length_of(c.dists[stretch]) }
+
+pub fn Chains.length(c: Chains, row: u32) -> u32 { c.length_at(c.stretch(row)) }
+
+/// The rows of a row's shortest chain, the start row first and the row itself last; none for an unreached row.
+pub fn Chains.chain(c: Chains, row: u32) -> Vec<u32> {
+    if !c.under.is_empty() {
+        let bits = c.under[c.stretch(row)]
+        return if bits == 0 { [] } else { c.chain_under(row, lowest_bit(bits)) }
+    }
+    let out: Vec<u32> = []
+    let at = row
+    while true {
+        let stretch = c.stretch(at)
+        if c.dists[stretch] == FAR { return [] }
+        out.push(at)
+        if c.dists[stretch] == 0 { break }
+        at = c.parents[stretch]
+    }
+    out.reverse()
+    out
+}
+
+/// Every chain held for a row, the shortest first: none for an unreached row, and in the every-set table one for each combination of the sets that reaches it.
+pub fn Chains.every_chain(c: Chains, row: u32) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    if c.under.is_empty() {
+        let only = c.chain(row)
+        if !only.is_empty() { out.push(only) }
+        return out
+    }
+    for layer in 0..=c.later.len() {
+        let bits = c.layer_under(layer, row)
+        for bit in 0u32..32 {
+            if ((bits >> bit) & 1) == 0 { continue }
+            let chain = c.chain_under(row, bit)
+            if !out.contains(chain) { out.push(chain) }
+        }
+    }
+    out
+}
+
+priv fn Chains.layer_under(c: Chains, layer: u64, row: u32) -> u32 {
+    if layer == 0 { c.under[c.stretch(row)] } else { c.later[layer - 1].under[c.later[layer - 1].stretch(row)] }
+}
+
+priv fn lowest_bit(bits: u32) -> u32 {
+    let bit: u32 = 0
+    while ((bits >> bit) & 1) == 0 { bit += 1 }
+    bit
+}
+
+/// The chain of a row that stands under one combination of the sets.
+priv fn Chains.chain_under(c: Chains, row: u32, bit: u32) -> Vec<u32> {
+    let out: Vec<u32> = [row]
+    let at = row
+    while true {
+        let layer: u64 = 0
+        while ((c.layer_under(layer, at) >> bit) & 1) == 0 { layer += 1 }
+        let dist: u8 = 0
+        let parent: u32 = 0
+        if layer == 0 {
+            let stretch = c.stretch(at)
+            dist = c.dists[stretch]
+            parent = c.parents[stretch]
+        } else {
+            let stretch = c.later[layer - 1].stretch(at)
+            dist = c.later[layer - 1].dists[stretch]
+            parent = c.later[layer - 1].parents[stretch]
+        }
+        if dist == 0 { break }
+        at = parent
+        out.push(at)
+    }
+    out.reverse()
+    out
+}
+
+/// The combinations of the sets under which a text reaches a row, every bit for a configuration.
+pub fn Chains.reached_under(c: Chains, row: u32) -> u32 {
+    if c.under.is_empty() { return 0xFFFF_FFFF }
+    let bits: u32 = 0
+    for layer in 0..=c.later.len() { bits |= c.layer_under(layer, row) }
+    bits
+}
+
+/// Adds a stretch that starts at `start`. It replaces one that starts there too, and joins the one before it when they are alike.
+priv fn Chains.push(mut c: Chains, start: u32, dist: u8, parent: u32, under: u32) {
+    if c.starts.len() > 0 && c.starts[c.starts.len() - 1] == start {
+        c.starts.truncate(c.starts.len() - 1)
+        c.dists.truncate(c.dists.len() - 1)
+        c.parents.truncate(c.parents.len() - 1)
+        c.under.truncate(c.under.len() - 1)
+    }
+    let count = c.starts.len()
+    if count > 0 && c.dists[count - 1] == dist && c.parents[count - 1] == parent && c.under[count - 1] == under { return }
+    c.starts.push(start)
+    c.dists.push(dist)
+    c.parents.push(parent)
+    c.under.push(under)
+}
+
+/// A run of rows a search reached together, each `dist` rows from a start row through `parent`. In the every-set table `under` holds the combinations that reach the rows for the first time in this run, and `visit` how many runs reached them before.
+@derive(Copy)
+priv struct Reached {
+    start: u32,
+    end: u32,
+    parent: u32,
+    under: u32,
+    visit: u32,
+    dist: u8,
+}
+
+/// Stretches from runs in row order, no two of which share a row.
+priv fn stretches(runs: [Reached], count: u32) -> Chains {
+    let out: Chains = NO_CHAINS.clone()
+    let next: u32 = 0
+    for run in runs {
+        if next < run.start { out.push(next, FAR, UNREACHED, 0) }
+        out.push(run.start, run.dist, run.parent, run.under)
+        next = run.end
+    }
+    if next < count { out.push(next, FAR, UNREACHED, 0) }
+    out
+}
+
+priv fn longer(dist: u8) -> u8 fails { SettleError } {
+    if dist + 1 == FAR { fail plain_error("a parked row chain's dist ${dist.to_u32() + 1} is past the ${FAR.to_u32() - 1} a stretch's byte holds") }
+    dist + 1
+}
+
+/// What a row asks for its successors by: the base they are in, and its own third and fourth slots, which are their second and third. None for a row whose text ends or meets a boundary next, or whose successors' base has no row.
+priv fn Grain.successors(g: Grain, base: Base, row: u32) -> u64 {
+    let deep = g.deep[row.to_u64()]
+    let class = g.product.rows[deep.class_row().to_u64()]
+    let .Some(next) = g.find_base(base.right1, g.product.outcomes[class.settled.to_u64()], class.right2) else { return 0 }
+    // Nothing past an open slot is read, so it is not part of the question.
+    let fourth = if deep.right3 == g.order.na { g.order.na } else { deep.right4 }
+    ((next + 1).to_u64() << 32) | (deep.right3.to_u64() << 16) | fourth.to_u64()
+}
+
+/// The runs of rows that succeed a row asking `query`. A successor carries the slots its predecessor names only as far as its own window goes, so the rows open at an earlier slot succeed it too.
+priv fn Grain.runs(g: Grain, query: u64, mut out: Vec<(u32, u32)>) {
+    out.clear()
+    let base = (query >> 32) - 1
+    let right3 = ((query >> 16) & 0xFFFF).to_u16()
+    let right4 = (query & 0xFFFF).to_u16()
+    let na = g.order.na
+    let whole = (g.starts[base], g.starts[base + 1])
+    if right3 == na {
+        if whole.0 < whole.1 { out.push(whole) }
+        return
+    }
+    let open = g.narrow(whole.0, whole.1, 2, na)
+    if open.0 < open.1 { out.push(open) }
+    let second = g.narrow(whole.0, whole.1, 2, right3)
+    if right4 == na {
+        if second.0 < second.1 { out.push(second) }
+        return
+    }
+    let open3 = g.narrow(second.0, second.1, 3, na)
+    if open3.0 < open3.1 { out.push(open3) }
+    let third = g.narrow(second.0, second.1, 3, right4)
+    if third.0 < third.1 { out.push(third) }
+}
+
+/// Finds every row's shortest chain, breadth first from the rows whose left is a boundary. The runs, in the order they are found, are the search's queue. A question already asked, and a run already read, is not read again.
+pub fn Chains.over(g: Grain) -> Chains fails { SettleError } {
+    let count = g.len().to_u32()
+    let reached = Vec.filled((g.len() + 63) / 64, 0u64)
+    let runs: Vec<Reached> = []
+    for at in 0..g.product.bases.len() {
+        if !g.order.is_boundary(g.product.bases[at].left) { continue }
+        let start = g.starts[at]
+        let end = g.starts[at + 1]
+        if start == end { continue }
+        for row in start..end { reached[(row >> 6).to_u64()] |= 1u64 << (row & 63).to_u64() }
+        runs.push(Reached { start, end, parent: UNREACHED, under: 0, visit: 0, dist: 0 })
+    }
+    let asked: WordMap<bool> = WordMap.new(false)
+    let read: WordMap<bool> = WordMap.new(false)
+    let found: Vec<(u32, u32)> = []
+    let visited: u64 = 0
+    while visited < runs.len() {
+        let run = runs[visited]
+        visited += 1
+        let base = g.base_of(run.start)
+        let last: u64 = 0
+        for row in run.start..run.end {
+            while g.starts[base + 1] <= row { base += 1 }
+            let held = g.product.bases[base]
+            if g.order.is_boundary(held.right1) { continue }
+            let query = g.successors(held, row)
+            if query == 0 || query == last { continue }
+            last = query
+            if asked.get(query).is_some() { continue }
+            asked.put(query, true)
+            g.runs(query, mut found)
+            for span in found {
+                let word = (span.0.to_u64() << 32) | span.1.to_u64()
+                if read.get(word).is_some() { continue }
+                read.put(word, true)
+                let open: Option<u32> = .None
+                for next in span.0..span.1 {
+                    let bit = 1u64 << (next & 63).to_u64()
+                    let place = (next >> 6).to_u64()
+                    if (reached[place] & bit) != 0 {
+                        if open is .Some(from) { runs.push(Reached { start: from, end: next, parent: row, under: 0, visit: 0, dist: longer(run.dist)? }) }
+                        open = .None
+                        continue
+                    }
+                    reached[place] |= bit
+                    if open.is_none() { open = .Some(next) }
+                }
+                if open is .Some(from) { runs.push(Reached { start: from, end: span.1, parent: row, under: 0, visit: 0, dist: longer(run.dist)? }) }
+            }
+        }
+    }
+    runs.sort_by() { a, b => a.start.cmp(b.start) }
+    let out = stretches(runs, count)
+    out.under = []
+    out
+}
+
+/// What a search over the every-set table has found so far. A row's state is the combinations that have reached it and in how many runs, and the rows hold their states by number.
+priv struct Spread {
+    states: Vec<(u32, u32)>,
+    ids: WordMap<u32>,
+    reached: Vec<u16>,
+    runs: Vec<Reached>,
+}
+
+/// Takes the rows from `start` to `end`, one base's, as reached under the combinations `under` that each one's own letters stand under, and records the runs that some combination reaches for the first time.
+priv fn Spread.offer(mut s: Spread, g: Grain, stands: [u32], base: u64, start: u32, end: u32, under: u32, dist: u8, parent: u32) fails { SettleError } {
+    let held = g.product.bases[base]
+    let shared = under & stands[held.input.to_u64()] & stands[held.right1.to_u64()]
+    if shared == 0 { return }
+    let open: Option<Reached> = .None
+    for row in start..end {
+        let state = s.states[s.reached[row.to_u64()].to_u64()]
+        let fresh = shared & ~state.0
+        if fresh != 0 {
+            let deep = g.deep[row.to_u64()]
+            fresh &= stands[g.product.rows[deep.class_row().to_u64()].right2.to_u64()] & stands[deep.right3.to_u64()] & stands[deep.right4.to_u64()]
+        }
+        if fresh == 0 {
+            if open is .Some(run) { s.runs.push(run) }
+            open = .None
+            continue
+        }
+        let after = (state.0 | fresh, state.1 + 1)
+        let word = (after.0.to_u64() << 32) | after.1.to_u64()
+        let id: u32 = 0
+        if s.ids.get(word) is .Some(known) {
+            id = known
+        } else {
+            if s.states.len() > 0xFFFF { fail plain_error("the combinations of the sets reach the rows in more ways than two bytes tell apart") }
+            id = s.states.len().to_u32()
+            s.states.push(after)
+            s.ids.put(word, id)
+        }
+        s.reached[row.to_u64()] = id.to_u16()
+        if open is .Some(run) {
+            if run.under == fresh && run.visit == state.1 {
+                open = .Some(Reached { start: run.start, end: row + 1, parent, under: fresh, visit: state.1, dist })
+                continue
+            }
+            s.runs.push(run)
+        }
+        open = .Some(Reached { start: row, end: row + 1, parent, under: fresh, visit: state.1, dist })
+    }
+    if open is .Some(run) { s.runs.push(run) }
+}
+
+/// Finds every row's shortest chain under each combination of the sets, whose rows all stand under it. `stands` gives the combinations each label can stand under. One search carries them all: a run holds the combinations that reach its rows for the first time there and passes on only those, so a row is read again only for a combination that had not reached it.
+pub fn Chains.over_each(g: Grain, stands: [u32]) -> Chains fails { SettleError } {
+    let count = g.len().to_u32()
+    let s = Spread { states: [(0, 0)], ids: WordMap.new(0u32), reached: Vec.filled(g.len(), 0u16), runs: [] }
+    for at in 0..g.product.bases.len() {
+        if g.order.is_boundary(g.product.bases[at].left) { s.offer(g, stands, at, g.starts[at], g.starts[at + 1], 0xFFFF_FFFF, 0, UNREACHED)? }
+    }
+    let asked: WordMap<u32> = WordMap.new(0u32)
+    let read: WordMap<u32> = WordMap.new(0u32)
+    let found: Vec<(u32, u32)> = []
+    let visited: u64 = 0
+    while visited < s.runs.len() {
+        let run = s.runs[visited]
+        visited += 1
+        let base = g.base_of(run.start)
+        let last: u64 = 0
+        for row in run.start..run.end {
+            while g.starts[base + 1] <= row { base += 1 }
+            let held = g.product.bases[base]
+            if g.order.is_boundary(held.right1) { continue }
+            let query = g.successors(held, row)
+            if query == 0 || query == last { continue }
+            last = query
+            let before = asked.get(query) ?? 0
+            let under = run.under & ~before
+            if under == 0 { continue }
+            asked.put(query, before | under)
+            g.runs(query, mut found)
+            for span in found {
+                let word = (span.0.to_u64() << 32) | span.1.to_u64()
+                let known = read.get(word) ?? 0
+                let fresh = under & ~known
+                if fresh == 0 { continue }
+                read.put(word, known | fresh)
+                s.offer(g, stands, (query >> 32) - 1, span.0, span.1, fresh, longer(run.dist)?, row)?
+            }
+        }
+    }
+    s.reached = []
+    s.runs.sort_by() { a, b => if a.visit != b.visit { a.visit.cmp(b.visit) } else { a.start.cmp(b.start) } }
+    let layers: Vec<Chains> = []
+    let at: u64 = 0
+    while at < s.runs.len() {
+        let from = at
+        while at < s.runs.len() && s.runs[at].visit == s.runs[from].visit { at += 1 }
+        layers.push(stretches(s.runs[from..at], count))
+    }
+    if layers.is_empty() { return stretches([], count) }
+    let out = stretches([], count)
+    let first = true
+    for layer in move layers {
+        if first { out = move layer } else { out.later.push(move layer) }
+        first = false
+    }
+    out
+}
+
+/// The chains over the rows that are kept, every reached row among them. `place` gives, for each 64 rows, how many are kept before them, and `kept` a bit for each row.
+pub fn Chains.renumbered(c: Chains, kept: [u64], before: [u32]) -> Chains {
+    let out: Chains = NO_CHAINS.clone()
+    for at in 0..c.starts.len() {
+        let parent = if c.parents[at] == UNREACHED { UNREACHED } else { place_among(kept, before, c.parents[at]) }
+        out.push(place_among(kept, before, c.starts[at]), c.dists[at], parent, c.under[at])
+    }
+    for layer in c.later { out.later.push(layer.renumbered(kept, before)) }
+    out
+}
+
+/// How many of the rows before a row are kept.
+priv fn place_among(kept: [u64], before: [u32], row: u32) -> u32 {
+    let at = (row >> 6).to_u64()
+    if at >= kept.len() { return before[at] }
+    before[at] + (kept[at] & ((1u64 << (row & 63).to_u64()) - 1)).popcount().to_u32()
+}

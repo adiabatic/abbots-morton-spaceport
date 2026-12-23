@@ -1,0 +1,604 @@
+// The kern stage's records: which records match each break, which one decides its value, and the errors `E-KERN-UNMATCHED` and `E-KERN-INCOMPARABLE`.
+//
+// **Matching.** A record in a rune's block matches a break when the left cell is the rune's and fits the record's `stance`, `entry` and `bitmap`, and the right cell fits its `right`: the family, the class (a predicate class, or a group of the record's own rune), the stance, the exit state and the bound drawing, and none of the `except` entries. A `right` that names kern glyphs matches those alone, and one that names none matches no kern glyph.
+//
+// **Tiers.** A break's candidates are the first tier of its leading cell with a matching record. The first tier is the cell's own block. A ligature stance's second is what it inherits: the records of its trailing component's block that name the mapped component stance or none and set neither `entry` nor `bitmap`. A kern glyph's others are the groups that hold it, the one with the fewest members first. A tier after the first matches on `right` alone.
+//
+// **Precedence.** A record's match set is every break it matches in any tier. Among a break's candidates, the one whose match set lies strictly inside every other's decides, and values never add. Two candidates with different values that do not nest are incomparable; two with one value never conflict, and both decide. A small alphabet lacks some breaks and reaches others the whole one never does, so on a narrowed spec a record also outranks another when its keys put its match set inside the other's, whatever cells the alphabet settles; what is left undecided goes to the record listed first; and neither error is reported, since the whole alphabet's build reports them.
+//
+// **Classes.** Two records equal in every field, `why` and provenance included, are one record: one match set, reported unmatched at the first one's place, and sorted among a break's candidates at the last one's. A record is named here by its class.
+namespace ams_kernel
+
+/// One authoring error: its code and its message.
+pub struct KernIssue {
+    pub code: str,
+    pub message: str,
+}
+
+/// Where a record is listed: a rune's block, a kern glyph's or a kern group's, and its place there.
+@derive(Copy)
+priv struct RecordPlace {
+    list: RecordList,
+    block: u32,
+    at: u32,
+}
+
+@derive(Copy, Eq)
+priv enum RecordList { Rune, Glyph, Group }
+
+/// One `right` or `except` entry, its class read as the runes it holds.
+priv struct KernAtom {
+    glyph: Vec<Sym>,
+    family: Vec<Sym>,
+    classed: bool,
+    members: Vec<Sym>,
+    stance: Option<Sym>,
+    exit: Option<Sym>,
+    bitmap: Option<Sym>,
+}
+
+/// What an entry reads of a following cell.
+@derive(Copy)
+priv struct FollowingCell {
+    rune: Sym,
+    glyph: bool,
+    stance: Sym,
+    exit: Sym,
+    bound: Option<Sym>,
+}
+
+/// Whether an entry fits a cell.
+priv fn KernAtom.fits(atom: KernAtom, cell: FollowingCell) -> bool {
+    if !atom.glyph.is_empty() || cell.glyph { return cell.glyph && atom.glyph.contains(cell.rune) }
+    if !atom.family.is_empty() && !atom.family.contains(cell.rune) { return false }
+    if atom.classed && !atom.members.contains(cell.rune) { return false }
+    if atom.stance is .Some(stance) { if stance != cell.stance { return false } }
+    if atom.exit is .Some(exit) { if exit != cell.exit { return false } }
+    atom.bitmap.is_none() || atom.bitmap == cell.bound
+}
+
+/// A run of record positions.
+@derive(Copy)
+priv struct RecordRun {
+    start: u32,
+    end: u32,
+}
+
+/// Every kern record of a request, read against its spec. The positions count through each rune's block in the payload's order, then each kern glyph's, then each group's.
+pub struct KernRecords {
+    places: Vec<RecordPlace>,
+    /// Each position's class.
+    class_of: Vec<u32>,
+    /// Each class's first position, which the answer names it by. The classes are numbered in this order.
+    first: Vec<u32>,
+    /// Each class's last position, which it sorts by among a break's candidates.
+    last: Vec<u32>,
+    /// Each class's `right`.
+    rights: Vec<KernAtom>,
+    /// Each class's `except` entries.
+    excepts: Vec<Vec<KernAtom>>,
+    /// Each block's records, in the payload's order.
+    runes: Vec<RecordRun>,
+    glyphs: Vec<RecordRun>,
+    /// Each kern glyph's groups, the narrowest first.
+    tiers: Vec<Vec<RecordRun>>,
+    /// By symbol, one more than the block of a rune or of a kern glyph, zero for none.
+    rune_at: Vec<u32>,
+    glyph_at: Vec<u32>,
+}
+
+/// The records of a request, their classes read over the spec.
+pub fn KernRecords.new(index: Index, request: KernRequest) -> KernRecords {
+    let r = KernRecords {
+        places: [], class_of: [], first: [], last: [], rights: [], excepts: [], runes: [], glyphs: [], tiers: [],
+        rune_at: Vec.filled(request.symbols.len() + 1, 0), glyph_at: Vec.filled(request.symbols.len() + 1, 0),
+    }
+    for i in 0..request.runes.len() {
+        let run = r.list_block(.Rune, i, request.runes[i].kern.records.len())
+        r.runes.push(run)
+        r.rune_at[request.runes[i].name.id] = i.to_u32() + 1
+    }
+    for i in 0..request.glyphs.len() {
+        let run = r.list_block(.Glyph, i, request.glyphs[i].kern.records.len())
+        r.glyphs.push(run)
+        r.glyph_at[request.glyphs[i].key.id] = i.to_u32() + 1
+        r.tiers.push([])
+    }
+    let groups: Vec<(u64, RecordRun)> = []
+    for i in 0..request.groups.len() { groups.push((i, r.list_block(.Group, i, request.groups[i].kern.records.len()))) }
+    groups.sort_by() { a, b => request.groups[a.0].glyphs.len().cmp(request.groups[b.0].glyphs.len()) }
+    for (group, run) in groups {
+        for name in request.groups[group].glyphs {
+            let at = r.glyph_at[name.id]
+            if at != 0 { r.tiers[at - 1].push(run) }
+        }
+    }
+    // Two records are equal exactly when they are written alike.
+    let written: Map<str, u32> = Map.new()
+    for position in 0..r.places.len() {
+        let e = Emitter.new()
+        emit_kern_record(mut e, request.symbols, r.listed_at(request, position))
+        let class = r.first.len().to_u32()
+        if written.lookup(e.out) is .Some(known) {
+            class = known
+            r.last[class] = position.to_u32()
+        } else {
+            written.insert(e.out.clone(), class)
+            r.first.push(position.to_u32())
+            r.last.push(position.to_u32())
+        }
+        r.class_of.push(class)
+    }
+    for class in 0..r.first.len() {
+        let record: view KernRecord = r.listed_at(request, r.first[class].to_u64())
+        r.rights.push(atom_of(index, request.symbols, record.rune, record.right))
+        let holes: Vec<KernAtom> = []
+        for hole in record.right.except_ { holes.push(atom_of(index, request.symbols, record.rune, hole)) }
+        r.excepts.push(holes)
+    }
+    r
+}
+
+/// Lists a block's records and answers their positions.
+priv fn KernRecords.list_block(mut r: KernRecords, list: RecordList, block: u64, count: u64) -> RecordRun {
+    let start = r.places.len().to_u32()
+    for at in 0..count { r.places.push(RecordPlace { list, block: block.to_u32(), at: at.to_u32() }) }
+    RecordRun { start, end: r.places.len().to_u32() }
+}
+
+priv fn KernRecords.listed_at(r: KernRecords, request: KernRequest, position: u64) -> view KernRecord from { request } {
+    let RecordPlace { list, block, at } = r.places[position]
+    let records: view Vec<KernRecord> = if list == .Rune { request.runes[block].kern.records } else if list == .Glyph { request.glyphs[block].kern.records } else { request.groups[block].kern.records }
+    records[at]
+}
+
+/// Reads an entry of a record of `rune`. Its class is the registry's predicate class of that name, or else the group of that name the rune declares, or else holds nothing.
+priv fn atom_of(index: Index, pool: Interner, rune: Sym, follower: KernFollower) -> KernAtom {
+    let members: Vec<Sym> = []
+    if follower.klass is .Some(klass) {
+        let found: bool = false
+        if index.sym_of(pool.resolve(klass)) is .Some(name) {
+            for (class, held) in index.spec.root.registry.predicate_classes {
+                if class != name || found { continue }
+                found = true
+                add_members(index, pool, held, mut members)
+            }
+            if !found {
+                if index.sym_of(pool.resolve(rune)) is .Some(owner) {
+                    if index.rune(owner) is .Some(declared) {
+                        for (class, held) in declared.policy.groups {
+                            if class != name || found { continue }
+                            found = true
+                            add_members(index, pool, held, mut members)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    KernAtom {
+        glyph: follower.glyph.clone(), family: follower.family.clone(), classed: follower.klass.is_some(), members,
+        stance: follower.stance, exit: follower.exit, bitmap: follower.bitmap,
+    }
+}
+
+priv fn add_members(index: Index, pool: Interner, held: [Sym], mut out: Vec<Sym>) {
+    for member in held { if pool.find(index.resolve(member)) is .Some(name) { out.push(name) } }
+}
+
+/// How many classes there are.
+pub fn KernRecords.len(r: KernRecords) -> u64 { r.first.len() }
+
+/// The record of a class.
+pub fn KernRecords.record(r: KernRecords, request: KernRequest, class: u32) -> view KernRecord from { request } {
+    r.listed_at(request, r.first[class].to_u64())
+}
+
+/// The position the answer names a class by.
+pub fn KernRecords.position(r: KernRecords, class: u32) -> u32 { r.first[class] }
+
+/// Whether a class's `right` fits a cell and none of its `except` entries does.
+priv fn KernRecords.right_fits(r: KernRecords, class: u32, cell: FollowingCell) -> bool {
+    if !r.rights[class].fits(cell) { return false }
+    for hole in r.excepts[class] { if hole.fits(cell) { return false } }
+    true
+}
+
+/// Whether a record's own-side keys fit the leading cell.
+pub fn own_fits(record: KernRecord, face: KernFace) -> bool {
+    if record.stance is .Some(stance) { if stance != face.stance { return false } }
+    if record.entry is .Some(entry) { if entry != face.far_state(.Leading) { return false } }
+    record.bitmap.is_none() || record.bitmap == face.bound
+}
+
+/// Whether every leading cell the own-side keys of `narrow` fit, those of `broad` fit.
+priv fn own_keys_inside(narrow: KernRecord, broad: KernRecord) -> bool {
+    (broad.stance.is_none() || broad.stance == narrow.stance)
+        && (broad.entry.is_none() || broad.entry == narrow.entry)
+        && (broad.bitmap.is_none() || broad.bitmap == narrow.bitmap)
+}
+
+/// Whether a ligature stance mapped to the component's stance `source` takes this record of the component's block.
+pub fn inheritable(record: KernRecord, source: Sym) -> bool {
+    record.entry.is_none() && record.bitmap.is_none() && (record.stance.is_none() || record.stance == .Some(source))
+}
+
+/// The name of a ligature's trailing component among the request's symbols, or None for a rune that is no ligature.
+priv fn trailing_component(index: Index, pool: Interner, rune: Sym) -> Option<Sym> {
+    let .Some(name) = index.sym_of(pool.resolve(rune)) else { return .None }
+    let last: Option<Sym> = .None
+    if index.rune(name) is .Some(found) {
+        if found.sequence is .Some(sequence) { if !sequence.is_empty() { last = .Some(sequence[sequence.len() - 1]) } }
+    }
+    let .Some(component) = last else { return .None }
+    pool.find(index.resolve(component))
+}
+
+/// The classes a cell of `rune` in `stance` takes from its trailing component, in the order the component's block lists them.
+priv fn KernRecords.inherited(r: KernRecords, index: Index, request: KernRequest, rune: Sym, stance: Sym) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = r.rune_at[rune.id]
+    if at == 0 { return out }
+    let source: Option<Sym> = .None
+    for (own, mapped) in request.runes[at - 1].kern.inherits { if own == stance { source = .Some(mapped) } }
+    let .Some(mapped) = source else { return out }
+    let .Some(component) = trailing_component(index, request.symbols, rune) else { return out }
+    let block = r.rune_at[component.id]
+    if block == 0 { return out }
+    let run = r.runes[block - 1]
+    for position in run.start..run.end {
+        if inheritable(r.listed_at(request, position.to_u64()), mapped) { out.push(r.class_of[position]) }
+    }
+    out
+}
+
+/// The ligature stances that inherit a record, joined by commas: the runes in the payload's order whose trailing component is the record's rune, each stance in its block's order.
+priv fn inheritors(index: Index, request: KernRequest, record: KernRecord) -> str {
+    let out: str = ""
+    for rune in request.runes {
+        if trailing_component(index, request.symbols, rune.name) != .Some(record.rune) { continue }
+        for (stance, source) in rune.kern.inherits {
+            if !inheritable(record, source) { continue }
+            if !out.is_empty() { out.push(", ") }
+            out.push("${request.text(rune.name)}.${request.text(stance)}")
+        }
+    }
+    out
+}
+
+/// A record's place in its file, `file:path`, or `None` for a record with none.
+pub fn kern_place_text(pool: Interner, record: KernRecord) -> str {
+    let .Some(place) = record.provenance else { return "None" }
+    "${pool.resolve(place.file)}:${pool.resolve(place.path)}"
+}
+
+/// A decider's text: its record's place, and a mark when a ligature inherits it.
+pub fn KernRecords.decider_text(r: KernRecords, request: KernRequest, class: u32, inherited: bool) -> str {
+    let out = kern_place_text(request.symbols, r.record(request, class))
+    if inherited { out.push(" (inherited)") }
+    out
+}
+
+/// Appends `key: value` to a flow mapping, with a comma unless it has just opened.
+priv fn push_flow_key(mut out: str, key: str) {
+    if !out.ends_with("{") { out.push(", ") }
+    out.push(key)
+    out.push(": ")
+}
+
+/// Appends a list of names: the one name bare, or several in brackets.
+priv fn push_flow_names(mut out: str, pool: Interner, names: [Sym]) {
+    if names.len() != 1 { out.push("[") }
+    for i in 0..names.len() {
+        if i > 0 { out.push(", ") }
+        out.push(pool.resolve(names[i]))
+    }
+    if names.len() != 1 { out.push("]") }
+}
+
+priv fn push_flow_name(mut out: str, pool: Interner, key: str, name: Option<Sym>) {
+    if name is .Some(value) {
+        push_flow_key(mut out, key)
+        out.push(pool.resolve(value))
+    }
+}
+
+priv fn push_flow_follower(mut out: str, pool: Interner, follower: KernFollower) {
+    out.push("{")
+    if !follower.glyph.is_empty() {
+        push_flow_key(mut out, "glyph")
+        push_flow_names(mut out, pool, follower.glyph)
+    }
+    if !follower.family.is_empty() {
+        push_flow_key(mut out, "family")
+        push_flow_names(mut out, pool, follower.family)
+    }
+    push_flow_name(mut out, pool, "class", follower.klass)
+    push_flow_name(mut out, pool, "stance", follower.stance)
+    push_flow_name(mut out, pool, "exit", follower.exit)
+    push_flow_name(mut out, pool, "bitmap", follower.bitmap)
+    if !follower.except_.is_empty() {
+        push_flow_key(mut out, "except")
+        out.push("[")
+        for i in 0..follower.except_.len() {
+            if i > 0 { out.push(", ") }
+            push_flow_follower(mut out, pool, follower.except_[i])
+        }
+        out.push("]")
+    }
+    out.push("}")
+}
+
+/// A record as one flow mapping, its value last and its `why` left out, as the errors quote it.
+pub fn describe_kern_record(pool: Interner, record: KernRecord) -> str {
+    let out: str = "{"
+    push_flow_name(mut out, pool, "stance", record.stance)
+    push_flow_name(mut out, pool, "entry", record.entry)
+    push_flow_name(mut out, pool, "bitmap", record.bitmap)
+    push_flow_key(mut out, "right")
+    push_flow_follower(mut out, pool, record.right)
+    out.push(", by: ")
+    out.push_i64(record.by)
+    out.push("}")
+    out
+}
+
+/// Adds a name to a list that holds each once.
+priv fn add_name<T: std.Eq + std.Copy>(mut out: Vec<T>, item: T) { if !out.contains(item) { out.push(item.clone()) } }
+
+/// Whether the match set of `narrow` lies strictly inside that of `broad` by the two records' keys alone. Their own-side keys nest, and over a following cell for each combination of the values their entries name, with `KERN_UNNAMED` for whatever they leave unnamed, every cell the one's `right` fits, the other's does. The two then differ in some cell or in their own-side keys.
+pub fn KernRecords.keys_inside(r: KernRecords, request: KernRequest, narrow: u32, broad: u32) -> bool {
+    let inner: view KernRecord = r.record(request, narrow)
+    let outer: view KernRecord = r.record(request, broad)
+    if !own_keys_inside(inner, outer) { return false }
+    let families: Vec<Sym> = [KERN_UNNAMED]
+    let stances: Vec<Sym> = [KERN_UNNAMED]
+    let exits: Vec<Sym> = [NONE_STATE, KERN_UNNAMED]
+    let bitmaps: Vec<Option<Sym>> = [.None, .Some(KERN_UNNAMED)]
+    let glyphs: Vec<Sym> = [KERN_UNNAMED]
+    for class in [narrow, broad] {
+        for i in 0..=r.excepts[class].len() {
+            let atom: view KernAtom = if i == 0 { r.rights[class] } else { r.excepts[class][i - 1] }
+            for name in atom.family { add_name(mut families, name) }
+            for name in atom.members { add_name(mut families, name) }
+            if atom.stance is .Some(name) { add_name(mut stances, name) }
+            if atom.exit is .Some(name) { add_name(mut exits, name) }
+            if atom.bitmap.is_some() { add_name(mut bitmaps, atom.bitmap) }
+            for name in atom.glyph { add_name(mut glyphs, name) }
+        }
+    }
+    let differ: bool = false
+    for rune in glyphs {
+        let cell = FollowingCell { rune, glyph: true, stance: KERN_GLYPH_STANCE, exit: NONE_STATE, bound: .None }
+        let wide = r.right_fits(broad, cell)
+        if r.right_fits(narrow, cell) { if !wide { return false } } else if wide { differ = true }
+    }
+    for rune in families {
+        for stance in stances {
+            for exit in exits {
+                for bound in bitmaps {
+                    let cell = FollowingCell { rune, glyph: stance == KERN_GLYPH_STANCE, stance, exit, bound }
+                    let wide = r.right_fits(broad, cell)
+                    if r.right_fits(narrow, cell) { if !wide { return false } } else if wide { differ = true }
+                }
+            }
+        }
+    }
+    differ || !own_keys_inside(outer, inner)
+}
+
+/// What the records come to over the breaks.
+pub struct Decided {
+    /// Each break's value by its position, zero where no record matches.
+    pub by: Vec<i64>,
+    /// Each break's deciders: twice the id of a list of classes, plus one where a ligature inherits them.
+    pub deciders: Vec<u32>,
+    pub lists: ListPool<u32>,
+    pub issues: Vec<KernIssue>,
+}
+
+/// The classes that decide the break at a position.
+pub fn Decided.classes(d: Decided, at: u64) -> [u32] from { d } { d.lists.get(d.deciders[at] >> 1) }
+
+/// Whether the break at a position is decided through a ligature's inheritance.
+pub fn Decided.inherited(d: Decided, at: u64) -> bool { (d.deciders[at] & 1) == 1 }
+
+/// The two precedence tests over the match sets, each answer kept.
+priv struct Precedence {
+    /// Each class's match set: the ranks of its breaks in label order, ascending.
+    matches: Vec<Vec<u32>>,
+    inside: WordMap<bool>,
+    keyed: WordMap<bool>,
+}
+
+/// Whether the match set of `narrow` lies strictly inside that of `broad`.
+priv fn Precedence.lies_inside(mut p: Precedence, narrow: u32, broad: u32) -> bool {
+    let key = break_key(narrow, broad)
+    if p.inside.get(key) is .Some(known) { return known }
+    let answer = ranks_inside(p.matches[narrow], p.matches[broad])
+    p.inside.put(key, answer)
+    answer
+}
+
+/// Whether one ascending list lies strictly inside another.
+priv fn ranks_inside(inner: [u32], outer: [u32]) -> bool {
+    if inner.len() >= outer.len() { return false }
+    let from: u64 = 0
+    for wanted in inner {
+        // Doubles the reach from the last match, then halves it.
+        let step: u64 = 1
+        while from + step < outer.len() && outer[from + step] <= wanted { step *= 2 }
+        let low = from + step / 2
+        let high = std.num.min(from + step, outer.len())
+        while high - low > 1 {
+            let middle = low + (high - low) / 2
+            if outer[middle] <= wanted { low = middle } else { high = middle }
+        }
+        if low >= outer.len() || outer[low] != wanted { return false }
+        from = low
+    }
+    true
+}
+
+/// Whether `narrow` takes precedence over `broad`.
+priv fn Precedence.outranks(mut p: Precedence, r: KernRecords, request: KernRequest, narrow: u32, broad: u32) -> bool {
+    if !request.narrowed { return p.lies_inside(narrow, broad) }
+    let key = break_key(narrow, broad)
+    if p.keyed.get(key) is .Some(known) { return known }
+    let answer = p.lies_inside(narrow, broad) || r.keys_inside(request, narrow, broad)
+    p.keyed.put(key, answer)
+    answer
+}
+
+/// One tier of a leading cell: a run of the classes that fit it, and whether a ligature inherits them.
+@derive(Copy)
+priv struct CellTier {
+    start: u32,
+    end: u32,
+    inherited: bool,
+}
+
+/// The tiers of the leading cells, each cell's made when a break first asks for them.
+priv struct CellTiers {
+    /// Each cell's run of `tiers`, by its index. A cell not asked for yet has an end of zero.
+    runs: Vec<(u32, u32)>,
+    tiers: Vec<CellTier>,
+    classes: Vec<u32>,
+}
+
+/// Makes a cell's tiers, leaving out the empty ones. The first entry of `tiers` is nobody's, so that every cell made has a nonzero end.
+priv fn CellTiers.make(mut t: CellTiers, r: KernRecords, index: Index, request: KernRequest, face: KernFace, cell: u32) {
+    let first = t.tiers.len().to_u32()
+    let block = if face.glyph() { r.glyph_at[face.rune.id] } else { r.rune_at[face.rune.id] }
+    if block != 0 {
+        let run = if face.glyph() { r.glyphs[block - 1] } else { r.runes[block - 1] }
+        let start = t.classes.len()
+        for position in run.start..run.end {
+            if own_fits(r.listed_at(request, position.to_u64()), face) { t.classes.push(r.class_of[position]) }
+        }
+        t.close(start, false)
+        if face.glyph() {
+            for tier in r.tiers[block - 1] {
+                let start = t.classes.len()
+                for position in tier.start..tier.end { t.classes.push(r.class_of[position]) }
+                t.close(start, false)
+            }
+        } else {
+            let start = t.classes.len()
+            for class in r.inherited(index, request, face.rune, face.stance) { t.classes.push(class) }
+            t.close(start, true)
+        }
+    }
+    t.runs[cell] = (first, t.tiers.len().to_u32())
+}
+
+priv fn CellTiers.close(mut t: CellTiers, start: u64, inherited: bool) {
+    let end = t.classes.len()
+    if end > start { t.tiers.push(CellTier { start: start.to_u32(), end: end.to_u32(), inherited }) }
+}
+
+/// Matches every record against every break and finds each break's value. `ordered` holds the breaks' positions in label order, which the errors are found in. Each two incomparable records are reported once, at the first break that both are candidates of, and the unmatched records come after them in record order. Fails when every candidate of a break outranks another, which a precedence with no cycle cannot come to.
+pub fn KernRecords.decide(r: KernRecords, index: Index, c: Collection, cells: KernCells, breaks: Breaks, ordered: [u32]) -> Decided fails { KernFault } {
+    let request: view KernRequest = c.request
+    let count = cells.faces.len()
+    let tiers = CellTiers { runs: Vec.filled(count, (0, 0)), tiers: [CellTier { start: 0, end: 0, inherited: false }], classes: [] }
+    // Whether a class's `right` fits a following cell: zero until asked, then one for no and two for yes.
+    let fits = Vec.filled(r.len() * count, 0u8)
+    let matches: Vec<Vec<u32>> = Vec.filled(r.len(), [])
+    let lists = ListPool.new<u32>()
+    let candidates = Vec.filled(ordered.len(), 0u32)
+    let key: Vec<u32> = []
+    for rank in 0..ordered.len() {
+        let (left, right) = breaks.pairs[ordered[rank]]
+        if tiers.runs[left].1 == 0 { tiers.make(r, index, request, cells.faces[left], left) }
+        let (from, to) = tiers.runs[left]
+        if from == to { continue }
+        key.clear()
+        let inherited: bool = false
+        for at in from..to {
+            let tier = tiers.tiers[at]
+            let taking = key.is_empty()
+            for i in tier.start..tier.end {
+                let class = tiers.classes[i]
+                let slot = class.to_u64() * count + right.to_u64()
+                if fits[slot] == 0 {
+                    let face = cells.faces[right]
+                    let cell = FollowingCell { rune: face.rune, glyph: face.glyph(), stance: face.stance, exit: face.far_state(.Following), bound: face.bound }
+                    fits[slot] = if r.right_fits(class, cell) { 2 } else { 1 }
+                }
+                if fits[slot] == 1 { continue }
+                let held = matches[class].len()
+                if held == 0 || matches[class][held - 1] != rank.to_u32() { matches[class].push(rank.to_u32()) }
+                if taking {
+                    key.push(class)
+                    inherited = tier.inherited
+                }
+            }
+        }
+        if key.is_empty() { continue }
+        if key.len() > 1 { key.sort_by() { a, b => r.last[a].cmp(r.last[b]) } }
+        candidates[rank] = lists.intern(key) * 2 + (if inherited { 1 } else { 0 })
+    }
+    let precedence = Precedence { matches, inside: WordMap.new(false), keyed: WordMap.new(false) }
+    let by = Vec.filled(breaks.len(), 0i64)
+    let deciders = Vec.filled(breaks.len(), 0u32)
+    let issues: Vec<KernIssue> = []
+    let checked = WordMap.new<bool>(false)
+    // The list that decides each candidate list, zero until it is found.
+    let minimal = Vec.filled(lists.len(), 0u32)
+    for rank in 0..ordered.len() {
+        if candidates[rank] == 0 { continue }
+        let list = candidates[rank] >> 1
+        let inherited = candidates[rank] & 1
+        let position = ordered[rank].to_u64()
+        if minimal[list] == 0 {
+            key.clear()
+            for class in lists.get(list) { key.push(class) }
+            if !request.narrowed {
+                for i in 0..key.len() {
+                    for j in i + 1..key.len() {
+                        let first = key[i]
+                        let second = key[j]
+                        if checked.get(break_key(first, second)).is_some() { continue }
+                        checked.put(break_key(first, second), true)
+                        let one: view KernRecord = r.record(request, first)
+                        let other: view KernRecord = r.record(request, second)
+                        if one.by == other.by || precedence.lies_inside(first, second) || precedence.lies_inside(second, first) { continue }
+                        let how: str = if precedence.matches[first] == precedence.matches[second] { "they match exactly the same breaks" } else { "neither one's breaks lie inside the other's" }
+                        let through: str = if inherited == 1 { " through ligature inheritance" } else { "" }
+                        let pool: Interner = request.symbols
+                        issues.push(KernIssue {
+                            code: "E-KERN-INCOMPARABLE",
+                            message: "${kern_place_text(pool, one)} ${describe_kern_record(pool, one)} and ${kern_place_text(pool, other)} ${describe_kern_record(pool, other)} both match ${break_text(c, cells, breaks, position)}$through with different values, and $how; narrow one so its breaks lie inside the other's, give both the same value, or remove one",
+                        })
+                    }
+                }
+            }
+            let decide: Vec<u32> = []
+            for class in key {
+                let outranked = for other in key { if precedence.outranks(r, request, other, class) { break true } } else { false }
+                if outranked { continue }
+                if decide.is_empty() || r.record(request, class).by == r.record(request, decide[0]).by { decide.push(class) }
+            }
+            if decide.is_empty() {
+                fail KernFault { message: "every record matching ${break_text(c, cells, breaks, position)} outranks another, so none decides it" }
+            }
+            minimal[list] = lists.intern(decide)
+        }
+        by[position] = r.record(request, lists.get(minimal[list])[0]).by
+        deciders[position] = minimal[list] * 2 + inherited
+    }
+    if !request.narrowed {
+        for class in 0..r.len() {
+            if !precedence.matches[class].is_empty() { continue }
+            let record: view KernRecord = r.record(request, class.to_u32())
+            let through = inheritors(index, request, record)
+            let reach: str = if through.is_empty() { "" } else { ", nor through the ligature stances that inherit it ($through)" }
+            issues.push(KernIssue {
+                code: "E-KERN-UNMATCHED",
+                message: "${kern_place_text(request.symbols, record)} ${describe_kern_record(request.symbols, record)} matches no break in any configuration$reach: every pair it names joins, or the two never meet; remove it or correct what it names",
+            })
+        }
+    }
+    Decided { by, deciders, lists, issues }
+}

@@ -1,0 +1,60 @@
+// Tests of the facing pairs, their order and the answers.
+namespace ams_kernel
+
+/// ·It (0) and entered (1), ·No looped (2) and flipped (3), and ·Tea full (4), with the period after them (5) and one `default` table, handed alone, whose join rows break between the labels given. The period meets itself under the two overlays alone.
+priv fn pair_sketch(narrowed: bool, it: Vec<str>, no: Vec<str>, rows: Vec<str>) -> KernSketch {
+    let sketch = kern_sketch([
+        plain_cell("qsIt", "sole", "", "", "qsIt.sole"), plain_cell("qsIt", "sole", "baseline", "", "qsIt.sole.en-y0"), plain_cell("qsNo", "loop", "", "", "qsNo.loop"),
+        plain_cell("qsNo", "flipped", "", "", "qsNo.flipped"), plain_cell("qsTea", "full", "", "", "qsTea.full"),
+    ])
+    sketch.narrowed = narrowed
+    sketch.blocks = [("qsIt", it.clone(), "{}"), ("qsNo", no.clone(), "{}")]
+    sketch.marks = [("period", [])]
+    sketch.tables = [("default", rows.clone(), "null")]
+    sketch
+}
+
+/// The answer line a sketch comes to.
+priv fn answer_of(sketch: KernSketch) -> str fails { KernFault } {
+    let index = kern_index(true) catch { IngestError { message } => fail KernFault { message } }
+    let collection = sketch.collection(index)?
+    let breaks = collection.collect()?
+    match resolve_breaks(index, collection, breaks)? {
+        .Issues(issues) => issues_answer(collection.configs, issues),
+        .Resolved(resolution) => resolution_answer(collection, breaks, resolution),
+    }
+}
+
+test "the order key is the components' code points" {
+    let index = kern_index(true)?
+    let sketch = pair_sketch(false, [], [], [])
+    sketch.cells.push(plain_cell("qsZoo", "sole", "", "", "zoo"))
+    let request = parse_kern_request(sketch.text())?
+    let cases: Vec<(str, Vec<i64>)> = [("qsIt", [58992]), ("qsTea", [58962]), ("qsIt_qsNo", [58992, 58982]), ("qsZoo", [PAST_UNICODE]), ("period", [PAST_UNICODE, 0])]
+    for (name, wanted) in cases {
+        assert rune_order_key(index, request, request.symbols.find(name) ?? NO_NAME) == wanted
+    }
+    assert compare_pair_keys([1], [1, 2]) == .Less && compare_pair_keys([2], [1, 2]) == .Greater && compare_pair_keys([1, 2], [1, 2]) == .Equal
+}
+
+test "the pairs come by the leading rune's order key, and each pair's breaks in label order" {
+    let sketch = pair_sketch(false, [kern_record_json("qsIt", r#"family=["qsNo"]"#, -1, "", 0)], [kern_record_json("qsNo", r#"family=["qsTea"]"#, -2, "", 0)], [
+        "qsNo.loop qsTea.full break", "qsIt.sole.en-y0 qsNo.flipped break", "qsIt.sole qsNo.loop break", "qsNo.flipped qsTea.full break",
+    ])
+    let out = answer_of(sketch)?
+    assert out == r#"{"configs":["default","ss10","ss12"],"sets":[[],[0],[1,2]],"breaks":[[2,4,1],[1,3,1],[0,2,1],[3,4,1],[5,5,2]],"sides":[["qsNo","leading",null,null,null,false],["qsIt","leading",null,null,null,false],["period","leading",null,null,null,false],["qsTea","following",null,null,null,false],["qsNo","following",null,null,null,false],["period","following",null,null,null,false]],"leading":[[3,0],[2,0],[0,1],[1,1],[5,2]],"following":[[4,3],[3,4],[2,4],[5,5]],"pairs":[[0,3,-2,[[1,false]],1,[3,0]],[1,4,-1,[[0,false]],1,[2,1]],[2,5,0,[],2,[4]]]}"#
+}
+
+test "a record narrower than a facing pair is refused, and splits its side on a narrowed spec" {
+    let it: Vec<str> = [kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "entry=baseline", 0)]
+    let rows: Vec<str> = ["qsIt.sole qsTea.full break", "qsIt.sole.en-y0 qsTea.full break"]
+    assert answer_of(pair_sketch(false, it, [], rows))? == r#"{"configs":["default","ss10","ss12"],"issues":[["E-KERN-NARROWER","the facing pair qsIt | qsTea resolves to different values across its member breaks (qsIt.sole | qsTea.full (default) = 0 by no record; qsIt.sole.en-y0 | qsTea.full (default) = -1 by qsIt.yaml:kern[0]): a kern record tells apart cells that share one facing edge, and a record may be broader than a facing pair but never narrower; drop the key that tells them apart"]]}"#
+    let split = answer_of(pair_sketch(true, it, [], rows))?
+    assert split.contains(r#"["qsIt","leading","sole","none",null,false],["qsIt","leading","sole","baseline",null,false]"#)
+    assert split.contains(r#""pairs":[[1,3,-1,[[0,false]],1,[1]],[0,3,0,[],1,[0]],"#)
+}
+
+test "an error's text is written as JSON" {
+    assert issues_answer(["default"], [KernIssue { code: "E-KERN-UNMATCHED", message: "a \"b\"\tc" }]) == "{\"configs\":[\"default\"],\"issues\":[[\"E-KERN-UNMATCHED\",\"a \\\"b\\\"\\tc\"]]}"
+    assert internal_answer("a \"b\"") == "{\"internal\":\"a \\\"b\\\"\"}"
+}

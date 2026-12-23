@@ -1,0 +1,138 @@
+// The string replay over the small spec and a table that holds a rule for each of its windows.
+namespace ams_kernel
+
+/// What a walk over some texts answers, or the message it fails with.
+priv fn replayed(mut r: Replay, index: Index, texts: TextSet) -> Result<ReplayReport, str> needs { std.sys.Process } {
+    let tried = try r.walk_texts(index, texts)
+    match tried {
+        .Ok(report) => .Ok(report.clone()),
+        .Err(error) => {
+            assert error.finding
+            .Err(error.message.clone())
+        },
+    }
+}
+
+priv fn replay_of(index: Index, longest: u64) -> Replay { Replay.new(index, [], PLAIN_MODES, table_of_every_window(index, longest)) }
+
+/// The table with the outcome of its first rule for a letter replaced by a label no cell has.
+priv fn wrong_table(index: Index, letter: str, longest: u64) -> RuleTable {
+    let table = table_of_every_window(index, longest)
+    let wrong = table.labels.intern("$letter.wrong")
+    for at in 0..table.rules.len() {
+        if table.labels.text(table.rules[at].input) != letter { continue }
+        table.rules[at].outcome = wrong
+        break
+    }
+    table
+}
+
+test "the alphabet is every letter and boundary in code point order" {
+    let index = mini_index()
+    let symbols = alphabet(index)?
+    assert symbols == [SPACE, ZWNJ, letter_named(index, "qsPea"), letter_named(index, "qsTea"), letter_named(index, "qsMay"), letter_named(index, "qsIt")]
+    assert symbol_at(index, 0xE650)? == symbols[2] && symbol_at(index, 0x20)? == SPACE
+    let .Some(error) = (try symbol_at(index, 0x41)).err() else { assert false }
+    assert error.message == "U+0041 is not a symbol of the walk's alphabet"
+}
+
+test "a table that answers every window agrees with the engine, each window settled once" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        for longest in 3..=5 {
+            let table = table_of_every_window(index, longest)
+            let windows = table.rules.len()
+            let r = Replay.new(index, [], PLAIN_MODES, move table)
+            let .Ok(report) = replayed(mut r, index, TextSet.all(longest)) else { assert false }
+            let texts: u64 = 0
+            let power: u64 = 1
+            for _ in 0..longest {
+                power *= 6
+                texts += power
+            }
+            assert report.texts == texts && report.skipped == 0 && report.symbols == 6
+            assert report.windows == windows && r.units == 6 && r.releases == 0
+            assert r.walk.memo.len() == 0 && r.walk.side.len() > 0
+        }
+    }
+}
+
+test "a wrong rule is caught and its text named, once however often its window is settled" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        let whole = Replay.new(index, [], PLAIN_MODES, wrong_table(index, "qsPea", 3))
+        let .Err(said) = replayed(mut whole, index, TextSet.all(3)) else { assert false }
+        assert said == "1 first-match-wins replay disagreement(s) over the swept texts: (qsPea, #EDGE, #EDGE, #NA, #NA, #NA) at position 0 of qsPea: settlement says qsPea.half, rules say qsPea.wrong"
+        let released = Replay.new(index, [], PLAIN_MODES, wrong_table(index, "qsPea", 3))
+        let texts = TextSet.all(3)
+        texts.memo_windows = 1
+        let .Err(again) = replayed(mut released, index, texts) else { assert false }
+        assert released.releases > 0 && again == said
+    }
+}
+
+test "a table with no rules names five windows and stops" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        let r = Replay.new(index, [], PLAIN_MODES, RuleTable { labels: LabelPool.new(), rules: [] })
+        let .Err(said) = replayed(mut r, index, TextSet.all(4)) else { assert false }
+        assert said.starts_with("5 first-match-wins") && said.contains("rules say qsPea;")
+    }
+}
+
+test "a walk under a memo ceiling answers what one without it does" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        let free = replay_of(index, 4)
+        let .Ok(whole) = replayed(mut free, index, TextSet.all(4)) else { assert false }
+        for ceiling in [1u64, 7, 60, 100000] {
+            let r = replay_of(index, 4)
+            let texts = TextSet.all(4)
+            texts.memo_windows = ceiling
+            let .Ok(report) = replayed(mut r, index, texts) else { assert false }
+            assert report.texts == whole.texts && report.skipped == whole.skipped
+            assert (r.releases > 0) == (report.windows > whole.windows)
+            assert r.walk.id_labels.len() == free.walk.id_labels.len()
+        }
+    }
+}
+
+test "a family filter and a last symbol part the texts between them" {
+    provide { std.sys.Host } {
+        let index = mini_index()
+        let .Some(pea) = index.sym_of("qsPea") else { assert false }
+        let naming = TextSet.all(3)
+        naming.groups.push([pea])
+        let r = replay_of(index, 3)
+        let .Ok(named) = replayed(mut r, index, naming) else { assert false }
+        assert named.texts == 6 + 36 + 216 - (5 + 25 + 125) && named.skipped == 5 + 25 + 125
+        assert named.groups.len() == 1 && named.groups[0].positions == [2]
+        let texts: u64 = 0
+        let skipped: u64 = 0
+        for symbol in alphabet(index)? {
+            naming.last = .Some(symbol)
+            let part = replay_of(index, 3)
+            let .Ok(report) = replayed(mut part, index, naming) else { assert false }
+            assert report.texts + report.skipped == 1 + 6 + 36 && part.units == 0
+            texts += report.texts
+            skipped += report.skipped
+        }
+        assert texts == named.texts && skipped == named.skipped
+    }
+}
+
+test "a ligature is named through its components" {
+    let join = stance_json("half", [("entries", mapping([row_json("baseline", [])])), ("exits", mapping([row_json("baseline", [])]))], [])
+    let liga = rune_json("qsPea_qsTea", [join.clone()], [("sequence", name_list(["qsPea", "qsTea"]))])
+    let runes = [rune_json("qsPea", [join.clone()], []), rune_json("qsTea", [join.clone()], []), liga]
+    let index = index_of_dump(dump_json(runes, false, [("qsPea_qsTea", "{\"codepoint\":null,\"sequence\":[\"qsPea\",\"qsTea\"]}")]))
+    let symbols = alphabet(index)?
+    assert symbols.len() == 4
+    let .Some(name) = index.sym_of("qsPea_qsTea") else { assert false }
+    assert wanted_positions(index, symbols, [name]) == [false, false, true, true]
+    let w = Walk.new(index, [], PLAIN_MODES)
+    let formed: Vec<Token> = []
+    let pea = letter_named(index, "qsPea")
+    w.form(index, [pea, pea, letter_named(index, "qsTea")], mut formed)?
+    assert formed == [pea, letter_named(index, "qsPea_qsTea")]
+}

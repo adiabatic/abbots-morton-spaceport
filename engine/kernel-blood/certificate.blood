@@ -1,0 +1,484 @@
+// A certificate for every rule: a text in which that rule is the one that fires. It shows that settlement itself reaches the rule. The replay cannot show that, because it reads the table's own rows, and a row is reachable only if its left is. Each certificate is written from a row its rule matches first: the letters of the row's chain, then whatever the formation of ligatures needs after them.
+namespace ams_kernel
+
+/// How many tokens completing a text may add before it is given up. Every constraint reads at most two tokens past the letters that raise it, so a text that needs more follows a chain of pairs no reachable row has.
+priv const COMPLETION_DEPTH: u64 = 6
+/// How many completed texts are kept for one row.
+priv const COMPLETION_CAP: u64 = 8
+/// How many rows, each with the letters known after it, [`Texts.others`] looks at for one window.
+priv const SEARCH_CAP: u64 = 4096
+/// How many texts [`Texts.others`] offers for one window.
+priv const TEXT_CAP: u64 = 64
+
+/// A text that leads up to a window, and the place of the window's input in it.
+pub struct Lead {
+    pub tokens: Vec<Token>,
+    pub position: u64,
+}
+
+/// What the search for texts reads labels with.
+pub struct Texts {
+    /// The code of the letter or boundary each label of the pool names, by label; a settled cell's label has its letter's. Zero for the edge, for `#NA`, and for a label that names no letter.
+    priv codes: Vec<u8>,
+    /// The label of each token's code, or [`NO_LABEL`].
+    priv labels: Vec<u16>,
+    priv combinations: LetterCombinations,
+}
+
+/// The name of the letter an input's label or a settled cell's is for, without a stance or a lock.
+priv fn letter_code(index: Index, label: str) -> u8 {
+    if label == SPACE_LABEL { return SPACE.code().to_u8() }
+    if label == ZWNJ_LABEL { return ZWNJ.code().to_u8() }
+    if label == NAMER_DOT_LABEL { return NAMER_DOT.code().to_u8() }
+    if index.sym_of(family_of(label)) is .Some(name) { if index.letter(name) is .Some(token) { if index.is_modeled(token.code()) { return token.code().to_u8() } } }
+    0
+}
+
+pub fn Texts.new(index: Index, pool: LabelPool) -> Texts {
+    let codes: Vec<u8> = Vec.with_capacity(pool.len())
+    for id in 0..pool.len() { codes.push(letter_code(index, pool.text(id.to_u16()))) }
+    let labels = Vec.filled(CODES, NO_LABEL)
+    for token in [EDGE, SPACE, ZWNJ, NAMER_DOT] { labels[token.code().to_u64()] = pool.find(token_label(index, token)) ?? NO_LABEL }
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled { labels[code.to_u64()] = pool.find(index.rune_text(code).to_owned()) ?? NO_LABEL }
+    Texts { codes, labels, combinations: LetterCombinations.new(index) }
+}
+
+/// The token of a slot's label, the edge for `#EDGE` and `#NA`, since the text stops at both.
+priv fn Texts.token(t: Texts, label: u16) -> Token { Token { bits: t.codes[label.to_u64()].to_u32() } }
+
+/// The text one chain of rows fixes: its start row's boundary, unless that is the edge, the letter of each row's input in turn, and every right slot any of its rows carries, each at its own place. An earlier row's slots can reach past the last one's, and they are part of the text, because the letter there settled as it did only before them.
+///
+/// Rows next to each other in a chain agree on every slot both carry, but a row's fourth slot stands where the row two after it has its second, and the row between can leave that place open. Where the two differ the later row's label is the text's, and the chain still holds when the earlier row settles alike with it. Otherwise no text holds the chain, which is None.
+priv fn Texts.fixed(t: Texts, g: Grain, chain: [u32]) -> Option<Lead> {
+    let tokens: Vec<Token> = []
+    let boundary = t.token(g.key(chain[0]).left)
+    if boundary != EDGE { tokens.push(boundary) }
+    let first = tokens.len()
+    for row in chain { tokens.push(t.token(g.key(row).input)) }
+    let position = tokens.len() - 1
+    let ended = false
+    let at = chain.len()
+    while at > 0 {
+        at -= 1
+        let key = g.key(chain[at]).list()
+        for slot in 0u64..4 {
+            let label = key[slot + 2]
+            if label == g.order.na { break }
+            let place = first + at + 1 + slot
+            let read = t.token(label)
+            if place == tokens.len() && !ended {
+                if read == EDGE { ended = true } else { tokens.push(read) }
+                continue
+            }
+            let stands = if place < tokens.len() { tokens[place] } else { EDGE }
+            if stands != read && !(slot == 3 && t.settles_alike(g, chain[at], stands)) { return .None }
+        }
+    }
+    .Some(Lead { tokens, position })
+}
+
+/// Whether the table has a row's window with another token in its fourth slot, and settles it alike.
+priv fn Texts.settles_alike(t: Texts, g: Grain, row: u32, fourth: Token) -> bool {
+    let key = g.key(row)
+    key.right4 = t.labels[fourth.code().to_u64()]
+    if key.right4 == NO_LABEL { return false }
+    if g.find(key) is .Some(other) { g.outcome(other) == g.outcome(row) } else { false }
+}
+
+/// The text a row's own chain fixes, or the first of [`Texts.others`] where that chain contradicts itself; None for a row no text reaches, or for which none is found.
+pub fn Texts.lead(t: Texts, g: Grain, chains: Chains, row: u32) -> Option<Lead> {
+    let chain = chains.chain(row)
+    if chain.is_empty() { return .None }
+    if t.fixed(g, chain) is .Some(found) { return .Some(found.clone()) }
+    let search = t.others(g, row)
+    t.next_text(g, mut search)
+}
+
+/// A row the search behind a window reached: the labels of the text after its input as far as the rows from it to the window read them, how many rows lie between it and the window, and the combinations of the sets all of those letters stand under.
+priv struct Behind {
+    row: u32,
+    after: Vec<u16>,
+    steps: u64,
+    under: u32,
+}
+
+/// A search for the texts that reach a window, shortest first. A chain holds only its rows. This holds beside each row the letters every later row reads, so no two rows of a text it offers disagree on a place, and its letters agree on the sets. It walks from the window back to a start row, one row at a time, and looks at a row again only when the three labels a row before it can read past its input are others, or under a combination it had not been reached under.
+///
+/// Every window a text reaches lies at the end of such a walk, so when the search ends below its caps without a text, no text holds the window.
+priv struct Search {
+    queue: Vec<Behind>,
+    at: u64,
+    seen: Map<(u32, u64), u32>,
+    offered: u64,
+}
+
+/// The first three labels a row before can read past its input, packed.
+priv fn near_word(after: [u16]) -> u64 {
+    let word: u64 = 0
+    for at in 0u64..3 { word = (word << 16) | (if at < after.len() { after[at] } else { NO_LABEL }).to_u64() }
+    word
+}
+
+priv fn Texts.stands(t: Texts, input: u16, slots: [u16]) -> u32 {
+    let under = t.combinations.of(t.token(input))
+    for label in slots {
+        let token = t.token(label)
+        if token != EDGE { under &= t.combinations.of(token) }
+    }
+    under
+}
+
+/// Adds to `after` the labels a row carries past the ones it holds.
+priv fn read_past(n: LabelOrder, mut after: Vec<u16>, key: Key) {
+    let slots: [u16; 4] = [key.right1, key.right2, key.right3, key.right4]
+    for at in 0u64..4 {
+        if slots[at] == n.na { return }
+        if at >= after.len() { after.push(slots[at]) }
+    }
+}
+
+priv fn Texts.others(t: Texts, g: Grain, row: u32) -> Search {
+    let key = g.key(row)
+    let after: Vec<u16> = []
+    read_past(g.order, mut after, key)
+    let under = t.stands(key.input, after)
+    let seen: Map<(u32, u64), u32> = Map.new()
+    seen.insert((row, near_word(after)), under)
+    Search { queue: [Behind { row, after, steps: 0, under }], at: 0, seen, offered: 0 }
+}
+
+/// The next text of a search, or None when it is over.
+priv fn Texts.next_text(t: Texts, g: Grain, mut s: Search) -> Option<Lead> {
+    while s.at < s.queue.len() && s.offered < TEXT_CAP {
+        let row = s.queue[s.at].row
+        let after = std.mem.take(mut s.queue[s.at].after)
+        let steps = s.queue[s.at].steps
+        let under = s.queue[s.at].under
+        s.at += 1
+        let key = g.key(row)
+        if g.order.is_boundary(key.left) {
+            let tokens: Vec<Token> = []
+            if t.token(key.left) != EDGE { tokens.push(t.token(key.left)) }
+            let position = tokens.len() + steps
+            tokens.push(t.token(key.input))
+            for label in after { if t.token(label) != EDGE { tokens.push(t.token(label)) } }
+            s.offered += 1
+            return .Some(Lead { tokens, position })
+        }
+        let known: Vec<u16> = [key.input]
+        for label in after { known.push(label) }
+        for producer in t.producers(g, key.left, known) {
+            if s.seen.len() == SEARCH_CAP { break }
+            let held = g.key(producer)
+            let past = known.clone()
+            read_past(g.order, mut past, held)
+            let both = under & t.stands(held.input, past[known.len()..])
+            if both == 0 { continue }
+            let word = (producer, near_word(past))
+            let before = s.seen.lookup(word) ?? 0
+            let fresh = both & ~before
+            s.seen.insert(word, before | fresh)
+            if fresh != 0 { s.queue.push(Behind { row: producer, after: past, steps: steps + 1, under: fresh }) }
+        }
+    }
+    .None
+}
+
+/// The rows that settle to `outcome` with `known`, one label or more, in their right slots, as far as each row carries them. A settled label names its letter alone, whichever copy of the letter settled to it, so the rows of every copy are read.
+priv fn Texts.producers(t: Texts, g: Grain, outcome: u16, known: [u16]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let family = family_of(g.product.labels.text(outcome).to_owned())
+    let input = NO_LABEL
+    let ours = false
+    for at in 0..g.product.bases.len() {
+        let base = g.product.bases[at]
+        if base.input != input {
+            input = base.input
+            ours = bare_name(family_of(g.product.labels.text(input).to_owned())) == family
+        }
+        if !ours || base.right1 != known[0] { continue }
+        let span = (g.starts[at], g.starts[at + 1])
+        for slot in 1u64..4 {
+            if slot >= known.len() { break }
+            let open = g.narrow(span.0, span.1, slot.to_u32() + 1, g.order.na)
+            for row in open.0..open.1 { if g.outcome(row) == outcome { out.push(row) } }
+            span = g.narrow(span.0, span.1, slot.to_u32() + 1, known[slot])
+        }
+        for row in span.0..span.1 { if g.outcome(row) == outcome { out.push(row) } }
+    }
+    out
+}
+
+/// A copy's letter: the part of its name before the sets.
+priv fn bare_name(name: str) -> str { if (try name.find(COPY_SEPARATOR)).ok() is .Some(at) { name[0..at].clone() } else { name.clone() } }
+
+/// What the first open constraint of a text asks for.
+priv enum Verdict {
+    /// The text forms as it stands.
+    Complete,
+    /// Tokens already in the text break a constraint, so nothing added can mend it.
+    Dead,
+    /// One of these tokens has to come next, in the order to try them.
+    Needs(Vec<Token>),
+}
+
+/// Reads a text left to right for what keeps its letters from forming as they stand, and gives the first thing not yet settled. Two letters that make a ligature stand apart only before the followers the guard names, and with some of those only before certain tokens after them. A ligature stands only where the guard does not make it yield. A pair before a boundary always forms.
+priv fn open_constraint(index: Index, mut o: Options, tokens: [Token]) -> Verdict fails { SettleError } {
+    let count = tokens.len()
+    for at in 0..count {
+        let token = tokens[at]
+        if !token.is_letter() { continue }
+        if o.forms_longer(index, tokens[at..]) { return .Dead }
+        let lead = token.code()
+        if at + 1 < count && tokens[at + 1].is_letter() && o.pairs[lead.to_u64()].has(tokens[at + 1].code()) {
+            let .Some(map) = o.map_of(lead, tokens[at + 1].code()) else { return .Dead }
+            if at + 2 >= count {
+                let followers: Vec<Token> = []
+                for letter in o.letters { if o.maps[map].named.has(letter.code()) { followers.push(letter) } }
+                return .Needs(followers)
+            }
+            let follower = tokens[at + 2]
+            if !follower.is_letter() || !o.maps[map].named.has(follower.code()) { return .Dead }
+            if o.maps[map].after(follower.code()) is .Some(allowed) {
+                let second = if at + 3 < count { tokens[at + 3] } else { EDGE }
+                if !allowed.has(second.code()) {
+                    if at + 3 < count { return .Dead }
+                    let wanted: Vec<Token> = []
+                    for option in o.order { if option != EDGE && allowed.has(option.code()) { wanted.push(option) } }
+                    return .Needs(wanted)
+                }
+            }
+        }
+        if o.ligatures.has(lead) {
+            let next = if at + 1 < count { tokens[at + 1] } else { EDGE }
+            if !next.is_letter() { continue }
+            let second = if at + 2 < count { tokens[at + 2] } else { EDGE }
+            if o.stands_before(index, lead, next, .Some(second))? { continue }
+            if at + 2 < count { return .Dead }
+            let wanted: Vec<Token> = []
+            let order = o.order.clone()
+            for option in order { if option != EDGE && o.stands_before(index, lead, next, .Some(option))? { wanted.push(option) } }
+            return .Needs(wanted)
+        }
+    }
+    .Complete
+}
+
+/// Adds to `out` every completion of a text the search reaches, up to [`COMPLETION_CAP`] in all: the text itself when nothing is open, and otherwise each token the first open constraint asks for, added and completed in turn.
+priv fn Texts.complete(t: Texts, index: Index, mut o: Options, tokens: Vec<Token>, depth: u64, mut out: Vec<Vec<Token>>) fails { SettleError } {
+    if out.len() >= COMPLETION_CAP { return }
+    match open_constraint(index, mut o, tokens)? {
+        .Complete => { out.push(tokens.clone()) },
+        .Dead => {},
+        .Needs(wanted) => {
+            if depth == 0 { return }
+            for option in wanted {
+                let last = tokens[tokens.len() - 1]
+                if last.is_letter() && option.is_letter() && o.impossible[last.code().to_u64()].has(option.code()) { continue }
+                let longer = tokens.clone()
+                longer.push(option)
+                if t.combinations.of_all(longer) == 0 { continue }
+                t.complete(index, mut o, longer, depth - 1, mut out)?
+                if out.len() >= COMPLETION_CAP { return }
+            }
+        },
+    }
+}
+
+/// The right slots of the window at a place in a text. A slot past the end is the edge, and nothing is read past the edge or another boundary.
+priv fn window_tokens(tokens: [Token], position: u64) -> Vec<Token> {
+    let out: Vec<Token> = []
+    for at in position + 1..position + 5 {
+        let token = if at < tokens.len() { tokens[at] } else { EDGE }
+        out.push(token)
+        if !token.is_letter() { break }
+    }
+    out
+}
+
+/// The first completion of a text whose window is the rule's to answer.
+priv fn Texts.certifying(t: Texts, index: Index, mut o: Options, g: Grain, table: RuleTable, by: RulesByInput, rule: u64, row: u32, lead: Lead) -> Option<Vec<Token>> fails { SettleError } {
+    let completed: Vec<Vec<Token>> = []
+    t.complete(index, mut o, lead.tokens, COMPLETION_DEPTH, mut completed)?
+    let own = g.key(row)
+    for tokens in completed {
+        let key: Vec<u16> = [own.input, own.left]
+        for token in window_tokens(tokens, lead.position) { key.push(t.labels[token.code().to_u64()]) }
+        while key.len() < KEY_SLOTS { key.push(g.order.na) }
+        if table.first_match(by, key) == .Some(rule) { return .Some(tokens.clone()) }
+    }
+    .None
+}
+
+/// A text as the windows file writes it.
+priv fn spelled_tokens(index: Index, tokens: [Token]) -> Vec<str> {
+    let out: Vec<str> = []
+    for token in tokens { out.push(token_label(index, token)) }
+    out
+}
+
+/// One window as a message writes it, in the order a text reads.
+pub fn window_text(key: [str]) -> str {
+    let left = if key[1] == EDGE_LABEL { "the start of the text" } else { key[1].clone() }
+    let rights: Vec<str> = []
+    for label in key[2..] {
+        if label == NA_LABEL { break }
+        rights.push(if label == EDGE_LABEL { "the end of the text" } else { label.clone() })
+    }
+    if rights.is_empty() { return "${key[0]} after $left" }
+    "${key[0]} after $left, before ${std.text.join(rights, " ")}"
+}
+
+/// The record a rule's first pointer names.
+priv fn record_of(rule: Rule) -> str { if rule.provenance.is_empty() { "a rule with no record" } else { rule.provenance[0].clone() } }
+
+/// What an error calls a rule: its record, its input and its outcome.
+priv fn rule_words(table: RuleTable, at: u64) -> (str, str) {
+    (record_of(table.rules[at]), "${table.labels.text(table.rules[at].input)} -> ${table.labels.text(table.rules[at].outcome)}")
+}
+
+/// One certificate for each rule, in rule order: a text in rune names and boundary glyphs. `first_rows` are the rows each rule matches first, the shortest chains first. A rule none of them serves means that the enumeration listed a window it should not have, or that the search here fell short, and the error says which. A rule only imported rows reach has its certificate from `guard`'s.
+pub fn certify(index: Index, mut o: Options, g: Grain, chains: Chains, table: RuleTable, first_rows: [Vec<u64>], guards: Guards) -> Vec<Vec<str>> fails { SettleError } {
+    let t = Texts.new(index, table.labels)
+    let by = table.by_input()
+    let out: Vec<Vec<str>> = Vec.with_capacity(table.rules.len())
+    for rule in 0..table.rules.len() {
+        if first_rows[rule].is_empty() {
+            out.push(guards.certificate(index, mut o, t, table, by, rule)?)
+            continue
+        }
+        let found: Option<Vec<Token>> = .None
+        let spelled = false
+        let unreached: Option<u32> = .None
+        let contradicted: Option<u32> = .None
+        for word in first_rows[rule] {
+            let row = (word & 0xFFFF_FFFF).to_u32()
+            let shortest = chains.chain(row)
+            if shortest.is_empty() {
+                if unreached.is_none() { unreached = .Some(row) }
+                continue
+            }
+            let tried: Vec<Vec<u32>> = [shortest]
+            let at: u64 = 0
+            while at < tried.len() && found.is_none() {
+                if t.fixed(g, tried[at]) is .Some(lead) {
+                    spelled = true
+                    found = t.certifying(index, mut o, g, table, by, rule, row, lead)?
+                } else if contradicted.is_none() {
+                    contradicted = .Some(row)
+                }
+                // The other chains are read only when the shortest does not serve.
+                if at == 0 && found.is_none() {
+                    let all = chains.every_chain(row)
+                    for more in 1..all.len() { tried.push(all[more].clone()) }
+                }
+                at += 1
+            }
+            if found.is_some() { break }
+        }
+        if found.is_none() && contradicted.is_some() {
+            for word in first_rows[rule] {
+                let row = (word & 0xFFFF_FFFF).to_u32()
+                let search = t.others(g, row)
+                while t.next_text(g, mut search) is .Some(lead) {
+                    found = t.certifying(index, mut o, g, table, by, rule, row, lead)?
+                    if found.is_some() { break }
+                }
+                if found.is_some() { break }
+            }
+        }
+        if found is .Some(tokens) {
+            out.push(spelled_tokens(index, tokens))
+            continue
+        }
+        let words = rule_words(table, rule)
+        if contradicted is .Some(row) {
+            fail plain_error("${words.0}: the build could not write a text that shows the rule ${words.1} firing. The letters it found to lead up to a window of the rule, for example ${window_text(g.spelled(row))}, need two different letters in one place. The rule and its record may be right: this is a limit of the search for a certificate (rule $rule)")
+        }
+        if !spelled {
+            let .Some(row) = unreached else { assert false }
+            if unreached_rows(g, table, rule, row, first_rows[rule].len()) is .Some(message) { fail plain_error(message) }
+            return []
+        }
+        let example = window_text(g.spelled((first_rows[rule][0] & 0xFFFF_FFFF).to_u32()))
+        fail plain_error("${words.0}: the rule ${words.1} answers ${first_rows[rule].len()} window(s) of the table, and no text holds any of them, for example $example. Ligatures leave no such letters standing together, so the table was built over windows that do not exist: this is a fault of the kernel's window options (rule $rule)")
+    }
+    out
+}
+
+/// Why no chain reaches a rule's rows. A producer of a row is a row whose outcome is the row's left, whose first slot is its input, and whose later slots are the row's earlier ones. Of those conditions, taken in order, the first that no row meets is what the enumeration let in without a window to produce it. None when no row settles to the row's left at all.
+priv fn unreached_rows(g: Grain, table: RuleTable, rule: u64, row: u32, count: u64) -> Option<str> {
+    let key = g.key(row)
+    let texts = g.spelled(row)
+    let producers: Vec<u32> = []
+    for other in 0u32..g.len().to_u32() { if g.outcome(other) == key.left { producers.push(other) } }
+    if producers.is_empty() { return .None }
+    let before: Vec<u32> = []
+    for other in producers { if g.key(other).right1 == key.input { before.push(other) } }
+    let finding = "has producers for its left before its input and for every right slot it carries, but none of those producers lies on a row chain from a start row itself"
+    if before.is_empty() {
+        finding = "has a left no row produces before its input: rows settle to ${texts[1]}, but none of them before ${texts[0]}, so that left before this input was never produced"
+    } else {
+        for slot in 0u64..3 {
+            let label = [key.right1, key.right2, key.right3][slot]
+            if label == g.order.na { break }
+            let kept: Vec<u32> = []
+            for other in before { if g.key(other).list()[slot + 3] == label { kept.push(other) } }
+            before = kept
+            if before.is_empty() {
+                let words = [("right1", "second"), ("right2", "third"), ("right3", "fourth")][slot]
+                finding = "has an unsupported right slot: rows settle to ${texts[1]} before ${texts[0]}, but none of them carries ${texts[slot + 2]} at its ${words.1} slot, so ${words.0} ${texts[slot + 2]} beside that left was never produced"
+                break
+            }
+        }
+    }
+    let words = rule_words(table, rule)
+    .Some("rule $rule (${words.1}) first-matches $count replayed row(s) and none of them lies on a row chain from a start row; the first, (${std.text.join(texts, ", ")}), $finding")
+}
+
+/// What the certificates of the rules that only imported rows reach are written from: the imported rows, the ones each rule matches first, and how the build's configurations spell their letters.
+pub struct Guards {
+    pub imports: Vec<ImportedRow>,
+    pub first: Vec<Vec<u32>>,
+    pub spellings: Spellings,
+    pub receiver: u64,
+}
+
+/// The first token of a guard rule's certificate. The second names the configuration it settles under, and the rest are its text.
+pub const GUARD_MARKER: str = "#guard"
+
+/// A guard rule's certificate, from the imported rows it matches first: a row's text in the configuration it is live in, completed as an own row's is, when the window there, spelled as the receiver spells it, is the rule's to answer.
+priv fn Guards.certificate(guards: Guards, index: Index, mut o: Options, t: Texts, table: RuleTable, by: RulesByInput, rule: u64) -> Vec<str> fails { SettleError } {
+    let spelled = false
+    for at in guards.first[rule] {
+        let row: view ImportedRow = guards.imports[at.to_u64()]
+        let .Some(chain) = row.chain else { continue }
+        spelled = true
+        let source = row.source.to_u64()
+        let completed: Vec<Vec<Token>> = []
+        t.complete(index, mut o, chain.0, COMPLETION_DEPTH, mut completed)?
+        for tokens in completed {
+            let key: Vec<u16> = []
+            // The receiver's own spelling of the input and the left, there and back.
+            for label in [row.key.input, row.key.left] {
+                let there = guards.spellings.translate(guards.receiver, source, table.labels.text(label).to_owned())
+                key.push(table.labels.find(guards.spellings.translate(source, guards.receiver, there)) ?? NO_LABEL)
+            }
+            for token in window_tokens(tokens, chain.1) { key.push(table.labels.find(guards.spellings.translate(source, guards.receiver, token_label(index, token))) ?? NO_LABEL) }
+            while key.len() < KEY_SLOTS { key.push(table.labels.find(NA_LABEL) ?? NO_LABEL) }
+            if table.first_match(by, key) == .Some(rule) {
+                let out: Vec<str> = [GUARD_MARKER.clone(), guards.spellings.tokens[source].clone()]
+                for text in spelled_tokens(index, tokens) { out.push(text.clone()) }
+                return out
+            }
+        }
+    }
+    let row: view ImportedRow = guards.imports[guards.first[rule][0].to_u64()]
+    let words = rule_words(table, rule)
+    let example = window_text(table.labels.spelled(row.key.list()))
+    let config = guards.spellings.tokens[row.source.to_u64()].clone()
+    if !spelled {
+        fail plain_error("${words.0}: the build could not write a text that shows the rule ${words.1} firing under $config, where it found no letters to lead up to a window of the rule, for example $example. The rule and its record may be right: this is a limit of the search for a certificate (guard rule $rule)")
+    }
+    fail plain_error("${words.0}: the rule ${words.1} is in the table for ${guards.first[rule].len()} window(s) of other configurations, and no text holds any of them there, for example $example under $config (guard rule $rule)")
+}

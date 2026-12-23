@@ -1,0 +1,280 @@
+// Which of two records is the more specific, by what their conditions admit. A record's match set is every combination of axis values its `when:` accepts, with one axis for each side, slot depth and field of a condition. Record A outranks B when A's set lies strictly inside B's; two sets that neither nest nor match are incomparable, disjoint ones among them. The kernel never guesses which of two such records the author meant.
+//
+// A match set is a union of boxes, each giving some axes the values it admits there and leaving the others open. An open axis is wider than any list, even one naming every value the registry has. An `except:` that names only families narrows its condition's family axis; any other is expanded the same way at the slot it tests and taken out of the whole set, which is where the union comes from.
+//
+// Membership is read from the registry as loaded, so expanding a condition never calls back into settlement.
+namespace ams_kernel
+
+/// How two match sets sit relative to each other.
+@derive(Copy, Eq, Ord, Hash)
+pub enum Rank { AOutranks, BOutranks, Equal, Incomparable }
+
+/// The values a box admits on one axis: the listed ones, or every value but the listed ones. Lists are sorted.
+priv struct Values {
+    but: bool,
+    listed: Vec<u32>,
+}
+
+priv struct Axis {
+    key: u32,
+    values: Values,
+}
+
+/// One box: its constrained axes, sorted by key.
+pub struct AxisBox { priv axes: Vec<Axis> }
+
+pub struct MatchSet { pub boxes: Vec<AxisBox> }
+
+// An axis key: the side above the slot's depth above the field.
+priv const RIGHT: u32 = 0x1_0000
+priv const FAMILY: u32 = 0
+priv const STANCE: u32 = 1
+priv const JOINED_AT: u32 = 2
+priv const STROKE: u32 = 3
+priv const IS: u32 = 4
+priv const SELF_ENTRY: u32 = 0x2_0000
+priv const SELF_EXIT: u32 = 0x2_0001
+priv const WORD: u32 = 0x2_0002
+priv const FEATURE: u32 = 0x2_0003
+
+/// The items of `a` that `b` holds, or with `keep` false the ones it does not.
+priv fn sifted(a: Vec<u32>, b: Vec<u32>, keep: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at: u64 = 0
+    for item in a {
+        while at < b.len() && b[at] < item { at += 1 }
+        if (at < b.len() && b[at] == item) == keep { out.push(item) }
+    }
+    out
+}
+
+priv fn sorted_set(move items: Vec<u32>) -> Vec<u32> {
+    items.sort()
+    let out: Vec<u32> = []
+    for item in items {
+        if out.is_empty() || out[out.len() - 1] != item { out.push(item) }
+    }
+    out
+}
+
+priv fn union_of(a: Vec<u32>, b: Vec<u32>) -> Vec<u32> {
+    let all = a.clone()
+    for item in b { all.push(item) }
+    sorted_set(move all)
+}
+
+priv fn Values.is_empty(v: Values) -> bool { !v.but && v.listed.is_empty() }
+
+priv fn Values.meet(a: Values, b: Values) -> Values {
+    if a.but && b.but { return Values { but: true, listed: union_of(a.listed, b.listed) } }
+    if b.but { return Values { but: false, listed: sifted(a.listed, b.listed, false) } }
+    if a.but { return Values { but: false, listed: sifted(b.listed, a.listed, false) } }
+    Values { but: false, listed: sifted(a.listed, b.listed, true) }
+}
+
+priv fn Values.without(a: Values, b: Values) -> Values {
+    if a.but && b.but { return Values { but: false, listed: sifted(b.listed, a.listed, false) } }
+    if a.but { return Values { but: true, listed: union_of(a.listed, b.listed) } }
+    Values { but: false, listed: sifted(a.listed, b.listed, b.but) }
+}
+
+priv fn AxisBox.admitted(b: AxisBox, key: u32) -> Values {
+    for axis in b.axes {
+        if axis.key == key { return axis.values.clone() }
+    }
+    Values { but: true, listed: [] }
+}
+
+priv fn AxisBox.set(mut b: AxisBox, key: u32, move values: Values) {
+    for at in 0..b.axes.len() {
+        if b.axes[at].key == key {
+            b.axes[at].values = move values
+            return
+        }
+    }
+    b.axes.push(Axis { key, values })
+    b.axes.sort_by() { x, y => x.key.cmp(y.key) }
+}
+
+/// One box minus another, pushed onto `out` as disjoint boxes: for each axis `cut` constrains, the part of `whole` outside `cut` there and inside it on every axis visited before.
+priv fn box_minus(whole: AxisBox, cut: AxisBox, mut out: Vec<AxisBox>) {
+    for axis in cut.axes {
+        if whole.admitted(axis.key).meet(axis.values).is_empty() {
+            out.push(whole.clone())
+            return
+        }
+    }
+    let rest = whole.clone()
+    for axis in cut.axes {
+        let values = rest.admitted(axis.key)
+        let outside = values.without(axis.values)
+        if !outside.is_empty() {
+            let piece = rest.clone()
+            piece.set(axis.key, move outside)
+            out.push(move piece)
+        }
+        rest.set(axis.key, values.meet(axis.values))
+    }
+}
+
+priv fn subtract(boxes: Vec<AxisBox>, carved: Vec<AxisBox>) -> Vec<AxisBox> {
+    let held = boxes.clone()
+    for cut in carved {
+        let kept: Vec<AxisBox> = []
+        for whole in held { box_minus(whole, cut, mut kept) }
+        held = move kept
+    }
+    held
+}
+
+/// Orders two match sets by inclusion.
+pub fn compare_match_sets(a: MatchSet, b: MatchSet) -> Rank {
+    let b_within = subtract(b.boxes, a.boxes).is_empty()
+    let a_within = subtract(a.boxes, b.boxes).is_empty()
+    if a_within { return if b_within { .Equal } else { .AOutranks } }
+    if b_within { .BOutranks } else { .Incomparable }
+}
+
+priv fn only_families(cond: Condition) -> bool {
+    (!cond.family.is_empty() || !cond.klass.is_empty()) && cond.stance.is_empty() && cond.joined_at.is_none() && cond.stroke.is_none()
+        && cond.is_token.is_none() && cond.then.is_empty() && cond.except_.is_empty()
+}
+
+priv fn ids_of(names: Vec<Sym>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in names { out.push(name.id) }
+    sorted_set(move out)
+}
+
+/// The families a condition admits, or None when it leaves them open. `family:` and `class:` intersect, and an `except:` of families alone is taken from the registry's letter families when the condition lists none of its own.
+priv fn family_set(index: Index, cond: Condition, owner: u32) -> Option<Vec<u32>> fails { SettleError } {
+    let base: Option<Vec<u32>> = if cond.family.is_empty() { .None } else { .Some(ids_of(cond.family)) }
+    for name in cond.klass {
+        let .Some(members) = index.class_syms(name, owner) else {
+            fail SettleError { kind: .Plain, message: "unknown class or group: '${index.resolve(name)}'" }
+        }
+        let listed = ids_of(members)
+        base = if base is .Some(held) { .Some(sifted(held, listed, true)) } else { .Some(move listed) }
+    }
+    let carve: Vec<u32> = []
+    for excepted in cond.except_ {
+        if !only_families(excepted) { continue }
+        if family_set(index, excepted, owner)? is .Some(carved) {
+            for item in carved { carve.push(item) }
+        }
+    }
+    if !carve.is_empty() {
+        let dropped = sorted_set(move carve)
+        if base is .Some(held) {
+            base = .Some(sifted(held, dropped, false))
+        } else {
+            let whole: Vec<u32> = []
+            for item in index.spec.root.registry.families { whole.push(item.0.id) }
+            base = .Some(sifted(sorted_set(move whole), dropped, false))
+        }
+    }
+    base
+}
+
+priv fn add_axes(index: Index, cond: Condition, owner: u32, slot: u32, mut out: AxisBox) fails { SettleError } {
+    if family_set(index, cond, owner)? is .Some(families) { out.set(slot | FAMILY, Values { but: false, listed: families.clone() }) }
+    if !cond.stance.is_empty() { out.set(slot | STANCE, Values { but: false, listed: ids_of(cond.stance) }) }
+    if cond.joined_at is .Some(height) { out.set(slot | JOINED_AT, Values { but: false, listed: [height.id] }) }
+    if cond.stroke is .Some(stroke) { out.set(slot | STROKE, Values { but: false, listed: [stroke.id] }) }
+    if cond.is_token is .Some(token) {
+        let v = index.names.vocab
+        let listed: Vec<u32> = if token == v.boundary { ids_of([v.edge, v.space, v.zwnj, v.namer_dot]) } else { [token.id] }
+        out.set(slot | IS, Values { but: false, listed })
+    }
+    for next in cond.then { add_axes(index, next, owner, slot + 8, mut out)? }
+}
+
+/// The one box some axes describe, or none when an axis admits nothing.
+priv fn boxed(move axes: AxisBox) -> Vec<AxisBox> {
+    for axis in axes.axes {
+        if axis.values.is_empty() { return [] }
+    }
+    [axes]
+}
+
+priv fn carve(index: Index, cond: Condition, owner: u32, slot: u32, mut boxes: Vec<AxisBox>) fails { SettleError } {
+    for excepted in cond.except_ {
+        if only_families(excepted) { continue }
+        let axes = AxisBox { axes: [] }
+        add_axes(index, excepted, owner, slot, mut axes)?
+        let carved = boxed(move axes)
+        carve(index, excepted, owner, slot, mut carved)?
+        boxes = subtract(boxes, carved)
+    }
+    for next in cond.then { carve(index, next, owner, slot + 8, mut boxes)? }
+}
+
+/// What a `when:` admits. `owner` is the position of the rune whose groups a `class:` may name.
+pub fn match_set(index: Index, when: When, owner: u32) -> MatchSet fails { SettleError } {
+    let axes = AxisBox { axes: [] }
+    if when.left is .Some(cond) { add_axes(index, cond, owner, 0, mut axes)? }
+    if when.right is .Some(cond) { add_axes(index, cond, owner, RIGHT, mut axes)? }
+    if when.self_entry is .Some(state) { axes.set(SELF_ENTRY, Values { but: false, listed: [state.id] }) }
+    if when.self_exit is .Some(state) { axes.set(SELF_EXIT, Values { but: false, listed: [state.id] }) }
+    if when.word is .Some(word) { axes.set(WORD, Values { but: false, listed: [word.id] }) }
+    if when.feature is .Some(feature) { axes.set(FEATURE, Values { but: false, listed: [feature.id] }) }
+    let boxes = boxed(move axes)
+    if when.left is .Some(cond) { carve(index, cond, owner, 0, mut boxes)? }
+    if when.right is .Some(cond) { carve(index, cond, owner, RIGHT, mut boxes)? }
+    MatchSet { boxes }
+}
+
+/// Whether everything a `when:` admits has its next letter on a list, through `family:`, `class:`, or an `except:` of letters alone. One that admits nothing answers false.
+pub fn lists_the_next_letter(index: Index, when: When, owner: u32) -> bool fails { SettleError } {
+    let set = match_set(index, when, owner)?
+    for held in set.boxes {
+        if held.admitted(RIGHT | FAMILY).but { return false }
+    }
+    !set.boxes.is_empty()
+}
+
+/// Whether two records ask for the same thing. `ok:` defaults to the record's own `by`, so writing that band out changes nothing.
+priv fn same_demand(a: PolicyRecord, b: PolicyRecord) -> bool {
+    a.by == b.by && band(a) == band(b) && a.bind == b.bind && a.trim == b.trim && a.split == b.split && a.stance == b.stance && a.entry == b.entry && a.exit == b.exit
+}
+
+priv fn band(record: PolicyRecord) -> Option<(i64, i64)> {
+    if record.ok is .Some(band) { return .Some(band) }
+    if record.by is .Some(by) { .Some((by, by)) } else { .None }
+}
+
+/// The most specific of some records of one rune that all matched one window, by their ids. Several that no other outranks collapse to the first when they ask for the same thing, and raise E-INCOMPARABLE when they do not.
+pub fn pick_most_specific(index: Index, records: Vec<u32>) -> u32 fails { SettleError } {
+    assert !records.is_empty()
+    let sets: Vec<MatchSet> = []
+    for id in records { sets.push(match_set(index, index.record(id).when, index.forms.records[id.to_u64()].place.rune)?) }
+    let maximal: Vec<u32> = []
+    for at in 0..records.len() {
+        let beaten = false
+        for other in 0..records.len() {
+            if records[other] != records[at] && compare_match_sets(sets[other], sets[at]) == .AOutranks {
+                beaten = true
+                break
+            }
+        }
+        if !beaten { maximal.push(records[at]) }
+    }
+    let agree = true
+    for id in maximal { agree = agree && same_demand(index.record(maximal[0]), index.record(id)) }
+    if agree { return maximal[0] }
+    let described = ""
+    for id in maximal {
+        if !described.is_empty() { described.push("; ") }
+        described.push(record_text(index, id))
+    }
+    fail SettleError {
+        kind: .Incomparable,
+        message: "E-INCOMPARABLE: ${maximal.len()} records co-match one window with non-nested conditions and conflicting demands: $described. Settle it by editing the records: narrow one record's when: so the conditions nest (the narrower record wins) or no longer overlap, make the records demand the same thing, or remove one.",
+    }
+}
+
+/// Where a record was written, or its kind when the dump does not say.
+pub fn record_text(index: Index, id: u32) -> str {
+    let record = index.record(id)
+    if record.provenance is .Some(place) { index.place_text(place) } else { index.resolve(record.kind).to_owned() }
+}

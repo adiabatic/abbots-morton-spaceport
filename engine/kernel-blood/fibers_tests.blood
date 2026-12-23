@@ -1,0 +1,177 @@
+// The classes of a context's third and fourth slots, against a grouping of every window's whole answer as text.
+namespace ams_kernel
+
+/// ·Pea's own prefers ask for two stances at once before ·Tea, ·May and ·It, and its third prefer is at odds with one of ·Tea's before ·Tea, ·May and ·May. So two letters in the third slot each fail in a way of their own, and any other settles.
+priv fn failing_dump() -> str {
+    let doubled = letters_after(["qsMay", "qsMay"])
+    dump_json([
+        inclined("qsPea", [shape("stroke", [], ["x-height"], []), shape("flourish", [], [], [])], [
+            prefer_json("qsPea", 0, [when_right(letters_after(["qsTea", "qsMay", "qsIt"])), ("stance", "\"stroke\"")]), prefer_json("qsPea", 1, [when_right(letters_after(["qsTea", "qsMay", "qsIt"])), ("stance", "\"flourish\"")]),
+            prefer_json("qsPea", 2, [when_right(letters_after(["qsTea", "qsMay", "qsMay"])), ("cell", mapping([("exit", "\"x-height\"")]))]),
+        ]),
+        inclined("qsTea", [shape("hook", ["x-height"], ["baseline"], [never_both("x-height", "baseline")])], [prefer_json("qsTea", 0, [when_right(doubled), ("cell", mapping([("exit", "\"baseline\"")]))])]),
+        inclined("qsMay", [shape("base", ["baseline"], [], [])], []), inclined("qsIt", [shape("base", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// ·Pea takes its x-height exit only after ·May, and only where the letters `ahead` follow, so a text's start settles every window alike.
+priv fn left_reading_dump(ahead: [str]) -> str {
+    let when = when_json([("left", condition_json([("family", name_list(["qsMay"]))])), ("right", letters_after(ahead))])
+    dump_json([
+        inclined("qsPea", [shape("stroke", [], ["baseline", "x-height"], [])], [prefer_json("qsPea", 0, [("cell", mapping([("exit", "\"x-height\"")])), ("when", when)])]),
+        inclined("qsTea", [shape("hook", ["baseline", "x-height"], [], [])], []), inclined("qsMay", [shape("base", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// What asks for the contexts of one spec.
+priv struct ContextBench {
+    index: Index,
+    engine: Engine,
+    live: Liveness,
+    options: Options,
+    fibers: Fibers,
+}
+
+priv fn context_bench(text: str) -> ContextBench fails { SettleError } {
+    let index = index_of_dump(text)
+    let options = Options.new(index)?
+    let engine = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index, PLAIN_MODES)
+    ContextBench { index, engine, live, options, fibers: Fibers.new() }
+}
+
+/// The letters or boundaries of a mask in name order.
+priv fn mask_text(index: Index, tokens: [Token], members: Mask) -> str {
+    let out: Vec<str> = []
+    for token in tokens { if members.has(token.code()) { out.push(token_label(index, token)) } }
+    std.text.join(out, "+")
+}
+
+/// A context as text: each fiber's letters, and after them the groups of its fourth slot where that is live.
+priv fn context_text(mut b: ContextBench, window: [Token; 3]) -> Vec<str> fails { SettleError } {
+    let context = b.fibers.context(mut b.engine, Cx { index: b.index }, mut b.live, mut b.options, window[0], window[1], window[2])?
+    let tokens = b.options.order.clone()
+    let out: Vec<str> = [mask_text(b.index, tokens, context.boundaries)]
+    for at in context.fibers_from..context.fibers_to {
+        let fiber = b.fibers.fibers[at.to_u64()]
+        let text = mask_text(b.index, tokens, fiber.members)
+        assert text.starts_with(token_label(b.index, fiber.first))
+        if fiber.fourth_matters {
+            text.push(":")
+            for group in fiber.groups_from..fiber.groups_to {
+                let held = b.fibers.groups[group.to_u64()]
+                let names = mask_text(b.index, tokens, held.members)
+                assert names.starts_with(token_label(b.index, held.first))
+                text.push(" $names")
+            }
+        }
+        out.push(text)
+    }
+    out
+}
+
+/// What a window settles into behind a left, or how it fails, as text.
+priv fn window_answer(mut e: Engine, index: Index, left: Left, token: Token, slots: Slots) -> str {
+    let tried = try e.trace(Cx { index }, left, token, slots)
+    match tried {
+        .Ok(trace) => settled_text(index, e.settled_words(trace.settled()), e.notes_of(trace.notes()), (trace.prospect() | (if trace.joint_tiebreak() { 2 } else { 0 })).to_u16()),
+        .Err(error) => if error.kind == .Incomparable { "incomparable" } else if error.kind == .Ambiguous { "ambiguous" } else { "nothing" },
+    }
+}
+
+/// The same text from whole answers: letters are alike when every window that differs only in them has one answer.
+priv fn plain_context(mut b: ContextBench, window: [Token; 3]) -> Vec<str> fails { SettleError } {
+    let cx = Cx { index: b.index }
+    let tokens = b.options.order.clone()
+    b.live.find_lefts(mut b.engine, cx, window[0])?
+    let lefts = b.live.lefts_of(window[0]).to_vec()
+    let thirds = b.options.third(b.index, window[1], window[2], .None)?
+    let boundaries: Vec<str> = []
+    let keys: Vec<str> = []
+    let members: Vec<Vec<str>> = []
+    let tails: Vec<str> = []
+    for third in tokens {
+        if !thirds.has(third.code()) { continue }
+        if !third.is_letter() {
+            boundaries.push(token_label(b.index, third))
+            continue
+        }
+        let matters = b.live.fourth(mut b.engine, cx, tokens, window[0], window[1], window[2], third)?
+        let past: Vec<Token> = if matters { tokens.clone() } else { [EDGE] }
+        past.push(UNKNOWN)
+        let key = "$matters"
+        for left in lefts { for fourth in past { key.push("|${window_answer(mut b.engine, b.index, left, window[0], Slots.new(window[1], window[2], third, fourth))}") } }
+        let found = keys.len()
+        for at in 0..keys.len() { if keys[at] == key { found = at } }
+        if found < keys.len() {
+            members[found].push(token_label(b.index, third))
+            continue
+        }
+        let tail = if matters { ":" } else { "" }
+        let columns: Vec<(str, str)> = []
+        for fourth in tokens {
+            if !matters || !(b.options.fourth(b.index, window[1], window[2], third)?).has(fourth.code()) { continue }
+            let column = if fourth.is_letter() { "" } else { "alone ${fourth.bits}" }
+            for left in lefts { column.push("|${window_answer(mut b.engine, b.index, left, window[0], Slots.new(window[1], window[2], third, fourth))}") }
+            let joined = false
+            for at in 0..columns.len() {
+                if columns[at].0 == column {
+                    columns[at].1.push("+${token_label(b.index, fourth)}")
+                    joined = true
+                }
+            }
+            if !joined { columns.push((column, token_label(b.index, fourth))) }
+        }
+        for column in columns { tail.push(" ${column.1}") }
+        keys.push(key)
+        members.push([token_label(b.index, third)])
+        tails.push(tail)
+    }
+    let out: Vec<str> = [std.text.join(boundaries, "+")]
+    for at in 0..keys.len() { out.push("${std.text.join(members[at], "+")}${tails[at]}") }
+    out
+}
+
+test "every context's letters are parted as their windows' whole answers part them" {
+    let parted: u64 = 0
+    let fourths: u64 = 0
+    let specs: Vec<str> = [failing_dump(), fallback_dump(true), left_reading_dump(["qsTea", "qsMay", "qsTea"]), left_reading_dump(["qsTea", "qsMay", "qsPea", "qsTea"]), live_fourth_dump(condition_json([("is_token", "\"boundary\"")]))]
+    for item in deep_dumps() { specs.push(item.1.clone()) }
+    for text in specs {
+        let b = context_bench(text)?
+        let tokens = b.options.order.clone()
+        for family in tokens {
+            for right1 in tokens {
+                for right2 in tokens {
+                    if !family.is_letter() || !right1.is_letter() || !right2.is_letter() { continue }
+                    if !(b.live.third(mut b.engine, Cx { index: b.index }, tokens, family, right1, right2)?) { continue }
+                    let found = context_text(mut b, [family, right1, right2])?
+                    assert found == plain_context(mut b, [family, right1, right2])?
+                    if found.len() > 2 { parted += 1 }
+                    for line in found { if line.contains(": ") { fourths += 1 } }
+                    // Asked again, it is the same context.
+                    let made = b.fibers.fibers.len()
+                    assert context_text(mut b, [family, right1, right2])? == found && b.fibers.fibers.len() == made
+                }
+            }
+        }
+    }
+    assert parted > 0 && fourths > 0
+}
+
+test "a context parts the letters that fail in different ways, and the ones whose fourth slot is live" {
+    let window = ["qsPea", "qsTea", "qsMay"]
+    let ends = "#EDGE+space+uni200C+periodcentered"
+    for item in [
+        (failing_dump(), ["qsIt", "qsMay", "qsPea+qsTea"].to_vec()),
+        (fallback_dump(false), ["qsIt: #EDGE space uni200C periodcentered qsIt qsMay+qsPea+qsTea", "qsMay+qsPea+qsTea"].to_vec()),
+        (live_fourth_dump(condition_json([("is_token", "\"boundary\"")])), ["qsIt+qsMay+qsPea+qsTea: #EDGE space uni200C periodcentered qsIt+qsMay+qsPea+qsTea"].to_vec()),
+        (live_fourth_dump(letters_after(["qsIt"])), ["qsIt+qsMay+qsPea+qsTea: #EDGE space uni200C periodcentered qsIt qsMay+qsPea+qsTea"].to_vec()),
+    ] {
+        let b = context_bench(item.0)?
+        let tokens = [letter_named(b.index, window[0]), letter_named(b.index, window[1]), letter_named(b.index, window[2])]
+        let wanted: Vec<str> = [ends.clone()]
+        for line in item.1 { wanted.push(line.clone()) }
+        assert context_text(mut b, tokens)? == wanted
+    }
+}

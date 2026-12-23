@@ -1,0 +1,186 @@
+// The kern stage's subcommands. `kern-echo` writes a request back from its model, `resolve-kern` collects a request's breaks and resolves its records over them, and `kern-inventory` finds a text for each facing pair that comes of that and writes the inventory.
+namespace ams_kernel
+
+/// Runs `kern-echo <request>`.
+pub fn kern_echo(path: str) needs { std.sys.Host } fails { RunError } {
+    let text = read_file(path)?
+    let request = parse_kern_request(text) catch { IngestError { message } => fail failed("$path: $message") }
+    let out = emit_kern_request(request)
+    out.push("\n")
+    write_out(out)?
+}
+
+/// Reads a kern request, from standard input for `-`.
+pub fn read_kern_request(path: str) -> KernRequest needs { std.sys.Fs, std.sys.Stdio } fails { RunError } {
+    let text = if path == "-" { read_stdin(path)? } else { read_file(path)? }
+    parse_kern_request(text) catch { IngestError { message } => fail failed("$path: $message") }
+}
+
+/// Reads the join tables a request names, in its order. Their labels join the request's symbols, and only one table's text is held at a time.
+pub fn read_kern_joins(mut request: KernRequest) -> Vec<KernJoins> needs { std.sys.Fs } fails { RunError } {
+    let joins: Vec<KernJoins> = []
+    for i in 0..request.tables.len() {
+        let path = request.tables[i].joins.clone()
+        let text = read_file(path)?
+        let table = read_join_tsv(text) catch { RunError { message, .. } => fail failed("$path: $message") }
+        joins.push(KernJoins.of(mut request.symbols, table))
+    }
+    joins
+}
+
+/// Runs `resolve-kern <spec> <request> [--timings]`.
+pub fn resolve_kern(flags: Flags) needs { std.sys.Host } fails { RunError } {
+    let path = flags.positionals[1].clone()
+    let clock = Timings.new(flags.has("timings"))
+    let since = std.sys.Clock.now()
+    let index = read_index(flags.positionals[0])?
+    clock.record("spec_parse", since)
+    since = std.sys.Clock.now()
+    let request = read_kern_request(path)?
+    let joins = read_kern_joins(mut request)?
+    clock.record("kern_request", since)
+    since = std.sys.Clock.now()
+    if !request.inventory.is_empty() {
+        fail failed("$path: the request carries an inventory section, which resolve-kern does not read; kern-inventory does")
+    }
+    let collection = Collection.new(index, move request, move joins) catch { KernFault { message } => fail failed("$path: $message") }
+    let collected = try collection.collect()
+    clock.record("kern_breaks", since)
+    since = std.sys.Clock.now()
+    let line: str = ""
+    match collected {
+        .Err(error) => { line = internal_answer(error.message) },
+        .Ok(breaks) => {
+            let outcome = resolve_breaks(index, collection, breaks) catch { KernFault { message } => fail failed("$path: $message") }
+            line = match outcome {
+                .Issues(issues) => issues_answer(collection.configs, issues),
+                .Resolved(resolution) => resolution_answer(collection, breaks, resolution),
+            }
+        },
+    }
+    clock.record("kern_resolve", since)
+    line.push("\n")
+    write_out(line)?
+    clock.finish("resolve_kern_total")
+}
+
+/// The features of a table's configuration, or the message a batch settled under it fails with.
+priv fn walked_features(index: Index, spec: str, token: str) -> Vec<Sym> fails { RunError } {
+    let .Some(requests) = config_requests([token.clone()]) else { fail failed("$token is not a configuration token in --configs= form") }
+    feature_syms(index, spec, requests[0].features)?
+}
+
+/// The settler of a run with no canned answers: a walk for each table but `every-set`, and for each combination of sets that has none.
+priv fn walk_settler(index: Index, c: Collection, spec: str, modes: Modes) -> WalkSettle {
+    let walks = WalkSettle.new(modes)
+    for i in 0..c.request.tables.len() {
+        if c.configs[i] == EVERY_SET { continue }
+        let read = try walked_features(index, spec, c.configs[i])
+        match read {
+            .Ok(features) => walks.name(c.configs[i], features, ""),
+            .Err(error) => walks.name(c.configs[i], [], error.message),
+        }
+    }
+    for combination in searched_combinations(index, c) { walks.name(combination.token, combination.sets, "") }
+    walks
+}
+
+/// The answer line for what stops an inventory without failing the run.
+priv fn inventory_refusal(message: str) -> str {
+    let out: str = "{\"inventory_error\":"
+    push_json_str(mut out, message)
+    out.push("}")
+    out.push("\n")
+    out
+}
+
+/// Finds the witnesses and writes the document over them: the summary line and the document, or the refusal's line. A fault's message begins with `source`, the file whose fault it is.
+priv fn witnessed<S: Settle>(l: LadderInputs, mut cells: CellSpace, mut settler: S, source: str, mut clock: Timings) -> str needs { std.sys.Clock } fails { RunError } {
+    let since = std.sys.Clock.now()
+    let found = find_witnesses(l, mut cells, mut settler) catch {
+        InventoryFault { message, refusal } => {
+            if !refusal { fail failed("$source: $message") }
+            return inventory_refusal(message)
+        },
+    }
+    // Settling and searching take turns, so each phase is recorded as if it had just run by itself.
+    let ended = std.sys.Clock.now()
+    let searching = ended - since - std.num.min(found.settling, ended - since)
+    clock.record("inventory_settle", std.sys.Clock.now() - found.settling)
+    clock.record("inventory_ladder", std.sys.Clock.now() - searching)
+    since = std.sys.Clock.now()
+    let out = inventory_summary(found)
+    out.push("\n")
+    let wrote = try push_inventory(l, cells, found, mut out)
+    match wrote {
+        .Ok(done) => {},
+        .Err(error) => {
+            if !error.refusal { fail failed("$source: ${error.message}") }
+            out = inventory_refusal(error.message)
+        },
+    }
+    clock.record("inventory_document", since)
+    out
+}
+
+/// Runs `kern-inventory <spec> <request> [--settle-answers=<path>]` with the engine's modes in `modes`. Every input is read to its end before any is checked against another. It answers with `resolve-kern`'s two error lines, or with the summary line and the document, or with an `inventory_error` line.
+pub fn kern_inventory(flags: Flags, modes: Modes) needs { std.sys.Host } fails { RunError } {
+    let spec = flags.positionals[0].clone()
+    let path = flags.positionals[1].clone()
+    let clock = Timings.new(flags.has("timings"))
+    let since = std.sys.Clock.now()
+    let index = read_index(spec)?
+    clock.record("spec_parse", since)
+    since = std.sys.Clock.now()
+    let request = read_kern_request(path)?
+    let joins = read_kern_joins(mut request)?
+    clock.record("kern_request", since)
+    // One document, or none without the flag.
+    let canned: Vec<SettleAnswers> = []
+    let answers = flags.text("settle-answers") ?? ""
+    if !answers.is_empty() {
+        let text = read_file(answers)?
+        canned.push(parse_settle_answers(mut request.symbols, text) catch { IngestError { message } => fail failed("$answers: $message") })
+    }
+    if request.inventory.is_empty() { fail failed("$path: the request carries no inventory section, which kern-inventory reads") }
+    since = std.sys.Clock.now()
+    let collection = Collection.new(index, move request, move joins) catch { KernFault { message } => fail failed("$path: $message") }
+    let collected = try collection.collect()
+    let gathered = try collection.collect_reaches()
+    clock.record("kern_breaks", since)
+    let line: str = ""
+    match collected {
+        .Err(error) => { line = internal_answer(error.message) },
+        .Ok(breaks) => {
+            since = std.sys.Clock.now()
+            let outcome = resolve_breaks(index, collection, breaks) catch { KernFault { message } => fail failed("$path: $message") }
+            match outcome {
+                .Issues(issues) => { line = issues_answer(collection.configs, issues) },
+                .Resolved(resolution) => {
+                    clock.record("kern_resolve", since)
+                    match gathered {
+                        .Err(error) => fail failed("$path: ${error.message}"),
+                        .Ok(reached) => {
+                            let cells = CellSpace.new(collection.request, resolution.cells)
+                            let ladder = LadderInputs { index, collection, breaks, reached, resolution }
+                            if canned.is_empty() {
+                                let walks = walk_settler(index, collection, spec, modes)
+                                line = witnessed(ladder, mut cells, mut walks, path, mut clock)?
+                                if flags.has("cache-stats") { clock.hold(walks.cache_stats()) }
+                            } else {
+                                let settler = CannedSettle.new(index, canned[0], mut cells) catch { KernFault { message } => fail failed("$answers: $message") }
+                                line = witnessed(ladder, mut cells, mut settler, answers, mut clock)?
+                            }
+                        },
+                    }
+                    write_out(line)?
+                    clock.finish("kern_inventory_total")
+                    return
+                },
+            }
+        },
+    }
+    line.push("\n")
+    write_out(line)?
+    clock.finish("kern_inventory_total")
+}

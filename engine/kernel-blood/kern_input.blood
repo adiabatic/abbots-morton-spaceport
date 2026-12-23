@@ -1,0 +1,958 @@
+// The kern request: the document `resolve-kern` and `kern-inventory` read beside the spec dump. `kernel_io.kern_request_json` writes it and `kern-echo` writes it back from the model here. `kern_input.rs`'s module docstring lays out its keys.
+//
+// The reader is as strict as the dump's, and it also refuses what `kernel_io` never writes: a cell listed twice, two tables of one configuration, a beside list out of order, a copy named twice or drawn from no cell, a number past the last code point, and marks that do not name the kern glyphs in the payload's order.
+//
+// A cell index counts through the minted cells, then the realized ones, then the kern glyphs, and `KernRequest.cells` holds the first two in one list. Every name is a symbol of the request's own pool, which is not the spec's, so comparing a name with one of the spec goes through its text.
+namespace ams_kernel
+
+pub const KERN_REQUEST_FORMAT: str = "ams-kern-request/1"
+pub const SETTLE_ANSWERS_FORMAT: str = "ams-settle-answers/1"
+
+/// The names every request's pool starts with, so that they have fixed symbols: the state of a side with no live height, the stance of a kern glyph's cell, the name of whatever two compared records leave unnamed, a breaking row's junction, and the empty text. No rune, stance, height, drawing or glyph name is the second or the third, since each starts with a letter.
+priv const FIXED_NAMES: [str; 5] = ["none", "#glyph", "*unnamed", "break", ""]
+pub const NONE_STATE: Sym = Sym { id: 1 }
+pub const KERN_GLYPH_STANCE: Sym = Sym { id: 2 }
+pub const KERN_UNNAMED: Sym = Sym { id: 3 }
+pub const BREAK: Sym = Sym { id: 4 }
+/// The empty text, which a missing height sorts as.
+pub const NO_TEXT: Sym = Sym { id: 5 }
+/// Stands for no name where a list of names has a gap. No pool gives it.
+pub const NO_NAME: Sym = Sym { id: 0 }
+
+/// The keys of a table's `beside`: the cells settled immediately before and after a ZWNJ, the run edge and the namer dot.
+pub const BESIDE_KEYS: [str; 6] = ["zwnj_before", "zwnj_after", "edge_before", "edge_after", "namer_dot_before", "namer_dot_after"]
+
+pub struct KernRequest {
+    pub symbols: Interner,
+    /// Whether the spec is a small alphabet's.
+    pub narrowed: bool,
+    pub runes: Vec<KernRune>,
+    pub glyphs: Vec<KernGlyph>,
+    pub groups: Vec<KernGroup>,
+    /// The minted cells, then the realized ones.
+    pub cells: Vec<CellGlyph>,
+    /// How many of the cells are minted.
+    pub minted: u64,
+    pub tables: Vec<TableInput>,
+    pub ss10: Vec<Ss10Copy>,
+    /// The inventory's section: one entry, or none for a resolution.
+    pub inventory: Vec<InventoryInput>,
+}
+
+/// A rune's kern records, by the rune's name.
+pub struct KernRune {
+    pub name: Sym,
+    pub kern: KernBlock,
+}
+
+/// Some records, and the ligature stances that take a trailing component's, each with the component's stance.
+pub struct KernBlock {
+    pub records: Vec<KernRecord>,
+    pub inherits: Vec<(Sym, Sym)>,
+}
+
+pub struct KernRecord {
+    pub rune: Sym,
+    pub right: KernFollower,
+    pub by: i64,
+    pub stance: Option<Sym>,
+    pub entry: Option<Sym>,
+    pub bitmap: Option<Sym>,
+    pub why: Option<Sym>,
+    pub provenance: Option<Provenance>,
+}
+
+/// What a record says of the following cell. An empty list or an absent name constrains nothing.
+pub struct KernFollower {
+    pub family: Vec<Sym>,
+    pub klass: Option<Sym>,
+    pub stance: Option<Sym>,
+    pub exit: Option<Sym>,
+    pub bitmap: Option<Sym>,
+    pub except_: Vec<KernFollower>,
+    pub glyph: Vec<Sym>,
+}
+
+/// A punctuation mark: the key it is listed under, its own name, its drawing and its records.
+pub struct KernGlyph {
+    pub key: Sym,
+    pub name: Sym,
+    pub record: GlyphRecord,
+    pub kern: KernBlock,
+}
+
+/// Records several kern glyphs share.
+pub struct KernGroup {
+    pub key: Sym,
+    pub name: Sym,
+    pub glyphs: Vec<Sym>,
+    pub kern: KernBlock,
+}
+
+/// One compiled glyph. Anchors are `(x, y)` in glyph-space pixels, and the bitmap's rows come from top to bottom.
+pub struct GlyphRecord {
+    pub name: Sym,
+    pub bitmap: Vec<Sym>,
+    pub y_offset: i64,
+    pub entry: Option<(i64, i64)>,
+    pub exit: Option<(i64, i64)>,
+    pub entry_curs_only: Option<(i64, i64)>,
+    pub advance_width: Option<i64>,
+    pub exit_ink_y: Option<i64>,
+    pub convention_exempt: Vec<Sym>,
+    pub safety_checks: Vec<(Sym, Sym)>,
+    pub provenance: str,
+}
+
+/// A cell by name.
+@derive(Eq)
+pub struct KernCell {
+    pub rune: Sym,
+    pub stance: Sym,
+    pub entry: Option<Sym>,
+    pub exit: Option<Sym>,
+    pub adjustments: Vec<Sym>,
+}
+
+pub struct CellGlyph {
+    pub cell: KernCell,
+    pub record: GlyphRecord,
+}
+
+/// One configuration's table: its name, the path of its join table, and its beside lists in `BESIDE_KEYS` order, none for a configuration handed a join table alone.
+pub struct TableInput {
+    pub config: Sym,
+    pub joins: str,
+    pub beside: Vec<BesideList>,
+}
+
+/// One of a windows head's label lists, and whether the head has it.
+pub struct BesideList {
+    pub listed: bool,
+    pub labels: Vec<Sym>,
+}
+
+/// An ss10 copy's glyph name and its source cell's index.
+@derive(Copy)
+pub struct Ss10Copy {
+    pub copy: Sym,
+    pub source: u64,
+}
+
+/// What the kern inventory reads beside the kern stage's inputs: the Manual's words as code points, end to end with where each ends, the code point each kern glyph is typed with, and the document's stamp.
+pub struct InventoryInput {
+    pub points: Vec<u32>,
+    pub word_ends: Vec<u32>,
+    pub marks: Vec<(Sym, u32)>,
+    pub stamp_tables: str,
+    pub stamp_manual: str,
+}
+
+pub fn InventoryInput.word_count(i: InventoryInput) -> u64 { i.word_ends.len() }
+
+/// The code points of one of the Manual's words.
+pub fn InventoryInput.word(i: InventoryInput, at: u64) -> [u32] from { i } {
+    let start: u64 = if at == 0 { 0 } else { i.word_ends[at - 1].to_u64() }
+    i.points[start..i.word_ends[at].to_u64()]
+}
+
+/// Appends a cell as the words of a `ListPool<u32>`, so that two cells have one id there exactly when they are equal.
+pub fn KernCell.push_words(cell: KernCell, mut words: Vec<u32>) {
+    words.push(cell.rune.id)
+    words.push(cell.stance.id)
+    words.push((cell.entry ?? NO_NAME).id)
+    words.push((cell.exit ?? NO_NAME).id)
+    for token in cell.adjustments { words.push(token.id) }
+}
+
+/// The text of a name of the request.
+pub fn KernRequest.text(request: KernRequest, name: Sym) -> view str from { request } { request.symbols.resolve(name) }
+
+/// How many cells a cell index counts through.
+pub fn KernRequest.cell_count(request: KernRequest) -> u64 { request.cells.len() + request.glyphs.len() }
+
+/// The glyph record of a cell index.
+pub fn KernRequest.record(request: KernRequest, cell: u64) -> view GlyphRecord from { request } {
+    if cell < request.cells.len() { return request.cells[cell].record }
+    request.glyphs[cell - request.cells.len()].record
+}
+
+/// Reads a document whose `format` key is `format`, called `what` in a refusal.
+priv fn open_kern_document(text: str, format: str, what: str) -> Json fails { IngestError } {
+    let doc = parse_json(text) catch { JsonError { message } => fail IngestError { message: "not an $format $what: $message" } }
+    if doc.kind(doc.root) != .Object { fail IngestError { message: "not an $format $what: the text is not a JSON object" } }
+    let marker: str = "absent"
+    if doc.field(doc.root, "format") is .Some(node) {
+        if doc.kind(node) == .String && doc.text(node) == format { return doc }
+        marker = if doc.kind(node) == .String { debug_str(doc.text(node)) } else { doc.shape(node) }
+    }
+    fail IngestError { message: "not an $format $what: format marker is $marker" }
+}
+
+/// Who declares the fields of an object that mirrors no dataclass of `model.py`.
+priv const KERNEL_IO: str = "kernel_io writes"
+priv const REQUEST_FIELDS: [str; 7] = ["format", "kern", "cells", "realized", "tables", "ss10", "inventory"]
+priv const GLYPH_RECORD_FIELDS: [str; 11] = [
+    "name", "bitmap", "y_offset", "entry", "exit", "entry_curs_only", "advance_width", "exit_ink_y", "convention_exempt",
+    "safety_checks", "provenance",
+]
+
+/// Parses one kern request.
+pub fn parse_kern_request(text: str) -> KernRequest fails { IngestError } {
+    let doc = open_kern_document(text, KERN_REQUEST_FORMAT, "request")?
+    let p = Parser.new()
+    for name in FIXED_NAMES { p.symbols.intern(name) }
+    let f = p.open_as(doc, doc.root, "kern request", REQUEST_FIELDS, KERNEL_IO)?
+    p.take(doc, mut f, "format")
+    let request = KernRequest {
+        symbols: Interner.new(), narrowed: false, runes: [], glyphs: [], groups: [], cells: [], minted: 0, tables: [], ss10: [], inventory: [],
+    }
+    let node = p.take(doc, mut f, "kern")
+    read_payload(mut p, doc, node, mut request)?
+    let node = p.take(doc, mut f, "cells")
+    read_cell_glyphs(mut p, doc, node, mut request.cells)?
+    request.minted = request.cells.len()
+    let node = p.take(doc, mut f, "realized")
+    read_cell_glyphs(mut p, doc, node, mut request.cells)?
+    let node = p.take(doc, mut f, "tables")
+    let count = p.sequence(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        request.tables.push(read_table_input(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "ss10")
+    let count = p.sequence(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        request.ss10.push(read_ss10_copy(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "inventory")
+    if doc.kind(node) != .Null { request.inventory.push(read_inventory(mut p, doc, node)?) }
+    p.leave()
+    request.symbols = std.mem.replace(mut p.symbols, Interner.new())
+    check_kern_request(request)?
+    request
+}
+
+priv fn read_payload(mut p: Parser, doc: Json, object: u32, mut request: KernRequest) fails { IngestError } {
+    let f = p.open_as(doc, object, "kern payload", ["narrowed", "runes", "kern_glyphs", "kern_groups"], KERNEL_IO)?
+    request.narrowed = p.take_boolean(doc, mut f, "narrowed")?
+    let node = p.take(doc, mut f, "runes")
+    let count = p.mapping(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let name = p.symbols.intern(doc.key(node, i))
+        request.runes.push(KernRune { name, kern: read_kern_block(mut p, doc, doc.value(node, i))? })
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "kern_glyphs")
+    let count = p.mapping(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let g = p.open(doc, doc.value(node, i), "KernGlyph", ["name", "record", "kern"])?
+        let name = p.take_symbol(doc, mut g, "name")?
+        let inner = p.take(doc, mut g, "record")
+        let record = read_glyph_record(mut p, doc, inner)?
+        let inner = p.take(doc, mut g, "kern")
+        let kern = read_kern_block(mut p, doc, inner)?
+        p.leave()
+        request.glyphs.push(KernGlyph { key, name, record, kern })
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "kern_groups")
+    let count = p.mapping(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let key = p.symbols.intern(doc.key(node, i))
+        let g = p.open(doc, doc.value(node, i), "KernGroup", ["name", "glyphs", "kern"])?
+        let name = p.take_symbol(doc, mut g, "name")?
+        let glyphs = p.take_symbols(doc, mut g, "glyphs")?
+        let inner = p.take(doc, mut g, "kern")
+        let kern = read_kern_block(mut p, doc, inner)?
+        p.leave()
+        request.groups.push(KernGroup { key, name, glyphs, kern })
+    }
+    p.leave()
+    p.leave()
+}
+
+priv fn read_kern_block(mut p: Parser, doc: Json, object: u32) -> KernBlock fails { IngestError } {
+    let f = p.open(doc, object, "KernBlock", ["records", "inherits"])?
+    let node = p.take(doc, mut f, "records")
+    let count = p.sequence(doc, node)?
+    let records: Vec<KernRecord> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        records.push(read_kern_record(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "inherits")
+    let count = p.mapping(doc, node)?
+    let inherits: Vec<(Sym, Sym)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let stance = p.symbols.intern(doc.key(node, i))
+        inherits.push((stance, p.symbol(doc, doc.value(node, i))?))
+    }
+    p.leave()
+    p.leave()
+    KernBlock { records, inherits }
+}
+
+priv fn read_kern_record(mut p: Parser, doc: Json, object: u32) -> KernRecord fails { IngestError } {
+    let f = p.open(doc, object, "KernRecord", ["rune", "right", "by", "stance", "entry", "bitmap", "why", "provenance"])?
+    let rune = p.take_symbol(doc, mut f, "rune")?
+    let node = p.take(doc, mut f, "right")
+    let right = read_kern_follower(mut p, doc, node)?
+    let by = p.take_integer(doc, mut f, "by")?
+    let stance = p.take_opt_symbol(doc, mut f, "stance")?
+    let entry = p.take_opt_symbol(doc, mut f, "entry")?
+    let bitmap = p.take_opt_symbol(doc, mut f, "bitmap")?
+    let why = p.take_opt_symbol(doc, mut f, "why")?
+    let node = p.take(doc, mut f, "provenance")
+    let provenance = read_opt_provenance(mut p, doc, node)?
+    p.leave()
+    KernRecord { rune, right, by, stance, entry, bitmap, why, provenance }
+}
+
+priv fn read_kern_follower(mut p: Parser, doc: Json, object: u32) -> KernFollower fails { IngestError } {
+    let f = p.open(doc, object, "KernFollower", ["family", "klass", "stance", "exit", "bitmap", "except_", "glyph"])?
+    let family = p.take_symbols(doc, mut f, "family")?
+    let klass = p.take_opt_symbol(doc, mut f, "klass")?
+    let stance = p.take_opt_symbol(doc, mut f, "stance")?
+    let exit = p.take_opt_symbol(doc, mut f, "exit")?
+    let bitmap = p.take_opt_symbol(doc, mut f, "bitmap")?
+    let node = p.take(doc, mut f, "except_")
+    let count = p.sequence(doc, node)?
+    let except_: Vec<KernFollower> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        except_.push(read_kern_follower(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    let glyph = p.take_symbols(doc, mut f, "glyph")?
+    p.leave()
+    KernFollower { family, klass, stance, exit, bitmap, except_, glyph }
+}
+
+priv fn read_glyph_record(mut p: Parser, doc: Json, object: u32) -> GlyphRecord fails { IngestError } {
+    let f = p.open(doc, object, "GlyphRecord", GLYPH_RECORD_FIELDS)?
+    let name = p.take_symbol(doc, mut f, "name")?
+    let bitmap = p.take_symbols(doc, mut f, "bitmap")?
+    let y_offset = p.take_integer(doc, mut f, "y_offset")?
+    let node = p.take(doc, mut f, "entry")
+    let entry = read_opt_pair(mut p, doc, node)?
+    let node = p.take(doc, mut f, "exit")
+    let exit = read_opt_pair(mut p, doc, node)?
+    let node = p.take(doc, mut f, "entry_curs_only")
+    let entry_curs_only = read_opt_pair(mut p, doc, node)?
+    let advance_width = p.take_opt_integer(doc, mut f, "advance_width")?
+    let exit_ink_y = p.take_opt_integer(doc, mut f, "exit_ink_y")?
+    let convention_exempt = p.take_symbols(doc, mut f, "convention_exempt")?
+    let node = p.take(doc, mut f, "safety_checks")
+    let count = p.sequence(doc, node)?
+    let safety_checks: Vec<(Sym, Sym)> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        let pair = doc.item(node, i)
+        p.fixed(doc, pair, 2)?
+        p.enter()
+        p.step_index(0)
+        let side = p.symbol(doc, doc.item(pair, 0))?
+        p.step_index(1)
+        let height = p.symbol(doc, doc.item(pair, 1))?
+        p.leave()
+        safety_checks.push((side, height))
+    }
+    p.leave()
+    let provenance = p.take_text(doc, mut f, "provenance")?
+    p.leave()
+    GlyphRecord { name, bitmap, y_offset, entry, exit, entry_curs_only, advance_width, exit_ink_y, convention_exempt, safety_checks, provenance }
+}
+
+priv fn read_kern_cell(mut p: Parser, doc: Json, node: u32) -> KernCell fails { IngestError } {
+    if doc.kind(node) != .Array {
+        fail p.error(doc, "a cell is a [rune, stance, entry, exit, adjustments] array, not ${doc.shape(node)}")
+    }
+    p.fixed(doc, node, 5)?
+    p.enter()
+    p.step_index(0)
+    let rune = p.symbol(doc, doc.item(node, 0))?
+    p.step_index(1)
+    let stance = p.symbol(doc, doc.item(node, 1))?
+    p.step_index(2)
+    let entry = p.opt_symbol(doc, doc.item(node, 2))?
+    p.step_index(3)
+    let exit = p.opt_symbol(doc, doc.item(node, 3))?
+    p.step_index(4)
+    let adjustments = p.symbols_of(doc, doc.item(node, 4))?
+    p.leave()
+    for token in adjustments {
+        // The drawing a token binds is a name of its own, which records are compared with.
+        let text = p.symbols.resolve(token).to_owned()
+        if text.starts_with("en-bind-") || text.starts_with("ex-bind-") { p.symbols.intern(text[8..]) }
+    }
+    KernCell { rune, stance, entry, exit, adjustments }
+}
+
+priv fn read_cell_glyphs(mut p: Parser, doc: Json, node: u32, mut out: Vec<CellGlyph>) fails { IngestError } {
+    let count = p.sequence(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        let f = p.open_as(doc, doc.item(node, i), "cell glyph", ["cell", "record"], KERNEL_IO)?
+        let inner = p.take(doc, mut f, "cell")
+        let cell = read_kern_cell(mut p, doc, inner)?
+        let inner = p.take(doc, mut f, "record")
+        let record = read_glyph_record(mut p, doc, inner)?
+        p.leave()
+        out.push(CellGlyph { cell, record })
+    }
+    p.leave()
+}
+
+priv fn read_table_input(mut p: Parser, doc: Json, object: u32) -> TableInput fails { IngestError } {
+    let f = p.open_as(doc, object, "table", ["config", "joins", "beside"], KERNEL_IO)?
+    let config = p.take_symbol(doc, mut f, "config")?
+    let joins = p.take_text(doc, mut f, "joins")?
+    let node = p.take(doc, mut f, "beside")
+    let beside: Vec<BesideList> = []
+    if doc.kind(node) != .Null {
+        let g = p.open_as(doc, node, "beside", BESIDE_KEYS, KERNEL_IO)?
+        for key in BESIDE_KEYS {
+            let inner = p.take(doc, mut g, key)
+            if doc.kind(inner) == .Null {
+                beside.push(BesideList { listed: false, labels: [] })
+            } else {
+                beside.push(BesideList { listed: true, labels: read_ascending(mut p, doc, inner)? })
+            }
+        }
+        p.leave()
+    }
+    p.leave()
+    TableInput { config, joins, beside }
+}
+
+/// Reads labels in strictly ascending order, as a sorted set is written.
+priv fn read_ascending(mut p: Parser, doc: Json, node: u32) -> Vec<Sym> fails { IngestError } {
+    let labels = p.symbols_of(doc, node)?
+    for i in 1..std.num.max(labels.len(), 1) {
+        let before = doc.text(doc.item(node, i - 1))
+        let after = doc.text(doc.item(node, i))
+        if before >= after {
+            p.enter()
+            p.step_index(i)
+            fail p.error(doc, "the labels ${debug_str(before)} and ${debug_str(after)} are not in strictly ascending order")
+        }
+    }
+    labels
+}
+
+priv fn read_ss10_copy(mut p: Parser, doc: Json, node: u32) -> Ss10Copy fails { IngestError } {
+    p.fixed(doc, node, 2)?
+    p.enter()
+    p.step_index(0)
+    let copy = p.symbol(doc, doc.item(node, 0))?
+    p.step_index(1)
+    let source = p.integer(doc, doc.item(node, 1))?
+    if source < 0 { fail p.error(doc, "$source is not a cell index") }
+    p.leave()
+    Ss10Copy { copy, source: source.to_u64() }
+}
+
+/// Reads a Unicode code point, U+0000 through U+10FFFF.
+priv fn read_codepoint(p: Parser, doc: Json, node: u32) -> u32 fails { IngestError } {
+    let number = p.integer(doc, node)?
+    if number < 0 || number > 0x10_FFFF { fail p.error(doc, "$number is not a code point") }
+    number.to_u32()
+}
+
+/// Reads a list of code points onto the end of `out`.
+priv fn read_codepoints(mut p: Parser, doc: Json, node: u32, mut out: Vec<u32>) fails { IngestError } {
+    let count = p.sequence(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        out.push(read_codepoint(p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+}
+
+priv fn read_inventory(mut p: Parser, doc: Json, object: u32) -> InventoryInput fails { IngestError } {
+    let f = p.open_as(doc, object, "inventory", ["words", "marks", "stamp"], KERNEL_IO)?
+    let points: Vec<u32> = []
+    let word_ends: Vec<u32> = []
+    let node = p.take(doc, mut f, "words")
+    let count = p.sequence(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        read_codepoints(mut p, doc, doc.item(node, i), mut points)?
+        word_ends.push(points.len().to_u32())
+    }
+    p.leave()
+    let marks: Vec<(Sym, u32)> = []
+    let node = p.take(doc, mut f, "marks")
+    let count = p.mapping(doc, node)?
+    p.enter()
+    for i in 0..count {
+        p.step_key(doc, node, i)
+        let name = p.symbols.intern(doc.key(node, i))
+        marks.push((name, read_codepoint(p, doc, doc.value(node, i))?))
+    }
+    p.leave()
+    let node = p.take(doc, mut f, "stamp")
+    let g = p.open_as(doc, node, "stamp", ["tables", "manual"], KERNEL_IO)?
+    let stamp_tables = p.take_text(doc, mut g, "tables")?
+    let stamp_manual = p.take_text(doc, mut g, "manual")?
+    p.leave()
+    p.leave()
+    InventoryInput { points, word_ends, marks, stamp_tables, stamp_manual }
+}
+
+/// The checks that span entries: no cell twice, no configuration twice, no copy twice, every ss10 source a minted or realized cell, and an inventory's marks naming the kern glyphs.
+priv fn check_kern_request(request: KernRequest) fails { IngestError } {
+    let seen = ListPool.new<u32>()
+    let words: Vec<u32> = []
+    for i in 0..request.cells.len() {
+        let cell: view KernCell = request.cells[i].cell
+        words.clear()
+        cell.push_words(mut words)
+        let known = seen.len()
+        if seen.intern(words).to_u64() < known {
+            let place: str = if i < request.minted { "cells.$i" } else { "realized.${i - request.minted}" }
+            fail IngestError { message: "at $place: the cell ${debug_cell(request.symbols, cell)} is listed twice across cells and realized" }
+        }
+    }
+    let named = Vec.filled(request.symbols.len() + 1, false)
+    for i in 0..request.tables.len() {
+        let config = request.tables[i].config
+        if named[config.id] {
+            fail IngestError { message: "at tables.$i: the configuration ${request.text(config)} has a second table" }
+        }
+        named[config.id] = true
+    }
+    let sources = request.cells.len()
+    let named = Vec.filled(request.symbols.len() + 1, false)
+    for i in 0..request.ss10.len() {
+        let Ss10Copy { copy: name, source } = request.ss10[i]
+        if source >= sources {
+            fail IngestError { message: "at ss10.$i: ${request.text(name)} names the cell $source, past the $sources minted and realized cells" }
+        }
+        if named[name.id] { fail IngestError { message: "at ss10.$i: the copy ${request.text(name)} is named twice" } }
+        named[name.id] = true
+    }
+    for inventory in request.inventory {
+        let same: bool = inventory.marks.len() == request.glyphs.len()
+        if same {
+            for i in 0..inventory.marks.len() {
+                if inventory.marks[i].0 != request.glyphs[i].key { same = false }
+            }
+        }
+        if !same {
+            let marks = [request.text(mark.0).to_owned() for mark in inventory.marks]
+            let glyphs = [request.text(glyph.key).to_owned() for glyph in request.glyphs]
+            fail IngestError { message: "at inventory.marks: the marks name the kern glyphs ${debug_strs(marks)}, where the payload's kern glyphs are ${debug_strs(glyphs)}; every kern glyph is typed with a code point, in the payload's order" }
+        }
+    }
+}
+
+/// A cell as Rust's `{:?}` writes one.
+priv fn debug_cell(pool: Interner, cell: KernCell) -> str {
+    let out: str = "KernCell { rune: "
+    push_debug_str(mut out, pool.resolve(cell.rune))
+    out.push(", stance: ")
+    push_debug_str(mut out, pool.resolve(cell.stance))
+    out.push(", entry: ")
+    push_debug_state(mut out, pool, cell.entry)
+    out.push(", exit: ")
+    push_debug_state(mut out, pool, cell.exit)
+    out.push(", adjustments: ")
+    let tokens = [pool.resolve(token).to_owned() for token in cell.adjustments]
+    out.push(debug_strs(tokens))
+    out.push(" }")
+    out
+}
+
+priv fn push_debug_state(mut out: str, pool: Interner, state: Option<Sym>) {
+    if state is .Some(name) {
+        out.push("Some(")
+        push_debug_str(mut out, pool.resolve(name))
+        out.push(")")
+    } else {
+        out.push("None")
+    }
+}
+
+/// What a canned-answer document answers for a text it does not list: a refusal, as a stand-in settler does, or an error that ends the run, as a recorded settlement does.
+@derive(Copy, Eq)
+pub enum Unlisted { Refused, Error }
+
+/// A canned-answer document, which stands in for settling texts through the walks.
+pub struct SettleAnswers {
+    pub unlisted: Unlisted,
+    pub answers: Vec<SettleAnswer>,
+}
+
+/// One text's canned answer: the configuration it answers under, None for every one, the text's code points, and its slots. A refused text has none.
+pub struct SettleAnswer {
+    pub config: Option<Sym>,
+    pub text: Vec<u32>,
+    pub refused: bool,
+    pub slots: Vec<AnswerSlot>,
+}
+
+/// One slot of a canned answer: a letter's cell, or a boundary's label.
+@derive(Eq)
+pub enum AnswerSlot {
+    Cell(KernCell),
+    Boundary(Sym),
+}
+
+/// Parses a canned-answer document, whose names join the pool of the request it is read beside, so that a cell of the one compares with a cell of the other. A text listed twice under one configuration, or twice for every configuration, is refused.
+pub fn parse_settle_answers(mut symbols: Interner, text: str) -> SettleAnswers fails { IngestError } {
+    let doc = open_kern_document(text, SETTLE_ANSWERS_FORMAT, "answer document")?
+    let p = Parser.new()
+    p.symbols = std.mem.replace(mut symbols, Interner.new())
+    let f = p.open_as(doc, doc.root, "answer document", ["format", "unlisted", "answers"], KERNEL_IO)?
+    p.take(doc, mut f, "format")
+    let named = p.take_text(doc, mut f, "unlisted")?
+    let unlisted: Unlisted = match named {
+        "refused" => .Refused,
+        "error" => .Error,
+        _ => fail p.error(doc, "unlisted is ${debug_str(named)}, not \"refused\" or \"error\""),
+    }
+    let node = p.take(doc, mut f, "answers")
+    let count = p.sequence(doc, node)?
+    let answers: Vec<SettleAnswer> = Vec.with_capacity(count)
+    p.enter()
+    for i in 0..count {
+        p.step_index(i)
+        answers.push(read_settle_answer(mut p, doc, doc.item(node, i))?)
+    }
+    p.leave()
+    p.leave()
+    symbols = std.mem.replace(mut p.symbols, Interner.new())
+    let seen = ListPool.new<u32>()
+    let words: Vec<u32> = []
+    for i in 0..answers.len() {
+        let answer: view SettleAnswer = answers[i]
+        words.clear()
+        words.push((answer.config ?? NO_NAME).id)
+        for point in answer.text { words.push(point) }
+        let known = seen.len()
+        if seen.intern(words).to_u64() < known {
+            let under: str = if answer.config is .Some(config) { symbols.resolve(config).to_owned() } else { "every configuration" }
+            fail IngestError { message: "at answers.$i: the text ${debug_points(answer.text)} is answered twice under $under" }
+        }
+    }
+    SettleAnswers { unlisted, answers }
+}
+
+priv fn debug_points(points: [u32]) -> str {
+    let out: str = "["
+    for i in 0..points.len() {
+        if i > 0 { out.push(", ") }
+        out.push_u64(points[i].to_u64())
+    }
+    out.push("]")
+    out
+}
+
+priv fn read_settle_answer(mut p: Parser, doc: Json, node: u32) -> SettleAnswer fails { IngestError } {
+    p.fixed(doc, node, 3)?
+    p.enter()
+    p.step_index(0)
+    let config = p.opt_symbol(doc, doc.item(node, 0))?
+    p.step_index(1)
+    let text: Vec<u32> = []
+    read_codepoints(mut p, doc, doc.item(node, 1), mut text)?
+    p.step_index(2)
+    let listed = doc.item(node, 2)
+    let refused = doc.kind(listed) == .Null
+    let slots: Vec<AnswerSlot> = []
+    if !refused {
+        let count = p.sequence(doc, listed)?
+        p.enter()
+        for i in 0..count {
+            p.step_index(i)
+            let slot = doc.item(listed, i)
+            if doc.kind(slot) == .String {
+                slots.push(.Boundary(p.symbols.intern(doc.text(slot))))
+            } else {
+                slots.push(.Cell(read_kern_cell(mut p, doc, slot)?))
+            }
+        }
+        p.leave()
+    }
+    p.leave()
+    SettleAnswer { config, text, refused, slots }
+}
+
+/// The canonical text of a parsed request, without the newline that ends its file: `json.dumps` with compact separators and ASCII escapes, as `emit_spec` writes a dump.
+pub fn emit_kern_request(request: KernRequest) -> str {
+    let e = Emitter.new()
+    let pool: Interner = request.symbols
+    e.open("{")
+    e.name("format")
+    push_json_str(mut e.out, KERN_REQUEST_FORMAT)
+    e.name("kern")
+    emit_kern_payload(mut e, request)
+    e.name("cells")
+    emit_cell_glyphs(mut e, pool, request.cells[..request.minted])
+    e.name("realized")
+    emit_cell_glyphs(mut e, pool, request.cells[request.minted..])
+    e.name("tables")
+    e.open("[")
+    for table in request.tables {
+        e.item()
+        emit_table_input(mut e, pool, table)
+    }
+    e.close("]")
+    e.name("ss10")
+    e.open("[")
+    for entry in request.ss10 {
+        e.item()
+        e.out.push("[")
+        push_json_str(mut e.out, pool.resolve(entry.copy))
+        e.out.push(",")
+        e.out.push_u64(entry.source)
+        e.out.push("]")
+    }
+    e.close("]")
+    e.name("inventory")
+    if request.inventory.is_empty() { e.null() } else { emit_inventory(mut e, pool, request.inventory[0]) }
+    e.close("}")
+    move e.out
+}
+
+priv fn emit_inventory(mut e: Emitter, pool: Interner, inventory: InventoryInput) {
+    e.open("{")
+    e.name("words")
+    e.open("[")
+    for i in 0..inventory.word_count() {
+        e.item()
+        e.open("[")
+        for point in inventory.word(i) {
+            e.item()
+            e.out.push_u64(point.to_u64())
+        }
+        e.close("]")
+    }
+    e.close("]")
+    e.name("marks")
+    e.open("{")
+    for (name, point) in inventory.marks {
+        e.name(pool.resolve(name))
+        e.out.push_u64(point.to_u64())
+    }
+    e.close("}")
+    e.name("stamp")
+    e.open("{")
+    e.name("tables")
+    push_json_str(mut e.out, inventory.stamp_tables)
+    e.name("manual")
+    push_json_str(mut e.out, inventory.stamp_manual)
+    e.close("}")
+    e.close("}")
+}
+
+priv fn emit_kern_payload(mut e: Emitter, request: KernRequest) {
+    let pool: Interner = request.symbols
+    e.open("{")
+    e.name("narrowed")
+    e.flag(request.narrowed)
+    e.name("runes")
+    e.open("{")
+    for rune in request.runes {
+        e.name(pool.resolve(rune.name))
+        emit_kern_block(mut e, pool, rune.kern)
+    }
+    e.close("}")
+    e.name("kern_glyphs")
+    e.open("{")
+    for glyph in request.glyphs {
+        e.name(pool.resolve(glyph.key))
+        e.open("{")
+        e.name("name")
+        push_json_str(mut e.out, pool.resolve(glyph.name))
+        e.name("record")
+        emit_glyph_record(mut e, pool, glyph.record)
+        e.name("kern")
+        emit_kern_block(mut e, pool, glyph.kern)
+        e.close("}")
+    }
+    e.close("}")
+    e.name("kern_groups")
+    e.open("{")
+    for group in request.groups {
+        e.name(pool.resolve(group.key))
+        e.open("{")
+        e.name("name")
+        push_json_str(mut e.out, pool.resolve(group.name))
+        e.name("glyphs")
+        emit_symbols(mut e, pool, group.glyphs)
+        e.name("kern")
+        emit_kern_block(mut e, pool, group.kern)
+        e.close("}")
+    }
+    e.close("}")
+    e.close("}")
+}
+
+priv fn emit_kern_block(mut e: Emitter, pool: Interner, block: KernBlock) {
+    e.open("{")
+    e.name("records")
+    e.open("[")
+    for record in block.records {
+        e.item()
+        emit_kern_record(mut e, pool, record)
+    }
+    e.close("]")
+    e.name("inherits")
+    e.open("{")
+    for (stance, component) in block.inherits {
+        e.name(pool.resolve(stance))
+        push_json_str(mut e.out, pool.resolve(component))
+    }
+    e.close("}")
+    e.close("}")
+}
+
+pub fn emit_kern_record(mut e: Emitter, pool: Interner, record: KernRecord) {
+    e.open("{")
+    e.name("rune")
+    push_json_str(mut e.out, pool.resolve(record.rune))
+    e.name("right")
+    emit_kern_follower(mut e, pool, record.right)
+    e.name("by")
+    e.out.push_i64(record.by)
+    e.name("stance")
+    opt_symbol(mut e, pool, record.stance)
+    e.name("entry")
+    opt_symbol(mut e, pool, record.entry)
+    e.name("bitmap")
+    opt_symbol(mut e, pool, record.bitmap)
+    e.name("why")
+    opt_symbol(mut e, pool, record.why)
+    e.name("provenance")
+    emit_opt_provenance(mut e, pool, record.provenance)
+    e.close("}")
+}
+
+priv fn emit_kern_follower(mut e: Emitter, pool: Interner, follower: KernFollower) {
+    e.open("{")
+    e.name("family")
+    emit_symbols(mut e, pool, follower.family)
+    e.name("klass")
+    opt_symbol(mut e, pool, follower.klass)
+    e.name("stance")
+    opt_symbol(mut e, pool, follower.stance)
+    e.name("exit")
+    opt_symbol(mut e, pool, follower.exit)
+    e.name("bitmap")
+    opt_symbol(mut e, pool, follower.bitmap)
+    e.name("except_")
+    e.open("[")
+    for hole in follower.except_ {
+        e.item()
+        emit_kern_follower(mut e, pool, hole)
+    }
+    e.close("]")
+    e.name("glyph")
+    emit_symbols(mut e, pool, follower.glyph)
+    e.close("}")
+}
+
+priv fn emit_glyph_record(mut e: Emitter, pool: Interner, record: GlyphRecord) {
+    e.open("{")
+    e.name("name")
+    push_json_str(mut e.out, pool.resolve(record.name))
+    e.name("bitmap")
+    emit_symbols(mut e, pool, record.bitmap)
+    e.name("y_offset")
+    e.out.push_i64(record.y_offset)
+    e.name("entry")
+    emit_opt_pair(mut e, record.entry)
+    e.name("exit")
+    emit_opt_pair(mut e, record.exit)
+    e.name("entry_curs_only")
+    emit_opt_pair(mut e, record.entry_curs_only)
+    e.name("advance_width")
+    opt_number(mut e, record.advance_width)
+    e.name("exit_ink_y")
+    opt_number(mut e, record.exit_ink_y)
+    e.name("convention_exempt")
+    emit_symbols(mut e, pool, record.convention_exempt)
+    e.name("safety_checks")
+    e.open("[")
+    for (side, height) in record.safety_checks {
+        e.item()
+        e.out.push("[")
+        push_json_str(mut e.out, pool.resolve(side))
+        e.out.push(",")
+        push_json_str(mut e.out, pool.resolve(height))
+        e.out.push("]")
+    }
+    e.close("]")
+    e.name("provenance")
+    push_json_str(mut e.out, record.provenance)
+    e.close("}")
+}
+
+priv fn emit_cell_glyphs(mut e: Emitter, pool: Interner, entries: [CellGlyph]) {
+    e.open("[")
+    for entry in entries {
+        e.item()
+        e.open("{")
+        e.name("cell")
+        e.open("[")
+        e.item()
+        push_json_str(mut e.out, pool.resolve(entry.cell.rune))
+        e.item()
+        push_json_str(mut e.out, pool.resolve(entry.cell.stance))
+        e.item()
+        opt_symbol(mut e, pool, entry.cell.entry)
+        e.item()
+        opt_symbol(mut e, pool, entry.cell.exit)
+        e.item()
+        emit_symbols(mut e, pool, entry.cell.adjustments)
+        e.close("]")
+        e.name("record")
+        emit_glyph_record(mut e, pool, entry.record)
+        e.close("}")
+    }
+    e.close("]")
+}
+
+priv fn emit_table_input(mut e: Emitter, pool: Interner, table: TableInput) {
+    e.open("{")
+    e.name("config")
+    push_json_str(mut e.out, pool.resolve(table.config))
+    e.name("joins")
+    push_json_str(mut e.out, table.joins)
+    e.name("beside")
+    if table.beside.is_empty() {
+        e.null()
+    } else {
+        e.open("{")
+        for i in 0..BESIDE_KEYS.len() {
+            e.name(BESIDE_KEYS[i])
+            if table.beside[i].listed { emit_symbols(mut e, pool, table.beside[i].labels) } else { e.null() }
+        }
+        e.close("}")
+    }
+    e.close("}")
+}

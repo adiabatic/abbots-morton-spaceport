@@ -1,0 +1,229 @@
+// The kernel's command lines. A subcommand names the flags it accepts, and anything else, a flag it does not know, one written twice that may be given once, or a value that does not parse, is a usage error.
+namespace ams_kernel
+
+/// What a flag's value is.
+priv enum FlagKind {
+    /// No value; giving it twice changes nothing.
+    Switch,
+    /// Text that is not empty, given once.
+    Text,
+    /// Text, given once, which may be empty.
+    Any,
+    /// A count, given once.
+    Count,
+    /// A count above zero, given once.
+    Positive,
+    /// `name=value`, given once for each name.
+    Named,
+    /// `name=value` with a value that is not empty, given once for each name.
+    NamedPath,
+    /// `table=<64 lowercase hex digits>`, given once for each table.
+    Hash,
+    /// `U+` and four to six uppercase hex digits, given once.
+    Codepoint,
+    /// The one value `every-set`, given once.
+    EverySet,
+}
+
+/// The parsed flags and positionals of one command line.
+pub struct Flags {
+    pub positionals: Vec<str>,
+    priv given: Vec<(str, str)>,
+}
+
+priv fn kind_of_flag(name: str) -> FlagKind {
+    match name {
+        "features" | "configs" | "config" | "inputs" | "families" | "table" | "order" | "context" | "settle-answers" => .Text,
+        "segments" => .Any,
+        "snapshot-cache-blocks" | "order-rules" | "base-rows" => .Count,
+        "threads" | "max-length" | "memo-windows" | "scratch-beside-default" | "prospect-memo-buckets" | "candidates-memo-buckets" | "trace-memo-buckets" => .Positive,
+        "previous" => .Named,
+        "windows" | "certificates" => .NamedPath,
+        "settlement-sha256" => .Hash,
+        "last" => .Codepoint,
+        "rules" => .EverySet,
+        _ => .Switch,
+    }
+}
+
+/// Positionals with no flags.
+pub fn Flags.of(positionals: Vec<str>) -> Flags { Flags { positionals: positionals.clone(), given: [] } }
+
+/// A count written as digits alone.
+pub fn parse_count(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    for i in 0..text.len() { if text.byte(i) < '0' || text.byte(i) > '9' { return .None } }
+    (try std.num.parse_u64(text)).ok()
+}
+
+/// A whole number as Rust reads one: digits behind an optional sign.
+pub fn parse_integer(text: str) -> Option<i64> {
+    if text.is_empty() { return .None }
+    let first = text.byte(0)
+    let signed = first == '-' || first == '+'
+    let digits = if signed { text[1..].clone() } else { text.clone() }
+    if digits.is_empty() { return .None }
+    for i in 0..digits.len() { if digits.byte(i) < '0' || digits.byte(i) > '9' { return .None } }
+    if first == '-' { digits = "-$digits" }
+    (try std.num.parse_i64(digits)).ok()
+}
+
+/// The text before the first `mark` and the text after it.
+pub fn split_once(text: str, mark: str) -> Option<(str, str)> {
+    let .Some(at) = (try text.find(mark)).ok() else { return .None }
+    .Some((text[..at].clone(), text[at + mark.len()..].clone()))
+}
+
+priv fn is_hash(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for i in 0..64 {
+        let b = text.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// The number a `U+` code point names.
+pub fn parse_codepoint(text: str) -> Option<i64> {
+    if !text.starts_with("U+") || text.len() < 6 || text.len() > 8 { return .None }
+    let out: i64 = 0
+    for i in 2..text.len() {
+        let b = text.byte(i)
+        if b >= '0' && b <= '9' {
+            out = out * 16 + (b - '0').to_i64()
+        } else if b >= 'A' && b <= 'F' {
+            out = out * 16 + (b - 'A').to_i64() + 10
+        } else {
+            return .None
+        }
+    }
+    .Some(out)
+}
+
+/// Reads a command line whose flags are among `allowed`, or answers None. `stdin` says whether `-` may stand for a file.
+pub fn scan_flags(rest: [str], allowed: [str], stdin: bool) -> Option<Flags> {
+    let flags = Flags { positionals: [], given: [] }
+    for argument in rest {
+        if argument == "-" && stdin || !argument.starts_with("-") {
+            flags.positionals.push(argument.clone())
+            continue
+        }
+        if !argument.starts_with("--") { return .None }
+        let name = argument[2..].clone()
+        let value: Option<str> = .None
+        if split_once(name, "=") is .Some(parts) {
+            name = parts.0.clone()
+            value = .Some(parts.1.clone())
+        }
+        let known = false
+        for flag in allowed { if flag == name { known = true } }
+        if !known { return .None }
+        let kind = kind_of_flag(name)
+        let .Some(text) = value else {
+            if kind is .Switch {
+                flags.given.push((name.clone(), ""))
+                continue
+            }
+            return .None
+        }
+        let repeats = kind is .Named || kind is .NamedPath || kind is .Hash
+        if !repeats && flags.has(name) { return .None }
+        let fits = match kind {
+            .Switch => false,
+            .Text => !text.is_empty(),
+            .Any => true,
+            .Count => parse_count(text).is_some(),
+            .Positive => (parse_count(text) ?? 0) > 0,
+            .Named | .NamedPath | .Hash => {
+                let .Some(parts) = split_once(text, "=") else { return .None }
+                if flags.named(name, parts.0).is_some() { return .None }
+                match kind {
+                    .Named => !parts.0.is_empty(),
+                    .NamedPath => !parts.0.is_empty() && !parts.1.is_empty(),
+                    _ => is_hash(parts.1),
+                }
+            },
+            .Codepoint => parse_codepoint(text).is_some(),
+            .EverySet => text == "every-set",
+        }
+        if !fits { return .None }
+        flags.given.push((name.clone(), text.clone()))
+    }
+    if flags.has("no-grouped-sweeps") && flags.has("check-grouped-sweeps") { return .None }
+    .Some(flags)
+}
+
+pub fn Flags.has(flags: Flags, name: str) -> bool { flags.text(name).is_some() }
+
+/// The value of a flag given once.
+pub fn Flags.text(flags: Flags, name: str) -> Option<str> {
+    for item in flags.given { if item.0 == name { return .Some(item.1.clone()) } }
+    .None
+}
+
+pub fn Flags.count(flags: Flags, name: str) -> Option<u64> {
+    let .Some(text) = flags.text(name) else { return .None }
+    parse_count(text)
+}
+
+/// The items of a comma-separated value, none when the flag is absent.
+pub fn Flags.items(flags: Flags, name: str) -> Vec<str> {
+    let .Some(text) = flags.text(name) else { return [] }
+    text.split(",")
+}
+
+/// The value a repeated flag gives a name.
+pub fn Flags.named(flags: Flags, name: str, key: str) -> Option<str> {
+    for item in flags.named_values(name) { if item.0 == key { return .Some(item.1.clone()) } }
+    .None
+}
+
+/// Every name and value of a repeated flag, in order.
+pub fn Flags.named_values(flags: Flags, name: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for item in flags.given {
+        if item.0 != name { continue }
+        if split_once(item.1, "=") is .Some(parts) { out.push(parts) }
+    }
+    out
+}
+
+/// A configuration as the command line names it.
+pub struct ConfigRequest {
+    pub token: str,
+    pub features: Vec<str>,
+}
+
+pub const DEFAULT_CONFIG: str = "default"
+
+/// The configurations a list of tokens names, or None when a token is not the canonical form of its features or comes twice. `default` names no feature; any other token is feature names in strictly ascending order joined by `+`.
+pub fn config_requests(tokens: Vec<str>) -> Option<Vec<ConfigRequest>> {
+    let out: Vec<ConfigRequest> = []
+    for token in tokens {
+        for held in out { if held.token == token { return .None } }
+        let features: Vec<str> = if token == DEFAULT_CONFIG { [] } else { token.split("+") }
+        for i in 0..features.len() {
+            if features[i].is_empty() || (i > 0 && features[i - 1] >= features[i]) { return .None }
+        }
+        out.push(ConfigRequest { token: token.clone(), features })
+    }
+    .Some(out)
+}
+
+test "a flag the command does not take, a repeat and a bad value are refused" {
+    let allowed = ["features", "threads", "previous", "timings"]
+    assert scan_flags(["a", "--features=x,y", "--timings", "--timings"], allowed, false).is_some()
+    assert scan_flags(["--features=x", "--features=y"], allowed, false).is_none()
+    assert scan_flags(["--features="], allowed, false).is_none()
+    assert scan_flags(["--threads=0"], allowed, false).is_none()
+    assert scan_flags(["--threads=+1"], allowed, false).is_none()
+    assert scan_flags(["--other"], allowed, false).is_none()
+    assert scan_flags(["-"], allowed, false).is_none()
+    assert scan_flags(["-"], allowed, true).is_some()
+    assert scan_flags(["--previous=a=b", "--previous=a=c"], allowed, false).is_none()
+}
+
+test "a configuration token is its features in ascending order" {
+    assert config_requests(["default", "ss03+ss05"]).is_some()
+    for token in ["ss05+ss03", "ss03+ss03", "+ss03", "ss03+", "ss03++ss05"] { assert config_requests([token.clone()]).is_none() }
+}

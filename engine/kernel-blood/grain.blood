@@ -1,0 +1,269 @@
+// A finished enumeration's rows one label at a time: the rows of the product with every deep class spelled out, in key order. The rule fold, the replay and the certificates read these. A row names its class row and holds the labels of its two deep slots, and the rest of its window is its class row's and its base's.
+namespace ams_kernel
+
+/// The bit of a [`DeepRow`] that holds its joint flag.
+priv const JOINT_BIT: u32 = 0x8000_0000
+
+/// One row: its class row's place, with the joint flag above it, and the labels of the third and fourth right slots.
+@derive(Copy)
+pub struct DeepRow {
+    priv bits: u32,
+    pub right3: u16,
+    pub right4: u16,
+}
+
+pub fn DeepRow.new(class_row: u32, right3: u16, right4: u16, joint: bool) -> DeepRow {
+    assert class_row < JOINT_BIT
+    DeepRow { bits: if joint { class_row | JOINT_BIT } else { class_row }, right3, right4 }
+}
+
+@inline
+pub fn DeepRow.class_row(row: DeepRow) -> u32 { row.bits & (JOINT_BIT - 1) }
+@inline
+pub fn DeepRow.joint(row: DeepRow) -> bool { (row.bits & JOINT_BIT) != 0 }
+
+/// A window's six labels in key order.
+@derive(Copy, Eq)
+pub struct Key {
+    pub input: u16,
+    pub left: u16,
+    pub right1: u16,
+    pub right2: u16,
+    pub right3: u16,
+    pub right4: u16,
+}
+
+pub fn Key.list(k: Key) -> Vec<u16> { [k.input, k.left, k.right1, k.right2, k.right3, k.right4] }
+
+/// What the fold asks of labels: the order of their texts, and which of them are boundaries. A rank is a label's place among the pool's texts in order, so ranks compare as the texts do.
+pub struct LabelOrder {
+    pub rank: Vec<u16>,
+    /// The label of each rank.
+    pub label: Vec<u16>,
+    /// Whether the label is a boundary's or `#NA`, by label.
+    pub boundary: Vec<bool>,
+    pub na: u16,
+    pub edge: u16,
+    pub zwnj: u16,
+    pub space: u16,
+    pub namer_dot: u16,
+}
+
+/// The names of a pool's labels, the boundaries' interned if it lacks them.
+pub fn LabelOrder.of(mut pool: LabelPool) -> LabelOrder {
+    let na = pool.intern(NA_LABEL)
+    let edge = pool.intern(EDGE_LABEL)
+    let zwnj = pool.intern(ZWNJ_LABEL)
+    let space = pool.intern(SPACE_LABEL)
+    let namer_dot = pool.intern(NAMER_DOT_LABEL)
+    let ranks = pool.ranks()
+    let rank: Vec<u16> = Vec.with_capacity(ranks.len())
+    for place in ranks { rank.push(place.to_u16()) }
+    let label = Vec.filled(rank.len(), 0u16)
+    for id in 0..rank.len() { label[rank[id].to_u64()] = id.to_u16() }
+    let boundary = Vec.filled(rank.len(), false)
+    for id in [na, edge, zwnj, space, namer_dot] { boundary[id.to_u64()] = true }
+    LabelOrder { rank, label, boundary, na, edge, zwnj, space, namer_dot }
+}
+
+@inline
+pub fn LabelOrder.is_boundary(n: LabelOrder, label: u16) -> bool { n.boundary[label.to_u64()] }
+@inline
+pub fn LabelOrder.rank_of(n: LabelOrder, label: u16) -> u16 { n.rank[label.to_u64()] }
+
+/// One configuration's rows ready to fold.
+pub struct Grain {
+    pub product: Product,
+    pub order: LabelOrder,
+    pub deep: Vec<DeepRow>,
+    /// Where each base's rows start, and after the last base the number of rows.
+    pub starts: Vec<u32>,
+    /// The base with an input, a left and a first slot ([`base_key`]).
+    priv base_at: WordMap<u32>,
+    /// Whether the letter of each settled record joins what follows it, by the record's id.
+    priv joins: Vec<bool>,
+}
+
+priv fn base_key(input: u16, left: u16, right1: u16) -> u64 { input.to_u64() | (left.to_u64() << 16) | (right1.to_u64() << 32) | (1u64 << 48) }
+
+@inline
+pub fn Grain.len(g: Grain) -> u64 { g.deep.len() }
+
+/// The base with these three labels.
+@inline
+pub fn Grain.find_base(g: Grain, input: u16, left: u16, right1: u16) -> Option<u32> { g.base_at.get(base_key(input, left, right1)) }
+
+/// The base a row belongs to.
+pub fn Grain.base_of(g: Grain, row: u32) -> u64 {
+    let low: u64 = 0
+    let high = g.starts.len() - 1
+    while low + 1 < high {
+        let mid = low + (high - low) / 2
+        if g.starts[mid] <= row { low = mid } else { high = mid }
+    }
+    low
+}
+
+@inline
+pub fn Grain.class_of(g: Grain, row: u32) -> Row { g.product.rows[g.deep[row.to_u64()].class_row().to_u64()] }
+
+pub fn Grain.key(g: Grain, row: u32) -> Key {
+    let base = g.product.bases[g.base_of(row)]
+    let deep = g.deep[row.to_u64()]
+    Key { input: base.input, left: base.left, right1: base.right1, right2: g.class_of(row).right2, right3: deep.right3, right4: deep.right4 }
+}
+
+/// The label a row settles to.
+@inline
+pub fn Grain.outcome(g: Grain, row: u32) -> u16 { g.product.outcomes[g.class_of(row).settled.to_u64()] }
+
+/// The texts of a row's notes.
+pub fn Grain.provenance(g: Grain, index: Index, row: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for note in g.product.notes.get(g.class_of(row).notes.to_u32()) { out.push(note.text(index)) }
+    out
+}
+
+/// A row's six labels as texts.
+pub fn Grain.spelled(g: Grain, row: u32) -> Vec<str> { g.product.labels.spelled(g.key(row).list()) }
+
+/// The rows from `from` to `to`, alike in every slot before `slot`, that have `label` there. A slot is 2 to 4 for the second to the fourth right one.
+pub fn Grain.narrow(g: Grain, from: u32, to: u32, slot: u32, label: u16) -> (u32, u32) {
+    let wanted = g.order.rank_of(label)
+    let low = from
+    let high = to
+    while low < high {
+        let mid = low + (high - low) / 2
+        if g.rank_at(mid, slot) < wanted { low = mid + 1 } else { high = mid }
+    }
+    let first = low
+    high = to
+    while low < high {
+        let mid = low + (high - low) / 2
+        if g.rank_at(mid, slot) <= wanted { low = mid + 1 } else { high = mid }
+    }
+    (first, low)
+}
+
+@inline
+priv fn Grain.rank_at(g: Grain, row: u32, slot: u32) -> u16 {
+    let deep = g.deep[row.to_u64()]
+    let label = if slot == 2 { g.product.rows[deep.class_row().to_u64()].right2 } else if slot == 3 { deep.right3 } else { deep.right4 }
+    g.order.rank_of(label)
+}
+
+/// The row with exactly these labels.
+pub fn Grain.find(g: Grain, key: Key) -> Option<u32> {
+    let .Some(base) = g.find_base(key.input, key.left, key.right1) else { return .None }
+    let second = g.narrow(g.starts[base.to_u64()], g.starts[base.to_u64() + 1], 2, key.right2)
+    let third = g.narrow(second.0, second.1, 3, key.right3)
+    let fourth = g.narrow(third.0, third.1, 4, key.right4)
+    if fourth.0 < fourth.1 { .Some(fourth.0) } else { .None }
+}
+
+/// Spells a product's classes out and marks the rows whose decision hangs on a guess about the letter after them, writing those marks back to the class rows.
+pub fn Grain.of(move product: Product) -> Grain {
+    let order = LabelOrder.of(mut product.labels)
+    let class_at = Vec.filled(product.labels.len(), 0u32)
+    for at in 0..product.classes.len() { class_at[product.classes[at].label.to_u64()] = at.to_u32() + 1 }
+    let joins: Vec<bool> = Vec.with_capacity(product.settled.len())
+    for id in 0..product.settled.len() {
+        let words = product.settled.get(id.to_u32())
+        joins.push(!words.is_empty() && head_junction(words[0]) != 0)
+    }
+    let g = Grain { product, order, deep: [], starts: [], base_at: WordMap.new(0u32), joins }
+    g.expand(class_at)
+    g.flag_guesses()
+    g
+}
+
+priv fn Grain.width(g: Grain, class_at: [u32], label: u16) -> u64 {
+    let at = class_at[label.to_u64()]
+    if at == 0 { 1 } else { g.product.classes[(at - 1).to_u64()].members.len() }
+}
+
+priv fn Grain.push_ranks(g: Grain, class_at: [u32], label: u16, mut out: Vec<u16>) {
+    out.clear()
+    let at = class_at[label.to_u64()]
+    if at == 0 {
+        out.push(g.order.rank_of(label))
+        return
+    }
+    for member in g.product.classes[(at - 1).to_u64()].members { out.push(g.order.rank_of(member)) }
+}
+
+/// Fills in the rows. The class rows of one second slot expand together and sort by the ranks of their two deep labels, so the whole is in key order.
+priv fn Grain.expand(mut g: Grain, class_at: [u32]) {
+    let total: u64 = 0
+    for row in g.product.rows { total += g.width(class_at, row.right3) * g.width(class_at, row.right4) }
+    g.deep = Vec.with_capacity(total)
+    g.starts = Vec.with_capacity(g.product.bases.len() + 1)
+    let words: Vec<u64> = []
+    let thirds: Vec<u16> = []
+    let fourths: Vec<u16> = []
+    for at in 0..g.product.bases.len() {
+        let base = g.product.bases[at]
+        g.base_at.put(base_key(base.input, base.left, base.right1), at.to_u32())
+        g.starts.push(g.deep.len().to_u32())
+        let from = base.from
+        while from < base.to {
+            let right2 = g.product.rows[from.to_u64()].right2
+            words.clear()
+            let to = from
+            while to < base.to && g.product.rows[to.to_u64()].right2 == right2 {
+                let row = g.product.rows[to.to_u64()]
+                g.push_ranks(class_at, row.right3, mut thirds)
+                g.push_ranks(class_at, row.right4, mut fourths)
+                for third in thirds {
+                    for fourth in fourths { words.push((third.to_u64() << 48) | (fourth.to_u64() << 32) | to.to_u64()) }
+                }
+                to += 1
+            }
+            if words.len() > 1 { words.sort() }
+            for word in words {
+                let class_row = (word & 0xFFFF_FFFF).to_u32()
+                g.deep.push(DeepRow.new(class_row, g.order.label[(word >> 48)], g.order.label[((word >> 32) & 0xFFFF)], g.product.rows[class_row.to_u64()].joint()))
+            }
+            from = to
+        }
+    }
+    g.starts.push(g.deep.len().to_u32())
+}
+
+/// Marks as joint each row whose prospect, settled on a guess about the next letter, some row for that letter contradicts. A row's followers are the rows whose left is its outcome, whose input and first slot are its first and second, and whose second and third slots are its third and fourth where it carries them.
+priv fn Grain.flag_guesses(mut g: Grain) {
+    let flagged: Vec<u32> = []
+    for at in 0..g.product.bases.len() {
+        let base = g.product.bases[at]
+        if g.order.is_boundary(base.right1) { continue }
+        // The followers found for the row before, which the next one often shares.
+        let last_word: u64 = 0
+        let last: (u32, u32) = (0, 0)
+        for row in g.starts[at]..g.starts[at + 1] {
+            let deep = g.deep[row.to_u64()]
+            if deep.joint() { continue }
+            let class = g.class_of(row)
+            if g.order.is_boundary(class.right2) { continue }
+            let outcome = g.product.outcomes[class.settled.to_u64()]
+            let word = outcome.to_u64() | (class.right2.to_u64() << 16) | (deep.right3.to_u64() << 32) | (1u64 << 48)
+            if word != last_word {
+                last_word = word
+                last = (0, 0)
+                if g.find_base(base.right1, outcome, class.right2) is .Some(next) {
+                    last = (g.starts[next.to_u64()], g.starts[next.to_u64() + 1])
+                    if deep.right3 != g.order.na { last = g.narrow(last.0, last.1, 2, deep.right3) }
+                }
+            }
+            let wanted = (class.flags & 1) == 1
+            for follower in last.0..last.1 {
+                if deep.right4 != g.order.na && g.deep[follower.to_u64()].right3 != deep.right4 { continue }
+                if g.joins[g.class_of(follower).settled.to_u64()] != wanted {
+                    flagged.push(row)
+                    break
+                }
+            }
+        }
+    }
+    for row in flagged { g.deep[row.to_u64()].bits |= JOINT_BIT }
+    for deep in g.deep { if deep.joint() { g.product.rows[deep.class_row().to_u64()].flags |= 2 } }
+}

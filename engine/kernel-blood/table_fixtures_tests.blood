@@ -1,0 +1,359 @@
+// What the tests of the settlement tables share: rows written by hand as a product, and small specs in which the third and fourth letters after a letter decide how it settles.
+namespace ams_kernel
+
+/// One row by hand: its six labels and the label it settles to, whether the letter after it is guessed to join onward, whether it joins what follows it, and whether the joint tiebreak decided it.
+priv struct HandRow {
+    labels: [str; 7],
+    prospect: bool,
+    joins: bool,
+    joint: bool,
+}
+
+priv fn hand_row(labels: [str; 7]) -> HandRow { HandRow { labels: labels.clone(), prospect: false, joins: false, joint: false } }
+
+/// A product of these rows, put in key order. Each different outcome is one settled record of ·Pea, which joins at the baseline where the row says so.
+priv fn product_of(index: Index, given: Vec<HandRow>) -> Product {
+    let p = Product.empty()
+    p.config = "default"
+    let rows = given.clone()
+    rows.sort_by() { a, b =>
+        for slot in 0..6 { if a.labels[slot] != b.labels[slot] { return a.labels[slot].cmp(b.labels[slot]) } }
+        a.labels[6].cmp(b.labels[6])
+    }
+    p.settled.intern([])
+    p.notes.intern([])
+    p.outcomes.push(p.labels.intern(NA_LABEL))
+    let base = letter_named(index, "qsPea").code().to_u64() | (1u64 << 7)
+    for at in 0..rows.len() {
+        let row: view HandRow = rows[at]
+        let ids: Vec<u16> = []
+        for slot in 0..7 { ids.push(p.labels.intern(row.labels[slot])) }
+        // The outcome's label stands as a bitmap's name among the adjustments, so two outcomes are two records.
+        let bound = Adjustment.of(.Bind, .Exit, ids[6].to_i64())
+        let id = p.settled.intern([settled_head(base, if row.joins { 1 } else { 0 }, 0), bound.bits])
+        while p.outcomes.len() <= id.to_u64() { p.outcomes.push(ids[6]) }
+        if !p.reached.contains(id) { p.reached.push(id) }
+        let count = p.bases.len()
+        let same = count > 0 && p.bases[count - 1].input == ids[0] && p.bases[count - 1].left == ids[1] && p.bases[count - 1].right1 == ids[2]
+        if !same { p.bases.push(Base { input: ids[0], left: ids[1], right1: ids[2], left_settled: 0, from: at.to_u32(), to: at.to_u32() }) }
+        p.bases[p.bases.len() - 1].to = at.to_u32() + 1
+        let flags: u16 = (if row.prospect { 1 } else { 0 }) | (if row.joint { 2 } else { 0 })
+        p.rows.push(Row { right2: ids[3], right3: ids[4], right4: ids[5], settled: id.to_u16(), notes: 0, flags })
+    }
+    p
+}
+
+/// Surface rows at these heights, each one an end that may be left unjoined as it is.
+priv fn free_ends(heights: [str]) -> str {
+    let rows: Vec<(str, str)> = []
+    for height in heights { rows.push(row_json(height, [("unjoined", "\"safe\"")])) }
+    mapping(rows)
+}
+
+/// A stance that enters and exits at these heights, with more of its surface.
+priv fn shape(name: str, entries: [str], exits: [str], given: [(str, str)]) -> (str, str) {
+    let surface: Vec<(str, str)> = [("entries", exits_at(entries)), ("exits", free_ends(exits))]
+    for item in given { surface.push(item.clone()) }
+    stance_json(name, surface, [])
+}
+
+/// A `pairings:` that forbids entering at one height and exiting at another.
+priv fn never_both(entry: str, exit: str) -> (str, str) {
+    ("pairings", "{\"never\":[{\"entry\":${json_str(entry)},\"exit\":${json_str(exit)}}],\"only\":null}")
+}
+
+/// A letter with these stances and these prefers.
+priv fn inclined(name: str, stances: [(str, str)], prefers: [str]) -> (str, str) {
+    rune_json(name, stances, [("policy", policy_json([("prefer", list_of(prefers))]))])
+}
+
+/// A right condition with one letter for each slot from the first.
+priv fn letters_after(families: [str]) -> str {
+    let out = "null"
+    for at in 0..families.len() { out = condition_json([("family", name_list([families[families.len() - 1 - at].clone()])), ("then", out)]) }
+    out
+}
+
+priv fn when_right(right: str) -> (str, str) { ("when", when_json([("right", right.clone())])) }
+
+/// The `at`th prefer of a letter, with the pointer it would have in the letter's file.
+priv fn prefer_json(rune: str, at: u64, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("kind", "\"prefer\""), ("provenance", name_list(["$rune.yaml", "policy.prefer[$at]"]))]
+    for item in given { all.push(item.clone()) }
+    record_json(all)
+}
+
+/// The `cell:` and `over:` of a prefer that would rather exit in one state than in another.
+priv fn exit_over(wanted: str, other: str) -> Vec<(str, str)> { [("cell", mapping([("exit", json_str(wanted))])), ("over", mapping([("exit", json_str(other))]))] }
+
+/// ·Pea with both exits and a prefer for the x-height one, which yields to a join further on.
+priv fn high_leaning_pea() -> (str, str) {
+    inclined("qsPea", [shape("stroke", [], ["x-height", "baseline"], [])], [prefer_json("qsPea", 0, exit_over("x-height", "baseline"))])
+}
+
+/// ·Tea enters at both heights, does not exit when it is entered at the x-height, and gives up its baseline exit before ·May and ·It. ·May exits only where nothing enters it. So the third letter after ·Pea decides whether ·Tea joins, and with it which exit ·Pea takes.
+priv fn prospect_dump() -> str {
+    let gives_up = exit_over("none", "baseline")
+    gives_up.push(when_right(letters_after(["qsMay", "qsIt"])))
+    dump_json([
+        high_leaning_pea(),
+        inclined("qsTea", [shape("hook", ["x-height", "baseline"], ["baseline"], [never_both("x-height", "baseline")])], [prefer_json("qsTea", 0, gives_up)]),
+        inclined("qsMay", [shape("base", ["baseline"], ["baseline"], [never_both("baseline", "baseline")])], []),
+        inclined("qsIt", [shape("base", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// ·Pea's two exits tie at every score, and ·Tea, which has one stance for each height, favors the x-height one before ·May and ·It. The third letter reaches ·Pea only through that prefer of the letter after it.
+priv fn follower_prefer_dump() -> str {
+    let favored = prefer_json("qsTea", 0, [when_right(letters_after(["qsMay", "qsIt"])), ("stance", "\"hook\"")])
+    dump_json([
+        inclined("qsPea", [shape("stroke", [], ["baseline", "x-height"], [])], []),
+        inclined("qsTea", [shape("flat", ["baseline"], [], []), shape("hook", ["x-height"], [], [])], [favored]),
+        inclined("qsMay", [shape("base", ["baseline"], [], [])], []),
+        inclined("qsIt", [shape("base", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// ·Pea takes its baseline exit in place of its cap one exactly where the third letter is ·It and the fourth one ·It can join. ·It has a cell only where it exits, so nothing but a letter in the fourth slot opens it. `inert` adds two letters with no ends, which sort before the rest.
+priv fn fallback_dump(inert: bool) -> str {
+    let needs_exit = ("require", name_list(["exit"]))
+    let declines = prefer_json("qsTea", 0, [
+        ("cell", mapping([("entry", "\"cap\""), ("exit", "\"none\"")])), ("over", mapping([("entry", "\"cap\""), ("exit", "\"baseline\"")])),
+    ])
+    let runes: Vec<(str, str)> = [
+        inclined("qsPea", [shape("stroke", ["baseline"], ["cap", "baseline"], [])], [prefer_json("qsPea", 0, exit_over("cap", "baseline"))]),
+        inclined("qsTea", [shape("hook", ["cap"], ["baseline"], []), shape("flat", ["baseline"], ["baseline"], [])], [declines]),
+        inclined("qsMay", [shape("capped", ["baseline"], [], [("require", name_list(["entry"]))]), shape("free", [], ["x-height"], [])], []),
+        inclined("qsIt", [shape("hook", ["x-height"], ["baseline"], [needs_exit.clone()])], []),
+    ]
+    let families: Vec<(str, str)> = []
+    if inert {
+        for name in ["qsAh", "qsAt"] {
+            runes.push(inclined(name, [shape("plain", [], [], [])], []))
+            families.push((name.clone(), "{\"codepoint\":${59000 + families.len()},\"sequence\":null}"))
+        }
+    }
+    dump_json(runes, true, families).replace("\"x-height\":5", "\"x-height\":5,\"cap\":9")
+}
+
+/// ·Tea drops its exit before ·May, any letter and then whatever `fourth` admits, so ·Pea reads its fourth slot whatever its third is.
+priv fn live_fourth_dump(fourth: str) -> str {
+    let past_may = condition_json([("family", name_list(["qsMay"])), ("then", condition_json([("then", fourth.clone())]))])
+    let drops = exit_over("none", "baseline")
+    drops.push(when_right(past_may))
+    drops.push(("mode", "\"absolute\""))
+    dump_json([
+        high_leaning_pea(),
+        inclined("qsTea", [shape("hook", ["x-height", "baseline"], ["baseline"], [never_both("x-height", "baseline")])], [prefer_json("qsTea", 0, drops)]),
+        inclined("qsMay", [shape("base", ["baseline"], [], [])], []),
+        inclined("qsIt", [shape("base", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// ·Pea takes its `full` stance, which exits at the x-height, before ·Tea, ·May, ·Pea and ·Tea and nowhere else. ·Tea enters at either height and ·May ends every join.
+priv fn four_letters_dump() -> str {
+    let far = prefer_json("qsPea", 0, [when_right(letters_after(["qsTea", "qsMay", "qsPea", "qsTea"])), ("stance", "\"full\"")])
+    dump_json([
+        inclined("qsPea", [shape("half", [], ["baseline"], []), shape("full", [], ["x-height"], [])], [far]),
+        inclined("qsTea", [shape("plain", ["baseline", "x-height"], ["baseline"], [])], []),
+        inclined("qsMay", [shape("plain", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// ·Pea takes its `full` stance before ·Tea, ·May, ·Pea and then ·Tea or ·May, by a record for each, and ·Tea stands `lean` before ·May, ·Pea and either of the two. So the windows of ·Tea after a `full` ·Pea come from two sides, each with one of the letters that ·Tea does not tell apart.
+priv fn two_sided_dump() -> str {
+    let full = ("stance", "\"full\"")
+    let either = condition_json([("family", name_list(["qsPea"])), ("then", condition_json([("family", name_list(["qsTea", "qsMay"]))]))])
+    let ahead = condition_json([("family", name_list(["qsMay"])), ("then", either)])
+    dump_json([
+        inclined("qsPea", [shape("half", [], ["baseline"], []), shape("full", [], ["x-height"], [])], [
+            prefer_json("qsPea", 0, [full.clone(), when_right(letters_after(["qsTea", "qsMay", "qsPea", "qsTea"]))]), prefer_json("qsPea", 1, [full.clone(), when_right(letters_after(["qsTea", "qsMay", "qsPea", "qsMay"]))]),
+        ]),
+        inclined("qsTea", [shape("plain", ["baseline", "x-height"], [], []), shape("lean", ["baseline", "x-height"], [], [])], [prefer_json("qsTea", 0, [("stance", "\"lean\""), when_right(ahead)])]),
+        inclined("qsMay", [shape("plain", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// ·Pea exits at the x-height before ·Tea, ·Tea, ·Pea and ·Pea. The shortest row chains to a ·Tea two letters on disagree with themselves about the letter after it.
+priv fn contradicting_dump() -> str {
+    let far = exit_over("x-height", "baseline")
+    far.push(when_right(letters_after(["qsTea", "qsTea", "qsPea", "qsPea"])))
+    far.push(("mode", "\"absolute\""))
+    let crossed = "{\"never\":[{\"entry\":\"baseline\",\"exit\":\"baseline\"},{\"entry\":\"x-height\",\"exit\":\"x-height\"}],\"only\":null}"
+    dump_json([
+        inclined("qsPea", [shape("base", ["x-height"], ["baseline", "x-height"], [("pairings", crossed)])], [prefer_json("qsPea", 0, far)]),
+        inclined("qsTea", [shape("base", ["baseline", "x-height"], ["x-height"], [])], []),
+    ], true, [])
+}
+
+/// ·Pea exits at the baseline unless ·Tea, ·Pea, ·Tea and ·Tea follow, so a ·Tea after a ·Pea that exits at the x-height stands only in a text of five letters.
+priv fn long_text_dump() -> str {
+    let except = condition_json([("except_", list_of([letters_after(["qsTea", "qsPea", "qsTea", "qsTea"])]))])
+    let low = exit_over("baseline", "x-height")
+    low.push(when_right(except))
+    dump_json([
+        inclined("qsPea", [shape("high", [], ["x-height"], []), shape("low", [], ["baseline"], [])], [prefer_json("qsPea", 0, low)]),
+        inclined("qsTea", [shape("base", ["baseline", "x-height"], [], [])], []),
+    ], true, [])
+}
+
+/// ·Pea exits at two heights that lie at one y, so its two joins have one label. It takes the `floor` one before ·Tea, ·May and ·Pea alone, and refuses it under `ss03`. Where ·Tea joins onward and ·Pea looks for one more ·Tea, a window follows both joins (`meeting`), and otherwise none does, though ·Tea stands `wide` before ·May alone and so meets both joins behind the same two letters.
+priv fn colliding_dump(meeting: bool) -> str {
+    let ahead: Vec<str> = ["qsTea", "qsMay", "qsPea"]
+    let leaning: Vec<str> = [prefer_json("qsTea", 0, [("stance", "\"wide\""), when_right(letters_after(["qsMay"]))])]
+    let onward: Vec<str> = []
+    let unlocks: Vec<str> = []
+    if meeting {
+        leaning.clear()
+        ahead.push("qsTea")
+        onward.push("baseline")
+        unlocks.push(set_unlock("ss05", "null", "\"x-height\""))
+    }
+    let low = ("exit", "\"floor\"")
+    let policy: Vec<(str, str)> = [
+        ("prefer", list_of([prefer_json("qsPea", 0, [("cell", mapping([low.clone()])), when_right(letters_after(ahead))])])),
+        ("refuse", list_of([gated_json("refuse", [("feature", "\"ss03\"")], [low])])),
+    ]
+    dump_json([
+        rune_json("qsPea", [shape("half", [], ["baseline", "floor"], [])], [("policy", policy_json(policy))]),
+        inclined("qsTea", [shape("plain", ["baseline", "floor"], onward, [("unlocks", list_of(unlocks))]), shape("wide", ["baseline", "floor"], [], [])], leaning),
+        inclined("qsMay", [shape("plain", ["baseline"], [], [])], []),
+    ], true, []).replace("\"x-height\":5", "\"x-height\":5,\"floor\":0")
+}
+
+/// ·Pea wants its baseline exit before ·Tea, and ·Tea its x-height entry before the letters `ahead`. ·Tea's two resolves settle that at the x-height after ·May and at the baseline after anything else, so the last of those letters moves ·Pea's cell only where ·May comes before ·Pea.
+priv fn foreign_resolve_dump(ahead: [str]) -> str {
+    let after_may = condition_json([("family", name_list(["qsMay"]))])
+    let settles: Vec<str> = []
+    for item in [(after_may.clone(), "x-height"), (condition_json([("except_", list_of([after_may.clone()]))]), "baseline")] {
+        settles.push(record_json([
+            ("kind", "\"resolve\""), ("against", list_of(["\"qsPea\"", "null"])), ("when", when_json([("left", item.0.clone())])), ("pick", mapping([("exit", json_str(item.1))])),
+        ]))
+    }
+    let absolute = ("mode", "\"absolute\"")
+    let low = prefer_json("qsPea", 0, [absolute.clone(), ("cell", mapping([("exit", "\"baseline\"")])), when_right(letters_after(["qsTea"]))])
+    let high = prefer_json("qsTea", 0, [absolute, ("cell", mapping([("entry", "\"x-height\"")])), when_right(letters_after(ahead))])
+    dump_json([
+        inclined("qsPea", [shape("stroke", [], ["baseline", "x-height"], [])], [low]),
+        rune_json("qsTea", [shape("hook", ["baseline", "x-height"], ["baseline"], [never_both("baseline", "baseline")])], [("policy", policy_json([("prefer", list_of([high])), ("resolve", list_of(settles))]))]),
+        inclined("qsIt", [shape("solo", [], [], [])], []), inclined("qsMay", [shape("plain", ["baseline"], [], [])], []),
+    ], true, [])
+}
+
+/// The specs here that settle every window, by name, for a test that holds of any of them.
+priv fn deep_dumps() -> Vec<(str, str)> {
+    [
+        ("prospect", prospect_dump()), ("follower prefer", follower_prefer_dump()), ("any fourth", live_fourth_dump(letters_after(["qsIt"]))),
+        ("four letters", four_letters_dump()), ("contradicting", contradicting_dump()), ("long text", long_text_dump()), ("two sided", two_sided_dump()), ("foreign resolve", foreign_resolve_dump(["qsMay", "qsIt"])), ("far resolve", foreign_resolve_dump(["qsMay", "qsMay", "qsIt"])),
+    ]
+}
+
+/// The rows of one configuration, with nothing else of the enumeration.
+priv fn enumerated(index: Index, modes: TableModes) -> Product {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let done = enumerate_settled(index, [], modes, stop) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+    std.mem.replace(mut done.product, Product.empty())
+}
+
+/// The mode sets an enumeration can run in: classes on and off, and each way of reading the letter after next.
+priv fn mode_sets() -> Vec<TableModes> {
+    let out: Vec<TableModes> = []
+    for bits in 0u32..8 {
+        let modes = TABLE_MODES
+        modes.simulated = (bits & 1) == 0
+        modes.follower_slots = (bits & 2) == 0
+        modes.classes = (bits & 4) == 0
+        out.push(modes)
+    }
+    out
+}
+
+/// A row as one line: its six labels, and the label it settles to.
+priv fn row_line(g: Grain, row: u32) -> str { "${std.text.join(g.spelled(row), " ")} > ${g.product.labels.text(g.outcome(row))}" }
+
+/// The row whose six labels are these.
+priv fn row_named(g: Grain, labels: str) -> u32 {
+    for row in 0..g.len().to_u32() { if std.text.join(g.spelled(row), " ") == labels { return row } }
+    dbg(labels.clone())
+    assert false
+}
+
+/// The message of a refusal.
+priv fn refused<T>(tried: Result<T, SettleError>) -> str {
+    match tried {
+        .Ok(done) => { assert false },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// A record with its `when:`, its own fields and a pointer.
+priv fn gated_json(kind: str, when: [(str, str)], given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("kind", json_str(kind)), ("when", when_json(when)), ("provenance", name_list(["qsX.yaml", "policy[0]"]))]
+    for item in given { all.push(item.clone()) }
+    record_json(all)
+}
+
+/// An unlock for a set of an entry, an exit or neither, each written as JSON.
+priv fn set_unlock(set: str, entry: str, exit: str) -> str { unlock_json(entry, exit, "null", "null").replace("\"ss03\"", json_str(set)).replace("\"provenance\":null", "\"provenance\":[\"runes.yaml\",\"unlocks\"]") }
+
+/// A letter with one stance, `sole`, whose surface and policy have these fields.
+priv fn sole_letter(name: str, entries: [str], exits: [str], unlocks: [str], policy: [(str, str)]) -> (str, str) {
+    let faces: Vec<(str, str)> = [("entries", exits_at(entries)), ("exits", exits_at(exits)), ("unlocks", list_of(unlocks))]
+    rune_json(name, [stance_json("sole", faces, [])], [("policy", policy_json(policy))])
+}
+
+/// Letters the sets rename, with everything their copies could settle differently in: a conflict ·Tea has with itself where it is doubled and settles, conditions on ·Tea from each side, with a set and without, one two letters off, ·Owe with no entry but its unlock's, and two ligatures.
+priv fn busy_dump() -> str {
+    let low = ("exit", "\"baseline\"")
+    let tea = condition_json([("family", name_list(["qsTea"]))])
+    let exits_low = mapping([low.clone()])
+    let mine = gated_json("prefer", [("left", condition_json([("is_token", "\"boundary\"")])), ("right", tea.clone())], [("id", "\"mine\""), ("mode", "\"absolute\""), ("cell", exits_low.clone())])
+    let theirs = gated_json("prefer", [("left", tea.clone())], [("id", "\"theirs\""), ("mode", "\"absolute\""), ("cell", mapping([("entry", "\"none\"")]))])
+    let tea_policy: Vec<(str, str)> = [
+        ("refuse", list_of([gated_json("refuse", [("right", condition_json([("family", name_list(["qsMay"]))])), ("feature", "\"ss05\"")], [low.clone()])])),
+        ("prefer", list_of([mine, theirs])),
+        ("resolve", list_of([gated_json("resolve", [], [("against", name_list(["qsTea", "theirs"])), ("pick", exits_low)])])),
+    ]
+    let may_policy: Vec<(str, str)> = [
+        ("refuse", list_of([gated_json("refuse", [("right", tea.clone()), ("feature", "\"ss03\"")], [low.clone()])])),
+        ("extend", list_of([gated_json("extend", [("left", condition_json([("family", name_list(["qsTea", "qsIt"]))]))], [("entry", "\"x-height\""), ("by", "1")])])),
+    ]
+    let two_off = condition_json([("family", name_list(["qsPea", "qsIt"])), ("then", tea.clone())])
+    let it_policy: Vec<(str, str)> = [("refuse", list_of([gated_json("refuse", [("right", two_off)], [low.clone()])]))]
+    let yielding = sole_letter("qsTea_qsIt", ["baseline"], [], [], [])
+    let formed = sole_letter("qsPea_qsMay", ["baseline"], ["x-height"], [], [])
+    let runes: Vec<(str, str)> = [
+        sole_letter("qsPea", ["baseline"], ["x-height"], [], []),
+        sole_letter("qsTea", ["baseline"], ["baseline"], [set_unlock("ss03", "\"x-height\"", "null"), set_unlock("ss05", "null", "\"x-height\"")], tea_policy),
+        sole_letter("qsMay", ["x-height"], ["baseline", "x-height"], [], may_policy),
+        sole_letter("qsIt", ["baseline", "x-height"], ["baseline"], [set_unlock("ss04", "null", "\"x-height\"")], it_policy),
+        sole_letter("qsOwe", [], ["baseline"], [set_unlock("ss07", "\"x-height\"", "null")], []),
+        (yielding.0.clone(), yielding.1.replace("\"sequence\":null", "\"sequence\":[\"qsTea\",\"qsIt\"]")),
+        (formed.0.clone(), formed.1.replace("\"sequence\":null", "\"sequence\":[\"qsPea\",\"qsMay\"]")),
+    ]
+    dump_json(runes, true, [
+        ("qsOwe", "{\"codepoint\":58994,\"sequence\":null}"), ("qsTea_qsIt", "{\"codepoint\":null,\"sequence\":[\"qsTea\",\"qsIt\"]}"),
+        ("qsPea_qsMay", "{\"codepoint\":null,\"sequence\":[\"qsPea\",\"qsMay\"]}"),
+    ])
+}
+
+/// The index of the every-set spec of the letters above.
+priv fn busy_every_set() -> Index {
+    index_of_dump(busy_dump()).every_set() catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+}
+
+/// The rows of an every-set spec under all of its sets at once.
+priv fn enumerated_sets(every: Index) -> Product {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let done = enumerate_settled(every, sets_of(every), TABLE_MODES, stop) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+    std.mem.replace(mut done.product, Product.empty())
+}

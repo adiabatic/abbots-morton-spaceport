@@ -1,0 +1,274 @@
+// The string replay: every text up to a length over the spec's alphabet, settled by the engine a window at a time and held to a table's rules, first match wins. A window whose settled cell is not the matching rule's outcome is a disagreement, and each window is checked once, when it is first settled.
+//
+// The texts are taken by their last symbol, a unit each, and after a unit the walk forgets every window that no text ending in another symbol can hold, so it never holds more than about one unit's windows beside the shared ones.
+namespace ams_kernel
+
+/// How many disagreements a walk names before it stops: enough to show a pattern in a short message.
+priv const NAMED_DISAGREEMENTS: u64 = 5
+
+/// One group a walk is narrowed to: the letters it names, and the alphabet positions of the symbols that name one of them.
+pub struct NamedGroup {
+    pub families: Vec<Sym>,
+    pub positions: Vec<u64>,
+}
+
+/// What a walk covered: its texts, the windows it settled, the texts it left out, how many symbols the alphabet has, and the groups a text had to name a letter of each of.
+pub struct ReplayReport {
+    pub texts: u64,
+    pub windows: u64,
+    pub skipped: u64,
+    pub symbols: u64,
+    pub groups: Vec<NamedGroup>,
+}
+
+pub fn ReplayReport.new() -> ReplayReport { ReplayReport { texts: 0, windows: 0, skipped: 0, symbols: 0, groups: [] } }
+
+/// The texts a walk takes, every text of length one through `max_length`, narrowed to those that name a letter of each group and, when a symbol is given, to those that end in `last`.
+pub struct TextSet {
+    pub max_length: u64,
+    pub groups: Vec<Vec<Sym>>,
+    pub last: Option<Token>,
+    /// The most windows the walk keeps, or zero for no ceiling. A walk releases every memo before a text that could pass it.
+    pub memo_windows: u64,
+}
+
+pub fn TextSet.all(max_length: u64) -> TextSet { TextSet { max_length, groups: [], last: .None, memo_windows: 0 } }
+
+/// A run that ran its check and found the tables wrong.
+fn finding(message: str) -> RunError { RunError { message: message.clone(), finding: true } }
+
+/// The symbols of the walk's alphabet with their code points, in code point order: every modeled letter that has one and every boundary token.
+priv fn coded_alphabet(index: Index) -> Vec<(i64, Token)> fails { WalkError } {
+    let out: Vec<(i64, Token)> = []
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
+        if codepoint_of(index, code) is .Some(codepoint) { out.push((codepoint, Token { bits: code })) }
+    }
+    for entry in index.spec.root.registry.boundary_tokens {
+        let .Some(token) = boundary_named(index, entry.0) else { fail WalkError { message: "${index.resolve(entry.0)} is a boundary token the walk has no kind for" } }
+        out.push((entry.1.codepoint, token))
+    }
+    out.sort_by() { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// The walk's alphabet. Its order is the order of the units, and of the symbols at each position of a unit's texts.
+pub fn alphabet(index: Index) -> Vec<Token> fails { WalkError } {
+    let out: Vec<Token> = []
+    for item in coded_alphabet(index)? { out.push(item.1) }
+    out
+}
+
+/// The symbol a code point names, which is how `--last=` names one.
+pub fn symbol_at(index: Index, codepoint: i64) -> Token fails { WalkError } {
+    for item in coded_alphabet(index)? { if item.0 == codepoint { return item.1 } }
+    let digits: u32 = 4
+    while digits < 8 && (codepoint.to_u64() >> (4 * digits).to_u64()) != 0 { digits += 1 }
+    let hex = ""
+    push_hex(mut hex, codepoint.to_u32(), digits)
+    fail WalkError { message: "U+${std.text.ascii_upper_str(hex)} is not a symbol of the walk's alphabet" }
+}
+
+/// A modeled letter's code point: its own record's, or its family's when that has none.
+pub fn codepoint_of(index: Index, code: u32) -> Option<i64> {
+    if index.rune_at(code).codepoint is .Some(own) { return .Some(own) }
+    let name = index.rune_sym(code)
+    for entry in index.spec.root.registry.families { if entry.0 == name { return entry.1.codepoint } }
+    .None
+}
+
+/// Which alphabet positions name one of some letters: a letter's own, and for a ligature its components'. A letter with neither a code point nor a sequence is named by no text.
+priv fn wanted_positions(index: Index, symbols: Vec<Token>, families: Vec<Sym>) -> Vec<bool> {
+    let wanted: Vec<bool> = Vec.filled(symbols.len(), false)
+    for family in families {
+        let code = index.names.code(family)
+        if !index.is_modeled(code) { continue }
+        if codepoint_of(index, code).is_some() { mark_symbol(symbols, code, mut wanted) }
+        if index.rune_at(code).sequence is .Some(sequence) { for part in sequence { mark_symbol(symbols, index.names.code(part), mut wanted) } }
+    }
+    wanted
+}
+
+priv fn mark_symbol(symbols: Vec<Token>, code: u32, mut wanted: Vec<bool>) {
+    if code <= LETTER_BASE { return }
+    for at in 0..symbols.len() { if symbols[at].code() == code { wanted[at] = true } }
+}
+
+/// One configuration's walk over its texts, with the disagreements it has found.
+pub struct Replay {
+    pub walk: Walk,
+    priv rules: RuleIndex,
+    /// For a walk held to the table `every-set`, the label its rules call a letter by, from the letter's own label, raw and locked. Empty for a walk held to its own configuration's table.
+    priv copies: Map<u16, u16>,
+    pub disagreements: Vec<str>,
+    /// Every window a disagreement has named, so that one met again after a release is not named twice.
+    priv disagreed: Set<u64>,
+    /// How many times the walk released its memos under the ceiling, and after a unit.
+    pub releases: u64,
+    pub units: u64,
+    /// The name the `[c]` lines report under, empty for a walk that gathers none, and the lines gathered so far.
+    priv stats: str,
+    priv lines: Vec<str>,
+}
+
+/// A walk held to its own configuration's table, for the features it resolved to.
+pub fn Replay.new(index: Index, features: Vec<Sym>, modes: Modes, move table: RuleTable) -> Replay {
+    let rules = RuleIndex.new(table)
+    let labels = std.mem.replace(mut table.labels, LabelPool.new())
+    Replay {
+        walk: Walk.over(index, features, modes, move labels), rules, copies: Map.new(), disagreements: [], disagreed: Set.new(), releases: 0, units: 0, stats: "", lines: [],
+    }
+}
+
+/// Holds the walk to the table `every-set` instead, whose input and right slots name a letter by its copy for the configuration's sets. A left slot and an outcome name a cell, which every copy shares.
+pub fn Replay.against_every_set(mut r: Replay, index: Index, copies: Vec<(Sym, str)>) {
+    for item in copies {
+        let raw = index.resolve(item.0).to_owned()
+        for suffix in ["", LOCKED_SUFFIX] {
+            let own = r.walk.labels.intern("$raw$suffix")
+            r.copies.insert(own, r.walk.labels.intern("${item.1}$suffix"))
+        }
+    }
+}
+
+/// Gathers the `[c]` lines at each release, reporting under `config`.
+pub fn Replay.with_cache_stats(mut r: Replay, config: str) { r.stats = config.clone() }
+
+/// The `[c]` lines gathered at the releases, then the state the walk is left in. None when it gathers none.
+pub fn Replay.take_cache_stats(mut r: Replay) -> Vec<str> needs { std.sys.Process } {
+    if r.stats.is_empty() { return [] }
+    let lines = std.mem.take(mut r.lines)
+    let config = r.stats.clone()
+    let counts = r.walk.label_counts()
+    let records = r.walk.record_count()
+    let labels = r.walk.labels.len()
+    lines.push(cache_line(config, "walk_memo", r.walk.memo.len(), r.walk.memo.capacity()))
+    lines.push(cache_line(config, "side_memo", r.walk.side.len(), r.walk.side.capacity()))
+    lines.push(cache_line(config, "walk_pool", records, records))
+    lines.push(cache_line(config, "walk_id_labels", records, r.walk.id_labels.cap()))
+    lines.push(cache_line(config, "walk_labels", labels, labels))
+    lines.push(cache_line(config, "walk_input_labels", counts.0, 128))
+    lines.push(cache_line(config, "walk_locked_labels", counts.1, 128))
+    lines.push(cache_line(config, "walk_disagreed", r.disagreed.len(), r.disagreed.capacity()))
+    for size in r.walk.engine.cache_stats() { lines.push(cache_line(config, size.name, size.len, size.capacity)) }
+    lines.push("[c] $config elimination_text bytes=0")
+    lines.push("[c] $config releases count=${r.releases}")
+    lines.push("[c] $config units count=${r.units}")
+    lines.push("[c] $config resident_after_walk kb=${resident_kb()}")
+    r.stats = ""
+    lines
+}
+
+/// Clears every memo under the ceiling.
+pub fn Replay.release(mut r: Replay) needs { std.sys.Process } {
+    r.releases += 1
+    r.clear_memos("release=${r.releases}", true)
+}
+
+/// Clears the memos after a unit, all but the side memo.
+priv fn Replay.release_unit(mut r: Replay) needs { std.sys.Process } {
+    r.units += 1
+    r.clear_memos("unit=${r.units}", false)
+}
+
+priv fn Replay.clear_memos(mut r: Replay, stage: str, side: bool) needs { std.sys.Process } {
+    let gathers = !r.stats.is_empty()
+    let label = "${r.stats} $stage"
+    if gathers {
+        r.lines.push(cache_line(label, "walk_memo", r.walk.memo.len(), r.walk.memo.capacity()))
+        for size in r.walk.engine.cache_stats() { r.lines.push(cache_line(label, size.name, size.len, size.capacity)) }
+        r.lines.push("[c] $label resident_before_release kb=${resident_kb()}")
+    }
+    r.walk.clear_memos(side)
+    if gathers { r.lines.push("[c] $label resident_after_release kb=${resident_kb()}") }
+}
+
+/// Walks and checks every text of a set. A disagreement, and a window the engine refuses, are findings; the walk stops once it has named `NAMED_DISAGREEMENTS` disagreements.
+pub fn Replay.walk_texts(mut r: Replay, index: Index, texts: TextSet) -> ReplayReport needs { std.sys.Process } fails { RunError } {
+    let symbols = alphabet(index) catch { WalkError { message } => fail failed(message) }
+    if symbols.is_empty() { fail failed("the spec models no letter with a code point and no boundary token, so there is nothing to walk") }
+    let report = ReplayReport.new()
+    report.symbols = symbols.len()
+    // For each symbol, the groups it names a letter of, a bit each.
+    assert texts.groups.len() < 64
+    let one: u64 = 1
+    let all: u64 = (one << texts.groups.len()) - 1
+    let names: Vec<u64> = Vec.filled(symbols.len(), 0)
+    for group in 0..texts.groups.len() {
+        let wanted = wanted_positions(index, symbols, texts.groups[group])
+        let positions: Vec<u64> = []
+        for at in 0..wanted.len() {
+            if !wanted[at] { continue }
+            positions.push(at)
+            names[at] |= one << group
+        }
+        report.groups.push(NamedGroup { families: texts.groups[group].clone(), positions })
+    }
+    let units: Vec<u64> = []
+    for at in 0..symbols.len() { if texts.last.is_none() || (texts.last is .Some(symbol) && symbols[at] == symbol) { units.push(at) } }
+    if units.is_empty() { fail failed("the last symbol is not in the walk's alphabet") }
+    if texts.last.is_some() { units.truncate(1) }
+    r.walk.partition = if texts.last.is_none() { texts.max_length } else { 0 }
+    let formed: Vec<Token> = []
+    for last in units {
+        for length in 1..=texts.max_length {
+            let positions: Vec<u64> = Vec.filled(length, 0)
+            positions[length - 1] = last
+            let raw: Vec<Token> = Vec.filled(length, symbols[0])
+            raw[length - 1] = symbols[last]
+            loop {
+                let named: u64 = 0
+                if all != 0 { for position in positions { named |= names[position] } }
+                if named == all {
+                    let held = r.walk.memo_windows()
+                    if texts.memo_windows != 0 && held > 0 && held + length > texts.memo_windows { r.release() }
+                    r.walk_text(index, raw, mut formed, mut report)?
+                    if r.disagreements.len() >= NAMED_DISAGREEMENTS { fail finding(r.error_message()) }
+                } else {
+                    report.skipped += 1
+                }
+                let slot = length - 1
+                let advanced = false
+                while slot > 0 && !advanced {
+                    slot -= 1
+                    positions[slot] += 1
+                    advanced = positions[slot] < symbols.len()
+                    if !advanced { positions[slot] = 0 }
+                    raw[slot] = symbols[positions[slot]]
+                }
+                if !advanced { break }
+            }
+        }
+        if texts.last.is_none() { r.release_unit() }
+    }
+    if !r.disagreements.is_empty() { fail finding(r.error_message()) }
+    report
+}
+
+/// Forms and settles one text, and checks each window settled for it.
+pub fn Replay.walk_text(mut r: Replay, index: Index, raw: [Token], mut formed: Vec<Token>, mut report: ReplayReport) fails { RunError } {
+    report.texts += 1
+    r.walk.form(index, raw, mut formed) catch { WalkError { message } => fail failed(message) }
+    r.walk.settle_formed(index, raw, formed) catch { WalkError { message } => fail finding(message) }
+    for at in 0..r.walk.fresh.len() {
+        report.windows += 1
+        let window = r.walk.fresh[at]
+        r.check(index, raw, window)
+    }
+}
+
+/// Holds one settled window to the rules.
+priv fn Replay.check(mut r: Replay, index: Index, raw: [Token], window: Fresh) {
+    let labels = r.walk.window_labels(index, window.key)
+    let input = labels[0]
+    if !r.copies.is_empty() { for at in [0u64, 2, 3, 4, 5] { labels[at] = r.copies.lookup(labels[at]) ?? labels[at] } }
+    let settled = r.walk.id_labels[window.id.to_u64()]
+    let predicted = if r.rules.first_match(labels) is .Some(found) { found.1 } else { labels[0] }
+    if predicted == settled || r.disagreed.contains(window.key) { return }
+    r.disagreed.insert(window.key)
+    let said = if predicted == labels[0] { input } else { predicted }
+    r.disagreements.push("${r.walk.spell_window(index, window.key)} at position ${window.at} of ${spell_text(index, raw)}: settlement says ${r.walk.labels.text(settled)}, rules say ${r.walk.labels.text(said)}")
+}
+
+priv fn Replay.error_message(r: Replay) -> str {
+    "${r.disagreements.len()} first-match-wins replay disagreement(s) over the swept texts: ${std.text.join(r.disagreements, "; ")}"
+}

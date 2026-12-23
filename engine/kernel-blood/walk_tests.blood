@@ -1,0 +1,119 @@
+// The settled-window walk and its tokenizer over small specs.
+namespace ams_kernel
+
+priv fn walked(mut w: Walk, index: Index, raw: [Token], mut formed: Vec<Token>) {
+    w.walk_text(index, raw, mut formed) catch { WalkError { message } => {
+        dbg(message.clone())
+        assert false
+    } }
+}
+
+priv fn alphabet_of(index: Index) -> Vec<Token> { alphabet(index) catch { WalkError { .. } => { assert false } } }
+
+test "a walk under a horizon keeps no window that spells out its text and settles alike" {
+    let index = mini_index()
+    let longest: u64 = 4
+    let whole = Walk.new(index, [], PLAIN_MODES)
+    let pinning = Walk.new(index, [], PLAIN_MODES)
+    pinning.with_horizon(longest)
+    let formed: Vec<Token> = []
+    let pinned: Map<u64, u64> = Map.new()
+    for raw in texts_to(alphabet_of(index), longest) {
+        walked(mut whole, index, raw, mut formed)
+        walked(mut pinning, index, raw, mut formed)
+        for window in pinning.fresh {
+            if pinning.memo.get(window.key).is_some() { continue }
+            assert !pinned.contains(window.key)
+            assert window.at <= 1
+            pinned.insert(window.key, window.at)
+        }
+        assert stream_of(pinning) == stream_of(whole)
+        assert pinning.stream.len() == formed.len()
+    }
+    assert pinning.settles() == whole.settles() && whole.pinned_settles() == 0
+    assert pinned.len() == pinning.pinned_settles()
+    assert pinning.memo_windows() + pinned.len() == whole.memo_windows()
+    let long: Vec<Token> = Vec.filled(longest + 1, letter_named(index, "qsPea"))
+    let refused = (try pinning.walk_text(index, long, mut formed)).err()
+    let .Some(error) = refused else { assert false }
+    assert error.message == "qsPea qsPea qsPea qsPea qsPea has 5 raw tokens, past the walk's horizon of 4"
+}
+
+test "a released walk settles every text alike" {
+    let index = mini_index()
+    let kept = Walk.new(index, [], PLAIN_MODES)
+    let released = Walk.new(index, [], PLAIN_MODES)
+    let engine_released = Walk.new(index, [], PLAIN_MODES)
+    let formed: Vec<Token> = []
+    for raw in texts_to(alphabet_of(index), 5) {
+        walked(mut kept, index, raw, mut formed)
+        released.release()
+        assert released.memo_windows() == 0
+        walked(mut released, index, raw, mut formed)
+        assert released.stream == kept.stream
+        engine_released.release_engine()
+        walked(mut engine_released, index, raw, mut formed)
+        assert engine_released.stream == kept.stream
+    }
+    assert released.settles() > kept.settles() && engine_released.settles() == kept.settles()
+    assert engine_released.memo_windows() == kept.memo_windows()
+}
+
+test "a label two settled records share is refused" {
+    let index = mini_index()
+    let w = Walk.new(index, [], PLAIN_MODES)
+    let pea = letter_named(index, "qsPea")
+    let formed: Vec<Token> = []
+    walked(mut w, index, [pea, pea], mut formed)
+    let settled = w.settled(w.stream[0])
+    assert (try w.intern(index, settled)).is_ok()
+    settled.head += 1 << 26
+    let .Some(error) = (try w.intern(index, settled)).err() else { assert false }
+    assert error.message.starts_with("two settled records share the label qsPea.half")
+}
+
+test "the right slots stop reaching past a boundary or the edge" {
+    let index = mini_index()
+    let w = Walk.new(index, [], PLAIN_MODES)
+    let pea = letter_named(index, "qsPea")
+    let may = letter_named(index, "qsMay")
+    let formed: Vec<Token> = []
+    let cases: Vec<(Vec<Token>, str)> = [
+        ([pea, SPACE, pea, pea, pea], "(qsPea, #EDGE, space, #NA, #NA, #NA)"), ([pea, may], "(qsPea, #EDGE, qsMay, #EDGE, #NA, #NA)"),
+        ([pea, may, may, may, pea, may], "(qsPea, #EDGE, qsMay, qsMay, qsMay, qsPea)"), ([pea], "(qsPea, #EDGE, #EDGE, #NA, #NA, #NA)"),
+    ]
+    for case in cases {
+        walked(mut w, index, case.0, mut formed)
+        assert w.spell_window(index, w.rule_windows(formed)[0]) == case.1
+    }
+}
+
+test "the namer dot does not lock the letter after it and a ZWNJ does" {
+    let index = mini_index()
+    let w = Walk.new(index, [], PLAIN_MODES)
+    let formed: Vec<Token> = []
+    let cases: Vec<(Token, str, str, str)> = [
+        (NAMER_DOT, "periodcentered", "qsPea", "qsPea"), (NAMER_DOT, "periodcentered", "qsIt", "qsIt"), (ZWNJ, "uni200C", "qsPea", "qsPea.noentry"),
+        (ZWNJ, "uni200C", "qsIt", "qsIt.noentry"),
+    ]
+    for case in cases {
+        walked(mut w, index, [case.0, letter_named(index, case.2)], mut formed)
+        assert w.fresh.len() == 1 && w.rule_windows(formed)[0] == w.fresh[0].key
+        let labels = w.window_labels(index, w.fresh[0].key)
+        let spelled: Vec<str> = []
+        for at in 0..6 { spelled.push(w.labels.text(labels[at]).to_owned()) }
+        assert spelled == [case.3.clone(), case.1.clone(), EDGE_LABEL, NA_LABEL, NA_LABEL, NA_LABEL]
+    }
+}
+
+test "a text reads as its letters and boundaries, and one no text can hold does not read" {
+    let index = index_of_dump(dump_json([rune_json("qsPea", [stance_json("half", [], [])], [])], true, []))
+    let tokenizer = Tokenizer.new(index) catch { WalkError { .. } => { assert false } }
+    let pea = letter_named(index, "qsPea")
+    let raw: Vec<Token> = []
+    assert tokenizer.read([0xE650, 0x20, 0x200C, 0xB7, 0xE650], mut raw)
+    assert raw == [pea, SPACE, ZWNJ, NAMER_DOT, pea]
+    assert tokenizer.read([], mut raw) && raw.is_empty()
+    // The registry holds ·Tea and the spec does not model it.
+    for wrong in [0x41u32, 0xE652, 0x1F600] { assert !tokenizer.read([0xE650, wrong, 0xE650], mut raw) }
+}

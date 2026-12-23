@@ -1,0 +1,44 @@
+// A text's code points read as the raw tokens a walk forms and settles.
+namespace ams_kernel
+
+/// The code points a text can hold: a registered boundary token's is that boundary, and a registered family's is that family's letter where the spec models the family. A boundary wins over a family of the same code point, and a later entry of either kind over an earlier one.
+pub struct Tokenizer {
+    /// Each registered code point plus one, with its token's code, or `UNKNOWN` for a family the spec does not model.
+    priv tokens: WordMap<u32>,
+}
+
+pub fn Tokenizer.new(index: Index) -> Tokenizer fails { WalkError } {
+    let tokens: WordMap<u32> = WordMap.new(0)
+    for entry in index.spec.root.registry.families {
+        let .Some(codepoint) = entry.1.codepoint else { continue }
+        if codepoint < 0 || codepoint > 0xFFFF_FFFF { continue }
+        let code = index.names.code(entry.0)
+        tokens.put(codepoint.to_u64() + 1, if index.is_modeled(code) { code } else { UNKNOWN.bits })
+    }
+    for entry in index.spec.root.registry.boundary_tokens {
+        let .Some(token) = boundary_named(index, entry.0) else {
+            fail WalkError { message: "${index.resolve(entry.0)} is a boundary token no text can hold, since it names no boundary kind" }
+        }
+        let codepoint = entry.1.codepoint
+        if codepoint >= 0 && codepoint <= 0xFFFF_FFFF { tokens.put(codepoint.to_u64() + 1, token.bits) }
+    }
+    Tokenizer { tokens }
+}
+
+/// The boundary a registry token's name stands for, or None for a name that is no boundary a text can hold.
+pub fn boundary_named(index: Index, name: Sym) -> Option<Token> {
+    let .Some(kind) = kind_of_text(index.resolve(name)) else { return .None }
+    if kind == .Edge || kind == .Letter || kind == .Unknown { return .None }
+    token_of_kind(kind)
+}
+
+/// Reads one text's code points into `raw`. Answers false, with `raw` unfinished, at a code point no text can hold.
+pub fn Tokenizer.read(t: Tokenizer, codepoints: [u32], mut raw: Vec<Token>) -> bool {
+    raw.clear()
+    for codepoint in codepoints {
+        let .Some(code) = t.tokens.get(codepoint.to_u64() + 1) else { return false }
+        if code == UNKNOWN.bits { return false }
+        raw.push(Token { bits: code })
+    }
+    true
+}

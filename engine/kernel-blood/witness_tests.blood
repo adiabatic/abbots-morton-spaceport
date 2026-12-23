@@ -1,0 +1,63 @@
+// The witness check over the small spec and tables of a few rules.
+namespace ams_kernel
+
+/// A rule over an input and at most its first right slot, with an outcome no cell has: the check reads only which rule fires.
+priv fn rule_before(mut labels: LabelPool, input: str, right: str) -> Rule {
+    let slots: Vec<RuleSlot> = [NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT]
+    if !right.is_empty() { slots[1] = RuleSlot { constrained: true, members: [labels.intern(right)] } }
+    let written = labels.intern(input)
+    Rule { input: written, slots, outcome: labels.intern("$input.fired"), provenance: [], joint: false }
+}
+
+/// The check of a table under `default` or, for a receiver of one, `ss03`, which unlocks an entry of ·May.
+priv fn checked_beside(index: Index, receiver: u64, rules: Vec<(str, str)>, certificates: Vec<Vec<str>>) -> WitnessReport {
+    let .Some(set) = index.sym_of("ss03") else { assert false }
+    let configs: Vec<Configuration> = [Configuration { token: DEFAULT_CONFIG, features: [] }, Configuration { token: "ss03", features: [set] }]
+    let table = RuleTable { labels: LabelPool.new(), rules: [] }
+    for rule in rules { table.rules.push(rule_before(mut table.labels, rule.0, rule.1)) }
+    check_witnesses(index, configs, Spellings.new(index, configs), receiver, PLAIN_MODES, table, certificates)
+}
+
+test "a rule fires on its certificate, and one that does not is reported with the rules that do" {
+    let index = mini_index()
+    let rules: Vec<(str, str)> = [("qsPea", "qsMay"), ("qsPea", ""), ("qsPea", "qsIt")]
+    let report = checked_beside(index, 0, rules, [["qsPea", "qsMay"], ["space", "qsPea"], ["qsPea", "qsIt", "qsIt"]])
+    assert report.rules == 3 && report.witnessed == 2 && report.guards == 0
+    assert report.failures == ["default rule 2 ('qsPea' (any, ['qsIt'], any, any, any) -> 'qsPea.fired', from no provenance): its certificate \"qsPea qsIt qsIt\" fires rules [1, none, none] and never this one"]
+}
+
+test "a certificate no text spells is reported, and so is a table whose certificates are not one a rule" {
+    let index = mini_index()
+    let report = checked_beside(index, 0, [("qsPea", ""), ("qsPea", "")], [["qsPea", "qsNowhere"], []])
+    assert report.witnessed == 0 && report.failures.len() == 2
+    assert report.failures[0].ends_with("its certificate [\"qsPea\", \"qsNowhere\"] does not render as text (\"qsNowhere\" names no rune)")
+    assert report.failures[1].ends_with("its certificate \"\" fires rules [] and never this one")
+    let short = checked_beside(index, 0, [("qsPea", ""), ("qsPea", "")], [["qsPea"]])
+    assert short.rules == 2 && short.witnessed == 0 && short.failures.len() == 1
+    assert short.failures[0].starts_with("default: the table carries 1 certificate(s) for 2 rule(s)")
+}
+
+test "a guard certificate settles under the configuration it names and reads that one's copy of a letter" {
+    let index = mini_index()
+    let cases: Vec<(u64, str, str)> = [(0, "ss03", "qsMay@ss03"), (1, DEFAULT_CONFIG, "qsMay@")]
+    for case in cases {
+        let own: Vec<str> = ["qsPea", "qsMay"]
+        let rules: Vec<(str, str)> = [("qsPea", "qsMay"), ("qsPea", case.2.clone())]
+        let report = checked_beside(index, case.0, rules, [own.clone(), [GUARD_MARKER, case.1.clone(), "qsPea", "qsMay"]])
+        assert report.failures.is_empty() && report.witnessed == 2 && report.guards == 1
+        let unguarded = checked_beside(index, case.0, rules, [own.clone(), own.clone()])
+        assert unguarded.witnessed == 1 && unguarded.failures.len() == 1 && unguarded.failures[0].contains("fires rules [0, none]")
+        let locked = case.2.replace("qsMay", "qsMay.noentry")
+        let after = checked_beside(index, case.0, [("qsMay.noentry", ""), (locked, "")], [["uni200C", "qsMay"], [GUARD_MARKER, case.1.clone(), "uni200C", "qsMay"]])
+        assert after.failures.is_empty() && after.guards == 1
+    }
+    let unnamed = checked_beside(index, 0, [("qsPea", "")], [[GUARD_MARKER, "ss99", "qsPea"]])
+    assert unnamed.failures.len() == 1
+    assert unnamed.failures[0].ends_with("its guard certificate [\"#guard\", \"ss99\", \"qsPea\"] names no configuration this check was given")
+}
+
+test "certificates read a line a rule and an empty line as no token" {
+    let read = read_certificates("qsPea\tspace\tqsTea\n\n#guard\tss03\tqsMay\n")
+    assert read.len() == 3 && read[0] == ["qsPea", "space", "qsTea"] && read[1].is_empty() && read[2] == [GUARD_MARKER, "ss03", "qsMay"]
+    assert read_certificates("").is_empty()
+}

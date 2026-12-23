@@ -1,0 +1,198 @@
+// The certificates, each settled by the engine as the witness check does, and the search that completes a text held to what the letters of a longer text form.
+namespace ams_kernel
+
+/// Guards for a table with no imported row.
+priv fn no_guards(index: Index) -> Guards { Guards { imports: [], first: [], spellings: Spellings.alone("default"), receiver: 0 } }
+
+/// Folds one configuration's table, settles the text of every certificate, and checks that each rule fires in its own.
+priv fn certified_texts(index: Index, features: Vec<Sym>) -> Folded fails { SettleError } {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let done = enumerate_settled(index, features, TABLE_MODES, stop)?
+    let options = Options.new(index)?
+    let folded = fold_alone(index, "default", mut options, std.mem.replace(mut done.product, Product.empty()))?
+    let token = if index.is_every_set() { EVERY_SET.clone() } else { feature_config_token(index, features) }
+    let configs: Vec<Configuration> = [Configuration { token, features: features.clone() }]
+    let report = check_witnesses(index, configs, Spellings.new(index, configs), 0, PLAIN_MODES, folded.table, folded.certificates)
+    for line in report.failures { dbg(line.clone()) }
+    assert report.failures.is_empty() && report.witnessed == folded.table.rules.len() && report.witnessed > 0
+    folded
+}
+
+/// ·It does not exit before ·It, any letter, ·Pea and then anything but ·It or ·Pea, and under `ss04` ·Pea enters at the baseline before a letter. The shortest row chain to a ·May entered at the x-height before ·Pea has two letters in one place.
+priv fn disagreeing_dump() -> str {
+    let except = condition_json([("except_", list_of([condition_json([("family", name_list(["qsIt", "qsPea"]))])]))])
+    let third = condition_json([("family", name_list(["qsPea"])), ("then", except)])
+    let second = condition_json([("family", name_list(["qsIt", "qsMay", "qsPea"])), ("then", third)])
+    let declines = prefer_json("qsIt", 0, [when_right(condition_json([("family", name_list(["qsIt"])), ("then", second)])), ("cell", mapping([("exit", "\"none\"")])), ("mode", "\"absolute\"")])
+    let before_letters = when_json([("right", condition_json([("family", name_list(["qsIt", "qsMay", "qsPea"]))]))])
+    let unlock = unlock_json("\"baseline\"", "null", "null", before_letters).replace("\"ss03\"", "\"ss04\"")
+    dump_json([
+        inclined("qsIt", [shape("t", ["x-height"], ["x-height"], [])], [declines]), inclined("qsMay", [shape("t", ["x-height"], ["baseline"], [])], []),
+        inclined("qsPea", [shape("s", [], ["x-height"], [("unlocks", "[$unlock]")])], []),
+    ], true, [])
+}
+
+test "every rule fires in the text its certificate gives" {
+    let checked = certified_texts(mini_index(), [])?.certificates.len()
+    for text in folding_specs() { checked += certified_texts(index_of_dump(text), [])?.certificates.len() }
+    let index = index_of_dump(disagreeing_dump())
+    checked += certified_texts(index, [known_sym(index, "ss04")])?.certificates.len()
+    assert checked > 100
+}
+
+test "every rule of the every-set table fires, in a text whose letters stand under one combination of the sets" {
+    let every = busy_every_set()
+    let folded = certified_texts(every, sets_of(every))?
+    let combinations = LetterCombinations.new(every)
+    for certificate in folded.certificates {
+        let tokens: Vec<Token> = []
+        for text in certificate { if !boundaryish(text) { tokens.push(letter_named(every, text)) } }
+        assert combinations.of_all(tokens) != 0
+    }
+}
+
+test "a certificate holds the letters an earlier row reads past the rule's own window" {
+    let folded = certified_texts(index_of_dump(long_text_dump()), [])?
+    let found = false
+    for at in 0..folded.table.rules.len() {
+        let rule: view Rule = folded.table.rules[at]
+        if folded.table.labels.text(rule.outcome) != "qsTea.base.en-y5" || rule.slots[2].constrained || !class_text(folded.table, rule.slots[1]).contains("qsPea") { continue }
+        assert folded.certificates[at] == ["qsPea", "qsTea", "qsPea", "qsTea", "qsTea"]
+        found = true
+    }
+    assert found
+}
+
+/// Whether a text's letters, each ligature written as its letters, form as the text has them.
+priv fn forms_as_written(mut w: Walk, index: Index, tokens: [Token]) -> bool {
+    let raw: Vec<Token> = []
+    for token in tokens {
+        if token.is_letter() {
+            if index.rune_at(token.code()).sequence is .Some(parts) {
+                for part in parts {
+                    let .Some(letter) = index.letter(part) else { assert false }
+                    raw.push(letter)
+                }
+                continue
+            }
+        }
+        raw.push(token)
+    }
+    let formed: Vec<Token> = []
+    w.form(index, raw, mut formed) catch { WalkError { .. } => { assert false } }
+    formed == tokens.to_vec()
+}
+
+test "a text is complete where it forms as written, and otherwise asks for what would make it" {
+    let index = index_of_dump(busy_dump())
+    let options = Options.new(index)?
+    let w = Walk.new(index, [], PLAIN_MODES)
+    let symbols: Vec<Token> = [SPACE]
+    for name in ["qsPea", "qsTea", "qsMay", "qsIt", "qsTea_qsIt", "qsPea_qsMay"] { symbols.push(letter_named(index, name)) }
+    let more = texts_to(symbols, 2)
+    let counts: [u64; 3] = [0, 0, 0]
+    for text in texts_to(symbols, 4) {
+        let forms = forms_as_written(mut w, index, text)
+        let wanted: Vec<Token> = []
+        match open_constraint(index, mut options, text)? {
+            .Complete => {
+                assert forms
+                counts[0] += 1
+                continue
+            },
+            .Dead => { counts[1] += 1 },
+            .Needs(asked) => {
+                wanted = asked.clone()
+                counts[2] += 1
+            },
+        }
+        assert !forms
+        // What follows a text that then forms starts with a token that was asked for, and a text that asks can be mended so.
+        let mended = false
+        for after in more {
+            let longer = text.clone()
+            for token in after { longer.push(token) }
+            if !forms_as_written(mut w, index, longer) { continue }
+            assert wanted.contains(after[0])
+            mended = true
+        }
+        assert mended != wanted.is_empty()
+    }
+    assert counts[0] > 0 && counts[1] > 0 && counts[2] > 0
+}
+
+test "a window is written in the order a text reads, as far as it goes" {
+    assert window_text(["qsTea", "qsPea.half", "qsMay", "#EDGE", "#NA", "#NA"]) == "qsTea after qsPea.half, before qsMay the end of the text"
+    assert window_text(["qsTea.noentry", "uni200C", "qsMay", "qsIt", "qsPea", "qsPea"]) == "qsTea.noentry after uni200C, before qsMay qsIt qsPea qsPea"
+    assert window_text(["qsTea", "#EDGE", "#NA", "#NA", "#NA", "#NA"]) == "qsTea after the start of the text"
+}
+
+/// What certifying says of rows no chain reaches, where one rule answers the row named; an empty text when it gives up without an error.
+priv fn said_of_unreached(rows: Vec<HandRow>, named: str) -> str {
+    let index = mini_index()
+    let g = Grain.of(product_of(index, rows))
+    let row = row_named(g, named)
+    let table = RuleTable { labels: g.product.labels.clone(), rules: [Rule { input: g.key(row).input, slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: g.outcome(row), provenance: [], joint: false }] }
+    let chains = Chains.over(g) catch { SettleError { .. } => { assert false } }
+    assert chains.length(row) == UNREACHED
+    let options = Options.new(index) catch { SettleError { .. } => { assert false } }
+    let tried = try certify(index, mut options, g, chains, table, [[row.to_u64()]], no_guards(index))
+    match tried {
+        .Ok(found) => {
+            assert found.is_empty()
+            ""
+        },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a rule whose rows no chain reaches is refused with the first slot no row leads to" {
+    let start = hand_row(["qsPea", "#EDGE", "qsMay", "qsIt", "#NA", "#NA", "qsPea.x"])
+    let head = "first-matches 1 replayed row(s) and none of them lies on a row chain from a start row; the first,"
+    assert said_of_unreached([start.clone(), hand_row(["qsTea", "qsPea.x", "qsMay", "#NA", "#NA", "#NA", "qsTea.y"])], "qsTea qsPea.x qsMay #NA #NA #NA")
+        == "rule 0 (qsTea -> qsTea.y) $head (qsTea, qsPea.x, qsMay, #NA, #NA, #NA), has a left no row produces before its input: rows settle to qsPea.x, but none of them before qsTea, so that left before this input was never produced"
+    assert said_of_unreached([start.clone(), hand_row(["qsMay", "qsPea.x", "qsTea", "#NA", "#NA", "#NA", "qsMay.y"])], "qsMay qsPea.x qsTea #NA #NA #NA")
+        == "rule 0 (qsMay -> qsMay.y) $head (qsMay, qsPea.x, qsTea, #NA, #NA, #NA), has an unsupported right slot: rows settle to qsPea.x before qsMay, but none of them carries qsTea at its second slot, so right1 qsTea beside that left was never produced"
+    // A row that leads only to itself has everything but a start.
+    assert said_of_unreached([start.clone(), hand_row(["qsMay", "qsMay.l", "qsMay", "qsMay", "qsMay", "qsMay", "qsMay.l"])], "qsMay qsMay.l qsMay qsMay qsMay qsMay").ends_with(
+        "has producers for its left before its input and for every right slot it carries, but none of those producers lies on a row chain from a start row itself",
+    )
+    // With no row that settles to the left, the rows were written by hand, and there is nothing to say.
+    assert said_of_unreached([start, hand_row(["qsMay", "qsNever", "qsMay", "#NA", "#NA", "#NA", "qsMay.y"])], "qsMay qsNever qsMay #NA #NA #NA").is_empty()
+}
+
+test "a rule whose windows no text can hold is refused with its record and a window" {
+    let index = mini_index()
+    let g = Grain.of(enumerated(index, TABLE_MODES))
+    let folded = rules_of(index, g)?
+    let chains = Chains.over(g)?
+    let found = replayed_with(index, g, folded.table, chains, folded.covered)?
+    for rule in mut folded.table.rules { rule.provenance = ["qsTea.yaml:policy.refuse[0]"] }
+    // Options in which every two letters form a ligature, over a table that has rows for them standing apart.
+    let options = Options.new(index)?
+    for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled { for letter in options.letters.clone() { options.pairs[code.to_u64()].add(letter.code()) } }
+    let said = refused(try certify(index, mut options, g, chains, folded.table, found.of_rules, no_guards(index)))
+    assert said.starts_with("qsTea.yaml:policy.refuse[0]: the rule qs") && said.contains(", and no text holds any of them, for example qs") && said.contains(" after ")
+}
+
+test "the letters that complete a text stand under a combination of the sets with the ones it has" {
+    let every = busy_every_set()
+    let combinations = LetterCombinations.new(every)
+    let options = Options.new(every)?
+    let longer: u64 = 0
+    for first in options.letters.clone() {
+        for second in options.letters.clone() {
+            if combinations.of_all([first, second]) == 0 { continue }
+            let input = every.rune_text(first.code()).to_owned()
+            let g = Grain.of(product_of(every, [hand_row([input.clone(), "#EDGE", every.rune_text(second.code()).to_owned(), "#NA", "#NA", "#NA", "$input.x"])]))
+            let table = RuleTable { labels: g.product.labels.clone(), rules: [Rule { input: g.key(0).input, slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: g.outcome(0), provenance: [], joint: false }] }
+            // Two letters that never stand together have no text, which the message says.
+            let .Some(found) = (try certify(every, mut options, g, Chains.over(g)?, table, [[0]], no_guards(every))).ok() else { continue }
+            let tokens: Vec<Token> = []
+            for text in found[0] { if !boundaryish(text) { tokens.push(letter_named(every, text)) } }
+            assert tokens[0] == first && tokens[1] == second && combinations.of_all(tokens) != 0
+            if tokens.len() > 2 { longer += 1 }
+        }
+    }
+    assert longer > 0
+}

@@ -1,0 +1,185 @@
+// How settlement's values are written: a cell's label, the notes of a trace, why a candidate was eliminated, and the window an error names. The engine works in codes, so every text is made here, from the index.
+namespace ams_kernel
+
+/// An adjustment as the outputs write it.
+pub fn Adjustment.text(a: Adjustment, index: Index) -> str {
+    let side = if a.side() == .Entry { "en" } else { "ex" }
+    match a.form() {
+        .Locked => "locked",
+        .Extend => "$side-ext-${a.value()}",
+        .Contract => "$side-con-${a.value()}",
+        .Trim => "$side-trim-${a.value()}",
+        .Bind => "$side-bind-${index.resolve(Sym { id: a.value().to_u32() })}",
+    }
+}
+
+/// The name of the rune field of a settled record: a letter's name, or a boundary's kind.
+pub fn cell_rune(index: Index, code: u32) -> view str from { index } {
+    if code > LETTER_BASE { return index.rune_text(code) }
+    index.resolve(index.names.vocab.kind((Token { bits: code }).kind()))
+}
+
+/// The name of the stance field of a settled record.
+pub fn cell_stance(index: Index, settled: Settled) -> view str from { index } {
+    if settled.stance() == 0 { return index.resolve(index.names.vocab.boundary) }
+    index.stance_text(settled.stance())
+}
+
+/// The glyph name a cell's label spells: the rune, the stance, the heights of its live sides, and its adjustments.
+pub fn cell_label(index: Index, settled: Settled) -> str {
+    if settled.is_boundary() {
+        match (Token { bits: settled.code() }).kind() {
+            .Space => { return "space" },
+            .Zwnj => { return "uni200C" },
+            .NamerDot => { return "periodcentered" },
+            _ => { assert false },
+        }
+    }
+    let out = "${cell_rune(index, settled.code())}.${cell_stance(index, settled)}"
+    if settled.entry() != 0 { out.push(".en-y${index.y_of(settled.entry())}") }
+    if settled.exit() != 0 { out.push(".ex-y${index.y_of(settled.exit())}") }
+    for bits in settled.adjustments {
+        out.push(".")
+        out.push((Adjustment { bits }).text(index))
+    }
+    out
+}
+
+/// Appends a height's name as JSON, or `null` for none.
+pub fn push_height(mut out: str, index: Index, height: u32) {
+    if height == 0 { out.push("null") } else { push_json_str(mut out, index.height_text(height)) }
+}
+
+/// Appends a settled record as JSON.
+pub fn push_settled(mut out: str, index: Index, settled: Settled) {
+    out.push("{\"cell\":[")
+    push_json_str(mut out, cell_rune(index, settled.code()))
+    out.push(",")
+    push_json_str(mut out, cell_stance(index, settled))
+    out.push(",")
+    push_height(mut out, index, settled.entry())
+    out.push(",")
+    push_height(mut out, index, settled.exit())
+    out.push(",[")
+    for i in 0..settled.adjustments.len() {
+        if i > 0 { out.push(",") }
+        push_json_str(mut out, (Adjustment { bits: settled.adjustments[i] }).text(index))
+    }
+    out.push("]],\"junction\":")
+    push_height(mut out, index, settled.junction())
+    out.push(",\"extension\":${settled.extension()}")
+    out.push("}")
+}
+
+/// What a gathered prefer's text adds when the record applied at the follower's position and its file also holds a prefer of the rune being settled.
+pub const AT_FOLLOWER: str = " (at the follower's position)"
+
+/// A note's text.
+pub fn Note.text(n: Note, index: Index) -> str {
+    let value = n.bits & 0xFFF_FFFF
+    match n.bits >> 28 {
+        0 => index.pointer_text(value),
+        1 => "unlocked by ${index.resolve(Sym { id: value })}",
+        2 => "prefer applied: ${index.pointer_text(value)}",
+        3 => "prefer applied: ${index.pointer_text(value)}$AT_FOLLOWER",
+        4 => "prefer overridden: ${index.pointer_text(value)}",
+        5 => "prefer overridden: ${index.pointer_text(value)}$AT_FOLLOWER",
+        6 => "resolve applied: ${index.pointer_text(value)}",
+        _ => "entry extension suppressed: the predecessor's exit already carries the junction's connector pixels (same-junction non-summing)",
+    }
+}
+
+/// Why a candidate was eliminated.
+pub fn Elimination.text(gone: Elimination, index: Index) -> str {
+    let cell = "${index.rune_text(gone.rune.to_u32())}.${index.stance_text(gone.stance.to_u32())}"
+    let entry = (gone.heights >> 4).to_u32()
+    let exit = (gone.heights & 15).to_u32()
+    match gone.stage {
+        .EntryBinding => "$cell: no available entry row at ${index.height_text(entry)} against the committed junction",
+        .Require => "$cell: requires a live entry",
+        .Pairings => "$cell: pairing (${index.height_text(entry)}, ${index.height_text(exit)}) not allowed",
+        .RowScope => {
+            let what = if gone.declared { "toward-scope" } else { "unlock" }
+            "$cell: exit ${index.height_text(exit)} $what does not admit ${index.rune_text(gone.right.to_u32())}"
+        },
+        .LookaheadClosure => "$cell: exit ${index.height_text(exit)} has no refusal-aware acceptor cell on ${index.rune_text(gone.right.to_u32())}",
+        .Refuse => {
+            if exit == 0 { return "$cell: non-joining cell refused" }
+            let out = "$cell: exit ${index.height_text(exit)} refused"
+            if index.record(gone.record - 1).why is .Some(why) {
+                if !why.is_empty() { out.push(" \u{2014} $why") }
+            }
+            out
+        },
+    }
+}
+
+/// The error with its left cell named. Any other error is itself.
+pub fn SettleError.naming(error: SettleError, index: Index, left: Settled) -> SettleError {
+    if error.kind != .UnacceptedExit { return error.clone() }
+    SettleError { kind: error.kind, message: error.message.replace(LEFT_CELL, cell_label(index, left)) }
+}
+
+/// What a message calls a right slot.
+pub fn slot_in_words(index: Index, token: Token) -> str {
+    match token.kind() {
+        .Letter => index.rune_text(token.code()).to_owned(),
+        .Edge => "the end of the text",
+        .Space => "a space",
+        .Zwnj => "a ZWNJ",
+        .NamerDot => "a namer dot",
+        .Unknown => "unknown",
+    }
+}
+
+/// The sets a window's letters are read with, as a message says it.
+pub fn sets_text(on: Vec<str>, off: Vec<str>) -> str {
+    if on.is_empty() { return "with ${std.text.join(off, ", ")} off" }
+    if off.is_empty() { return "with ${std.text.join(on, ", ")} on" }
+    "with ${std.text.join(on, ", ")} on and ${std.text.join(off, ", ")} off"
+}
+
+priv struct SetState {
+    rune: Sym,
+    on: Vec<str>,
+    off: Vec<str>,
+}
+
+priv fn add_text(mut texts: Vec<str>, text: str) {
+    if texts.contains(text) { return }
+    texts.push(text.clone())
+    texts.sort()
+}
+
+/// The sets under which some raw letters of one window stand beside each other, or None when no set renames any of them. A window of the enumeration may mix the copies of a letter, which no text does; the note then says so and gives each letter's own sets.
+pub fn sets_note(index: Index, runes: Vec<Sym>) -> Option<str> {
+    let states: Vec<SetState> = []
+    for rune in runes {
+        let .Some(copy) = index.copy_of(rune) else { continue }
+        let state = SetState { rune: copy.bare, on: [], off: [] }
+        for set in copy.sets { add_text(mut state.on, index.resolve(set).to_owned()) }
+        for other in index.copies(copy.bare) {
+            let .Some(held) = index.copy_of(other) else { continue }
+            for set in held.sets {
+                let text = index.resolve(set).to_owned()
+                if !state.on.contains(text) { add_text(mut state.off, text) }
+            }
+        }
+        let seen = false
+        for held in states { if held.rune == state.rune && held.on == state.on && held.off == state.off { seen = true } }
+        if !seen { states.push(move state) }
+    }
+    if states.is_empty() { return .None }
+    let on: Vec<str> = []
+    let off: Vec<str> = []
+    for state in states {
+        for text in state.on { add_text(mut on, text) }
+        for text in state.off { add_text(mut off, text) }
+    }
+    let mixed = false
+    for text in on { if off.contains(text) { mixed = true } }
+    if !mixed { return .Some(sets_text(on, off)) }
+    let letters: Vec<str> = []
+    for state in states { letters.push("${index.resolve(state.rune)} ${sets_text(state.on, state.off)}") }
+    .Some("in a window no text holds: ${std.text.join(letters, ", ")}")
+}

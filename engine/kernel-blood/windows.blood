@@ -1,0 +1,296 @@
+// The windows file of a table, uncompressed, and the digest that says whether two builds of one configuration agree. The file is a head line, the format's mark and a JSON object, and then either every class row under a line of column names, or, against the rows of an earlier build, only the rows that differ.
+//
+// The head holds the rules again, with what a reader needs beside them: the cells some text reaches, the classes' members, the certificates, the imported windows, where the rules are expected in the font, and the cells beside each boundary. The digest covers the rules, the rows, the joins, the cells, the cited records and the count of identity guards. The rest is evidence about the rules, or follows from the rows, and is left out of it.
+namespace ams_kernel
+
+priv const WINDOWS_FORMAT: str = "ams-windows/3"
+priv const WINDOWS_COLUMNS: str = "input\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome"
+
+/// How many bytes of rows are made before they are written out and hashed.
+priv const ROW_CHUNK: u64 = 262_144
+
+/// The names of a cell: its letter, its stance, its two heights, empty for a side that does not join, and its adjustments. Cells sort by them.
+@derive(Eq, Ord)
+priv struct CellNames {
+    rune: str,
+    stance: str,
+    entry: str,
+    exit: str,
+    adjustments: Vec<str>,
+}
+
+/// The cells the rows settle into, sorted, each once.
+priv fn Folded.cells(f: Folded, index: Index) -> Vec<CellNames> {
+    let p: view Product = f.grain.product
+    let out: Vec<CellNames> = []
+    for id in p.reached {
+        let settled = settled_of(p.settled.get(id))
+        let adjustments: Vec<str> = []
+        for bits in settled.adjustments { adjustments.push((Adjustment { bits }).text(index)) }
+        out.push(CellNames {
+            rune: cell_rune(index, settled.code()).to_owned(),
+            stance: cell_stance(index, settled).to_owned(),
+            entry: if settled.entry() == 0 { "" } else { index.height_text(settled.entry()).to_owned() },
+            exit: if settled.exit() == 0 { "" } else { index.height_text(settled.exit()).to_owned() },
+            adjustments,
+        })
+    }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// Appends some lists of texts as an array of arrays.
+priv fn push_text_lists(mut out: str, lists: [Vec<str>]) {
+    out.push("[")
+    for at in 0..lists.len() {
+        if at > 0 { out.push(",") }
+        push_json_strs(mut out, lists[at])
+    }
+    out.push("]")
+}
+
+priv fn push_name_or_null(mut out: str, name: str) { if name.is_empty() { out.push("null") } else { push_json_str(mut out, name) } }
+
+priv fn push_cell(mut out: str, cell: CellNames) {
+    out.push("[")
+    push_json_str(mut out, cell.rune)
+    out.push(",")
+    push_json_str(mut out, cell.stance)
+    out.push(",")
+    push_name_or_null(mut out, cell.entry)
+    out.push(",")
+    push_name_or_null(mut out, cell.exit)
+    out.push(",")
+    push_json_strs(mut out, cell.adjustments)
+    out.push("]")
+}
+
+/// Appends a rule: its input, its slots as arrays or `null`, its outcome, its provenance and its joint flag.
+priv fn push_rule_json(mut out: str, labels: LabelPool, rule: Rule) {
+    out.push("[")
+    push_json_str(mut out, labels.text(rule.input))
+    for slot in rule.slots {
+        out.push(",")
+        if slot.constrained { push_json_strs(mut out, labels.spelled(slot.members)) } else { out.push("null") }
+    }
+    out.push(",")
+    push_json_str(mut out, labels.text(rule.outcome))
+    out.push(",")
+    push_json_strs(mut out, rule.provenance)
+    out.push(if rule.joint { ",true]" } else { ",false]" })
+}
+
+/// The head line. `inputs` is the stamp of the sources the table was built from.
+priv fn windows_head(f: Folded, cells: Vec<CellNames>, inputs: str) -> str {
+    let p: view Product = f.grain.product
+    let out = "# $WINDOWS_FORMAT\t{\"config\":"
+    push_json_str(mut out, p.config)
+    out.push(",\"inputs\":")
+    push_json_str(mut out, inputs)
+    out.push(",\"identity_guard_rules\":${f.identity_guards},\"cited_provenance\":")
+    push_json_strs(mut out, f.cited)
+    out.push(",\"cells\":[")
+    for at in 0..cells.len() {
+        if at > 0 { out.push(",") }
+        push_cell(mut out, cells[at])
+    }
+    out.push("],\"deep_classes\":[")
+    let classes: Vec<(str, u64)> = []
+    for at in 0..p.classes.len() { classes.push((p.labels.text(p.classes[at].label).to_owned(), at)) }
+    classes.sort()
+    for at in 0..classes.len() {
+        out.push(if at > 0 { ",[" } else { "[" })
+        push_json_str(mut out, classes[at].0)
+        out.push(",")
+        push_json_strs(mut out, p.labels.spelled(p.classes[classes[at].1].members))
+        out.push("]")
+    }
+    out.push("],\"rules\":[")
+    for at in 0..f.table.rules.len() {
+        if at > 0 { out.push(",") }
+        push_rule_json(mut out, f.table.labels, f.table.rules[at])
+    }
+    out.push("],\"certificates\":")
+    push_text_lists(mut out, f.certificates)
+    out.push(",\"imports\":")
+    push_text_lists(mut out, f.imports)
+    out.push(",\"fold_order\":")
+    push_json_strs(mut out, f.fold_order)
+    out.push(",\"buckets\":[")
+    for at in 0..f.buckets.len() {
+        if at > 0 { out.push(",") }
+        out.push("${f.buckets[at]}")
+    }
+    out.push("],\"zwnj_before\":")
+    push_json_strs(mut out, f.zwnj.before)
+    out.push(",\"zwnj_after\":")
+    push_json_strs(mut out, f.zwnj.after)
+    out.push(",\"edge_before\":")
+    push_json_strs(mut out, f.edge.before)
+    out.push(",\"edge_after\":")
+    push_json_strs(mut out, f.edge.after)
+    out.push(",\"namer_dot_before\":")
+    push_json_strs(mut out, f.namer_dot.before)
+    out.push(",\"namer_dot_after\":")
+    push_json_strs(mut out, f.namer_dot.after)
+    if p.config == EVERY_SET { out.push(",\"passed_over\":${p.passed_over.len()}") }
+    out.push("}")
+    out.push("\n")
+    out
+}
+
+/// Appends the lines of one base's rows: six labels and the outcome.
+priv fn push_base_rows(mut out: std.bytes.Bytes, p: Product, base: Base) {
+    let from = out.len()
+    for label in [base.input, base.left, base.right1] {
+        out.push_str(p.labels.text(label))
+        out.push_byte('\t')
+    }
+    let lead = std.bytes.Bytes.new()
+    lead.push_bytes(out.view_range(from, out.len()))
+    for at in base.from..base.to {
+        if at > base.from { out.push_bytes(lead) }
+        let row = p.rows[at.to_u64()]
+        for label in [row.right2, row.right3, row.right4] {
+            out.push_str(p.labels.text(label))
+            out.push_byte('\t')
+        }
+        out.push_str(p.labels.text(p.outcomes[row.settled.to_u64()]))
+        out.push_byte('\n')
+    }
+    if base.from == base.to { out.truncate(from) }
+}
+
+/// The rows of an earlier build, read beside the ones a build makes.
+priv struct Earlier {
+    merge: KeyedMerge,
+    row: std.bytes.Bytes,
+    held: bool,
+}
+
+priv fn Earlier.advance(mut e: Earlier, ports: Ports) needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } { e.held = e.merge.next_into(ports, mut e.row)? }
+
+/// The length of a row's key: everything before its last tab.
+priv fn row_key_length(row: [u8]) -> u64 {
+    let end = row.len()
+    while row[end - 1] != '\t' { end -= 1 }
+    end - 1
+}
+
+priv fn push_marked(mut out: std.bytes.Bytes, mark: u8, row: [u8]) {
+    out.push_byte(mark)
+    out.push_byte('\t')
+    out.push_bytes(row)
+}
+
+/// Takes the earlier row as one this table lacks.
+priv fn Earlier.drop_row(mut e: Earlier, ports: Ports, mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    push_marked(mut out, TOMBSTONE, e.row.view_range(0, row_key_length(e.row)))
+    out.push_byte('\n')
+    e.advance(ports)?
+}
+
+/// Appends the rows of `rows` that differ from the earlier ones, and the keys the earlier ones hold up to there that `rows` lacks.
+priv fn Earlier.differing(mut e: Earlier, ports: Ports, rows: [u8], mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    let at: u64 = 0
+    while at < rows.len() {
+        let end = std.bytes.find_byte(rows, at, rows.len(), '\n') + 1
+        let row = rows[at..end]
+        at = end
+        let key = row[..row_key_length(row)]
+        let order: Ordering = .Greater
+        while e.held {
+            order = compare_keys(e.row.view_range(0, row_key_length(e.row)), key)
+            if order != .Less { break }
+            e.drop_row(ports, mut out)?
+        }
+        if e.held && order == .Equal {
+            if !std.bytes.eq(e.row, row) { push_marked(mut out, UPSERT, row) }
+            e.advance(ports)?
+        } else {
+            push_marked(mut out, UPSERT, row)
+        }
+    }
+}
+
+/// What writing a windows file came to: the table's digest and the bytes the file took.
+pub struct Filed {
+    pub digest: str,
+    pub bytes: u64,
+}
+
+/// Writes a table's windows file, against the rows `parts` hold when there are any, and hashes the table on the way. `path` may name a pipe the process was given, so the bytes are counted for a reader to check that it had them all.
+pub fn write_windows(index: Index, f: Folded, inputs: str, path: str, parts: [PriorPart]) -> Filed needs { std.sys.Fs, std.sys.Stdio } fails { RunError } {
+    let ports = Ports.new()
+    defer Ports.close(move ports)
+    let earlier: Vec<Earlier> = []
+    if !parts.is_empty() {
+        let merge = KeyedMerge.open(f.grain.product.config, parts, mut ports) catch { MergeError { message } => fail failed(message) }
+        earlier.push(Earlier { merge: move merge, row: std.bytes.Bytes.new(), held: false })
+    }
+    let port = ports.create(path) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
+    f.write_to(index, inputs, path, mut earlier, ports, port)?
+}
+
+priv fn Ports.put(p: Ports, port: u64, path: str, bytes: [u8]) needs { std.sys.Fs } fails { RunError } {
+    p.write(port, bytes) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
+}
+
+priv fn Folded.write_to(f: Folded, index: Index, inputs: str, path: str, mut earlier: Vec<Earlier>, ports: Ports, port: u64) -> Filed needs { std.sys.Fs, std.sys.Stdio } fails { RunError } {
+    let p: view Product = f.grain.product
+    let cells = f.cells(index)
+    let head = windows_head(f, cells, inputs)
+    if earlier.is_empty() { head.push("$WINDOWS_COLUMNS\n") }
+    ports.put(port, path, std.bytes.of_str(head))?
+    let count = head.len()
+    let hasher = std.crypto.Sha256.new()
+    let text = "config\t${p.config}\n"
+    for rule in f.table.rules {
+        push_rule_line(mut text, f.table.labels, rule)
+        text.push("\n")
+    }
+    text.push("--windows--\n")
+    hasher.update(std.bytes.of_str(text))
+    for past in mut earlier { past.advance(ports) catch { MergeError { message } => fail failed(message) } }
+    let rows = std.bytes.Bytes.with_capacity(ROW_CHUNK + ROW_CHUNK / 4)
+    let differing = std.bytes.Bytes.new()
+    for at in 0..p.bases.len() {
+        push_base_rows(mut rows, p, p.bases[at])
+        if rows.len() < ROW_CHUNK && at + 1 < p.bases.len() { continue }
+        hasher.update(rows)
+        if earlier.is_empty() {
+            ports.put(port, path, rows)?
+            count += rows.len()
+        } else {
+            differing.clear()
+            for past in mut earlier { past.differing(ports, rows, mut differing) catch { MergeError { message } => fail failed(message) } }
+            ports.put(port, path, differing)?
+            count += differing.len()
+        }
+        rows.clear()
+    }
+    for past in mut earlier {
+        differing.clear()
+        while past.held { past.drop_row(ports, mut differing) catch { MergeError { message } => fail failed(message) } }
+        ports.put(port, path, differing)?
+        count += differing.len()
+    }
+    text = "--joins--\n"
+    for row in f.joins.rows { text.push("${row.left}\t${row.right}\t${row.junction}\t${row.extension}\n") }
+    text.push("--cells--\n")
+    for cell in cells {
+        let adjustments: Vec<str> = []
+        for adjustment in cell.adjustments { adjustments.push(python_repr(adjustment)) }
+        let entry = if cell.entry.is_empty() { "None" } else { cell.entry.clone() }
+        let exit = if cell.exit.is_empty() { "None" } else { cell.exit.clone() }
+        text.push("${cell.rune}\t${cell.stance}\t$entry\t$exit\t${python_tuple(adjustments)}\n")
+    }
+    text.push("--provenance--\n")
+    for pointer in f.cited { text.push("$pointer\n") }
+    text.push("--guards--\t${f.identity_guards}\n")
+    hasher.update(std.bytes.of_str(text))
+    let digest = ""
+    for b in hasher.finish() { push_hex(mut digest, b.to_u32(), 2) }
+    Filed { digest, bytes: count }
+}

@@ -1,0 +1,335 @@
+// The kern stage's facing pairs and its whole resolution: the breaks in facing pairs of a leading side and a following side, each pair with one value.
+//
+// The breaks are walked in label order, by the two cells' labels compared as strings, ties keeping the merged order. The records match and the facing pairs group over that order; the sides read the breaks in the merged one.
+//
+// A facing pair whose breaks take different values is `E-KERN-NARROWER`: some record tells apart cells that share one facing edge. It is reported alone, once no record is unmatched or incomparable, for each such pair in the order the pairs are first met. A small alphabet's sides can be coarser than the whole one's, because the split reads the edges of only the cells the alphabet reaches, so its sides first split where some pair's breaks differ, as `narrowed_sides` says, and then no pair is reported.
+//
+// The answer is one JSON line. `configs` lists the configurations; `sets` each distinct list of them that a break or a pair carries, the empty list first and the rest in the order met; `breaks` each break as `[left, right, set]`; `sides` each side as `[rune, facing, stance, state, bitmap, mixed]`; `leading` and `following` each cell and its side; and `pairs` each facing pair as `[leading side, following side, by, deciders, set, members]`, a decider as `[record, inherited]` and a member as a break's position.
+namespace ams_kernel
+
+/// The first code point past Unicode's, which stands for the code point of a component with none.
+pub const PAST_UNICODE: i64 = 0x11_0000
+
+/// A break as the errors write it: the two cells' labels and the configurations that reach it.
+pub fn break_text(c: Collection, cells: KernCells, breaks: Breaks, position: u64) -> str {
+    let (left, right) = breaks.pairs[position]
+    let out: str = "${cells.labels[left]} | ${cells.labels[right]} ("
+    let configs = breaks.configs(position)
+    for i in 0..configs.len() {
+        if i > 0 { out.push(", ") }
+        out.push(c.configs[configs[i]])
+    }
+    out.push(")")
+    out
+}
+
+/// The positions of the breaks in label order.
+pub fn label_order(cells: KernCells, breaks: Breaks) -> Vec<u32> {
+    let by_label: Vec<u32> = []
+    for i in 0..cells.labels.len() { by_label.push(i.to_u32()) }
+    by_label.sort_by() { a, b => cells.labels[a].cmp(cells.labels[b]) }
+    // Two cells with one label have one rank, so their breaks keep the merged order.
+    let rank_of = Vec.filled(by_label.len(), 0u32)
+    let ranks: u32 = 0
+    for i in 0..by_label.len() {
+        if i > 0 && cells.labels[by_label[i]] != cells.labels[by_label[i - 1]] { ranks += 1 }
+        rank_of[by_label[i]] = ranks
+    }
+    let from: Vec<u32> = Vec.with_capacity(breaks.len())
+    for i in 0..breaks.len() { from.push(i.to_u32()) }
+    let to = Vec.filled(breaks.len(), 0u32)
+    // Sorts by the right cell and then by the left one, each pass keeping ties in order.
+    for leading in [false, true] {
+        let next = Vec.filled(ranks.to_u64() + 2, 0u32)
+        for (left, right) in breaks.pairs { next[rank_of[if leading { left } else { right }] + 1] += 1 }
+        for i in 1..next.len() { next[i] += next[i - 1] }
+        for position in from {
+            let (left, right) = breaks.pairs[position]
+            let rank = rank_of[if leading { left } else { right }]
+            to[next[rank]] = position
+            next[rank] += 1
+        }
+        let sorted = std.mem.take(mut to)
+        to = std.mem.replace(mut from, sorted)
+    }
+    from
+}
+
+/// The code points of a rune's components, which sort the runes in code-point order with each ligature after the letter it leads. A component's code point is its registry family's, or its rune's when the family has none, or `PAST_UNICODE`. A kern glyph's key is `PAST_UNICODE` and its place in the payload.
+pub fn rune_order_key(index: Index, request: KernRequest, rune: Sym) -> Vec<i64> {
+    for i in 0..request.glyphs.len() { if request.glyphs[i].key == rune { return [PAST_UNICODE, i.to_i64()] } }
+    named_order_key(index, request.text(rune))
+}
+
+/// The order key of a rune by its name, which is no kern glyph's.
+pub fn named_order_key(index: Index, rune: str) -> Vec<i64> {
+    let .Some(name) = index.sym_of(rune) else { return [PAST_UNICODE] }
+    let sequence: Vec<Sym> = [name]
+    if index.rune(name) is .Some(found) {
+        if found.sequence is .Some(components) { if !components.is_empty() { sequence = components.clone() } }
+    }
+    let out: Vec<i64> = []
+    for component in sequence {
+        let point: Option<i64> = .None
+        for i in 0..index.spec.root.registry.families.len() {
+            if index.spec.root.registry.families[i].0 != component { continue }
+            point = index.spec.root.registry.families[i].1.codepoint
+            break
+        }
+        if point.is_none() { if index.rune(component) is .Some(found) { point = found.codepoint } }
+        out.push(point ?? PAST_UNICODE)
+    }
+    out
+}
+
+/// Compares two keys item by item, a key that starts another first.
+pub fn compare_pair_keys(a: [i64], b: [i64]) -> std.Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) { if a[i] != b[i] { return a[i].cmp(b[i]) } }
+    a.len().cmp(b.len())
+}
+
+/// One facing pair, its sides by their places in `Sides.sides`.
+@derive(Copy)
+pub struct FacingPair {
+    pub leading: u32,
+    pub following: u32,
+    pub by: i64,
+    /// Its deciders, a list of `Resolution.lists`: every record that decides one of its breaks, each twice its class, plus one where a ligature inherits it, sorted by text, position and inheritance.
+    pub deciders: u32,
+    /// The configurations its breaks reach, ascending, a list of `Resolution.lists`.
+    pub configs: u32,
+    /// Its breaks, a pair of `Resolution.members`.
+    pub members: u32,
+}
+
+/// A whole resolution: the sides, and the facing pairs sorted by the order key and the name of the leading side and then of the following one.
+pub struct Resolution {
+    pub cells: KernCells,
+    pub records: KernRecords,
+    pub sides: Sides,
+    pub pairs: Vec<FacingPair>,
+    pub members: Members,
+    pub lists: ListPool<u32>,
+}
+
+/// A resolution, or the authoring errors.
+pub enum KernOutcome {
+    Resolved(Resolution),
+    Issues(Vec<KernIssue>),
+}
+
+/// Resolves a request's kern records over its collected breaks. Fails on a cell that has no label and on a break no record is left to decide.
+pub fn resolve_breaks(index: Index, c: Collection, breaks: Breaks) -> KernOutcome fails { KernFault } {
+    let request: view KernRequest = c.request
+    let cells = KernCells.new(index, request)?
+    let records = KernRecords.new(index, request)
+    let sides = find_sides(request, cells, breaks.pairs, Set.new())
+    let ordered = label_order(cells, breaks)
+    let decided = records.decide(index, c, cells, breaks, ordered)?
+    if !decided.issues.is_empty() { return .Issues(std.mem.take(mut decided.issues)) }
+    if request.narrowed { sides = narrowed_sides(request, cells, breaks.pairs, ordered, decided.by, move sides) }
+    let members = find_members(ordered, sides, breaks.pairs)
+    let narrower: Vec<KernIssue> = []
+    for i in 0..members.sides.len() {
+        let held = members.of(i)
+        let by = decided.by[held[0]]
+        let differ: bool = false
+        for member in held { if decided.by[member] != by { differ = true } }
+        if !differ { continue }
+        let shown: str = ""
+        for member in held {
+            let position = member.to_u64()
+            if decided.by[position] == by && member != held[0] { continue }
+            if !shown.is_empty() { shown.push("; ") }
+            shown.push("${break_text(c, cells, breaks, position)} = ${decided.by[position]} by ")
+            let classes = decided.classes(position)
+            if classes.is_empty() { shown.push("no record") }
+            for at in 0..classes.len() {
+                if at > 0 { shown.push(", ") }
+                shown.push(records.decider_text(request, classes[at], decided.inherited(position)))
+            }
+        }
+        let (lead, follow) = members.sides[i]
+        narrower.push(KernIssue {
+            code: "E-KERN-NARROWER",
+            message: "the facing pair ${sides.sides[lead].name(request.symbols)} | ${sides.sides[follow].name(request.symbols)} resolves to different values across its member breaks ($shown): a kern record tells apart cells that share one facing edge, and a record may be broader than a facing pair but never narrower; drop the key that tells them apart",
+        })
+    }
+    if !narrower.is_empty() { return .Issues(narrower) }
+    let lists = ListPool.new<u32>()
+    let pairs = face_pairs(request, records, breaks, decided, members, mut lists)
+    sort_pairs(index, request, sides, mut pairs)
+    .Resolved(Resolution { cells, records, sides, pairs, members, lists })
+}
+
+/// Each facing pair with its value, its deciders and its configurations, in the order the pairs are first met.
+priv fn face_pairs(request: KernRequest, records: KernRecords, breaks: Breaks, decided: Decided, members: Members, mut lists: ListPool<u32>) -> Vec<FacingPair> {
+    let texts: Vec<str> = []
+    for class in 0..records.len() {
+        texts.push(records.decider_text(request, class.to_u32(), false))
+        texts.push(records.decider_text(request, class.to_u32(), true))
+    }
+    let codes: Vec<u32> = []
+    for code in 0..texts.len() { codes.push(code.to_u32()) }
+    // A class's position grows with the class, so two codes with one text come by class and then by inheritance.
+    codes.sort_by() { a, b => texts[a].cmp(texts[b]).then(a.cmp(b)) }
+    let rank_of = Vec.filled(codes.len(), 0u32)
+    for rank in 0..codes.len() { rank_of[codes[rank]] = rank.to_u32() }
+    let out: Vec<FacingPair> = Vec.with_capacity(members.sides.len())
+    let found: Vec<u32> = []
+    let reached: Vec<u32> = []
+    for i in 0..members.sides.len() {
+        let held = members.of(i)
+        found.clear()
+        reached.clear()
+        let last_deciders: u32 = 0
+        let last_set: u32 = 0
+        for member in held {
+            let position = member.to_u64()
+            if decided.deciders[position] != last_deciders {
+                last_deciders = decided.deciders[position]
+                for class in decided.classes(position) { add_name(mut found, class * 2 + (last_deciders & 1)) }
+            }
+            if breaks.set_of[position] != last_set {
+                last_set = breaks.set_of[position]
+                for config in breaks.sets.get(last_set) { add_name(mut reached, config) }
+            }
+        }
+        if found.len() > 1 { found.sort_by() { a, b => rank_of[a].cmp(rank_of[b]) } }
+        reached.sort()
+        let (leading, following) = members.sides[i]
+        let deciders = lists.intern(found)
+        let configs = lists.intern(reached)
+        out.push(FacingPair { leading, following, by: decided.by[held[0]], deciders, configs, members: i.to_u32() })
+    }
+    out
+}
+
+/// Sorts the facing pairs by the order key and the name of each side, the leading one first.
+priv fn sort_pairs(index: Index, request: KernRequest, sides: Sides, mut pairs: Vec<FacingPair>) {
+    let keys: Vec<Vec<i64>> = []
+    let names: Vec<str> = []
+    let order: Vec<u32> = []
+    for i in 0..sides.sides.len() {
+        keys.push(rune_order_key(index, request, sides.sides[i].rune))
+        names.push(sides.sides[i].name(request.symbols))
+        order.push(i.to_u32())
+    }
+    order.sort_by() { a, b => compare_pair_keys(keys[a], keys[b]).then(names[a].cmp(names[b])) }
+    // Two sides with one key and one name have one rank.
+    let rank_of = Vec.filled(order.len(), 0u32)
+    let rank: u32 = 0
+    for i in 0..order.len() {
+        if i > 0 {
+            let before = order[i - 1]
+            if keys[before] != keys[order[i]] || names[before] != names[order[i]] { rank += 1 }
+        }
+        rank_of[order[i]] = rank
+    }
+    pairs.sort_by() { a, b => rank_of[a.leading].cmp(rank_of[b.leading]).then(rank_of[a.following].cmp(rank_of[b.following])) }
+}
+
+/// The id a list of another pool has among an answer's sets, given in the order asked for. `known` holds one more than each id already asked for, by its id in that pool.
+priv fn answer_set(mut sets: ListPool<u32>, mut known: Vec<u32>, from: ListPool<u32>, id: u32) -> u32 {
+    if known[id] == 0 { known[id] = sets.intern(from.get(id)) + 1 }
+    known[id] - 1
+}
+
+priv fn push_opt_name(mut out: str, pool: Interner, name: Option<Sym>) {
+    if name is .Some(value) { push_json_str(mut out, pool.resolve(value)) } else { out.push("null") }
+}
+
+priv fn push_cell_sides(mut out: str, key: str, list: [(u32, u32)]) {
+    out.push(",\"$key\":[")
+    for i in 0..list.len() {
+        out.push(if i > 0 { ",[" } else { "[" })
+        out.push_u64(list[i].0.to_u64())
+        out.push(",")
+        out.push_u64(list[i].1.to_u64())
+        out.push("]")
+    }
+    out.push("]")
+}
+
+/// The answer line for a resolution, as the file's docstring lays it out.
+pub fn resolution_answer(c: Collection, breaks: Breaks, resolution: Resolution) -> str {
+    let pool: Interner = c.request.symbols
+    let sets = ListPool.new<u32>()
+    let known = Vec.filled(breaks.sets.len(), 0u32)
+    for set in breaks.set_of { answer_set(mut sets, mut known, breaks.sets, set) }
+    let of_pair: Vec<u32> = []
+    let known_pairs = Vec.filled(resolution.lists.len(), 0u32)
+    for pair in resolution.pairs { of_pair.push(answer_set(mut sets, mut known_pairs, resolution.lists, pair.configs)) }
+    let out: str = "{\"configs\":"
+    push_json_strs(mut out, c.configs)
+    out.push(",\"sets\":[")
+    for id in 0..sets.len() {
+        if id > 0 { out.push(",") }
+        push_json_ids(mut out, sets.get(id.to_u32()))
+    }
+    out.push("],\"breaks\":[")
+    for i in 0..breaks.len() {
+        out.push(if i > 0 { ",[" } else { "[" })
+        out.push_u64(breaks.pairs[i].0.to_u64())
+        out.push(",")
+        out.push_u64(breaks.pairs[i].1.to_u64())
+        out.push(",")
+        out.push_u64(known[breaks.set_of[i]].to_u64() - 1)
+        out.push("]")
+    }
+    out.push("],\"sides\":[")
+    for i in 0..resolution.sides.sides.len() {
+        let side = resolution.sides.sides[i]
+        out.push(if i > 0 { ",[" } else { "[" })
+        push_json_str(mut out, pool.resolve(side.rune))
+        out.push(",\"")
+        out.push(side.facing.word())
+        out.push("\",")
+        push_opt_name(mut out, pool, side.stance)
+        out.push(",")
+        push_opt_name(mut out, pool, side.state)
+        out.push(",")
+        push_opt_name(mut out, pool, side.bitmap)
+        out.push(if side.mixed { ",true]" } else { ",false]" })
+    }
+    out.push("]")
+    push_cell_sides(mut out, "leading", resolution.sides.leading)
+    push_cell_sides(mut out, "following", resolution.sides.following)
+    out.push(",\"pairs\":[")
+    for i in 0..resolution.pairs.len() {
+        let pair = resolution.pairs[i]
+        out.push(if i > 0 { ",[" } else { "[" })
+        out.push_u64(pair.leading.to_u64())
+        out.push(",")
+        out.push_u64(pair.following.to_u64())
+        out.push(",")
+        out.push_i64(pair.by)
+        out.push(",[")
+        let deciders = resolution.lists.get(pair.deciders)
+        for at in 0..deciders.len() {
+            out.push(if at > 0 { ",[" } else { "[" })
+            out.push_u64(resolution.records.position(deciders[at] >> 1).to_u64())
+            out.push(if (deciders[at] & 1) == 1 { ",true]" } else { ",false]" })
+        }
+        out.push("],")
+        out.push_u64(of_pair[i].to_u64())
+        out.push(",")
+        push_json_ids(mut out, resolution.members.of(pair.members.to_u64()))
+        out.push("]")
+    }
+    out.push("]}")
+    out
+}
+
+/// The answer line for authoring errors.
+pub fn issues_answer(configs: [str], issues: [KernIssue]) -> str {
+    let out: str = "{\"configs\":"
+    push_json_strs(mut out, configs)
+    out.push(",\"issues\":[")
+    for i in 0..issues.len() {
+        if i > 0 { out.push(",") }
+        push_json_strs(mut out, [issues[i].code.clone(), issues[i].message.clone()])
+    }
+    out.push("]}")
+    out
+}

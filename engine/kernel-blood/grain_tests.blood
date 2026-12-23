@@ -1,0 +1,197 @@
+// The rows of a finished enumeration one label at a time, against the class rows spelled out and searched one by one.
+namespace ams_kernel
+
+/// A label's members in a product: a class's own, and for any other label the label.
+priv fn members_of(p: Product, label: u16) -> Vec<str> {
+    for class in p.classes { if class.label == label { return p.labels.spelled(class.members) } }
+    [p.labels.text(label).to_owned()]
+}
+
+/// Every row a product's class rows stand for, each as its six labels with its class row's place after them, in key order.
+priv fn spelled_out(p: Product) -> Vec<(Vec<str>, u64)> {
+    let out: Vec<(Vec<str>, u64)> = []
+    for base in p.bases {
+        for at in base.from.to_u64()..base.to.to_u64() {
+            let row = p.rows[at]
+            let fourths = members_of(p, row.right4)
+            for third in members_of(p, row.right3) {
+                for fourth in fourths {
+                    let key = p.key(base, row)
+                    key[4] = third.clone()
+                    key[5] = fourth.clone()
+                    out.push((key, at))
+                }
+            }
+        }
+    }
+    out.sort_by() { a, b =>
+        for slot in 0..6 { if a.0[slot] != b.0[slot] { return a.0[slot].cmp(b.0[slot]) } }
+        a.1.cmp(b.1)
+    }
+    out
+}
+
+/// Whether a letter joins what follows it in the record a row settles into.
+priv fn row_joins(p: Product, row: Row) -> bool { head_junction(p.settled.get(row.settled.to_u32())[0]) != 0 }
+
+/// Whether some row for the letter after a row's contradicts what the row guesses of it: whether that letter joins onward.
+priv fn guess_is_wrong(g: Grain, row: u32) -> bool {
+    let key = g.key(row)
+    if g.order.is_boundary(key.right1) || g.order.is_boundary(key.right2) { return false }
+    for next in 0..g.len().to_u32() {
+        let other = g.key(next)
+        if other.input != key.right1 || other.left != g.outcome(row) || other.right1 != key.right2 { continue }
+        if key.right3 != g.order.na && other.right2 != key.right3 { continue }
+        if key.right4 != g.order.na && other.right3 != key.right4 { continue }
+        if row_joins(g.product, g.class_of(next)) != ((g.class_of(row).flags & 1) == 1) { return true }
+    }
+    false
+}
+
+test "a table's rows are its class rows with every member spelled out, in key order" {
+    let split: u64 = 0
+    for item in deep_dumps() {
+        let index = index_of_dump(item.1)
+        let p = enumerated(index, TABLE_MODES)
+        let wanted = spelled_out(p)
+        if wanted.len() > p.rows.len() { split += 1 }
+        let g = Grain.of(move p)
+        assert g.len() == wanted.len()
+        for at in 0..wanted.len() {
+            let row = at.to_u32()
+            assert g.spelled(row) == wanted[at].0 && g.deep[at].class_row().to_u64() == wanted[at].1
+            if at > 0 { assert wanted[at].0 != wanted[at - 1].0 }
+        }
+    }
+    // Some spec has classes to spell out.
+    assert split > 0
+}
+
+test "a row, its base and the rows alike in a slot are found as a search from the start finds them" {
+    let index = index_of_dump(prospect_dump())
+    let g = Grain.of(enumerated(index, TABLE_MODES))
+    let labels = g.product.labels.len().to_u16()
+    for at in 0..g.product.bases.len() {
+        let from = g.starts[at]
+        let to = g.starts[at + 1]
+        for row in from..to { assert g.base_of(row) == at }
+        // Each run of rows alike before a slot, from the whole base on.
+        let runs: Vec<(u32, u32, u32)> = [(from, to, 2)]
+        let next: u64 = 0
+        while next < runs.len() {
+            let run = runs[next]
+            next += 1
+            for label in 0u16..labels {
+                let count: u32 = 0
+                let first = run.1
+                for row in run.0..run.1 {
+                    if g.key(row).list()[run.2.to_u64() + 1] != label { continue }
+                    if count == 0 { first = row }
+                    count += 1
+                }
+                let found = g.narrow(run.0, run.1, run.2, label)
+                assert found.1 - found.0 == count && (count == 0 || found.0 == first)
+                if count > 0 && run.2 < 4 { runs.push((found.0, found.1, run.2 + 1)) }
+            }
+        }
+    }
+    for row in 0..g.len().to_u32() {
+        let key = g.key(row)
+        assert g.find(key) == .Some(row)
+        key.right4 = key.input
+        let absent = g.find(key)
+        if absent is .Some(other) { assert g.key(other) == key }
+        // No left is a raw letter's label.
+        key.left = key.input
+        assert g.find(key).is_none()
+    }
+}
+
+test "a row is marked where some row for the letter after it settles against its guess, and its class row with it" {
+    let marked: u64 = 0
+    let specs: Vec<str> = []
+    for item in deep_dumps() { specs.push(item.1.clone()) }
+    for text in specs {
+        let index = index_of_dump(text)
+        let p = enumerated(index, TABLE_MODES)
+        let before: Vec<bool> = []
+        for row in p.rows { before.push(row.joint()) }
+        let g = Grain.of(move p)
+        let class_marked = before.clone()
+        for row in 0..g.len().to_u32() {
+            let deep = g.deep[row.to_u64()]
+            let own = before[deep.class_row().to_u64()]
+            let wrong = guess_is_wrong(g, row)
+            assert deep.joint() == (own || wrong)
+            if wrong { class_marked[deep.class_row().to_u64()] = true }
+            if deep.joint() && !own { marked += 1 }
+        }
+        for at in 0..g.product.rows.len() { assert g.product.rows[at].joint() == class_marked[at] }
+    }
+    assert marked > 0
+}
+
+/// ·It before ·May, guessed as `prospect` says, and ·May after it with these second slots, each joining onward or not.
+priv fn guess_bench(thirds: [str], prospect: bool, followers: [(str, bool)]) -> Grain {
+    let rows: Vec<HandRow> = []
+    for third in thirds {
+        let leader = hand_row(["qsIt", "#EDGE", "qsMay", "C", third.clone(), "#NA", "qsIt.x"])
+        leader.prospect = prospect
+        leader.joins = true
+        rows.push(leader)
+    }
+    for follower in followers {
+        let row = hand_row(["qsMay", "qsIt.x", "C", follower.0.clone(), "#NA", "#NA", if follower.1 { "qsMay.y" } else { "qsMay.z" }])
+        row.joins = follower.1
+        rows.push(row)
+    }
+    Grain.of(product_of(mini_index(), rows))
+}
+
+/// The rows marked joint, each as its input and its third slot.
+priv fn marked_rows(g: Grain) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in 0..g.len().to_u32() { if g.deep[row.to_u64()].joint() { out.push("${g.spelled(row)[0]} ${g.spelled(row)[4]}") } }
+    out
+}
+
+test "a guess the letter after contradicts marks its row, and one it confirms does not" {
+    assert marked_rows(guess_bench(["#NA"], true, [("#EDGE", false)])) == ["qsIt #NA"]
+    assert marked_rows(guess_bench(["#NA"], false, [("#EDGE", false)])).is_empty()
+    assert marked_rows(guess_bench(["#NA"], false, [("#EDGE", true)])) == ["qsIt #NA"]
+}
+
+test "a guess is held only against the rows its third slot admits" {
+    assert marked_rows(guess_bench(["#NA", "D", "E"], true, [("D", true), ("E", false)])) == ["qsIt #NA", "qsIt E"]
+}
+
+test "a guess is held only against the rows its fourth slot admits" {
+    let rows: Vec<HandRow> = []
+    for name in ["F", "G"] {
+        let fourth = name.clone()
+        let leader = hand_row(["qsIt", "#EDGE", "qsMay", "C", "D", fourth.clone(), "qsIt.x"])
+        leader.prospect = true
+        rows.push(leader)
+        let follower = hand_row(["qsMay", "qsIt.x", "C", "D", fourth.clone(), "#NA", "qsMay.$fourth"])
+        follower.joins = fourth == "F"
+        rows.push(follower)
+    }
+    let g = Grain.of(product_of(mini_index(), rows))
+    assert !g.deep[row_named(g, "qsIt #EDGE qsMay C D F").to_u64()].joint() && g.deep[row_named(g, "qsIt #EDGE qsMay C D G").to_u64()].joint()
+}
+
+test "a class is named by its members alone, in the order they are listed" {
+    assert class_label(["qsMay", "qsPea"]) == class_label(["qsMay", "qsPea"])
+    assert class_label(["qsMay", "qsPea"]) != class_label(["qsPea", "qsMay"])
+    // The members are joined by tabs, so where one name ends counts.
+    assert class_label(["ab", "c"]) != class_label(["a", "bc"])
+    let name = class_label(["qsMay", "qsPea"])
+    assert name.len() == CLASS_PREFIX.len() + 12 && name.starts_with(CLASS_PREFIX) && name == "#C1310447ae2a6"
+}
+
+test "a row's pieces are put back from its packed form" {
+    for joint in [false, true] {
+        let row = DeepRow.new(0x7FFF_FFFE, 3, 4, joint)
+        assert row.class_row() == 0x7FFF_FFFE && row.joint() == joint && row.right3 == 3 && row.right4 == 4
+    }
+}

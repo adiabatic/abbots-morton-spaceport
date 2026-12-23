@@ -1,0 +1,414 @@
+// The keyed merge of one configuration's previous windows rows, which are held as a base and segments in the format of `engine/pipeline/row_delta.py`, into one stream of live rows in key order. A table build merges its own rows against that stream and writes only the rows that differ; the shipped-order walk reads the stream as it reads a whole payload.
+//
+// The parts arrive decompressed, each on a pipe or file of its own, with their header lines stripped. A base's rows are window rows, one a line. A segment's rows are `+`, a tab and a window row for an upsert, and `-`, a tab and the six key fields for a tombstone. A row's key is its first six fields. Every part holds at most one row a key, in strictly ascending key order, and at each key the row of the latest part that has one is live unless it is a tombstone. A part whose keys do not ascend, or whose rows are not the count its head lists, is refused by name.
+//
+// A part is read once, front to back, through a buffer of `READ_BYTES` that grows only for a line longer than it, so a merge holds one buffer a part whatever the parts' sizes.
+namespace ams_kernel
+
+/// A segment row's first byte for an upsert.
+pub const UPSERT: u8 = '+'
+
+/// A segment row's first byte for a tombstone.
+pub const TOMBSTONE: u8 = '-'
+
+/// The buffer a line source reads through.
+priv const READ_BYTES: u64 = 262_144
+
+/// How many leading fields of a window row key it.
+priv const ROW_KEY_FIELDS: u64 = 6
+
+priv const NOT_TEXT: str = "stream did not contain valid UTF-8"
+
+/// One part as a command line names it: the path it is read from and the rows its head lists.
+@derive(std.Eq)
+pub struct PriorPart {
+    pub path: str,
+    pub rows: u64,
+}
+
+/// A merge that cannot go on, with the part it is about in the message.
+pub struct MergeError { pub message: str }
+
+/// Parses a part list, `<path>:<rows>` items joined by commas, or answers None for any other spelling.
+pub fn parse_parts(list: str) -> Option<Vec<PriorPart>> {
+    let out: Vec<PriorPart> = []
+    for item in list.split(",") {
+        let colon = item.len()
+        while colon > 0 && item.byte(colon - 1) != ':' { colon -= 1 }
+        if colon < 2 { return .None }
+        let .Some(rows) = parse_count(item[colon..]) else { return .None }
+        out.push(PriorPart { path: item[..colon - 1].clone(), rows })
+    }
+    .Some(out)
+}
+
+/// The files the parts of a merge are read from, each by the number it was opened as. The caller closes them.
+pub linear struct Ports { priv files: Vec<std.os.Fd> }
+
+pub fn Ports.new() -> Ports { Ports { files: Vec.new_linear() } }
+
+/// Opens a file to read and answers its number.
+pub fn Ports.open(mut p: Ports, path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    p.files.push_linear(move file)
+    p.files.len_linear() - 1
+}
+
+/// Opens a file to write, empty, and answers its number.
+pub fn Ports.create(mut p: Ports, path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o666)?
+    p.files.push_linear(move file)
+    p.files.len_linear() - 1
+}
+
+pub fn Ports.write(p: Ports, port: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_all(p.files.view_linear()[port], bytes)? }
+
+pub fn Ports.close(move p: Ports) needs { std.sys.Fs } {
+    let Ports { files } = move p
+    files.drain_with { move file => std.sys.Fs.close_quiet(move file) }
+}
+
+/// The number that stands for standard input.
+priv const STDIN_PORT: u64 = 0xFFFF_FFFF
+
+/// The number of a source that holds all it will ever yield.
+priv const NO_PORT: u64 = 0xFFFF_FFFE
+
+/// The lines of one file. The buffer keeps the current line and the one before it, side by side.
+pub struct LineSource {
+    priv port: u64,
+    priv held: std.bytes.Bytes,
+    priv previous: u64,
+    priv start: u64,
+    priv end: u64,
+    /// Every line that ends at or before this place in the buffer is UTF-8.
+    priv checked: u64,
+    priv ended: bool,
+}
+
+/// The lines of an opened file.
+pub fn LineSource.of_port(port: u64) -> LineSource {
+    LineSource { port, held: std.bytes.Bytes.with_capacity(READ_BYTES), previous: 0, start: 0, end: 0, checked: 0, ended: false }
+}
+
+pub fn LineSource.of_stdin() -> LineSource { LineSource.of_port(STDIN_PORT) }
+
+/// The lines of a text.
+pub fn LineSource.of_text(text: [u8]) -> LineSource {
+    let source = LineSource.of_port(NO_PORT)
+    source.held.push_bytes(text)
+    source.check()
+    source.ended = true
+    source
+}
+
+/// Moves to the next line and answers whether there is one.
+pub fn LineSource.advance(mut s: LineSource, ports: Ports) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    s.previous = s.start
+    s.start = s.end
+    let from = s.end
+    loop {
+        let length = s.held.len()
+        let at = std.bytes.find_byte(s.held, from, length, '\n')
+        if at < length {
+            s.end = at + 1
+            return true
+        }
+        if s.ended {
+            s.end = length
+            return length > s.start
+        }
+        let unread = length - s.start
+        s.refill(ports)?
+        from = s.start + unread
+        continue
+    }
+}
+
+/// Drops what lies before the previous line and reads once more from the file.
+priv fn LineSource.refill(mut s: LineSource, ports: Ports) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let gone = s.previous
+    let kept = s.held.len() - gone
+    if s.held.cap() > 2 * READ_BYTES && kept < READ_BYTES / 2 {
+        let fresh = std.bytes.Bytes.with_capacity(READ_BYTES)
+        fresh.push_bytes(s.held.view_range(gone, gone + kept))
+        s.held = move fresh
+    } else {
+        s.held.consume(gone)
+    }
+    s.previous = 0
+    s.start -= gone
+    s.end = s.start
+    s.checked = if s.checked > gone { s.checked - gone } else { 0 }
+    if s.held.cap() - s.held.len() < READ_BYTES / 4 { s.held.reserve(std.num.max(s.held.len(), READ_BYTES)) }
+    let room = s.held.cap() - s.held.len()
+    let count = if s.port == STDIN_PORT { std.sys.Stdio.read_in_max(mut s.held, room)? } else { std.sys.Fs.read_some_max(ports.files.view_linear()[s.port], mut s.held, room)? }
+    if count == 0 { s.ended = true }
+    s.check()
+}
+
+/// Moves `checked` as far as the buffer is UTF-8: past all of it, or to the start of the line that holds the first fault, which may be a character whose end is still to be read.
+priv fn LineSource.check(mut s: LineSource) {
+    let from = s.checked
+    let to = s.held.len()
+    let whole = try { std.bytes.validate_utf8(s.held.view_range(from, to))?; true } catch {
+        std.Malformed { at } => { to = from + at; false },
+    }
+    if !whole { while to > from && s.held.byte(to - 1) != '\n' { to -= 1 } }
+    s.checked = to
+}
+
+/// The current line, its end included.
+pub fn LineSource.line(s: LineSource) -> [u8] from { s } { s.held.view_range(s.start, s.end) }
+
+/// The line before the current one.
+pub fn LineSource.previous_line(s: LineSource) -> [u8] from { s } { s.held.view_range(s.previous, s.start) }
+
+/// Whether the current line is UTF-8.
+pub fn LineSource.is_text(s: LineSource) -> bool { s.end <= s.checked }
+
+/// Whether the line before the current one is UTF-8.
+priv fn LineSource.previous_is_text(s: LineSource) -> bool { s.start <= s.checked }
+
+/// Compares two keys field by field: at the first byte where they differ, the key whose field ends there, at a tab or at the key's end, is the lesser, and otherwise the bytes decide. That is the order of the fields as a list of strings.
+pub fn compare_keys(left: [u8], right: [u8]) -> Ordering {
+    let common = std.bytes.common_prefix_len(left, right)
+    if common == left.len() { return if common == right.len() { .Equal } else { .Less } }
+    if common == right.len() { return .Greater }
+    let here = left[common]
+    let there = right[common]
+    if here == '\t' { return .Less }
+    if there == '\t' { return .Greater }
+    here.cmp(there)
+}
+
+/// The length of a window row's key, or None for a row with fewer than seven fields.
+priv fn key_length(row: [u8]) -> Option<u64> {
+    let tabs: u64 = 0
+    for at in 0..row.len() {
+        if row[at] != '\t' { continue }
+        tabs += 1
+        if tabs == ROW_KEY_FIELDS { return .Some(at) }
+    }
+    .None
+}
+
+/// A key as a refusal writes it: its fields joined by a comma and a space.
+priv fn key_in_words(key: [u8]) -> str { std.text.from_utf8_lossy(key).replace("\t", ", ") }
+
+/// One part's rows as the merge reads them: the lines, and how many of them it has read against how many its head lists.
+priv struct MergePart {
+    label: str,
+    source: LineSource,
+    segment: bool,
+    rows: u64,
+    read: u64,
+    /// The length of the current row's key, and of the one before it.
+    key: u64,
+    previous_key: u64,
+    done: bool,
+}
+
+priv fn MergePart.new(label: str, move source: LineSource, rows: u64, segment: bool) -> MergePart {
+    MergePart { label: label.clone(), source: move source, segment, rows, read: 0, key: 0, previous_key: 0, done: false }
+}
+
+/// Where a row starts in its line: a segment's follows its mark and a tab.
+priv fn MergePart.skip(p: MergePart) -> u64 { if p.segment { 2 } else { 0 } }
+
+priv fn MergePart.key_view(p: MergePart) -> [u8] from { p } {
+    let from = p.source.start + p.skip()
+    p.source.held.view_range(from, from + p.key)
+}
+
+priv fn MergePart.previous_key_view(p: MergePart) -> [u8] from { p } {
+    let from = p.source.previous + p.skip()
+    p.source.held.view_range(from, from + p.previous_key)
+}
+
+/// The window row the part held before it last moved, its line end included.
+priv fn MergePart.previous_row(p: MergePart) -> [u8] from { p } { p.source.held.view_range(p.source.previous + p.skip(), p.source.start) }
+
+priv fn MergePart.is_upsert(p: MergePart) -> bool { !p.segment || p.source.held.byte(p.source.start) == UPSERT }
+
+/// The length of the current line's key, or None for a line that is no row of this part.
+priv fn MergePart.read_key(p: MergePart) -> Option<u64> {
+    let line = p.source.line()
+    if !p.segment { return key_length(line) }
+    if line.len() < 3 || line[1] != '\t' { return .None }
+    if line[0] == UPSERT { return key_length(line[2..]) }
+    if line[0] != TOMBSTONE { return .None }
+    let body = line[2..line.len() - 1]
+    if std.bytes.count_byte(body, '\t') == ROW_KEY_FIELDS - 1 { .Some(body.len()) } else { .None }
+}
+
+/// Reads the next row, checking that it is one, that its key follows the previous row's, and that the part holds no more rows than its head lists; at the end, that it held exactly that many.
+priv fn MergePart.advance(mut p: MergePart, ports: Ports) needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    p.previous_key = p.key
+    let more = p.source.advance(ports) catch { std.sys.IoError { kind, .. } => fail MergeError { message: "${p.label}: ${io_text(kind)}" } }
+    if !more {
+        if p.read != p.rows { fail MergeError { message: "${p.label} ends after ${p.read} rows where its head lists ${p.rows}" } }
+        p.done = true
+        return
+    }
+    p.read += 1
+    if p.read > p.rows { fail MergeError { message: "${p.label} holds more than the ${p.rows} rows its head lists" } }
+    if p.source.held.byte(p.source.end - 1) != '\n' { fail MergeError { message: "${p.label}: row ${p.read} has no line end" } }
+    let .Some(key) = p.read_key() else {
+        let what = if p.segment { "segment row" } else { "window row" }
+        fail MergeError { message: "${p.label}: row ${p.read} is not a $what: ${debug_str(std.text.from_utf8_lossy(p.source.line()))}" }
+    }
+    p.key = key
+    if p.read > 1 && compare_keys(p.previous_key_view(), p.key_view()) != .Less {
+        fail MergeError { message: "${p.label} is out of key order: row ${p.read} (${key_in_words(p.key_view())}) does not follow (${key_in_words(p.previous_key_view())})" }
+    }
+}
+
+/// A part to merge: its lines and the rows its head lists.
+pub struct PartRows {
+    pub source: LineSource,
+    pub rows: u64,
+}
+
+priv const NO_PART: u64 = 0xFFFF_FFFF
+
+/// A base and its segments merged by key into the live rows, in key order. The base is compared with the least key among the segments' current rows, which is found again only when a segment moves, so a base row costs one comparison however many segments there are.
+pub struct KeyedMerge {
+    priv base: MergePart,
+    priv segments: Vec<MergePart>,
+    /// The segment with the least current key, `NO_PART` once every segment has ended.
+    priv least: u64,
+    priv stale: bool,
+    priv key: std.bytes.Bytes,
+    /// Whether the row yielded last is UTF-8.
+    priv textual: bool,
+}
+
+/// Merges a base and its segments, oldest first. Each part's first row is read here, so a part that is empty against a count above zero is refused before anything is merged. `name` starts each part's label in a refusal.
+pub fn KeyedMerge.new(name: str, move base: PartRows, move segments: Vec<PartRows>, ports: Ports) -> KeyedMerge needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    let PartRows { source, rows } = move base
+    let parts: Vec<MergePart> = []
+    for part in move segments {
+        let PartRows { source: lines, rows: count } = move part
+        parts.push(MergePart.new("$name: segment ${parts.len() + 1}", move lines, count, true))
+    }
+    KeyedMerge.of_parts(MergePart.new("$name: the base", move source, rows, false), move parts, ports)?
+}
+
+/// Opens every part named, the base first and then each segment in order, and merges them. A part's path is in its label.
+pub fn KeyedMerge.open(name: str, parts: [PriorPart], mut ports: Ports) -> KeyedMerge needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    if parts.is_empty() { fail MergeError { message: "$name: a merge needs a base" } }
+    let base = MergePart.open(name, "the base", parts[0], false, mut ports)?
+    let segments: Vec<MergePart> = []
+    for at in 1..parts.len() { segments.push(MergePart.open(name, "segment $at", parts[at], true, mut ports)?) }
+    KeyedMerge.of_parts(move base, move segments, ports)?
+}
+
+priv fn MergePart.open(name: str, what: str, part: PriorPart, segment: bool, mut ports: Ports) -> MergePart needs { std.sys.Fs } fails { MergeError } {
+    let port = ports.open(part.path) catch { std.sys.IoError { kind, .. } => fail MergeError { message: "$name: ${part.path}: ${io_text(kind)}" } }
+    MergePart.new("$name: $what (${part.path})", LineSource.of_port(port), part.rows, segment)
+}
+
+priv fn KeyedMerge.of_parts(move base: MergePart, move segments: Vec<MergePart>, ports: Ports) -> KeyedMerge needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    let merge = KeyedMerge { base: move base, segments: move segments, least: NO_PART, stale: true, key: std.bytes.Bytes.new(), textual: true }
+    merge.base.advance(ports)?
+    for at in 0..merge.segments.len() { merge.segments[at].advance(ports)? }
+    merge
+}
+
+/// Writes the next live row, with its line end, into `out` in place of what it held, and answers whether there was one.
+pub fn KeyedMerge.next_into(mut m: KeyedMerge, ports: Ports, mut out: std.bytes.Bytes) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    loop {
+        if m.stale {
+            m.least = m.least_segment()
+            m.stale = false
+        }
+        if m.base.done && m.least == NO_PART { return false }
+        let order: Ordering = if m.least == NO_PART { .Less } else if m.base.done { .Greater } else { compare_keys(m.base.key_view(), m.segments[m.least].key_view()) }
+        if order == .Less {
+            m.base.advance(ports)?
+            out.clear()
+            out.push_bytes(m.base.previous_row())
+            m.textual = m.base.source.previous_is_text()
+            return true
+        }
+        let winner = m.least
+        let upsert = m.segments[winner].is_upsert()
+        m.key.clear()
+        m.key.push_bytes(m.segments[winner].key_view())
+        for at in 0..m.segments.len() {
+            if !m.segments[at].done && std.bytes.eq(m.segments[at].key_view(), m.key) { m.segments[at].advance(ports)? }
+        }
+        m.stale = true
+        if order == .Equal { m.base.advance(ports)? }
+        if upsert {
+            out.clear()
+            out.push_bytes(m.segments[winner].previous_row())
+            m.textual = m.segments[winner].source.previous_is_text()
+            return true
+        }
+        continue
+    }
+}
+
+/// The segment whose current row has the least key, the latest of them when several share it.
+priv fn KeyedMerge.least_segment(m: KeyedMerge) -> u64 {
+    let least = NO_PART
+    for at in 0..m.segments.len() {
+        if m.segments[at].done { continue }
+        if least == NO_PART || compare_keys(m.segments[at].key_view(), m.segments[least].key_view()) != .Greater { least = at }
+    }
+    least
+}
+
+/// A windows payload as a reader takes it, a line at a time: one whole file, or a base and its segments merged as they are read, which yields the base's own head line and column line as they stand and then the live rows. A reader cannot tell the two apart.
+pub struct Payload {
+    /// The whole file, for a payload that is one.
+    priv whole: LineSource,
+    /// The merge of the parts, none for a whole file.
+    priv merge: Vec<KeyedMerge>,
+    /// What is left to yield of the base's two header lines.
+    priv header: std.bytes.Bytes,
+}
+
+pub fn Payload.of_file(move whole: LineSource) -> Payload { Payload { whole: move whole, merge: [], header: std.bytes.Bytes.new() } }
+
+/// Reads the head line and the column line from the base, then merges the rest of it, `rows` rows, with the segments.
+pub fn Payload.of_parts(name: str, move base: PartRows, move segments: Vec<PartRows>, ports: Ports) -> Payload needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    let header = std.bytes.Bytes.new()
+    for _ in 0..2 {
+        let more = base.source.advance(ports) catch { std.sys.IoError { kind, .. } => fail MergeError { message: "$name: the base: ${io_text(kind)}" } }
+        if more { header.push_bytes(base.source.line()) }
+    }
+    let merge = KeyedMerge.new(name, move base, move segments, ports)?
+    Payload { whole: LineSource.of_text(""), merge: [move merge], header: move header }
+}
+
+/// Writes the next line, with its line end if it has one, into `out` in place of what it held, and answers whether there was one.
+pub fn Payload.next_line(mut p: Payload, ports: Ports, mut out: std.bytes.Bytes) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    if p.merge.is_empty() {
+        let more = p.whole.advance(ports) catch { std.sys.IoError { kind, .. } => fail MergeError { message: io_text(kind) } }
+        if !more { return false }
+        if !p.whole.is_text() { fail MergeError { message: NOT_TEXT } }
+        out.clear()
+        out.push_bytes(p.whole.line())
+        return true
+    }
+    if p.header.is_empty() {
+        let more = p.merge[0].next_into(ports, mut out)?
+        if more && !p.merge[0].textual { fail MergeError { message: NOT_TEXT } }
+        return more
+    }
+    let length = p.header.len()
+    let end = std.num.min(std.bytes.find_byte(p.header, 0, length, '\n') + 1, length)
+    out.clear()
+    out.push_bytes(p.header.view_range(0, end))
+    if end == length { p.header = std.bytes.Bytes.new() } else { p.header.consume(end) }
+    // A header cut short runs on into the first merged row, as the bytes of one file would.
+    if out.byte(out.len() - 1) != '\n' {
+        let row = std.bytes.Bytes.new()
+        if p.merge[0].next_into(ports, mut row)? { out.push_bytes(row) }
+    }
+    if !std.bytes.is_valid_utf8(out) { fail MergeError { message: NOT_TEXT } }
+    true
+}

@@ -1,0 +1,567 @@
+// The outgoing check over one small spec. ·Pea exits at the x-height. ·Tea, the trailing component, enters at the x-height and exits as a test says. ·May enters at the baseline, ·It at the baseline and the x-height. The ligature `qsPea_qsTea` has the stances and the policy a test gives it. The check's tokens are these five in this order and the four boundaries, so there are 81 pairs of them, and four cases to a window.
+namespace ams_kernel
+
+priv const TOKEN_TEXTS: [str; 9] = ["qsPea", "qsTea", "qsMay", "qsIt", "qsPea_qsTea", "edge", "space", "zwnj", "namer-dot"]
+
+priv const JOINED: str = r#"{"ligature":"qsPea_qsTea","stance":"joined","source":null,"exceptions":[],"replacements":{}}"#
+priv const WIDE: str = r#"{"ligature":"qsPea_qsTea","stance":"wide","source":null,"exceptions":[],"replacements":{}}"#
+priv const CLEAN_ONCE: str = r#"{"mappings":1,"windows":324}"#
+
+/// The spec, from ·Tea's stances and policy and the ligature's.
+priv fn outgoing_spec(tea: [(str, str)], tea_policy: str, stances: [(str, str)], policy: str) -> str {
+    let low = row_json("baseline", [])
+    let high = row_json("x-height", [])
+    let text = dump_json([
+        rune_json("qsPea", [stance_json("stroke", [("exits", mapping([high.clone()]))], [])], []),
+        rune_json("qsTea", tea, [("policy", tea_policy.clone())]),
+        rune_json("qsMay", [stance_json("bare", [("entries", mapping([low.clone()]))], [])], []),
+        rune_json("qsIt", [stance_json("both", [("entries", mapping([low.clone(), high.clone()]))], [])], []),
+        rune_json("qsPea_qsTea", stances, [("sequence", r#"["qsPea","qsTea"]"#), ("policy", policy.clone())]),
+    ], false, [("qsPea_qsTea", r#"{"codepoint":null,"sequence":["qsPea","qsTea"]}"#)])
+    text.replace(r#""predicate_classes":{}"#, r#""predicate_classes":{"shared":["qsPea","qsTea"]}"#)
+}
+
+priv fn exits_at(heights: [str]) -> str {
+    let rows: Vec<(str, str)> = []
+    for height in heights { rows.push(row_json(height, [])) }
+    mapping(rows)
+}
+
+/// ·Tea's one stance, `hook`, with these exits and unlocks.
+priv fn hook(exits: str, unlocks: str) -> (str, str) {
+    stance_json("hook", [("entries", exits_at(["x-height"])), ("exits", exits.clone()), ("unlocks", unlocks.clone())], [])
+}
+
+priv fn plain_hook() -> (str, str) { hook(exits_at(["baseline"]), "[]") }
+
+/// A stance of the ligature that exits at the baseline.
+priv fn low_stance(name: str) -> (str, str) { stance_json(name, [("exits", exits_at(["baseline"]))], []) }
+
+priv fn plain_policy() -> str { policy_json([]) }
+
+/// A `when:` with a letter to the right and maybe more.
+priv fn before(family: str, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("right", condition_json([("family", name_list([family.clone()]))]))]
+    for item in given { all.push(item.clone()) }
+    when_json(all)
+}
+
+/// A `when:` with one class to the right.
+priv fn before_class(class: str) -> str { when_json([("right", condition_json([("klass", name_list([class.clone()]))]))]) }
+
+/// A record of a kind with a `when:` and these fields.
+priv fn made(kind: str, when: str, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("kind", json_str(kind)), ("when", when.clone())]
+    for item in given { all.push(item.clone()) }
+    record_json(all)
+}
+
+priv fn no_low_exit(when: str, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("exit", "\"baseline\"")]
+    for item in given { all.push(item.clone()) }
+    made("refuse", when, all)
+}
+
+/// An absolute prefer of one exit over another.
+priv fn favors(cell: str, over: str, when: str, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("cell", mapping([("exit", json_str(cell))])), ("over", mapping([("exit", json_str(over))])), ("mode", "\"absolute\"")]
+    for item in given { all.push(item.clone()) }
+    made("prefer", when, all)
+}
+
+/// An unlock row under `ss03`, with the entry, the exit, the pairing and the `when:` as given.
+priv fn unlock_json(entry: str, exit: str, pairing: str, when: str) -> str {
+    mapping([
+        ("feature", "\"ss03\""), ("entry", entry.clone()), ("exit", exit.clone()), ("pairing", pairing.clone()), ("when", when.clone()), ("why", "null"),
+        ("provenance", "null"),
+    ])
+}
+
+priv fn low_unlock(when: str) -> str { unlock_json("null", "\"baseline\"", "null", when) }
+
+priv fn list_of(items: [str]) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push(items[i])
+    }
+    out.push("]")
+    out
+}
+
+priv fn check_of(index: Index, configs: [str], mappings: [str]) -> OutgoingCheck fails { OutgoingError } {
+    let text = mapping([("format", json_str(OUTGOING_REQUEST_FORMAT)), ("configs", name_list(configs)), ("mappings", list_of(mappings))])
+    let request = parse_outgoing_request(text) catch { IngestError { message } => fail OutgoingError { message } }
+    let .Some(read) = config_requests(configs.to_vec()) else { fail OutgoingError { message: "a configuration does not parse" } }
+    OutgoingCheck.new(index, request, move read)?
+}
+
+/// The answer line at one, two and five threads, which has to be one line, or the message of a run that cannot go on.
+priv fn answer_with(spec: str, configs: [str], mappings: [str], answers: Option<str>) -> str needs { std.tasks.Tasks } {
+    let index = index_of_dump(spec)
+    let check = check_of(index, configs, mappings) catch { OutgoingError { message } => return message }
+    let lines: Vec<str> = []
+    for workers in [1u64, 2, 5] {
+        let canned: Option<CannedAnswers> = .None
+        if answers is .Some(text) {
+            let read = parse_outgoing_answers(text) catch { IngestError { message } => return message }
+            canned = .Some(move read)
+        }
+        let modes = PLAIN_MODES
+        modes.trace_memo = true
+        let tried = try check.run(index, canned, modes, workers)
+        lines.push(match tried {
+            .Ok(verdict) => check.answer_line(index, verdict),
+            .Err(error) => error.message.clone(),
+        })
+    }
+    assert lines[1] == lines[0] && lines[2] == lines[0]
+    lines[0].clone()
+}
+
+priv fn answer(spec: str, configs: [str], mappings: [str]) -> str needs { std.tasks.Tasks } { answer_with(spec, configs, mappings, .None) }
+
+/// Where a case falls, as the answer line opens. The source is always ·Tea's `hook`.
+priv fn located(stance: str, config: str, left: str, right: [str]) -> str {
+    let out = r#"{"ligature":"qsPea_qsTea","stance":"#
+    push_json_str(mut out, stance)
+    out.push(r#","source":"qsTea","source_stance":"hook","config":"#)
+    push_json_str(mut out, config)
+    out.push(r#","left":"#)
+    push_json_str(mut out, left)
+    out.push(r#","right":"#)
+    out.push(name_list(right))
+    out
+}
+
+/// A mismatch's line, where the junctions are given as JSON.
+priv fn mismatch_line(place: str, expected: str, actual: str) -> str {
+    let out = "{\"mismatch\":"
+    out.push(place)
+    out.push(",\"expected\":")
+    out.push(expected)
+    out.push(",\"actual\":")
+    out.push(actual)
+    out.push("}}")
+    out
+}
+
+priv fn refusal_line(place: str, projection: str, bucket: str, message: str) -> str {
+    let out = "{\"refusal\":"
+    out.push(place)
+    out.push(",\"projection\":")
+    push_json_str(mut out, projection)
+    out.push(",\"bucket\":")
+    push_json_str(mut out, bucket)
+    out.push(",\"message\":")
+    push_json_str(mut out, message)
+    out.push("}}")
+    out
+}
+
+/// A projection of a request's first mapping, parsed from its dump.
+priv fn projection_of(spec: str, declared: str, projection: u64) -> Index {
+    let index = index_of_dump(spec)
+    let check = check_of(index, ["default"], [declared.clone()]) catch { OutgoingError { message } => {
+        dbg(message.clone())
+        assert false
+    } }
+    index_of_dump(projection_text(check, index, 0, projection))
+}
+
+/// The ligature's own rune in a projection, which is the last.
+priv fn formed(index: Index) -> view Rune from { index } { index.spec.root.runes[4].1 }
+
+/// The ids of a rune's records of one kind, joined by spaces.
+priv fn record_ids(index: Index, kind: RecordKind) -> str {
+    let out = ""
+    for record in formed(index).policy.list(kind) {
+        if !out.is_empty() { out.push(" ") }
+        if record.id is .Some(id) { out.push(index.resolve(id)) }
+    }
+    out
+}
+
+priv fn names_of(index: Index, syms: [Sym]) -> str {
+    let out = ""
+    for sym in syms {
+        if !out.is_empty() { out.push(" ") }
+        out.push(index.resolve(sym))
+    }
+    out
+}
+
+/// The groups of the ligature, each as its name, an equals sign and its members.
+priv fn groups_of(index: Index) -> str {
+    let out = ""
+    for group in formed(index).policy.groups {
+        if !out.is_empty() { out.push("; ") }
+        out.push(index.resolve(group.0))
+        out.push("=")
+        out.push(names_of(index, group.1))
+    }
+    out
+}
+
+test "the windows are every pair of tokens and then each record's right chains" {
+    let last = condition_json([("family", name_list(["qsMay", "qsIt"]))])
+    let chain = condition_json([
+        ("family", name_list(["qsMay"])), ("then", condition_json([("family", name_list(["qsPea"])), ("then", last)])),
+        ("except_", list_of([condition_json([("family", name_list(["qsIt"])), ("then", condition_json([("is_token", "\"space\"")]))])])),
+    ])
+    let boundary = condition_json([("family", name_list(["qsMay"])), ("then", condition_json([("is_token", "\"boundary\"")]))])
+    let when = when_json([("right", chain)])
+    let tea = policy_json([("prefer", list_of([favors("none", "baseline", when, [])]))])
+    let own = policy_json([("refuse", list_of([no_low_exit(when_json([("right", boundary)]), []), no_low_exit(when, [])]))])
+    let index = index_of_dump(outgoing_spec([plain_hook()], tea, [low_stance("joined")], own))
+    let windows = right_windows(index)?
+    let spelled: Vec<str> = []
+    for window in windows {
+        let spelling = ""
+        for slot in 0u32..4 {
+            if slot > 0 { spelling.push(" ") }
+            spelling.push(TOKEN_TEXTS[((window >> (slot * 8)) & 0xFF).to_u64()])
+        }
+        spelled.push(spelling)
+    }
+    assert spelled.len() == 95
+    assert spelled[0] == "qsPea qsPea edge edge" && spelled[1] == "qsPea qsTea edge edge"
+    assert spelled[9] == "qsTea qsPea edge edge" && spelled[80] == "namer-dot namer-dot edge edge"
+    let deep: Vec<str> = []
+    for i in 81..95 { deep.push(spelled[i].clone()) }
+    // A chain of two stands only behind its rune, one of three both ways, and the ligature's second record adds only the windows ·Tea's has not given. One of them is a pair over again.
+    assert deep == [
+        "qsTea qsMay qsPea edge", "qsMay qsPea qsMay edge", "qsTea qsMay qsPea qsMay", "qsMay qsPea qsIt edge", "qsTea qsMay qsPea qsIt", "qsTea qsIt space edge",
+        "qsPea_qsTea qsMay edge edge", "qsPea_qsTea qsMay space edge", "qsPea_qsTea qsMay zwnj edge", "qsPea_qsTea qsMay namer-dot edge", "qsPea_qsTea qsMay qsPea edge",
+        "qsPea_qsTea qsMay qsPea qsMay", "qsPea_qsTea qsMay qsPea qsIt", "qsPea_qsTea qsIt space edge",
+    ]
+}
+
+test "a condition draws its slot from its families, its classes or its boundaries" {
+    let conditions = [
+        condition_json([("family", name_list(["qsIt", "qsPea"]))]), condition_json([("klass", name_list(["mine"]))]), condition_json([("klass", name_list(["shared"]))]),
+        condition_json([("is_token", "\"boundary\"")]), condition_json([("is_token", "\"zwnj\"")]), condition_json([("stance", name_list(["bare"]))]),
+        condition_json([("family", name_list(["qsDay"]))]),
+    ]
+    let refusals: Vec<str> = []
+    for right in conditions { refusals.push(made("refuse", when_json([("right", right.clone())]), [])) }
+    let groups = mapping([("shared", name_list(["qsIt"])), ("mine", name_list(["qsMay", "qsPea"]))])
+    let index = index_of_dump(outgoing_spec([plain_hook()], policy_json([("refuse", list_of(refusals)), ("groups", groups)]), [low_stance("joined")], plain_policy()))
+    let drawn: Vec<str> = []
+    // ·Tea's own `shared` hides the registry's, which ·It reads.
+    for asked in [(1u64, 0u64), (1, 1), (1, 2), (3, 2), (1, 3), (1, 4), (1, 5), (1, 6)] {
+        let rune: view Rune = index.spec.root.runes[asked.0].1
+        let out = ""
+        if index.spec.root.runes[1].1.policy.refuse[asked.1].when.right is .Some(right) {
+            let tokens = condition_tokens(index, rune, right)
+            for at in 0u32..9 {
+                if !tokens.has(at) { continue }
+                if !out.is_empty() { out.push(" ") }
+                out.push(TOKEN_TEXTS[at.to_u64()])
+            }
+        }
+        drawn.push(out)
+    }
+    assert drawn == ["qsPea qsIt", "qsPea qsMay", "qsIt", "qsPea qsTea", "edge space zwnj namer-dot", "zwnj", "qsPea qsTea qsMay qsIt qsPea_qsTea edge space zwnj namer-dot", ""]
+}
+
+test "the actual projection is the stance alone with the records that can apply to it" {
+    let may = before("qsMay", [])
+    let refusals = list_of([no_low_exit(may, [("id", "\"plain\"")]), no_low_exit(may, [("id", "\"mine\""), ("stance", "\"joined\"")]), no_low_exit(may, [("id", "\"other\""), ("stance", "\"wide\"")])])
+    let bare = when_json([])
+    let prefers = list_of([
+        made("prefer", bare, [("id", "\"cell-other\""), ("cell", r#"{"stance":"wide"}"#)]),
+        made("prefer", bare, [("id", "\"over-mine\""), ("cell", r#"{"exit":"none"}"#), ("over", r#"{"stance":"joined","exit":"baseline"}"#)]),
+        made("prefer", bare, [("id", "\"pick-other\""), ("cell", r#"{"exit":"none"}"#), ("pick", r#"{"stance":"wide"}"#)]),
+    ])
+    let own = policy_json([("order", name_list(["wide", "joined"])), ("refuse", refusals), ("prefer", prefers), ("groups", mapping([("followers", name_list(["qsMay"]))]))])
+    let needy = [("exits", exits_at(["baseline"])), ("require", name_list(["entry", "exit"]))]
+    let spec = outgoing_spec([plain_hook()], plain_policy(), [stance_json("joined", needy, []), stance_json("wide", needy, [])], own)
+    let index = projection_of(spec, JOINED, 0)
+    let rune = formed(index)
+    assert rune.stances.len() == 1 && index.resolve(rune.stances[0].0) == "joined"
+    assert names_of(index, rune.stances[0].1.surface.require) == "exit"
+    assert names_of(index, rune.policy.order) == "joined"
+    assert record_ids(index, .Refuse) == "plain mine"
+    assert record_ids(index, .Prefer) == "over-mine"
+    assert groups_of(index) == "followers=qsMay"
+    assert index.spec.root.runes[1].1.stances.len() == 1
+}
+
+test "the expected projection carries the source's outgoing stroke" {
+    let followers = before_class("followers")
+    let scoped = mapping([row_json("baseline", [("scope", list_of([condition_json([("klass", name_list(["followers"]))])]))])])
+    let after_may = when_json([("left", condition_json([("family", name_list(["qsMay"]))]))])
+    let unlocks = list_of([low_unlock(followers), unlock_json("\"x-height\"", "\"baseline\"", "null", "null"), low_unlock(after_may), low_unlock("null")])
+    let tea = policy_json([
+        ("refuse", list_of([
+            no_low_exit(followers, [("id", "\"vetoed\"")]), made("refuse", when_json([]), [("id", "\"incoming\""), ("entry", "\"x-height\"")]),
+            made("refuse", followers, [("id", "\"elsewhere\""), ("exit", "\"top\"")]),
+        ])),
+        ("prefer", list_of([favors("none", "baseline", before("qsMay", []), [("id", "\"yields\"")]), favors("none", "baseline", before("qsMay", [("word", "\"medial\"")]), [("id", "\"worded\"")])])),
+        ("extend", list_of([made("extend", when_json([]), [("id", "\"longer\""), ("exit", "\"baseline\""), ("by", "1")])])), ("groups", mapping([("followers", name_list(["qsMay"]))])),
+    ])
+    let own = policy_json([("refuse", list_of([no_low_exit(before("qsIt", []), [("id", "\"local\"")])])), ("groups", mapping([("followers", name_list(["qsIt"]))]))])
+    let joined = stance_json("joined", [("exits", mapping([row_json("baseline", [("x", "3")])])), ("unlocks", list_of([low_unlock("null")]))], [])
+    let index = projection_of(outgoing_spec([hook(scoped, unlocks)], tea, [joined], own), JOINED, 1)
+    let rune = formed(index)
+    let surface: view Surface = rune.stances[0].1.surface
+    // The row stays the ligature's; its scope is the source's.
+    assert surface.exits.len() == 1 && surface.exits[0].1.x == 3
+    assert names_of(index, surface.exits[0].1.scope[0].klass) == "qsTea.followers"
+    assert groups_of(index) == "followers=qsIt; qsTea.followers=qsMay"
+    // The source's plain unlock repeats the ligature's, and two of its unlocks bear on the left.
+    assert surface.unlocks.len() == 2
+    if surface.unlocks[1].when is .Some(when) { if when.right is .Some(right) { assert names_of(index, right.klass) == "qsTea.followers" } else { assert false } } else { assert false }
+    assert record_ids(index, .Refuse) == "vetoed" && record_ids(index, .Prefer) == "yields" && record_ids(index, .Extend) == "longer"
+    for kind in RECORD_KINDS { for record in rune.policy.list(kind) { assert record.stance == .Some(rune.stances[0].0) } }
+    assert names_of(index, rune.policy.order) == "joined"
+}
+
+test "an exception drops what it names and a replacement stands in for its record" {
+    let tea = policy_json([("refuse", list_of([no_low_exit(before("qsMay", []), [("id", "\"first\"")]), no_low_exit(before("qsIt", []), [("id", "\"second\"")])]))])
+    let own = policy_json([("refuse", list_of([no_low_exit(before("qsPea", []), [("id", "\"own\"")]), no_low_exit(before("qsTea", []), [("id", "\"stand-in\"")])]))])
+    let rows = mapping([row_json("baseline", []), row_json("x-height", [("x", "7")])])
+    let spec = outgoing_spec([hook(rows, list_of([low_unlock("null")]))], tea, [low_stance("joined")], own)
+    let kept = projection_of(spec, JOINED, 1)
+    let surface: view Surface = formed(kept).stances[0].1.surface
+    assert surface.exits.len() == 2 && surface.exits[0].1.x == 0 && surface.exits[1].1.x == 7 && surface.unlocks.len() == 1
+    assert record_ids(kept, .Refuse) == "first second"
+    let excepted = projection_of(spec, r#"{"ligature":"qsPea_qsTea","stance":"joined","source":null,"exceptions":["surface.exits.x-height","surface.unlocks.ss03.baseline","policy.refuse.first","policy.refuse.second"],"replacements":{"policy.refuse.second":"policy.refuse.stand-in"}}"#, 1)
+    let surface: view Surface = formed(excepted).stances[0].1.surface
+    assert surface.exits.len() == 1 && surface.unlocks.is_empty()
+    assert record_ids(excepted, .Refuse) == "stand-in"
+    assert formed(excepted).policy.refuse[0].stance.is_none()
+}
+
+test "a source class is renamed wherever the expected projection carries it" {
+    let class = condition_json([("klass", name_list(["chained"]))])
+    let excluded = condition_json([("klass", name_list(["excluded"]))])
+    let chained = condition_json([("family", name_list(["qsMay"])), ("klass", name_list(["shared"])), ("then", class), ("except_", list_of([excluded]))])
+    let rows = mapping([row_json("baseline", [("scope", list_of([condition_json([("klass", name_list(["scoped"]))])]))])])
+    let groups = mapping([("chained", name_list(["qsPea"])), ("excluded", name_list(["qsIt"])), ("scoped", name_list(["qsMay"])), ("unlocked", name_list(["qsTea"]))])
+    let tea = policy_json([("refuse", list_of([no_low_exit(when_json([("right", chained)]), [("id", "\"chained\"")])])), ("groups", groups)])
+    let own = policy_json([("groups", mapping([("qsTea.chained", name_list(["qsMay"])), ("own", name_list(["qsIt"]))]))])
+    let spec = outgoing_spec([hook(rows, list_of([low_unlock(before_class("unlocked"))]))], tea, [low_stance("joined")], own)
+    let index = projection_of(spec, r#"{"ligature":"qsPea_qsTea","stance":"joined","source":null,"exceptions":["surface.unlocks.ss03.baseline"],"replacements":{}}"#, 1)
+    assert groups_of(index) == "qsTea.chained=qsPea; own=qsIt; qsTea.scoped=qsMay; qsTea.excluded=qsIt; qsTea.unlocked=qsTea"
+    let rune = formed(index)
+    if rune.policy.refuse[0].when.right is .Some(right) {
+        assert names_of(index, right.klass) == "shared"
+        assert names_of(index, right.then[0].klass) == "qsTea.chained"
+        assert names_of(index, right.except_[0].klass) == "qsTea.excluded"
+    } else { assert false }
+    assert rune.stances[0].1.surface.unlocks.is_empty()
+}
+
+test "the source records that project onto the exit side" {
+    let may = before("qsMay", [])
+    let low = ("exit", "\"baseline\"")
+    let one = ("by", "1")
+    let after_pea = before("qsMay", [("left", condition_json([("family", name_list(["qsPea"]))]))])
+    let tea = policy_json([
+        ("refuse", list_of([
+            made("refuse", may, [("id", "\"veto\"")]), made("refuse", may, [("id", "\"other-stance\""), ("stance", "\"flat\""), low.clone()]),
+            made("refuse", after_pea, [("id", "\"after-pea\""), low.clone()]), made("refuse", before("qsMay", [("self_entry", "\"none\"")]), [("id", "\"unentered\""), low.clone()]),
+        ])),
+        ("prefer", list_of([
+            made("prefer", may, [("id", "\"cell-stance\""), ("cell", r#"{"stance":"hook","exit":"none"}"#)]),
+            made("prefer", may, [("id", "\"over-stance\""), ("cell", r#"{"exit":"none"}"#), ("over", r#"{"stance":"hook"}"#)]),
+            made("prefer", may, [("id", "\"top\""), ("cell", r#"{"exit":"top"}"#)]), favors("x-height", "baseline", may, [("id", "\"unlocked\"")]),
+        ])),
+        ("extend", list_of([made("extend", may, [("id", "\"unlocked-longer\""), ("exit", "\"x-height\""), one.clone()]), made("extend", may, [("id", "\"exitless\""), one.clone()])])),
+        ("contract", list_of([made("contract", may, [("id", "\"shorter\""), low.clone(), one.clone()]), made("contract", may, [("id", "\"top-shorter\""), ("exit", "\"top\""), one.clone()])])),
+        ("resolve", list_of([made("resolve", when_json([]), [("id", "\"resolved\""), ("against", r#"["qsMay",null]"#), ("pick", r#"{"stance":"hook"}"#)])])),
+    ])
+    let unlocks = list_of([unlock_json("null", "\"x-height\"", "null", "null")])
+    let index = projection_of(outgoing_spec([hook(exits_at(["baseline"]), unlocks)], tea, [low_stance("joined")], plain_policy()), JOINED, 1)
+    assert record_ids(index, .Refuse) == "veto" && record_ids(index, .Prefer) == "unlocked" && record_ids(index, .Extend) == "unlocked-longer" && record_ids(index, .Contract) == "shorter"
+    assert formed(index).policy.resolve.is_empty()
+}
+
+test "a source unlock with a pairing, a word or a self entry is not carried" {
+    let unlocks = list_of([
+        unlock_json("null", "\"baseline\"", r#"{"entry":"none","exit":"baseline"}"#, "null"), low_unlock(when_json([("word", "\"medial\"")])),
+        low_unlock(when_json([("self_entry", "\"none\"")])), low_unlock(before("qsMay", [])),
+    ])
+    let index = projection_of(outgoing_spec([hook(exits_at(["baseline"]), unlocks)], plain_policy(), [low_stance("joined")], plain_policy()), JOINED, 1)
+    let kept: view Vec<Unlock> = formed(index).stances[0].1.surface.unlocks
+    assert kept.len() == 1
+    if kept[0].when is .Some(when) { if when.right is .Some(right) { assert names_of(index, right.family) == "qsMay" } else { assert false } } else { assert false }
+}
+
+test "a request the spec does not resolve is refused" {
+    let tea = policy_json([("refuse", list_of([no_low_exit(before("qsMay", []), [("id", "\"theirs\"")])]))])
+    let own = policy_json([("refuse", list_of([no_low_exit(before("qsIt", []), [("id", "\"ours\"")])]))])
+    let index = index_of_dump(outgoing_spec([plain_hook()], tea, [low_stance("joined"), low_stance("wide")], own))
+    let told: Vec<str> = []
+    let asked: [Vec<str>; 5] = [
+        [JOINED.replace("qsPea_qsTea", "qsDay")], [JOINED.replace("qsPea_qsTea", "qsTea").replace("joined", "hook")], [JOINED.replace("joined", "half")],
+        [JOINED.replace("\"source\":null", "\"source\":\"full\"")], [WIDE, JOINED],
+    ]
+    for mappings in asked {
+        let _ = check_of(index, ["default"], mappings) catch { OutgoingError { message } => {
+            told.push(message)
+            continue
+        } }
+    }
+    assert told == [
+        "mappings[0]: qsDay is not a rune this spec models", "mappings[0]: qsTea has no sequence, so no stance of it maps an outgoing stroke",
+        "mappings[0]: qsPea_qsTea has no stance half", "mappings[0]: qsTea has no stance full", "mappings[1]: qsPea_qsTea.joined is listed out of the spec's rune and stance order",
+    ]
+    let excepting = r#"{"ligature":"qsPea_qsTea","stance":"joined","source":null,"exceptions":["policy.refuse.theirs"],"replacements":{"policy.refuse.theirs":"NAMED"}}"#
+    for named in ["policy.refuse.theirs", "policy.prefer.ours", "policy.refuse[0]", "policy.refuse.", "policy.refuse.ours ", " policy.refuse.ours", "refuse"] {
+        let _ = check_of(index, ["default"], [excepting.replace("NAMED", named)]) catch { OutgoingError { message } => {
+            assert message == "mappings[0]: policy.refuse.theirs's replacement $named is not policy.refuse.<id> naming one of qsPea_qsTea's 1 refuse records"
+            continue
+        } }
+        assert false
+    }
+    let _ = check_of(index, ["default"], [excepting.replace("NAMED", "policy.refuse.ours")])?
+    // A replacement of a record that no exception names is not read.
+    let _ = check_of(index, ["default"], [JOINED.replace("{}", r#"{"policy.refuse.theirs":"unread"}"#)])?
+}
+
+test "a ligature that keeps its source's joins checks clean, and a lost, a yielded and a moved one are each told at their first window" {
+    provide { std.tasks.PoolTasks } {
+        let may = before("qsMay", [])
+        let joined = low_stance("joined")
+        let spec = outgoing_spec([plain_hook()], plain_policy(), [joined.clone(), low_stance("wide")], plain_policy())
+        assert answer(spec, ["default", "ss03"], [JOINED, WIDE]) == r#"{"mappings":2,"windows":1296}"#
+        assert answer(spec, [], [JOINED, WIDE]) == r#"{"mappings":2,"windows":0}"#
+        let refused = policy_json([("refuse", list_of([no_low_exit(may, [])]))])
+        let first = located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"])
+        assert answer(outgoing_spec([plain_hook()], plain_policy(), [joined.clone()], refused), ["default"], [JOINED]) == mismatch_line(first, "\"baseline\"", "null")
+        let yields = policy_json([("prefer", list_of([favors("none", "baseline", may, [])]))])
+        assert answer(outgoing_spec([plain_hook()], yields, [joined.clone()], plain_policy()), ["default"], [JOINED]) == mismatch_line(first, "null", "\"baseline\"")
+        let two = exits_at(["baseline", "x-height"])
+        let higher = list_of([favors("x-height", "baseline", before("qsIt", []), [])])
+        let own = policy_json([("prefer", higher.clone()), ("refuse", list_of([made("refuse", before("qsIt", []), [("exit", "\"x-height\"")])]))])
+        let spec = outgoing_spec([hook(two, "[]")], policy_json([("prefer", higher)]), [stance_json("joined", [("exits", two.clone())], [])], own)
+        assert answer(spec, ["default"], [JOINED]) == mismatch_line(located("joined", "default", "edge", ["qsIt", "qsPea", "edge", "edge"]), "\"x-height\"", "\"baseline\"")
+    }
+}
+
+test "the first failure in the check's order is told at any width" {
+    provide { std.tasks.PoolTasks } {
+        let own = policy_json([("refuse", list_of([no_low_exit(before("qsMay", [("feature", "\"ss03\"")]), [("stance", "\"joined\"")]), no_low_exit(before("qsMay", []), [("stance", "\"wide\"")])]))])
+        let spec = outgoing_spec([plain_hook()], plain_policy(), [low_stance("joined"), low_stance("wide")], own)
+        assert answer(spec, ["default", "ss03"], [JOINED, WIDE]) == mismatch_line(located("joined", "ss03", "edge", ["qsMay", "qsPea", "edge", "edge"]), "\"baseline\"", "null")
+    }
+}
+
+/// A policy with two prefers that demand different outcomes before ·May, written in a file.
+priv fn torn(file: str) -> str {
+    let may = before("qsMay", [])
+    let first = [("provenance", name_list([file.clone(), "policy.prefer[0]"]))]
+    let second = [("provenance", name_list([file.clone(), "policy.prefer[1]"]))]
+    policy_json([("prefer", list_of([favors("none", "baseline", may, first), favors("baseline", "none", may, second)]))])
+}
+
+/// What the engine says of the policy [`torn`] gives.
+priv fn torn_message(file: str) -> str {
+    "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: $file:policy.prefer[0] vs $file:policy.prefer[1]; example window: qsPea_qsTea qsMay qsPea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
+}
+
+test "a refusal ends the check under either projection, and a window nothing can settle does not" {
+    provide { std.tasks.PoolTasks } {
+        let may = before("qsMay", [])
+        let place = located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"])
+        let joined = low_stance("joined")
+        assert answer(outgoing_spec([plain_hook()], plain_policy(), [joined.clone()], torn("own.yaml")), ["default"], [JOINED]) == refusal_line(place, "actual", "E-AMBIGUOUS", torn_message("own.yaml"))
+        assert answer(outgoing_spec([plain_hook()], torn("qsTea.yaml"), [joined.clone()], plain_policy()), ["default"], [JOINED]) == refusal_line(place, "expected", "E-AMBIGUOUS", torn_message("qsTea.yaml"))
+        let needy = stance_json("joined", [("exits", exits_at(["baseline"])), ("require", name_list(["exit"]))], [])
+        let vetoed = policy_json([("refuse", list_of([no_low_exit(may, [])]))])
+        // Where the source cannot exit the case is not compared, and where the ligature alone cannot settle it joins nowhere.
+        assert answer(outgoing_spec([plain_hook()], vetoed, [needy.clone()], plain_policy()), ["default"], [JOINED]) == CLEAN_ONCE
+        assert answer(outgoing_spec([plain_hook()], plain_policy(), [needy], vetoed), ["default"], [JOINED]) == mismatch_line(place, "\"baseline\"", "null")
+    }
+}
+
+test "a failure after a later left names that left" {
+    provide { std.tasks.PoolTasks } {
+        for left in ["zwnj", "namer-dot"] {
+            let gated = before("qsMay", [("left", condition_json([("is_token", json_str(left))]))])
+            let place = located("joined", "default", left, ["qsMay", "qsPea", "edge", "edge"])
+            let refused = policy_json([("refuse", list_of([no_low_exit(gated, [])]))])
+            assert answer(outgoing_spec([plain_hook()], plain_policy(), [low_stance("joined")], refused), ["default"], [JOINED]) == mismatch_line(place, "\"baseline\"", "null")
+            let torn = policy_json([("prefer", list_of([favors("none", "baseline", gated, []), favors("baseline", "none", gated, [])]))])
+            let told = answer(outgoing_spec([plain_hook()], plain_policy(), [low_stance("joined")], torn), ["default"], [JOINED])
+            assert told.starts_with("{\"refusal\":$place,\"projection\":\"actual\",\"bucket\":\"E-AMBIGUOUS\",")
+        }
+    }
+}
+
+test "records on both sides that agree check clean, by a declared replacement too" {
+    provide { std.tasks.PoolTasks } {
+        let mine = ("stance", "\"joined\"")
+        let own = policy_json([("prefer", list_of([favors("none", "baseline", before("qsMay", []), [("id", "\"ours\""), mine])]))])
+        let same = policy_json([("prefer", list_of([favors("none", "baseline", before("qsMay", []), [])]))])
+        assert answer(outgoing_spec([plain_hook()], same, [low_stance("joined")], own), ["default"], [JOINED]) == CLEAN_ONCE
+        let theirs = policy_json([("prefer", list_of([favors("none", "baseline", before("qsIt", []), [("id", "\"theirs\"")])]))])
+        let spec = outgoing_spec([plain_hook()], theirs, [low_stance("joined")], own)
+        let declared = r#"{"ligature":"qsPea_qsTea","stance":"joined","source":null,"exceptions":["policy.prefer.theirs"],"replacements":{"policy.prefer.theirs":"policy.prefer.ours"}}"#
+        assert answer(spec, ["default"], [declared]) == CLEAN_ONCE
+        assert answer(spec, ["default"], [JOINED]) == mismatch_line(located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"]), "\"baseline\"", "null")
+    }
+}
+
+test "a mapping without a source stance takes the trailing component's first" {
+    provide { std.tasks.PoolTasks } {
+        let flat = stance_json("flat", [("entries", exits_at(["x-height"])), ("exits", exits_at(["baseline"]))], [])
+        let yields = policy_json([("prefer", list_of([favors("none", "baseline", before("qsMay", []), [("stance", "\"hook\"")])]))])
+        let spec = outgoing_spec([plain_hook(), flat], yields, [low_stance("joined")], plain_policy())
+        let lost = mismatch_line(located("joined", "default", "edge", ["qsMay", "qsPea", "edge", "edge"]), "null", "\"baseline\"")
+        assert answer(spec, ["default"], [JOINED]) == lost
+        assert answer(spec, ["default"], [JOINED.replace("\"source\":null", "\"source\":\"hook\"")]) == lost
+        assert answer(spec, ["default"], [JOINED.replace("\"source\":null", "\"source\":\"flat\"")]) == CLEAN_ONCE
+    }
+}
+
+/// A list of `count` results that join at the baseline, but for those given with their positions.
+priv fn results_json(count: u64, given: [(u64, str)]) -> str {
+    let results: Vec<str> = std.Vec.filled(count, "qsPea_qsTea\tjoined\t\tbaseline\t\tbaseline\t0")
+    for item in given { results[item.0] = item.1.clone() }
+    name_list(results)
+}
+
+/// An answer document of these pairs of results, a configuration to each and all of them one mapping's.
+priv fn answers_json(pairs: [(str, str)]) -> str {
+    let configs: Vec<str> = []
+    for pair in pairs { configs.push(list_of([pair.0.clone(), pair.1.clone()])) }
+    mapping([("format", json_str(OUTGOING_ANSWERS_FORMAT)), ("answers", list_of([list_of(configs)]))])
+}
+
+/// The answer line from canned answers for the first configuration, both projections' given as JSON.
+priv fn told(spec: str, actual: str, expected: str) -> str needs { std.tasks.Tasks } {
+    answer_with(spec, ["default"], [JOINED], .Some(answers_json([(actual.clone(), expected.clone())])))
+}
+
+priv fn ambiguous(message: str) -> str { mapping([("raise", "\"E-AMBIGUOUS\""), ("message", json_str(message))]) }
+
+test "canned answers stand in for the engine, and a refusal comes before a mismatch and the actual projection's first" {
+    provide { std.tasks.PoolTasks } {
+        let spec = outgoing_spec([plain_hook()], plain_policy(), [low_stance("joined")], plain_policy())
+        let unjoined = "qsPea_qsTea\tjoined\t\t\t\t\t0"
+        let unsettled = r#"{"raise":"E-UNREACHABLE","message":"nothing"}"#
+        let every: Vec<(u64, str)> = []
+        for i in 0..324 { every.push((i, unsettled.clone())) }
+        let tolerated = results_json(324, every)
+        let joined = results_json(324, [])
+        assert told(spec, tolerated, tolerated) == CLEAN_ONCE
+        assert told(spec, joined, tolerated) == CLEAN_ONCE
+        let start = located("joined", "default", "edge", ["qsPea", "qsPea", "edge", "edge"])
+        assert told(spec, tolerated, joined) == mismatch_line(start, "\"baseline\"", "null")
+        assert told(spec, joined, "null") == "the canned answers hold none for the expected projection of qsPea_qsTea.joined under default"
+        assert told(spec, results_json(1, []), joined) == "the canned answers for the actual projection of qsPea_qsTea.joined under default end at window 1 of 324"
+        let last = located("joined", "default", "namer-dot", ["namer-dot", "namer-dot", "edge", "edge"])
+        assert told(spec, results_json(324, [(0, unjoined.clone()), (323, ambiguous("late"))]), joined) == refusal_line(last, "actual", "E-AMBIGUOUS", "late")
+        assert told(spec, results_json(324, [(0, unjoined.clone())]), results_json(324, [(323, ambiguous("late"))])) == refusal_line(last, "expected", "E-AMBIGUOUS", "late")
+        assert told(spec, results_json(324, [(323, ambiguous("ours"))]), results_json(324, [(0, ambiguous("theirs"))])) == refusal_line(last, "actual", "E-AMBIGUOUS", "ours")
+        assert told(spec, results_json(324, [(5, unjoined.clone())]), joined) == mismatch_line(located("joined", "default", "space", ["qsPea", "qsTea", "edge", "edge"]), "\"baseline\"", "null")
+        assert told(spec, joined, results_json(324, [(6, ambiguous("·Pea"))])) == refusal_line(located("joined", "default", "zwnj", ["qsPea", "qsTea", "edge", "edge"]), "expected", "E-AMBIGUOUS", "·Pea")
+        // The second configuration's failure is told when the first is clean.
+        let late = answers_json([(joined.clone(), joined.clone()), (joined.clone(), results_json(324, [(9, ambiguous("canned"))]))])
+        assert answer_with(spec, ["default", "ss03"], [JOINED], .Some(late)) == refusal_line(located("joined", "ss03", "space", ["qsPea", "qsMay", "edge", "edge"]), "expected", "E-AMBIGUOUS", "canned")
+    }
+}

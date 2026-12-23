@@ -1,0 +1,100 @@
+// What the enumeration of one configuration hands to the fold: a row for every window its texts can reach, by class where the deep slots are live, in key order, with the pools its ids name.
+namespace ams_kernel
+
+/// One window past its base: the labels of its last three slots, the ids of its settled record and of its notes, and its prospect and joint flag.
+@derive(Copy, Eq)
+pub struct Row {
+    pub right2: u16,
+    pub right3: u16,
+    pub right4: u16,
+    pub settled: u16,
+    pub notes: u16,
+    /// The prospect in the low bit, above it whether the joint tiebreak decided, and above that the place plus one in `other_lefts` of what the left settled into, or zero where that is the base's own `left_settled`.
+    pub flags: u16,
+}
+
+pub fn Row.joint(row: Row) -> bool { (row.flags & 2) != 0 }
+
+/// The rows that share an input, a left and a first slot: a run of the product's rows. `left_settled` is the id of the record the left settled into, zero for a boundary; a row whose left settled into another record of the same label says so itself.
+@derive(Copy)
+pub struct Base {
+    pub input: u16,
+    pub left: u16,
+    pub right1: u16,
+    pub left_settled: u16,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// A class of a deep slot: its label and its members' labels in name order.
+pub struct DeepClass {
+    pub label: u16,
+    pub members: Vec<u16>,
+}
+
+pub struct Product {
+    pub config: str,
+    /// The rows in key order, and the bases that part them, which are in key order themselves.
+    pub rows: Vec<Row>,
+    pub bases: Vec<Base>,
+    pub labels: LabelPool,
+    /// The label of each settled record's cell, by its id.
+    pub outcomes: Vec<u16>,
+    pub classes: Vec<DeepClass>,
+    /// The pointers of every record that fired while the table was made.
+    pub fired: Vec<u32>,
+    pub settled: ListPool<u64>,
+    pub notes: ListPool<Note>,
+    /// The ids of the settled records some row settles into.
+    pub reached: Vec<u32>,
+    /// The windows of the every-set table that no text holds and that do not settle, each as its six labels, the first four and the last two packed. They have no row.
+    pub passed_over: Vec<(u64, u64)>,
+    /// What the lefts of some rows settled into where another record with the same label is their base's. Two joins of one cell at heights that lie at one y have one label, and a table holds both while no window follows both.
+    pub other_lefts: Vec<u16>,
+}
+
+/// The id of the record a row's left settled into, zero for a boundary.
+pub fn Product.left_settled(p: Product, base: Base, row: Row) -> u16 { if row.flags < 4 { base.left_settled } else { p.other_lefts[(row.flags >> 2).to_u64() - 1] } }
+
+/// The six labels of a row.
+pub fn Product.key(p: Product, base: Base, row: Row) -> Vec<str> {
+    p.labels.spelled([base.input, base.left, base.right1, row.right2, row.right3, row.right4])
+}
+
+/// The texts of some labels.
+pub fn LabelPool.spelled(pool: LabelPool, ids: [u16]) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in ids { out.push(pool.text(id).to_owned()) }
+    out
+}
+
+/// What a class label begins with. No glyph's name begins so, which tells a class from a letter.
+pub const CLASS_PREFIX: str = "#C"
+
+/// The label of a class: the prefix and the first twelve hex digits of the SHA-256 of its members' names joined by tabs. The same members have the same label in every context, table and build.
+pub fn class_label(members: [str]) -> str {
+    let digest = std.crypto.sha256(std.bytes.of_str(std.text.join(members.to_vec(), "\t")))
+    let out = CLASS_PREFIX.clone()
+    for at in 0..6 { push_hex(mut out, digest[at].to_u32(), 2) }
+    out
+}
+
+/// The name of the copy of a letter's glyph that stands after a ZWNJ.
+pub fn locked_name(raw: str) -> str { "$raw.noentry" }
+
+/// A right slot's label.
+pub fn token_label(index: Index, token: Token) -> str {
+    match token.kind() {
+        .Letter => index.rune_text(token.code()).to_owned(),
+        .Edge => EDGE_LABEL,
+        .Space => SPACE_LABEL,
+        .Zwnj => ZWNJ_LABEL,
+        .NamerDot => NAMER_DOT_LABEL,
+        .Unknown => { assert false },
+    }
+}
+
+/// A table of no rows.
+pub fn Product.empty() -> Product {
+    Product { config: "", rows: [], bases: [], labels: LabelPool.new(), outcomes: [], classes: [], fired: [], settled: ListPool.new(), notes: ListPool.new(), reached: [], passed_over: [], other_lefts: [] }
+}

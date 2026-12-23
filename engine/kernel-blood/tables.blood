@@ -1,0 +1,240 @@
+// The vocabulary the table stages share: window labels and their pool, the ordered settlement rules with first-match-wins over them, the join rows, the configuration token every artifact's name carries, and the Python reprs the build's messages name a window and a cell in.
+namespace ams_kernel
+
+/// The run edge's label.
+pub const EDGE_LABEL: str = "#EDGE"
+/// The label for a slot the window does not carry.
+pub const NA_LABEL: str = "#NA"
+pub const ZWNJ_LABEL: str = "uni200C"
+pub const SPACE_LABEL: str = "space"
+pub const NAMER_DOT_LABEL: str = "periodcentered"
+
+/// The lookahead class every boundary-outcome rule carries, in the order it is written.
+pub const BOUNDARY_LOOKAHEAD: [str; 3] = [ZWNJ_LABEL, SPACE_LABEL, NAMER_DOT_LABEL]
+
+/// Whether a label is one a window slot can carry that is not a letter. A deep-class id is never one.
+pub fn boundaryish(label: str) -> bool {
+    label == EDGE_LABEL || label == NA_LABEL || label == SPACE_LABEL || label == ZWNJ_LABEL || label == NAMER_DOT_LABEL
+}
+
+/// Window labels interned for one product or table. An id is the place its text was first interned at; within one pool two ids are equal exactly when their texts are, and nothing reads id order. Ids of different pools are unrelated.
+pub struct LabelPool {
+    priv ids: Map<str, u16>,
+    priv texts: Vec<str>,
+}
+
+pub fn LabelPool.new() -> LabelPool { LabelPool { ids: Map.new(), texts: [] } }
+
+pub fn LabelPool.len(p: LabelPool) -> u64 { p.texts.len() }
+
+/// The pool's id for this text. A pool past the 65,536 labels two bytes name traps, so no id wraps to a low one.
+pub fn LabelPool.intern(mut p: LabelPool, text: str) -> u16 {
+    if p.ids.lookup(text) is .Some(found) { return found }
+    let id = p.texts.len().to_u16()
+    p.ids.insert(text.clone(), id)
+    p.texts.push(text.clone())
+    id
+}
+
+/// The pool's id for this text, or None when the pool does not have it.
+pub fn LabelPool.find(p: LabelPool, text: str) -> Option<u16> { p.ids.lookup(text) }
+
+pub fn LabelPool.text(p: LabelPool, id: u16) -> view str from { p } { p.texts[id.to_u64()] }
+
+/// Each id's position among the pool's texts in order, so that sorting by rank sorts by text.
+pub fn LabelPool.ranks(p: LabelPool) -> Vec<u32> {
+    let by_text: Vec<u32> = []
+    for id in 0..p.texts.len() { by_text.push(id.to_u32()) }
+    by_text.sort_by() { a, b => p.texts[a.to_u64()].cmp(p.texts[b.to_u64()]) }
+    let ranks = Vec.filled(p.texts.len(), 0u32)
+    for rank in 0..by_text.len() { ranks[by_text[rank].to_u64()] = rank.to_u32() }
+    ranks
+}
+
+/// The slots of a window's key and of a rule: the input, the left, and the four right slots.
+pub const KEY_SLOTS: u64 = 6
+
+/// The first right slot (2 to 5 in key order) a key leaves open after a letter, where `#NA` stands for every label; None when the key carries every slot up to a boundary or its end. A `#NA` after a boundary stands for nothing, since no window reads past a boundary.
+pub fn open_slot(key: [str]) -> Option<u64> {
+    for slot in 2..KEY_SLOTS {
+        if key[slot] == NA_LABEL && (slot == 2 || !boundaryish(key[slot - 1])) { return .Some(slot) }
+    }
+    .None
+}
+
+/// One rule's class at one slot: the labels it admits, in the order it lists them, or no constraint at all.
+pub struct RuleSlot {
+    pub constrained: bool,
+    pub members: Vec<u16>,
+}
+
+pub const NO_SLOT: RuleSlot = RuleSlot { constrained: false, members: [] }
+
+/// One ordered settlement rule: the input it rewrites, the backtrack slot and the four lookahead slots, in that order, its outcome, the authored pointers that produced it, and the joint flag. The labels are ids of the pool of the table that holds the rule.
+pub struct Rule {
+    pub input: u16,
+    pub slots: Vec<RuleSlot>,
+    pub outcome: u16,
+    pub provenance: Vec<str>,
+    pub joint: bool,
+}
+
+/// An ordered list of rules with the pool their labels are ids in.
+pub struct RuleTable {
+    pub labels: LabelPool,
+    pub rules: Vec<Rule>,
+}
+
+/// The positions of the rules that rewrite each input, in table order, by the input's id.
+pub struct RulesByInput {
+    priv lists: Vec<Vec<u32>>,
+    priv none: Vec<u32>,
+}
+
+pub fn RuleTable.by_input(table: RuleTable) -> RulesByInput {
+    let lists: Vec<Vec<u32>> = []
+    for _ in 0..table.labels.len() { lists.push([]) }
+    for at in 0..table.rules.len() { lists[table.rules[at].input.to_u64()].push(at.to_u32()) }
+    RulesByInput { lists, none: [] }
+}
+
+/// The positions of one input's rules, none for an input no rule rewrites.
+pub fn RulesByInput.of(by: RulesByInput, input: u16) -> [u32] from { by } {
+    if input.to_u64() >= by.lists.len() { return by.none }
+    by.lists[input.to_u64()]
+}
+
+/// First-match-wins over one window's six labels, as ids of the table's pool: the position of the input's first rule whose five slots all admit the labels at them, or None when no rule matches and the input is left as it is. A label the pool does not have is the caller's to intern first or to pass as `NO_LABEL`.
+pub fn RuleTable.first_match(table: RuleTable, by: RulesByInput, key: [u16]) -> Option<u64> {
+    if key[0] == NO_LABEL { return .None }
+    for position in by.of(key[0]) {
+        if table.rules[position.to_u64()].admits(key) { return .Some(position.to_u64()) }
+    }
+    .None
+}
+
+/// Stands for a label a table's pool does not have, which no rule of the table names. A pool that filled up would mint it as an id, and no table comes near that.
+pub const NO_LABEL: u16 = 0xFFFF
+
+/// Whether a rule's five slots all admit a window's labels. The input is not compared.
+pub fn Rule.admits(rule: Rule, key: [u16]) -> bool {
+    for at in 0..rule.slots.len() {
+        if rule.slots[at].constrained && !rule.slots[at].members.contains(key[at + 1]) { return false }
+    }
+    true
+}
+
+/// One join row: the two settled cells a junction joins, the height it joins at (or `break`), and the connector pixels the junction carries.
+@derive(std.Eq)
+pub struct JoinRow {
+    pub left: str,
+    pub right: str,
+    pub junction: str,
+    pub extension: i64,
+}
+
+/// One configuration's join table.
+pub struct JoinTable {
+    pub config: str,
+    pub rows: Vec<JoinRow>,
+}
+
+/// The configuration token for a set of feature names: the names sorted, each once, and joined with `+`, or `default` for none.
+pub fn config_token(features: [str]) -> str {
+    if features.is_empty() { return DEFAULT_CONFIG }
+    let names: Vec<str> = []
+    for name in features { if !names.contains(name) { names.push(name.clone()) } }
+    names.sort()
+    std.text.join(names, "+")
+}
+
+pub fn feature_config_token(index: Index, features: [Sym]) -> str {
+    let names: Vec<str> = []
+    for feature in features { names.push(index.resolve(feature).to_owned()) }
+    config_token(names)
+}
+
+/// A window's key in Python's repr of a tuple.
+pub fn key_repr(key: [str]) -> str {
+    let items: Vec<str> = []
+    for text in key { items.push(python_repr(text)) }
+    python_tuple(items)
+}
+
+/// A tuple in Python's repr: items separated by a comma and a space, and the trailing comma a one-item tuple needs.
+pub fn python_tuple(items: [str]) -> str {
+    if items.len() == 1 { return "(${items[0]},)" }
+    let out = "("
+    for at in 0..items.len() {
+        if at > 0 { out.push(", ") }
+        out.push(items[at])
+    }
+    out.push(")")
+    out
+}
+
+/// One string in Python's repr: single quotes unless the text holds a single quote and no double quote, the backslash and the chosen quote escaped, tab, newline and carriage return as `\t`, `\n` and `\r`, and every other ASCII control character as `\xNN`. Characters past ASCII pass through, as Python's do where they are printable.
+pub fn python_repr(value: str) -> str {
+    let quote: u8 = if value.contains("'") && !value.contains("\"") { '"' } else { '\'' }
+    let out = std.bytes.Bytes.with_capacity(value.len() + 2)
+    out.push_byte(quote)
+    for at in 0..value.len() {
+        let b = value.byte(at)
+        if b == '\\' || b == quote {
+            out.push_byte('\\')
+            out.push_byte(b)
+        } else if b == '\t' {
+            out.push_str("\\t")
+        } else if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else if b < 0x20 || b == 0x7F {
+            let digits = "\\x"
+            push_hex(mut digits, b.to_u32(), 2)
+            out.push_str(digits)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte(quote)
+    out.to_str() catch { std.Malformed { .. } => { assert false } }
+}
+
+test "a string's repr quotes and escapes as Python does" {
+    assert python_repr("qsPea") == "'qsPea'"
+    assert python_repr("it's") == "\"it's\""
+    assert python_repr("a'b\"c") == "'a\\'b\"c'"
+    assert python_repr("a\\\t\n\u{1}é") == "'a\\\\\\t\\n\\x01é'"
+    assert python_tuple(["1"]) == "(1,)"
+    assert python_tuple(["1", "2"]) == "(1, 2)"
+}
+
+test "a configuration's token is its names in order, each once" {
+    assert config_token(["ss05", "ss03", "ss05"]) == "ss03+ss05"
+    assert config_token([]) == "default"
+}
+
+test "a pool's ranks follow the texts' order" {
+    let pool = LabelPool.new()
+    let tea = pool.intern("qsTea")
+    let edge = pool.intern(EDGE_LABEL)
+    let pea = pool.intern("qsPea")
+    assert pool.intern("qsTea") == tea
+    let ranks = pool.ranks()
+    assert ranks[edge.to_u64()] < ranks[pea.to_u64()] && ranks[pea.to_u64()] < ranks[tea.to_u64()]
+}
+
+test "the first rule whose classes admit a window answers it" {
+    let labels = LabelPool.new()
+    let input = labels.intern("a")
+    let left = labels.intern("b")
+    let other = labels.intern("c")
+    let narrow: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [left] }, NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT]
+    let open: Vec<RuleSlot> = [NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT]
+    let table = RuleTable { labels, rules: [Rule { input, slots: narrow, outcome: other, provenance: [], joint: false }, Rule { input, slots: open, outcome: left, provenance: [], joint: false }] }
+    let by = table.by_input()
+    assert table.first_match(by, [input, left, other, other, other, other]) == .Some(0)
+    assert table.first_match(by, [input, other, other, other, other, other]) == .Some(1)
+    assert table.first_match(by, [other, other, other, other, other, other]).is_none()
+}

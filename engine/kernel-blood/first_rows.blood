@@ -1,0 +1,321 @@
+// The first-match-wins replay of a table's own rows against the rules folded from them. It is the check that the rules give every window the outcome settlement gave it, and it finds, for every rule, the rows that rule is the first to match, which its certificate is written from.
+//
+// A slot a row leaves open says settlement gives the row's outcome whatever follows. So a rule of another outcome that reads such a slot is a mistake wherever some text can hold the labels it names there, unless a rule ahead of it answers those texts right.
+namespace ams_kernel
+
+/// How many of a rule's rows, those with the shortest chains first, the replay keeps for its certificate. The cap limits only the candidates: a rule whose only row that serves is past it fails the build.
+pub const ROW_CAP: u64 = 32
+
+/// How many mismatched rows a failed replay names.
+priv const NAMED_MISMATCHES: u64 = 5
+
+/// The code of a label no rule names in a right slot, which is in no class.
+priv const UNNAMED: u8 = 127
+
+/// A rule as the replay tests it: its outcome, its four lookahead classes as sets of codes, and for the backtrack and each of them the combinations of the sets some member can stand under.
+priv struct Tested {
+    outcome: u16,
+    constrained: [bool; 4],
+    classes: [Mask; 4],
+    stands: [u32; 5],
+}
+
+/// A table's rules compiled for one replay.
+pub struct Matcher {
+    priv tested: Vec<Tested>,
+    /// The code of each label in a right slot, by label.
+    priv codes: Vec<u8>,
+    /// The label of each code.
+    priv named: Vec<u16>,
+    /// The combinations of the sets each label can stand under, by label. In a configuration's table there is one combination, and every label stands under it but one that names a marker rune's glyph under other sets, which its texts never hold.
+    priv stands: Vec<u32>,
+    /// Where each input's rules start and end in the table, by the input's label.
+    priv from: Vec<u32>,
+    priv to: Vec<u32>,
+}
+
+pub fn Matcher.new(g: Grain, table: RuleTable, index: Index) -> Matcher {
+    let stands: Vec<u32> = []
+    if index.is_every_set() {
+        stands = LetterCombinations.new(index).of_labels(index, table.labels)
+    } else {
+        for id in 0..table.labels.len() { stands.push(if table.labels.text(id.to_u16()).contains(COPY_SEPARATOR) { 0 } else { 1 }) }
+    }
+    let codes = Vec.filled(table.labels.len(), UNNAMED)
+    let m = Matcher { tested: Vec.with_capacity(table.rules.len()), codes, named: [], stands, from: Vec.filled(table.labels.len(), 0u32), to: Vec.filled(table.labels.len(), 0u32) }
+    for at in 0..table.rules.len() {
+        let rule: view Rule = table.rules[at]
+        let input = rule.input.to_u64()
+        if m.to[input] == 0 { m.from[input] = at.to_u32() }
+        m.to[input] = at.to_u32() + 1
+        let tested = Tested { outcome: rule.outcome, constrained: [false; 4], classes: [NO_BITS; 4], stands: [0; 5] }
+        for slot in 0..5 {
+            for label in rule.slots[slot].members {
+                let own = m.stands[label.to_u64()]
+                tested.stands[slot] |= own
+                // A label no text of the table holds matches no row, so it needs no code.
+                if slot > 0 && own != 0 { tested.classes[slot - 1].add(m.code_of(label).to_u32()) }
+            }
+            if slot > 0 { tested.constrained[slot - 1] = rule.slots[slot].constrained }
+        }
+        m.tested.push(tested)
+    }
+    m
+}
+
+/// A label's code, given it when the first rule names the label.
+priv fn Matcher.code_of(mut m: Matcher, label: u16) -> u8 {
+    if m.codes[label.to_u64()] == UNNAMED {
+        assert m.named.len() < UNNAMED.to_u64()
+        m.codes[label.to_u64()] = m.named.len().to_u8()
+        m.named.push(label)
+    }
+    m.codes[label.to_u64()]
+}
+
+/// Whether a rule admits a code at a lookahead slot, the first counted as zero.
+@inline
+priv fn Matcher.admits(m: Matcher, rule: u32, slot: u64, code: u8) -> bool {
+    !m.tested[rule.to_u64()].constrained[slot] || m.tested[rule.to_u64()].classes[slot].has(code.to_u32())
+}
+
+/// The combinations of the sets all of a row's raw letters stand under together. The left is settled, and names no set.
+priv fn Matcher.under(m: Matcher, key: Key) -> u32 {
+    m.stands[key.input.to_u64()] & m.stands[key.right1.to_u64()] & m.stands[key.right2.to_u64()] & m.stands[key.right3.to_u64()] & m.stands[key.right4.to_u64()]
+}
+
+/// The first lookahead slot a row leaves open after a letter, or 4 for none.
+priv fn open_look(n: LabelOrder, key: Key) -> u64 {
+    if key.right1 == n.na { return 0 }
+    if key.right2 == n.na { return if n.is_boundary(key.right1) { 4 } else { 1 } }
+    if key.right3 == n.na { return if n.is_boundary(key.right2) { 4 } else { 2 } }
+    if key.right4 == n.na { return if n.is_boundary(key.right3) { 4 } else { 3 } }
+    4
+}
+
+/// A row whose first match gives another outcome than it settled to. `rule` is the match's place plus one, or zero for none.
+@derive(Copy)
+priv struct Mismatch {
+    row: u32,
+    rule: u32,
+}
+
+/// What a replay found.
+pub struct FirstRows {
+    /// For each rule, up to [`ROW_CAP`] of the rows that match it first, the shortest chains first, each row below its chain's length.
+    pub of_rules: Vec<Vec<u64>>,
+    /// The rows a rule may answer wrongly for some labels in their open slots.
+    pub doubtful: Vec<u32>,
+}
+
+/// Replays the rows of each input whose left its fold asks for. `covered` holds the lefts of each input in the order the inputs' bases come.
+pub fn replay_rows(g: Grain, table: RuleTable, m: Matcher, chains: Chains, covered: [ReplayLefts]) -> FirstRows fails { SettleError } {
+    let out = FirstRows { of_rules: [], doubtful: [] }
+    for _ in table.rules { out.of_rules.push([]) }
+    let mismatches: u64 = 0
+    let wrong: Vec<Mismatch> = []
+    let place = Vec.filled(table.labels.len(), 0u32)
+    for input in covered {
+        // The rules that admit each left, in table order. A left no rule names is answered by the rules that name none.
+        let lists: Vec<Vec<u32>> = []
+        for at in 0..input.lefts.len() {
+            place[input.lefts[at].to_u64()] = at.to_u32() + 1
+            lists.push([])
+        }
+        for rule in m.from[input.input.to_u64()]..m.to[input.input.to_u64()] {
+            let slot: view RuleSlot = table.rules[rule.to_u64()].slots[0]
+            if !slot.constrained {
+                for list in mut lists { list.push(rule) }
+                continue
+            }
+            for member in slot.members {
+                let at = place[member.to_u64()]
+                if at != 0 { lists[(at - 1).to_u64()].push(rule) }
+            }
+        }
+        let first: Vec<u32> = []
+        let second: Vec<u32> = []
+        for at in input.first..input.last {
+            let base = g.product.bases[at]
+            let held = place[base.left.to_u64()]
+            if held == 0 || g.starts[at] == g.starts[at + 1] { continue }
+            first.clear()
+            let code1 = m.codes[base.right1.to_u64()]
+            for rule in lists[(held - 1).to_u64()] { if m.admits(rule, 0, code1) { first.push(rule) } }
+            let stretch = chains.stretch(g.starts[at])
+            let last2 = NO_LABEL
+            for row in g.starts[at]..g.starts[at + 1] {
+                let class = g.class_of(row)
+                let deep = g.deep[row.to_u64()]
+                if class.right2 != last2 {
+                    last2 = class.right2
+                    second.clear()
+                    let code2 = m.codes[last2.to_u64()]
+                    // A rule an open second slot refuses still counts against the row.
+                    for rule in first { if last2 == g.order.na || m.admits(rule, 1, code2) { second.push(rule) } }
+                }
+                let codes: [u8; 3] = [m.codes[last2.to_u64()], m.codes[deep.right3.to_u64()], m.codes[deep.right4.to_u64()]]
+                let outcome = g.product.outcomes[class.settled.to_u64()]
+                let matched: u32 = 0
+                let doubtful = false
+                for rule in second {
+                    let refusing: u64 = 1
+                    while refusing < 4 && m.admits(rule, refusing, codes[refusing - 1]) { refusing += 1 }
+                    if refusing == 4 {
+                        matched = rule + 1
+                        break
+                    }
+                    if doubtful || m.tested[rule.to_u64()].outcome == outcome { continue }
+                    let label = if refusing == 1 { last2 } else if refusing == 2 { deep.right3 } else { deep.right4 }
+                    if label != g.order.na { continue }
+                    let key = Key { input: base.input, left: base.left, right1: base.right1, right2: last2, right3: deep.right3, right4: deep.right4 }
+                    if open_look(g.order, key) > refusing { continue }
+                    let under = m.under(key)
+                    doubtful = true
+                    for slot in refusing..4 { if m.tested[rule.to_u64()].constrained[slot] && (m.tested[rule.to_u64()].stands[slot + 1] & under) == 0 { doubtful = false } }
+                }
+                let predicted = base.input
+                if matched != 0 {
+                    predicted = m.tested[(matched - 1).to_u64()].outcome
+                    stretch = chains.stretch_from(stretch, row)
+                    keep_row(mut out.of_rules[(matched - 1).to_u64()], (chains.length_at(stretch).to_u64() << 32) | row.to_u64())
+                }
+                if predicted != outcome {
+                    mismatches += 1
+                    if wrong.len() < NAMED_MISMATCHES { wrong.push(Mismatch { row, rule: matched }) }
+                } else if doubtful {
+                    out.doubtful.push(row)
+                }
+            }
+        }
+        for left in input.lefts { place[left.to_u64()] = 0 }
+    }
+    if mismatches > 0 {
+        let named: Vec<str> = []
+        for miss in wrong {
+            let predicted = if miss.rule == 0 { g.key(miss.row).input } else { m.tested[(miss.rule - 1).to_u64()].outcome }
+            named.push("${key_repr(g.spelled(miss.row))}: settlement says ${table.labels.text(g.outcome(miss.row))}, rules say ${table.labels.text(predicted)}")
+        }
+        fail plain_error("$mismatches first-match-wins replay mismatches: ${std.text.join(named, "; ")}")
+    }
+    out
+}
+
+/// Keeps a row among a rule's, in order and up to the cap.
+priv fn keep_row(mut kept: Vec<u64>, word: u64) {
+    let count = kept.len()
+    if count == ROW_CAP && word >= kept[count - 1] { return }
+    let at = count
+    kept.push(word)
+    while at > 0 && kept[at - 1] > word {
+        kept[at] = kept[at - 1]
+        at -= 1
+    }
+    kept[at] = word
+    kept.truncate(ROW_CAP)
+}
+
+/// The lefts of one input a replay reads, with the input's bases.
+pub struct ReplayLefts {
+    pub input: u16,
+    pub lefts: Vec<u16>,
+    pub first: u64,
+    pub last: u64,
+}
+
+/// Refuses a table some rule of which no row matches first. `reached` says which rules some row does.
+pub fn check_reached(table: RuleTable, reached: [bool]) fails { SettleError } {
+    let count: u64 = 0
+    let named: Vec<str> = []
+    for at in 0..reached.len() {
+        if reached[at] { continue }
+        count += 1
+        if named.len() < NAMED_MISMATCHES { named.push(rule_repr(table.labels, table.rules[at])) }
+    }
+    if count > 0 { fail plain_error("$count unreachable rule(s), which no replayed row first-matches: ${std.text.join(named, "; ")}") }
+}
+
+/// Requires the rules to give each doubtful row its outcome whatever stands in its open slots, under the combinations of the sets that reach the row. It is apart from the replay because the every-set table loses, after the replay, the rules that answer no row a text reaches, and what counts is the rules it is written with.
+pub fn check_continuations(g: Grain, table: RuleTable, m: Matcher, chains: Chains, doubtful: [u32]) fails { SettleError } {
+    let count: u64 = 0
+    let named: Vec<str> = []
+    for row in doubtful {
+        let key = g.key(row)
+        let under = m.under(key) & chains.reached_under(row)
+        let outcome = g.outcome(row)
+        let open = open_look(g.order, key)
+        let slots: [u16; 4] = [key.right1, key.right2, key.right3, key.right4]
+        let fitting: Vec<u32> = []
+        for rule in m.from[key.input.to_u64()]..m.to[key.input.to_u64()] {
+            let left: view RuleSlot = table.rules[rule.to_u64()].slots[0]
+            let fits = !left.constrained || left.members.contains(key.left)
+            for slot in 0..open { if !m.admits(rule, slot, m.codes[slots[slot].to_u64()]) { fits = false } }
+            if fits { fitting.push(rule) }
+        }
+        let past: Vec<u16> = []
+        let .Some(wrong) = m.wrong_past(g.order, fitting, open, key.input, outcome, under, mut past) else { continue }
+        count += 1
+        if named.len() == NAMED_MISMATCHES { continue }
+        let shown = if past.is_empty() { "a letter no rule names" } else { std.text.join(table.labels.spelled(past), " ") }
+        named.push("${key_repr(g.spelled(row))}: settlement says ${table.labels.text(outcome)} whatever follows, rules say ${table.labels.text(wrong)} before $shown there")
+    }
+    if count > 0 { fail plain_error("$count first-match-wins replay mismatches: ${std.text.join(named, "; ")}") }
+}
+
+/// Whether a rule reads any slot from `slot` on.
+priv fn Matcher.reads(m: Matcher, rule: u32, slot: u64) -> bool {
+    for at in slot..4 { if m.tested[rule.to_u64()].constrained[at] { return true } }
+    false
+}
+
+/// The outcome of a rule when it is another than the row's.
+priv fn Matcher.answer(m: Matcher, rule: Option<u32>, input: u16, settled: u16) -> Option<u16> {
+    let outcome = if rule is .Some(found) { m.tested[found.to_u64()].outcome } else { input }
+    if outcome == settled { .None } else { .Some(outcome) }
+}
+
+/// Labels for a row's open slots from `slot` on that make the rules give another outcome than the row's, left in `past`, with that outcome; None when every continuation a text can hold gets the right one. `rules` are the ones that admit the labels `past` puts in the slots before. At each slot it is enough to try the labels some rule names there and one that none names, which only the rules open from that slot on can answer.
+priv fn Matcher.wrong_past(m: Matcher, n: LabelOrder, rules: [u32], slot: u64, input: u16, settled: u16, under: u32, mut past: Vec<u16>) -> Option<u16> {
+    if rules.is_empty() { return m.answer(.None, input, settled) }
+    if !m.reads(rules[0], slot) { return m.answer(.Some(rules[0]), input, settled) }
+    let named: Vec<u16> = []
+    for code in 0..m.named.len() {
+        let label = m.named[code]
+        if (m.stands[label.to_u64()] & under) == 0 { continue }
+        for rule in rules {
+            if m.tested[rule.to_u64()].classes[slot].has(code.to_u32()) {
+                named.push(label)
+                break
+            }
+        }
+    }
+    named.sort()
+    for label in named {
+        let admitting: Vec<u32> = []
+        for rule in rules { if m.admits(rule, slot, m.codes[label.to_u64()]) { admitting.push(rule) } }
+        past.push(label)
+        let wrong: Option<u16> = .None
+        if n.is_boundary(label) {
+            let ending: Option<u32> = .None
+            for rule in admitting {
+                if !m.reads(rule, slot + 1) {
+                    ending = .Some(rule)
+                    break
+                }
+            }
+            wrong = m.answer(ending, input, settled)
+        } else {
+            wrong = m.wrong_past(n, admitting, slot + 1, input, settled, under & m.stands[label.to_u64()], mut past)
+        }
+        if wrong.is_some() { return wrong }
+        past.truncate(past.len() - 1)
+    }
+    let ending: Option<u32> = .None
+    for rule in rules {
+        if !m.reads(rule, slot) {
+            ending = .Some(rule)
+            break
+        }
+    }
+    m.answer(ending, input, settled)
+}

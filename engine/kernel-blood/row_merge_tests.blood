@@ -1,0 +1,98 @@
+// The merge of a base and its segments, over parts small enough to read.
+namespace ams_kernel
+
+priv fn part_rows(text: str) -> PartRows { PartRows { source: LineSource.of_text(text), rows: std.bytes.count_byte(text, '\n') } }
+
+/// One window row, from its key's one repeated field and its outcome.
+priv fn merge_row(field: str, outcome: str) -> str { "$field\t$field\t$field\t$field\t$field\t$field\t$outcome\n" }
+
+/// The rows a base and its segments merge into, or the refusal.
+priv fn merged_rows(base: str, segments: [str], rows: u64) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let ports = Ports.new()
+    let parts: Vec<PartRows> = []
+    for segment in segments { parts.push(part_rows(segment)) }
+    let out = ""
+    let outcome = try {
+        let merge = KeyedMerge.new("default", PartRows { source: LineSource.of_text(base), rows }, move parts, ports)?
+        let line = std.bytes.Bytes.new()
+        while merge.next_into(ports, mut line)? { out.push(field_text(line)) }
+        out
+    } catch { MergeError { message } => message }
+    ports.close()
+    outcome
+}
+
+test "keys compare field by field" {
+    let keys = ["a\tb\tc\td\te\tf", "a\tb\tc\td\te\tff", "a\tb\tc\td\tea\tf", "ab\t#\t#\t#\t#\t#"]
+    for at in 1..keys.len() {
+        assert compare_keys(keys[at - 1], keys[at]) == .Less
+        assert compare_keys(keys[at], keys[at - 1]) == .Greater
+    }
+    // The byte below the tab would sort the longer field first.
+    assert compare_keys("a\u{1}\tb", "a\tb") == .Greater
+    assert compare_keys(keys[0], keys[0]) == .Equal
+}
+
+test "the latest part wins at each key" {
+    provide { std.sys.Host } {
+        let base = "${merge_row("a", "1")}${merge_row("b", "1")}${merge_row("c", "1")}${merge_row("e", "1")}"
+        let first = "+\t${merge_row("a", "2")}-\tc\tc\tc\tc\tc\tc\n+\t${merge_row("d", "2")}"
+        let second = "+\t${merge_row("a", "3")}+\t${merge_row("c", "3")}-\td\td\td\td\td\td\n-\tz\tz\tz\tz\tz\tz\n"
+        assert merged_rows(base, [first.clone(), second], 4) == "${merge_row("a", "3")}${merge_row("b", "1")}${merge_row("c", "3")}${merge_row("e", "1")}"
+        assert merged_rows(base, [first], 4) == "${merge_row("a", "2")}${merge_row("b", "1")}${merge_row("d", "2")}${merge_row("e", "1")}"
+    }
+}
+
+test "a part out of order or of another count is refused by name" {
+    provide { std.sys.Host } {
+        let base = "${merge_row("a", "1")}${merge_row("b", "1")}"
+        let backwards = "+\t${merge_row("b", "2")}+\t${merge_row("a", "2")}"
+        assert merged_rows(base, [backwards], 2).contains("segment 1 is out of key order: row 2 (a, a, a, a, a, a) does not follow (b, b, b, b, b, b)")
+        assert merged_rows("${merge_row("a", "1")}${merge_row("a", "2")}", [], 2).contains("the base is out of key order")
+        assert merged_rows(base, [], 3) == "default: the base ends after 2 rows where its head lists 3"
+        assert merged_rows(base, [], 1) == "default: the base holds more than the 1 rows its head lists"
+        assert merged_rows(base, ["*\tx\n"], 2) == "default: segment 1: row 1 is not a segment row: \"*\\tx\\n\""
+        assert merged_rows("a\tb\n", [], 1) == "default: the base: row 1 is not a window row: \"a\\tb\\n\""
+        assert merged_rows(base[..base.len() - 1], [], 2) == "default: the base: row 2 has no line end"
+    }
+}
+
+test "a part list is paths and their counts" {
+    let .Some(parts) = parse_parts("/dev/fd/7:12,/dev/fd/9:0") else { assert false; return }
+    assert parts.len() == 2 && parts[0].path == "/dev/fd/7" && parts[0].rows == 12 && parts[1].path == "/dev/fd/9" && parts[1].rows == 0
+    for wrong in ["", "/dev/fd/7", ":3", "/dev/fd/7:", "/dev/fd/7:+3", "/dev/fd/7:3,"] { assert parse_parts(wrong).is_none() }
+}
+
+test "a base and its segments read as the whole payload" {
+    provide { std.sys.Host } {
+        let base = "# head\ncolumns\n${merge_row("a", "1")}${merge_row("b", "1")}"
+        let ports = Ports.new()
+        defer Ports.close(move ports)
+        let payload = Payload.of_parts("default", PartRows { source: LineSource.of_text(base), rows: 2 }, [part_rows("+\t${merge_row("b", "2")}")], ports)?
+        let text = ""
+        let line = std.bytes.Bytes.new()
+        while payload.next_line(ports, mut line)? { text.push(field_text(line)) }
+        assert text == "# head\ncolumns\n${merge_row("a", "1")}${merge_row("b", "2")}"
+    }
+}
+
+test "opened parts are named with their paths, and a line longer than the buffer is one line" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("row-merge")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/base.tsv"
+        let long = std.text.repeat("é", READ_BYTES)
+        std.sys.write_text(path, "${merge_row("a", long)}${merge_row("b", "1")}")?
+        let ports = Ports.new()
+        defer Ports.close(move ports)
+        let merge = KeyedMerge.open("ss03", [PriorPart { path: path.clone(), rows: 3 }], mut ports)?
+        let line = std.bytes.Bytes.new()
+        assert merge.next_into(ports, mut line)? && merge.textual && field_text(line) == merge_row("a", long)
+        let refusal = try { merge.next_into(ports, mut line)?; "" } catch { MergeError { message } => message }
+        assert refusal == "ss03: the base ($path) ends after 2 rows where its head lists 3"
+        let missing = try { KeyedMerge.open("ss03", [PriorPart { path: "$path.none", rows: 3 }], mut ports)?; "" } catch { MergeError { message } => message }
+        assert missing == "ss03: $path.none: No such file or directory (os error 2)"
+        let nothing = try { KeyedMerge.open("ss03", [], mut ports)?; "" } catch { MergeError { message } => message }
+        assert nothing == "ss03: a merge needs a base"
+    }
+}

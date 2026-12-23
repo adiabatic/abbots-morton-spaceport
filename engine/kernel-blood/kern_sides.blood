@@ -1,0 +1,437 @@
+// The kern stage's sides: which side of its rune each cell is on, on each face it meets a break from.
+//
+// A rune's leading cells are those on the left of some break, and its following cells those on the right of one. A leading cell's facing edge is, for each bitmap row with ink, the distance from its rightmost ink to its compiled advance; a following cell's is, for each such row, the x of its leftmost ink, left bearing included. One rune's cells on one face split top down, so that the keys of a record can name every side. Where every cell has one edge, the rune is one side. Otherwise each stance whose cells share an edge is a side, then each far-side state of a stance (the entry of a leading cell, the exit of a following one), then each bound drawing of a state (the drawing the cell's last `bind` adjustment names, or none). A side of the last level whose cells still differ is `mixed`: an amount no record can name tells them apart.
+//
+// A small alphabet's cells also split where a record tells them apart, as kern_pairs.blood says.
+//
+// The sides come in a fixed order: each face's runes in the order the merged breaks first meet them, and each rune's cells sorted by name, then grouped by stance, far-side state and bound drawing, each group where its first cell comes. A following face's exits therefore come in the order of the cells' entries.
+namespace ams_kernel
+
+/// The blank pixels the font compiles on each side of a letter's drawing.
+pub const INK_X_OFFSET: i64 = 1
+/// The pixel the font compile trims from a letter's computed advance.
+pub const SENIOR_TIGHTENING: i64 = 1
+
+/// Which face of a cell meets a break.
+@derive(Copy, Eq, Hash)
+pub enum Facing { Leading, Following }
+
+/// The face's name in the answers.
+pub fn Facing.word(facing: Facing) -> str { if facing == .Leading { "leading" } else { "following" } }
+
+/// What the kern stage reads of one cell. A kern glyph's rune is its name and its stance is `KERN_GLYPH_STANCE`.
+@derive(Copy)
+pub struct KernFace {
+    pub rune: Sym,
+    pub stance: Sym,
+    pub entry: Option<Sym>,
+    pub exit: Option<Sym>,
+    /// The drawing the last `bind` adjustment names.
+    pub bound: Option<Sym>,
+}
+
+/// Whether the cell is a kern glyph's.
+pub fn KernFace.glyph(face: KernFace) -> bool { face.stance == KERN_GLYPH_STANCE }
+
+/// The state of the cell's far side: its entry for a leading cell, its exit for a following one, a height or `NONE_STATE`.
+pub fn KernFace.far_state(face: KernFace, facing: Facing) -> Sym {
+    (if facing == .Leading { face.entry } else { face.exit }) ?? NONE_STATE
+}
+
+/// Every cell a request counts, by index.
+pub struct KernCells {
+    pub faces: Vec<KernFace>,
+    /// Each cell's label, a kern glyph's its name.
+    pub labels: Vec<str>,
+}
+
+/// The cells of a request, labeled over the spec's heights. Fails on a cell with an adjustment the spec has no such form of, or with a height the registry does not declare.
+pub fn KernCells.new(index: Index, request: KernRequest) -> KernCells fails { KernFault } {
+    let faces: Vec<KernFace> = Vec.with_capacity(request.cell_count())
+    let labels: Vec<str> = Vec.with_capacity(request.cell_count())
+    for i in 0..request.cells.len() {
+        let cell: view KernCell = request.cells[i].cell
+        let bound = bound_drawing(request.symbols, cell.adjustments) catch {
+            KernFault { message } => fail KernFault { message: "the cell ${request.text(request.cells[i].record.name)}: $message" },
+        }
+        faces.push(KernFace { rune: cell.rune, stance: cell.stance, entry: cell.entry, exit: cell.exit, bound })
+        labels.push(kern_cell_label(index, request.symbols, cell)?)
+    }
+    for glyph in request.glyphs {
+        faces.push(KernFace { rune: glyph.key, stance: KERN_GLYPH_STANCE, entry: .None, exit: .None, bound: .None })
+        labels.push(request.text(glyph.key).to_owned())
+    }
+    KernCells { faces, labels }
+}
+
+/// The drawing a cell's last `bind` adjustment names. An adjustment is `locked`, or `en-` or `ex-` and then `ext-N`, `con-N`, `trim-N` or `bind-` and a drawing.
+priv fn bound_drawing(pool: Interner, adjustments: [Sym]) -> Option<Sym> fails { KernFault } {
+    let bound: Option<Sym> = .None
+    for token in adjustments {
+        let text = pool.resolve(token)
+        if text == "locked" { continue }
+        let known: bool = false
+        if text.starts_with("en-") || text.starts_with("ex-") {
+            let rest = text[3..]
+            if rest == "bind" {
+                known = true
+                bound = .Some(NO_TEXT)
+            } else if rest.starts_with("bind-") {
+                known = true
+                bound = pool.find(rest[5..])
+            } else {
+                for operation in ["ext-", "con-", "trim-"] {
+                    if rest.starts_with(operation) && parse_integer(rest[operation.len()..]).is_some() { known = true }
+                }
+            }
+        }
+        if !known { fail KernFault { message: "unrecognized adjustments token: ${debug_str(text)}" } }
+    }
+    bound
+}
+
+/// A cell's label: its rune, its stance, `en-y<y>` and `ex-y<y>` for its live sides and its adjustments, joined by dots. A kern glyph's cell is labeled with its name.
+pub fn kern_cell_label(index: Index, pool: Interner, cell: KernCell) -> str fails { KernFault } {
+    let label = pool.resolve(cell.rune).to_owned()
+    if cell.stance == KERN_GLYPH_STANCE { return label }
+    label.push(".")
+    label.push(pool.resolve(cell.stance))
+    for leading in [true, false] {
+        let .Some(height) = (if leading { cell.entry } else { cell.exit }) else { continue }
+        let y: Option<i64> = .None
+        if index.sym_of(pool.resolve(height)) is .Some(name) {
+            for (declared, at) in index.spec.root.registry.heights { if declared == name { y = .Some(at) } }
+        }
+        let .Some(at) = y else {
+            fail KernFault { message: "the cell $label names the height ${pool.resolve(height)}, which the registry does not declare" }
+        }
+        label.push(if leading { ".en-y" } else { ".ex-y" })
+        label.push_i64(at)
+    }
+    for token in cell.adjustments {
+        label.push(".")
+        label.push(pool.resolve(token))
+    }
+    label
+}
+
+/// The advance the font compile gives a drawing: its own when it has one, as a kern glyph's does, and otherwise its widest row plus the blank pixels on each side, less the pixel the compile trims.
+@overflow(wrap)
+pub fn advance(pool: Interner, record: GlyphRecord) -> i64 {
+    if record.advance_width is .Some(width) { return width }
+    let width: i64 = 0
+    for row in record.bitmap {
+        let count: i64 = 0
+        for pixel in pool.resolve(row).chars() { count += 1 }
+        width = std.num.max(width, count)
+    }
+    width + 2 * INK_X_OFFSET - SENIOR_TIGHTENING
+}
+
+/// Appends a drawing's edge on one face, for each bitmap row with ink in ascending y the row's y and its distance from the facing side, two words each. A column counts characters, not bytes.
+@overflow(wrap)
+pub fn push_edge(pool: Interner, record: GlyphRecord, facing: Facing, mut out: Vec<u64>) {
+    let width: i64 = if facing == .Leading { advance(pool, record) } else { 0 }
+    let height = record.bitmap.len()
+    let rows: Vec<(i64, i64)> = []
+    let ascending: bool = true
+    for step in 0..height {
+        let index = height - 1 - step
+        let left: i64 = -1
+        let right: i64 = -1
+        let column: i64 = 0
+        for pixel in pool.resolve(record.bitmap[index]).chars() {
+            if pixel == '#' {
+                if left < 0 { left = column }
+                right = column
+            }
+            column += 1
+        }
+        if left < 0 { continue }
+        let y = record.y_offset + step.to_i64()
+        if !rows.is_empty() && rows[rows.len() - 1].0 > y { ascending = false }
+        rows.push((y, if facing == .Leading { width - (INK_X_OFFSET + right + 1) } else { INK_X_OFFSET + left }))
+    }
+    if !ascending { rows.sort_by() { a, b => a.0.cmp(b.0) } }
+    for (y, distance) in rows {
+        out.push(y.cast_unsigned())
+        out.push(distance.cast_unsigned())
+    }
+}
+
+/// One side of a rune: its face and the keys that name it, each None where the side does not narrow it. `state` is the far-side state. `mixed` marks a side whose cells differ in edge although no record can tell them apart.
+@derive(Copy)
+pub struct KernSide {
+    pub rune: Sym,
+    pub facing: Facing,
+    pub stance: Option<Sym>,
+    pub state: Option<Sym>,
+    pub bitmap: Option<Sym>,
+    pub mixed: bool,
+}
+
+/// The side's name: the rune, and the keys that name the side in brackets as a record spells them.
+pub fn KernSide.name(side: KernSide, pool: Interner) -> str {
+    let out = pool.resolve(side.rune).to_owned()
+    let bracket: str = "["
+    if side.stance is .Some(stance) {
+        out.push(bracket)
+        out.push(pool.resolve(stance))
+        bracket = " "
+    }
+    if side.state is .Some(state) {
+        out.push(bracket)
+        out.push(if side.facing == .Leading { "entry=" } else { "exit=" })
+        out.push(pool.resolve(state))
+        bracket = " "
+    }
+    if side.bitmap is .Some(bitmap) {
+        out.push(bracket)
+        out.push("bitmap=")
+        out.push(pool.resolve(bitmap))
+        bracket = " "
+    }
+    if bracket == " " { out.push("]") }
+    out
+}
+
+/// A group of one rune's cells on one face, by the keys that split it out: none for the rune whole, a stance, or a stance and its far-side state.
+@derive(Copy, Eq, Hash)
+pub struct SplitGroup {
+    pub facing: Facing,
+    pub rune: Sym,
+    pub stance: Option<Sym>,
+    pub state: Option<Sym>,
+}
+
+/// Every cell's side on each face it meets a break from.
+pub struct Sides {
+    pub sides: Vec<KernSide>,
+    /// Each leading cell and its side, in the order the file's docstring gives.
+    pub leading: Vec<(u32, u32)>,
+    pub following: Vec<(u32, u32)>,
+    /// Each cell's side by its index. A cell on no break has none, which nothing asks for.
+    priv leading_of: Vec<u32>,
+    priv following_of: Vec<u32>,
+}
+
+/// The side a cell of some break is on.
+@inline
+pub fn Sides.of(s: Sides, facing: Facing, cell: u32) -> u32 { if facing == .Leading { s.leading_of[cell] } else { s.following_of[cell] } }
+
+/// Splits the cells of the breaks into sides, a group `split` holds whatever its edges say.
+pub fn find_sides(request: KernRequest, cells: KernCells, pairs: [(u32, u32)], split: Set<SplitGroup>) -> Sides {
+    let count = cells.faces.len()
+    let found = Sides { sides: [], leading: [], following: [], leading_of: Vec.filled(count, 0), following_of: Vec.filled(count, 0) }
+    let edges = ListPool.new<u64>()
+    let words: Vec<u64> = []
+    for facing in [Facing.Leading, Facing.Following] {
+        let edge_of = Vec.filled(count, 0u32)
+        let seen = Vec.filled(count, false)
+        let slot_of = Vec.filled(request.symbols.len() + 1, 0u32)
+        let runes: Vec<Vec<u32>> = []
+        for (left, right) in pairs {
+            let cell = if facing == .Leading { left } else { right }
+            if seen[cell] { continue }
+            seen[cell] = true
+            let rune = cells.faces[cell].rune
+            if slot_of[rune.id] == 0 {
+                runes.push([])
+                slot_of[rune.id] = runes.len().to_u32()
+            }
+            let slot = slot_of[rune.id] - 1
+            runes[slot].push(cell)
+            words.clear()
+            push_edge(request.symbols, request.record(cell.to_u64()), facing, mut words)
+            edge_of[cell] = edges.intern(words)
+        }
+        for cells_of in mut runes {
+            cells_of.sort_by() { a, b => name_order(request, cells, a, b) }
+            split_rune(cells, facing, edge_of, cells_of, split, mut found)
+        }
+    }
+    found
+}
+
+/// The order one rune's cells split in: the stance, the entry and the exit, none as the empty text, and the adjustments in their stored order, all compared as texts.
+priv fn name_order(request: KernRequest, cells: KernCells, a: u32, b: u32) -> std.Ordering {
+    let pool: Interner = request.symbols
+    let one = cells.faces[a]
+    let two = cells.faces[b]
+    if one.stance != two.stance { return pool.resolve(one.stance).cmp(pool.resolve(two.stance)) }
+    if one.entry != two.entry { return pool.resolve(one.entry ?? NO_TEXT).cmp(pool.resolve(two.entry ?? NO_TEXT)) }
+    if one.exit != two.exit { return pool.resolve(one.exit ?? NO_TEXT).cmp(pool.resolve(two.exit ?? NO_TEXT)) }
+    // Only a request's cell has adjustments, and a kern glyph's name can be a rune's.
+    let known = request.cells.len().to_u32()
+    let first = if a < known { request.cells[a].cell.adjustments.len() } else { 0 }
+    let second = if b < known { request.cells[b].cell.adjustments.len() } else { 0 }
+    for i in 0..std.num.min(first, second) {
+        let left = request.cells[a].cell.adjustments[i]
+        let right = request.cells[b].cell.adjustments[i]
+        if left != right { return pool.resolve(left).cmp(pool.resolve(right)) }
+    }
+    first.cmp(second)
+}
+
+/// Whether every cell of a group has one edge.
+priv fn one_edge(edge_of: Vec<u32>, group: [u32]) -> bool {
+    for cell in group { if edge_of[cell] != edge_of[group[0]] { return false } }
+    true
+}
+
+/// The cells of a list in groups by a key, the groups in the order first met.
+priv fn cells_by<K: std.Eq + std.Copy>(group: [u32], key: |u32| -> K) -> Vec<Vec<u32>> {
+    let keys: Vec<K> = []
+    let out: Vec<Vec<u32>> = []
+    for cell in group {
+        let wanted = key(cell)
+        let at: u64 = 0
+        while at < keys.len() && keys[at] != wanted { at += 1 }
+        if at == keys.len() {
+            keys.push(wanted)
+            out.push([])
+        }
+        out[at].push(cell)
+    }
+    out
+}
+
+/// Splits one rune's sorted cells on one face, stopping at the first level whose cells share one edge and that `split` does not hold.
+priv fn split_rune(cells: KernCells, facing: Facing, edge_of: Vec<u32>, sorted: [u32], split: Set<SplitGroup>, mut found: Sides) {
+    let rune = cells.faces[sorted[0]].rune
+    let whole = SplitGroup { facing, rune, stance: .None, state: .None }
+    if one_edge(edge_of, sorted) && !split.contains(whole) {
+        found.give(sorted, KernSide { rune, facing, stance: .None, state: .None, bitmap: .None, mixed: false })
+        return
+    }
+    for of_stance in cells_by(sorted, { cell => cells.faces[cell].stance }) {
+        let stance: Option<Sym> = .Some(cells.faces[of_stance[0]].stance)
+        if one_edge(edge_of, of_stance) && !split.contains(SplitGroup { facing, rune, stance, state: .None }) {
+            found.give(of_stance, KernSide { rune, facing, stance, state: .None, bitmap: .None, mixed: false })
+            continue
+        }
+        for of_state in cells_by(of_stance, { cell => cells.faces[cell].far_state(facing) }) {
+            let state: Option<Sym> = .Some(cells.faces[of_state[0]].far_state(facing))
+            if one_edge(edge_of, of_state) && !split.contains(SplitGroup { facing, rune, stance, state }) {
+                found.give(of_state, KernSide { rune, facing, stance, state, bitmap: .None, mixed: false })
+                continue
+            }
+            for leaf in cells_by(of_state, { cell => cells.faces[cell].bound }) {
+                let bitmap = cells.faces[leaf[0]].bound
+                found.give(leaf, KernSide { rune, facing, stance, state, bitmap, mixed: !one_edge(edge_of, leaf) })
+            }
+        }
+    }
+}
+
+/// Adds a side and puts a group's cells on it.
+priv fn Sides.give(mut s: Sides, group: [u32], side: KernSide) {
+    let id = s.sides.len().to_u32()
+    s.sides.push(side)
+    for cell in group {
+        if side.facing == .Leading {
+            s.leading.push((cell, id))
+            s.leading_of[cell] = id
+        } else {
+            s.following.push((cell, id))
+            s.following_of[cell] = id
+        }
+    }
+}
+
+/// The breaks in facing pairs: the leading and following side of each, and the positions of the breaks between their cells, end to end in label order. The pairs come in the order their first break does.
+pub struct Members {
+    pub sides: Vec<(u32, u32)>,
+    pub ends: Vec<u32>,
+    pub positions: Vec<u32>,
+}
+
+pub fn Members.of(m: Members, pair: u64) -> [u32] from { m } {
+    let start: u64 = if pair == 0 { 0 } else { m.ends[pair - 1].to_u64() }
+    m.positions[start..m.ends[pair].to_u64()]
+}
+
+/// Groups the breaks into facing pairs. `ordered` holds the breaks' positions in label order.
+pub fn find_members(ordered: [u32], sides: Sides, pairs: [(u32, u32)]) -> Members {
+    let slots = WordMap.new<u32>(0)
+    let names: Vec<(u32, u32)> = []
+    let ends: Vec<u32> = []
+    let slot_of: Vec<u32> = Vec.with_capacity(ordered.len())
+    for position in ordered {
+        let (left, right) = pairs[position]
+        let lead = sides.leading_of[left]
+        let follow = sides.following_of[right]
+        let key = ((lead.to_u64() << 32) | follow.to_u64()) + 1
+        let slot: u32 = names.len().to_u32()
+        if slots.get(key) is .Some(known) {
+            slot = known
+        } else {
+            slots.put(key, slot)
+            names.push((lead, follow))
+            ends.push(0)
+        }
+        ends[slot] += 1
+        slot_of.push(slot)
+    }
+    // Each entry holds where its pair's next position goes, and so ends as the pair's end.
+    let start: u32 = 0
+    for end in mut ends {
+        let count = end
+        end = start
+        start += count
+    }
+    let positions = Vec.filled(ordered.len(), 0u32)
+    for i in 0..ordered.len() {
+        let slot = slot_of[i]
+        positions[ends[slot]] = ordered[i]
+        ends[slot] += 1
+    }
+    Members { sides: names, ends, positions }
+}
+
+/// Whether one cell on a face, met by a pair's member breaks, takes two values.
+priv fn takes_two(members: [u32], pairs: [(u32, u32)], by: [i64], facing: Facing) -> bool {
+    let values = WordMap.new<i64>(0)
+    for member in members {
+        let cell = if facing == .Leading { pairs[member].0 } else { pairs[member].1 }
+        let key = cell.to_u64() + 1
+        if values.get(key) is .Some(known) {
+            if known != by[member] { return true }
+        } else {
+            values.put(key, by[member])
+        }
+    }
+    false
+}
+
+/// Splits a small alphabet's sides past their edges where a record tells their cells apart, and returns the sides. Each round splits one level further down every side whose cells a facing pair's breaks take different values across: the leading side when one following cell takes two values, the following side when one leading cell does, and both when the values differ only between breaks that share no cell. The rounds end when none splits. A kern glyph is one cell, and its side is never split. `by` holds each break's value by its position.
+pub fn narrowed_sides(request: KernRequest, cells: KernCells, pairs: [(u32, u32)], ordered: [u32], by: [i64], move first: Sides) -> Sides {
+    let split: Set<SplitGroup> = Set.new()
+    let found = first
+    while true {
+        let grew: bool = false
+        let members = find_members(ordered, found, pairs)
+        for i in 0..members.sides.len() {
+            let held = members.of(i)
+            let differ: bool = false
+            for member in held { if by[member] != by[held[0]] { differ = true } }
+            if !differ { continue }
+            let leading = takes_two(held, pairs, by, .Following)
+            let following = takes_two(held, pairs, by, .Leading)
+            if !leading && !following {
+                leading = true
+                following = true
+            }
+            for facing in [Facing.Leading, Facing.Following] {
+                if !(if facing == .Leading { leading } else { following }) { continue }
+                let cell = if facing == .Leading { pairs[held[0]].0 } else { pairs[held[0]].1 }
+                let side = found.sides[found.of(facing, cell)]
+                if side.bitmap.is_some() || cells.faces[cell].glyph() { continue }
+                if split.insert(SplitGroup { facing, rune: side.rune, stance: side.stance, state: side.state }) { grew = true }
+            }
+        }
+        if !grew { break }
+        found = find_sides(request, cells, pairs, split)
+    }
+    found
+}

@@ -1,0 +1,111 @@
+// The checks that take one configuration a worker: which configurations a run names, where its tables are, how the workers share them, and what one configuration's string replay or witness check answers. Results are placed by configuration, so the output does not depend on which worker took which.
+namespace ams_kernel
+
+/// One configuration of a run: its token and the features it resolved to.
+pub struct Configuration {
+    pub token: str,
+    pub features: Vec<Sym>,
+}
+
+/// The settlement tables a check reads: their directory, and each one's SHA-256 as the caller knows it, by the table's name, or none.
+pub struct Settlements {
+    pub directory: str,
+    pub sha256: Vec<(str, str)>,
+}
+
+/// The rules of one table.
+pub fn Settlements.rules(s: Settlements, table: str) -> RuleTable needs { std.sys.Fs } fails { RunError } {
+    let wanted: Option<str> = .None
+    for item in s.sha256 { if item.0 == table { wanted = .Some(item.1.clone()) } }
+    read_settlement_at(path_in(s.directory, "settlement-$table.tsv"), wanted)?
+}
+
+/// Which diagnostic lines a run asked for.
+@derive(Copy)
+pub struct Diagnostics {
+    pub timings: bool,
+    pub cache_stats: bool,
+}
+
+/// The error with what it happened to in front.
+pub fn RunError.under(error: RunError, what: str) -> RunError { RunError { message: "$what: ${error.message}", finding: error.finding } }
+
+/// An outcome with a failure's configuration in front of its message.
+priv fn under_token<T>(token: str, move outcome: Result<T, RunError>) -> Result<T, RunError> {
+    match move outcome {
+        .Ok(answer) => .Ok(answer),
+        .Err(error) => .Err(error.under(token)),
+    }
+}
+
+/// What one configuration's string replay answers, with its diagnostic lines.
+pub struct ReplayAnswer {
+    pub report: ReplayReport,
+    pub timed: Vec<str>,
+}
+
+/// Replays one configuration's table over the texts. With `every_set` the table is the one for every set, and the texts are narrowed to those that name a letter each of the configuration's sets changes. The clock stops before the last cache lines are taken.
+pub fn replay_config(index: Index, config: Configuration, modes: Modes, settlements: Settlements, every_set: bool, texts: TextSet, asked: Diagnostics) -> ReplayAnswer needs { std.sys.Fs, std.sys.Process } fails { RunError } {
+    let started = std.perf.now_ns()
+    let table = settlements.rules(if every_set { EVERY_SET } else { config.token })?
+    let replay = Replay.new(index, config.features, modes, move table)
+    let own = TextSet { max_length: texts.max_length, groups: [], last: texts.last, memo_windows: texts.memo_windows }
+    if every_set {
+        replay.against_every_set(index, copies_under(index, config.features))
+        own.groups = text_groups(index, config.features) catch { IdleSet { message } => fail failed(message) }
+    }
+    for group in texts.groups { own.groups.push(group.clone()) }
+    if asked.cache_stats { replay.with_cache_stats(config.token) }
+    let report = replay.walk_texts(index, own)?
+    let elapsed = std.perf.now_ns() - started
+    let timed = replay.take_cache_stats()
+    if asked.timings { timed.push(timing_line("replay[${config.token}]", elapsed)) }
+    ReplayAnswer { report, timed }
+}
+
+/// [`replay_config`] for every configuration, `workers` at a time, an error naming its configuration.
+pub fn replay_configs(index: Index, configs: Vec<Configuration>, modes: Modes, settlements: Settlements, every_set: bool, texts: TextSet, workers: u64, asked: Diagnostics) -> Vec<ReplayAnswer> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { RunError } {
+    let list = Worklist.new(configs.len())
+    let made = std.tasks.run_workers(workers) { _ =>
+        let mine: WorkerAnswers<ReplayAnswer, RunError> = WorkerAnswers.new()
+        while mine.next(list) is .Some(at) { mine.put(list, at, under_token(configs[at].token, try replay_config(index, configs[at], modes, settlements, every_set, texts, asked))) }
+        mine
+    }
+    match gather(move made, configs.len()) {
+        .Ok(answers) => answers,
+        .Err(error) => { fail error },
+    }
+}
+
+/// What one table's witness check answers, with its diagnostic lines.
+pub struct WitnessAnswer {
+    pub report: WitnessReport,
+    pub timed: Vec<str>,
+}
+
+/// Checks the table of the configuration at `receiver` against the certificates at a path.
+pub fn witness_config(index: Index, configs: Vec<Configuration>, spellings: Spellings, receiver: u64, modes: Modes, settlements: Settlements, certificates: str, asked: Diagnostics) -> WitnessAnswer needs { std.sys.Fs } fails { RunError } {
+    let started = std.perf.now_ns()
+    let token = configs[receiver].token.clone()
+    let table = settlements.rules(token)?
+    let held = read_certificates(read_file(certificates)?)
+    let report = check_witnesses(index, configs, spellings, receiver, modes, table, held)
+    let timed: Vec<str> = []
+    if asked.timings { timed.push(timing_line("rule_witnesses[$token]", std.perf.now_ns() - started)) }
+    WitnessAnswer { report, timed }
+}
+
+/// [`witness_config`] for every configuration, `workers` at a time, with the path of each one's certificates.
+pub fn witness_configs(index: Index, configs: Vec<Configuration>, modes: Modes, settlements: Settlements, certificates: Vec<str>, workers: u64, asked: Diagnostics) -> Vec<WitnessAnswer> needs { std.sys.Fs, std.tasks.Tasks } fails { RunError } {
+    let spellings = Spellings.new(index, configs)
+    let list = Worklist.new(configs.len())
+    let made = std.tasks.run_workers(workers) { _ =>
+        let mine: WorkerAnswers<WitnessAnswer, RunError> = WorkerAnswers.new()
+        while mine.next(list) is .Some(at) { mine.put(list, at, under_token(configs[at].token, try witness_config(index, configs, spellings, at, modes, settlements, certificates[at], asked))) }
+        mine
+    }
+    match gather(move made, configs.len()) {
+        .Ok(answers) => answers,
+        .Err(error) => { fail error },
+    }
+}

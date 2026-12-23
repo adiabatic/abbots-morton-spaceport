@@ -1,0 +1,231 @@
+// The every-set table's last step before its rules are checked: only the rows some text reaches are kept. Its enumeration takes a left settled under one combination of the sets beside letters that stand under another, which no text does, so some of its rows are in no text. The class rows are divided again over the rows that are left.
+namespace ams_kernel
+
+/// The combinations of the sets some labels stand under together.
+priv fn stands_all(stands: [u32], every: u32, labels: [u16]) -> u32 {
+    let bits = every
+    for label in labels { bits &= stands[label.to_u64()] }
+    bits
+}
+
+/// The labels of a passed-over window.
+priv fn window_labels(window: (u64, u64)) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for at in 0u64..4 { out.push(((window.0 >> (at * 16)) & 0xFFFF).to_u16()) }
+    for at in 0u64..2 { out.push(((window.1 >> (at * 16)) & 0xFFFF).to_u16()) }
+    out
+}
+
+/// The raw letters of a window, which are all its labels but the left.
+priv fn raw_labels(window: [u16]) -> Vec<u16> { [window[0], window[2], window[3], window[4], window[5]] }
+
+/// The deep classes of the kept rows, by their members.
+priv struct Reclassed {
+    classes: Vec<DeepClass>,
+    known: ListPool<u64>,
+    labels: Vec<u16>,
+}
+
+/// The label of a deep slot whose members are these, in the order of their texts.
+priv fn Reclassed.label(mut r: Reclassed, mut pool: LabelPool, members: Vec<u16>) -> u16 {
+    if members.len() == 1 { return members[0] }
+    let words: Vec<u64> = []
+    for member in members { words.push(member.to_u64()) }
+    let id = r.known.intern(words).to_u64()
+    while r.labels.len() <= id { r.labels.push(NO_LABEL) }
+    if r.labels[id] == NO_LABEL {
+        r.labels[id] = pool.intern(class_label(pool.spelled(members)))
+        r.classes.push(DeepClass { label: r.labels[id], members: members.clone() })
+    }
+    r.labels[id]
+}
+
+/// Some thirds that have the same fourths, which make one class row.
+priv struct SplitRow {
+    thirds: Vec<u16>,
+    fourths: Vec<u16>,
+    joint: bool,
+    class_row: u32,
+    /// The new class row's labels, and then its place.
+    right3: u16,
+    right4: u16,
+    place: u32,
+}
+
+/// Keeps the rows some text reaches under a combination of the sets, with their chains, and refuses a table that passed over a window some text can hold.
+pub fn Grain.keep_held(mut g: Grain, index: Index) -> Chains fails { SettleError } {
+    let combinations = LetterCombinations.new(index)
+    let stands = combinations.of_labels(index, g.product.labels)
+    for window in g.product.passed_over {
+        let labels = window_labels(window)
+        if stands_all(stands, combinations.every(), raw_labels(labels)) != 0 {
+            fail plain_error("the window ${window_text(g.product.labels.spelled(labels))} was passed over and has no row, and a text can hold it")
+        }
+    }
+    let chains = Chains.over_each(g, stands)?
+    let kept = Vec.filled((g.len() + 63) / 64, 0u64)
+    for at in 0..chains.starts.len() {
+        if chains.dists[at] == FAR { continue }
+        let end = if at + 1 < chains.starts.len() { chains.starts[at + 1] } else { g.len().to_u32() }
+        for row in chains.starts[at]..end { kept[(row >> 6).to_u64()] |= 1u64 << (row & 63).to_u64() }
+    }
+    let before: Vec<u32> = Vec.with_capacity(kept.len() + 1)
+    let count: u32 = 0
+    for word in kept {
+        before.push(count)
+        count += word.popcount().to_u32()
+    }
+    before.push(count)
+    let out = chains.renumbered(kept, before)
+    g.divide(kept)
+    out
+}
+
+/// Drops the rows whose bit is clear and divides each class row over those of its rows that stay. A base that loses every row stays, empty.
+priv fn Grain.divide(mut g: Grain, kept: [u64]) {
+    let old = std.mem.take(mut g.product.rows)
+    let rows: Vec<Row> = Vec.with_capacity(old.len())
+    let names = Reclassed { classes: [], known: ListPool.new(), labels: [] }
+    // The rows that stay move to the front, over rows already read.
+    let moved: u64 = 0
+    let row = g.starts[0]
+    // The rows of one second slot, each its class row above its place.
+    let order: Vec<u64> = []
+    let split: Vec<SplitRow> = []
+    let places: Vec<u64> = []
+    for at in 0..g.product.bases.len() {
+        let end = g.starts[at + 1]
+        g.starts[at] = moved.to_u32()
+        let from = rows.len().to_u32()
+        while row < end {
+            let right2 = old[g.deep[row.to_u64()].class_row().to_u64()].right2
+            order.clear()
+            split.clear()
+            while row < end {
+                let class_row = g.deep[row.to_u64()].class_row()
+                if old[class_row.to_u64()].right2 != right2 { break }
+                if ((kept[(row >> 6).to_u64()] >> (row & 63).to_u64()) & 1) == 1 { order.push((class_row.to_u64() << 32) | row.to_u64()) }
+                row += 1
+            }
+            if order.is_empty() { continue }
+            places.clear()
+            for word in order { places.push(word & 0xFFFF_FFFF) }
+            order.sort()
+            let next: u64 = 0
+            while next < order.len() {
+                // One class row's third slot, with the fourths that stay beside it.
+                let class_row = (order[next] >> 32).to_u32()
+                let deep = g.deep[(order[next] & 0xFFFF_FFFF)]
+                let fourths: Vec<u16> = []
+                let joint = false
+                while next < order.len() && (order[next] >> 32).to_u32() == class_row {
+                    let other = g.deep[(order[next] & 0xFFFF_FFFF)]
+                    if other.right3 != deep.right3 { break }
+                    fourths.push(other.right4)
+                    joint = joint || other.joint()
+                    next += 1
+                }
+                let shared = false
+                for part in mut split {
+                    if part.class_row != class_row || part.fourths != fourths { continue }
+                    part.thirds.push(deep.right3)
+                    part.joint = part.joint || joint
+                    shared = true
+                    break
+                }
+                if !shared { split.push(SplitRow { thirds: [deep.right3], fourths: move fourths, joint, class_row, right3: 0, right4: 0, place: 0 }) }
+            }
+            for part in mut split {
+                part.right3 = names.label(mut g.product.labels, part.thirds)
+                part.right4 = names.label(mut g.product.labels, part.fourths)
+            }
+            if split.len() > 1 { sort_split(mut split, g.product.labels) }
+            for part in mut split {
+                let class = old[part.class_row.to_u64()]
+                part.place = rows.len().to_u32()
+                rows.push(Row { right2, right3: part.right3, right4: part.right4, settled: class.settled, notes: class.notes, flags: (class.flags & ~2) | (if part.joint { 2 } else { 0 }) })
+            }
+            for place in places {
+                let deep = g.deep[place]
+                let found: u32 = 0
+                for part in split { if part.class_row == deep.class_row() && part.thirds.contains(deep.right3) { found = part.place } }
+                g.deep[moved] = DeepRow.new(found, deep.right3, deep.right4, deep.joint())
+                moved += 1
+            }
+        }
+        g.product.bases[at].from = from
+        g.product.bases[at].to = rows.len().to_u32()
+    }
+    g.starts[g.product.bases.len()] = moved.to_u32()
+    g.deep.truncate(moved)
+    g.product.rows = move rows
+    g.product.classes = std.mem.take(mut names.classes)
+    let settled = Vec.filled(g.product.settled.len(), false)
+    for class in g.product.rows { settled[class.settled.to_u64()] = true }
+    let reached: Vec<u32> = []
+    for id in g.product.reached { if settled[id.to_u64()] { reached.push(id) } }
+    g.product.reached = move reached
+    // The new classes' names move the ranks, not the order of the labels the rows hold.
+    g.order = LabelOrder.of(mut g.product.labels)
+}
+
+/// Puts the class rows of one second slot in the order of their two deep labels' texts.
+priv fn sort_split(mut split: Vec<SplitRow>, labels: LabelPool) {
+    split.sort_by() { a, b =>
+        if a.right3 != b.right3 { return labels.text(a.right3).cmp(labels.text(b.right3)) }
+        labels.text(a.right4).cmp(labels.text(b.right4))
+    }
+}
+
+/// The message the every-set table stops with over windows that do not settle, from the rows of all the windows that do. The first one a text holds is reported as any other is. Where no text holds any, the first one's message says so: the settled letter on its left is one only another combination of the sets makes, which the letters of the window do not show.
+pub fn stopped(index: Index, g: Grain, unsettled: Vec<Unsettled>) -> str fails { SettleError } {
+    let combinations = LetterCombinations.new(index)
+    let stands = combinations.of_labels(index, g.product.labels)
+    let chains = Chains.over_each(g, stands)?
+    // The letter each label is a copy of, by the first label that is one.
+    let letters: Vec<u16> = []
+    let known: Map<str, u16> = Map.new()
+    for id in 0..g.product.labels.len() {
+        let text = g.product.labels.text(id.to_u16()).to_owned()
+        let end = (try text.find(COPY_SEPARATOR)).ok() ?? text.len()
+        let letter = text[0..end].clone()
+        if known.get_cloned(letter) is .Some(first) {
+            letters.push(first)
+        } else {
+            known.insert(letter, id.to_u16())
+            letters.push(id.to_u16())
+        }
+    }
+    // The combinations that settle the window's left letter before the window's letters, whichever sets those are read with.
+    let made = Vec.filled(unsettled.len(), 0u32)
+    let na = g.order.na
+    for at in 0..g.product.bases.len() {
+        let base = g.product.bases[at]
+        for row in g.starts[at]..g.starts[at + 1] {
+            let class = g.class_of(row)
+            let deep = g.deep[row.to_u64()]
+            let outcome = g.product.outcomes[class.settled.to_u64()]
+            for place in 0..unsettled.len() {
+                let w: view Vec<u16> = unsettled[place].window
+                if outcome != w[1] || letters[base.right1.to_u64()] != letters[w[0].to_u64()] || letters[class.right2.to_u64()] != letters[w[2].to_u64()] { continue }
+                if deep.right3 != na && w[3] != na && letters[deep.right3.to_u64()] != letters[w[3].to_u64()] { continue }
+                if deep.right4 != na && w[4] != na && letters[deep.right4.to_u64()] != letters[w[4].to_u64()] { continue }
+                made[place] |= chains.reached_under(row)
+            }
+        }
+    }
+    for place in 0..unsettled.len() { if (unsettled[place].under & made[place]) != 0 { return unsettled[place].error.message.clone() } }
+    let window = g.product.labels.spelled(unsettled[0].window)
+    let message = unsettled[0].error.message.clone()
+    if !message.contains("example window:") { message.push("\n  example window: ${window_text(window)}") }
+    let apart = combinations.apart(index, made[0], unsettled[0].under)
+    let form = if made[0] == 0 {
+        "a form it takes here under no combination of the sets"
+    } else if apart.on.is_empty() && apart.off.is_empty() {
+        "a form it takes here only with other sets on than the letters after it"
+    } else {
+        "a form it takes here only ${sets_text(apart.on, apart.off)}, and the letters after it stand ${sets_text(apart.off, apart.on)}"
+    }
+    let settled = if message.contains("paste-ready resolve") { " The resolve above, without a `feature:`, settles it." } else { "" }
+    "${spoken(index, message)}\n  No text holds this window: its first letter is ${window[1]}, $form. The build stops at it all the same.$settled"
+}

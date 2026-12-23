@@ -1,0 +1,471 @@
+// The kern stage's breaks: every pair of cells the font sets side by side without joining them, each with the configurations that reach it.
+//
+// They come from four places. A join row whose junction is `break` is one, in each configuration whose table holds it. Every cell a windows head lists before a ZWNJ meets every cell it lists after one. Under each overlay configuration every ordered pair of the letters' ss10 source cells meets. And a kern glyph stands beside the cells its boundary lists: a mark follows every cell listed before the run edge and leads every cell listed after it, and the same for a ZWNJ; the namer dot's two glyphs stand beside the namer dot's cells in place of the edge's; the lowered dot leads only the cells of the `shorts` runes, and none across a ZWNJ. Two marks meet in every configuration, the lowered dot leading none.
+//
+// The merged breaks keep the order the breaks are first met in: the join rows, the ZWNJ, the overlay, then the kern glyphs. A break is two cell indexes, as the request counts its cells (kern_input.blood).
+namespace ams_kernel
+
+/// The predicate class whose runes the font lowers the namer dot before.
+pub const SHORTS_CLASS: str = "shorts"
+/// The namer dot's glyph, and its lowered glyph, drawn only before a letter of a rune in `SHORTS_CLASS`.
+pub const NAMER_DOT_GLYPH: str = "periodcentered"
+pub const NAMER_DOT_LOWERED_GLYPH: str = "periodcentered.lowered"
+
+/// The places of the beside lists in `BESIDE_KEYS`.
+priv const ZWNJ_BEFORE: u64 = 0
+priv const ZWNJ_AFTER: u64 = 1
+priv const EDGE_BEFORE: u64 = 2
+priv const EDGE_AFTER: u64 = 3
+priv const NAMER_DOT_BEFORE: u64 = 4
+priv const NAMER_DOT_AFTER: u64 = 5
+/// The order the kern glyphs' breaks read a head's beside lists in, and so the order a fault in one is reported in.
+priv const GLYPH_BESIDE_ORDER: [u64; 6] = [EDGE_BEFORE, EDGE_AFTER, NAMER_DOT_BEFORE, NAMER_DOT_AFTER, ZWNJ_BEFORE, ZWNJ_AFTER]
+
+/// A request that does not fit its spec or its tables, or an invariant of the stage that does not hold.
+pub struct KernFault { pub message: str }
+
+/// How a break is reached: side by side in a text, across a ZWNJ, or under the overlay.
+@derive(Copy, Eq)
+pub enum Reach { Word, Zwnj, Overlay }
+
+/// Breaks in the order first added, each with its configurations in the order first added to it.
+pub struct Breaks {
+    /// The leading cell and the following cell of each break.
+    pub pairs: Vec<(u32, u32)>,
+    /// Each break's configurations, as a list of `sets`.
+    pub set_of: Vec<u32>,
+    pub sets: ListPool<u32>,
+    /// The position of a break by its two cells.
+    priv at: WordMap<u32>,
+    /// The list that a list with one more configuration is.
+    priv grown: WordMap<u32>,
+}
+
+pub fn Breaks.new() -> Breaks {
+    Breaks { pairs: [], set_of: [], sets: ListPool.new(), at: WordMap.new(0), grown: WordMap.new(0) }
+}
+
+@inline
+priv fn break_key(left: u32, right: u32) -> u64 { ((left.to_u64() << 32) | right.to_u64()) + 1 }
+
+/// Adds a configuration to a break, and the break first when it is new.
+pub fn Breaks.add(mut b: Breaks, left: u32, right: u32, config: u32) {
+    let key = break_key(left, right)
+    if b.at.get(key) is .Some(at) {
+        let set = b.set_of[at]
+        b.set_of[at] = b.wider(set, config)
+        return
+    }
+    b.at.put(key, b.pairs.len().to_u32())
+    b.pairs.push((left, right))
+    let set = b.wider(0, config)
+    b.set_of.push(set)
+}
+
+/// The list `set` with `config` after its configurations, or `set` itself when it has it.
+priv fn Breaks.wider(mut b: Breaks, set: u32, config: u32) -> u32 {
+    let key = break_key(set, config)
+    if b.grown.get(key) is .Some(known) { return known }
+    let items: Vec<u32> = []
+    let held: bool = false
+    for item in b.sets.get(set) {
+        items.push(item)
+        if item == config { held = true }
+    }
+    let found: u32 = set
+    if !held {
+        items.push(config)
+        found = b.sets.intern(items)
+    }
+    b.grown.put(key, found)
+    found
+}
+
+/// The position of a break, or None when the list does not hold it.
+pub fn Breaks.find(b: Breaks, left: u32, right: u32) -> Option<u32> { b.at.get(break_key(left, right)) }
+
+/// Whether the list holds a break in one configuration.
+pub fn Breaks.holds(b: Breaks, left: u32, right: u32, config: u32) -> bool {
+    let .Some(at) = b.find(left, right) else { return false }
+    for held in b.configs(at.to_u64()) { if held == config { return true } }
+    false
+}
+
+/// The configurations of the break at a position.
+pub fn Breaks.configs(b: Breaks, at: u64) -> [u32] from { b } { b.sets.get(b.set_of[at]) }
+
+pub fn Breaks.len(b: Breaks) -> u64 { b.pairs.len() }
+
+/// A join row, its labels and its junction as symbols of the request.
+@derive(Copy)
+pub struct KernJoin {
+    pub left: Sym,
+    pub right: Sym,
+    pub junction: Sym,
+}
+
+/// One configuration's join rows, in file order.
+pub struct KernJoins {
+    pub config: str,
+    pub rows: Vec<KernJoin>,
+}
+
+/// A join table's rows over the request's symbols.
+pub fn KernJoins.of(mut symbols: Interner, table: JoinTable) -> KernJoins {
+    let rows: Vec<KernJoin> = Vec.with_capacity(table.rows.len())
+    for row in table.rows {
+        rows.push(KernJoin { left: symbols.intern(row.left), right: symbols.intern(row.right), junction: symbols.intern(row.junction) })
+    }
+    KernJoins { config: table.config.clone(), rows }
+}
+
+/// The names of the features the registry marks `overlay: isolated`, sorted: the configurations under which every pair of letters is a break between their ss10 copies.
+pub fn overlay_configs(index: Index) -> Vec<str> {
+    let out: Vec<str> = []
+    let features: view Vec<(Sym, FeatureInfo)> = index.spec.root.registry.features
+    for i in 0..features.len() {
+        let isolated: bool = false
+        if features[i].1.overlay is .Some(overlay) { isolated = index.resolve(overlay) == "isolated" }
+        if isolated { out.push(index.resolve(features[i].0).to_owned()) }
+    }
+    out.sort()
+    out
+}
+
+priv fn types_a_letter(index: Index) -> bool {
+    for i in 0..index.spec.root.runes.len() {
+        if index.spec.root.runes[i].1.codepoint.is_some() { return true }
+    }
+    false
+}
+
+priv fn has_boundary_token(index: Index, token: str) -> bool {
+    for i in 0..index.spec.root.registry.boundary_tokens.len() {
+        if index.resolve(index.spec.root.registry.boundary_tokens[i].0) == token { return true }
+    }
+    false
+}
+
+/// A kern request read against its spec and its join tables, ready to collect its breaks.
+pub struct Collection {
+    pub request: KernRequest,
+    /// One join table for each of the request's tables, in its order.
+    pub joins: Vec<KernJoins>,
+    /// The tables' configurations, then each overlay's that is not among them. A break names its configurations by their places here.
+    pub configs: Vec<str>,
+    /// The places in `configs` of the overlay's configurations.
+    pub overlay: Vec<u32>,
+    /// By symbol, one more than the minted cell a label names, zero for none. A later cell takes a label an earlier one has.
+    priv labels: Vec<u32>,
+    /// By symbol, whether a rune is in `SHORTS_CLASS`.
+    priv shorts: Vec<bool>,
+    /// Whether some letter settles beside a ZWNJ: the registry has the token and some rune a code point.
+    priv across: bool,
+    /// The run edge's and the namer dot's beside lists that some letter settles in.
+    priv reached: Vec<u64>,
+}
+
+/// Gives every member of a class or a group a symbol of the request, since a record is read against the members of the class it names.
+priv fn intern_class_members(index: Index, mut symbols: Interner) {
+    for (name, members) in index.spec.root.registry.predicate_classes {
+        for member in members { symbols.intern(index.resolve(member)) }
+    }
+    for i in 0..index.spec.root.runes.len() {
+        for (name, members) in index.spec.root.runes[i].1.policy.groups {
+            for member in members { symbols.intern(index.resolve(member)) }
+        }
+    }
+}
+
+/// Reads a request against its spec and its join tables. Fails when the kern blocks are not the spec's runes in its order, a join table is another configuration's than the request names, or an ss10 copy is of a rune the spec does not model.
+pub fn Collection.new(index: Index, move request: KernRequest, move joins: Vec<KernJoins>) -> Collection fails { KernFault } {
+    intern_class_members(index, mut request.symbols)
+    let modeled: Vec<str> = []
+    for i in 0..index.spec.root.runes.len() { modeled.push(index.resolve(index.spec.root.runes[i].0).to_owned()) }
+    let blocks = [request.text(rune.name).to_owned() for rune in request.runes]
+    if modeled != blocks {
+        fail KernFault { message: "the request's kern blocks are the runes ${debug_strs(blocks)}, where the spec models ${debug_strs(modeled)}" }
+    }
+    let configs: Vec<str> = []
+    for i in 0..request.tables.len() {
+        let named = request.text(request.tables[i].config).to_owned()
+        if joins[i].config != named {
+            fail KernFault { message: "${request.tables[i].joins}: the join table is ${joins[i].config}'s, where the request names it $named's" }
+        }
+        configs.push(named)
+    }
+    let overlay: Vec<u32> = []
+    for token in overlay_configs(index) {
+        let at: u64 = 0
+        while at < configs.len() && configs[at] != token { at += 1 }
+        if at == configs.len() { configs.push(token.clone()) }
+        overlay.push(at.to_u32())
+    }
+    let labels = Vec.filled(request.symbols.len() + 1, 0u32)
+    for i in 0..request.minted { labels[request.cells[i].record.name.id] = i.to_u32() + 1 }
+    let shorts = Vec.filled(request.symbols.len() + 1, false)
+    let classes: view Vec<(Sym, Vec<Sym>)> = index.spec.root.registry.predicate_classes
+    for i in 0..classes.len() {
+        if index.resolve(classes[i].0) != SHORTS_CLASS { continue }
+        for member in classes[i].1 {
+            if request.symbols.find(index.resolve(member)) is .Some(name) { shorts[name.id] = true }
+        }
+        break
+    }
+    let reached: Vec<u64> = []
+    let typed = types_a_letter(index)
+    if typed {
+        reached.push(EDGE_BEFORE)
+        reached.push(EDGE_AFTER)
+        if has_boundary_token(index, "namer-dot") {
+            reached.push(NAMER_DOT_BEFORE)
+            reached.push(NAMER_DOT_AFTER)
+        }
+    }
+    for entry in request.ss10 {
+        let rune = request.text(request.cells[entry.source].cell.rune)
+        let known: bool = false
+        if index.sym_of(rune) is .Some(name) { known = index.rune(name).is_some() }
+        if !known { fail KernFault { message: "${request.text(entry.copy)} copies a cell of $rune, which the spec does not model" } }
+    }
+    Collection { request, joins, configs, overlay, labels, shorts, across: typed && has_boundary_token(index, "zwnj"), reached }
+}
+
+/// The minted cell a label names.
+pub fn Collection.cell_of(c: Collection, label: Sym) -> Option<u32> {
+    let found = c.labels[label.id]
+    if found == 0 { .None } else { .Some(found - 1) }
+}
+
+/// Whether a cell has a live entry. A kern glyph has none.
+pub fn Collection.entry_live(c: Collection, cell: u32) -> bool {
+    cell.to_u64() < c.request.cells.len() && c.request.cells[cell].cell.entry.is_some()
+}
+
+/// Whether a cell has a live exit. A kern glyph has none.
+pub fn Collection.exit_live(c: Collection, cell: u32) -> bool {
+    cell.to_u64() < c.request.cells.len() && c.request.cells[cell].cell.exit.is_some()
+}
+
+/// Whether a rune is in `SHORTS_CLASS`.
+pub fn Collection.is_short(c: Collection, rune: Sym) -> bool { rune.id.to_u64() < c.shorts.len() && c.shorts[rune.id] }
+
+/// The cell index of the kern glyph at a place in the payload's order.
+pub fn Collection.glyph_cell(c: Collection, at: u64) -> u32 { (c.request.cells.len() + at).to_u32() }
+
+/// Adds the breaks of every join row. Fails on a row naming a label no minted cell has, and on a row that is a break while its left cell has a live exit or its right cell a live entry, or that joins while either has none.
+priv fn Collection.add_join_rows(c: Collection, mut breaks: Breaks) fails { KernFault } {
+    let request: view KernRequest = c.request
+    for config in 0..c.joins.len() {
+        for row in c.joins[config].rows {
+            let left = c.labels[row.left.id]
+            let right = c.labels[row.right.id]
+            if left == 0 || right == 0 {
+                let missing = if left == 0 { row.left } else { row.right }
+                fail KernFault { message: "${c.configs[config]} join row ${request.text(row.left)} | ${request.text(row.right)}: no minted glyph is the cell ${request.text(missing)}" }
+            }
+            let breaking = row.junction == BREAK
+            if breaking == c.exit_live(left - 1) || breaking == c.entry_live(right - 1) {
+                fail KernFault { message: "${c.configs[config]} join row ${request.text(row.left)}\t${request.text(row.right)}\t${request.text(row.junction)}: a row is a break exactly when its left cell has no live exit and its right cell has no live entry" }
+            }
+            if breaking { breaks.add(left - 1, right - 1, config.to_u32()) }
+        }
+    }
+}
+
+/// Adds the breaks a ZWNJ separates, in each configuration with a windows head. Fails on a head that does not list the ZWNJ's cells, or lists none on a side where some letter settles, on a label no minted cell has, and on a cell with a live side facing the ZWNJ.
+priv fn Collection.add_across(c: Collection, mut breaks: Breaks) fails { KernFault } {
+    let request: view KernRequest = c.request
+    for config in 0..request.tables.len() {
+        let table: view TableInput = request.tables[config]
+        if table.beside.is_empty() { continue }
+        let token = c.configs[config].clone()
+        if !table.beside[ZWNJ_BEFORE].listed || !table.beside[ZWNJ_AFTER].listed {
+            fail KernFault { message: "$token's windows head lists no ZWNJ cells; the tables were written by a crate that predates them, so rebuild them (run_build --fresh-tables)" }
+        }
+        let bare_before = table.beside[ZWNJ_BEFORE].labels.is_empty()
+        let bare_after = table.beside[ZWNJ_AFTER].labels.is_empty()
+        if c.across && (bare_before || bare_after) {
+            let empty: str = if bare_before && bare_after { "before and after" } else if bare_before { "before" } else { "after" }
+            fail KernFault { message: "$token's windows head lists no cell $empty a ZWNJ, though the registry has the ZWNJ token and the alphabet has letters, so some letter settles beside one; the crate's ZWNJ cells (fold::boundary_cells) missed them, and every pair across a ZWNJ would go unkerned" }
+        }
+        let sides: Vec<Vec<u32>> = []
+        for key in [ZWNJ_BEFORE, ZWNJ_AFTER] {
+            let side: str = if key == ZWNJ_BEFORE { "before" } else { "after" }
+            let cells: Vec<u32> = []
+            for label in table.beside[key].labels {
+                let .Some(cell) = c.cell_of(label) else {
+                    fail KernFault { message: "$token: the cell ${request.text(label)} settles $side a ZWNJ, but no minted glyph is that cell" }
+                }
+                if if key == ZWNJ_BEFORE { c.exit_live(cell) } else { c.entry_live(cell) } {
+                    let facing: str = if key == ZWNJ_BEFORE { "exit" } else { "entry" }
+                    fail KernFault { message: "$token: ${request.text(label)} settles $side a ZWNJ with a live $facing; a ZWNJ is a boundary, so a cell beside one has no live side facing it" }
+                }
+                cells.push(cell)
+            }
+            sides.push(cells)
+        }
+        for left in sides[0] {
+            for right in sides[1] { breaks.add(left, right, config.to_u32()) }
+        }
+    }
+}
+
+/// Fails on an ss10 source cell with a live side, because its copy keeps the side's ink with nothing to join.
+priv fn Collection.check_copies(c: Collection) fails { KernFault } {
+    for entry in c.request.ss10 {
+        let source = entry.source.to_u32()
+        if c.entry_live(source) || c.exit_live(source) {
+            fail KernFault { message: "${c.request.text(entry.copy)} copies ${c.request.text(c.request.cells[source].record.name)}, which has a live side; an ss10 copy kerns as its source cell only when that cell has neither" }
+        }
+    }
+}
+
+/// Adds the breaks the overlay reaches between letters, in request order.
+priv fn Collection.add_under(c: Collection, mut breaks: Breaks) {
+    for left in c.request.ss10 {
+        for right in c.request.ss10 {
+            for config in c.overlay { breaks.add(left.source.to_u32(), right.source.to_u32(), config) }
+        }
+    }
+}
+
+/// Which of the kern glyphs' breaks to add, by how they are reached.
+@derive(Copy)
+priv struct Reaches {
+    word: bool,
+    zwnj: bool,
+    overlay: bool,
+}
+
+/// Adds the breaks beside a kern glyph, none for a request with no kern glyph, whatever its heads hold. Fails on a head that lacks a list, on a label no minted cell has, on a listed cell with a live side facing its boundary, and on an empty list of the run edge's or the namer dot's where some letter settles.
+priv fn Collection.add_beside_glyphs(c: Collection, mut breaks: Breaks, reaches: Reaches) fails { KernFault } {
+    let request: view KernRequest = c.request
+    let count = request.glyphs.len()
+    if count == 0 { return }
+    let dotted: Vec<bool> = []
+    let lowered: Vec<bool> = []
+    for glyph in request.glyphs {
+        let name = request.text(glyph.key)
+        dotted.push(name == NAMER_DOT_GLYPH || name == NAMER_DOT_LOWERED_GLYPH)
+        lowered.push(name == NAMER_DOT_LOWERED_GLYPH)
+    }
+    for config in 0..request.tables.len() {
+        let table: view TableInput = request.tables[config]
+        if table.beside.is_empty() { continue }
+        let token = c.configs[config].clone()
+        let lists: Vec<Vec<u32>> = Vec.filled(BESIDE_KEYS.len(), [])
+        for key in GLYPH_BESIDE_ORDER {
+            let name: str = BESIDE_KEYS[key]
+            if !table.beside[key].listed {
+                fail KernFault { message: "$token's windows head has no $name; the tables were written by a crate that predates the cells beside the run edge and the namer dot, so rebuild them (run_build --fresh-tables)" }
+            }
+            let before = name.ends_with("before")
+            for label in table.beside[key].labels {
+                let .Some(cell) = c.cell_of(label) else {
+                    fail KernFault { message: "$token: the cell ${request.text(label)} is in the windows head's $name, but no minted glyph is that cell" }
+                }
+                if if before { c.exit_live(cell) } else { c.entry_live(cell) } {
+                    let facing: str = if before { "exit" } else { "entry" }
+                    fail KernFault { message: "$token: ${request.text(label)} is in the windows head's $name with a live $facing; a cell beside a boundary has no live side facing it" }
+                }
+                lists[key].push(cell)
+            }
+        }
+        let empty: Vec<str> = []
+        for key in c.reached { if lists[key].is_empty() { empty.push(BESIDE_KEYS[key].clone()) } }
+        if !empty.is_empty() {
+            fail KernFault { message: "$token's windows head lists no cell in ${std.text.join(empty, " or ")}, though the alphabet has letters and a letter settles there; the crate's boundary cells (fold::boundary_cells) missed them, and every pair of a letter and a punctuation mark there would go unkerned" }
+        }
+        let under = config.to_u32()
+        for at in 0..count {
+            let glyph = c.glyph_cell(at)
+            let before = if dotted[at] { NAMER_DOT_BEFORE } else { EDGE_BEFORE }
+            let after = if dotted[at] { NAMER_DOT_AFTER } else { EDGE_AFTER }
+            if reaches.word { for cell in lists[before] { breaks.add(cell, glyph, under) } }
+            if reaches.zwnj { for cell in lists[ZWNJ_BEFORE] { breaks.add(cell, glyph, under) } }
+            if reaches.word {
+                for cell in lists[after] {
+                    if !lowered[at] || c.shorts[request.cells[cell].cell.rune.id] { breaks.add(glyph, cell, under) }
+                }
+            }
+            if reaches.zwnj && !lowered[at] { for cell in lists[ZWNJ_AFTER] { breaks.add(glyph, cell, under) } }
+        }
+        if reaches.word || reaches.zwnj { c.add_marks(mut breaks, lowered, under) }
+    }
+    if !reaches.overlay { return }
+    for config in c.overlay {
+        for entry in request.ss10 {
+            let source = entry.source.to_u32()
+            for at in 0..count {
+                breaks.add(source, c.glyph_cell(at), config)
+                if !lowered[at] || c.shorts[request.cells[source].cell.rune.id] { breaks.add(c.glyph_cell(at), source, config) }
+            }
+        }
+        c.add_marks(mut breaks, lowered, config)
+    }
+}
+
+/// Adds every ordered pair of kern glyphs, a mark beside itself included, in one configuration. Settlement reads no mark but the namer dot, so two marks meet in every text that types them together. The lowered dot leads none.
+priv fn Collection.add_marks(c: Collection, mut breaks: Breaks, lowered: [bool], config: u32) {
+    for lead in 0..lowered.len() {
+        if lowered[lead] { continue }
+        for follow in 0..lowered.len() { breaks.add(c.glyph_cell(lead), c.glyph_cell(follow), config) }
+    }
+}
+
+/// Every break, merged, which the records resolve over. Fails with the first invariant that does not hold: the join rows', the overlay's, the ZWNJ's, then the kern glyphs'.
+pub fn Collection.collect(c: Collection) -> Breaks fails { KernFault } {
+    let breaks = Breaks.new()
+    c.add_join_rows(mut breaks)?
+    c.check_copies()?
+    c.add_across(mut breaks)?
+    c.add_under(mut breaks)
+    c.add_beside_glyphs(mut breaks, Reaches { word: true, zwnj: true, overlay: true })?
+    breaks
+}
+
+/// The breaks reached one way, which the kern inventory asks for its texts. A collection whose merged breaks `collect` answers fails here for none.
+pub fn Collection.collect_reach(c: Collection, reach: Reach) -> Breaks fails { KernFault } {
+    let breaks = Breaks.new()
+    match reach {
+        .Word => c.add_join_rows(mut breaks)?,
+        .Zwnj => c.add_across(mut breaks)?,
+        .Overlay => c.add_under(mut breaks),
+    }
+    c.add_beside_glyphs(mut breaks, Reaches { word: reach == .Word, zwnj: reach == .Zwnj, overlay: reach == .Overlay })?
+    breaks
+}
+
+/// The breaks of a request by how a text reaches them.
+pub struct ReachedBreaks {
+    pub word: Breaks,
+    pub zwnj: Breaks,
+    pub overlay: Breaks,
+}
+
+/// The breaks of each reach. It fails as `collect` does.
+pub fn Collection.collect_reaches(c: Collection) -> ReachedBreaks fails { KernFault } {
+    let word = c.collect_reach(.Word)?
+    let zwnj = c.collect_reach(.Zwnj)?
+    let overlay = c.collect_reach(.Overlay)?
+    ReachedBreaks { word, zwnj, overlay }
+}
+
+/// The answer line for an invariant that does not hold.
+pub fn internal_answer(message: str) -> str {
+    let out: str = "{\"internal\":"
+    push_json_str(mut out, message)
+    out.push("}")
+    out
+}
+
+/// Appends whole numbers as a JSON array.
+pub fn push_json_ids(mut out: str, items: [u32]) {
+    out.push("[")
+    for i in 0..items.len() {
+        if i > 0 { out.push(",") }
+        out.push_u64(items[i].to_u64())
+    }
+    out.push("]")
+}
