@@ -1292,6 +1292,48 @@ mod tests {
         assert_eq!(lone(&["qsPea", "qsTea", "qsPea", "qsIt"]).junction, None);
     }
 
+    /// Where records tell one kind of boundary from another, the table answers every text as the engine does, and each of the records decides something: the text with the kind it names settles otherwise than the same text with another.
+    #[test]
+    fn boundaries_a_record_tells_apart_settle_apart_in_the_table_as_in_the_engine() {
+        let index = crate::liveness::tests::boundary_kinds_spec();
+        let (rules, _) = folded_with_classes(&index);
+        replay(&index, &rules)
+            .walk_texts(TextSet::all(6))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let first = |text: &[&str], boundary: &str| {
+            let tokens: Vec<RightToken> = text
+                .iter()
+                .map(|name| match *name {
+                    "?" => match boundary {
+                        "space" => crate::types::SPACE,
+                        "zwnj" => ZWNJ,
+                        _ => crate::types::NAMER_DOT,
+                    },
+                    rune => fixtures::letter(&index, rune),
+                })
+                .collect();
+            let mut walk = replay(&index, &rules);
+            walk.walk_text(&tokens, &mut Vec::new(), &mut Report::default())
+                .expect("the fixture's texts settle");
+            let settled = walk.walk.stream()[usize::from(text[0] == "?")].expect("a letter");
+            walk.walk.settled(settled).junction.is_some()
+        };
+        for (text, before_a_dot) in [
+            (&["qsPea", "qsTea", "?"][..], true),
+            (&["qsPea", "qsIt", "?"], true),
+            (&["qsPea", "qsMay", "?"], false),
+            (&["qsPea", "qsMay", "qsMay", "?"], false),
+            (&["qsPea", "qsMay", "qsMay", "qsMay", "?"], false),
+            (&["?", "qsMay", "qsMay", "qsTea"], true),
+        ] {
+            assert_eq!(first(text, "namer-dot"), before_a_dot, "{text:?}");
+            for boundary in ["space", "zwnj"] {
+                let other = first(text, boundary);
+                assert_eq!(other, !before_a_dot, "{text:?} at a {boundary}");
+            }
+        }
+    }
+
     /// A class at a deep slot that loses or gains a member is caught, and the error names the window the change misanswers. In `fixtures::deep_classes`' table, the `look3` rule and the `look4` rule over the class of `qsIt` and `qsPea` give `qsTea.full`. Dropping `qsPea` from either class sends the window with `qsPea` at that slot to a later rule that gives `qsTea.half`, and adding `qsTea` to the `look3` rule's class, or `qsMay` to the `look4` rule's, sends a window that settles to `qsTea.half` to the class's rule.
     #[test]
     fn a_class_changed_at_a_deep_slot_is_caught_and_its_window_named() {

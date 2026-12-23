@@ -11,8 +11,27 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from engine.pipeline import compile_exec, fingerprint, fixtures, readback_exec, spec_load
-from engine.pipeline.model import KernBlock, KernFollower, KernRecord, VariationSelector
+from engine.pipeline import (
+    compile_exec,
+    conform,
+    fingerprint,
+    fixtures,
+    kernel_exec,
+    minting,
+    readback_exec,
+    settle,
+    spec_load,
+)
+from engine.pipeline.model import (
+    Condition,
+    KernBlock,
+    KernFollower,
+    KernRecord,
+    PolicyRecord,
+    Provenance,
+    VariationSelector,
+    When,
+)
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_shaper import Shaper
 from engine.tools import gsub_rules
@@ -198,6 +217,68 @@ KERN_RECORDS = {
     "qsIt": (KernRecord(rune="qsIt", right=KernFollower(family=("qsPea",)), by=-1),),
 }
 IT, PEA, ZWNJ = chr(0xE670), chr(0xE650), "\u200c"
+
+
+def _boundary_kinds_spec():
+    """The mini fixture (`kernable_spec`) narrowed to six runes, with a prefer on three of them that tells one kind of boundary from another: ·Pea takes no exit before ·It with a namer dot after it, ·May takes none at the start of a word, and ·It takes no entry before a namer dot."""
+    spec = spec_load.narrowed(kernable_spec(), ("qsPea", "qsTea", "qsOy", "qsTea_qsOy", "qsIt", "qsMay"))
+    dot = Condition(is_token="namer-dot")
+    added = {
+        "qsPea": ("exit", When(right=Condition(family=("qsIt",), then=dot))),
+        "qsMay": ("exit", When(word="initial")),
+        "qsIt": ("entry", When(right=dot)),
+    }
+    runes = dict(spec.runes)
+    for name, (side, when) in added.items():
+        policy = runes[name].policy
+        record = PolicyRecord(
+            kind="prefer",
+            id="tells-boundaries-apart",
+            cell={side: "none"},
+            mode="absolute",
+            when=when,
+            provenance=Provenance(f"glyph_data/runes/{name}.yaml", f"policy.prefer[{len(policy.prefer)}]"),
+        )
+        runes[name] = dataclasses.replace(
+            runes[name], policy=dataclasses.replace(policy, prefer=(*policy.prefer, record))
+        )
+    return dataclasses.replace(spec, runes=runes)
+
+
+def test_the_font_tells_apart_the_boundaries_a_record_tells_apart(tmp_path):
+    """Every text of up to four symbols, the space, the ZWNJ and the namer dot among them, shapes in HarfBuzz as it settles in the crate where records name one kind of boundary. A ZWNJ in front of a namer dot is the case a class without `uni200C` would get wrong, since HarfBuzz would skip it."""
+    spec = _boundary_kinds_spec()
+    build = compiled(spec, tmp_path, "Boundaries.otf")
+    rules = build.emission.settle_rules()
+    after_a_dot = [rule.backtrack for rule in rules if rule.backtrack and "periodcentered" in rule.backtrack]
+    assert after_a_dot and all("uni200C" in backtrack for backtrack in after_a_dot)
+    assert any({"space", "uni200C"} in rule.lookahead for rule in rules)
+    assert _read_back(build.font, build.emission, intent_sources=build.sources).report["pass"]
+    tables: dict[str, tuple] = {
+        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
+    }
+    names = {cell: record.name for cell, record in minting.mint_cell_glyphs(spec, tables).items()}
+    boundaries = {
+        "space": {"space"},
+        "zwnj": {"space", "uni200C"},
+        "namer-dot": {"periodcentered", "periodcentered.lowered"},
+    }
+    codes = [code for code in _codepoints(spec).values() if code is not None] + list(TYPED_BESIDE_THE_RUNES)
+    texts = [text for length in range(1, 5) for text in itertools.product(codes, repeat=length)]
+    guard = kernel_exec.guard_sweep(spec)
+    formed = [settle.form_ligatures(spec, settle.tokens_from_codepoints(spec, text), guard) for text in texts]
+    shaper = Shaper(build.font)
+    for config in CONFIGS:
+        features = conform.features_for_config(config)
+        settled = kernel_exec.settle_sequences(spec, [(tokens, features) for tokens in formed])
+        for text, tokens, traces in zip(texts, formed, settled, strict=True):
+            shaped = [slot["name"] for slot in shaper.shape("".join(map(chr, text)), features)]
+            wanted = [
+                {names[trace.settled.cell]} if token.kind == "letter" else boundaries[token.kind]
+                for token, trace in zip(tokens, traces, strict=True)
+            ]
+            assert len(shaped) == len(wanted), (config, tokens, shaped)
+            assert all(got in want for got, want in zip(shaped, wanted)), (config, tokens, shaped, wanted)
 
 
 def kerned_spec(variation: bool):

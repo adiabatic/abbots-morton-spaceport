@@ -706,7 +706,7 @@ pub(crate) fn find_row<'a>(
 ///
 /// The shipped first match on a window is the first match of whichever configuration's own first match ships earliest, since the emitter's sort keeps each table's order among the rules that match one window and the fold keeps a rule at its first occurrence. So a row is sent to a configuration when that configuration's first match on some window of the row gives another outcome and ships ahead of every first match, in any configuration, that gives the row's outcome (`misanswering`). The source's own first match is one of those, so a wrong rule shipped after it never needs a row; this is how a marker-copy rule's head start in the shipped order already protects the windows that name the copy. A row whose outcome no configuration's rule gives, because it settles to the input, is sent to every configuration whose rule matches it. In a `splitting` round, a row is also sent to a configuration whose wrong first match has a key that another configuration, the source or a third, publishes with another outcome, wherever that rule ships: two configurations can each hold the rows of only one of two outcomes under a glyph neither spells, and shorten their rules to one key, and the rows of the other outcome are what makes each rule name the slot that tells the two apart. A row is also sent to every configuration that publishes the key of the source's own first match on it with another outcome, since the emitter ships one rule for that key.
 ///
-/// For each input, each class of lefts that share their rows and that every configuration's backtrack classes admit alike is evaluated once, over its first left's rows, and every left of the class sends the rows found. A row with a boundary in some slot also sends the rows that differ from it only by another boundary there, which the source holds beside it: the receiver's boundary lefts must keep one signature, and a boundary rule and the fallback behind it each need a row to reach them.
+/// For each input, each class of lefts that share their rows and that every configuration's backtrack classes admit alike is evaluated once, over its first left's rows, and every left of the class sends the rows found. A row with a boundary in some slot also sends the rows that differ from it only by another boundary there, which the source holds beside it: the receiver's boundary lefts that settle alike must keep one signature, or the receiver writes each a block of its own, and a boundary rule and the fallback behind it each need a row to reach them.
 pub fn exports<'a, R: KeyedRows<'a>, C: Chains>(
     from: &Source<'_, R, C>,
     inputs: Option<&HashSet<Box<str>>>,
@@ -1070,7 +1070,6 @@ impl Imports {
                 accepted.push((key, row, live));
             }
         }
-        check_boundary_lefts(tokens, receiver, own, &accepted)?;
         let mut changed: Vec<Rc<str>> = Vec::new();
         for (key, row, live) in accepted {
             let key: [Rc<str>; 6] = key.each_ref().map(|label| self.pool.share(label));
@@ -1121,14 +1120,6 @@ fn overlapping_rows<'a>(rows: &impl KeyedRows<'a>, key: [&str; 6]) -> Vec<usize>
     found
 }
 
-/// The half-open range of `rows` whose input is `input` and whose left is `left`.
-fn pair_span<'a>(rows: &impl KeyedRows<'a>, input: &str, left: &str) -> (usize, usize) {
-    (
-        rows.lower_bound(0, rows.len(), &[input, left]),
-        rows.upper_bound(0, rows.len(), &[input, left]),
-    )
-}
-
 /// The error for a received row that overlaps a held row with a different outcome, each given as its key, its outcome and the configuration it is live in.
 fn conflict(
     tokens: &[String],
@@ -1146,48 +1137,6 @@ fn conflict(
         held_outcome,
         tokens[holder],
     )
-}
-
-/// Checks that every accepted row with a boundary left arrived for exactly the boundary lefts `own` has for its input.
-fn check_boundary_lefts<'a>(
-    tokens: &[String],
-    receiver: usize,
-    own: &impl KeyedRows<'a>,
-    accepted: &[([String; 6], ForeignRow, u64)],
-) -> Result<(), String> {
-    let mut arrived: BTreeMap<[&str; 5], Vec<&str>> = BTreeMap::new();
-    for (key, _row, _live) in accepted {
-        if boundaryish(&key[1]) {
-            arrived
-                .entry([&key[0], &key[2], &key[3], &key[4], &key[5]])
-                .or_default()
-                .push(&key[1]);
-        }
-    }
-    let mut held: HashMap<&str, Vec<&str>> = HashMap::default();
-    for (rest, lefts) in &mut arrived {
-        let input = rest[0];
-        let wanted = held.entry(input).or_insert_with(|| {
-            let mut found: Vec<&str> = BOUNDARY_LEFTS
-                .iter()
-                .copied()
-                .filter(|left| {
-                    let (start, end) = pair_span(own, input, left);
-                    start < end
-                })
-                .collect();
-            found.sort_unstable();
-            found
-        });
-        lefts.sort_unstable();
-        if lefts != wanted {
-            return Err(format!(
-                "{}: {} has the boundary lefts {:?} here, but the windows another configuration keeps live after {} arrive for {:?}",
-                tokens[receiver], input, wanted, rest[1], lefts
-            ));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

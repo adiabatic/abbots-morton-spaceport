@@ -2,6 +2,8 @@
 //!
 //! Within one (input, backtrack) group, the boundary-outcome rule comes first. Its lookahead class names `uni200C` beside the other boundary glyphs, so a shaper that skips a ZWNJ a class does not name, as HarfBuzz does, matches the ZWNJ there as the boundary it is. No rule matches across a ZWNJ whatever the order: the ZWNJ lock leaves no rune raw after one, and no class names a lock output. The letter rules follow, and the group's fallback comes last. The fallback has no lookahead, so it catches the run edge, which no positive lookahead class can match. Inside a first-slot block whose outcome depends on later slots, the same order repeats one slot further on: the second-slot boundary rule, then the third- and fourth-slot bundles (which repeat it again), then the two-slot rules, then the block's fallback. So within a block, every deeper rule precedes every shallower one, and a rule constrains a slot only when it also constrains every slot before it, with the boundary class only in its last constrained slot. A slot that an own row leaves open and an imported row carries has no boundary rule: the block's fallback answers the open row, and with it every boundary there. A letter rule under such a slot names every slot its imported rows carry, unless its outcome is the open row's. An identity outcome becomes an identity guard when the nearest fallback that encloses its rows and ignores its slot has another outcome; with none, the rule is left out and its rows fall through. Across groups, the committed blocks come first, then the default block.
 //!
+//! A record that names one kind of boundary (`is: namer-dot`, or a `word:`, since a namer dot breaks no word) settles the boundaries apart. No class can name the edge of the text, so the rules without a class at the slot, the default block's at the left and the fallbacks at a lookahead slot, are the edge's. In a lookahead slot the boundary rule becomes one rule for each run of boundary glyphs with one outcome ([`Emission::boundary_rules`]), and at the left the boundary glyphs that settle apart from the edge make committed blocks. Where no record of the letter tells the boundaries on its left apart, their rows can part only by the loss of one, and the fold refuses them. Each of those classes names `uni200C` too, so a shaper that skips a ZWNJ a class does not name reads the ZWNJ there. A slot no row brings to the edge, as the slot after an exit that is taken only before a namer dot, has no fallback.
+//!
 //! A committed group's rows that fall through every rule of the group reach the default block's rules. A group without a fallback that has such a row the default rules would answer wrongly ends with an identity catch-all over its backtrack. Every row that falls through such a group settles to the input itself, because every other outcome has a rule within the group, so the catch-all answers all of them. A configuration's own rows never need it, since the fold's replay would fail on the wrong answer; the rows a configuration imports ([`crate::crossconfig`]) can.
 //!
 //! The rows are the configuration's own ([`crate::fold::LabelRows`]) or its own merged with the rows it imports ([`crate::fold::MergedRows`]). An imported row never decides a rule's provenance or joint flag while an own row of any left in its block, under the same prefix, can. A block's rules are read from its representative left, its first left with an own row; where the representative has only an imported row for a key, the first other left of the block with an own row for that key lends it; and each sample row is the first own row of its span. The replay reduction keeps the representative and every left that lent a row, so an own row reaches every rule one can. On a configuration that imports nothing, every one of these choices is the first in key order.
@@ -12,7 +14,8 @@ use std::cmp::Ordering;
 use std::hash::Hash;
 use std::rc::Rc;
 
-use crate::fold::{BOUNDARY_LOOKAHEAD_CLASS, NA_LABEL, RowSource, Rule, boundaryish};
+use crate::fixpoint::EDGE_LABEL;
+use crate::fold::{BOUNDARY_LOOKAHEAD_CLASS, NA_LABEL, RowSource, Rule, ZWNJ_LABEL, boundaryish};
 use crate::hash::{HashMap, HashSet};
 use crate::stream::{python_repr, python_tuple};
 
@@ -231,8 +234,12 @@ fn first_outcome<'r, R: RowSource>(rules: &'r [Rule], rows: &R, row: usize) -> O
         .map(|rule| &rule.outcome)
 }
 
-/// Folds one input's rows into its ordered rules. `rows` is the input's slice of the label-grain stream, the configuration's own rows or those merged with the rows it imports.
-pub fn rules_for_input<R: RowSource>(input_glyph: &Rc<str>, rows: &R) -> Result<RuleFold, String> {
+/// Folds one input's rows into its ordered rules. `rows` is the input's slice of the label-grain stream, the configuration's own rows or those merged with the rows it imports. `told_apart` says whether the spec lets the input settle one way after one kind of boundary and another way after another ([`crate::index::SpecIndex::tells_left_boundaries_apart`]), and is asked only where the rows do.
+pub fn rules_for_input<R: RowSource>(
+    input_glyph: &Rc<str>,
+    rows: &R,
+    told_apart: impl FnOnce() -> bool,
+) -> Result<RuleFold, String> {
     let boundary_class: Vec<Rc<str>> = BOUNDARY_LOOKAHEAD_CLASS
         .iter()
         .map(|label| Rc::from(*label))
@@ -276,14 +283,29 @@ pub fn rules_for_input<R: RowSource>(input_glyph: &Rc<str>, rows: &R) -> Result<
             .remove(left)
             .expect("every left of this input has a signature")
     });
-    let (default_blocks, committed_blocks): (Blocks, Blocks) = left_blocks
+    let (mut default_blocks, mut committed_blocks): (Blocks, Blocks) = left_blocks
         .into_iter()
         .partition(|block| block.iter().any(|left| boundaryish(left)));
+    // The rules without a backtrack answer the edge of the text, which no class can name, so the default block is the one that holds it. The other boundary lefts that settle apart from it are committed blocks.
     if default_blocks.len() > 1 {
-        return Err(format!(
-            "{input_glyph}: boundary left contexts split across outcome blocks: {}",
-            block_list(&default_blocks)
-        ));
+        let cause = if by_left.contains_key(ZWNJ_LABEL) {
+            Some("a letter after a ZWNJ has a label of its own")
+        } else if !told_apart() {
+            Some("no record of the letter tells one kind of boundary on its left from another")
+        } else {
+            None
+        };
+        if let Some(cause) = cause {
+            return Err(format!(
+                "{input_glyph}: boundary left contexts split across outcome blocks: {} — {cause}, so the fault is in the crate's listing of the rows, not in the rune files",
+                block_list(&default_blocks)
+            ));
+        }
+        let (edge, apart) = default_blocks
+            .into_iter()
+            .partition(|block| block.iter().any(|left| **left == *EDGE_LABEL));
+        default_blocks = edge;
+        committed_blocks.extend(apart);
     }
     let block_rows = |block: &[Rc<str>]| -> (Rc<str>, GroupRows<R>) {
         let owned = block.iter().find(|left| {
@@ -307,13 +329,17 @@ pub fn rules_for_input<R: RowSource>(input_glyph: &Rc<str>, rows: &R) -> Result<
     };
     let mut replay_lefts: HashSet<Rc<str>> = HashSet::default();
     let mut groups: Vec<(Vec<Rule>, Vec<usize>)> = Vec::new();
-    for block in &committed_blocks {
+    let backtracks: Vec<Vec<Rc<str>>> = committed_blocks
+        .iter()
+        .map(|block| backtrack_of(block))
+        .collect();
+    for (block, backtrack) in committed_blocks.iter().zip(&backtracks) {
         let (left, group) = block_rows(block);
         let (start, end) = by_left[&left];
         replay_lefts.extend(group.lenders((start, end)));
         replay_lefts.insert(left);
         let mut rules: Vec<Rule> = Vec::new();
-        let has_fallback = state.emit_group(&group, Some(block), &mut rules)?;
+        let has_fallback = state.emit_group(&group, Some(backtrack), &mut rules)?;
         let open: Vec<usize> = if !has_fallback && (start..end).any(|row| !rows.own(row)) {
             group.keys.iter().map(|(_, row)| *row).collect()
         } else {
@@ -329,7 +355,7 @@ pub fn rules_for_input<R: RowSource>(input_glyph: &Rc<str>, rows: &R) -> Result<
     }
 
     let mut committed_rules: Vec<Rule> = Vec::new();
-    for (block, (mut rules, open)) in committed_blocks.iter().zip(groups) {
+    for (backtrack, (mut rules, open)) in backtracks.into_iter().zip(groups) {
         let stranded = open.into_iter().find(|&row| {
             first_outcome(&rules, rows, row).is_none()
                 && first_outcome(&default_rules, rows, row).unwrap_or(input_glyph)
@@ -341,7 +367,7 @@ pub fn rules_for_input<R: RowSource>(input_glyph: &Rc<str>, rows: &R) -> Result<
             state.identity_guards += 1;
             rules.push(Rule {
                 input_glyph: Rc::clone(input_glyph),
-                backtrack: Some(block.clone()),
+                backtrack: Some(backtrack),
                 look1: None,
                 look2: None,
                 look3: None,
@@ -411,6 +437,72 @@ impl Emission {
         }
     }
 
+    /// The rules that answer the boundary glyphs at one slot, written ahead of every letter rule there. `before` holds the letter classes of the slots in front of it and `prefix` the first label of each. Every glyph of `apart` has the outcome of its own row, and the other boundary glyphs that `sample` stands for, the row of the block that holds the edge, have that row's. `guarded` says whether a fallback that gives another outcome than the input answers what no rule here does. `joint` is the rules' joint flag, or `None` to take each rule's from its row.
+    ///
+    /// The glyphs are taken in the order of the boundary class, and each run of them with one outcome is one rule, whose class also names every glyph before the run. The rules of those come first, so the class answers the run alone, and it always names `uni200C`: HarfBuzz would skip a ZWNJ at a slot whose class does not name it. A glyph no row carries in this slot has no outcome and joins the run beside it. Where the boundaries settle alike, that is one rule over the whole class.
+    #[allow(clippy::too_many_arguments)]
+    fn boundary_rules<R: RowSource>(
+        &mut self,
+        group: &GroupRows<R>,
+        backtrack: Option<&Vec<Rc<str>>>,
+        prefix: &[&Rc<str>],
+        before: &[&Vec<Rc<str>>],
+        sample: Option<usize>,
+        apart: &[Rc<str>],
+        guarded: bool,
+        joint: Option<bool>,
+    ) -> Vec<Rule> {
+        let rows = &group.rows;
+        let na: Rc<str> = Rc::from(NA_LABEL);
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (position, glyph) in self.boundary_class.iter().enumerate() {
+            let mut key = [&na; 4];
+            key[..prefix.len()].copy_from_slice(prefix);
+            key[prefix.len()] = glyph;
+            let row = match group.at(key) {
+                Some(row) if apart.contains(glyph) => Some(row),
+                Some(_) => sample,
+                None => None,
+            };
+            let Some(row) = row else {
+                if let Some((end, _)) = runs.last_mut() {
+                    *end = position + 1;
+                }
+                continue;
+            };
+            match runs.last_mut() {
+                Some((end, held)) if rows.outcome(*held) == rows.outcome(row) => {
+                    *end = position + 1
+                }
+                _ => runs.push((position + 1, row)),
+            }
+        }
+        if !guarded {
+            while runs
+                .last()
+                .is_some_and(|(_, row)| *rows.outcome(*row) == self.input_glyph)
+            {
+                runs.pop();
+            }
+        }
+        runs.into_iter()
+            .map(|(end, row)| {
+                let outcome = Rc::clone(rows.outcome(row));
+                if outcome == self.input_glyph {
+                    self.identity_guards += 1;
+                }
+                let class = self.boundary_class[..end].to_vec();
+                let mut looks: [Option<&Vec<Rc<str>>>; 4] = [None; 4];
+                for (look, letters) in looks.iter_mut().zip(before) {
+                    *look = Some(letters);
+                }
+                looks[before.len()] = Some(&class);
+                let joint = joint.unwrap_or_else(|| rows.joint(row));
+                self.rule(backtrack, looks, &outcome, rows, row, joint)
+            })
+            .collect()
+    }
+
     /// One left block's rules, appended in emission order, and whether the block emitted a group fallback. `backtrack` is the block itself for a committed block and `None` for the default one.
     fn emit_group<R: RowSource>(
         &mut self,
@@ -434,12 +526,13 @@ impl Emission {
         let r1_blocks = signature_blocks(&group_r1s, |r1| {
             canonical(r1_signatures.remove(r1).unwrap_or_default())
         });
+        let (r1_blocks, r1_apart) = boundaries_together(r1_blocks);
 
         let boundary_block = r1_blocks
             .iter()
             .find(|block| block.iter().any(|label| boundaryish(label)));
         let mut fallback_outcome = Rc::clone(&self.input_glyph);
-        let mut boundary_rules: Vec<Rule> = Vec::new();
+        let mut boundary_row: Option<usize> = None;
         let mut fallback_rules: Vec<Rule> = Vec::new();
         if let Some(block) = boundary_block {
             let na: Rc<str> = Rc::from(NA_LABEL);
@@ -463,16 +556,9 @@ impl Emission {
                 .find(|row| rows.own(*row))
                 .unwrap_or(sampled[0]);
             fallback_outcome = Rc::clone(rows.outcome(sample));
+            boundary_row = Some(sample);
             if fallback_outcome != self.input_glyph {
                 let joint = rows.joint(sample);
-                boundary_rules.push(self.rule(
-                    backtrack,
-                    [Some(&self.boundary_class), None, None, None],
-                    &fallback_outcome,
-                    rows,
-                    sample,
-                    joint,
-                ));
                 fallback_rules.push(self.rule(
                     backtrack,
                     [None, None, None, None],
@@ -483,6 +569,16 @@ impl Emission {
                 ));
             }
         }
+        let boundary_rules = self.boundary_rules(
+            group,
+            backtrack,
+            &[],
+            &[],
+            boundary_row,
+            &r1_apart,
+            !fallback_rules.is_empty(),
+            None,
+        );
         let group_nearest: Option<Rc<str>> =
             (!fallback_rules.is_empty()).then(|| Rc::clone(&fallback_outcome));
 
@@ -532,6 +628,7 @@ impl Emission {
             let r2_blocks = signature_blocks(&block_r2s, |r2| {
                 canonical(r2_signatures.remove(r2).unwrap_or_default())
             });
+            let (r2_blocks, r2_apart) = boundaries_together(r2_blocks);
 
             if distinct_outcomes.len() == 1 {
                 let sample = group.sample(r1_span);
@@ -571,7 +668,7 @@ impl Emission {
                 .and_then(|block| group.uniform(&[&r1_block[0], &block[0]]));
             let slot_nearest = self.nearest_after(r2_boundary, group_nearest.as_ref());
             let mut slot_fallback: Option<Rule> = None;
-            let mut boundary_slot_rule: Option<Rule> = None;
+            let mut boundary_slot_row: Option<usize> = None;
             let mut deep_rules: Vec<Rule> = Vec::new();
             let mut two_slot_rules: Vec<Rule> = Vec::new();
             for r2_block in &r2_blocks {
@@ -597,21 +694,14 @@ impl Emission {
                                 label_tuple(r2_block)
                             ));
                         }
+                        if names_a_boundary(r2_block) {
+                            boundary_slot_row = Some(sample);
+                        }
                         if out_label != self.input_glyph || self.guarded_by(group_nearest.as_ref())
                         {
                             if out_label == self.input_glyph {
-                                self.identity_guards += 1 + i64::from(names_a_boundary(r2_block));
+                                self.identity_guards += 1;
                             }
-                            boundary_slot_rule = names_a_boundary(r2_block).then(|| {
-                                self.rule(
-                                    backtrack,
-                                    [Some(&letters), Some(&self.boundary_class), None, None],
-                                    &out_label,
-                                    rows,
-                                    sample,
-                                    block_joint,
-                                )
-                            });
                             slot_fallback = Some(self.rule(
                                 backtrack,
                                 [Some(&letters), None, None, None],
@@ -656,13 +746,14 @@ impl Emission {
                 let r3_blocks = signature_blocks(&block_r3s, |r3| {
                     canonical(r3_signatures.remove(r3).unwrap_or_default())
                 });
+                let (r3_blocks, r3_apart) = boundaries_together(r3_blocks);
                 let r3_boundary = r3_blocks
                     .iter()
                     .find(|block| block.iter().any(|label| boundaryish(label)))
                     .and_then(|block| group.uniform(&[&r1_block[0], &r2_block[0], &block[0]]));
                 let slot3_nearest = self.nearest_after(r3_boundary, slot_nearest.as_ref());
                 let mut slot3_fallback: Option<Rule> = None;
-                let mut boundary_slot3_rule: Option<Rule> = None;
+                let mut boundary_slot3_row: Option<usize> = None;
                 let mut three_slot_rules: Vec<Rule> = Vec::new();
                 for r3_block in &r3_blocks {
                     let r3_letters = letters_of(r3_block);
@@ -692,28 +783,15 @@ impl Emission {
                                     label_tuple(r3_block)
                                 ));
                             }
+                            if names_a_boundary(r3_block) {
+                                boundary_slot3_row = Some(sample);
+                            }
                             if out_label != self.input_glyph
                                 || self.guarded_by(slot_nearest.as_ref())
                             {
                                 if out_label == self.input_glyph {
-                                    self.identity_guards +=
-                                        1 + i64::from(names_a_boundary(r3_block));
+                                    self.identity_guards += 1;
                                 }
-                                boundary_slot3_rule = names_a_boundary(r3_block).then(|| {
-                                    self.rule(
-                                        backtrack,
-                                        [
-                                            Some(&letters),
-                                            Some(&r2_letters),
-                                            Some(&self.boundary_class),
-                                            None,
-                                        ],
-                                        &out_label,
-                                        rows,
-                                        sample,
-                                        block_joint,
-                                    )
-                                });
                                 slot3_fallback = Some(self.rule(
                                     backtrack,
                                     [Some(&letters), Some(&r2_letters), None, None],
@@ -761,6 +839,7 @@ impl Emission {
                     let r4_blocks = signature_blocks(&block_r4s, |r4| {
                         canonical(r4_signatures.remove(r4).unwrap_or_default())
                     });
+                    let (r4_blocks, r4_apart) = boundaries_together(r4_blocks);
                     let r4_boundary = r4_blocks
                         .iter()
                         .find(|block| block.iter().any(|label| boundaryish(label)))
@@ -769,7 +848,7 @@ impl Emission {
                         });
                     let slot4_nearest = self.nearest_after(r4_boundary, slot3_nearest.as_ref());
                     let mut slot4_fallback: Option<Rule> = None;
-                    let mut boundary_slot4_rule: Option<Rule> = None;
+                    let mut boundary_slot4_row: Option<usize> = None;
                     let mut four_slot_rules: Vec<Rule> = Vec::new();
                     for r4_block in &r4_blocks {
                         let sample = group
@@ -785,28 +864,15 @@ impl Emission {
                                     label_tuple(r4_block)
                                 ));
                             }
+                            if names_a_boundary(r4_block) {
+                                boundary_slot4_row = Some(sample);
+                            }
                             if out_label != self.input_glyph
                                 || self.guarded_by(slot3_nearest.as_ref())
                             {
                                 if out_label == self.input_glyph {
-                                    self.identity_guards +=
-                                        1 + i64::from(names_a_boundary(r4_block));
+                                    self.identity_guards += 1;
                                 }
-                                boundary_slot4_rule = names_a_boundary(r4_block).then(|| {
-                                    self.rule(
-                                        backtrack,
-                                        [
-                                            Some(&letters),
-                                            Some(&r2_letters),
-                                            Some(&r3_letters),
-                                            Some(&self.boundary_class),
-                                        ],
-                                        &out_label,
-                                        rows,
-                                        sample,
-                                        block_joint,
-                                    )
-                                });
                                 slot4_fallback = Some(self.rule(
                                     backtrack,
                                     [Some(&letters), Some(&r2_letters), Some(&r3_letters), None],
@@ -832,7 +898,18 @@ impl Emission {
                             block_joint,
                         ));
                     }
-                    deep_rules.extend(boundary_slot4_rule);
+                    let guarded =
+                        slot4_fallback.is_some() || self.guarded_by(slot3_nearest.as_ref());
+                    deep_rules.extend(self.boundary_rules(
+                        group,
+                        backtrack,
+                        &[&r1_block[0], &r2_block[0], &r3_block[0]],
+                        &[&letters, &r2_letters, &r3_letters],
+                        boundary_slot4_row,
+                        &r4_apart,
+                        guarded,
+                        Some(block_joint),
+                    ));
                     self.screen(
                         four_slot_rules,
                         slot4_fallback.as_ref(),
@@ -841,7 +918,17 @@ impl Emission {
                     );
                     deep_rules.extend(slot4_fallback);
                 }
-                deep_rules.extend(boundary_slot3_rule);
+                let guarded = slot3_fallback.is_some() || self.guarded_by(slot_nearest.as_ref());
+                deep_rules.extend(self.boundary_rules(
+                    group,
+                    backtrack,
+                    &[&r1_block[0], &r2_block[0]],
+                    &[&letters, &r2_letters],
+                    boundary_slot3_row,
+                    &r3_apart,
+                    guarded,
+                    Some(block_joint),
+                ));
                 self.screen(
                     three_slot_rules,
                     slot3_fallback.as_ref(),
@@ -850,7 +937,17 @@ impl Emission {
                 );
                 deep_rules.extend(slot3_fallback);
             }
-            letter_rules.extend(boundary_slot_rule);
+            let guarded = slot_fallback.is_some() || self.guarded_by(group_nearest.as_ref());
+            letter_rules.extend(self.boundary_rules(
+                group,
+                backtrack,
+                &[&r1_block[0]],
+                &[&letters],
+                boundary_slot_row,
+                &r2_apart,
+                guarded,
+                Some(block_joint),
+            ));
             letter_rules.append(&mut deep_rules);
             self.screen(
                 two_slot_rules,
@@ -888,6 +985,41 @@ impl Emission {
             out.push(rule);
         }
     }
+}
+
+/// The backtrack class of a committed block. A block of boundary glyphs that settle apart from the edge of the text also names `uni200C`, as every class that names a boundary glyph does: HarfBuzz would skip a ZWNJ at a slot whose class does not name it. No window of such a block has a ZWNJ there, since the ZWNJ lock leaves no rune raw after one.
+fn backtrack_of(block: &[Rc<str>]) -> Vec<Rc<str>> {
+    let mut class = block.to_vec();
+    if class.iter().any(|label| boundaryish(label)) {
+        class.push(Rc::from(ZWNJ_LABEL));
+        class.sort();
+    }
+    class
+}
+
+/// One slot's blocks with its boundary labels in one block at most, and the boundary labels taken out of the others. The block that keeps its boundaries is the one the slot's fallback answers: the one that holds the edge of the text, which no class can name, or the one that holds `#NA` where no row carries an edge there. With neither, every boundary label is taken out and the slot has no fallback, since no row would reach it. A record that names one kind of boundary, `is: namer-dot` or a `word:`, is what settles two of them apart or leaves the edge out.
+fn boundaries_together(mut blocks: Blocks) -> (Blocks, Vec<Rc<str>>) {
+    let holds = |label: &'static str| {
+        move |block: &Vec<Rc<str>>| block.iter().any(|member| **member == *label)
+    };
+    let kept = blocks
+        .iter()
+        .position(holds(EDGE_LABEL))
+        .or_else(|| blocks.iter().position(holds(NA_LABEL)));
+    let mut apart: Vec<Rc<str>> = Vec::new();
+    for (position, block) in blocks.iter_mut().enumerate() {
+        if Some(position) != kept {
+            block.retain(|label| {
+                let letter = !boundaryish(label);
+                if !letter {
+                    apart.push(Rc::clone(label));
+                }
+                letter
+            });
+        }
+    }
+    blocks.retain(|block| !block.is_empty());
+    (blocks, apart)
 }
 
 /// The non-boundary members of one block, in the block's own order.
