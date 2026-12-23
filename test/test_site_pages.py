@@ -331,6 +331,37 @@ def test_clearing_in_one_tab_unmarks_the_cell_still_flashing_in_another():
     """)
 
 
+def test_a_link_to_mono_bold_opens_in_mono_bold():
+    """Every page that names Mono has a Bold face for it and turns the emboldening off where the script says to."""
+    css = (SITE / "shared.css").read_text()
+    faces = re.findall(
+        r'font-family: "Abbots Morton Spaceport Mono";\s*src: url\("([^"]+)"\)[^;]*;\s*font-weight: (\d+);',
+        css,
+    )
+    assert faces == [
+        ("AbbotsMortonSpaceportMono-Regular.otf", "400"),
+        ("AbbotsMortonSpaceportMono-Bold.otf", "700"),
+    ]
+    assert "font-synthesis-weight: var(--font-synthesis-weight, auto);" in css
+    run_in_node(FONTS + """
+        for (const page of ['index.html', 'tables.html']) {
+          const tab = openTab(page, { fonts, hash: '#font=mono&weight=bold' });
+          const [root, weight] = [tab.document.documentElement, tab.$('#weight-toggle')];
+          assert.deepEqual([tab.$('#font-toggle').textContent, weight.textContent, weight.hidden], ['Mono', 'Bold', false], page);
+          assert.equal(root.style['--font-weight'], '700', page);
+          assert.equal(root.style['--font-synthesis-weight'], 'none', page);
+          weight.click();
+          assert.equal(tab.location.hash.includes('weight'), false, page);
+          assert.equal(root.style['--font-weight'], '400', page);
+        }
+        const { document, $ } = openTab('the-manual.html');
+        $('#font-toggle').click();
+        $('#weight-toggle').click();
+        assert.equal($('#weight-toggle').hidden, false);
+        assert.equal(document.documentElement.style['--font-weight'], '700');
+    """)
+
+
 def test_the_exotics_page_gives_each_character_its_unicode_name():
     rows = re.findall(
         r"<td>&#x(\w+);(?:&#xFE0E;)?</td>\s*<td>U\+(\w+)</td>\s*<td>([^<]*)</td>",

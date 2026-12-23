@@ -138,12 +138,10 @@ export function initToggles(opts = {}) {
       fontFamily = `'Abbots Morton Spaceport Sans ${level}'`;
       fontTitle = `Abbots Morton Spaceport Sans ${level}`;
       if (levelToggle) levelToggle.hidden = false;
-      if (weightToggle) weightToggle.hidden = false;
     } else {
       fontFamily = "'Abbots Morton Spaceport Mono'";
       fontTitle = 'Abbots Morton Spaceport Mono';
       if (levelToggle) levelToggle.hidden = true;
-      if (weightToggle) weightToggle.hidden = true;
     }
 
     const fontStack = dmFirst
@@ -152,8 +150,9 @@ export function initToggles(opts = {}) {
 
     document.documentElement.style.setProperty('--font-stack', fontStack);
     applyFontSmoothing(document.documentElement, fontStack);
-    const fontWeight = isSans ? weights[weightIndex] : 400;
-    document.documentElement.style.setProperty('--font-weight', String(fontWeight));
+    document.documentElement.style.setProperty('--font-weight', String(weights[weightIndex]));
+    // Departure Mono has no Bold, so in Mono Bold what it draws stays Regular beside the letters AMS Mono Bold draws.
+    document.documentElement.style.setProperty('--font-synthesis-weight', isSans || weightIndex === 0 ? 'auto' : 'none');
     if (titleEl) titleEl.textContent = fontTitle;
     if (fontToggle) fontToggle.textContent = isSans ? 'Sans' : 'Mono';
     if (levelToggle) levelToggle.textContent = isSenior ? 'Senior' : 'Junior';

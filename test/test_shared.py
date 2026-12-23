@@ -5,7 +5,8 @@ import textwrap
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_mono_preview_resets_to_regular_weight():
+def test_mono_takes_the_weight_the_sans_fonts_take():
+    """The weight button shows and works in Mono, and only there does Bold turn off the browser's own emboldening, which would thicken the text Departure Mono draws."""
     script = textwrap.dedent("""
         import assert from 'node:assert/strict';
         import { initToggles } from './site/shared.js';
@@ -75,13 +76,22 @@ def test_mono_preview_resets_to_regular_weight():
         assert.equal(weightToggle.textContent, 'Bold');
         assert.equal(toggles.getState().weightIndex, 1);
 
-        fontToggle.click();
-        assert.equal(style.get('--font-weight'), '400');
-        assert.equal(toggles.getState().weightIndex, 1);
+        assert.equal(style.get('--font-synthesis-weight'), 'auto');
 
         fontToggle.click();
         assert.equal(style.get('--font-weight'), '700');
         assert.equal(weightToggle.textContent, 'Bold');
+        assert.equal(weightToggle.hidden, false);
+        assert.equal(levelToggle.hidden, true);
+        assert.equal(style.get('--font-synthesis-weight'), 'none');
+
+        weightToggle.click();
+        assert.equal(style.get('--font-weight'), '400');
+        assert.equal(style.get('--font-synthesis-weight'), 'auto');
+
+        fontToggle.click();
+        assert.equal(style.get('--font-weight'), '400');
+        assert.equal(weightToggle.textContent, 'Regular');
         """)
 
     subprocess.run(
