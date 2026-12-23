@@ -500,6 +500,15 @@ def test_an_edit_to_the_open_entry_passes(versions_repo):
     assert rl.lint(rl.Tree(versions_repo), ["versions"]) == []
 
 
+def test_an_unreleased_entry_passes_only_at_the_top(versions_repo):
+    entry = "### Unreleased\n\n- Newest\n\n"
+    (versions_repo / "FONTLOG.md").write_text(FONTLOG.replace("### 2.007", f"{entry}### 2.007"))
+    assert rl.lint(rl.Tree(versions_repo), ["versions"]) == []
+    (versions_repo / "FONTLOG.md").write_text(FONTLOG.replace("### 2.006", f"{entry}### 2.006"))
+    (violation,) = rl.lint(rl.Tree(versions_repo), ["versions"])
+    assert (violation.path, violation.line, violation.rule) == ("FONTLOG.md", 9, "versions")
+
+
 def test_an_edit_to_a_released_entry_is_found_at_its_heading(versions_repo):
     (versions_repo / "FONTLOG.md").write_text(FONTLOG.replace("- More\n", "- More, added later\n"))
     (violation,) = rl.lint(rl.Tree(versions_repo), ["versions"])

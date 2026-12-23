@@ -51,6 +51,9 @@ Older letters.
 """
 
 
+UNRELEASED = FONTLOG.replace("## Changelog\n\n", "## Changelog\n\n### Unreleased\n\nA later change.\n\n")
+
+
 def _font(path: Path, version: float) -> None:
     """Write a one-glyph font named for its file, carrying `version` as the shipped fonts do: `head.fontRevision` and name ID 5 from the same number."""
     builder = FontBuilder(1000, isTTF=True)
@@ -323,6 +326,11 @@ REFUSALS = {
         {},
         f"FONTLOG.md's `### {VERSION}` section is empty",
     ),
+    "text under Unreleased": (
+        lambda root, mp: (root / "FONTLOG.md").write_text(UNRELEASED),
+        {},
+        f"FONTLOG.md has text under `### Unreleased`, which is not in the release notes though the fonts may hold those changes; move it under `### {VERSION}`",
+    ),
     "a published release": (
         None,
         {"releases": [{"id": 9, "tag_name": TAG, "draft": False, "html_url": "u9"}]},
@@ -397,6 +405,12 @@ class TestTheRehearsal:
         )
         assert out.rstrip().endswith(f"\n  {RUN_COMMAND}")
         assert github.writes() == []
+
+    def test_it_warns_of_text_under_unreleased_and_goes_on(self, root, capsys):
+        (root / "FONTLOG.md").write_text(UNRELEASED)
+        assert release_fonts.main(["--rehearse"], root=root, runner=FakeGitHub()) == 0
+        (line,) = _status_lines(capsys.readouterr().out, "relaxed")
+        assert line.startswith("FONTLOG.md has text under `### Unreleased`")
 
     def test_it_warns_of_a_suite_that_has_not_passed_and_goes_on(self, root, monkeypatch, capsys):
         monkeypatch.setattr(release_fonts, "suites_unproven", lambda at: {"make test-engine": "y"})
@@ -671,6 +685,15 @@ class TestTheReleaseNotes:
     def test_the_section_runs_from_its_heading_to_the_next_level_3_heading(self):
         section = release_fonts.changelog_section(FONTLOG, VERSION)
         assert section == "\nNew letters.\n\n#### Quikscript Senior\n\n- A join.\n"
+
+    def test_an_unreleased_heading_is_no_part_of_the_notes_and_an_empty_one_refuses_nothing(self, root):
+        assert release_fonts.changelog_section(UNRELEASED, VERSION) == release_fonts.changelog_section(
+            FONTLOG, VERSION
+        )
+        (root / "FONTLOG.md").write_text(UNRELEASED.replace("A later change.\n\n", ""))
+        github = FakeGitHub()
+        assert release_fonts.main(["--apply"], root=root, runner=github) == 0
+        assert github.notes == release_fonts.changelog_section(FONTLOG, VERSION)
 
     def test_a_version_without_a_heading_has_no_section(self):
         assert release_fonts.changelog_section(FONTLOG, "16.002") is None

@@ -186,7 +186,7 @@ fault-kit:
 memory-series:
 	uv run python -m engine.tools.job_launch --kind memory-series --log tmp/memory-series.log -- .venv/bin/python -m engine.tools.memory_series $(ARGS)
 
-# Bumps the font's version, the first step of a release (HACKING.md § Cutting a release): bump-minor takes 17.007 to 17.008 and bump-major takes it to 18.000, in glyph_data/metadata.yaml, pyproject.toml and uv.lock, and either opens the new version's empty `### <version>` entry in FONTLOG.md. It refuses, writing nothing, while the version has no release tag, since the bump would skip it; engine/tools/bump_version.py's module docstring gives every refusal and the --check that holds the files to one version.
+# Bumps the font's version, the first step of a release (HACKING.md § Cutting a release): bump-minor takes 17.007 to 17.008 and bump-major takes it to 18.000, in glyph_data/metadata.yaml, pyproject.toml and uv.lock, and either renames FONTLOG.md's `### Unreleased` heading to `### <version>`, or opens an empty entry under that heading when there is none. It refuses, writing nothing, while the version has no release tag, since the bump would skip it; engine/tools/bump_version.py's module docstring gives every refusal and the --check that holds the files to one version.
 .PHONY: bump-minor bump-major
 bump-minor:
 	uv run python -m engine.tools.bump_version minor

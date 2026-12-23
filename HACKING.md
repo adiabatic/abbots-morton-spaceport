@@ -31,10 +31,12 @@ Open `site/index.html` (through `make serve`) to test the fonts interactively.
 
 The fonts are built here and GitHub publishes them: the Senior's table build needs more memory than a GitHub-hosted runner has, so `.github/workflows/deploy.yml` builds nothing and publishes the fonts a draft release holds.
 
-1. Bump the version with `make bump-minor` or `make bump-major`, which opens a `### <version>` heading in `FONTLOG.md`.
-2. Fill that section with what changed for the fonts' users. It becomes the release notes.
+Until the next version is chosen, what changed for the fonts' users can go under `### Unreleased`, above every other entry in `FONTLOG.md`.
+
+1. Bump the version with `make bump-minor` or `make bump-major`, which renames `### Unreleased` to `### <version>`, or opens an empty `### <version>` section when there is none.
+2. See that the section says what changed for the fonts' users. It becomes the release notes.
 3. Commit, with the commit-time gates (`make artifact-cycle`), and push `master`.
-4. Run `make all`, so that `site/` holds the six fonts of that commit, then `make draft-release`, a dry run that prints its checks and what it would upload. It refuses while `make test` or `make test-engine` has not passed over that commit. `make draft-release ARGS=--apply` uploads the six fonts and their manifest, `fonts.json`, to a draft release for `release/<version>`, replacing any draft for that tag; `engine/tools/release_fonts.py`'s module docstring lists what it refuses.
+4. Run `make all`, so that `site/` holds the six fonts of that commit, then `make draft-release`, a dry run that prints its checks and what it would upload. It refuses while `make test` or `make test-engine` has not passed over that commit, and while `### Unreleased` has text under it, which the release notes would leave out. `make draft-release ARGS=--apply` uploads the six fonts and their manifest, `fonts.json`, to a draft release for `release/<version>`, replacing any draft for that tag; `engine/tools/release_fonts.py`'s module docstring lists what it refuses.
 5. Run the two commands it prints, `git tag release/<version> <commit>` and `git push origin release/<version>`. The push runs the workflow, which deploys the site and publishes the release with the `FONTLOG.md` section as its notes.
 
 `site/print.pdf`, which `make all` typesets, is not deployed: git ignores it and no page links it.

@@ -561,7 +561,7 @@ def version_violation(problem: str, files: Iterable[str]) -> Violation:
 
 
 def rule_versions(tree: Tree) -> Iterator[Violation]:
-    """The version files name one version, FONTLOG.md's newest entry is headed with it, and every released entry is its text at its `release/X.YYY` tag, as `uv run python -m engine.tools.bump_version --check` checks them (engine/tools/bump_version.py, whose module docstring gives the rules). A checkout with no release tags has no released entry to compare. A run over some files (the hook's) runs the check only when one of them is a file it reads, and reports its problems in all of them, since an edit to one version file can leave another disagreeing."""
+    """The version files name one version, FONTLOG.md's newest entry is headed with it (an `### Unreleased` one may stand above), and every released entry is its text at its `release/X.YYY` tag, as `uv run python -m engine.tools.bump_version --check` checks them (engine/tools/bump_version.py, whose module docstring gives the rules). A checkout with no release tags has no released entry to compare. A run over some files (the hook's) runs the check only when one of them is a file it reads, and reports its problems in all of them, since an edit to one version file can leave another disagreeing."""
     from engine.tools import bump_version
 
     files = (bump_version.METADATA, bump_version.PYPROJECT, bump_version.LOCK, bump_version.FONTLOG)

@@ -10,12 +10,12 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 - the font suite or the engine suite has not passed over the tree (`suites_unproven`): `make test` or `make test-engine` would run it, since the green record it keeps, which the artifact cycle's gates write too, is absent or of other inputs. The command never runs a suite;
 - a font's version (`head.fontRevision` and name ID 5, read to three decimals) is not the metadata's;
 - the metadata's `copyright_year`, the year the fonts' copyright notice names, is not the year the command runs in (`current_year`), which `make bump-minor` and `make bump-major` set it to;
-- FONTLOG.md has no `### <version>` section with text in it, read as the workflow's `awk` reads it for the release notes (`changelog_section`);
+- FONTLOG.md has no `### <version>` section with text in it, read as the workflow's `awk` reads it for the release notes (`changelog_section`), or has text under `### Unreleased` (`bump_version.UNRELEASED`): the fonts may hold those changes, and the notes would leave them out;
 - a published release for the tag exists, the tag is on origin, or a local tag of that name names another commit.
 
 A draft release for the tag may exist, and `--apply` deletes it. `--apply` then creates the draft release for the tag, targeting HEAD's commit, titled with the tag and with the FONTLOG section as its notes, uploads the six OTFs from site/ and `fonts.json` (`MANIFEST_FORMAT`: the commit, the version, and each font's file name, size and sha256), and checks the draft's assets against what it uploaded by name, size and, where GitHub reports it, digest. It never tags or pushes: it prints the two commands that finish the release, `git tag release/<version> <commit>` and `git push origin release/<version>`. Every `git` and `gh` call goes through `run_command`, which the tests replace.
 
-`--rehearse` is the rehearsal form, which exercises the workflow's GitHub steps with no public effect. It makes the same checks and the same calls, and uploads the same six fonts and manifest, to a draft release for the tag `rehearsal/<version>-<commit>` (`REHEARSAL_PREFIX` and the first `SHORT_COMMIT` hex digits of HEAD), titled and noted as a rehearsal that is safe to delete. The workflow's tag push takes only `release/*` tags, and the draft's tag is never created, so no push can publish it. It relaxes the refusals that exist only to protect a release, printing each one it relaxes as `relaxed`: a suite that has not passed, the copyright year, a published release for the version, the FONTLOG.md section, and the version's tag on origin or here; it replaces only a draft for its own tag. It keeps every other refusal and adds one: HEAD must be the tip of a branch of origin as last fetched, because the rehearsal run checks out that branch's tip and checks fonts.json's commit against it. In place of the two finishing commands it prints the `gh workflow run` command that starts the workflow's rehearsal on that branch (`rehearsal_run_command`), and it never starts it. `--rehearse --delete` lists the rehearsal drafts, and with `--apply` deletes each one after reading it back by id as a draft whose tag starts with `REHEARSAL_PREFIX` (`rehearsal_problem`), so it never deletes a published release or a release whose tag starts with `release/`.
+`--rehearse` is the rehearsal form, which exercises the workflow's GitHub steps with no public effect. It makes the same checks and the same calls, and uploads the same six fonts and manifest, to a draft release for the tag `rehearsal/<version>-<commit>` (`REHEARSAL_PREFIX` and the first `SHORT_COMMIT` hex digits of HEAD), titled and noted as a rehearsal that is safe to delete. The workflow's tag push takes only `release/*` tags, and the draft's tag is never created, so no push can publish it. It relaxes the refusals that exist only to protect a release, printing each one it relaxes as `relaxed`: a suite that has not passed, the copyright year, a published release for the version, what FONTLOG.md holds, and the version's tag on origin or here; it replaces only a draft for its own tag. It keeps every other refusal and adds one: HEAD must be the tip of a branch of origin as last fetched, because the rehearsal run checks out that branch's tip and checks fonts.json's commit against it. In place of the two finishing commands it prints the `gh workflow run` command that starts the workflow's rehearsal on that branch (`rehearsal_run_command`), and it never starts it. `--rehearse --delete` lists the rehearsal drafts, and with `--apply` deletes each one after reading it back by id as a draft whose tag starts with `REHEARSAL_PREFIX` (`rehearsal_problem`), so it never deletes a published release or a release whose tag starts with `release/`.
 
 `uv run python -m engine.tools.release_fonts verify DIR --version V [--commit SHA]` is the workflow's check of the fonts it downloaded into DIR: the six OTFs under their shipped names and no other OTF, and, when DIR holds `fonts.json`, the manifest's format, version and commit (when `--commit` is given) and each font's size and sha256. With `--commit`, as on a tag push, a missing manifest is an error; without it, as on a redeploy from a release that predates the manifest, a DIR without `fonts.json` is checked by its file names alone.
 """
@@ -35,7 +35,13 @@ from pathlib import Path
 
 from engine.pipeline import build_exec, build_family, compile_exec, fingerprint, spec_exec, spec_load
 from engine.tools import build_fonts
-from engine.tools.bump_version import VERSION_FORM, current_year, metadata_field, metadata_version
+from engine.tools.bump_version import (
+    UNRELEASED,
+    VERSION_FORM,
+    current_year,
+    metadata_field,
+    metadata_version,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FONTLOG = Path("FONTLOG.md")
@@ -416,6 +422,12 @@ def _check_fontlog(release: Release, root: Path) -> None:
         release.notes = section
         lines = len([line for line in section.splitlines() if line.strip()])
         release.ok(f"FONTLOG.md's {heading} section holds {lines} lines of release notes")
+    if (changelog_section(text, UNRELEASED) or "").strip():
+        problem = f"FONTLOG.md has text under `### {UNRELEASED}`, which is not in the release notes"
+        release.refuse_release(
+            f"{problem} though the fonts may hold those changes; move it under {heading}, or, when that version is already released, run `make bump-minor` or `make bump-major`, which rename the heading",
+            f"{problem}; a rehearsal's draft is never published",
+        )
 
 
 def _drafts_for(releases: list[dict], tag: str) -> list[Draft]:

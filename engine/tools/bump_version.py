@@ -7,11 +7,13 @@ The version is written in three files, and FONTLOG.md's newest entry is headed w
 - the project's own `[[package]]` version in uv.lock, which `uv lock` copies from pyproject.toml;
 - the first `### X.YYY` heading under FONTLOG.md's `## Changelog`.
 
+One entry may stand above that heading without a version, `### Unreleased` (`UNRELEASED`), for what changed for the font's users before the next version is chosen. It is allowed only first under `## Changelog`, and never becomes a release's notes under that name.
+
 A version is released once its `release/X.YYY` tag exists, and a released version's entry never changes.
 
-`minor` adds .001 to the version (17.007 to 17.008) and `major` takes the next whole number (17.007 to 18.000). Either writes the new version into glyph_data/metadata.yaml and pyproject.toml, sets the metadata's `copyright_year`, the year the fonts' copyright notice names, to the year the bump runs in (`current_year`) when the metadata has one, since the build reads the year from there and never from the clock, runs `uv lock`, and opens an empty heading for the new version directly under `## Changelog`, keeping one already open for it. It refuses, writing nothing, while `--check` finds a problem in the files or the released entries; while the version is unreleased, since the bump would skip it; while a release tag at or past the new version exists; when the minor part would pass 999; and when the newest entry is headed with neither the version nor the new one.
+`minor` adds .001 to the version (17.007 to 17.008) and `major` takes the next whole number (17.007 to 18.000). Either writes the new version into glyph_data/metadata.yaml and pyproject.toml, sets the metadata's `copyright_year`, the year the fonts' copyright notice names, to the year the bump runs in (`current_year`) when the metadata has one, since the build reads the year from there and never from the clock, runs `uv lock`, and gives the new version its entry: it renames the `### Unreleased` heading, keeping the text under it, or opens an empty heading directly under `## Changelog` when there is none, and keeps an entry already open for the new version. It refuses, writing nothing, while `--check` finds a problem in the files or the released entries; while the version is unreleased, since the bump would skip it; while a release tag at or past the new version exists; when the minor part would pass 999; when the newest entry with a version is headed with neither the version nor the new one; and when an entry for the new version and an `### Unreleased` one are both open.
 
-`--check` writes nothing, prints one line per problem and exits 1 on any: the three files disagree, the newest entry is not headed with the version, or a released entry differs from its text at its release tag. The entries in `EDITED_AFTER_RELEASE` were edited after their release, before released entries were frozen, and each is held to the digest of its text at the freeze instead. `make lint` runs the same check as its `versions` rule (`engine/tools/repo_lint.py`).
+`--check` writes nothing, prints one line per problem and exits 1 on any: the three files disagree, the newest entry with a version is not headed with the font's, an `### Unreleased` heading is not the first, or a released entry differs from its text at its release tag. The entries in `EDITED_AFTER_RELEASE` were edited after their release, before released entries were frozen, and each is held to the digest of its text at the freeze instead. `make lint` runs the same check as its `versions` rule (`engine/tools/repo_lint.py`).
 
 `--entry` prints the heading the open entry's release notes go under and the release tag they count from, and refuses while `--check` fails or the newest entry is released.
 
@@ -39,6 +41,7 @@ PYPROJECT = "pyproject.toml"
 LOCK = "uv.lock"
 FONTLOG = "FONTLOG.md"
 CHANGELOG = "## Changelog"
+UNRELEASED = "Unreleased"
 TAG_PREFIX = "release/"
 KINDS = ("minor", "major")
 MAX_MINOR = 999
@@ -235,8 +238,16 @@ class Tree:
     released_problems: list[str] = field(default_factory=list)
 
     @property
+    def unreleased(self) -> Entry | None:
+        """The `### Unreleased` entry, when it is the first."""
+        entries = self.changelog[1] if self.changelog else []
+        return entries[0] if entries and entries[0].version == UNRELEASED else None
+
+    @property
     def newest(self) -> Entry | None:
-        return self.changelog[1][0] if self.changelog and self.changelog[1] else None
+        """The first entry under the changelog heading, past an `### Unreleased` one."""
+        entries = self.changelog[1] if self.changelog else []
+        return next(iter(entries[1:] if self.unreleased else entries), None)
 
 
 def _read(tree: Tree, rel: str) -> str | None:
@@ -293,6 +304,12 @@ def load(root: Path) -> Tree:
             problems.append(
                 f"{FONTLOG}: has no `{CHANGELOG}` heading, which the `### X.YYY` entries go under"
             )
+        else:
+            problems.extend(
+                f"{FONTLOG}:{entry.line}: `### {UNRELEASED}` stands under another entry, and only the first entry may be headed so; move its text to the top"
+                for entry in tree.changelog[1][1:]
+                if entry.version == UNRELEASED
+            )
     released = released_versions(root)
     if isinstance(released, str):
         tree.released_problems.append(f"cannot list the release tags: {released}")
@@ -313,9 +330,7 @@ def released_entry_problems(
         return [f"cannot read {FONTLOG} at the release tags: {tagged}"]
     entries = {entry.version: entry for entry in reversed(changelog[1])}
     keep = "a released entry never changes, since it records what was true of that release"
-    instead = (
-        "put what changed for the font's users in the commit message, or in the open entry if there is one"
-    )
+    instead = f"put what changed for the font's users in the commit message, or in the open entry or `### {UNRELEASED}` if there is one"
     problems: list[str] = []
     for version in released:
         tag = f"{TAG_PREFIX}{version}"
@@ -371,12 +386,16 @@ def check(tree: Tree) -> list[str]:
 
 
 def entry(tree: Tree) -> tuple[bool, list[str]]:
-    """The open entry's heading and the release tag its notes count from, or the problems and the refusal."""
+    """The open entry's heading and the release tag its notes count from, or the problems and the refusal. Once the version is released, the open entry is the `### Unreleased` one, if there is one."""
     problems = check(tree)
     if problems:
         return False, problems
     newest = tree.newest
     assert newest is not None and tree.version is not None and tree.released is not None
+    if newest.version in tree.released and tree.unreleased:
+        return True, [
+            f"{FONTLOG}:{tree.unreleased.line}: `### {UNRELEASED}` is open; write what changed for the font's users since {TAG_PREFIX}{newest.version} under it. `make bump-minor` and `make bump-major` rename it to the version they bump to, and it becomes that release's notes."
+        ]
     if newest.version in tree.released:
         return False, [
             f"{FONTLOG}:{newest.line}: the newest entry, `### {newest.version}`, is released ({TAG_PREFIX}{newest.version}), and a released entry never changes. Put what changed for the font's users in the commit message, or, when the user wants a release, open the next entry with `make bump-minor` or `make bump-major`"
@@ -413,8 +432,16 @@ def open_entry(text: str, heading_line: int, version: str) -> tuple[str, int]:
     return "".join(lines), at + blank_before + 1
 
 
+def rename_entry(text: str, entry: Entry, version: str) -> str:
+    """FONTLOG.md's text with `entry`'s heading naming `version` and everything under it kept."""
+    lines = text.splitlines(keepends=True)
+    at = entry.line - 1
+    lines[at] = lines[at].replace(entry.version, version, 1)
+    return "".join(lines)
+
+
 def bump(tree: Tree, kind: str, lock: Lock = run_uv_lock) -> tuple[bool, list[str]]:
-    """Bump the version by `kind` and open its entry, or refuse; either way, the lines to print."""
+    """Bump the version by `kind` and give it its entry, or refuse; either way, the lines to print."""
     if problems := [*tree.file_problems, *tree.released_problems]:
         return False, problems
     assert (
@@ -444,9 +471,16 @@ def bump(tree: Tree, kind: str, lock: Lock = run_uv_lock) -> tuple[bool, list[st
         return False, [
             f"{where}: version {current} is behind the newest release, {TAG_PREFIX}{newest_release}, so the {kind} bump to {new} would not follow it; set the version to {newest_release} first"
         ]
-    newest = tree.newest
+    newest, unreleased = tree.newest, tree.unreleased
+    if newest is not None and newest.version == new and unreleased is not None:
+        return False, [
+            f"{FONTLOG}:{unreleased.line}: `### {UNRELEASED}` and `### {new}` are both open, and the bump gives {new} one entry; put both texts under one of the headings and take the other out"
+        ]
     if newest is not None and newest.version == new:
         fontlog, opened = tree.fontlog, f"{FONTLOG}:{newest.line}: kept the open `### {new}` entry"
+    elif unreleased is not None and (newest is None or newest.version == current):
+        fontlog = rename_entry(tree.fontlog, unreleased, new)
+        opened = f"{FONTLOG}:{unreleased.line}: renamed `### {UNRELEASED}` to `### {new}`"
     elif newest is None or newest.version == current:
         fontlog, line = open_entry(tree.fontlog, tree.changelog[0], new)
         opened = f"{FONTLOG}:{line}: opened `### {new}`"
@@ -487,7 +521,7 @@ def bump(tree: Tree, kind: str, lock: Lock = run_uv_lock) -> tuple[bool, list[st
         *lines,
         f"{LOCK}: {tree.lock.value} -> {locked.value}",
         opened,
-        f"Next: fill the {new} entry with what changed for the font's users since {tag}; HACKING.md § Cutting a release gives the rest of the release.",
+        f"Next: see that the {new} entry says what changed for the font's users since {tag}; HACKING.md § Cutting a release gives the rest of the release.",
     ]
 
 

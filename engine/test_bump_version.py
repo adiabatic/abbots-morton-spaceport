@@ -32,6 +32,9 @@ Older.
 """
 
 
+UNRELEASED = FONTLOG.replace("## Changelog\n\n", "## Changelog\n\n### Unreleased\n\n- Something.\n\n")
+
+
 def _git(root: Path, *args: str) -> None:
     subprocess.run(
         [
@@ -185,6 +188,27 @@ class TestCheck:
             in out
         )
 
+    def test_an_unreleased_entry_may_stand_above_the_version_s(self, root, capsys):
+        _write(root, fontlog=UNRELEASED)
+        assert _run(root, "--check", capsys=capsys)[0] == 0
+        _write(root, version="17.008", fontlog=UNRELEASED)
+        code, out = _run(root, "--check", capsys=capsys)
+        assert code == 1
+        assert "FONTLOG.md:11: the newest entry is `### 17.007`, but" in out
+
+    @pytest.mark.parametrize("above", ["", "### Unreleased\n\n- First.\n\n"])
+    def test_an_unreleased_entry_under_another_is_named(self, root, capsys, above):
+        fontlog = FONTLOG.replace("### 17.007", f"{above}### 17.007").replace(
+            "### 17.006", "### Unreleased\n\n- Lost.\n\n### 17.006"
+        )
+        _write(root, fontlog=fontlog)
+        line = fontlog[: fontlog.rindex("### Unreleased")].count("\n") + 1
+        for argv in ("--check", "minor"):
+            code, out = _run(root, argv, capsys=capsys)
+            assert code == 1
+            assert f"FONTLOG.md:{line}: `### Unreleased` stands under another entry" in out
+        assert _files(root)["FONTLOG.md"] == fontlog
+
     def test_a_fontlog_without_a_changelog_heading_is_named(self, root, capsys):
         _write(root, fontlog="# Fontlog\n\n### 17.007\n")
         code, out = _run(root, "--check", capsys=capsys)
@@ -309,6 +333,23 @@ class TestBump:
         assert "kept the open `### 17.008` entry" in out
         assert _files(root)["FONTLOG.md"] == fontlog
 
+    @pytest.mark.parametrize(("kind", "version"), [("minor", "17.008"), ("major", "18.000")])
+    def test_an_unreleased_entry_becomes_the_new_version_s(self, root, capsys, kind, version):
+        _write(root, fontlog=UNRELEASED)
+        code, out = _run(root, kind, capsys=capsys)
+        assert code == 0, out
+        assert f"FONTLOG.md:7: renamed `### Unreleased` to `### {version}`" in out
+        assert _files(root)["FONTLOG.md"] == UNRELEASED.replace("### Unreleased", f"### {version}")
+        assert _run(root, "--check", capsys=capsys)[0] == 0
+
+    def test_an_unreleased_entry_beside_one_for_the_new_version_refuses(self, root, capsys):
+        _write(root, fontlog=UNRELEASED.replace("### 17.007", "### 17.008\n\n- Early.\n\n### 17.007"))
+        before = _files(root)
+        code, out = _run(root, "minor", capsys=capsys)
+        assert code == 1
+        assert "FONTLOG.md:7: `### Unreleased` and `### 17.008` are both open" in out
+        assert _files(root) == before
+
     def test_an_unreleased_version_is_not_bumped_past(self, root, capsys):
         _run(root, "minor", capsys=capsys)
         before = _files(root)
@@ -374,6 +415,14 @@ class TestEntry:
         assert code == 0
         assert out.startswith(
             "FONTLOG.md:7: `### 17.008` is unreleased; write what changed for the font's users since release/17.007 under it."
+        )
+
+    def test_the_unreleased_entry_is_named_once_the_version_is_released(self, root, capsys):
+        _write(root, fontlog=UNRELEASED)
+        code, out = _run(root, "--entry", capsys=capsys)
+        assert code == 0
+        assert out.startswith(
+            "FONTLOG.md:7: `### Unreleased` is open; write what changed for the font's users since release/17.007 under it."
         )
 
     def test_a_check_problem_refuses(self, root, capsys):
