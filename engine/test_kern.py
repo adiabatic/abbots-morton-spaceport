@@ -8,6 +8,7 @@ The alphabet: ·It is a one-pixel bar; ·No has a `loop` and a `flipped` stance 
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import os
 import warnings
@@ -17,7 +18,8 @@ import pytest
 import yaml
 
 from engine.pipeline import (
-    emit_gpos,
+    build_exec,
+    compile_exec,
     geometry,
     kern,
     kernel_exec,
@@ -27,6 +29,7 @@ from engine.pipeline import (
 )
 from engine.pipeline.model import (
     CellId,
+    GlyphRecord,
     KernBlock,
     KernFollower,
     KernRecord,
@@ -1083,62 +1086,104 @@ class TestTheZwnjPairs:
         assert resolution.member_values() == {(NO_LOOP, TEA_FULL_LOCKED): -1}
 
 
-class TestTheKernPlan:
+def kerning_of(
+    resolution: kern.KernResolution, cells, directory: Path, between: str = ""
+) -> dict[tuple[str, str], int]:
+    """What the kern lookup the build crate writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
+    from fontTools.ttLib import TTFont
+
+    from engine.test_shaper import Shaper
+
+    leading, following = resolution.glyph_sides(cells)
+    records = {name: GlyphRecord(name=name, bitmap=("#",)) for name in (*leading, *following)}
+    records |= {record.name: record for record in cells.values()}
+    first = min(records)
+    bare = compile_exec.build_font(
+        records,
+        f"feature kern {{\n    pos space space -10;\n}} kern;\nfeature curs {{\n    pos cursive {first} <anchor NULL> <anchor 0 0>;\n}} curs;\n",
+        directory / "bare.otf",
+    )
+    build_exec.ensure_built()
+    path = directory / "kerned.otf"
+    path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
+    font = TTFont(str(path))
+    typed = {name: chr(0xE000 + at) for at, name in enumerate(sorted(records))}
+    for subtable in font["cmap"].tables:
+        if subtable.isUnicode():
+            subtable.cmap |= {ord(character): name for name, character in typed.items()}
+    font.save(str(path))
+    shaper = Shaper(path)
+    moved = {}
+    for left, right in itertools.product(typed, repeat=2):
+        text = typed[left] + between + typed[right]
+        kerned, plain = (shaper.shape(text, frozenset(), kern=on)[0]["x_advance"] for on in (True, False))
+        if kerned != plain:
+            moved[(left, right)] = kerned - plain
+    return moved
+
+
+class TestTheKernLookup:
+    """The kern lookup the build crate plans and writes from this module's resolution (`kern.lookup_document`), and the check the review server makes of it in its own process (`KernResolution.check_joins`), whose words are the crate's."""
+
     def _resolution(self, tmp_path, kerns):
         spec = load(tmp_path, kerns)
         rows = breaks((NO_LOOP, IT), (NO_FLIPPED, IT), (NO_LOOP, TEA_FULL), (IT, TEA_FULL), (IT, NO_LOOP))
         cells = realized(spec, {IT, NO_LOOP, NO_FLIPPED, TEA_FULL})
-        return spec, kern.resolve(spec, tables(spec, rows), cells), cells
+        return kern.resolve(spec, tables(spec, rows), cells), cells
 
-    def test_leading_sides_with_one_row_share_a_rule_pair_and_the_relation_is_every_member(self, tmp_path):
-        spec, resolution, cells = self._resolution(
+    @pytest.mark.parametrize("between", ["", "\u200c"])
+    def test_it_moves_every_member_pair_by_its_value_adjacent_and_across_a_zwnj(self, tmp_path, between):
+        resolution, cells = self._resolution(
             tmp_path,
-            {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]},
+            {
+                "qsNo": [{"right": {"family": "qsIt"}, "by": -1}],
+                "qsIt": [{"right": {"family": "qsTea"}, "by": 2}],
+            },
         )
-        plan = emit_gpos.kern_plan(resolution, cells)
-        (rule,) = plan.rules
-        assert rule.value == -50
-        assert set(rule.lead) == {"qsNo.loop", "qsNo.flipped"}
-        assert rule.follow == ("qsIt.sole",)
-        assert plan.relation() == {
-            (cells[left].name, cells[right].name): pair.by * emit_gpos.PIXEL
-            for pair in resolution.pairs
-            if pair.by
-            for left, right in pair.members
+        members = {
+            (cells[left].name, cells[right].name): value * 50
+            for (left, right), value in resolution.member_values().items()
         }
-        text = emit_gpos.emit_kern(plan)
-        assert f"pos {rule.lead_class}' lookup qs_kern_value_m50 {rule.follow_class};" in text
-        assert f"pos {rule.lead_class}' lookup qs_kern_value_m50 uni200C {rule.follow_class};" in text
-        assert "uni200C uni200C" not in text
-
-    def test_a_plan_with_no_kerned_pair_emits_no_kern_feature(self, tmp_path):
-        _spec, resolution, cells = self._resolution(tmp_path, {})
-        plan = emit_gpos.kern_plan(resolution, cells)
-        assert plan.rules == ()
-        assert emit_gpos.emit_kern(plan) == ""
-        assert emit_gpos.emit_gpos(cells, kern=plan) == emit_gpos.emit_gpos(cells)
-
-    def test_a_follower_with_a_curs_entry_anchor_is_refused_with_what_to_change(self, tmp_path):
-        _spec, resolution, cells = self._resolution(
-            tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]}
-        )
-        anchored = {
-            one: dataclasses.replace(record, entry_curs_only=(0, 0)) if one == IT else record
-            for one, record in cells.items()
+        assert set(members.values()) == {-50, 100}
+        assert {left for left, right in members if right == cells[IT].name} == {
+            cells[NO_LOOP].name,
+            cells[NO_FLIPPED].name,
         }
-        with pytest.raises(emit_gpos.KernPlanError, match="selectable: true"):
-            emit_gpos.kern_plan(resolution, anchored)
+        assert kerning_of(resolution, cells, tmp_path, between) == members
 
-    def test_a_leading_glyph_with_an_exit_anchor_is_refused(self, tmp_path):
-        _spec, resolution, cells = self._resolution(
-            tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]}
-        )
-        exiting = {
-            one: dataclasses.replace(record, exit=(3, 0)) if one == NO_LOOP else record
-            for one, record in cells.items()
-        }
-        with pytest.raises(emit_gpos.KernPlanError, match="live exit"):
-            emit_gpos.kern_plan(resolution, exiting)
+    def test_with_no_kerned_pair_it_moves_nothing(self, tmp_path):
+        resolution, cells = self._resolution(tmp_path, {})
+        assert resolution.pairs and kern.lookup_document(resolution, cells)["classes"]["values"] == []
+        assert kerning_of(resolution, cells, tmp_path) == {}
+
+    @pytest.mark.parametrize(
+        "anchored, anchor, message",
+        [
+            (IT, {"entry": (0, 5)}, "carries a cursive entry anchor at (0, 5) but follows a kerned break"),
+            (IT, {"entry_curs_only": (0, 0)}, "or give the stance's entry row `selectable: true`"),
+            (NO_LOOP, {"exit": (3, 0)}, "exits at (3, 0) but a kern record adjusts it"),
+        ],
+    )
+    def test_the_crate_and_the_check_refuse_a_lookup_that_could_move_a_join_in_the_same_words(
+        self, tmp_path, anchored, anchor, message
+    ):
+        resolution, cells = self._resolution(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
+        resolution.check_joins(cells)
+        cells = {**cells, anchored: dataclasses.replace(cells[anchored], **anchor)}
+        with pytest.raises(kern.KernPlanError) as held:
+            resolution.check_joins(cells)
+        assert message in str(held.value)
+        with pytest.raises(compile_exec.FontCompileError) as refused:
+            kerning_of(resolution, cells, tmp_path)
+        assert str(refused.value) == str(held.value)
+
+    def test_an_anchor_on_a_side_no_value_moves_is_let_be(self, tmp_path):
+        """·Tea follows breaks whose value is 0 alone, and ·No leads one with a value, so only an exit on ·No or an entry on ·It could meet the lookup."""
+        resolution, cells = self._resolution(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
+        cells[TEA_FULL] = dataclasses.replace(cells[TEA_FULL], entry=(0, 0), exit=(3, 0))
+        cells[NO_LOOP] = dataclasses.replace(cells[NO_LOOP], entry=(0, 0))
+        resolution.check_joins(cells)
+        assert set(kerning_of(resolution, cells, tmp_path).values()) == {-50}
 
 
 def _facing_value(path, left: str, right: str) -> int | None:

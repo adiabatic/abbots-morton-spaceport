@@ -143,6 +143,8 @@ class TestTheBoundary:
             },
             "kern": None,
         }
+        given = [compile_exec.kern_request([], [], kern)["kern"] for kern in (tmp_path / "k.fea", {"a": 1})]
+        assert given == [str(tmp_path / "k.fea"), {"a": 1}]
 
     def test_a_refused_request_raises_with_the_binary_s_message_and_writes_nothing(self, tmp_path):
         records = {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)}

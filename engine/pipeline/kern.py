@@ -1,4 +1,4 @@
-"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, and writes the coverage table `kern.tsv`. `emit_gpos.kern_plan` turns the resolution into the font's `kern` lookup, and the defect gates place each kerned break where the font draws it (`member_values`).
+"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, and writes the coverage table `kern.tsv`. The build crate turns the resolution into the font's `kern` lookup (`engine/build-rs/src/emit_gpos.rs`), and the defect gates place each kerned break where the font draws it (`member_values`).
 
 The build runs the build crate's port of this stage (`engine/build-rs/src/kern_stage.rs`, in its glyph chain), which resolves in process through the kernel modules named below and plans the kern lookup from its resolution in the same process (`engine/build-rs/src/emit_gpos.rs`); engine/test_glyph_chain_exec.py decodes the crate's resolution into a `KernResolution` and holds it to this module's. This module resolves the records for the review server's kern routes and the scratch build (`run_stage`). The resolution is the kernel's: `resolve` hands the inputs below to one `resolve-kern` process (`kernel_exec.resolve_kern`) and decodes its answer into a `KernResolution`. That process collects the breaks (`engine/kernel-rs/src/kern_breaks.rs`), splits each rune's cells into sides (`engine/kernel-rs/src/kern_sides.rs`, **Sides.**), matches the records against the breaks and decides each break's value (`engine/kernel-rs/src/kern_records.rs`: **Matching and precedence.**, **Ligature inheritance.** and **Kern groups.**), and groups the breaks into facing pairs, raising the authoring errors (`engine/kernel-rs/src/kern_pairs.rs`, **Errors.**). Those modules' docs are the specification of each step. The stage's inputs:
 
@@ -19,14 +19,14 @@ The build runs the build crate's port of this stage (`engine/build-rs/src/kern_s
 
 **`kern-classes.json`** (`classes_document`, which the build crate's kern stage writes as the build's and `write_classes` as the scratch build's, each once read-back has passed) is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. The sweep checks every shaped break against it, as the facts carry it (`read_kern_classes` in engine/build-rs/src/sweep_facts.rs): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
 
-`KernResolution` holds what a GPOS class assignment and the review server's kern routes need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, and the records `resolve` realized for overlay source cells no settlement reaches. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `emit_gpos.kern_plan` builds the GPOS lookup's classes from them.
+`KernResolution` holds what a GPOS class assignment and the review server's kern routes need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, and the records `resolve` realized for overlay source cells no settlement reaches. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the defect gates place the pair at (`defects.run_gates`). `lookup_document` hands the crate what it plans the GPOS lookup from, for the review server's preview, and `check_joins` refuses a resolution whose lookup could move a join.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from engine.pipeline import geometry, kernel_exec, output_sink, surface
@@ -62,6 +62,10 @@ class KernError(Exception):
     def __init__(self, issues: Sequence[tuple[str, str]]):
         self.issues = tuple(issues)
         super().__init__("\n".join(f"{code}: {message}" for code, message in self.issues))
+
+
+class KernPlanError(AssertionError):
+    """The kern lookup a resolution asks for could move a join: a glyph it would adjust has an exit anchor, or a glyph it would read after the adjusted one has an entry anchor (`kern_plan` in engine/build-rs/src/emit_gpos.rs)."""
 
 
 class KernInternalError(AssertionError):
@@ -142,6 +146,32 @@ class KernResolution:
             if source in self.following:
                 following[copy] = self.following[source]
         return leading, following
+
+    def check_joins(self, glyphs: Mapping[CellId, GlyphRecord]) -> None:
+        """Raise `KernPlanError` where the build would refuse the resolution's kern lookup, with the build's message: a settled cell's glyph on the leading side of a kerned pair has an exit anchor, or one on the following side an entry anchor, live or coverage-only. The review server checks an edit with it in its own process, before it writes a rune file, so no missing or stale build binary stands between the user and an edit. engine/test_kern.py holds it to the crate."""
+        leading, following = self.glyph_sides(glyphs)
+        records = {record.name: record for record in glyphs.values()}
+        rows: dict[Side, list[tuple[int, Side]]] = {}
+        for pair in self.pairs:
+            if pair.by:
+                rows.setdefault(pair.leading, []).append((pair.by, pair.following))
+        on: dict[Side, list[str]] = {}
+        for name, side in (*leading.items(), *following.items()):
+            if name in records:
+                on.setdefault(side, []).append(name)
+        for lead, row in sorted(rows.items(), key=lambda item: item[0].name):
+            for name in sorted(on.get(lead, ())):
+                if (exit_anchor := records[name].exit) is not None:
+                    raise KernPlanError(
+                        f"{name} exits at {exit_anchor} but a kern record adjusts it as the first glyph of a break; a glyph with a live exit is on no leading side"
+                    )
+            for _by, name in sorted((by, name) for by, follow in row for name in on.get(follow, ())):
+                record = records[name]
+                anchor = record.entry if record.entry is not None else record.entry_curs_only
+                if anchor is not None:
+                    raise KernPlanError(
+                        f"{name} carries a cursive entry anchor at {anchor} but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`surface.resolve_cell`). Remove the kern records that reach its following side ({following[name].name}), or give the stance's entry row `selectable: true`"
+                    )
 
     def member_values(self) -> dict[CellPair, int]:
         """Return each member break of every facing pair whose value is not 0, with that value."""
@@ -365,6 +395,17 @@ def classes_document(resolution: KernResolution, glyphs: Mapping[CellId, GlyphRe
         "following": {name: side.name for name, side in sorted(following.items())},
         "values": [[pair.leading.name, pair.following.name, pair.by] for pair in resolution.pairs],
     }
+
+
+def lookup_document(resolution: KernResolution, glyphs: Mapping[CellId, GlyphRecord]) -> dict:
+    """Return the resolution as a kern request carries it (`Resolution` in engine/build-rs/src/kern_compile.rs), from which the crate plans and writes the kern lookup as a build does: `kern-classes.json`'s document, without the pairs whose value is 0, and the `[entry, exit]` of each settled cell's glyph that has an anchor, the entry live or coverage-only."""
+    anchors = {}
+    for record in glyphs.values():
+        entry = record.entry if record.entry is not None else record.entry_curs_only
+        if entry is not None or record.exit is not None:
+            anchors[record.name] = [entry, record.exit]
+    kerned = replace(resolution, pairs=tuple(pair for pair in resolution.pairs if pair.by))
+    return {"classes": classes_document(kerned, glyphs), "anchors": anchors}
 
 
 def write_classes(resolution: KernResolution, glyphs: Mapping[CellId, GlyphRecord], out_dir: Path) -> None:

@@ -2,7 +2,7 @@
 
 - A build and a `--kern-only` pass compile Senior Regular and Bold inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request names the glyph files and the glyph-name map the whole Senior is compiled with as `font_data` lists them, and whose compile refusal is raised as `FontCompileError`.
 - `request_document` writes a compile request: Senior's from the glyph chain's records (`glyph_entries`), or Mono's and Junior's from `build_family.family_glyphs`' (`family_entries`), with the layout `compiled_layout` names (Junior's feature code from its parts, `junior_features`) or Departure Mono's for Mono (`departure_layout`). `kern_request` writes a kern request, which recompiles the rune kern lookups of fonts of this build. `run` runs one request through the binary and decodes its answer.
-- `build_font` compiles Senior from glyph records and one Quikscript feature text, for the scratch build (`engine/tools/scratch_build.py`) and the tests that compile a font of their own; `with_kern` gives a font with its rune kern lookups recompiled from a kern text, for the review app's live kern preview (`kern_routes.with_live_kern`), without building the binary, waiting out a build that is relinking it, or running past `KERN_TIMEOUT_S`.
+- `build_font` compiles Senior from glyph records and one Quikscript feature text, for the tests that compile a font of their own; `with_kern` gives a font with its rune kern lookups recompiled from a resolution of the kern records or a kern text, for the review app's live kern preview (`kern_routes.with_live_kern`), without building the binary, waiting out a build that is relinking it, or running past `KERN_TIMEOUT_S`.
 
 A request, a file or a font the binary refuses, its exit 1, raises `FontCompileError` with the binary's one-line message; a binary that is missing, gives no answer within `build_exec.TIMEOUT`, exits otherwise, or answers outside the specification raises `build_exec.RunError`.
 """
@@ -23,7 +23,7 @@ REQUEST_FORMAT = "ams-compile-request/1"
 KERN_REQUEST_FORMAT = "ams-compile-kern-request/1"
 ANSWER_FORMAT = "ams-compile/1"
 FONT_KEYS = ("style", "path", "glyphs", "bytes", "tables")
-# How long `with_kern` waits for a kern request, which takes about 10 ms on the shipped Senior: a bound on a hung or overloaded run that keeps the review app's preview answering, not a measure of the run.
+# How long `with_kern` waits for a kern request, which takes about 15 ms on the shipped Senior: a bound on a hung or overloaded run that keeps the review app's preview answering, not a measure of the run.
 KERN_TIMEOUT_S = 5.0
 # Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`engine/build-rs/src/departure.rs`).
 DEPARTURE_MONO = Path("reference") / "DepartureMono-Regular.otf"
@@ -155,12 +155,18 @@ def request_document(
     }
 
 
-def kern_request(sources: Sequence[Path], outputs: Sequence[Path], kern: Path | None) -> dict[str, Any]:
-    """The kern request kern_compile.rs specifies, over `sources` (Regular, then Bold) written at `outputs`, with the rune kern text at `kern`, or None for none."""
+def kern_request(
+    sources: Sequence[Path], outputs: Sequence[Path], kern: Path | Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The kern request kern_compile.rs specifies, over `sources` (Regular, then Bold) written at `outputs`, with the rune kern text at the path `kern`, the resolution `kern` (`kern.lookup_document`), or None for no kerned pair."""
     fonts: dict[str, Any] = {"regular": None, "bold": None}
     for style, source, output in zip(("regular", "bold"), sources, outputs):
         fonts[style] = {"source": str(source), "output": str(output)}
-    return {"format": KERN_REQUEST_FORMAT, "fonts": fonts, "kern": None if kern is None else str(kern)}
+    return {
+        "format": KERN_REQUEST_FORMAT,
+        "fonts": fonts,
+        "kern": str(kern) if isinstance(kern, Path) else kern,
+    }
 
 
 def decode_answer(stdout: bytes) -> Compiled:
@@ -247,15 +253,15 @@ def build_font(
     return out_path
 
 
-def with_kern(source: bytes, kern: str) -> bytes:
-    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from the rune kern text `kern` (empty for no kerned pair) and every other table as it stands (kern_compile.rs), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font or text the crate refuses, and `build_exec.RunError` for a binary that is missing, not the one its sources build (`build_exec.StaleError`), relinking (`build_exec.RelinkingError`), killed, or gives no answer in time."""
+def with_kern(source: bytes, kern: str | Mapping[str, Any]) -> bytes:
+    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from `kern`, the resolution of the kern records (`kern.lookup_document`) or a rune kern text (empty for no kerned pair), and every other table as it stands (kern_compile.rs), through the binary a build left (`run` without `build`), within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font, a text or a resolution the crate refuses, and `build_exec.RunError` for a binary that is missing, not the one its sources build (`build_exec.StaleError`), relinking (`build_exec.RelinkingError`), killed, or gives no answer in time."""
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         font, output = directory / "source.otf", directory / "kerned.otf"
         font.write_bytes(source)
-        text = None
-        if kern:
-            text = directory / "kern.fea"
-            text.write_text(kern)
-        run(kern_request([font], [output], text), build=False, timeout=KERN_TIMEOUT_S, wait_for_relink=False)
+        given: Path | Mapping[str, Any] | None = None if isinstance(kern, str) else kern
+        if isinstance(kern, str) and kern:
+            given = directory / "kern.fea"
+            given.write_text(kern)
+        run(kern_request([font], [output], given), build=False, timeout=KERN_TIMEOUT_S, wait_for_relink=False)
         return output.read_bytes()

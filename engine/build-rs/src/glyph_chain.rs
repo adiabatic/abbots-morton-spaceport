@@ -178,7 +178,7 @@ pub(crate) fn name(value: &Value, what: &str) -> Result<String, String> {
     Ok(found.to_owned())
 }
 
-fn integer(value: &Value, what: &str) -> Result<i64, String> {
+pub(crate) fn integer(value: &Value, what: &str) -> Result<i64, String> {
     match value {
         Value::Number(number) => number
             .as_i64()

@@ -962,22 +962,15 @@ pub fn run(request_path: &str, timings: &mut Timings) -> Result<Ran, String> {
     let start = Instant::now();
     let input = std::fs::read_to_string(request_path)
         .map_err(|error| format!("{request_path}: {error}"))?;
-    let format = serde_json::from_str::<Value>(&input)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("format")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-    if format.as_deref() == Some(kern_compile::KERN_REQUEST_FORMAT) {
+    let value = serde_json::from_str::<Value>(&input).unwrap_or_default();
+    if value.get("format").and_then(Value::as_str) == Some(kern_compile::KERN_REQUEST_FORMAT) {
         unique_keys(&input).map_err(|error| {
             format!(
                 "not an {} request: {error}",
                 kern_compile::KERN_REQUEST_FORMAT
             )
         })?;
-        return kern_compile::run(&input, timings, start);
+        return kern_compile::run(&value, timings, start);
     }
     let request = parse_request(&input)?;
     let compiled = compile(&request, timings)?;

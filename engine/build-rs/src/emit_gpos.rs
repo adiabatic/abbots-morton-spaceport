@@ -174,11 +174,30 @@ pub fn value_lookup_name(value: i64) -> String {
     )
 }
 
-/// The kern lookup's rules, or `KernPlanError`'s message, as the module docstring says. `cells` are the settled cells' records, the glyphs whose anchors are checked.
-pub fn kern_plan(
-    sides: &KernSides,
-    cells: &[(Cell, GlyphRecord)],
-) -> Result<Vec<KernRule>, String> {
+/// The anchors of a settled cell's glyph that decide whether the kern lookup may name it, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ends {
+    /// The entry anchor, live or coverage-only.
+    pub entry: Option<(i64, i64)>,
+    pub exit: Option<(i64, i64)>,
+}
+
+/// Each glyph's [`Ends`] by its name.
+pub fn ends(cells: &[(Cell, GlyphRecord)]) -> HashMap<&str, Ends> {
+    cells
+        .iter()
+        .map(|(_, record)| {
+            let ends = Ends {
+                entry: record.entry.or(record.entry_curs_only),
+                exit: record.exit,
+            };
+            (record.name.as_str(), ends)
+        })
+        .collect()
+}
+
+/// The kern lookup's rules, or `KernPlanError`'s message, as the module docstring says. `ends` holds the settled cells' glyphs, whose anchors are checked; a glyph it does not hold has none.
+pub fn kern_plan(sides: &KernSides, ends: &HashMap<&str, Ends>) -> Result<Vec<KernRule>, String> {
     // `kern.Side` compares by its keys, which its name spells, so two sides of one face and one name are one side.
     let mut canonical: Vec<usize> = Vec::with_capacity(sides.names.len());
     let mut first: HashMap<(bool, &str), usize> = HashMap::default();
@@ -245,10 +264,6 @@ pub fn kern_plan(
         names
     };
     groups.sort_by_cached_key(|(_, members)| group_names(members));
-    let records: HashMap<&str, &GlyphRecord> = cells
-        .iter()
-        .map(|(_, record)| (record.name.as_str(), record))
-        .collect();
     let mut rules = Vec::new();
     for (group_index, (_, members)) in groups.iter().enumerate() {
         let mut lead: Vec<&str> = members
@@ -257,7 +272,7 @@ pub fn kern_plan(
             .collect();
         lead.sort_unstable();
         for name in &lead {
-            if let Some(exit) = records.get(name).and_then(|record| record.exit) {
+            if let Some(exit) = ends.get(name).and_then(|ends| ends.exit) {
                 return Err(format!(
                     "{name} exits at {} but a kern record adjusts it as the first glyph of a break; a glyph with a live exit is on no leading side",
                     pair_repr(exit)
@@ -276,10 +291,7 @@ pub fn kern_plan(
                 .collect();
             follow.sort_unstable();
             for name in &follow {
-                let Some(record) = records.get(name) else {
-                    continue;
-                };
-                if let Some(anchor) = record.entry.or(record.entry_curs_only) {
+                if let Some(anchor) = ends.get(name).and_then(|ends| ends.entry) {
                     return Err(format!(
                         "{name} carries a cursive entry anchor at {} but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`surface.resolve_cell`). Remove the kern records that reach its following side ({}), or give the stance's entry row `selectable: true`",
                         pair_repr(anchor),
@@ -400,7 +412,7 @@ mod tests {
     #[test]
     fn leading_sides_with_one_row_share_a_class() {
         let cells = vec![(cell("qsMay", "loop", None, None), record("qsMay.loop"))];
-        let rules = kern_plan(&sides(), &cells).expect("planned");
+        let rules = kern_plan(&sides(), &ends(&cells)).expect("planned");
         assert_eq!(
             rules,
             [
@@ -444,7 +456,7 @@ mod tests {
         let names = [&wide.names[leading], &wide.names[following]].map(String::clone);
         wide.pairs[0].2 = -656;
         assert_eq!(
-            kern_plan(&wide, &[]).expect_err("refused"),
+            kern_plan(&wide, &HashMap::default()).expect_err("refused"),
             format!(
                 "the kern of {} before {} is -656 pixels of 50 units, past the 16-bit field a kern value goes in",
                 names[0], names[1]
@@ -457,16 +469,22 @@ mod tests {
     fn a_lookup_that_could_move_a_join_is_refused() {
         let mut exiting = record("qsTea.full");
         exiting.exit = Some((3, 5));
-        let refusal = kern_plan(&sides(), &[(cell("qsTea", "full", None, None), exiting)])
-            .expect_err("refused");
+        let refusal = kern_plan(
+            &sides(),
+            &ends(&[(cell("qsTea", "full", None, None), exiting)]),
+        )
+        .expect_err("refused");
         assert_eq!(
             refusal,
             "qsTea.full exits at (3, 5) but a kern record adjusts it as the first glyph of a break; a glyph with a live exit is on no leading side"
         );
         let mut entering = record("qsMay.loop");
         entering.entry_curs_only = Some((0, 8));
-        let refusal = kern_plan(&sides(), &[(cell("qsMay", "loop", None, None), entering)])
-            .expect_err("refused");
+        let refusal = kern_plan(
+            &sides(),
+            &ends(&[(cell("qsMay", "loop", None, None), entering)]),
+        )
+        .expect_err("refused");
         assert!(
             refusal.starts_with(
                 "qsMay.loop carries a cursive entry anchor at (0, 8) but follows a kerned break"

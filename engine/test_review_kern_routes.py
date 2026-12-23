@@ -1064,13 +1064,27 @@ class TestNamesAndBounds:
         tree = Tree(tmp_path)
 
         def refuse(*_args):
-            raise kern_routes.emit_gpos.KernPlanError("qsTea.full carries a cursive entry anchor")
+            raise kern.KernPlanError("qsTea.full carries a cursive entry anchor")
 
-        monkeypatch.setattr(kern_routes.emit_gpos, "kern_plan", refuse)
+        monkeypatch.setattr(kern.KernResolution, "check_joins", refuse)
         status, reply = facing(tree, LOOP_FULL, -1)
         assert (status, reply["status"]) == (422, "refused")
         assert reply["issues"] == [["KernPlanError", "qsTea.full carries a cursive entry anchor"]]
         assert block(tree) == ""
+
+    def test_an_edit_is_written_whatever_became_of_the_build_binary(self, tmp_path, monkeypatch):
+        """An edit is checked in the server's own process and the kernel's, so a build binary that is missing, or not the one its sources build, refuses no edit."""
+        from engine.pipeline import build_exec
+
+        def none(*_args, **_options):
+            raise AssertionError("an edit ran the build binary")
+
+        monkeypatch.setattr(build_exec, "spawn", none)
+        monkeypatch.setattr(build_exec, "ensure_built", none)
+        tree = Tree(tmp_path)
+        status, reply = facing(tree, LOOP_FULL, -1)
+        assert (status, reply["status"]) == (200, "applied")
+        assert "by: -1" in block(tree)
 
 
 @pytest.mark.usefixtures("no_kernel", "minted")
@@ -1106,7 +1120,7 @@ class TestTheDrainNeverSticks:
         def broken(*_args):
             raise kern.KernInternalError("a join row breaks while a facing side is live")
 
-        monkeypatch.setattr(kern_routes.emit_gpos, "kern_plan", broken)
+        monkeypatch.setattr(kern.KernResolution, "check_joins", broken)
         tree.routes.drain()
         journal = tree.routes.values_payload()["journal"]
         assert journal["pending"] == 0 and "KernInternalError" in journal["dropped"][0]["reason"]

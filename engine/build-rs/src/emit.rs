@@ -215,7 +215,7 @@ pub fn run(
     inputs: &Inputs<'_>,
 ) -> Result<Emission, String> {
     let minted = inputs.minted;
-    let kern_rules = match emit_gpos::kern_plan(inputs.sides, &minted.cells) {
+    let kern_rules = match emit_gpos::kern_plan(inputs.sides, &emit_gpos::ends(&minted.cells)) {
         Ok(rules) => rules,
         Err(message) => return Ok(Emission::Refused("KernPlanError", message)),
     };
