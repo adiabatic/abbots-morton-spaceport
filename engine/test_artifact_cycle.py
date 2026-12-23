@@ -2339,7 +2339,7 @@ def test_cycle_summary_payload_marks_auto_skips_proved():
     assert payload["gates"]["js"]["skip"] is None
 
 
-def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path):
+def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path, monkeypatch):
     """The readiness check's strict readers in the sweep binary (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the crate's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
     import dataclasses
 
@@ -2348,6 +2348,8 @@ def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(t
     from engine.test_review_corpus import _golden_inputs
 
     sweep_binary.ensure_built()
+    # The suite's other workers may hold the binary's relink lock for longer than the two seconds readiness waits for it.
+    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
     root = _golden_inputs(tmp_path.resolve())
     corpus = root / "engine" / "out" / "review"
     build.build_table_diff(
