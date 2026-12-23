@@ -548,16 +548,17 @@ def run(
     stamp = manifest.get("generated_at")
     checked = None
     if retake:
-        # Read before the check, so a build that starts in it is not taken for the one it checked.
-        checked = build_marks(tables)
-        if not stamped(tables):
-            refusals.append(
-                f"{tables}'s tables do not carry the stamp the sources on disk give, so a snapshot of them is not of this tree's build; run `uv run python -m engine.pipeline.run_build` or `make artifact-cycle`"
-            )
-        else:
-            refusal = settled(tables)
-            if refusal is not None:
-                refusals.append(f"a snapshot would take the files of no one green build: {refusal}")
+        # The checks wait for a run that is writing the build, whose half-written files they would refuse. The lock is let go before the pass lock is taken, so the take compares the build with these marks again.
+        with snapshot.reading(tables):
+            checked = build_marks(tables)
+            if not stamped(tables):
+                refusals.append(
+                    f"{tables}'s tables do not carry the stamp the sources on disk give, so a snapshot of them is not of this tree's build; run `uv run python -m engine.pipeline.run_build` or `make artifact-cycle`"
+                )
+            else:
+                refusal = settled(tables)
+                if refusal is not None:
+                    refusals.append(f"a snapshot would take the files of no one green build: {refusal}")
     else:
         refusal = store_guards.readiness_refusal(
             *readiness(), "the corpus may not show the build the accept would take"

@@ -2853,7 +2853,7 @@ def _do_run_build(
     fingerprint: str | None = None,
     timings: CycleTimings | None = None,
 ) -> CheckResult | None:
-    """Run the build, or reuse it when `skip` is set, and evaluate its gate from the two summary JSONs. The skip path leaves engine/out/build untouched and re-evaluates the summaries on disk, which is sound because run_build's outputs are deterministic and carry no timestamps. A live green is recorded only if the fingerprint still matches after the run, because an input edited mid-run means the tested content is no longer on disk, and only while no other run has taken the build directory since the child let it go (`build_lock.after`, held from before the summaries are read until the green is written): such a run has marked the record and may have replaced files, so the record is its own to settle. When it has deleted a summary of a child that passed, the pass is filed as overtaken (`OVERTAKEN_STATUS`). A live red whose fingerprint matches the green record deletes the record while the inputs still give that fingerprint (`green_record.settle_build_red`).
+    """Run the build, or reuse it when `skip` is set, and evaluate its gate from the two summary JSONs. The skip path leaves engine/out/build untouched and re-evaluates the summaries on disk, which is sound because run_build's outputs are deterministic and carry no timestamps; it reads them as one of the build directory's readers (`build_lock.reading`), so a build started by hand deletes none of them meanwhile. A live green is recorded only if the fingerprint still matches after the run, because an input edited mid-run means the tested content is no longer on disk, and only while no other run has taken the build directory since the child let it go (`build_lock.after`, held from before the summaries are read until the green is written): such a run has marked the record and may have replaced files, so the record is its own to settle. When it has deleted a summary of a child that passed, the pass is filed as overtaken (`OVERTAKEN_STATUS`). A live red whose fingerprint matches the green record deletes the record while the inputs still give that fingerprint (`green_record.settle_build_red`).
 
     With `gates_only`, the child is `run_build --gates-only` over the tables and font on disk. It rewrites the defect fields of `pipeline_summary.json` in place and exits with an error when that file is missing, so it is the one summary not deleted before the spawn. Its green rests on a prior green build with only gate-side changes since (`gates_only_rerun`; a failed run never vouches for the artifacts it left) and tables stamped before and after the child runs (`tables_stamped`), and the prior green is read again after the child, since a run the child waited for may have marked it. Its stop is filed from the red it reported (`_reported_red`), never from that summary, which a refusal before the defect gate leaves as the build wrote it. The cycle alone records and clears a green for its children, and a nonzero exit overrides passing summaries; a child only marks the record before it replaces the files it vouches for (`green_record.mark_artifacts_replaced`). The child spawns as `BUILD_GATES_ONLY_STEP`, not `run_build`, because `make cycle-timings ARGS='--by-step'` groups rows by step name and host, and a gates-only run of a few seconds recorded as `run_build` would distort the figures for a full build.
 
@@ -2885,10 +2885,14 @@ def _do_run_build(
             path.unlink(missing_ok=True)
         result = spawn(step, argv, emit=emit, registry=registry, stream=False)
     with contextlib.ExitStack() as holding:
-        # From before the child's summaries are read: another run may begin as the child ends, and deletes them.
-        own = result is None or holding.enter_context(
-            build_lock.after(cycle_paths.BUILD_OUT, os.environ.get(CYCLE_RUN_ENV))
-        )
+        # From before the summaries are read: another run may begin at any moment after the child ends, and deletes them.
+        own = True
+        if result is None:
+            holding.enter_context(build_lock.reading(cycle_paths.BUILD_OUT))
+        else:
+            own = holding.enter_context(
+                build_lock.after(cycle_paths.BUILD_OUT, os.environ.get(CYCLE_RUN_ENV))
+            )
         reported = _reported_red(result.stdout, "build") if result is not None else None
         overtaken = reported is not None and reported.status == OVERTAKEN_STATUS
         missing = [name for name, path in cycle_paths.BUILD_SUMMARY_FILES.items() if not path.exists()]

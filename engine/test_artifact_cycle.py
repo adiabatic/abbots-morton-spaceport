@@ -5674,7 +5674,8 @@ def test_a_cycle_whose_build_another_run_deletes_says_so_and_leaves_the_records(
     assert green.read_bytes() == before
 
 
-def test_the_child_s_summaries_are_read_while_no_other_run_can_write(monkeypatch, tmp_path):
+@pytest.mark.parametrize("skip", [False, True])
+def test_a_build_s_summaries_are_read_while_no_other_run_can_write(monkeypatch, tmp_path, skip):
     files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     read = ac._summary_object
@@ -5695,7 +5696,11 @@ def test_the_child_s_summaries_are_read_while_no_other_run_can_write(monkeypatch
         _write_pass_summaries(files)
         return _step(name)
 
-    ac._do_run_build(ac.CycleReport(), spawn=child, emit=ac._Emitter(), registry=ac._ChildRegistry())
+    if skip:
+        _write_pass_summaries(files)
+    ac._do_run_build(
+        ac.CycleReport(), spawn=child, emit=ac._Emitter(), registry=ac._ChildRegistry(), skip=skip
+    )
     assert held == [True] * len(files)
 
 

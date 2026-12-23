@@ -363,6 +363,37 @@ def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo
     assert snapshot.current(repo / "home") is None
 
 
+def _a_run_can_write(tables: Path) -> bool:
+    """Whether a run could take the lock on the build to write it."""
+    with build_lock.lock_path(tables).open("a") as other:
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_a_retake_checks_the_build_while_no_run_can_write_it(repo, green_build, monkeypatch, apply):
+    """A build that is still going has marked the green and replaced files, so a check made beside it would say that the last run did not pass. The lock is free again by the time the pass lock is asked for, which a build's own cycle may hold."""
+    tables = green_build[0]
+    writable: dict[str, bool] = {}
+
+    def noting(name, real):
+        def call(*args, **named):
+            writable[name] = _a_run_can_write(tables)
+            return real(*args, **named)
+
+        return call
+
+    monkeypatch.setattr(accept, "build_marks", noting("build_marks", accept.build_marks))
+    monkeypatch.setattr(store_guards, "pass_lock", noting("pass_lock", store_guards.pass_lock))
+    stamped, settled = noting("stamped", lambda _tables: True), noting("settled", accept.unsettled)
+    assert _run(repo, tables, apply=apply, retake=True, stamped=stamped, settled=settled) == 0
+    checks = {"build_marks": False, "stamped": False, "settled": False}
+    assert writable == checks | ({"pass_lock": True} if apply else {})
+
+
 @pytest.mark.parametrize("by_hand", [False, True])
 def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build, monkeypatch, by_hand):
     tables = green_build[0]
@@ -371,12 +402,7 @@ def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build,
     real = getattr(where, name)
 
     def taking(*args, **named):
-        with build_lock.lock_path(tables).open("a") as other:
-            try:
-                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                held.append(False)
-            except BlockingIOError:
-                held.append(True)
+        held.append(not _a_run_can_write(tables))
         return real(*args, **({"spec": SPEC} | named))
 
     monkeypatch.setattr(where, name, taking)
