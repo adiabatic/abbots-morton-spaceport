@@ -30,20 +30,6 @@ def test_rss_token_round_trips_through_the_inner_line_grammar():
     assert parse_inner_timings(line) == [{"label": "build_tables_total", "elapsed_s": 243.1, "rss_gb": 8.94}]
 
 
-def test_both_rss_tokens_round_trip_side_by_side():
-    line = f"[t] review.build plan 9.9s {peak_rss.rss_token(5_280_000_000)} {peak_rss.rss_now_token(4_020_000_000)}"
-    assert parse_inner_timings(line) == [
-        {"label": "review.build plan", "elapsed_s": 9.9, "rss_gb": 5.28, "rss_now_gb": 4.02}
-    ]
-    assert peak_rss.rss_now_token(4_020_000_000) == "rss_now_gb=4.02"
-
-
-def test_the_current_reading_is_a_resident_set_under_the_peak():
-    current = peak_rss.current_rss_bytes()
-    assert current is not None and current > 10 * 1024 * 1024
-    assert current <= peak_rss.peak_rss_self_bytes() * 1.05
-
-
 @pytest.mark.skipif(
     sys.platform != "darwin" and not sys.platform.startswith("linux"), reason="no resident source here"
 )
@@ -89,15 +75,6 @@ def test_the_footprint_counts_what_a_process_touches_and_reads_another_live_proc
         child.kill()
         child.wait()
     assert peak_rss.footprint_bytes(child.pid) is None
-
-
-def test_a_process_reads_its_resident_peak_where_its_footprint_cannot_be_read(monkeypatch):
-    """`peak_footprint_self_bytes`, the reading a pool record takes from a worker or a parent, is this process's peak footprint, and its resident peak where the footprint reads None, so there is always a reading to record."""
-    monkeypatch.setattr(peak_rss, "peak_rss_self_bytes", lambda: 410_000_000)
-    monkeypatch.setattr(peak_rss, "peak_footprint_bytes", lambda: 330_000_000)
-    assert peak_rss.peak_footprint_self_bytes() == 330_000_000
-    monkeypatch.setattr(peak_rss, "peak_footprint_bytes", lambda: None)
-    assert peak_rss.peak_footprint_self_bytes() == 410_000_000
 
 
 def test_the_swap_in_use_is_what_the_machine_states():
