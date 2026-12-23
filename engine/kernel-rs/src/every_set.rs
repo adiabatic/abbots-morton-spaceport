@@ -12,9 +12,11 @@
 
 use std::collections::BTreeSet;
 
+use crate::certificate::{self, ParkedChains};
 use crate::emit;
 use crate::engine;
 use crate::error::SettleError;
+use crate::fold::{self, KeyedRows as _, LabelRows, NA_LABEL};
 use crate::hash::{HashMap, HashSet};
 use crate::index::SpecIndex;
 use crate::model::{
@@ -22,7 +24,7 @@ use crate::model::{
     When,
 };
 use crate::specificity;
-use crate::stream::{Label, LabelPool};
+use crate::stream::{FixpointProduct, Label, LabelPool};
 use crate::types::RightToken;
 
 /// The table's name, where a configuration's table has its token. It names no configuration: the sets of the letters differ from row to row.
@@ -602,6 +604,8 @@ pub fn sets_text(on: &BTreeSet<&str>, off: &BTreeSet<&str>) -> String {
 /// Under which combinations of the sets each raw letter of the table `every-set` can stand in a text, a bit a combination: a copy under those that turn on, of its letter's sets, the copy's own and no other, and every other letter under all of them. The letters of one text always agree on the sets, so letters whose bits have none in common stand together in no text. Over any other spec there is one combination, and every letter stands under it.
 #[derive(Debug)]
 pub struct LetterCombinations {
+    /// The sets, each by its bit in a combination's number.
+    sets: Vec<Sym>,
     of: HashMap<Sym, u32>,
     every: u32,
 }
@@ -646,7 +650,30 @@ impl LetterCombinations {
         Self {
             of,
             every: u32::MAX >> (u32::BITS as usize - (1 << sets.len())),
+            sets,
         }
+    }
+
+    /// The sets that tell the combinations `these` from `others`: those on in all of `these` and in none of `others`, and those off in all of `these` and on in all of `others`.
+    fn apart<'i>(
+        &self,
+        index: &'i SpecIndex,
+        these: u32,
+        others: u32,
+    ) -> (BTreeSet<&'i str>, BTreeSet<&'i str>) {
+        let (mut on, mut off) = (BTreeSet::new(), BTreeSet::new());
+        for (at, set) in self.sets.iter().enumerate() {
+            let with = (0..u32::BITS)
+                .filter(|combination| self.every >> combination & 1 == 1)
+                .filter(|combination| combination >> at & 1 == 1)
+                .fold(0u32, |bits, combination| bits | 1 << combination);
+            if these & !with == 0 && others & with == 0 {
+                on.insert(index.resolve(*set));
+            } else if these & with == 0 && others & !with == 0 {
+                off.insert(index.resolve(*set));
+            }
+        }
+        (on, off)
     }
 
     /// The combinations a text that holds `token` can stand under. A boundary stands under all of them.
@@ -682,6 +709,92 @@ impl LetterCombinations {
             })
             .collect()
     }
+}
+
+/// A window of the table `every-set` that does not settle though its letters agree on the sets, when no text was known to hold it: its labels, the combinations its letters stand under, and the error.
+pub struct Unsettled {
+    pub window: [Label; 6],
+    pub under: u32,
+    pub error: SettleError,
+}
+
+/// The message the table `every-set` stops with over the windows `unsettled`, from the rows of all the windows that settled. The first one a text holds is reported as any other. Where no text holds any, the first says so: the settled letter on its left is one that only another combination of the sets makes, which the letters of the window do not show.
+pub fn stopped(
+    index: &SpecIndex,
+    product: &mut FixpointProduct,
+    unsettled: &[Unsettled],
+) -> Result<String, String> {
+    let combinations = LetterCombinations::new(index);
+    let stands = combinations.of_labels(index, &product.labels);
+    let fold_rows = fold::expand(product);
+    let rows = LabelRows::new(product, &fold_rows);
+    let na = product.labels.find(NA_LABEL);
+    let chains = ParkedChains::over_each(&rows, |ids| {
+        let raw = [ids[0], ids[2], ids[3], ids[4], ids[5]];
+        raw.iter().fold(combinations.every(), |bits, label| {
+            bits & stands[label.0 as usize]
+        })
+    })?;
+    let letter = |label: Label| {
+        let text: &str = product.labels.text(label);
+        text.split(COPY_SEPARATOR).next().unwrap_or(text)
+    };
+    // The combinations that settle the window's left letter before the window's letters, whichever sets those are read with, and the ones among them that the window's own letters allow.
+    let mut made = vec![0u32; unsettled.len()];
+    for row in 0..rows.len() {
+        let ids = rows.ids(row);
+        for (held, made) in unsettled.iter().zip(&mut made) {
+            let [input, left, right1, right2, right3, _] = held.window;
+            let after = [(ids[2], input), (ids[3], right1)];
+            let further = [(ids[4], right2), (ids[5], right3)];
+            if rows.outcome_id(row) == left
+                && after.iter().all(|(row, own)| letter(*row) == letter(*own))
+                && further.iter().all(|(row, own)| {
+                    Some(*row) == na || Some(*own) == na || letter(*row) == letter(*own)
+                })
+            {
+                *made |= chains.reached_under(row);
+            }
+        }
+    }
+    if let Some((held, _)) = unsettled
+        .iter()
+        .zip(&made)
+        .find(|(held, made)| held.under & **made != 0)
+    {
+        return Ok(held.error.to_string());
+    }
+    let held = &unsettled[0];
+    let window = product.labels.spelled(&held.window);
+    let mut message = held.error.to_string();
+    if !message.contains("example window:") {
+        message.push_str(&format!(
+            "\n  example window: {}",
+            certificate::window_text(&window)
+        ));
+    }
+    let (on, off) = combinations.apart(index, made[0], held.under);
+    let form = if made[0] == 0 {
+        "a form it takes here under no combination of the sets".to_owned()
+    } else if on.is_empty() && off.is_empty() {
+        "a form it takes here only with other sets on than the letters after it".to_owned()
+    } else {
+        format!(
+            "a form it takes here only {}, and the letters after it stand {}",
+            sets_text(&on, &off),
+            sets_text(&off, &on)
+        )
+    };
+    let settled = if message.contains("paste-ready resolve") {
+        " The resolve above, without a `feature:`, settles it."
+    } else {
+        ""
+    };
+    Ok(format!(
+        "{}\n  No text holds this window: its first letter is {}, {form}. The build stops at it all the same.{settled}",
+        spoken(index, &message),
+        window[1]
+    ))
 }
 
 /// The sets under which `runes`, raw letters of one window, stand beside each other, or `None` when no set renames any of them. A window of the enumeration may mix the copies of a letter, which no text does, and the note says so and gives each letter's own sets.
@@ -2344,7 +2457,7 @@ mod tests {
         let error = enumerated(&every).expect_err("a text holds the conflict");
         assert!(error.contains("E-INCOMPARABLE"), "{error}");
         assert!(error.contains("ss04 on"), "{error}");
-        assert!(!error.contains("no text holds"), "{error}");
+        assert!(!error.to_lowercase().contains("no text holds"), "{error}");
     }
 
     /// ·It with ss04 on joins no ·It after it, and refuses a join from its left before an ·It and a ·No. In a text one ·It then never joins the next under ss04. An ·It with ss04 off beside one with it on does, and leaves an exit the other refuses: no text holds that, so the windows are passed over.
@@ -2433,10 +2546,57 @@ mod tests {
         }
         let every = gated.every_set().expect("the spec derives");
         let error = enumerated(&every).expect_err("its letters agree");
-        assert!(error.contains("E-INCOMPARABLE"), "{error}");
-        assert!(error.contains("with ss05 off"), "{error}");
+        assert!(error.starts_with("E-INCOMPARABLE"), "{error}");
+        assert!(
+            error.contains("  example window: qsTea qsIt qsTea (with ss05 off)\n"),
+            "{error}"
+        );
+        assert!(
+            error.ends_with("\n  No text holds this window: its first letter is qsTea.sole.en-y0.ex-y5, a form it takes here only with ss05 on, and the letters after it stand with ss05 off. The build stops at it all the same. The resolve above, without a `feature:`, settles it."),
+            "{error}"
+        );
+        assert_eq!(spoken(&every, &error), error);
         let every = letters(&[]).every_set().expect("the spec derives");
         enumerated(&every).expect("the resolve settles it");
+    }
+
+    /// Where one window that does not settle is in no text and a later one is, the build stops on the later one, with its error as it is.
+    #[test]
+    fn a_window_a_text_holds_is_reported_before_one_none_does() {
+        let every = index_of(&busy_letters())
+            .every_set()
+            .expect("the spec derives");
+        let mut product = enumerated(&every).expect("every window settles");
+        let reached = fold_product(&every, product.clone())
+            .expect("the table folds")
+            .decision
+            .transitions;
+        let stands = LetterCombinations::new(&every).of_labels(&every, &product.labels);
+        let window = reached
+            .iter()
+            .map(|row| row.labels())
+            .find(|labels| {
+                let [_, left, .., third, fourth] = labels.map(|label| product.labels.text(label));
+                left.starts_with("qs") && [third, fourth].iter().all(|deep| &***deep == NA_LABEL)
+            })
+            .expect("a text holds a window after a letter");
+        let raw = [window[0], window[2], window[3]];
+        let under = raw
+            .iter()
+            .fold(u32::MAX, |bits, label| bits & stands[label.0 as usize]);
+        let unsettled = |under: u32, told: &str| Unsettled {
+            window,
+            under,
+            error: SettleError::Incomparable(told.to_owned()),
+        };
+        let both = [unsettled(0, "first"), unsettled(under, "second")];
+        assert_eq!(
+            stopped(&every, &mut product, &both),
+            Ok("second".to_owned())
+        );
+        let told = stopped(&every, &mut product, &both[..1]).expect("the rows read back");
+        assert!(told.starts_with("first\n  example window: "), "{told}");
+        assert!(told.contains("\n  No text holds this window: "), "{told}");
     }
 
     /// The same texts, over letters that agree on every set, settle to cells that name no set, and a text whose letters disagree on one is refused.

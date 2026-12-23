@@ -759,17 +759,21 @@ struct ItemTable {
     ids: HashMap<Item, ItemId>,
     items: Vec<Item>,
     popped: Vec<bool>,
+    /// The combinations of the sets under which some text is known to lead to each item ([`every_set::LetterCombinations`]).
+    under: Vec<u32>,
 }
 
 impl ItemTable {
-    /// Pushes this item's id onto the stack, interning the item the first time it is reached.
-    fn push(&mut self, worklist: &mut Vec<ItemId>, item: Item) {
+    /// Pushes this item's id onto the stack, interning the item the first time it is reached. A text under each of the combinations `under` leads to it.
+    fn push(&mut self, worklist: &mut Vec<ItemId>, item: Item, under: u32) {
         let id = *self.ids.entry(item).or_insert_with_key(|item| {
             let id = ItemId::at(self.items.len());
             self.items.push(item.clone());
             self.popped.push(false);
+            self.under.push(0);
             id
         });
+        self.under[id.index()] |= under;
         worklist.push(id);
     }
 
@@ -1050,6 +1054,7 @@ fn enumerate_from_seeds<'i>(
     let mut pending = PendingRows::new(index.rune_count());
     let mut items = ItemTable::default();
     let mut worklist: Vec<ItemId> = Vec::new();
+    let combinations = every_set::LetterCombinations::new(index);
     for (kind, rune) in seeds(&options) {
         let left = lefts.boundary(kind);
         items.push(
@@ -1061,11 +1066,10 @@ fn enumerate_from_seeds<'i>(
                 right2_allowed: None,
                 right3_allowed: None,
             },
+            combinations.every(),
         );
     }
 
-    // The windows whose letters disagree on a set and that do not settle: they get no row and lead to no other window.
-    let combinations = every_set::LetterCombinations::new(index);
     let mut passed_over = PassedOver::default();
     while let Some(id) = worklist.pop() {
         if access
@@ -1109,6 +1113,7 @@ fn enumerate_from_seeds<'i>(
         let token = index
             .letter(rune)
             .expect("a worklist item's input is a modeled rune");
+        let under = items.under[id.index()] & combinations.of(token);
         let right1_options: Vec<RightToken> = match right1_constraint {
             Some(constraint) => vec![constraint],
             None => boundaries_then_letters(&options),
@@ -1158,10 +1163,12 @@ fn enumerate_from_seeds<'i>(
             } else {
                 vec![EDGE]
             };
+            let under = under & combinations.of(right1);
             // The base behind this right1, started at the first window or class row the item reaches there, where it first looks one up.
             let mut visit: Option<Visit> = None;
 
             for right2 in right2_options {
+                let under = under & combinations.of(right2);
                 let deep3_live = deep_inputs.contains(&rune)
                     && right1.kind() == TokenKind::Letter
                     && right2.kind() == TokenKind::Letter
@@ -1315,7 +1322,12 @@ fn enumerate_from_seeds<'i>(
                                                     ));
                                                 }
                                             }
-                                            passed_over.take(&combinations, windows, error)?;
+                                            passed_over.take(
+                                                &combinations,
+                                                windows,
+                                                error,
+                                                under,
+                                            )?;
                                             continue;
                                         }
                                     };
@@ -1380,6 +1392,10 @@ fn enumerate_from_seeds<'i>(
                                         .as_ref()
                                         .map(|group| Rc::new(group.iter().copied().collect())),
                                 },
+                                members4.as_ref().map_or(under, |group| {
+                                    let any = group.iter().map(|fourth| combinations.of(*fourth));
+                                    under & any.fold(0, |all, fourth| all | fourth)
+                                }),
                             );
                         }
                     }
@@ -1488,6 +1504,7 @@ fn enumerate_from_seeds<'i>(
                                             &combinations,
                                             vec![(window_key, window)],
                                             error,
+                                            under,
                                         )?;
                                         continue;
                                     }
@@ -1532,6 +1549,7 @@ fn enumerate_from_seeds<'i>(
                                     right2_allowed: successor_allowed,
                                     right3_allowed: right4.map(singleton),
                                 },
+                                under & combinations.of_all(right3.into_iter().chain(right4)),
                             );
                         }
                     }
@@ -1779,7 +1797,7 @@ fn enumerate_from_seeds<'i>(
             }
         }
     }
-    let product = FixpointProduct {
+    let mut product = FixpointProduct {
         config,
         transitions: rows,
         labels,
@@ -1791,6 +1809,13 @@ fn enumerate_from_seeds<'i>(
         notes: notes.into_table(),
         passed_over: passed_over.windows.into_iter().collect(),
     };
+    if !passed_over.unsettled.is_empty() {
+        return Err(every_set::stopped(
+            index,
+            &mut product,
+            &passed_over.unsettled,
+        )?);
+    }
     if let Some(deriver) = deriver.as_mut() {
         let mut check = DeepPartitionCheck {
             engine: &mut engine,
@@ -1919,25 +1944,38 @@ fn boundary_left_label(kind: TokenKind) -> &'static str {
 #[derive(Default)]
 struct PassedOver {
     windows: HashSet<WindowKey>,
+    /// The windows that do not settle and whose letters agree, but which no text is known to hold. The build stops on them once every other window has settled, which tells whether one does ([`every_set::stopped`]).
+    unsettled: Vec<every_set::Unsettled>,
 }
 
 impl PassedOver {
-    /// Takes in `windows`, each with its labels and its letters, which are one window or the members of a class row, all of which settle to `error`. It is returned where the letters of any of them agree on the sets, since the build then stops, and where it is a fault of the spec, which no letters excuse ([`SettleError::Plain`]).
+    /// Takes in `windows`, each with its labels and its letters, which are one window or the members of a class row, all of which settle to `error`. A text under each of the combinations `under` leads to them. The error is returned where the letters of any of them agree on the sets with that text, since the build then stops, and where it is a fault of the spec, which no letters excuse ([`SettleError::Plain`]).
     fn take(
         &mut self,
         combinations: &every_set::LetterCombinations,
         windows: Vec<(WindowKey, [RightToken; 5])>,
         error: SettleError,
+        under: u32,
     ) -> Result<(), String> {
-        if error.kind() == SettleErrorKind::Plain
-            || windows
-                .iter()
-                .any(|(_, letters)| combinations.of_all(*letters) != 0)
-        {
-            return Err(error_message(error));
+        let mut agreeing: Vec<every_set::Unsettled> = Vec::new();
+        for (window, letters) in &windows {
+            let letters = combinations.of_all(*letters);
+            if error.kind() == SettleErrorKind::Plain || letters & under != 0 {
+                return Err(error_message(error));
+            }
+            if letters != 0 {
+                agreeing.push(every_set::Unsettled {
+                    window: *window,
+                    under: letters,
+                    error: error.clone(),
+                });
+            }
         }
-        self.windows
-            .extend(windows.into_iter().map(|(window, _)| window));
+        if agreeing.is_empty() {
+            self.windows
+                .extend(windows.into_iter().map(|(window, _)| window));
+        }
+        self.unsettled.append(&mut agreeing);
         Ok(())
     }
 }
@@ -4123,7 +4161,12 @@ mod tests {
             let windows = windows.iter().enumerate();
             let windows = windows.map(|(at, letters)| ([Label(at as u16); 6], *letters));
             passed_over
-                .take(&combinations, windows.collect(), error)
+                .take(
+                    &combinations,
+                    windows.collect(),
+                    error,
+                    combinations.every(),
+                )
                 .map(|()| passed_over.windows.len())
         };
         let told = "told".to_owned();
