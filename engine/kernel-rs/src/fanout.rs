@@ -830,7 +830,7 @@ fn settle_ends(
     }
 }
 
-/// One configuration's table build on its own thread, from its enumeration to its files, as [`run_configs_tables`] describes. `enumerate` runs inside the slot `ticket` is due. When asked, the timing lines are the enumeration's `enumerate[<config>]` after the cache stats' `[c]` lines, then `fold.prefixes[<config>]`, then, with the cache stats, `[c] <config> parked bytes= class_rows= fold_rows= stretches=`, the bytes its parked product's coded forms hold ([`fold::Parked::bytes`]) and how many class rows, label-grain rows and chain stretches they code, then `[c] <config> resident_parked`, the process's resident size once every configuration has parked its prepared product, and on the first-listed configuration's thread `[c] <config> rendezvous unix_ms=`, the wall-clock time of that moment in milliseconds since the Unix epoch, from which a caller that samples the process tells what it holds from the rendezvous on (`kernel_exec.RENDEZVOUS_FOLD_BYTES`), and, with the report's heap reading ([`Report`]), `[c] <config> parked_heap`, the bytes the process's malloc zones hold allocated at that point ([`crate::fixpoint::heap_bytes`]), which every other thread waits for before the exchange starts and which `kernel_exec.PARKED_FOLD_BYTES` is set from, then `fold.exchange[<config>]` (the time this configuration spent evaluating, taking in and refolding, without the waits), and `fold.partition[<config>]` at millisecond precision, then `fold.windows[<config>]`, the window file's write inside the finish, its merge against the previous rows included, at millisecond precision, then `fold[<config>]`, which covers the preparation, the parking and the finish.
+/// One configuration's table build on its own thread, from its enumeration to its files, as [`run_configs_tables`] describes. `enumerate` runs inside the slot `ticket` is due. When asked, the timing lines are the enumeration's `enumerate[<config>]` after the cache stats' `[c]` lines, then `fold.prefixes[<config>]`, then, for the table `every-set`, `fold.held[<config>]` ([`fold::Prepared::held`]), then, with the cache stats, `[c] <config> parked bytes= class_rows= fold_rows= stretches=`, the bytes its parked product's coded forms hold ([`fold::Parked::bytes`]) and how many class rows, label-grain rows and chain stretches they code, then `[c] <config> resident_parked`, the process's resident size once every configuration has parked its prepared product, and on the first-listed configuration's thread `[c] <config> rendezvous unix_ms=`, the wall-clock time of that moment in milliseconds since the Unix epoch, from which a caller that samples the process tells what it holds from the rendezvous on (`kernel_exec.RENDEZVOUS_FOLD_BYTES`), and, with the report's heap reading ([`Report`]), `[c] <config> parked_heap`, the bytes the process's malloc zones hold allocated at that point ([`crate::fixpoint::heap_bytes`]), which every other thread waits for before the exchange starts and which `kernel_exec.PARKED_FOLD_BYTES` is set from, then `fold.exchange[<config>]` (the time this configuration spent evaluating, taking in and refolding, without the waits), and `fold.partition[<config>]` at millisecond precision, then `fold.windows[<config>]`, the window file's write inside the finish, its merge against the previous rows included, at millisecond precision, then `fold[<config>]`, which covers the preparation, the parking and the finish.
 fn table_thread<'a>(
     run: &TableRun<'a>,
     listed: usize,
@@ -876,9 +876,18 @@ fn table_thread<'a>(
         let rules = SharedRules::of(run.spellings, listed, &fold::Prepared::rules(&folds));
         run.board.publish(listed, Some(rules), None);
     }
-    let prepared = match run.index.is_every_set() {
-        true => prepared.held(run.index).map_err(fail)?,
-        false => prepared,
+    let prepared = if run.index.is_every_set() {
+        let started = Instant::now();
+        let held = prepared.held(run.index).map_err(fail)?;
+        if timings {
+            timed.push(fold_timing_line(
+                &format!("fold.held[{token}]"),
+                started.elapsed(),
+            ));
+        }
+        held
+    } else {
+        prepared
     };
     let passed_over = prepared.product().passed_over.len();
     let parked = prepared.park().map_err(fail)?;

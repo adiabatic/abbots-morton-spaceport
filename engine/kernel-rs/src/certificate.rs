@@ -58,7 +58,7 @@ pub trait Chains {
         walked_chain(self, row)
     }
 
-    /// Every chain held for `row`, as [`Chains::chain`] gives one: none for an unreached row, and one for each combination of the sets that reaches it over the table `every-set` ([`ParkedChains::under_each`]), the shortest first.
+    /// Every chain held for `row`, as [`Chains::chain`] gives one: none for an unreached row, and one for each combination of the sets that reaches it over the table `every-set` ([`ParkedChains::over_each`]), the shortest first.
     fn every_chain(&self, row: usize) -> Vec<Vec<usize>> {
         self.chain(row).into_iter().collect()
     }
@@ -118,6 +118,24 @@ struct Reached {
     parent: u32,
 }
 
+impl Reached {
+    /// Takes `row` into the open run that ends before it, or opens one with it.
+    #[inline]
+    fn extend(open: &mut Option<Self>, row: u32, dist: u8, parent: u32) {
+        match open {
+            Some(run) => run.end = row + 1,
+            None => {
+                *open = Some(Self {
+                    start: row,
+                    end: row + 1,
+                    dist,
+                    parent,
+                });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 impl RowChains {
     /// The chains the build's search finds ([`ParkedChains::over`]), a row at a time, for comparing with the reference search's.
@@ -133,13 +151,18 @@ impl RowChains {
 
     /// The search a row at a time over the rows' texts, with no query skipped: every producer's runs are found again, and only a run already scanned is skipped.
     pub(crate) fn over_reference(rows: &LabelRows<'_>) -> RowChains {
+        Self::over_reference_among(rows, |_| true)
+    }
+
+    /// [`RowChains::over_reference`] among the rows `stands` admits.
+    fn over_reference_among(rows: &LabelRows<'_>, stands: impl Fn(usize) -> bool) -> RowChains {
         let count = rows.len();
         let mut dist = vec![UNREACHED; count];
         let mut parent = vec![UNREACHED; count];
         let mut queue: VecDeque<u32> = VecDeque::new();
         let mut scanned: HashSet<(u32, u32)> = HashSet::default();
         for (row, length) in dist.iter_mut().enumerate() {
-            if boundaryish(rows.left(row)) {
+            if boundaryish(rows.left(row)) && stands(row) {
                 *length = 0;
                 queue.push_back(row as u32);
             }
@@ -175,7 +198,7 @@ impl RowChains {
                     continue;
                 }
                 for next in start..end {
-                    if dist[next] == UNREACHED {
+                    if dist[next] == UNREACHED && stands(next) {
                         dist[next] = dist[at] + 1;
                         parent[next] = row;
                         queue.push_back(next as u32);
@@ -202,7 +225,8 @@ impl RowChains {
             dists: Vec::with_capacity(count),
             parents: Vec::with_capacity(count),
             last: Cell::new(0),
-            combinations: Vec::new(),
+            under: Vec::new(),
+            later: Vec::new(),
         };
         for row in (0..dist.len()).filter(|&row| opens(row)) {
             let length = match dist[row] {
@@ -249,54 +273,29 @@ pub struct ParkedChains {
     dists: Vec<u8>,
     parents: Vec<u32>,
     last: Cell<usize>,
-    /// Over the table `every-set`, the chains under each combination of the sets, whose rows' letters all agree with it. A row's own length is then the shortest of theirs, and the parent its stretch holds is that combination's index here. Empty for a configuration.
-    combinations: Vec<ParkedChains>,
+    /// Over the table `every-set`, the combinations of the sets each stretch's chain stands under, a bit a combination ([`Combinations`]), and none for a stretch no text reaches. Every row of the chain holds those bits too. Empty for a configuration.
+    under: Vec<u32>,
+    /// Over the table `every-set`, the chains of the rows that some combinations reach later than others: the second of each row, the third, and so on, each with the combinations the ones before it lack. This one holds the first of each row, which is its shortest.
+    later: Vec<ParkedChains>,
 }
 
 impl ParkedChains {
     /// Finds every row's shortest row chain, as stretches. Because the rows are in key order, a row's successors are a few contiguous runs found by binary search, one for each slot at which a successor's window may stop carrying slots, and a run gives every row it newly reaches the same parent and length, so the search records one [`Reached`] a run where a table by row would take eight bytes a row. The rows are searched breadth first from the start rows, and the runs, in the order they were reached, list the rows in the order the search visits them, so they are its queue, and a visited row's length is its run's. Each distinct successor query is searched only for the first producer in queue order that asks it: an equal query yields the same runs, whose rows the first producer has already reached. Distinct queries are still searched even when their runs overlap, and a run is scanned at most once. A query and a search key are label ids and their ranks ([`LabelPool::ranks`]), which order as the texts do. A row the search never reaches reads [`UNREACHED`], which the fold ranks as the longest chain. A chain length past what a stretch's byte holds is refused.
     pub fn over(rows: &LabelRows<'_>) -> Result<ParkedChains, String> {
-        Self::over_those(rows, |_| true)
-    }
-
-    /// [`ParkedChains::over`] among the rows whose labels `stands` admits, every other row unreached.
-    pub fn over_those(
-        rows: &LabelRows<'_>,
-        stands: impl Fn(&[Label; 6]) -> bool,
-    ) -> Result<ParkedChains, String> {
+        let search = Successors::over(rows)?;
         let count = rows.len();
-        u32::try_from(count).map_err(|_| {
-            format!("{count} label-grain rows are past what a row's four bytes hold")
-        })?;
-        let pool = rows.pool();
-        let ranks = pool.ranks();
-        let boundary: Vec<bool> = (0..pool.len())
-            .map(|id| boundaryish(pool.text(Label(id as u16))))
-            .collect();
-        let na = pool.find(NA_LABEL);
-        let rank = |label: Label| ranks[label.0 as usize];
         let mut reached = vec![0u64; count.div_ceil(64)];
         let mut runs: Vec<Reached> = Vec::new();
         let mut signatures: HashSet<SuccessorQuery> = HashSet::default();
         let mut scanned: HashSet<(u32, u32)> = HashSet::default();
         let mut open: Option<Reached> = None;
         for row in 0..count {
-            if !boundary[rows.base(row).left.0 as usize] || !stands(&rows.ids(row)) {
+            if !search.starts(row) {
                 runs.extend(open.take());
                 continue;
             }
             reached[row / 64] |= 1 << (row % 64);
-            match open.as_mut() {
-                Some(run) => run.end = row as u32 + 1,
-                None => {
-                    open = Some(Reached {
-                        start: row as u32,
-                        end: row as u32 + 1,
-                        dist: 0,
-                        parent: UNREACHED,
-                    });
-                }
-            }
+            Reached::extend(&mut open, row as u32, 0, UNREACHED);
         }
         runs.extend(open.take());
         let mut visited = 0;
@@ -306,74 +305,24 @@ impl ParkedChains {
             } = runs[visited];
             visited += 1;
             for row in start..end {
-                let ids = rows.ids(row as usize);
-                if boundary[ids[2].0 as usize] {
+                let Some((prefix, fixed)) = search.query(row as usize) else {
                     continue;
-                }
-                let prefix: [Label; 5] = [
-                    ids[2],
-                    rows.outcome_id(row as usize),
-                    ids[3],
-                    ids[4],
-                    ids[5],
-                ];
-                let fixed = prefix[3..]
-                    .iter()
-                    .position(|label| Some(*label) == na)
-                    .map_or(5, |open| 3 + open);
+                };
                 if !signatures.insert(SuccessorQuery::from_prefix(prefix, fixed)) {
                     continue;
                 }
-                for carried in 3..=fixed {
-                    let mut wanted = [0u32; 6];
-                    for (slot, label) in prefix[..carried].iter().enumerate() {
-                        wanted[slot] = rank(*label);
-                    }
-                    let mut width = carried;
-                    if carried < fixed {
-                        // A successor carries the producer's fixed labels only as far as its own window enumerated slots, and every slot after that is `#NA`, so each shorter prefix followed by `#NA` is a run of successors too. No row carries a label the pool lacks.
-                        let Some(na) = na else {
-                            continue;
-                        };
-                        wanted[carried] = rank(na);
-                        width += 1;
-                    }
-                    let wanted = &wanted[..width];
-                    let key = |at: usize| rows.ids(at).map(rank);
-                    let first = crate::fold::search(0, count, |at| key(at)[..width] < *wanted);
-                    let last = crate::fold::search(first, count, |at| key(at)[..width] <= *wanted);
-                    if first == last || !scanned.insert((first as u32, last as u32)) {
+                for (first, last) in search.runs(prefix, fixed) {
+                    if !scanned.insert((first as u32, last as u32)) {
                         continue;
                     }
                     let mut open: Option<Reached> = None;
                     for next in first..last {
-                        if reached[next / 64] & (1 << (next % 64)) != 0 || !stands(&rows.ids(next))
-                        {
+                        if reached[next / 64] & (1 << (next % 64)) != 0 {
                             runs.extend(open.take());
                             continue;
                         }
                         reached[next / 64] |= 1 << (next % 64);
-                        match open.as_mut() {
-                            Some(run) => run.end = next as u32 + 1,
-                            None => {
-                                let dist = dist
-                                    .checked_add(1)
-                                    .filter(|byte| *byte != PARKED_UNREACHED)
-                                    .ok_or_else(|| {
-                                        format!(
-                                            "a parked row chain's dist {} is past the {} a stretch's byte holds",
-                                            u32::from(dist) + 1,
-                                            PARKED_UNREACHED - 1
-                                        )
-                                    })?;
-                                open = Some(Reached {
-                                    start: next as u32,
-                                    end: next as u32 + 1,
-                                    dist,
-                                    parent: row,
-                                });
-                            }
-                        }
+                        Reached::extend(&mut open, next as u32, longer(dist)?, row);
                     }
                     runs.extend(open.take());
                 }
@@ -381,35 +330,140 @@ impl ParkedChains {
         }
         drop((reached, signatures, scanned));
         runs.sort_unstable_by_key(|run| run.start);
-        let mut parked = ParkedChains {
-            starts: Vec::new(),
-            dists: Vec::new(),
-            parents: Vec::new(),
-            last: Cell::new(0),
-            combinations: Vec::new(),
-        };
-        let mut push = |start: u32, dist: u8, parent: u32| {
-            if parked.dists.last() != Some(&dist) || parked.parents.last() != Some(&parent) {
-                parked.starts.push(start);
-                parked.dists.push(dist);
-                parked.parents.push(parent);
-            }
-        };
-        let mut next: u32 = 0;
-        for run in &runs {
-            if next < run.start {
-                push(next, PARKED_UNREACHED, UNREACHED);
-            }
-            push(run.start, run.dist, run.parent);
-            next = run.end;
+        let mut stretches = StretchWriter::default();
+        stretches.fill(count, runs.iter().map(|run| (*run, 0)));
+        Ok(stretches.finish(false))
+    }
+
+    /// [`ParkedChains::over`] for the table `every-set`: every row's shortest chain under each combination of the sets, whose rows all stand under it. `own` gives the combinations a row's labels stand under. One search carries them all: a run holds the combinations that reach its rows for the first time there, and passes on only those, so a row is visited again only for a combination that had not reached it. Between visits a row holds two bytes, the index of the combinations that have reached it and how many visits brought them.
+    pub fn over_each(
+        rows: &LabelRows<'_>,
+        own: impl Fn(&[Label; 6]) -> u32,
+    ) -> Result<ParkedChains, String> {
+        struct Under {
+            run: Reached,
+            under: u32,
+            visit: u32,
         }
-        if (next as usize) < count {
-            push(next, PARKED_UNREACHED, UNREACHED);
+        let search = Successors::over(rows)?;
+        let count = rows.len();
+        // What has reached a row: the combinations, and in how many visits.
+        let mut states: Vec<(u32, u32)> = vec![(0, 0)];
+        let mut state_ids: HashMap<(u32, u32), u16> = HashMap::default();
+        let mut reached: Vec<u16> = vec![0; count];
+        let mut runs: Vec<Under> = Vec::new();
+        let mut asked: HashMap<SuccessorQuery, u32> = HashMap::default();
+        let mut scanned: HashMap<(u32, u32), u32> = HashMap::default();
+        let mut offer = |rows: Range<usize>,
+                         under: u32,
+                         dist: u8,
+                         parent: u32,
+                         runs: &mut Vec<Under>|
+         -> Result<(), String> {
+            let mut open: Option<Under> = None;
+            for row in rows {
+                let (held, visits) = states[usize::from(reached[row])];
+                let fresh = match under & !held {
+                    0 => 0,
+                    fresh => fresh & own(&search.rows.ids(row)),
+                };
+                if fresh == 0 {
+                    runs.extend(open.take());
+                    continue;
+                }
+                let state = (held | fresh, visits + 1);
+                reached[row] = match state_ids.get(&state) {
+                    Some(id) => *id,
+                    None => {
+                        let id = u16::try_from(states.len())
+                            .map_err(|_| "the combinations of the sets reach the rows in more ways than two bytes tell apart".to_owned())?;
+                        states.push(state);
+                        state_ids.insert(state, id);
+                        id
+                    }
+                };
+                if open
+                    .as_ref()
+                    .is_some_and(|run| (run.under, run.visit) != (fresh, visits))
+                {
+                    runs.extend(open.take());
+                }
+                match open.as_mut() {
+                    Some(run) => run.run.end = row as u32 + 1,
+                    None => {
+                        open = Some(Under {
+                            run: Reached {
+                                start: row as u32,
+                                end: row as u32 + 1,
+                                dist,
+                                parent,
+                            },
+                            under: fresh,
+                            visit: visits,
+                        });
+                    }
+                }
+            }
+            runs.extend(open.take());
+            Ok(())
+        };
+        let mut start = 0;
+        while start < count {
+            let mut end = start;
+            while end < count && search.starts(end) {
+                end += 1;
+            }
+            offer(start..end, u32::MAX, 0, UNREACHED, &mut runs)?;
+            start = end + 1;
         }
-        parked.starts.shrink_to_fit();
-        parked.dists.shrink_to_fit();
-        parked.parents.shrink_to_fit();
-        Ok(parked)
+        let mut visited = 0;
+        while visited < runs.len() {
+            let Under {
+                run: Reached {
+                    start, end, dist, ..
+                },
+                under,
+                ..
+            } = runs[visited];
+            visited += 1;
+            for row in start..end {
+                let Some((prefix, fixed)) = search.query(row as usize) else {
+                    continue;
+                };
+                let asked = asked
+                    .entry(SuccessorQuery::from_prefix(prefix, fixed))
+                    .or_default();
+                let under = under & !*asked;
+                *asked |= under;
+                if under == 0 {
+                    continue;
+                }
+                for (first, last) in search.runs(prefix, fixed) {
+                    let scanned = scanned.entry((first as u32, last as u32)).or_default();
+                    let under = under & !*scanned;
+                    *scanned |= under;
+                    if under != 0 {
+                        offer(first..last, under, longer(dist)?, row, &mut runs)?;
+                    }
+                }
+            }
+        }
+        drop((reached, asked, scanned));
+        runs.sort_unstable_by_key(|run| (run.visit, run.run.start));
+        let mut layers = runs
+            .chunk_by(|left, right| left.visit == right.visit)
+            .map(|layer| {
+                let mut stretches = StretchWriter::default();
+                stretches.fill(count, layer.iter().map(|run| (run.run, run.under)));
+                stretches.finish(true)
+            });
+        let mut first = layers.next().unwrap_or_else(|| {
+            let mut none = StretchWriter::default();
+            none.fill(count, std::iter::empty());
+            none.finish(true)
+        });
+        first.later = layers.collect();
+        Ok(first)
     }
 
     /// The stretches of consecutive rows that a start row reaches.
@@ -423,43 +477,40 @@ impl ParkedChains {
             .map(|((start, end), _)| start..end)
     }
 
-    /// These chains over the rows `place` keeps: it gives how many of the rows before a row are kept, and every reached row is.
-    pub fn renumbered(self, place: impl Fn(usize) -> u32) -> ParkedChains {
+    /// The chains of [`ParkedChains::over_each`] over the rows `place` keeps: it gives how many of the rows before a row are kept, and every reached row is.
+    pub fn renumbered(self, place: &impl Fn(usize) -> u32) -> ParkedChains {
         let mut kept = StretchWriter::default();
-        for ((start, dist), parent) in self.starts.iter().zip(&self.dists).zip(&self.parents) {
-            let parent = match *parent {
+        for at in 0..self.starts.len() {
+            let parent = match self.parents[at] {
                 UNREACHED => UNREACHED,
                 parent => place(parent as usize),
             };
-            kept.push(place(*start as usize), *dist, parent);
+            let start = place(self.starts[at] as usize);
+            kept.push(start, self.dists[at], parent, self.under[at]);
         }
-        kept.finish(Vec::new())
+        let mut kept = kept.finish(true);
+        let later = self.later.into_iter();
+        kept.later = later.map(|chains| chains.renumbered(place)).collect();
+        kept
     }
 
-    /// The chains of the table `every-set`'s rows from the chains under each combination of the sets.
-    pub fn under_each(combinations: Vec<ParkedChains>) -> ParkedChains {
-        let mut starts: Vec<u32> = combinations
-            .iter()
-            .flat_map(|chains| chains.starts.iter().copied())
-            .collect();
-        starts.sort_unstable();
-        starts.dedup();
-        let mut lengths: Vec<ChainLengths<'_>> =
-            combinations.iter().map(ParkedChains::lengths).collect();
-        let mut best = StretchWriter::default();
-        for start in starts {
-            let shortest = lengths
-                .iter_mut()
-                .enumerate()
-                .map(|(at, lengths)| (lengths.length(start as usize), at))
-                .min()
-                .expect("there is a combination of no sets");
-            match shortest {
-                (UNREACHED, _) => best.push(start, PARKED_UNREACHED, UNREACHED),
-                (length, at) => best.push(start, length as u8, at as u32),
+    /// The chain of a row that stands under combination `combination`, the start row first.
+    fn chain_under(&self, row: usize, combination: u32) -> Vec<usize> {
+        let mut chain = vec![row];
+        loop {
+            let at = chain[chain.len() - 1];
+            let (layer, stretch) = std::iter::once(self)
+                .chain(&self.later)
+                .map(|layer| (layer, layer.stretch(at)))
+                .find(|(layer, stretch)| layer.under[*stretch] >> combination & 1 == 1)
+                .expect("a chain stands under a combination whole");
+            if layer.dists[stretch] == 0 {
+                break;
             }
+            chain.push(layer.parents[stretch] as usize);
         }
-        best.finish(combinations)
+        chain.reverse();
+        chain
     }
 
     /// The stretch row `row` lies in.
@@ -492,51 +543,152 @@ impl ParkedChains {
         self.starts.capacity() * size_of::<u32>()
             + self.dists.capacity()
             + self.parents.capacity() * size_of::<u32>()
-            + self
-                .combinations
-                .iter()
-                .map(ParkedChains::bytes)
-                .sum::<usize>()
+            + self.under.capacity() * size_of::<u32>()
+            + self.later.iter().map(ParkedChains::bytes).sum::<usize>()
     }
 }
 
-/// Stretches written in row order: one that starts where the last one does replaces it, and one with the last one's length and parent joins it.
+/// The length of a chain one row longer than `dist`.
+fn longer(dist: u8) -> Result<u8, String> {
+    dist.checked_add(1)
+        .filter(|byte| *byte != PARKED_UNREACHED)
+        .ok_or_else(|| {
+            format!(
+                "a parked row chain's dist {} is past the {} a stretch's byte holds",
+                u32::from(dist) + 1,
+                PARKED_UNREACHED - 1
+            )
+        })
+}
+
+/// What both chain searches read the rows through: which rows start a chain, and which rows succeed one.
+struct Successors<'r, 'p> {
+    rows: &'r LabelRows<'p>,
+    ranks: Vec<u32>,
+    boundary: Vec<bool>,
+    na: Option<Label>,
+}
+
+impl<'r, 'p> Successors<'r, 'p> {
+    fn over(rows: &'r LabelRows<'p>) -> Result<Self, String> {
+        let count = rows.len();
+        u32::try_from(count).map_err(|_| {
+            format!("{count} label-grain rows are past what a row's four bytes hold")
+        })?;
+        let pool = rows.pool();
+        Ok(Self {
+            rows,
+            ranks: pool.ranks(),
+            boundary: (0..pool.len())
+                .map(|id| boundaryish(pool.text(Label(id as u16))))
+                .collect(),
+            na: pool.find(NA_LABEL),
+        })
+    }
+
+    #[inline]
+    fn starts(&self, row: usize) -> bool {
+        self.boundary[self.rows.base(row).left.0 as usize]
+    }
+
+    /// The labels a successor of row `row` starts with, and how many of them the row carries; none for a row whose text ends or meets a boundary next.
+    #[inline]
+    fn query(&self, row: usize) -> Option<([Label; 5], usize)> {
+        let ids = self.rows.ids(row);
+        if self.boundary[ids[2].0 as usize] {
+            return None;
+        }
+        let prefix: [Label; 5] = [ids[2], self.rows.outcome_id(row), ids[3], ids[4], ids[5]];
+        let fixed = prefix[3..]
+            .iter()
+            .position(|label| Some(*label) == self.na)
+            .map_or(5, |open| 3 + open);
+        Some((prefix, fixed))
+    }
+
+    /// The runs of rows that succeed a row with this query, each its first row and the one past its last.
+    fn runs(&self, prefix: [Label; 5], fixed: usize) -> impl Iterator<Item = (usize, usize)> {
+        let rank = |label: Label| self.ranks[label.0 as usize];
+        (3..=fixed).filter_map(move |carried| {
+            let mut wanted = [0u32; 6];
+            for (slot, label) in prefix[..carried].iter().enumerate() {
+                wanted[slot] = rank(*label);
+            }
+            let mut width = carried;
+            if carried < fixed {
+                // A successor carries the producer's fixed labels only as far as its own window enumerated slots, and every slot after that is `#NA`, so each shorter prefix followed by `#NA` is a run of successors too. No row carries a label the pool lacks.
+                wanted[carried] = rank(self.na?);
+                width += 1;
+            }
+            let wanted = &wanted[..width];
+            let count = self.rows.len();
+            let key = |at: usize| self.rows.ids(at).map(rank);
+            let first = crate::fold::search(0, count, |at| key(at)[..width] < *wanted);
+            let last = crate::fold::search(first, count, |at| key(at)[..width] <= *wanted);
+            (first < last).then_some((first, last))
+        })
+    }
+}
+
+/// Stretches written in row order: one that starts where the last one does replaces it, and one with the last one's length, parent and combinations joins it.
 #[derive(Default)]
 struct StretchWriter {
     starts: Vec<u32>,
     dists: Vec<u8>,
     parents: Vec<u32>,
+    under: Vec<u32>,
 }
 
 impl StretchWriter {
-    fn push(&mut self, start: u32, dist: u8, parent: u32) {
+    fn push(&mut self, start: u32, dist: u8, parent: u32, under: u32) {
         if self.starts.last() == Some(&start) {
             self.starts.pop();
             self.dists.pop();
             self.parents.pop();
+            self.under.pop();
         }
-        if self.dists.last() != Some(&dist) || self.parents.last() != Some(&parent) {
+        if self.dists.last() != Some(&dist)
+            || self.parents.last() != Some(&parent)
+            || self.under.last() != Some(&under)
+        {
             self.starts.push(start);
             self.dists.push(dist);
             self.parents.push(parent);
+            self.under.push(under);
         }
     }
 
-    fn finish(self, combinations: Vec<ParkedChains>) -> ParkedChains {
-        let Self {
-            mut starts,
-            mut dists,
-            mut parents,
-        } = self;
-        starts.shrink_to_fit();
-        dists.shrink_to_fit();
-        parents.shrink_to_fit();
+    /// Writes `runs`, disjoint and in row order, each with its combinations, and the unreached rows between them and up to `count`.
+    fn fill(&mut self, count: usize, runs: impl Iterator<Item = (Reached, u32)>) {
+        let mut next: u32 = 0;
+        for (run, under) in runs {
+            if next < run.start {
+                self.push(next, PARKED_UNREACHED, UNREACHED, 0);
+            }
+            self.push(run.start, run.dist, run.parent, under);
+            next = run.end;
+        }
+        if (next as usize) < count {
+            self.push(next, PARKED_UNREACHED, UNREACHED, 0);
+        }
+    }
+
+    /// The stretches, with their combinations when `sets` asks for them.
+    fn finish(mut self, sets: bool) -> ParkedChains {
+        if !sets {
+            self.under = Vec::new();
+        }
+        self.starts.shrink_to_fit();
+        self.dists.shrink_to_fit();
+        self.parents.shrink_to_fit();
+        self.under.shrink_to_fit();
         ParkedChains {
-            starts,
-            dists,
-            parents,
+            starts: self.starts,
+            dists: self.dists,
+            parents: self.parents,
             last: Cell::new(0),
-            combinations,
+            under: self.under,
+            later: Vec::new(),
         }
     }
 }
@@ -583,27 +735,33 @@ impl Chains for ParkedChains {
     }
 
     fn parent(&self, row: usize) -> u32 {
-        let parent = self.parents[self.stretch(row)];
-        match self.combinations.get(parent as usize) {
-            Some(under) => under.parent(row),
-            None => parent,
-        }
+        self.parents[self.stretch(row)]
     }
 
     fn chain(&self, row: usize) -> Option<Vec<usize>> {
-        self.every_chain(row).into_iter().next()
+        if self.under.is_empty() {
+            return walked_chain(self, row);
+        }
+        match self.under[self.stretch(row)] {
+            0 => None,
+            under => Some(self.chain_under(row, under.trailing_zeros())),
+        }
     }
 
     fn every_chain(&self, row: usize) -> Vec<Vec<usize>> {
-        if self.combinations.is_empty() {
-            return walked_chain(self, row).into_iter().collect();
+        if self.under.is_empty() {
+            return self.chain(row).into_iter().collect();
         }
-        let under = self.combinations.iter();
-        let mut chains: Vec<Vec<usize>> = under
-            .filter_map(|chains| walked_chain(chains, row))
-            .collect();
-        chains.sort_by_key(Vec::len);
-        chains.dedup();
+        let mut chains: Vec<Vec<usize>> = Vec::new();
+        for layer in std::iter::once(self).chain(&self.later) {
+            let under = layer.under[layer.stretch(row)];
+            for combination in (0..u32::BITS).filter(|bit| under >> bit & 1 == 1) {
+                let chain = self.chain_under(row, combination);
+                if !chains.contains(&chain) {
+                    chains.push(chain);
+                }
+            }
+        }
         chains
     }
 }
@@ -660,11 +818,14 @@ pub fn certify<'a>(
         let mut unspellable_any = false;
         let mut unreached: Option<usize> = None;
         'rows: for &row in &first_rows[rule_index] {
-            let every_chain = chains.every_chain(row);
-            if every_chain.is_empty() {
+            let Some(shortest) = chains.chain(row) else {
                 unreached.get_or_insert(row);
-            }
-            for chain in every_chain {
+                continue;
+            };
+            let others = std::iter::once_with(|| chains.every_chain(row))
+                .flatten()
+                .skip(1);
+            for chain in std::iter::once(shortest).chain(others) {
                 let Ok((tokens, position)) = chain_tokens(index, rows, &chain) else {
                     unspellable_any = true;
                     continue 'rows;
@@ -1911,5 +2072,66 @@ mod tests {
             }
         }
         assert!(completed_any);
+    }
+
+    /// The one search over the table `every-set` gives each row, under each combination of the sets, a chain as short as the reference search finds among the rows that stand under it alone, and none where that search reaches no row. Every row of a chain stands under the combination and succeeds the one before it, and [`Chains::chain`] gives the shortest over the combinations.
+    #[test]
+    fn one_search_finds_the_chains_under_each_combination() {
+        use crate::every_set::{fixture, sets_of};
+        let index = fixture::index_of(&fixture::busy_letters());
+        let every = index.every_set().expect("the spec derives");
+        let mut product = enumerate_transitions(&every, &sets_of(&every), DEFAULT_MODES)
+            .expect("the fixpoint closes");
+        let fold_rows = expand(&mut product);
+        let rows = LabelRows::new(&product, &fold_rows);
+        let combinations = Combinations::new(&every);
+        let stands = combinations.of_labels(&every, &product.labels);
+        let own = |ids: &[Label; 6]| {
+            let raw = [ids[0], ids[2], ids[3], ids[4], ids[5]];
+            let bits = raw.map(|label| stands[label.0 as usize]);
+            bits.iter()
+                .fold(combinations.every(), |all, bits| all & bits)
+        };
+        let chains = ParkedChains::over_each(&rows, own).expect("every length fits its byte");
+        assert!(
+            !chains.later.is_empty(),
+            "some combination reaches a row late"
+        );
+        let layers: Vec<&ParkedChains> = std::iter::once(&chains).chain(&chains.later).collect();
+        let mut shortest = vec![UNREACHED; rows.len()];
+        let (mut found, mut missed) = (0, 0);
+        for combination in 0..combinations.every().count_ones() {
+            let held = |row: usize| own(&rows.ids(row)) >> combination & 1 == 1;
+            let alone = RowChains::over_reference_among(&rows, held);
+            for (row, shortest) in shortest.iter_mut().enumerate() {
+                let reached = layers
+                    .iter()
+                    .filter(|layer| layer.under[layer.stretch(row)] >> combination & 1 == 1)
+                    .count();
+                let length = alone.dist[row];
+                assert_eq!(reached, usize::from(length != UNREACHED), "row {row}");
+                *shortest = length.min(*shortest);
+                if length == UNREACHED {
+                    missed += 1;
+                    continue;
+                }
+                found += 1;
+                let chain = chains.chain_under(row, combination);
+                assert_eq!(chain.len(), length as usize + 1, "row {row}");
+                assert!(chain.iter().all(|&at| held(at)), "row {row}");
+                assert!(boundaryish(rows.left(chain[0])));
+                for pair in chain.windows(2) {
+                    let (before, after) = (rows.key(pair[0]), rows.key(pair[1]));
+                    assert_eq!((after[0], after[2]), (before[2], before[3]));
+                    assert_eq!(after[1], &**rows.outcome(pair[0]));
+                }
+            }
+        }
+        assert!(found > 0 && missed > 0);
+        for (row, length) in shortest.into_iter().enumerate() {
+            assert_eq!(chains.length(row), length, "row {row}");
+            let chain = chains.chain(row).map(|chain| chain.len() as u32 - 1);
+            assert_eq!(chain.unwrap_or(UNREACHED), length, "row {row}");
+        }
     }
 }

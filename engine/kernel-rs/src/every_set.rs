@@ -664,13 +664,9 @@ impl Combinations {
             .fold(self.every, |bits, token| bits & self.of(token))
     }
 
-    /// How many combinations there are.
-    pub fn len(&self) -> usize {
-        self.every.count_ones() as usize
-    }
-
-    pub fn is_empty(&self) -> bool {
-        false
+    /// A bit for each combination.
+    pub fn every(&self) -> u32 {
+        self.every
     }
 
     /// The combinations each label of `labels` can stand under, by its id. An input label carries its letter's stance or lock after the letter's name, and a label that names no copy, a boundary or a slot the window does not carry among them, stands under every combination.

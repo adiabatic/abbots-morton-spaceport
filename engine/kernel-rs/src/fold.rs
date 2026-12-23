@@ -708,7 +708,7 @@ impl Prepared {
         })
     }
 
-    /// The product of the table `every-set` with only the rows a text reaches, whose rules were folded over all of them. The enumeration visits windows whose letters disagree on a set, or whose left cell only another combination of the sets settles; the fold reads their rows, because without them the letters of one block part and the rules of a table double, and nothing after it does. One chain search for each combination of the sets, among the rows whose letters all stand under it ([`Combinations`]), finds what a text reaches: a row none of them reaches is dropped, and a class row keeps the members of its deep slots that are left, as several rows where they are not all left beside each other.
+    /// The product of the table `every-set` with only the rows a text reaches, whose rules were folded over all of them. The enumeration visits windows whose letters disagree on a set, or whose left cell only another combination of the sets settles; the fold reads their rows, because without them the letters of one block part and the rules of a table double, and nothing after it does. One chain search, which follows each combination of the sets through the rows whose letters stand under it ([`Combinations`], [`certificate::ParkedChains::over_each`]), finds what a text reaches: a row no combination reaches is dropped, and a class row keeps the members of its deep slots that are left, as several rows where they are not all left beside each other.
     ///
     /// A window the enumeration passed over ([`FixpointProduct::passed_over`]) has no row to settle a text by. One whose letters stand together under some combination is refused here, so no table is written that leaves a text's window to a rule's default.
     pub fn held(self, index: &SpecIndex) -> Result<Self, String> {
@@ -721,8 +721,9 @@ impl Prepared {
         let stands = combinations.of_labels(index, &product.labels);
         let under = |ids: &[Label; 6]| {
             let raw = [ids[0], ids[2], ids[3], ids[4], ids[5]];
-            raw.iter()
-                .fold(u32::MAX, |bits, label| bits & stands[label.0 as usize])
+            raw.iter().fold(combinations.every(), |bits, label| {
+                bits & stands[label.0 as usize]
+            })
         };
         if let Some(window) = product.passed_over.iter().find(|ids| under(ids) != 0) {
             return Err(format!(
@@ -732,14 +733,9 @@ impl Prepared {
         }
         let rows = LabelRows::new(&product, &fold_rows);
         let mut held = vec![0u64; rows.len().div_ceil(64)];
-        let mut chains: Vec<certificate::ParkedChains> = Vec::with_capacity(combinations.len());
-        for combination in 0..combinations.len() {
-            let stands = |ids: &[Label; 6]| under(ids) >> combination & 1 == 1;
-            let found = certificate::ParkedChains::over_those(&rows, stands)?;
-            for row in found.reached(rows.len()).flatten() {
-                held[row / 64] |= 1 << (row % 64);
-            }
-            chains.push(found);
+        let chains = certificate::ParkedChains::over_each(&rows, under)?;
+        for row in chains.reached(rows.len()).flatten() {
+            held[row / 64] |= 1 << (row % 64);
         }
         let is_held = |row: usize| held[row / 64] >> (row % 64) & 1 == 1;
         let mut before: Vec<u32> = Vec::with_capacity(held.len() + 1);
@@ -755,11 +751,7 @@ impl Prepared {
                 .map_or(0, |word| word & ((1 << (row % 64)) - 1));
             before[row / 64] + below.count_ones()
         };
-        let chains = chains
-            .into_iter()
-            .map(|chains| chains.renumbered(place))
-            .collect();
-        let chains = certificate::ParkedChains::under_each(chains);
+        let chains = chains.renumbered(&place);
 
         let class = std::mem::take(&mut product.transitions);
         let mut deep = DeepNames::default();
