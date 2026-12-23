@@ -4,6 +4,12 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 
 ## Changelog
 
+### Unreleased
+
+- Mono's two stylistic sets have names in apps' font menus: “Classic ampersand” (ss01) and “Centered asterisk” (ss02).
+- All six fonts say where an underline goes, for apps that ask: a pixel thick, two pixels below the baseline.
+- The release zip includes the fonts' license, the SIL Open Font License, and Departure Mono's.
+
 ### 17.009
 
 Quikscript Senior kerns many more letter pairs, sets a few a pixel farther apart, and shortens four joins. Mono and Junior are unchanged.
