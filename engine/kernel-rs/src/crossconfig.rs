@@ -1192,6 +1192,7 @@ mod tests {
             cells: Vec::new(),
             settled_records: Vec::new(),
             notes: vec![Vec::new()],
+            passed_over: Vec::new(),
         };
         let fold = expand(&mut product);
         let sources = SourceRows::of(&LabelRows::new(&product, &fold));
