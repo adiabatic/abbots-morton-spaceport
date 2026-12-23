@@ -5551,19 +5551,24 @@ mod tests {
         assert!(error.contains("'z'"), "{error}");
     }
 
-    /// `ss03` leaves a slot open that `default` carries, after a left that is a committed block in `ss03`, whose rules ship first, and in `default`'s default block. The windows there that `default` settles otherwise all carry its own glyph for `qsMay`, which `ss03` never spells, at the open slot or one past it. One lookup serves both: `ss03` takes each window in and answers it with a rule that names the glyph, whatever letter comes before it, and its fallback answers its own row, with no rule for the boundaries, which that row stands for.
+    /// `ss03` leaves a slot open that `default` carries, after a left that is a committed block in `ss03`, whose rules ship first, and in `default`'s default block. The windows there that `default` settles otherwise all carry its own glyph for `qsMay`, which `ss03` never spells, at the open slot or one past it, and the slot left open is the second or the third. One lookup serves both: `ss03` takes each window in and answers it with a rule that names the glyph, whatever letter comes before it, and its fallback answers its own row, with no rule for the boundaries, which that row stands for.
     #[test]
     fn an_open_slot_and_a_glyph_its_configuration_never_spells_share_one_lookup() {
-        fn deep<'l>(left: &'l str, past: &[&'l str], outcome: &'l str) -> [&'l str; 7] {
-            let slot = |at: usize| past.get(at).copied().unwrap_or("#NA");
-            ["qsPea", left, "a", "b", slot(0), slot(1), outcome]
-        }
-        for before in [&[][..], &["a"][..]] {
+        for (carried, before) in [
+            (&["a", "b"][..], &[][..]),
+            (&["a", "b"], &["a"]),
+            (&["a"], &["a"]),
+        ] {
+            let deep = |left: &'static str, past: &[&'static str], outcome: &'static str| {
+                let rights = [carried, past].concat();
+                let slot = |at: usize| rights.get(at).copied().unwrap_or("#NA");
+                ["qsPea", left, slot(0), slot(1), slot(2), slot(3), outcome]
+            };
             let bench = Bench::new();
             let spellings = default_and_ss03(&bench.index);
             let mut default_rows = bench.boundary_block("qsPea", "c", "qsPea.n");
             for left in ["#EDGE", "space", "periodcentered", "uni200C", "qsTea.y"] {
-                let mut add = |past: &[&str], outcome: &str| {
+                let mut add = |past: &[&'static str], outcome: &'static str| {
                     let labels = deep(left, past, outcome);
                     if past.last() == Some(&"#EDGE") {
                         default_rows.extend(bench.edge_kin(labels));
@@ -5608,14 +5613,9 @@ mod tests {
                 .map(|rule| (rule_shape(rule), &*rule.outcome))
                 .collect();
             let shape = |past: &[&'static str]| {
-                let slot = |at: usize| past.get(at).map(|label| vec![*label]);
-                [
-                    Some(vec!["qsTea.y"]),
-                    Some(vec!["a"]),
-                    Some(vec!["b"]),
-                    slot(0),
-                    slot(1),
-                ]
+                let rights = [carried, past].concat();
+                let slot = |at: usize| rights.get(at).map(|label| vec![*label]);
+                [Some(vec!["qsTea.y"]), slot(0), slot(1), slot(2), slot(3)]
             };
             assert_eq!(
                 committed,
