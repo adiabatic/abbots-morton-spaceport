@@ -8,7 +8,7 @@
 //! - `maxp`: version 0.5 and the glyph count.
 //! - `OS/2`: **version 4 with `fsSelection` bit 7 (`USE_TYPO_METRICS`) set**, where fontTools writes version 3 with the bit clear, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font (the ascender, the descender and a 0 line gap), so line spacing does not change. Then `xAvgCharWidth` the mean advance of the glyphs that advance, rounded half up; weight 400 and width 5 (Bold too, as fontTools leaves them); `fsType` 0; the subscript, superscript and strikeout fields, the family class and the PANOSE bytes 0; `ulUnicodeRange1`–`4` the bits of the OS/2 specification v1.7's blocks (as fontTools' OS/2 module transcribes them) that hold a code point the cmap maps, and bit 57 for one past U+FFFF; the vendor `????`; `fsSelection` bit 5 (bold) in Bold and bit 6 (regular) otherwise; the first and last code point the cmap maps, each capped at U+FFFF; the metadata's ascender, descender, x-height and cap height; code page ranges 0; default character 0; break character U+0020; and `usMaxContext` from the layout ([`Layout::max_context`]).
 //! - `name`: one Windows record (platform 3, encoding 1, language 0x409) for each name, and one Macintosh record (1, 0, 0) for each name Mac Roman can encode: the family (the metadata's `font_name` and the variant's suffix), the style, `FontBuilder:<family>.<style>` as the unique name, the full name, `Version <version>` with the version to three decimals (`Version 17.010`, the X.YYY form `engine/tools/bump_version.py` writes), the PostScript name (the family without spaces, `-`, the style), and the metadata's copyright, manufacturer, designer, description, vendor URL, license, license URL and sample text where given. The copyright takes the metadata's `copyright_year` after its first `© `. The names the layout's features refer to by ID ([`Layout::names`], in Mono the stylistic sets' labels Departure Mono gives) follow under their IDs, and one under an ID below 256 or of another name is refused. A name Mac Roman cannot encode, the sample text of Quikscript letters, has its Windows record alone: fontTools adds a Unicode record (0, 4) under an `ltag` table's language tag for it, which this leaves out with the `ltag` table, the libraries' default.
-//! - `post`: version 3.0, italic angle 0, fixed pitch in Mono alone, and an underline a pixel thick whose top is a pixel below the baseline (`underlinePosition` is the y of the line's top), so the line fills the second row of pixels below the baseline and leaves a blank row under the letters.
+//! - `post`: version 3.0, italic angle 0, fixed pitch in Mono alone, and an underline a pixel thick whose top is two pixels below the baseline (`underlinePosition` is the y of the line's top), so the line fills the third row of pixels below the baseline, level with the feet of the Deep letters, and its bottom is at the font's descender, which Windows clips below (`usWinDescent`).
 //! - `cmap`: write-fonts' default records for the mappings: format 4 at (0, 3) and (3, 1), and format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, where fontTools writes no (0, 4); and with any variation sequence, format 14 at (0, 5), each selector's sequences non-default, selectors and base code points ascending.
 //! - `gasp`: version 0 and one range to 65535 ppem that grid-fits and does not smooth.
 
@@ -574,7 +574,10 @@ pub fn write_font(spec: &FontSpec<'_>) -> Result<Written, String> {
     let fixed_pitch = u32::from(spec.variant == Variant::Mono);
     let mut post = Post::new(
         Fixed::ZERO,
-        FWord::new(field(-metadata.pixel_size, "the underline's position")?),
+        FWord::new(field(
+            metadata.pixel_size.saturating_mul(-2),
+            "the underline's position",
+        )?),
         FWord::new(field(metadata.pixel_size, "the underline's thickness")?),
         fixed_pitch,
         0,

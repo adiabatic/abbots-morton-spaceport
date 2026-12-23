@@ -3651,7 +3651,7 @@
   },
   "post": {
    "isFixedPitch": 1,
-   "underlinePosition": -50,
+   "underlinePosition": -100,
    "underlineThickness": 50
   },
   "cff": {
@@ -7961,7 +7961,7 @@
   },
   "post": {
    "isFixedPitch": 1,
-   "underlinePosition": -50,
+   "underlinePosition": -100,
    "underlineThickness": 50
   },
   "cff": {
