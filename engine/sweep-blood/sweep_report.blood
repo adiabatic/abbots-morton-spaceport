@@ -1,0 +1,327 @@
+// The progress report that the sweep's driver prints while its units run. A time is in seconds since the run began. The arithmetic is done in a fixed order, so the same readings give the same lines.
+//
+// A report's first line is a `[progress] <k>/<n> texts` counter of the whole sweep, and one `deep sweep[<config>]: ` line follows for each configuration, in the order its first unit comes.
+//
+// The estimate of the finish is a schedule. A running unit has its remaining texts left at its own rate, taken over the last tenth of its texts once it has shaped that many. A queued unit takes its whole count at the rate of its kind: the texts of that kind's units over their durations, a finished one's as it ran and a running one's as it is estimated. Only where no unit of the kind is finished or has a rate over a whole tenth do the rates made so far count. The queued units then go, in the order the driver starts them, into the slots as they free.
+namespace ams_sweep
+
+/// The share of a unit's texts that its own rate is taken over. A tenth spans several first letters, so one costly letter moves the rate little.
+priv const RATE_WINDOW_SHARE: f64 = 0.1
+
+/// The kind a unit is priced with. A targeted unit and a combined configuration's are settlement units.
+@derive(Copy, Eq)
+pub enum PriceKind { Overlay, Cosmetic, Settlement }
+
+/// A unit as the report counts it: its configuration, by its place among the names, its count of texts, and its kind.
+@derive(Copy)
+pub struct PricedUnit {
+    pub config: u64,
+    pub texts: u64,
+    pub kind: PriceKind,
+}
+
+/// How many texts a unit had shaped at a time.
+@derive(Copy)
+priv struct WalkSample {
+    at: f64,
+    done: u64,
+}
+
+/// What is known of one unit's walk.
+priv struct UnitWalk {
+    unit: PricedUnit,
+    /// The readings, the oldest first, from `oldest` on. What is before it is past use.
+    samples: Vec<WalkSample>,
+    oldest: u64,
+    /// When the unit started, and how many texts it had shaped when it was first seen.
+    first: Option<WalkSample>,
+    finished: Option<f64>,
+}
+
+priv fn UnitWalk.done(walk: UnitWalk) -> u64 { if walk.samples.is_empty() { 0 } else { walk.samples[walk.samples.len() - 1].done } }
+
+priv fn UnitWalk.is_running(walk: UnitWalk) -> bool { walk.first.is_some() && walk.finished.is_none() }
+
+priv fn UnitWalk.window(walk: UnitWalk) -> f64 { RATE_WINDOW_SHARE * walk.unit.texts.to_f64() }
+
+/// The texts a second over the last tenth of the unit's texts, or over all its readings where they do not reach that far back and `whole_window` is false.
+priv fn UnitWalk.rate(walk: UnitWalk, whole_window: bool) -> Option<f64> {
+    let window = walk.window()
+    if walk.samples.is_empty() { return .None }
+    if whole_window && walk.samples[walk.oldest].done.to_f64() > walk.done().to_f64() - window { return .None }
+    smoothed_rate(walk.samples[walk.oldest..], window)
+}
+
+/// The texts a second between the newest reading and the newest one at least `window` texts before it, or the oldest when none is that far back. None when they span no time or no texts.
+priv fn smoothed_rate(samples: [WalkSample], window: f64) -> Option<f64> {
+    if samples.len() < 2 { return .None }
+    let end = samples[samples.len() - 1]
+    let start = samples[0]
+    for sample in samples {
+        if sample.done.to_f64() > end.done.to_f64() - window { break }
+        start = sample
+    }
+    if end.at <= start.at || end.done <= start.done { return .None }
+    .Some((end.done - start.done).to_f64() / (end.at - start.at))
+}
+
+/// A count with commas between its thousands.
+pub fn grouped_count(value: u64) -> str {
+    let digits = "$value"
+    let out: str = ""
+    for at in 0..digits.len() {
+        if at > 0 && (digits.len() - at) % 3 == 0 { out.push(",") }
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+
+priv fn two_places(number: u64) -> str { if number < 10 { "0$number" } else { "$number" } }
+
+/// A duration: tenths of a second below a minute, then minutes and seconds, and hours and minutes from an hour on.
+pub fn duration_text(seconds: f64) -> str {
+    let value = std.f64.max(seconds, 0.0)
+    if value < 59.95 { return "${std.text.fmt_f64_fixed_ties_even(value, 1)}s" }
+    let total = whole_part(std.f64.round_ties_even(value))
+    if total < 3600 { "${total / 60}m${two_places(total % 60)}s" } else { "${total / 3600}h${two_places(total % 3600 / 60)}m" }
+}
+
+/// A whole number that a float holds, or the largest count for one past it.
+priv fn whole_part(value: f64) -> u64 { if value >= 18446744073709551616.0 { std.u64.MAX } else if value > 0.0 { value.to_u64() } else { 0 } }
+
+/// Bytes in decimal gigabytes, to two places.
+pub fn gigabytes_text(bytes: u64) -> str { std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / 1000000000.0, 2) }
+
+priv fn per_second(start: WalkSample, end: WalkSample) -> Option<f64> { if end.at > start.at { .Some((end.done.to_f64() - start.done.to_f64()) / (end.at - start.at)) } else { .None } }
+
+priv fn rate_text(rate: Option<f64>) -> str { if rate is .Some(texts) { "${grouped_count(whole_part(std.f64.round_ties_even(texts)))} texts/s" } else { "no rate yet" } }
+
+/// Puts each queued unit, given by its slot and its whole duration, in the place that frees first, and writes when it finishes. `free` holds when each place frees.
+priv fn schedule_queued(mut free: Vec<f64>, queued: [(u64, f64)], mut finishes: Vec<Option<f64>>) {
+    for unit in queued {
+        let least: u64 = 0
+        for at in 1..free.len() { if free[at] < free[least] { least = at } }
+        free[least] += unit.1
+        finishes[unit.0] = .Some(free[least])
+    }
+}
+
+/// The larger of two times, where there is one already.
+priv fn later_of(most: Option<f64>, seconds: f64) -> Option<f64> { if most is .Some(held) && !(seconds > held) { most } else { .Some(seconds) } }
+
+/// The record of every unit's walk, by its slot in the driver's order.
+pub struct SweepProgress {
+    priv walks: Vec<UnitWalk>,
+    priv configs: Vec<str>,
+    /// The configurations that have units, in the order of their first ones.
+    priv order: Vec<u64>,
+    priv width: u64,
+    /// The sweep's count at the last report, and each configuration's.
+    priv marked: Option<WalkSample>,
+    priv config_marked: Vec<Option<WalkSample>>,
+}
+
+pub fn SweepProgress.new(units: [PricedUnit], configs: [str], width: u64) -> SweepProgress {
+    let walks: Vec<UnitWalk> = []
+    let order: Vec<u64> = []
+    for unit in units {
+        if !order.contains(unit.config) { order.push(unit.config) }
+        walks.push(UnitWalk { unit, samples: [], oldest: 0, first: .None, finished: .None })
+    }
+    let marks: Vec<Option<WalkSample>> = []
+    let names: Vec<str> = []
+    for name in configs {
+        marks.push(.None)
+        names.push(name.clone())
+    }
+    SweepProgress { walks: move walks, configs: move names, order: move order, width, marked: .None, config_marked: move marks }
+}
+
+/// Records that a unit that started at `began` runs and has shaped `done` texts at `now`. A count is kept only when it changes.
+pub fn SweepProgress.observe(mut progress: SweepProgress, slot: u64, done: u64, now: f64, began: f64) {
+    if progress.walks[slot].finished.is_some() { return }
+    if progress.walks[slot].first.is_none() {
+        let first = WalkSample { at: std.f64.min(began, now), done: 0 }
+        progress.walks[slot].first = .Some(first)
+        progress.walks[slot].samples.push(first)
+    }
+    if done == progress.walks[slot].done() { return }
+    progress.walks[slot].samples.push(WalkSample { at: now, done })
+    let past = done.to_f64() - progress.walks[slot].window()
+    let oldest = progress.walks[slot].oldest
+    let count = progress.walks[slot].samples.len()
+    while count - oldest > 2 && progress.walks[slot].samples[oldest + 1].done.to_f64() <= past { oldest += 1 }
+    progress.walks[slot].oldest = oldest
+}
+
+/// Records that a unit that started at `began` ended at `now` having shaped `done` texts.
+pub fn SweepProgress.finish(mut progress: SweepProgress, slot: u64, now: f64, done: u64, began: f64) {
+    if progress.walks[slot].first.is_none() { progress.walks[slot].first = .Some(WalkSample { at: std.f64.min(began, now), done: 0 }) }
+    progress.walks[slot].samples.push(WalkSample { at: now, done })
+    progress.walks[slot].finished = .Some(now)
+}
+
+pub fn SweepProgress.is_running(progress: SweepProgress, slot: u64) -> bool { progress.walks[slot].is_running() }
+
+/// The texts a second of the started units of a kind.
+pub fn SweepProgress.kind_rate(progress: SweepProgress, kind: PriceKind, now: f64) -> Option<f64> {
+    for whole_window in [true, false] {
+        let texts: f64 = 0.0
+        let seconds: f64 = 0.0
+        for walk in progress.walks {
+            if walk.unit.kind != kind { continue }
+            let .Some(first) = walk.first else { continue }
+            let duration: f64 = 0.0
+            if walk.finished is .Some(end) {
+                duration = end - first.at
+            } else {
+                let .Some(rate) = walk.rate(whole_window) else { continue }
+                duration = now - first.at + (walk.unit.texts.to_f64() - walk.done().to_f64()) / rate
+            }
+            if duration > 0.0 {
+                texts += walk.unit.texts.to_f64()
+                seconds += duration
+            }
+        }
+        if seconds > 0.0 { return .Some(texts / seconds) }
+    }
+    .None
+}
+
+/// The seconds from `now` at which each unfinished unit finishes, by its slot, and at which the sweep does. None for a unit without an estimate, and for every queued one and the sweep when any unit lacks one.
+pub fn SweepProgress.estimate(progress: SweepProgress, now: f64) -> (Vec<Option<f64>>, Option<f64>) {
+    let kinds: [PriceKind; 3] = [.Overlay, .Cosmetic, .Settlement]
+    let finishes: Vec<Option<f64>> = []
+    let free: Vec<f64> = []
+    let queued: Vec<(u64, f64)> = []
+    let all_known = true
+    let rates: Vec<Option<f64>> = []
+    for kind in kinds { rates.push(progress.kind_rate(kind, now)) }
+    for slot in 0..progress.walks.len() {
+        finishes.push(.None)
+        let texts = progress.walks[slot].unit.texts.to_f64()
+        let kind = progress.walks[slot].unit.kind
+        let kind_rate = rates[if kind == .Overlay { 0 } else if kind == .Cosmetic { 1 } else { 2 }]
+        if progress.walks[slot].finished.is_some() { continue }
+        if progress.walks[slot].first.is_none() {
+            if kind_rate is .Some(rate) { queued.push((slot, texts / rate)) } else { all_known = false }
+            continue
+        }
+        let rate = progress.walks[slot].rate(true)
+        if rate.is_none() { rate = kind_rate }
+        if rate is .Some(known) {
+            let left = (texts - progress.walks[slot].done().to_f64()) / known
+            finishes[slot] = .Some(left)
+            free.push(left)
+        } else {
+            all_known = false
+        }
+    }
+    if !all_known { return (finishes, .None) }
+    while free.len() < std.num.max(progress.width, 1) { free.push(0.0) }
+    schedule_queued(mut free, queued, mut finishes)
+    let total: Option<f64> = .None
+    for finish in finishes { if finish is .Some(seconds) { total = later_of(total, seconds) } }
+    (finishes, .Some(total ?? 0.0))
+}
+
+/// When a configuration's last unfinished unit finishes, or None when one of them has no estimate.
+priv fn SweepProgress.config_finish(progress: SweepProgress, config: u64, finishes: [Option<f64>]) -> Option<f64> {
+    let most: Option<f64> = .None
+    for slot in 0..progress.walks.len() {
+        if progress.walks[slot].unit.config != config || progress.walks[slot].finished.is_some() { continue }
+        let .Some(seconds) = finishes[slot] else { return .None }
+        most = later_of(most, seconds)
+    }
+    .Some(most ?? 0.0)
+}
+
+priv fn finish_text(seconds: Option<f64>, wall: f64, clock: (f64) -> str from { clock }) -> str {
+    let .Some(left) = seconds else { return "finish not yet estimated" }
+    "finishing in ${duration_text(left)}, at ${clock(wall + left)}"
+}
+
+/// The lines of a report as of `now`, which is `wall` in seconds since 1970. `footprints` has each running unit's footprint by its slot, and None for one that is not running or not readable. `clock` writes the time of day of such a second count.
+pub fn SweepProgress.report(mut progress: SweepProgress, now: f64, wall: f64, footprints: [Option<u64>], swap: Option<u64>, clock: (f64) -> str from { clock }) -> Vec<str> {
+    let (finishes, total_finish) = progress.estimate(now)
+    let done: u64 = 0
+    let texts: u64 = 0
+    for walk in progress.walks {
+        done += walk.done()
+        texts += walk.unit.texts
+    }
+    let readable: u64 = 0
+    let held: u64 = 0
+    for footprint in footprints {
+        if footprint is .Some(bytes) {
+            readable += 1
+            held += bytes
+        }
+    }
+    let workers = if readable == 0 { "no worker footprint readable" } else { "$readable ${if readable == 1 { "worker holds" } else { "workers hold" }} ${gigabytes_text(held)} GB" }
+    let swapped = if swap is .Some(bytes) { "${gigabytes_text(bytes)} GB of swap in use" } else { "swap unreadable" }
+    let since = if progress.marked.is_none() { "since the start" } else { "since the last report" }
+    let mark = progress.marked ?? WalkSample { at: 0.0, done: 0 }
+    let sample = WalkSample { at: now, done }
+    let lines: Vec<str> = ["[progress] $done/$texts texts, ${duration_text(now)} elapsed, ${rate_text(per_second(mark, sample))} $since, ${finish_text(total_finish, wall, clock)}, $workers, $swapped"]
+    for config in progress.order.clone() { lines.push(progress.config_line(config, now, wall, finishes, footprints, clock)) }
+    progress.marked = .Some(sample)
+    lines
+}
+
+priv fn SweepProgress.config_line(mut progress: SweepProgress, config: u64, now: f64, wall: f64, finishes: [Option<f64>], footprints: [Option<u64>], clock: (f64) -> str from { clock }) -> str {
+    let done: u64 = 0
+    let texts: u64 = 0
+    let units: u64 = 0
+    let live: u64 = 0
+    let ended: u64 = 0
+    let earliest: Option<f64> = .None
+    let latest: f64 = 0.0
+    let readable = false
+    let held: u64 = 0
+    for slot in 0..progress.walks.len() {
+        if progress.walks[slot].unit.config != config { continue }
+        units += 1
+        done += progress.walks[slot].done()
+        texts += progress.walks[slot].unit.texts
+        if progress.walks[slot].first is .Some(first) && first.at < (earliest ?? std.f64.INFINITY) { earliest = .Some(first.at) }
+        if progress.walks[slot].finished is .Some(end) {
+            latest = if ended == 0 { end } else { std.f64.max(latest, end) }
+            ended += 1
+        }
+        if progress.walks[slot].is_running() {
+            live += 1
+            if footprints[slot] is .Some(bytes) {
+                readable = true
+                held += bytes
+            }
+        }
+    }
+    let counts = "deep sweep[${progress.configs[config]}]: ${grouped_count(done)}/${grouped_count(texts)} texts"
+    let finishing = finish_text(progress.config_finish(config, finishes), wall, clock)
+    let .Some(began) = earliest else { return "$counts, queued, $finishing" }
+    if ended == units { return "$counts, finished in ${duration_text(latest - began)}" }
+    let running = if units > 1 { ", $live of $units units running${if ended == 0 { "" } else { ", $ended finished" }}" } else { "" }
+    let mark = progress.config_marked[config]
+    let since = if mark.is_some() { "since the last report" } else { "since it started" }
+    let rate = per_second(mark ?? WalkSample { at: began, done: 0 }, WalkSample { at: now, done })
+    let holds = if live == 0 { "no unit running" } else if !readable { "footprint unreadable" } else { "holding ${gigabytes_text(held)} GB" }
+    progress.config_marked[config] = .Some(WalkSample { at: now, done })
+    "$counts$running, running for ${duration_text(now - began)}, ${rate_text(rate)} $since, $finishing, $holds"
+}
+
+/// When the reports come: one at each interval from the start that a reading reaches while units run or wait.
+@derive(Copy)
+pub struct ReportTimes {
+    pub every: f64,
+    pub next: f64,
+}
+
+pub fn ReportTimes.new(every: f64) -> ReportTimes { ReportTimes { every, next: every } }
+
+/// Whether a reading at `now` makes a report. The next one then comes after `now`.
+pub fn ReportTimes.take_due(mut times: ReportTimes, now: f64) -> bool {
+    if now < times.next { return false }
+    while times.next <= now { times.next += times.every }
+    true
+}

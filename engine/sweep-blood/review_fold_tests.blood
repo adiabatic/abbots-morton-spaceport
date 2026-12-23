@@ -1,0 +1,99 @@
+// The units of the changed table rows: the positions two runs settle differently, and the finder from a diff through the candidate scan to its units.
+namespace ams_sweep
+
+/// A run as `name@cluster` between spaces.
+priv fn test_run(mut b: ReviewBook, run: str) -> Vec<InkGlyph> {
+    let out: Vec<InkGlyph> = []
+    for glyph in run.split(" ") {
+        let parts = glyph.split("@")
+        out.push(InkGlyph { name: ams_kernel.Sym { id: b.id(parts[0]) }, id: 0, cluster: (std.num.parse_u64(parts[1]) ?? 0).to_u32(), x_offset: 0, y_offset: 0, x_advance: 0 })
+    }
+    out
+}
+
+/// The substitutions of a text of three between two runs, each `position rune left old new`.
+priv fn substitution_words(before: str, after: str) -> str {
+    let b = ReviewBook.new()
+    let old = test_run(mut b, before)
+    let new = test_run(mut b, after)
+    let start = b.id(RUN_START)
+    let out: Vec<str> = []
+    for found in shown_substitutions(3, old, new, start) { out.push("${found.position} ${base_label(b.name(found.ruled))} ${b.name(found.left_after)} ${b.name(found.old)} ${b.name(found.new)}") }
+    std.text.join(out, "; ")
+}
+
+test "substitutions name every position whose glyph differs" {
+    let before = "qsDay.full@0 qsTea.half.en-y5@1 qsMay.loop@2"
+    assert substitution_words(before, "qsDay.full@0 qsTea.full@1 qsMay.loop@2") == "1 qsTea qsDay.full qsTea.half.en-y5 qsTea.full"
+    assert substitution_words(before, before) == ""
+    // A ligature covers more than the glyph it replaces, so the change is its rune's.
+    assert substitution_words("qsDay.full@0 qsUtter.mono@1 qsTea.half@2", "qsDay_qsUtter.full@0 qsTea.half@2") == "0 qsDay_qsUtter #EDGE qsDay.full qsDay_qsUtter.full"
+}
+
+/// A spec view of ·Pea and ·Tea at the first two code points of a font of [`ink_font`], and a ligature of the two.
+priv fn test_view() -> SpecView {
+    let v = SpecView { places: Map.new(), points: [.Some(0xE001), .Some(0xE002), .None], sequences: [[], [], ["qsPea", "qsTea"]], boundary: [0x20] }
+    v.places.insert("qsPea", 0)
+    v.places.insert("qsTea", 1)
+    v.places.insert("qsPea_qsTea", 2)
+    v
+}
+
+test "a label spells its rune's code points" {
+    let v = test_view()
+    assert v.spelling("qsTea.noentry") == .Some([0xE002]) && v.spelling("qsPea_qsTea.full") == .Some([0xE001, 0xE002]) && v.spelling("qsNowhere").is_none()
+    assert v.alphabet()? == [0x20, 0xE001, 0xE002]
+}
+
+/// A settlement row of a rune with no constrained slot, from one outcome to another.
+priv fn test_entry(rune: str, bucket: DiffBucket, old: str, new: str) -> SettlementEntry {
+    let value: Option<SettlementValue> = .Some(SettlementValue { outcome: old.clone(), joint: false, provenance: "old" })
+    let other: Option<SettlementValue> = .Some(SettlementValue { outcome: new.clone(), joint: false, provenance: "new" })
+    SettlementEntry { bucket, key: SettlementKey { input: rune.clone(), slots: ["-", "-", "-", "-", "-"] }, old: move value, new: move other, paired: [] }
+}
+
+/// A diff of `config`: ·Tea's row changed, ·Pea's changed where no text shows it, ·Tea's joins to the ·Pea before it moved from its old cell to its new one, and a pair no text holds was removed.
+priv fn test_change(config: str) -> TableChange {
+    let joins: Vec<JoinEntry> = []
+    joins.push(JoinEntry { bucket: .Removed, left: "qsPea.full", right: "qsTea.full", old: .Some(JoinValue { junction: "x-height", extension: 0 }), new: .None })
+    joins.push(JoinEntry { bucket: .Added, left: "qsPea.full", right: "qsTea.half", old: .None, new: .Some(JoinValue { junction: "baseline", extension: 1 }) })
+    joins.push(JoinEntry { bucket: .Removed, left: "qsPea.gone", right: "qsTea.full", old: .Some(JoinValue { junction: "x-height", extension: 0 }), new: .None })
+    TableChange { config: config.clone(), state: .Changed, settlement: [test_entry("qsTea", .Changed, "qsTea.full", "qsTea.half"), test_entry("qsPea", .Changed, "qsPea.full", "qsPea.half")], joins: move joins, old: [], new: [RuleCertificate { input: "qsPea", outcome: "qsPea.half", text: .Some([0xE001, 0xE001]) }] }
+}
+
+test "the finder folds the scan's answer into units" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        // The scan opens the files again.
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-fold")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        std.sys.Fs.write("$at/before.otf", ink_font(["qsPea.full 100 0-50", "qsTea.full 100 0-50", "space 50"], []))?
+        std.sys.Fs.write("$at/after.otf", ink_font(["qsPea.full 100 0-50", "qsTea.half 100 0-30", "space 50"], []))?
+        let fonts = InkFonts.open("$at/before.otf", "$at/after.otf")?
+        let book = ReviewBook.over(fonts.names)
+        let view = test_view()
+        let finder = UnitFinder.new()
+        for config in ["default", "ss04"] { finder.add(mut book, view, [], test_change(config), [])? }
+        let twice = try finder.add(mut book, view, [], test_change("ss04"), [])
+        assert (move twice).err() is .Some(error) && error.message.starts_with("ss04 is added already")
+        finder.scan(mut book, view, fonts, 1, 1)?
+        let said: Vec<str> = []
+        for unit in finder.fold(mut book, mut fonts)? { said.push("${book.label(unit)} | ${book.joined(unit.configs, ",")} | ${codepoints_text(book.texts.get(unit.text))} | ${book.joined(unit.kinds, ",")} | ${book.name(unit.found_by)}") }
+        assert std.text.join(said, "\n") == std.text.join([
+            "settlement qsTea: qsTea.full -> qsTea.half | default,ss04 | E002 | changed | the shortest candidate text that shows it",
+            "quiet qsPea | default,ss04 | E001:E001 | changed | the shortest candidate that draws alike in both fonts",
+            "join qsPea.full + qsTea.full: x-height+0 -> none | default,ss04 | E001:E002 | removed | a candidate text",
+            "join qsPea.full + qsTea.half: none -> baseline+1 | default,ss04 | E001:E002 | added | a candidate text",
+            "join qsPea.gone + qsTea.full: x-height+0 -> none | default,ss04 |  | removed | no text: neither a candidate nor the bounded search holds the pair",
+        ], "\n")
+        // Seen first in its text, and after the ·Pea of another.
+        assert book.joined(book.lefts[0], " ") == "#EDGE #EDGE qsPea.full qsPea.full qsTea.full qsTea.half space space"
+        fonts.close()
+    }
+}
+
+test "a text that holds a lone surrogate is refused before the scan" {
+    let pen = JsonPen.new(SCAN_FORM)
+    let refused = try write_scan_text(mut pen, "ss05", [0xD800, 0xE650])
+    assert (move refused).err() is .Some(error) && error.message == "ss05: the text D800 E650 holds a lone surrogate, which no review-scan request can carry"
+}

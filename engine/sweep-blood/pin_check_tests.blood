@@ -1,0 +1,74 @@
+// Pins checked against a small font: what passes, how each kind of failure reads, and which faults no pending mark excuses.
+namespace ams_sweep
+
+/// Checks the one pin of a page against the small font as Senior, with its sidecar, and answers the pin's status and messages.
+priv fn pin_told(expect: str, inner: str, pending: bool) -> str needs { std.sys.Host, Harfbuzz } fails { SweepError, std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("ams-pin")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let font = CheckFont.open(write_pin_font(dir.path())?, .Some("${dir.path()}/facts.json"), true)?
+    let fonts = PinFonts { held: Vec.with_capacity(1), senior: .Some(0), junior: .None, senior_reason: "", junior_reason: "not built" }
+    fonts.held.push(move font)
+    let mark = if pending { " data-expect-pending=\"why\"" } else { "" }
+    let pins = collect_pins("p.html", "<span data-expect=\"$expect\"$mark>$inner</span>")?
+    let found = check_pin(Grammar.embedded()?, mut fonts, pins[0])
+    for held in move fonts.held { CheckFont.close(move held) }
+    let out = found.status(pins[0])
+    for told in [found.errors, found.vocabulary, found.skipped_runs] { for line in told { out.push("; $line") } }
+    out
+}
+
+test "a pin that holds passes, and a pending one says that it passes" {
+    provide { std.sys.Host, Harfbuzz } {
+        assert pin_told("·Pea.half.ex-y5 ~x~ ·Tea.!half | ·Day.extended", "\u{e650}\u{e652}\u{e653}", false)? == "pass"
+        assert pin_told("·Pea.∅", "\u{e650}", false)? == "pass"
+        assert pin_told("·Pea ·Tea |?| ·Day", "\u{e650}\u{e652}\u{e653}", false)? == "pass"
+        assert pin_told("·Pea | ◊ZWNJ | ·Tea", "\u{e650}\u{200c}\u{e652}", false)? == "pass"
+        assert pin_told("·Pea ? ·Tea", "\u{e650}\u{e652}", true)? == "pending-passes"
+        assert pin_told("·Tea | ·Day+?Utter", "\u{e652}\u{e653}\u{e653}", false)?.starts_with("fail; ")
+    }
+}
+
+test "a failure names the glyph or the connection at fault" {
+    provide { std.sys.Host, Harfbuzz } {
+        let cases: Vec<(str, str, str)> = [
+            ("·Tea", "\u{e650}", "Glyph 0: expected base qsTea, got 'qsPea.half.ex-y5'"),
+            ("·Pea.exit.entry", "\u{e650}", "Glyph 0: expected .entry on 'qsPea.half.ex-y5'"),
+            ("·Pea.!half", "\u{e650}", "Glyph 0: .half must not hold on 'qsPea.half.ex-y5'"),
+            ("·Tea.∅", "\u{e652}", "Glyph 0: expected the isolated form of qsTea, got 'qsTea.full.en-y5'"),
+            ("·Pea | ·Tea", "\u{e650}\u{e652}", "Connection 0: expected break between qsPea.half.ex-y5 and qsTea.full.en-y5, got 'y5'"),
+            ("·Pea ~b~ ·Tea", "\u{e650}\u{e652}", "Connection 0: expected join at y=0 between qsPea.half.ex-y5 and qsTea.full.en-y5, got 'y5'"),
+            ("·Tea ·Pea", "\u{e652}\u{e650}", "Connection 0: expected join between qsTea.full.en-y5 and qsPea.half.ex-y5, got 'break'"),
+        ]
+        for case in cases {
+            let told = pin_told(case.0, case.1, false)?
+            assert told.starts_with("fail; ") && told.contains(case.2)
+            assert pin_told(case.0, case.1, true)?.starts_with("pending; ")
+        }
+    }
+}
+
+test "letters across a break must shape alone as they do together, unless the break says not to ask" {
+    provide { std.sys.Host, Harfbuzz } {
+        let told = pin_told("·Day | ·Tea", "\u{e653}\u{e652}", false)?
+        assert told.starts_with("fail; [Small.otf] Isolation check failed for run ") && told.contains("qsDay.full.en-y0.en-ext-1")
+        assert pin_told("·Day |?| ·Tea", "\u{e653}\u{e652}", false)? == "pass"
+    }
+}
+
+test "a modifier outside the vocabulary and tokens that do not fit are invalid, pending or not" {
+    provide { std.sys.Host, Harfbuzz } {
+        for pending in [false, true] {
+            assert pin_told("·Pea.wide", "\u{e650}", pending)? == "invalid; p.html:1: unknown modifier .wide: doc/data-expect.md lists the vocabulary (`pin_check::modifier_holds`)"
+            assert pin_told("·Pea ·Tea", "\u{e650}", pending)?.starts_with("invalid; p.html:1: '·Pea ·Tea' does not fit its text: ")
+        }
+    }
+}
+
+test "a run of a font that is not given is skipped with its reason" {
+    provide { std.sys.Host, Harfbuzz } { assert pin_told("·Pea | ·Tea", "\u{e650}<span class=\"force-junior\">\u{e652}</span>", false)? == "pass; junior run '\\ue652': not built" }
+}
+
+test "a refused shaping is an error even in a pending pin" {
+    let pins = collect_pins("p.html", "<span data-expect=\"·Pea\" data-expect-pending=\"why\">\u{e650}</span>")?
+    assert PinOutcome { errors: ["told"], vocabulary: [], checked_runs: 0, skipped_runs: [], refused: true }.status(pins[0]) == "error"
+}

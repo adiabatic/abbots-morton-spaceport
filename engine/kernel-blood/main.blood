@@ -23,6 +23,10 @@ pub fn io_text(kind: std.sys.IoKind) -> str {
         .IsDir => "Is a directory (os error 21)",
         .Invalid => "Invalid argument (os error 22)",
         .Other(errno) => "${(std.os.Errno { code: errno }).message()} (os error $errno)",
+        .BrokenPipe => io_text(.Other(std.os.EPIPE)),
+        .NotEmpty => io_text(.Other(std.os.ENOTEMPTY)),
+        .TimedOut => io_text(.Other(std.os.ETIMEDOUT)),
+        .WouldBlock => io_text(.Other(std.os.EAGAIN)),
         _ => "Input/output error (os error 5)",
     }
 }
@@ -390,4 +394,10 @@ priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     }
 }
 
-pub fn main() -> u8 { provide { std.sys.Host, std.tasks.PoolTasks } { run(std.os.args()) } }
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // A write to a pipe that nothing reads fails with a message of its own, in place of ending the process.
+        std.sys.Process.ignore_sigpipe()
+        run(std.os.args())
+    }
+}

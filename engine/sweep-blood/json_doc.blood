@@ -1,0 +1,674 @@
+// A JSON document held flat, whether it was read from a file or built value by value: one row of nodes in the order the values are written, and one text that holds every string. A document read from a file keeps the file's own bytes as that text.
+namespace ams_sweep
+
+/// What a JSON value is.
+@derive(Copy, Eq)
+pub enum JsonType { Null, False, True, Int, Float, Tenths, Text, List, Map }
+
+/// A value of a document. `word` is an integer's or a float's bits, a count of tenths, a text's place and length in the document's text, or how many entries a list or mapping has, whose last node is the one before `end`.
+@derive(Copy)
+priv struct DocNode {
+    word: u64,
+    end: u32,
+    kind: JsonType,
+}
+
+/// A JSON document held flat. A value is a node id; the document's own value is node 0. A list's first item is the node after it, and each item's next one is [`JsonDoc.after`] it; a mapping's entries lie the same way, each a key and then its value. A mapping keeps the order its keys were given in, as a Python `dict` does.
+///
+/// ```
+/// let at = doc.first(list)
+/// while at < doc.after(list) {
+///     use(at)
+///     at = doc.after(at)
+/// }
+/// ```
+pub struct JsonDoc {
+    priv nodes: Vec<DocNode>,
+    /// Every text of the document, among other bytes.
+    priv texts: str,
+    /// The lists and mappings that are being built, outermost first.
+    priv open: Vec<u32>,
+}
+
+pub fn JsonDoc.new() -> JsonDoc { JsonDoc { nodes: [], texts: "", open: [] } }
+
+/// Empties the document, keeping its room.
+pub fn JsonDoc.clear(mut doc: JsonDoc) {
+    doc.nodes.clear()
+    doc.texts.clear()
+    doc.open.clear()
+}
+
+pub fn JsonDoc.kind(doc: JsonDoc, node: u32) -> JsonType { doc.nodes[node].kind }
+
+pub fn JsonDoc.is_map(doc: JsonDoc, node: u32) -> bool { doc.nodes[node].kind == .Map }
+
+pub fn JsonDoc.is_list(doc: JsonDoc, node: u32) -> bool { doc.nodes[node].kind == .List }
+
+pub fn JsonDoc.is_text(doc: JsonDoc, node: u32) -> bool { doc.nodes[node].kind == .Text }
+
+/// How many items a list has, or keys a mapping, and 0 for any other value.
+pub fn JsonDoc.len(doc: JsonDoc, node: u32) -> u64 {
+    let held = doc.nodes[node]
+    if held.kind == .List || held.kind == .Map { held.word } else { 0 }
+}
+
+/// The first item of a list or key of a mapping, or, where there is none, what comes after it.
+pub fn JsonDoc.first(doc: JsonDoc, node: u32) -> u32 { node + 1 }
+
+/// The node after a value and all that is in it.
+pub fn JsonDoc.after(doc: JsonDoc, node: u32) -> u32 {
+    let held = doc.nodes[node]
+    if held.kind == .List || held.kind == .Map { held.end } else { node + 1 }
+}
+
+/// A string, or a mapping's key. It traps on any other value.
+pub fn JsonDoc.text(doc: JsonDoc, node: u32) -> view str from { doc } {
+    let held = doc.nodes[node]
+    assert held.kind == .Text
+    let start = held.word >> 32
+    doc.texts[start..start + (held.word & 0xFFFF_FFFF)]
+}
+
+/// An integer. It traps on any other value.
+pub fn JsonDoc.int(doc: JsonDoc, node: u32) -> i64 {
+    assert doc.nodes[node].kind == .Int
+    doc.nodes[node].word.cast_signed()
+}
+
+/// A float. It traps on any other value.
+pub fn JsonDoc.float(doc: JsonDoc, node: u32) -> f64 {
+    assert doc.nodes[node].kind == .Float
+    std.f64.from_bits(doc.nodes[node].word)
+}
+
+pub fn JsonDoc.as_int(doc: JsonDoc, node: u32) -> Option<i64> { if doc.kind(node) == .Int { .Some(doc.int(node)) } else { .None } }
+
+/// The count of tenths of a float that was rounded to one decimal place. It traps on any other value.
+pub fn JsonDoc.tenths(doc: JsonDoc, node: u32) -> u64 {
+    assert doc.nodes[node].kind == .Tenths
+    doc.nodes[node].word
+}
+
+/// Whether the value is the string `text`.
+pub fn JsonDoc.is(doc: JsonDoc, node: u32, text: str) -> bool { doc.is_text(node) && doc.text(node) == text }
+
+/// The value a mapping holds under `key`, as `dict.get` finds it: none where it lacks the key or is no mapping.
+pub fn JsonDoc.get(doc: JsonDoc, node: u32, key: str) -> Option<u32> {
+    if !doc.is_map(node) { return .None }
+    let end = doc.after(node)
+    let at = node + 1
+    while at < end {
+        if doc.text(at) == key { return .Some(at + 1) }
+        at = doc.after(at + 1)
+    }
+    .None
+}
+
+/// Whether Python reads the value as false.
+pub fn JsonDoc.falsy(doc: JsonDoc, node: u32) -> bool {
+    match doc.kind(node) {
+        .Null | .False => true,
+        .True => false,
+        .Float => doc.float(node) == 0.0,
+        .Text => doc.nodes[node].word & 0xFFFF_FFFF == 0,
+        .Int | .Tenths | .List | .Map => doc.nodes[node].word == 0,
+    }
+}
+
+/// The value as an integer where Python compares it as one: an integer, and a truth value as 0 or 1.
+priv fn JsonDoc.integer(doc: JsonDoc, node: u32) -> Option<i64> {
+    match doc.kind(node) {
+        .Int => .Some(doc.int(node)),
+        .False => .Some(0),
+        .True => .Some(1),
+        _ => .None,
+    }
+}
+
+/// Whether Python's `==` holds between two values as `json.loads` reads them: numbers and truth values by what they are worth, exactly, and mappings in any order.
+pub fn py_eq(left: JsonDoc, a: u32, right: JsonDoc, b: u32) -> bool {
+    match (left.kind(a), right.kind(b)) {
+        (.Null, .Null) => true,
+        (.Text, .Text) => left.text(a) == right.text(b),
+        (.List, .List) => {
+            if left.len(a) != right.len(b) { return false }
+            let end = left.after(a)
+            let one = a + 1
+            let other = b + 1
+            while one < end {
+                if !py_eq(left, one, right, other) { return false }
+                one = left.after(one)
+                other = right.after(other)
+            }
+            true
+        }
+        (.Map, .Map) => {
+            if left.len(a) != right.len(b) { return false }
+            let end = left.after(a)
+            let at = a + 1
+            while at < end {
+                let .Some(found) = right.get(b, left.text(at)) else { return false }
+                if !py_eq(left, at + 1, right, found) { return false }
+                at = left.after(at + 1)
+            }
+            true
+        }
+        (.Float, .Float) => left.float(a) == right.float(b),
+        (.Float, _) => if right.integer(b) is .Some(integer) { float_is(left.float(a), integer) } else { false },
+        (_, .Float) => if left.integer(a) is .Some(integer) { float_is(right.float(b), integer) } else { false },
+        _ => {
+            let .Some(one) = left.integer(a) else { return false }
+            let .Some(other) = right.integer(b) else { return false }
+            one == other
+        }
+    }
+}
+
+/// Whether a float is worth exactly an integer.
+priv fn float_is(float: f64, integer: i64) -> bool {
+    // Every float in this range that has no fraction is an integer an i64 holds, and 2^63 is the first past it.
+    float >= -9_223_372_036_854_775_808.0 && float < 9_223_372_036_854_775_808.0 && float.trunc() == float && float.to_i64() == integer
+}
+
+/// The value as Python's `str` puts it in a message: a string as it is, and a list or mapping, which no message holds, as JSON.
+pub fn JsonDoc.py_str(doc: JsonDoc, node: u32) -> str {
+    match doc.kind(node) {
+        .Text => doc.text(node).to_owned(),
+        .Null => "None",
+        .False => "False",
+        .True => "True",
+        .Int => "${doc.int(node)}",
+        .Float => py_float(doc.float(node)),
+        .Tenths | .List | .Map => doc.dumps_value(node, dumps_form(false, .None)),
+    }
+}
+
+/// The whole document as `json.dumps` writes it in `form`.
+pub fn JsonDoc.dumps(doc: JsonDoc, form: JsonForm) -> str { doc.dumps_value(0, form) }
+
+/// One value of the document as `json.dumps` writes it in `form`.
+pub fn JsonDoc.dumps_value(doc: JsonDoc, node: u32, form: JsonForm) -> str {
+    let pen = JsonPen.new(form)
+    pen.value(doc, node)
+    pen.take()
+}
+
+priv fn JsonDoc.add(mut doc: JsonDoc, kind: JsonType, word: u64) -> u32 {
+    let node = doc.nodes.len().to_u32()
+    doc.nodes.push(DocNode { word, end: node + 1, kind })
+    // A mapping counts its keys.
+    if doc.open.len() > 0 {
+        let owner = doc.open[doc.open.len() - 1]
+        if doc.nodes[owner].kind == .List { doc.nodes[owner].word += 1 }
+    }
+    node
+}
+
+/// Adds a text to the document's and answers its place and length.
+priv fn JsonDoc.keep(mut doc: JsonDoc, text: str) -> u64 {
+    let start = doc.texts.len()
+    assert start + text.len() <= 0xFFFF_FFFF
+    doc.texts.push(text)
+    start << 32 | text.len()
+}
+
+/// Starts a list. Until its end, each value added is an item of it. Each call that adds a value answers its node.
+pub fn JsonDoc.begin_list(mut doc: JsonDoc) -> u32 {
+    let node = doc.add(.List, 0)
+    doc.open.push(node)
+    node
+}
+
+/// Starts a mapping, whose entries are each a [`JsonDoc.key`] and then a value.
+pub fn JsonDoc.begin_map(mut doc: JsonDoc) -> u32 {
+    let node = doc.add(.Map, 0)
+    doc.open.push(node)
+    node
+}
+
+priv fn JsonDoc.end(mut doc: JsonDoc, kind: JsonType) {
+    let node = doc.open[doc.open.len() - 1]
+    assert doc.nodes[node].kind == kind
+    doc.open.truncate(doc.open.len() - 1)
+    doc.nodes[node].end = doc.nodes.len().to_u32()
+}
+
+pub fn JsonDoc.end_list(mut doc: JsonDoc) { doc.end(.List) }
+
+pub fn JsonDoc.end_map(mut doc: JsonDoc) { doc.end(.Map) }
+
+/// Adds the key of a mapping's next value. The caller gives no key twice.
+pub fn JsonDoc.key(mut doc: JsonDoc, key: str) {
+    let owner = doc.open[doc.open.len() - 1]
+    assert doc.nodes[owner].kind == .Map
+    doc.nodes[owner].word += 1
+    let word = doc.keep(key)
+    let _ = doc.add(.Text, word)
+}
+
+pub fn JsonDoc.add_null(mut doc: JsonDoc) -> u32 { doc.add(.Null, 0) }
+
+pub fn JsonDoc.add_bool(mut doc: JsonDoc, value: bool) -> u32 { doc.add(if value { .True } else { .False }, 0) }
+
+/// Adds an integer.
+pub fn JsonDoc.add_int(mut doc: JsonDoc, value: i64) -> u32 { doc.add(.Int, value.cast_unsigned()) }
+
+/// Adds a count.
+pub fn JsonDoc.add_count(mut doc: JsonDoc, value: u64) -> u32 { doc.add_int(value.to_i64()) }
+
+/// Adds a float.
+pub fn JsonDoc.add_float(mut doc: JsonDoc, value: f64) -> u32 { doc.add(.Float, value.to_bits()) }
+
+/// Adds a float that was rounded to one decimal place, from its count of tenths.
+pub fn JsonDoc.add_tenths(mut doc: JsonDoc, tenths: u64) -> u32 { doc.add(.Tenths, tenths) }
+
+/// Adds a string.
+pub fn JsonDoc.add_text(mut doc: JsonDoc, text: str) -> u32 {
+    let word = doc.keep(text)
+    doc.add(.Text, word)
+}
+
+/// Adds a string, or null for none.
+pub fn JsonDoc.add_opt_text(mut doc: JsonDoc, text: Option<str>) -> u32 { if text is .Some(held) { doc.add_text(held) } else { doc.add_null() } }
+
+/// Adds a list of strings.
+pub fn JsonDoc.add_texts(mut doc: JsonDoc, items: [str]) -> u32 {
+    let node = doc.begin_list()
+    for item in items { let _ = doc.add_text(item) }
+    doc.end_list()
+    node
+}
+
+/// Adds a copy of another document's value.
+pub fn JsonDoc.add_value(mut doc: JsonDoc, other: JsonDoc, node: u32) -> u32 {
+    let first = other.nodes[node]
+    let added = if first.kind == .Text { doc.add_text(other.text(node)) } else { doc.add(first.kind, first.word) }
+    let end = other.after(node)
+    for at in node + 1..end {
+        let held = other.nodes[at]
+        let word = if held.kind == .Text { doc.keep(other.text(at)) } else { held.word }
+        // A node that was read says where it ends only where it is a list or a mapping.
+        let after = other.after(at)
+        doc.nodes.push(DocNode { word, end: added + (after - node), kind: held.kind })
+    }
+    doc.nodes[added].end = added + (end - node)
+    added
+}
+
+/// Puts a string in the place of a value that is no list or mapping.
+pub fn JsonDoc.set_text(mut doc: JsonDoc, node: u32, text: str) {
+    assert !doc.is_list(node) && !doc.is_map(node)
+    let word = doc.keep(text)
+    doc.nodes[node] = DocNode { word, end: node + 1, kind: .Text }
+}
+
+/// What a reader does with a key that a mapping holds twice: refuse it, or keep the first one's place and the last one's value, as `json.loads` does. Both refuse an integer past 64 bits. `LastWinsAnyInteger` keeps the last value too, and holds such an integer as a number that is no integer, for a file of which only some integers are asked for.
+@derive(Copy, Eq)
+pub enum Dups { Refuse, LastWins, LastWinsAnyInteger }
+
+/// How many keys of a mapping are compared one by one before a set takes over.
+priv const FEW_KEYS: u64 = 24
+
+priv struct PyReader {
+    /// The document, in which a string's escapes are replaced by what they stand for once the string is read. What is left of their room is blanked, so the lines and columns of the document stay.
+    s: Vec<u8>,
+    at: u64,
+    depth: u64,
+    dups: Dups,
+    /// Whether the document is UTF-8, so that no string needs its own check.
+    valid: bool,
+    nodes: Vec<DocNode>,
+    /// Where a string has a line break in place of its escape, in order. These start no line of the document.
+    breaks: Vec<u32>,
+    /// A hash of each key of the mappings that are still open.
+    hashes: Vec<u64>,
+}
+
+/// Reads one JSON document, keeping the order of a mapping's keys: a number with neither fraction nor exponent as an integer and any other as a float. It refuses, in serde_json's words, some of what Python reads and no writer here writes: bytes that are not UTF-8, a byte-order mark, `NaN` and `Infinity`, an escaped lone surrogate, an integer past an i64, and more than 127 levels.
+pub fn parse_py(move bytes: Vec<u8>, dups: Dups) -> JsonDoc fails { SweepError } {
+    let valid = std.bytes.is_valid_utf8(bytes)
+    let r = PyReader { s: move bytes, at: 0, depth: 128, dups, valid, nodes: [], breaks: [], hashes: [] }
+    r.nodes.reserve(r.s.len() / 16)
+    r.read_value()?
+    r.skip_blanks()
+    if r.at < r.s.len() { fail r.error(r.at + 1, "trailing characters") }
+    let texts = Vec.into_str(std.mem.take(mut r.s)) catch { std.Malformed { .. } => fail sweep_failure("invalid unicode code point") }
+    JsonDoc { nodes: std.mem.take(mut r.nodes), texts: move texts, open: [] }
+}
+
+/// The error at a byte offset, counted as serde_json counts it: the line, and the bytes since its start.
+priv fn PyReader.error(r: PyReader, at: u64, message: str) -> SweepError { r.error_before(at, 0, message) }
+
+/// The error whose column is `back` less than the offset's, and no less than none.
+priv fn PyReader.error_before(r: PyReader, at: u64, back: u64, message: str) -> SweepError {
+    let end = std.num.min(at, r.s.len())
+    let line: u64 = 1
+    let start: u64 = 0
+    let passed: u64 = 0
+    for i in 0..end {
+        if r.s[i] == '\n' {
+            if passed < r.breaks.len() && r.breaks[passed].to_u64() == i {
+                passed += 1
+                continue
+            }
+            line += 1
+            start = i + 1
+        }
+    }
+    sweep_failure("$message at line $line column ${(end - start).saturating_sub(back)}")
+}
+
+@inline
+priv fn PyReader.skip_blanks(mut r: PyReader) {
+    while r.at < r.s.len() && (r.s[r.at] == ' ' || r.s[r.at] == '\n' || r.s[r.at] == '\t' || r.s[r.at] == '\r') { r.at += 1 }
+}
+
+@inline
+priv fn PyReader.push(mut r: PyReader, kind: JsonType, word: u64) { r.nodes.push(DocNode { word, end: 0, kind }) }
+
+priv fn PyReader.read_word(mut r: PyReader, word: [u8], kind: JsonType) fails { SweepError } {
+    r.at += 1
+    for expected in word {
+        if r.at >= r.s.len() { fail r.error(r.at, "EOF while parsing a value") }
+        r.at += 1
+        if r.s[r.at - 1] != expected { fail r.error(r.at, "expected ident") }
+    }
+    r.push(kind, 0)
+}
+
+priv fn PyReader.read_value(mut r: PyReader) fails { SweepError } {
+    r.skip_blanks()
+    if r.at >= r.s.len() { fail r.error(r.at + 1, "EOF while parsing a value") }
+    match r.s[r.at] {
+        '"' => {
+            r.at += 1
+            r.read_string()?
+        }
+        '[' => r.read_list()?,
+        '{' => r.read_map()?,
+        'n' => r.read_word(b"ull", .Null)?,
+        't' => r.read_word(b"rue", .True)?,
+        'f' => r.read_word(b"alse", .False)?,
+        b => {
+            if b != '-' && (b < '0' || b > '9') { fail r.error(r.at + 1, "expected value") }
+            r.read_number()?
+        }
+    }
+}
+
+@inline
+priv fn PyReader.digit_at(r: PyReader, at: u64) -> bool { at < r.s.len() && r.s[at] >= '0' && r.s[at] <= '9' }
+
+priv fn PyReader.read_number(mut r: PyReader) fails { SweepError } {
+    let start = r.at
+    let negative = r.s[r.at] == '-'
+    if negative { r.at += 1 }
+    if r.at >= r.s.len() { fail r.error(r.at, "EOF while parsing a value") }
+    if !r.digit_at(r.at) { fail r.error(r.at + 1, "invalid number") }
+    let first = r.at
+    // Eighteen digits stay below 2^63.
+    let worth: u64 = 0
+    while r.digit_at(r.at) {
+        if r.at - first < 18 { worth = worth * 10 + (r.s[r.at] - '0').to_u64() }
+        r.at += 1
+    }
+    if r.at - first > 1 && r.s[first] == '0' { fail r.error(first + 2, "invalid number") }
+    let whole = true
+    if r.at < r.s.len() && r.s[r.at] == '.' {
+        whole = false
+        r.at += 1
+        if !r.digit_at(r.at) { fail r.error(r.at + 1, if r.at < r.s.len() { "invalid number" } else { "EOF while parsing a value" }) }
+        while r.digit_at(r.at) { r.at += 1 }
+    }
+    if r.at < r.s.len() && (r.s[r.at] == 'e' || r.s[r.at] == 'E') {
+        whole = false
+        r.at += 1
+        if r.at < r.s.len() && (r.s[r.at] == '+' || r.s[r.at] == '-') { r.at += 1 }
+        if r.at >= r.s.len() { fail r.error(r.at, "EOF while parsing a value") }
+        r.at += 1
+        if !r.digit_at(r.at - 1) { fail r.error(r.at, "invalid number") }
+        while r.digit_at(r.at) { r.at += 1 }
+    }
+    if whole && r.at - first <= 18 {
+        let value = worth.to_i64()
+        r.push(.Int, (if negative { -value } else { value }).cast_unsigned())
+        return
+    }
+    let text = std.text.from_utf8_lossy(r.s[start..r.at])
+    if whole {
+        let value: Option<i64> = try std.num.parse_i64(text)
+        if value is .Some(held) {
+            r.push(.Int, held.cast_unsigned())
+            return
+        }
+        if r.dups != .LastWinsAnyInteger { fail r.error(r.at, "the integer $text is past what this reader holds") }
+        r.push(.Float, (std.num.parse_f64(text) ?? 0.0).to_bits())
+    } else {
+        let value = std.num.parse_f64(text) catch { std.Malformed { .. } => fail r.error(r.at, "the number $text does not read") }
+        r.push(.Float, value.to_bits())
+    }
+}
+
+/// Goes past the bytes of a string that stand for themselves.
+@inline
+priv fn PyReader.skip_plain(mut r: PyReader) {
+    let at = r.at
+    while at < r.s.len() && r.s[at] != '"' && r.s[at] != '\\' && r.s[at] >= ' ' { at += 1 }
+    r.at = at
+}
+
+/// Reads a string whose opening quote is behind the reader.
+priv fn PyReader.read_string(mut r: PyReader) fails { SweepError } {
+    let start = r.at
+    r.skip_plain()
+    // Where the next byte of the text goes, once there has been an escape.
+    let to = r.at
+    let escaped = false
+    loop {
+        if r.at >= r.s.len() { fail r.error(r.at, "EOF while parsing a string") }
+        r.at += 1
+        let b = r.s[r.at - 1]
+        if b == '"' { break }
+        if b != '\\' { fail r.error(r.at, "control character (\\u0000-\\u001F) found while parsing a string") }
+        escaped = true
+        r.read_escape(mut to)?
+        let from = r.at
+        r.skip_plain()
+        r.s.copy_within(to, from, r.at - from)
+        to += r.at - from
+    }
+    if escaped { for at in to..r.at - 1 { r.s[at] = ' ' } }
+    if !r.valid && !std.bytes.is_valid_utf8(r.s[start..to]) {
+        // The column is that of the first wrong byte, as far as the string's escapes leave it known.
+        let sound = start
+        loop {
+            let width: Option<u64> = try std.bytes.utf8_step(r.s[0..to], sound)
+            sound += width ?? break
+        }
+        fail r.error_before(r.at, to - sound, "invalid unicode code point")
+    }
+    assert to <= 0xFFFF_FFFF
+    r.push(.Text, start << 32 | (to - start))
+}
+
+/// Puts the character an escape stands for at `to`, and moves it on. The character is never longer than its escape.
+priv fn PyReader.read_escape(mut r: PyReader, mut to: u64) fails { SweepError } {
+    if r.at >= r.s.len() { fail r.error(r.at, "EOF while parsing a string") }
+    r.at += 1
+    let c: u32 = match r.s[r.at - 1] {
+        '"' => '"',
+        '\\' => '\\',
+        '/' => '/',
+        'b' => 8,
+        'f' => 12,
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'u' => r.read_unicode()?,
+        _ => fail r.error(r.at, "invalid escape"),
+    }
+    if c == '\n' { r.breaks.push(to.to_u32()) }
+    let text: str = ""
+    text.push_scalar(c)
+    for at in 0..text.len() {
+        r.s[to] = text.byte(at)
+        to += 1
+    }
+}
+
+priv fn PyReader.read_unicode(mut r: PyReader) -> u32 fails { SweepError } {
+    let unit = r.read_unit()?
+    if unit >= 0xDC00 && unit <= 0xDFFF { fail r.error(r.at, "lone leading surrogate in hex escape") }
+    if unit < 0xD800 || unit > 0xDBFF { return unit }
+    for expected in b"\\u" {
+        if r.at >= r.s.len() { fail r.error(r.at, "EOF while parsing a string") }
+        r.at += 1
+        if r.s[r.at - 1] != expected { fail r.error(r.at, "unexpected end of hex escape") }
+    }
+    let low = r.read_unit()?
+    if low < 0xDC00 || low > 0xDFFF { fail r.error(r.at, "lone leading surrogate in hex escape") }
+    0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+}
+
+priv fn PyReader.read_unit(mut r: PyReader) -> u32 fails { SweepError } {
+    if r.at + 4 > r.s.len() { fail r.error(r.s.len(), "EOF while parsing a string") }
+    let unit: u32 = 0
+    r.at += 4
+    for at in r.at - 4..r.at {
+        let b = r.s[at]
+        let digit: u8 = if b >= '0' && b <= '9' {
+            b - '0'
+        } else if b >= 'a' && b <= 'f' {
+            b - 'a' + 10
+        } else if b >= 'A' && b <= 'F' {
+            b - 'A' + 10
+        } else {
+            fail r.error(r.at, "invalid escape")
+        }
+        unit = unit * 16 + digit.to_u32()
+    }
+    unit
+}
+
+/// Goes into a list or a mapping and answers its node.
+priv fn PyReader.enter(mut r: PyReader, kind: JsonType) -> u64 fails { SweepError } {
+    r.depth -= 1
+    if r.depth == 0 { fail r.error(r.at + 1, "recursion limit exceeded") }
+    r.at += 1
+    r.push(kind, 0)
+    r.nodes.len() - 1
+}
+
+priv fn PyReader.leave(mut r: PyReader, node: u64, count: u64) {
+    r.at += 1
+    r.depth += 1
+    r.nodes[node].word = count
+    r.nodes[node].end = r.nodes.len().to_u32()
+}
+
+priv fn PyReader.read_list(mut r: PyReader) fails { SweepError } {
+    let node = r.enter(.List)?
+    let count: u64 = 0
+    loop {
+        r.skip_blanks()
+        if r.at >= r.s.len() { fail r.error(r.at + 1, "EOF while parsing a list") }
+        if r.s[r.at] == ']' { break }
+        if count > 0 {
+            if r.s[r.at] != ',' { fail r.error(r.at + 1, "expected `,` or `]`") }
+            r.at += 1
+            r.skip_blanks()
+            if r.at >= r.s.len() { fail r.error(r.at + 1, "EOF while parsing a value") }
+            if r.s[r.at] == ']' { fail r.error(r.at + 1, "trailing comma") }
+        }
+        r.read_value()?
+        count += 1
+    }
+    r.leave(node, count)
+}
+
+priv fn PyReader.read_map(mut r: PyReader) fails { SweepError } {
+    let node = r.enter(.Map)?
+    let mark = r.hashes.len()
+    let count: u64 = 0
+    let first = true
+    // The hashes of the keys, once there are many.
+    let seen: Set<u64> = Set.new()
+    loop {
+        r.skip_blanks()
+        if r.at >= r.s.len() { fail r.error(r.at + 1, "EOF while parsing an object") }
+        if r.s[r.at] == '}' { break }
+        if !first {
+            if r.s[r.at] != ',' { fail r.error(r.at + 1, "expected `,` or `}`") }
+            r.at += 1
+            r.skip_blanks()
+            if r.at >= r.s.len() { fail r.error(r.at + 1, "EOF while parsing a value") }
+            if r.s[r.at] == '}' { fail r.error(r.at + 1, "trailing comma") }
+        }
+        first = false
+        if r.s[r.at] != '"' { fail r.error(r.at + 1, "key must be a string") }
+        r.at += 1
+        let key = r.nodes.len()
+        r.read_string()?
+        r.skip_blanks()
+        if r.at >= r.s.len() { fail r.error(r.at + 1, "EOF while parsing an object") }
+        if r.s[r.at] != ':' { fail r.error(r.at + 1, "expected `:`") }
+        r.at += 1
+        let hash = std.hash.xxh64(r.text_of(key), 0)
+        r.read_value()?
+        let known = false
+        if count < FEW_KEYS {
+            for at in mark..r.hashes.len() { known = known || r.hashes[at] == hash }
+            r.hashes.push(hash)
+        } else {
+            if seen.is_empty() { for at in mark..r.hashes.len() { let _ = seen.insert(r.hashes[at]) } }
+            known = !seen.insert(hash)
+        }
+        if known && r.settle_repeat(node, key)? { continue }
+        count += 1
+    }
+    r.hashes.truncate(mark)
+    r.leave(node, count)
+}
+
+priv fn PyReader.text_of(r: PyReader, node: u64) -> [u8] from { r } {
+    let start = r.nodes[node].word >> 32
+    r.s.view_range(start, start + (r.nodes[node].word & 0xFFFF_FFFF))
+}
+
+/// Deals with the last key and value of the mapping at `node` where an entry before them has the same key, and answers whether one has: equal hashes alone do not say so.
+priv fn PyReader.settle_repeat(mut r: PyReader, node: u64, key: u64) -> bool fails { SweepError } {
+    let at = node + 1
+    loop {
+        if at == key { return false }
+        if r.text_of(at) == r.text_of(key) { break }
+        at = r.after(at + 1)
+    }
+    if r.dups == .Refuse {
+        let quoted = ams_kernel.debug_str(std.text.from_utf8_lossy(r.text_of(key)))
+        // The mapping's end counts into the position where it comes next.
+        r.skip_blanks()
+        if r.at < r.s.len() && r.s[r.at] == '}' { r.at += 1 }
+        fail r.error(r.at, "a mapping holds the key $quoted twice")
+    }
+    // The nodes of the last value take the place of those of the first, and the ones between move along.
+    let old = at + 1
+    let between = r.after(old)
+    let moved = r.nodes[old..r.nodes.len()].to_vec()
+    r.nodes.truncate(old)
+    for from in key + 1..old + moved.len() { r.push_moved(moved[from - old], from) }
+    for from in between..key { r.push_moved(moved[from - old], from) }
+    true
+}
+
+priv fn PyReader.after(r: PyReader, node: u64) -> u64 {
+    let held = r.nodes[node]
+    if held.kind == .List || held.kind == .Map { held.end.to_u64() } else { node + 1 }
+}
+
+/// Adds a node that stood at `from`, whose end moves as it does.
+priv fn PyReader.push_moved(mut r: PyReader, held: DocNode, from: u64) {
+    let to = r.nodes.len()
+    let end: u32 = if held.kind == .List || held.kind == .Map { (held.end.to_u64() + to - from).to_u32() } else { 0 }
+    r.nodes.push(DocNode { word: held.word, end, kind: held.kind })
+}

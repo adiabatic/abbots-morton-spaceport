@@ -1,0 +1,79 @@
+// The page scanner: the constructs the pin pages use, and what it refuses.
+namespace ams_sweep
+
+/// What the scanner finds in a page, a line for each part, and the refusal last if there is one.
+priv fn page_parts(html: str) -> Vec<str> {
+    let scan = PageScanner.new(html.clone())
+    let out: Vec<str> = []
+    while true {
+        let part = scan.next() catch {
+            PageFault { line, message } => {
+                out.push("$line: $message")
+                return out
+            },
+        }
+        match part {
+            .Start => {
+                let told = "<${scan.tag}"
+                for attribute in scan.attributes { told.push(if attribute.value is .Some(value) { " ${attribute.name}=$value" } else { " ${attribute.name}" }) }
+                out.push("$told> ${scan.line}")
+            },
+            .End => { out.push("</${scan.tag}>") },
+            .Text => { out.push(repr(scan.text)) },
+            .Finished => { return out },
+        }
+    }
+    out
+}
+
+test "the constructs of the pin pages read, each start tag with its line" {
+    let html = "<!DOCTYPE html>\n<!-- a <span data-expect=\"x\"> note -->\n<style>p < q { }</style><script type=\"module\">if (a < b && c) {}</script>\n<td data-expect=\"·Day\" class='x force-junior' hidden>&#x41;&#66;<span title=\"a &amp; b\">&zwnj;c</span></td><br/>& as in"
+    assert page_parts(html) == [
+        "'\\n'", "'\\n'",
+        "<style> 3", "</style>",
+        "<script type=module> 3", "</script>",
+        "'\\n'",
+        "<td data-expect=·Day class=x force-junior hidden> 4", "'AB'",
+        "<span title=a & b> 4", "'\\u200cc'", "</span>",
+        "</td>",
+        "<br> 4", "</br>",
+        "'& as in'",
+    ]
+}
+
+test "character references decode by name and by number" {
+    let text = "&amp;&lt;&gt;&quot;&apos;&nbsp;&zwnj;&zwj;&ensp;&emsp;&thinsp;&ldquo;&rdquo;&lsquo;&rsquo;&pound;&minus;&ndash;&mdash;&hellip;&#65;&#x42;&#X43;"
+    assert page_parts(text) == [repr("&<>\"'\u{a0}\u{200c}\u{200d}\u{2002}\u{2003}\u{2009}“”‘’£−–—…ABC")]
+}
+
+test "what the scanner does not read is refused with its line" {
+    let unread = "a character reference this scanner does not read:"
+    let stray = "1: a `<` that starts no tag, comment or doctype this scanner reads"
+    let pages: Vec<(str, str)> = [
+        ("a\n&notit; b", "2: $unread &notit;"),
+        ("&amp b", "1: a character reference without its `;`: &amp"),
+        ("&amp", "1: a character reference without its `;`: &amp"),
+        ("&#x110000;", "1: $unread &#x110000;"),
+        ("&#0;", "1: $unread &#0;"),
+        ("&#x80;", "1: $unread &#x80;"),
+        ("&#;", "1: $unread &#;"),
+        ("x\n\n<span data-expect=\"a", "3: an unterminated value of data-expect in the <span> tag"),
+        ("<span\n", "1: an unterminated <span> tag"),
+        ("<span a=b>", "1: the attribute a with a value in no quotes in the <span> tag"),
+        ("<span a=\"1\"b=\"2\">", "1: a malformed <span> tag"),
+        ("<span a=\"1\" a=\"2\">", "1: the attribute a given twice in the <span> tag"),
+        ("<span =\"1\">", "1: a malformed attribute in the <span> tag"),
+        ("</span class=\"x\">", "1: a malformed end tag"),
+        ("</>", "1: a malformed end tag"),
+        ("\n<!-- open", "2: an unterminated comment"),
+        ("<!doctype html", "1: an unterminated doctype"),
+        ("<![CDATA[ x ]]>", stray.clone()),
+        ("<?xml?>", stray.clone()),
+        ("a < b", stray.clone()),
+        ("<script>x", "1: an unterminated <script>"),
+    ]
+    for page in pages {
+        let parts = page_parts(page.0)
+        assert parts[parts.len() - 1] == page.1
+    }
+}

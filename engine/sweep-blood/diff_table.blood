@@ -1,0 +1,221 @@
+// A settlement or join table as the table diff reads it: exactly the form the kernel writes. A comment line names the configuration, a column line follows, and then one row a line, none of them blank, a comment, or the column line again. No line holds a carriage return, and only the last may lack its newline.
+//
+// A slot of a settlement row is `-` or a set, its members separated by single spaces, so a row's key is compared with each slot's members in byte order. No two rows share a key.
+namespace ams_sweep
+
+priv const SETTLEMENT_COMMENT: str = "# settlement table, config "
+priv const SETTLEMENT_COLUMNS: str = "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance"
+priv const JOIN_COMMENT: str = "# join table, config "
+priv const JOIN_COLUMNS: str = "left\tright\tjunction\textension"
+
+/// A row of a table as its key and its value, each a place and a length in the table's text. Two keys are the same where their texts are, and so are two values.
+@derive(Copy)
+pub struct DiffRow {
+    priv key: u64,
+    priv value: u64,
+}
+
+/// A table that has been read.
+pub struct DiffTable {
+    priv text: str,
+    /// The keys that the file does not write with every slot's members in byte order, written so. A key's place counts on from the text's end into it.
+    priv sorted: str,
+    pub rows: Vec<DiffRow>,
+    /// Each row's number plus one, at the hash of its key or in the first free place after it.
+    priv index: Vec<u32>,
+}
+
+/// A table with no rows.
+priv fn DiffTable.empty() -> DiffTable { DiffTable { text: "", sorted: "", rows: [], index: [0] } }
+
+@inline
+priv fn DiffTable.at(t: DiffTable, span: u64) -> view str from { t } {
+    let start = span >> 32
+    let end = start + (span & 0xFFFF_FFFF)
+    let own = t.text.len()
+    if start < own { t.text[start..end] } else { t.sorted[start - own..end - own] }
+}
+
+pub fn DiffTable.key(t: DiffTable, row: u64) -> view str from { t } { t.at(t.rows[row].key) }
+
+pub fn DiffTable.value(t: DiffTable, row: u64) -> view str from { t } { t.at(t.rows[row].value) }
+
+/// The first field of a row's key.
+pub fn DiffTable.lead(t: DiffTable, row: u64) -> view str from { t } {
+    let key = t.key(row)
+    key[0..std.bytes.find_byte(key, 0, key.len(), '\t')]
+}
+
+priv fn span_of(start: u64, end: u64) -> u64 { start << 32 | (end - start) }
+
+/// Refuses a carriage return anywhere in a text, and answers where its last line ends, which may lack its newline.
+priv fn end_of_lines(text: str) -> u64 fails { SweepError } {
+    let length = text.len()
+    if std.bytes.find_byte(text, 0, length, '\r') < length { fail sweep_failure("a line holds a carriage return") }
+    if length > 0 && text.byte(length - 1) == '\n' { length - 1 } else { length }
+}
+
+/// Reads a table: its comment line, which names the configuration, its column line, and its rows, each by `read_row`, which is handed the row's place in the text and says why it is no row.
+priv fn DiffTable.read(move text: str, comment: str, columns: str, config: str, read_row: (mut DiffTable, u64, u64) -> Result<(), SweepError>) -> DiffTable fails { SweepError } {
+    let end = end_of_lines(text)?
+    let t = DiffTable { text: move text, sorted: "", rows: [], index: [] }
+    let first = std.bytes.find_byte(t.text, 0, end, '\n')
+    if t.text[0..first] != "$comment$config" { fail sweep_failure("line 1 is not `$comment$config`") }
+    let second = if first < end { std.bytes.find_byte(t.text, first + 1, end, '\n') } else { end }
+    if first == end || t.text[first + 1..second] != columns { fail sweep_failure("line 2 is not the column line") }
+    let lead: str = columns[0..std.bytes.find_byte(columns, 0, columns.len(), '\t') + 1].clone()
+    let number: u64 = 2
+    let at = second
+    while at < end {
+        number += 1
+        let start = at + 1
+        at = std.bytes.find_byte(t.text, start, end, '\n')
+        if start == at { fail sweep_failure("line $number is blank") }
+        if t.text.byte(start) == '#' { fail sweep_failure("line $number is a comment below the column line") }
+        if t.text[start..at].starts_with(lead) { fail sweep_failure("line $number repeats the column line's first field") }
+        let read = read_row(mut t, start, at)
+        if read is .Err(error) { fail sweep_failure("line $number: ${error.message}") }
+    }
+    t
+}
+
+/// Puts the ends of a row's fields into `ends`, and answers how many fields it has.
+priv fn field_ends(text: str, start: u64, end: u64, mut ends: [u64; 9]) -> u64 {
+    let count: u64 = 0
+    let at = start
+    loop {
+        let to = std.bytes.find_byte(text, at, end, '\t')
+        if count < 9 { ends[count] = to }
+        count += 1
+        if to == end { return count }
+        at = to + 1
+    }
+}
+
+/// Checks a slot, and answers whether its members are in byte order.
+priv fn check_slot(slot: str) -> bool fails { SweepError } {
+    if slot == "-" { return true }
+    let ordered = true
+    let start: u64 = 0
+    let previous: (u64, u64) = (0, 0)
+    loop {
+        let end = std.bytes.find_byte(slot, start, slot.len(), ' ')
+        if end == start { fail sweep_failure("the slot ${ams_kernel.debug_str(slot)} has an empty member") }
+        if start > 0 {
+            let order = std.bytes.cmp(slot[previous.0..previous.1], slot[start..end])
+            if order == .Equal { fail sweep_failure("the slot ${ams_kernel.debug_str(slot)} names ${slot[start..end]} twice") }
+            if order == .Greater { ordered = false }
+        }
+        previous = (start, end)
+        if end == slot.len() { return ordered }
+        start = end + 1
+    }
+}
+
+/// A slot's members in byte order with a space between them.
+priv fn sorted_slot(slot: str) -> str fails { SweepError } {
+    let members = slot.split(" ")
+    members.sort()
+    for at in 1..members.len() {
+        if members[at - 1] == members[at] { fail sweep_failure("the slot ${ams_kernel.debug_str(slot)} names ${members[at]} twice") }
+    }
+    std.text.join(members, " ")
+}
+
+priv fn DiffTable.read_settlement_row(mut t: DiffTable, start: u64, end: u64) fails { SweepError } {
+    let ends: [u64; 9] = [0; 9]
+    let count = field_ends(t.text, start, end, mut ends)
+    if count != 9 { fail sweep_failure("a settlement row has $count fields, not 9") }
+    if ends[0] == start || ends[6] == ends[5] + 1 { fail sweep_failure("a settlement row has an empty input or outcome") }
+    let joint = t.text[ends[6] + 1..ends[7]]
+    if joint != "joint" && joint != "-" { fail sweep_failure("the joint flag is ${ams_kernel.debug_str(joint)}, not joint or -") }
+    let ordered = true
+    for slot in 1..6 {
+        if check_slot(t.text[ends[slot - 1] + 1..ends[slot]])? { continue }
+        // A member named twice is refused before the slots after this one are looked at.
+        let text: str = t.text[ends[slot - 1] + 1..ends[slot]].clone()
+        let _ = sorted_slot(text)?
+        ordered = false
+    }
+    let key = span_of(start, ends[5])
+    if !ordered {
+        let from = t.text.len() + t.sorted.len()
+        t.sorted.push(t.text[start..ends[0]])
+        for slot in 1..6 {
+            t.sorted.push("\t")
+            let text: str = t.text[ends[slot - 1] + 1..ends[slot]].clone()
+            t.sorted.push(sorted_slot(text)?)
+        }
+        key = span_of(from, t.text.len() + t.sorted.len())
+    }
+    t.rows.push(DiffRow { key, value: span_of(ends[5] + 1, end) })
+}
+
+/// Reads an integer as Python's `str` writes one, or none for any other spelling and for one past 64 bits.
+priv fn written_integer(text: str) -> Option<i64> {
+    let digits: str = if text.starts_with("-") { text[1..].clone() } else { text.clone() }
+    if digits.is_empty() || (digits.byte(0) == '0' && text != "0") { return .None }
+    for at in 0..digits.len() { if digits.byte(at) < '0' || digits.byte(at) > '9' { return .None } }
+    let value: Option<i64> = try std.num.parse_i64(text)
+    value
+}
+
+priv fn DiffTable.read_join_row(mut t: DiffTable, start: u64, end: u64) fails { SweepError } {
+    let ends: [u64; 9] = [0; 9]
+    let count = field_ends(t.text, start, end, mut ends)
+    if count != 4 { fail sweep_failure("a join row has $count fields, not 4") }
+    if ends[0] == start || ends[1] == ends[0] + 1 || ends[2] == ends[1] + 1 { fail sweep_failure("a join row has an empty cell or junction") }
+    let extension = t.text[ends[2] + 1..end]
+    if written_integer(extension).is_none() { fail sweep_failure("the extension ${ams_kernel.debug_str(extension)} is not an integer as Python writes one") }
+    t.rows.push(DiffRow { key: span_of(start, ends[1]), value: span_of(ends[1] + 1, end) })
+}
+
+/// Reads one of a configuration's tables from its file's bytes, or an empty one where there is no file.
+priv fn read_table(path: str, move text: Option<str>, config: str, settles: bool) -> DiffTable fails { SweepError } {
+    let .Some(held) = text else { return DiffTable.empty() }
+    let read = if settles {
+        try DiffTable.read(move held, SETTLEMENT_COMMENT, SETTLEMENT_COLUMNS, config) { t, start, end => try t.read_settlement_row(start, end) }
+    } else {
+        try DiffTable.read(move held, JOIN_COMMENT, JOIN_COLUMNS, config) { t, start, end => try t.read_join_row(start, end) }
+    }
+    match move read {
+        .Ok(table) => table,
+        .Err(error) => fail sweep_failure("$path: ${error.message}"),
+    }
+}
+
+/// The place in the index where a key is, or where it would go.
+priv fn DiffTable.place(t: DiffTable, key: str) -> u64 {
+    let mask = t.index.len() - 1
+    let at = std.hash.xxh64(std.bytes.of_str(key), 0) & mask
+    while t.index[at] != 0 && t.key(t.index[at].to_u64() - 1) != key { at = at + 1 & mask }
+    at
+}
+
+/// Makes the index of the rows by their keys, and refuses a key that two rows hold.
+pub fn DiffTable.index_rows(mut t: DiffTable, path: str) fails { SweepError } {
+    let size: u64 = 1
+    while size < t.rows.len() * 2 { size *= 2 }
+    t.index = Vec.filled(size, 0)
+    for row in 0..t.rows.len() {
+        let at = t.place(t.key(row))
+        if t.index[at] != 0 { fail sweep_failure("$path: line ${row + 3} holds the key of line ${t.index[at] + 2}") }
+        t.index[at] = (row + 1).to_u32()
+    }
+}
+
+/// The row with a key.
+pub fn DiffTable.find(t: DiffTable, key: str) -> Option<u64> {
+    let held = t.index[t.place(key)]
+    if held == 0 { .None } else { .Some(held.to_u64() - 1) }
+}
+
+/// Whether two tables hold the same rows, in any order.
+pub fn DiffTable.holds_the_same(t: DiffTable, other: DiffTable) -> bool {
+    if t.rows.len() != other.rows.len() { return false }
+    for row in 0..t.rows.len() {
+        let .Some(at) = other.find(t.key(row)) else { return false }
+        if t.value(row) != other.value(at) { return false }
+    }
+    true
+}

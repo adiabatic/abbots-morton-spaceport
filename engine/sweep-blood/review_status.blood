@@ -1,0 +1,782 @@
+// The review corpus's readiness, `ams-sweep review-status <request>`: whether the corpus of the table diff may be reviewed and accepted. `make verdict-ready` prints it, the review server answers `/status` with it, and the accept refuses while it fails (`engine/review/status.py` writes the request and reads the answer).
+//
+// The caller gives what is Python's or git's to know: the components of the build's inputs as they are now, and which commit last changed the tracked pointer. The rest is read here: the corpus's manifest, the artifact cycle's summary, the pointer and the current snapshot, the verdict store and its orphan documents, and who holds the cycle's pass lock.
+//
+// The answer is one line of JSON, `{"format", "status"}`. A status says whether the corpus is ready, which corpus it is, the rows, each a level, a detail, a remedy and what the row adds, and what the orphan documents hold. The corpus is ready when each row but `blanks` and `diff` is there and none of them fails. A file that is not as its writer writes it fails its row and never stops the check.
+namespace ams_sweep
+
+priv const STATUS_REQUEST_FORMAT: str = "ams-review-status-request/1"
+priv const STATUS_ANSWER_FORMAT: str = "ams-review-status/1"
+
+/// The format of the tracked pointer, which names the accepted snapshot.
+pub const POINTER_FORMAT: str = "ams-review-snapshot-pointer/1"
+
+/// The fields of a request, sorted.
+priv const STATUS_FIELDS: [str; 11] = ["autosave", "build_out", "components", "cycle_summary", "format", "git", "human_ids", "pointer", "repo_root", "review_dir", "snapshot_home"]
+
+/// The components of a corpus's input fingerprint, `fingerprint.TABLE_DIFF_COMPONENTS`. `engine/test_verdict_ready.py` holds the two lists together through the binary's answers.
+priv const TABLE_DIFF_COMPONENTS: [str; 6] = ["snapshot", "tables", "font_inputs", "review_code", "static", "accept_sweep"]
+
+/// The component of the app's copied files, which the cycle refreshes in place. Where it alone is stale, the row warns.
+priv const ASSET_COMPONENT: str = "static"
+
+priv const CORPUS_REMEDY: str = "make artifact-cycle"
+priv const REMAKE_REMEDY: str = "make review-snapshot-remake"
+priv const RETAKE_REMEDY: str = "make review-accept ARGS='--apply --retake'"
+priv const ACCEPT_REMEDY: str = "make review-accept ARGS=--apply"
+priv const COMPONENTS_REMEDY: str = "when the process asking predates a change to fingerprint.TABLE_DIFF_COMPONENTS, start it again; otherwise hold TABLE_DIFF_COMPONENTS in engine/sweep-rs/src/review_status.rs to fingerprint.TABLE_DIFF_COMPONENTS, then make sweep-build"
+
+/// What git says of the tracked pointer: the last commit that changed it, and the digest that the pointer names there.
+pub struct PointerGit {
+    pub commit: Option<str>,
+    pub digest: Option<str>,
+}
+
+/// What `review-status` is asked for.
+priv struct StatusRequest {
+    repo_root: str,
+    review_dir: str,
+    build_out: str,
+    autosave: str,
+    cycle_summary: str,
+    pointer: str,
+    snapshot_home: str,
+    /// The corpus's human units where the caller holds them.
+    human_ids: Option<Vec<str>>,
+    /// A mapping of each component's name to its value now, a string or null. None where the caller could not compute them.
+    components: Option<JsonDoc>,
+    git: PointerGit,
+}
+
+/// Reads a request that is one JSON object with exactly the fields of a sorted list and this format.
+pub fn open_request(text: str, fields: [str], format: str) -> ams_kernel.Json fails { SweepError } {
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("the request is not JSON: $message") }
+    if doc.kind(doc.root) != .Object { fail sweep_failure("the request is not a JSON object") }
+    let keys: Vec<str> = []
+    for at in 0..doc.len(doc.root) { keys.push(doc.key(doc.root, at).to_owned()) }
+    keys.sort()
+    if !keys.view_of().eq(fields) { fail sweep_failure("the request's fields are ${ams_kernel.debug_strs(keys)}, not ${ams_kernel.debug_strs(fields)}") }
+    let given = field_of(doc, doc.root, "format")
+    if doc.kind(given) != .String || doc.text(given) != format { fail sweep_failure("the request is not an $format request") }
+    doc
+}
+
+/// The text of an object's field that must hold one.
+pub fn asked_text(doc: ams_kernel.Json, node: u32, key: str) -> str fails { SweepError } {
+    if doc.field(node, key) is .Some(value) && doc.kind(value) == .String && !doc.text(value).is_empty() { return doc.text(value).to_owned() }
+    fail sweep_failure("`$key` is not a non-empty string")
+}
+
+/// A value that must be a string or null. `what` names it in the refusal, and None stands for one that is missing.
+pub fn asked_opt_text(doc: ams_kernel.Json, value: Option<u32>, what: str) -> Option<str> fails { SweepError } {
+    if value is .Some(node) {
+        if doc.kind(node) == .Null { return .None }
+        if doc.kind(node) == .String { return .Some(doc.text(node).to_owned()) }
+    }
+    fail sweep_failure("`$what` is not a string or null")
+}
+
+/// Refuses a `git` field that is no object of two fields, which [`request_git`] reads.
+pub fn check_git(doc: ams_kernel.Json, git: u32) fails { SweepError } {
+    if doc.kind(git) != .Object { fail sweep_failure("`git` is not a mapping") }
+    if doc.len(git) != 2 { fail sweep_failure("`git` holds other fields than `commit` and `digest`") }
+}
+
+pub fn request_git(doc: ams_kernel.Json, git: u32) -> PointerGit fails { SweepError } {
+    let commit = asked_opt_text(doc, doc.field(git, "commit"), "git.commit")?
+    let digest = asked_opt_text(doc, doc.field(git, "digest"), "git.digest")?
+    PointerGit { commit, digest }
+}
+
+priv fn parse_status_request(text: str) -> StatusRequest fails { SweepError } {
+    let doc = open_request(text, STATUS_FIELDS, STATUS_REQUEST_FORMAT)?
+    let root = doc.root
+    let human_ids: Option<Vec<str>> = .None
+    let ids = field_of(doc, root, "human_ids")
+    match doc.kind(ids) {
+        .Null => {},
+        .Array => {
+            let found: Vec<str> = []
+            for at in 0..doc.len(ids) {
+                let id = doc.item(ids, at)
+                if doc.kind(id) != .String { fail sweep_failure("`human_ids` holds an id that is not a string") }
+                found.push(doc.text(id).to_owned())
+            }
+            human_ids = .Some(sorted_units(move found))
+        },
+        _ => fail sweep_failure("`human_ids` is not a list or null"),
+    }
+    let components: Option<JsonDoc> = .None
+    let given = field_of(doc, root, "components")
+    match doc.kind(given) {
+        .Null => {},
+        .Object => {
+            let held = JsonDoc.new()
+            let _ = held.begin_map()
+            for at in 0..doc.len(given) {
+                let value = asked_opt_text(doc, .Some(doc.value(given, at)), "components")?
+                held.key(doc.key(given, at))
+                let _ = held.add_opt_text(value)
+            }
+            held.end_map()
+            components = .Some(move held)
+        },
+        _ => fail sweep_failure("`components` is not a mapping or null"),
+    }
+    let git = field_of(doc, root, "git")
+    check_git(doc, git)?
+    let repo_root = asked_text(doc, root, "repo_root")?
+    let review_dir = asked_text(doc, root, "review_dir")?
+    let build_out = asked_text(doc, root, "build_out")?
+    let autosave = asked_text(doc, root, "autosave")?
+    let cycle_summary = asked_text(doc, root, "cycle_summary")?
+    let pointer = asked_text(doc, root, "pointer")?
+    let snapshot_home = asked_text(doc, root, "snapshot_home")?
+    StatusRequest { repo_root, review_dir, build_out, autosave, cycle_summary, pointer, snapshot_home, human_ids, components, git: request_git(doc, git)? }
+}
+
+/// The units of a list in order, each once.
+pub fn sorted_units(move units: Vec<str>) -> Vec<str> {
+    units.sort()
+    units.dedup()
+    units
+}
+
+/// A count with commas between its thousands.
+pub fn thousands(count: i64) -> str {
+    let digits = "${count.unsigned_abs()}"
+    let out: str = ""
+    if count < 0 { out.push("-") }
+    for at in 0..digits.len() {
+        if at > 0 && (digits.len() - at) % 3 == 0 { out.push(",") }
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+
+/// A length with commas between its thousands.
+pub fn grouped(count: u64) -> str { thousands(count.to_i64()) }
+
+/// The rows of a status, written as they are found.
+priv struct StatusRows {
+    doc: JsonDoc,
+    /// How many of the rows that can block did not fail.
+    passed: u64,
+}
+
+/// How many rows must pass for the corpus to be ready: `corpus`, `freshness`, `gates`, `snapshot` and `verdict_store`.
+priv const BLOCKING_ROWS: u64 = 5
+
+/// Begins a row, to which the caller may add more fields before it ends the mapping.
+priv fn StatusRows.begin(mut rows: StatusRows, name: str, level: str, detail: str, remedy: Option<str>) {
+    rows.doc.key(name)
+    let _ = rows.doc.begin_map()
+    rows.doc.key("level")
+    let _ = rows.doc.add_text(level)
+    rows.doc.key("detail")
+    let _ = rows.doc.add_text(detail)
+    rows.doc.key("remedy")
+    let _ = rows.doc.add_opt_text(remedy)
+}
+
+/// Writes a row that can block the corpus and has no more fields.
+priv fn StatusRows.add(mut rows: StatusRows, name: str, level: str, detail: str, remedy: Option<str>) {
+    rows.begin(name, level, detail, remedy)
+    rows.doc.end_map()
+    if level != "fail" { rows.passed += 1 }
+}
+
+/// The JSON object a file holds, or None when it does not read as one.
+priv fn read_object(path: str) -> Option<JsonDoc> needs { Posix, std.sys.Fs } {
+    let raw = read_file_whole(path) catch { std.os.Errno { .. } => { return .None } }
+    let doc = parse_py(move raw, .LastWins) catch { SweepError { .. } => { return .None } }
+    if doc.is_map(0) { .Some(doc) } else { .None }
+}
+
+/// The value a chain of keys leads to.
+pub fn JsonDoc.reach(doc: JsonDoc, keys: [str]) -> Option<u32> {
+    let node: u32 = 0
+    for key in keys { node = doc.get(node, key) ?? { return .None } }
+    .Some(node)
+}
+
+/// The text a chain of keys leads to.
+pub fn JsonDoc.text_at(doc: JsonDoc, keys: [str]) -> Option<str> {
+    let .Some(node) = doc.reach(keys) else { return .None }
+    if doc.is_text(node) { .Some(doc.text(node).to_owned()) } else { .None }
+}
+
+/// Whether Python's `==` holds between two values that `dict.get` gave, a missing one being `None`.
+priv fn is_same_value(left: JsonDoc, a: Option<u32>, right: JsonDoc, b: Option<u32>) -> bool {
+    match (a, b) {
+        (.Some(one), .Some(other)) => py_eq(left, one, right, other),
+        (.Some(one), .None) => left.kind(one) == .Null,
+        (.None, .Some(other)) => right.kind(other) == .Null,
+        (.None, .None) => true,
+    }
+}
+
+/// The human units of a manifest in order, or why it does not list them as a corpus build does: strings that each begin with `u-`, each once.
+priv fn manifest_units(manifest: JsonDoc) -> Result<Vec<str>, str> {
+    let ids = manifest.get(0, "human_unit_ids") ?? 0
+    if !manifest.is_list(ids) { return .Err("its `human_unit_ids` is not a list") }
+    let found: Vec<str> = []
+    let end = manifest.after(ids)
+    let at = manifest.first(ids)
+    while at < end {
+        if !manifest.is_text(at) || !manifest.text(at).starts_with("u-") { return .Err("its `human_unit_ids` holds an id that is not a `u-` string") }
+        found.push(manifest.text(at).to_owned())
+        at = manifest.after(at)
+    }
+    let count = found.len()
+    let units = sorted_units(move found)
+    if units.len() != count { return .Err("its `human_unit_ids` names a unit twice") }
+    .Ok(move units)
+}
+
+/// Why a manifest is not in the form a corpus build writes, or None. Such a manifest would otherwise pass every other row that it is read by.
+priv fn manifest_flaw(manifest: JsonDoc) -> Option<str> {
+    if manifest.text_at(["generated_at"]).is_none() { return .Some("its `generated_at` is not a string") }
+    let units = manifest.reach(["totals", "units"])
+    if !(units is .Some(node) && manifest.kind(node) == .Int) { return .Some("its `totals.units` is not an integer") }
+    if manifest_units(manifest) is .Err(why) { .Some(why.clone()) } else { .None }
+}
+
+priv fn StatusRows.corpus(mut rows: StatusRows, manifest: Option<JsonDoc>, path: str) {
+    let .Some(found) = manifest else {
+        rows.add("corpus", "fail", "The review corpus has no readable manifest.json.", .Some(CORPUS_REMEDY))
+        return
+    }
+    if manifest_flaw(found) is .Some(why) {
+        rows.add("corpus", "fail", "The review corpus manifest $path is not in the form a corpus build writes: $why.", .Some(CORPUS_REMEDY))
+    } else {
+        rows.add("corpus", "ok", "The review corpus manifest is present and readable.", .None)
+    }
+}
+
+/// Whether a path leads to a file, through links.
+pub fn leads_to_a_file(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == .File } catch { std.sys.IoError { .. } => false } }
+
+/// Whether a mapping's value may be read as an empty list: one that is missing or that Python reads as false.
+priv fn is_no_list(doc: JsonDoc, value: Option<u32>) -> bool { if value is .Some(node) { !doc.is_list(node) && doc.falsy(node) } else { true } }
+
+/// The shards that the manifest's classes list and that are no files under the corpus, or None for classes or shards that are not as a corpus build writes them.
+priv fn missing_shards(review_dir: str, manifest: JsonDoc) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let missing: Vec<str> = []
+    let classes = manifest.get(0, "classes")
+    if is_no_list(manifest, classes) { return .Some(missing) }
+    let list = classes ?? 0
+    if !manifest.is_list(list) { return .None }
+    let end = manifest.after(list)
+    let next = manifest.first(list)
+    while next < end {
+        let class = next
+        next = manifest.after(class)
+        if !manifest.is_map(class) { return .None }
+        let shards = manifest.get(class, "shards")
+        if is_no_list(manifest, shards) { continue }
+        let parts = shards ?? 0
+        if !manifest.is_list(parts) { return .None }
+        // The items of a list of strings are next to each other.
+        for part in parts + 1..manifest.after(parts) {
+            if !manifest.is_text(part) { return .None }
+            let shard = manifest.text(part).to_owned()
+            if !leads_to_a_file(path_in(review_dir, shard)) { missing.push(move shard) }
+        }
+    }
+    .Some(missing)
+}
+
+/// How a component compares.
+@derive(Copy, Eq)
+priv enum ComponentState { Unknown, Fresh, Stale }
+
+priv fn ComponentState.word(state: ComponentState) -> str { match state { .Unknown => "unknown", .Fresh => "fresh", .Stale => "stale" } }
+
+/// The names a mapping of components holds that this check does not compare, and those that it compares and the mapping lacks. A component that only one side knows is never passed over.
+priv fn unshared_components(doc: JsonDoc, node: u32) -> (Vec<str>, Vec<str>) {
+    let named: Vec<str> = []
+    let end = doc.after(node)
+    let at = doc.first(node)
+    while at < end {
+        let known = false
+        for name in TABLE_DIFF_COMPONENTS { known = known || doc.is(at, name) }
+        if !known { named.push(doc.text(at).to_owned()) }
+        at = doc.after(at + 1)
+    }
+    let lacked: Vec<str> = []
+    for name in TABLE_DIFF_COMPONENTS { if doc.get(node, name).is_none() { lacked.push(name.clone()) } }
+    (move named, move lacked)
+}
+
+/// What the freshness row says.
+priv struct Freshness {
+    level: str,
+    detail: str,
+    remedy: Option<str>,
+    states: [ComponentState; 6],
+}
+
+priv fn StatusRows.freshness(mut rows: StatusRows, manifest: JsonDoc, request: StatusRequest, remedy: str) needs { Posix, std.sys.Fs } {
+    let found = judge_freshness(manifest, request, remedy)
+    rows.begin("freshness", found.level, found.detail, found.remedy)
+    rows.doc.key("components")
+    let _ = rows.doc.begin_map()
+    for at in 0..TABLE_DIFF_COMPONENTS.len() {
+        rows.doc.key(TABLE_DIFF_COMPONENTS[at])
+        let _ = rows.doc.add_text(found.states[at].word())
+    }
+    rows.doc.end_map()
+    rows.doc.end_map()
+    if found.level != "fail" { rows.passed += 1 }
+}
+
+priv fn unfresh(detail: str, remedy: str, states: [ComponentState; 6]) -> Freshness { Freshness { level: "fail", detail: detail.clone(), remedy: .Some(remedy.clone()), states } }
+
+/// Compares the inputs the corpus was built from with the inputs as they are now, its font with the built one, and its shards with the disk.
+priv fn judge_freshness(manifest: JsonDoc, request: StatusRequest, remedy: str) -> Freshness needs { Posix, std.sys.Fs } {
+    let states: [ComponentState; 6] = [ComponentState.Unknown; 6]
+    let recorded = manifest.get(0, "inputs_fingerprint") ?? 0
+    if recorded == 0 || !manifest.is_map(recorded) { return unfresh("The corpus manifest records no input fingerprint, so its freshness cannot be verified.", remedy, states) }
+    let .Some(current) = request.components else { return unfresh("The current build inputs could not be recomputed, so the corpus freshness is unknown.", remedy, states) }
+    let (named, lacked) = unshared_components(current, 0)
+    if !named.is_empty() || !lacked.is_empty() {
+        let why = if lacked.is_empty() {
+            "name ${std.text.join(named, ", ")}, which this check does not compare"
+        } else if named.is_empty() {
+            "lack ${std.text.join(lacked, ", ")}, which this check compares"
+        } else {
+            "name ${std.text.join(named, ", ")}, which this check does not compare, and lack ${std.text.join(lacked, ", ")}, which it compares"
+        }
+        return unfresh("The corpus freshness cannot be checked: the current build inputs $why.", COMPONENTS_REMEDY, states)
+    }
+    let (recorded_only, _) = unshared_components(manifest, recorded)
+    if !recorded_only.is_empty() { return unfresh("The corpus manifest records components this check does not compare: ${std.text.join(recorded_only, ", ")}.", remedy, states) }
+    let unverified: Vec<str> = []
+    let stale: Vec<str> = []
+    let assets_fresh = true
+    for at in 0..TABLE_DIFF_COMPONENTS.len() {
+        let name = TABLE_DIFF_COMPONENTS[at]
+        let was = manifest.get(recorded, name)
+        let is_recorded = was is .Some(node) && manifest.kind(node) != .Null
+        // A corpus built with no snapshot is fresh while there is none.
+        states[at] = if is_same_value(manifest, was, current, current.get(0, name)) && (is_recorded || name == "snapshot") { .Fresh } else if is_recorded { .Stale } else { .Unknown }
+        if states[at] == .Fresh { continue }
+        if name == ASSET_COMPONENT {
+            assets_fresh = false
+            continue
+        }
+        unverified.push(name.clone())
+        if states[at] == .Stale { stale.push(name.clone()) }
+    }
+    if !unverified.is_empty() {
+        let detail = if stale.is_empty() { "These components cannot be verified until the next build records them: ${std.text.join(unverified, ", ")}." } else { "The build inputs changed since the corpus was generated: ${std.text.join(stale, ", ")}." }
+        if stale.contains("accept_sweep") {
+            let no_finds = ams_kernel.sha256_hex(b"ams-review-accept-sweep: no finds")
+            detail.push(if current.text_at(["accept_sweep"]) == .Some(no_finds) { " The corpus was built with an accept-sweep record that no longer applies." } else { " The accept's sweep found changes this corpus does not show, which a corpus build adds." })
+        }
+        return unfresh(detail, remedy, states)
+    }
+    // The components do not hash the built font.
+    let shown = manifest.text_at(["fonts", "after", "sha256"])
+    let built: Option<str> = .None
+    let read = try read_file_whole(path_in(request.build_out, "Senior-Regular.otf"))
+    if read is .Ok(bytes) { built = .Some(ams_kernel.sha256_hex(bytes)) }
+    if shown.is_none() || built != shown {
+        return unfresh("The corpus's after font is not the built font on disk: engine/out/build/Senior-Regular.otf is missing or has moved on since this corpus was built, so the review app is serving last build's font.", remedy, states)
+    }
+    let missing = missing_shards(request.review_dir, manifest) ?? ["the manifest's classes"]
+    if !missing.is_empty() {
+        return unfresh("These shards the manifest lists are missing: ${std.text.join(missing, ", ")}. The build writes the manifest after its shards, so this corpus is not the one a build left.", remedy, states)
+    }
+    if !assets_fresh {
+        return Freshness { level: "warn", detail: "Only the review UI assets changed since the corpus was generated; the units are unchanged, and the cycle refreshes the served copy in place.", remedy: .Some(remedy.clone()), states }
+    }
+    Freshness { level: "ok", detail: "The corpus reflects the current build inputs.", remedy: .None, states }
+}
+
+/// Whether a value of a mapping is null or of a kind.
+priv fn is_null_or(doc: JsonDoc, value: Option<u32>, kind: JsonType) -> bool { value is .Some(node) && (doc.kind(node) == .Null || doc.kind(node) == kind) }
+
+/// Why a cycle's summary is not as the cycle writes it, as far as the gates row reads it, or None.
+priv fn summary_flaw(summary: JsonDoc) -> Option<str> {
+    if summary.text_at(["format"]) != .Some("ams-cycle-summary/1") { return .Some("its `format` is not ams-cycle-summary/1") }
+    if summary.text_at(["finished_at"]).is_none() || summary.text_at(["exit"]).is_none() { return .Some("its `finished_at` or `exit` is not a string") }
+    let corpus = summary.get(0, "corpus") ?? 0
+    if corpus == 0 || !summary.is_map(corpus) || !is_null_or(summary, summary.get(corpus, "generated_at"), .Text) || !is_null_or(summary, summary.get(corpus, "inputs_fingerprint"), .Map) {
+        return .Some("its `corpus` is not a mapping of a `generated_at` and an `inputs_fingerprint`")
+    }
+    let gates = summary.get(0, "gates") ?? 0
+    if gates == 0 || !summary.is_map(gates) { return .Some("its `gates` is not a mapping") }
+    let end = summary.after(gates)
+    let at = summary.first(gates)
+    while at < end {
+        let entry = at + 1
+        at = summary.after(entry)
+        let status = summary.get(entry, "status")
+        let green = summary.get(entry, "green")
+        let shaped = status is .Some(text) && summary.is_text(text) && is_null_or(summary, summary.get(entry, "skip"), .Text)
+        if !(shaped && green is .Some(flag) && (summary.kind(flag) == .True || summary.kind(flag) == .False)) {
+            return .Some("a gate's entry is not a `status` string, a `green` boolean and a `skip` string or null")
+        }
+    }
+    .None
+}
+
+/// A gate that is not green.
+priv struct OpenGate {
+    name: str,
+    status: str,
+    /// Why it was skipped, or empty.
+    skip: str,
+}
+
+/// The names of the gates that `keep` holds of, joined by commas.
+priv fn gate_names(gates: Vec<OpenGate>, keep: OpenGate -> bool from { keep }) -> str {
+    let names: Vec<str> = []
+    for gate in gates { if keep(gate) { names.push(gate.name.clone()) } }
+    std.text.join(names, ", ")
+}
+
+/// Whether a gate was not run in a way that leaves what it checks unknown. The status alone does not tell why a gate was skipped.
+priv fn OpenGate.is_unverified(gate: OpenGate) -> bool { gate.skip != "proved" && (!gate.skip.is_empty() || gate.status.starts_with("skipped") || gate.status.starts_with("not run")) }
+
+/// The gates of a summary that are not green, by name.
+priv fn open_gates(summary: JsonDoc) -> Vec<OpenGate> {
+    let open: Vec<OpenGate> = []
+    let gates = summary.get(0, "gates") ?? 0
+    let end = summary.after(gates)
+    let at = summary.first(gates)
+    while at < end {
+        let entry = at + 1
+        if summary.kind(summary.get(entry, "green") ?? 0) != .True {
+            let skip = summary.get(entry, "skip") ?? 0
+            open.push(OpenGate { name: summary.text(at).to_owned(), status: summary.text(summary.get(entry, "status") ?? 0).to_owned(), skip: if summary.is_text(skip) { summary.text(skip).to_owned() } else { "" } })
+        }
+        at = summary.after(entry)
+    }
+    open.sort_by() { a, b => a.name.cmp(b.name) }
+    open
+}
+
+priv fn StatusRows.gates(mut rows: StatusRows, summary: Option<JsonDoc>, path: str, manifest: JsonDoc, remedy: str) {
+    let .Some(found) = summary else {
+        rows.add("gates", "fail", "There is no recorded artifact cycle for this corpus.", .Some(remedy.clone()))
+        return
+    }
+    let detail = judge_gates(found, path, manifest)
+    match detail {
+        .Ok(text) => rows.add("gates", "ok", text, .None),
+        .Err(text) => rows.add("gates", "fail", text, .Some(remedy.clone())),
+    }
+}
+
+/// What the gates row says of a summary: what passes, or what fails.
+priv fn judge_gates(summary: JsonDoc, path: str, manifest: JsonDoc) -> Result<str, str> {
+    if summary_flaw(summary) is .Some(why) { return .Err("The cycle summary $path is not in the form the artifact cycle writes ($why), so the gates it records cannot be read.") }
+    if !is_same_value(summary, summary.reach(["corpus", "generated_at"]), manifest, manifest.get(0, "generated_at")) || !is_same_value(summary, summary.reach(["corpus", "inputs_fingerprint"]), manifest, manifest.get(0, "inputs_fingerprint")) {
+        return .Err("The recorded cycle is for a different corpus than the one being served.")
+    }
+    let open = open_gates(summary)
+    let ended = summary.text_at(["exit"]) ?? ""
+    if ended == "interrupted" || ended == "failed" {
+        let failed = gate_names(open) { gate => gate.skip.is_empty() }
+        return .Err(if failed.is_empty() { "The last artifact cycle $ended." } else { "The last artifact cycle $ended with failing gates: $failed." })
+    }
+    let finished = summary.text_at(["finished_at"]) ?? ""
+    if open.is_empty() { return .Ok("The last artifact cycle finished green at $finished.") }
+    let failing = gate_names(open) { gate => gate.skip != "proved" && !gate.is_unverified() }
+    if !failing.is_empty() { return .Err("The last artifact cycle has failing gates: $failing.") }
+    let unverified = gate_names(open) { gate => gate.is_unverified() }
+    if !unverified.is_empty() { return .Err("The last artifact cycle left gates unverified: $unverified.") }
+    .Ok("The last artifact cycle finished green at $finished; every gate it skipped was already proved on this exact content.")
+}
+
+/// Whether a text is a SHA-256 in lowercase hexadecimal.
+priv fn is_digest(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for at in 0..64 {
+        let b = text.byte(at)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// The tracked pointer's record, or None when there is no file.
+priv fn read_pointer(path: str) -> Option<JsonDoc> needs { Posix, std.sys.Fs } fails { SweepError } {
+    let read = try read_file_whole(path)
+    let raw = match move read {
+        .Ok(raw) => raw,
+        .Err(error) => {
+            if error.code == std.os.ENOENT { return .None }
+            fail sweep_failure("$path does not read: ${errno_text(error)}")
+        },
+    }
+    if !std.bytes.is_valid_utf8(raw) { fail sweep_failure("$path does not read: it is not UTF-8") }
+    let record = parse_py(move raw, .LastWins) catch { SweepError { message } => fail sweep_failure("$path does not read: $message") }
+    if record.text_at(["format"]) != .Some(POINTER_FORMAT) { fail sweep_failure("$path is not an $POINTER_FORMAT record") }
+    if !is_digest(record.text_at(["digest"]) ?? "") { fail sweep_failure("$path names no snapshot digest") }
+    .Some(record)
+}
+
+/// What the snapshot row says when it fails, and what mends it.
+priv struct SnapshotFlaw {
+    detail: str,
+    remedy: str,
+}
+
+/// The accepted snapshot against the pointer: what the row says when they agree.
+priv fn judge_snapshot(pointer_path: str, home: str) -> str needs { Posix, std.sys.Fs } fails { SnapshotFlaw } {
+    let read = read_pointer(pointer_path) catch { SweepError { message } => fail SnapshotFlaw { detail: "$message, so no snapshot is the accepted one.", remedy: RETAKE_REMEDY } }
+    let .Some(pointer) = read else { fail SnapshotFlaw { detail: "${path_name(pointer_path) ?? ""} is missing, so no snapshot is the accepted one.", remedy: RETAKE_REMEDY } }
+    let digest = pointer.text_at(["digest"]) ?? ""
+    let short = digest[0..12].clone()
+    if pointer.text_at(["snapshot_format"]) != .Some(SNAPSHOT_FORMAT) {
+        let named = "None"
+        if pointer.get(0, "snapshot_format") is .Some(node) { named = if pointer.is_text(node) { repr(pointer.text(node)) } else { pointer.py_str(node) } }
+        fail SnapshotFlaw { detail: "The pointer names an $named snapshot, and this checkout reads only $SNAPSHOT_FORMAT.", remedy: RETAKE_REMEDY }
+    }
+    let current = current_snapshot(home) catch { SweepError { message } => fail SnapshotFlaw { detail: "$message.", remedy: "point ${path_in(home, "current")} at a snapshot directory or delete it" } }
+    let directory = match current {
+        .Dangling { name } => fail SnapshotFlaw { detail: "The current snapshot, $name, is gone from this machine; the pointer names $short.", remedy: REMAKE_REMEDY },
+        .Missing => fail SnapshotFlaw { detail: "No snapshot is current on this machine; the pointer names $short.", remedy: REMAKE_REMEDY },
+        .Snapshot { directory } => directory.clone(),
+    }
+    let found = load_snapshot(directory) catch { SweepError { message } => fail SnapshotFlaw { detail: "The current snapshot does not read: $message.", remedy: REMAKE_REMEDY } }
+    if found.digest() != digest { fail SnapshotFlaw { detail: "The current snapshot, ${found.digest()[0..12]}, is not the accepted one the pointer names, $short.", remedy: REMAKE_REMEDY } }
+    "The current snapshot is the accepted one the pointer names, $short, taken at ${found.taken_at() ?? "None"}."
+}
+
+priv fn StatusRows.snapshot(mut rows: StatusRows, pointer: str, home: str) needs { Posix, std.sys.Fs } {
+    let judged = try judge_snapshot(pointer, home)
+    match judged {
+        .Ok(detail) => rows.add("snapshot", "ok", detail, .None),
+        .Err(flaw) => rows.add("snapshot", "fail", flaw.detail, .Some(flaw.remedy)),
+    }
+}
+
+/// What the corpus's changes are since: the first twelve digits of the commit that the snapshot stands for, as git tells it or else as the manifest does. While neither names one, as before the accept that took it is committed, it is when the snapshot was taken, and `no snapshot` for a corpus built with none.
+pub fn baseline_since(manifest: JsonDoc, git: PointerGit) -> str {
+    let baseline = manifest.get(0, "baseline") ?? 0
+    let present = if baseline == 0 { Option<u32>.None } else { manifest.get(baseline, "present") }
+    if !(present is .Some(flag) && !manifest.falsy(flag)) { return "no snapshot" }
+    let commit = if git.commit.is_some() && git.digest.is_some() && manifest.text_at(["baseline", "digest"]) == git.digest { git.commit.clone() ?? "" } else { manifest.text_at(["baseline", "commit"]) ?? "" }
+    if !commit.is_empty() {
+        let end: u64 = 0
+        let taken: u64 = 0
+        while end < commit.len() && taken < 12 {
+            end += std.text.decode_char(commit, end).len
+            taken += 1
+        }
+        return commit[0..end].clone()
+    }
+    "the snapshot taken at ${if manifest.get(baseline, "taken_at") is .Some(at) { manifest.py_str(at) } else { "None" }}"
+}
+
+/// Writes the store's row, and answers the store when it is there and on the served corpus.
+priv fn StatusRows.verdict_store(mut rows: StatusRows, autosave: str, manifest: JsonDoc, remedy: str) -> Option<VerdictStore> needs { Posix, std.sys.Fs } {
+    let row = "verdict_store"
+    let name = "The store ${path_name(autosave) ?? ""}"
+    let read = read_store(autosave, name) catch {
+        StoreRefusal { malformed, message } => {
+            let refusal = StoreRefusal { malformed, message: message.clone() }
+            let view = refusal.server_view(read_file_whole(autosave) ?? [], name)
+            let server = view.clause()
+            let detail = match view {
+                .Refuses(record) => "$record, so $server, and a pass refuses to land over it.",
+                .NoStore => "$message, so $server, a pass refuses to land over it, and the accept refuses to empty it.",
+                .OutOfShape => "$message. ${capitalized(server)}, but a pass refuses to land over it and the accept to empty it until it is in the shape the writers write.",
+                .Unknown => "$message, so a pass refuses to land over it and the accept to empty it; $server.",
+            }
+            rows.add(row, "fail", detail, .Some("${view.mend()}."))
+            return .None
+        },
+        SweepError { message } => {
+            rows.add(row, "fail", "$name does not read ($message), so whether it holds verdicts for this corpus is unknown.", .Some("Make the store readable to this process; it may hold verdicts, so mend it rather than move it aside."))
+            return .None
+        },
+    }
+    let .Some(store) = move read else {
+        rows.add(row, "warn", "There is no autosave yet, so no in-progress verdicts are loaded.", .None)
+        return .None
+    }
+    if manifest.text_at(["generated_at"]) != .Some(store.stamp.clone()) {
+        rows.add(row, "fail", "The autosave is stamped for a different corpus (${store.stamp}) than the one being served.", .Some(remedy.clone()))
+        return .None
+    }
+    let effective: u64 = 0
+    for record in store.records { if !store.is_skip(record) { effective += 1 } }
+    rows.add(row, "ok", "The autosave is aligned with this corpus and holds ${grouped(effective)} effective verdicts.", .None)
+    .Some(move store)
+}
+
+/// How the human units of the corpus stand.
+@derive(Copy)
+priv struct Standings {
+    /// Units with no verdict but a skip.
+    blank: u64,
+    /// Units rejected, or found wrong on both sides.
+    rejected: u64,
+}
+
+priv fn standings_of(store: Option<VerdictStore>, human: [str]) -> Standings {
+    let .Some(held) = store else { return Standings { blank: human.len(), rejected: 0 } }
+    let found = Standings { blank: 0, rejected: 0 }
+    for unit in human {
+        let record = held.record_of(unit)
+        if record is .Some(known) && !held.is_skip(known) {
+            let verdict = held.text(known.verdict)
+            if verdict == "reject" || verdict == "neither" { found.rejected += 1 }
+        } else {
+            found.blank += 1
+        }
+    }
+    found
+}
+
+/// Writes the row of the units that have no verdict yet. It has no remedy and never fails.
+priv fn StatusRows.blanks(mut rows: StatusRows, has_store: bool, human: Option<Vec<str>>, standings: Standings) {
+    let counted = has_store && human.is_some()
+    rows.doc.key("blanks")
+    let _ = rows.doc.begin_map()
+    rows.doc.key("level")
+    let _ = rows.doc.add_text("ok")
+    rows.doc.key("detail")
+    let _ = rows.doc.add_text(if counted { "${grouped(standings.blank)} blanks remaining." } else if has_store { "The corpus manifest's human unit ids could not be read, so the blank count is unavailable." } else { "The blank count needs an autosave aligned with this corpus." })
+    rows.doc.key("count")
+    let _ = if counted { rows.doc.add_count(standings.blank) } else { rows.doc.add_null() }
+    rows.doc.end_map()
+}
+
+/// Writes the row of the changes that are not accepted yet: how many there are, who has to look at them, and what they are since. It never fails, and warns once nothing stands between them and the accept.
+priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, standings: Standings, git: PointerGit) {
+    let total: i64 = 0
+    if manifest.reach(["totals", "units"]) is .Some(units) { total = manifest.as_int(units) ?? 0 }
+    // The units of the classes that take no verdict.
+    let exempt: i64 = 0
+    let classes = manifest.get(0, "classes") ?? 0
+    if manifest.is_list(classes) {
+        let end = manifest.after(classes)
+        let class = manifest.first(classes)
+        while class < end {
+            if manifest.get(class, "no_verdict") is .Some(flag) && manifest.kind(flag) == .True && manifest.get(class, "unit_count") is .Some(units) { exempt += manifest.as_int(units) ?? 0 }
+            class = manifest.after(class)
+        }
+    }
+    let machine = std.num.max(total - human.to_i64() - exempt, 0)
+    let since = baseline_since(manifest, git)
+    let detail = "${thousands(total)} unaccepted change${if total == 1 { "" } else { "s" }} since $since: ${grouped(human)} need a verdict (${grouped(standings.blank)} blank, ${grouped(standings.rejected)} rejected), ${thousands(machine)} machine-approved, ${thousands(exempt)} need none."
+    let unshown: u64 = 0
+    if manifest.reach(["font_changes", "unshown"]) is .Some(list) && manifest.is_list(list) { unshown = manifest.len(list) }
+    if unshown > 0 { detail.push(" ${if unshown == 1 { "1 difference" } else { "${grouped(unshown)} differences" }} between the fonts that no unit shows, which `make review-accept` lists.") }
+    let due = total > 0 && standings.blank == 0 && standings.rejected == 0
+    rows.begin("diff", if due { "warn" } else { "ok" }, detail, if due { .Some(ACCEPT_REMEDY) } else { .None })
+    rows.doc.key("count")
+    let _ = rows.doc.add_int(total)
+    rows.doc.key("human")
+    let _ = rows.doc.add_count(human)
+    rows.doc.key("blank")
+    let _ = rows.doc.add_count(standings.blank)
+    rows.doc.key("rejected")
+    let _ = rows.doc.add_count(standings.rejected)
+    rows.doc.key("machine")
+    let _ = rows.doc.add_int(machine)
+    rows.doc.key("none")
+    let _ = rows.doc.add_int(exempt)
+    rows.doc.key("since")
+    let _ = rows.doc.add_text(since)
+    rows.doc.end_map()
+}
+
+/// A file's path from the repo root, with the links of both resolved, or its own path when it is not under the root.
+priv fn path_from(repo_root: str, path: str) -> str needs { std.sys.Fs } {
+    let (whole, root) = try { (std.path.resolve(path)?, std.path.resolve(repo_root)?) } catch { std.sys.IoError { .. } => { return path.clone() } }
+    let under = if root == "/" { root } else { "$root/" }
+    if whole.starts_with(under) { whole[under.len()..whole.len()].clone() } else { path.clone() }
+}
+
+/// Writes a value of the manifest, or null where it has none.
+priv fn push_manifest_value(mut pen: JsonPen, manifest: JsonDoc, key: str) {
+    pen.key(key)
+    if manifest.get(0, key) is .Some(node) { pen.value(manifest, node) } else { pen.null() }
+}
+
+/// The answer's line.
+priv fn status_answer(request: StatusRequest) -> str needs { Posix, std.sys.Fs } {
+    let manifest_path = path_in(request.review_dir, "manifest.json")
+    let found = read_object(manifest_path)
+    // A manifest that does not read has no field.
+    let empty = JsonDoc.new()
+    let _ = empty.begin_map()
+    empty.end_map()
+    let manifest = if found is .Some(read) { read } else { empty }
+    let remedy = CORPUS_REMEDY.clone()
+    if lock_holder(path_in(request.repo_root, "var/cycle/pass.lock")) is .Some(pid) { remedy = "wait for the running pass (pid $pid) to finish" }
+    let human = request.human_ids.clone()
+    if human.is_none() && found.is_some() && manifest_units(manifest) is .Ok(units) { human = .Some(units.clone()) }
+    let rows = StatusRows { doc: JsonDoc.new(), passed: 0 }
+    let _ = rows.doc.begin_map()
+    rows.corpus(found, manifest_path)
+    if found.is_some() { rows.freshness(manifest, request, remedy) }
+    rows.gates(read_object(request.cycle_summary), request.cycle_summary, manifest, remedy)
+    rows.snapshot(request.pointer, request.snapshot_home)
+    let store = rows.verdict_store(request.autosave, manifest, remedy)
+    let units: Vec<str> = human.clone() ?? []
+    let standings = standings_of(store, units)
+    rows.blanks(store.is_some(), human, standings)
+    if found.is_some() { rows.diff(manifest, units.len(), standings, request.git) }
+    rows.doc.end_map()
+
+    let pen = JsonPen.new(dumps_form(true, .None))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(STATUS_ANSWER_FORMAT)
+    pen.key("status")
+    pen.begin_map()
+    pen.key("ready")
+    pen.bool(rows.passed == BLOCKING_ROWS)
+    pen.key("corpus")
+    pen.begin_map()
+    pen.key("dir")
+    pen.text(request.review_dir)
+    for key in ["generated_at", "repo_head", "mode"] { push_manifest_value(mut pen, manifest, key) }
+    pen.end_map()
+    pen.key("checks")
+    pen.value(rows.doc, 0)
+    let kept = summarize_orphans(orphans_dir_for(request.autosave))
+    let names = ["orphans", "conflicts"]
+    for reason in 0..kept.len() {
+        pen.key(names[reason])
+        pen.begin_map()
+        pen.key("count")
+        pen.count(kept[reason].count)
+        pen.key("newest_at")
+        pen.opt_text(kept[reason].newest_at)
+        pen.key("file")
+        if kept[reason].file is .Some(file) { pen.text(path_from(request.repo_root, file)) } else { pen.null() }
+        pen.key("recent")
+        pen.begin_list()
+        for told in kept[reason].recent {
+            pen.begin_list()
+            pen.text(told.0)
+            pen.count(told.1)
+            pen.end_list()
+        }
+        pen.end_list()
+        pen.end_map()
+    }
+    pen.end_map()
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+/// Runs `review-status` over a request, a file or `-` for standard input.
+pub fn review_status(rest: [str]) -> Option<u8> needs { std.sys.Host, Posix } fails { SweepError } {
+    if rest.len() != 1 { return .None }
+    let path = rest[0]
+    let text = read_text_input(path)?
+    let request = parse_status_request(text) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+    write_answer(status_answer(request))?
+    .Some(0)
+}

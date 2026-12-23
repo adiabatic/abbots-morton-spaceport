@@ -1,0 +1,765 @@
+// The targeted mode of `make conform-deep`: the texts that the settlement tables' deepest rules ask for, which `sweep-run` cuts into units and runs as it runs the exhaustive sweep's.
+//
+// **The rules.** A rule counts when it reads one glyph before its input and four after it: its backtrack and its fourth lookahead are not null. Each configuration's head line ([`read_targeted_rules`]) gives every rule and its certificate.
+//
+// **The texts.** For each such rule, its certificate is spelled under its own configuration, or a guard certificate under the configuration it names. Its contexts are every text whose six positions take a letter from its backtrack class, its input and its four lookahead classes. A configuration's bases are its contexts and its certificates, in the exhaustive sweep's order: by length, and then by the symbols' places in the alphabet. Each base gives a group: itself, unless an earlier group holds it, and, when it is a context, itself after each alphabet symbol. A base is in an earlier group exactly when its text less its first symbol is a context. So a configuration is held as its bases alone, which are far fewer than its texts.
+//
+// **The table for every combination.** Where a build ships the table `every-set`, the plan reads its head alone and gives its rules' texts to every configuration of the request. A label of that table after the rule's backtrack names a letter with the sets it is under, and a rule gives a configuration the texts of the labels that the configuration's sets pick: none, where a slot has no such label. A backtrack is a settled letter, whose name keeps no sets, so its label is every configuration's. A set that no letter of a text reads changes nothing in it, so a configuration shapes only the texts that each of its sets has a letter in. A context without a letter of one of the sets is therefore shaped only after the symbols that read every set it leaves out. A rule or a certificate that asks for one set both on and off is no text's, and the plan refuses it, since every configuration would pass it by in silence.
+//
+// **The units.** Each configuration's groups, in order, are cut into units of at least the request's size, and the last one holds the rest. A unit's texts are spelled only when it is about to start ([`TargetedPlan.texts_input`]).
+namespace ams_sweep
+
+/// The set of a configuration's that no letter reads. Every other set is a lower bit.
+priv const UNREAD_SET: u32 = 0x8000_0000
+
+/// A rule's slots after its backtrack, as a message names them.
+priv const RULE_SLOTS: [str; 5] = ["input", "lookahead 1", "lookahead 2", "lookahead 3", "lookahead 4"]
+
+/// No list of symbols to be shaped after, for a base that is only a certificate.
+priv const NO_LIST: u32 = 0xFFFF_FFFF
+
+/// Texts, each a run of places in the alphabet, held end to end.
+pub struct TextPool {
+    symbols: Vec<u8>,
+    ends: Vec<u64>,
+}
+
+priv fn TextPool.text(pool: TextPool, id: u64) -> [u8] from { pool } { pool.symbols.view_range(if id == 0 { 0 } else { pool.ends[id - 1] }, pool.ends[id]) }
+
+/// The order of the exhaustive sweep's texts.
+priv fn TextPool.order(pool: TextPool, a: u64, b: u64) -> std.Ordering {
+    let left = pool.text(a)
+    let right = pool.text(b)
+    if left.len() != right.len() { return left.len().cmp(right.len()) }
+    for at in 0..left.len() { if left[at] != right[at] { return left[at].cmp(right[at]) } }
+    .Equal
+}
+
+/// The texts' numbers in the sweep's order.
+pub fn TextPool.sorted(pool: TextPool) -> Vec<u32> {
+    let order: Vec<u32> = Vec.with_capacity(pool.ends.len())
+    for id in 0..pool.ends.len() { order.push(id.to_u32()) }
+    order.sort_by() { a, b => pool.order(a.to_u64(), b.to_u64()) }
+    order
+}
+
+/// Distinct texts, numbered in the order they come in.
+pub struct TextSet {
+    pool: TextPool,
+    /// An open-addressed table of a power of two entries, each a text's number and one, or 0.
+    table: Vec<u32>,
+}
+
+pub fn TextSet.new() -> TextSet { TextSet { pool: TextPool { symbols: [], ends: [] }, table: Vec.filled(64, 0) } }
+
+pub fn TextSet.len(set: TextSet) -> u64 { set.pool.ends.len() }
+
+/// The table's entry that holds a text, or the empty one where it would go.
+priv fn TextSet.entry_of(set: TextSet, text: [u8]) -> u64 {
+    let mask = set.table.len() - 1
+    let at = std.hash.xxh64(text, 0) & mask
+    while set.table[at] != 0 {
+        if set.pool.text((set.table[at] - 1).to_u64()) == text { return at }
+        at = (at + 1) & mask
+    }
+    at
+}
+
+/// A text's number, if it is there.
+pub fn TextSet.find(set: TextSet, text: [u8]) -> Option<u64> {
+    let held = set.table[set.entry_of(text)]
+    if held == 0 { .None } else { .Some((held - 1).to_u64()) }
+}
+
+/// Adds a text unless it is there, and answers its number.
+pub fn TextSet.add(mut set: TextSet, text: [u8]) -> u64 {
+    let at = set.entry_of(text)
+    if set.table[at] != 0 { return (set.table[at] - 1).to_u64() }
+    let id = set.len()
+    set.pool.symbols.push_bytes(text)
+    set.pool.ends.push(set.pool.symbols.len())
+    set.table[at] = (id + 1).to_u32()
+    if (id + 1) * 4 > set.table.len() * 3 {
+        set.table = Vec.filled(set.table.len() * 2, 0)
+        for held in 0..=id {
+            let place = set.entry_of(set.pool.text(held))
+            set.table[place] = (held + 1).to_u32()
+        }
+    }
+    id
+}
+
+/// One base: its text's number, the list of the symbols it is shaped after or [`NO_LIST`], and whether its group holds it.
+@derive(Copy)
+priv struct TargetedBase {
+    text: u32,
+    before: u32,
+    fresh: bool,
+}
+
+/// One configuration's texts: its bases in sweep order, how many rules of its table count, how many of those have a guard's certificate, and how many texts there are.
+pub struct TargetedTexts {
+    pub config: str,
+    pub rules: u64,
+    pub guards: u64,
+    pub texts: u64,
+    priv pool: TextPool,
+    priv bases: Vec<TargetedBase>,
+    /// The lists of symbols that contexts are shaped after.
+    priv before: Vec<Vec<u8>>,
+}
+
+/// A unit's texts: a run of one configuration's bases, by its place in the plan, and how many texts their groups hold.
+@derive(Copy, Eq)
+pub struct TargetedSlice {
+    pub config: u64,
+    pub start: u64,
+    pub end: u64,
+    pub texts: u64,
+}
+
+pub struct TargetedPlan {
+    pub configs: Vec<TargetedTexts>,
+    pub slices: Vec<TargetedSlice>,
+    priv alphabet: Vec<u32>,
+}
+
+/// What the plan reads of a head line. The labels and tokens are numbers into `names`.
+pub struct TargetedRules {
+    names: Vec<str>,
+    name_ids: Map<str, u32>,
+    /// Whether each rule counts.
+    counts: Vec<bool>,
+    /// The labels of the six slots of each rule that counts, backtrack, input and lookaheads, and where each slot ends.
+    labels: Vec<u32>,
+    slot_ends: Vec<u64>,
+    /// Every rule's certificate, and where each ends.
+    tokens: Vec<u32>,
+    ends: Vec<u64>,
+    config: str,
+    inputs: str,
+}
+
+priv fn TargetedRules.name(mut rules: TargetedRules, name: str) -> u32 {
+    if rules.name_ids.lookup(name) is .Some(id) { return id }
+    let id = rules.names.len().to_u32()
+    rules.names.push(name.clone())
+    rules.name_ids.insert(name.clone(), id)
+    id
+}
+
+/// The labels of a slot of the rule that is `rule` among those that count.
+pub fn TargetedRules.slot(rules: TargetedRules, rule: u64, slot: u64) -> Vec<u32> {
+    let at = rule * 6 + slot
+    let out: Vec<u32> = []
+    for place in (if at == 0 { 0 } else { rules.slot_ends[at - 1] })..rules.slot_ends[at] { out.push(rules.labels[place]) }
+    out
+}
+
+/// The tokens of a rule's certificate.
+pub fn TargetedRules.certificate(rules: TargetedRules, rule: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for place in (if rule == 0 { 0 } else { rules.ends[rule - 1] })..rules.ends[rule] { out.push(rules.names[rules.tokens[place]].clone()) }
+    out
+}
+
+/// Reads a list of strings. Where the rule can count, their numbers join `labels`.
+priv fn TargetedRules.read_labels(mut rules: TargetedRules, mut json: JsonStream, line: str, mut held: str, kept: bool) fails { SweepError } {
+    json.open_list(line, "a sequence")?
+    let first = true
+    while json.more(line, mut first)? {
+        json.read_text(line, "a string", mut held)?
+        if kept { rules.labels.push(rules.name(held)) }
+    }
+    json.close_list(line)?
+}
+
+/// Reads one rule: its input, five slots, its outcome, its provenance and its joint flag.
+priv fn TargetedRules.read_rule(mut rules: TargetedRules, mut json: JsonStream, line: str, mut held: str) fails { SweepError } {
+    json.open_list(line, "a rule's nine fields")?
+    let first = true
+    let labels_before = rules.labels.len()
+    let slots_before = rules.slot_ends.len()
+    let kept = true
+    let input: str = ""
+    for field in 0..9 {
+        if !json.more(line, mut first)? { fail json.refuse_list(line, "invalid length $field, expected a rule's nine fields") }
+        if field == 0 {
+            json.read_text(line, "a string", mut input)?
+        } else if field == 6 {
+            json.read_text(line, "a string", mut held)?
+        } else if field == 7 {
+            rules.read_labels(mut json, line, mut held, false)?
+        } else if field == 8 {
+            let _ = json.read_bool(line)?
+        } else {
+            if json.is_null(line)? { kept = kept && field != 1 && field != 5 } else { rules.read_labels(mut json, line, mut held, kept)? }
+            rules.slot_ends.push(rules.labels.len())
+            if field == 1 && kept {
+                rules.labels.push(rules.name(input))
+                rules.slot_ends.push(rules.labels.len())
+            }
+        }
+    }
+    if json.more(line, mut first)? {
+        json.skip(line)?
+        fail json.refuse_list(line, "invalid length 10, expected a rule's nine fields")
+    }
+    json.close_list(line)?
+    rules.counts.push(kept)
+    if !kept {
+        rules.labels.truncate(labels_before)
+        rules.slot_ends.truncate(slots_before)
+    }
+}
+
+/// Reads the head line's object and answers its keys.
+pub fn TargetedRules.read_line(mut rules: TargetedRules, line: str) -> Vec<str> fails { SweepError } {
+    let json = JsonStream.new()
+    let keys: Vec<str> = []
+    let key: str = ""
+    let held: str = ""
+    json.open_map(line, "an object")?
+    let first = true
+    while json.next_key(line, mut first, mut key)? {
+        if keys.contains(key) { fail json.refuse_map(line, "holds ${ams_kernel.debug_str(key)} twice") }
+        keys.push(key.clone())
+        json.colon(line)?
+        match key {
+            "config" => json.read_text(line, "a string", mut rules.config)?,
+            "inputs" => json.read_text(line, "a string", mut rules.inputs)?,
+            "rules" => {
+                json.open_list(line, "a list of rules")?
+                let first_rule = true
+                while json.more(line, mut first_rule)? { rules.read_rule(mut json, line, mut held)? }
+                json.close_list(line)?
+            },
+            "certificates" => {
+                json.open_list(line, "a sequence")?
+                let first_certificate = true
+                while json.more(line, mut first_certificate)? {
+                    json.open_list(line, "a sequence")?
+                    let first_token = true
+                    while json.more(line, mut first_token)? {
+                        json.read_text(line, "a string", mut held)?
+                        rules.tokens.push(rules.name(held))
+                    }
+                    json.close_list(line)?
+                    rules.ends.push(rules.tokens.len())
+                }
+                json.close_list(line)?
+            },
+            _ => json.skip(line)?,
+        }
+    }
+    json.close_map(line)?
+    json.finish(line)?
+    keys
+}
+
+/// A head line's payload, all of it between the marker and the line's end.
+priv fn head_payload(name: str, raw: [u8]) -> str fails { SweepError } {
+    let line = head_line_of(name, raw)?
+    let payload = line.view_range(WINDOWS_MARKER.len(), line.len() - 1)
+    if ams_kernel.utf8_flaw(payload) is .Some(flaw) { fail sweep_failure("$name: $flaw") }
+    std.text.from_utf8_lossy(payload)
+}
+
+/// Reads and checks one configuration's head and head file.
+priv fn read_targeted_rules(build: str, config: str) -> TargetedRules needs { std.sys.Fs } fails { SweepError } {
+    let head = read_windows_head(path_in(build, windows_head_name(config)))?
+    let name = windows_head_file_name(config)
+    let line = head_payload(name, read_head_file(build, config, head)?)?
+    let rules = TargetedRules { names: [], name_ids: Map.new(), counts: [], labels: [], slot_ends: [], tokens: [], ends: [], config: "", inputs: "" }
+    let keys = rules.read_line(line) catch { SweepError { message } => fail sweep_failure("$name: the head line does not read: $message") }
+    for key in HEAD_LINE_KEYS { if !keys.contains(key) { fail sweep_failure("$name: the head line has no ${ams_kernel.debug_str(key)}") } }
+    if rules.config != config { fail sweep_failure("$name: the head line is ${rules.config}'s, not $config's") }
+    if rules.inputs != head.inputs { fail sweep_failure("$name: the head line is stamped ${ams_kernel.debug_str(rules.inputs)} where its head records ${ams_kernel.debug_str(head.inputs)}") }
+    if rules.ends.len() != rules.counts.len() { fail sweep_failure("$config: the table carries ${rules.ends.len()} certificate(s) for ${rules.counts.len()} rule(s)") }
+    rules
+}
+
+/// Where each code point of the alphabet stands in it.
+priv struct Positions { of: Map<u32, u8> }
+
+/// The places of some code points in the alphabet. `what` names what holds them where one is no symbol of it.
+priv fn Positions.places(positions: Positions, points: [u32], what: str) -> Vec<u8> fails { SweepError } {
+    let out: Vec<u8> = Vec.with_capacity(points.len())
+    for point in points {
+        let .Some(place) = positions.of.lookup(point) else { fail sweep_failure("$what holds ${point_text(point)}, which is not a symbol of the alphabet") }
+        out.push(place)
+    }
+    out
+}
+
+/// A walk over every text that takes one piece from each of six slots in turn, the first slot slowest. An empty slot gives none.
+pub struct ProductWalk {
+    chosen: [u64; 6],
+    /// Where each slot's piece begins in the text.
+    marks: [u64; 6],
+    begun: bool,
+    text: Vec<u8>,
+}
+
+pub fn ProductWalk.new() -> ProductWalk { ProductWalk { chosen: [0; 6], marks: [0; 6], begun: false, text: [] } }
+
+/// Spells the next text into `text`. The slots hold numbers of `pieces`.
+pub fn ProductWalk.next(mut walk: ProductWalk, slots: [Vec<u32>], pieces: TextSet) -> bool {
+    let level: u64 = 0
+    if walk.begun {
+        level = 5
+        while walk.chosen[level] + 1 == slots[level].len() {
+            if level == 0 { return false }
+            walk.chosen[level] = 0
+            level -= 1
+        }
+        walk.chosen[level] += 1
+        walk.text.truncate(walk.marks[level])
+    } else {
+        for slot in slots { if slot.is_empty() { return false } }
+        walk.begun = true
+    }
+    for at in level..6 {
+        walk.marks[at] = walk.text.len()
+        walk.text.push_bytes(pieces.pool.text(slots[at][walk.chosen[at]].to_u64()))
+    }
+    true
+}
+
+/// A letter that a set changes, as one name of the table has it: its rune, its sets and the ones on.
+pub struct LetterState {
+    rune: str,
+    own: u32,
+    on: u32,
+}
+
+/// Which sets each letter of the alphabet reads: a letter with a copy for a set, or a component of a ligature with one, as a text names a ligature through its components. A set is a bit, at its place in `sets`.
+pub struct SetReads {
+    sets: Vec<str>,
+    symbols: Vec<u32>,
+    states: Vec<LetterState>,
+    /// Each name the table gives a letter that a set changes, as a number of `states`.
+    copies: Map<str, u32>,
+}
+
+priv fn SetReads.of(index: ams_kernel.Index, spelling: Spelling, positions: Positions, symbols: u64) -> SetReads fails { SweepError } {
+    let sets = ams_kernel.texts_of(index, ams_kernel.sets_of(index))
+    sets.sort()
+    if sets.len() >= 31 { fail sweep_failure("${sets.len()} stylistic sets change a letter, more than a targeted plan holds") }
+    let reads = SetReads { sets: move sets, symbols: Vec.filled(symbols, 0), states: [], copies: Map.new() }
+    for marker in ams_kernel.marker_features(index) {
+        let rune: str = index.resolve(marker.rune).to_owned()
+        let names = ams_kernel.texts_of(index, marker.sets)
+        let bits: Vec<u32> = []
+        let own: u32 = 0
+        for name in names {
+            let bit = reads.bit_of(name) ?? 0
+            bits.push(bit)
+            own = own | bit
+        }
+        for point in spelling.spell([rune.clone()])? { if positions.of.lookup(point) is .Some(place) { reads.symbols[place] = reads.symbols[place] | own } }
+        for chosen in 0u64..1u64 << names.len() {
+            let label: Vec<str> = []
+            let on: u32 = 0
+            for at in 0..names.len() {
+                if chosen & (1u64 << at) == 0 { continue }
+                label.push(names[at].clone())
+                on = on | bits[at]
+            }
+            reads.copies.insert(ams_kernel.copy_label(rune, label), reads.states.len().to_u32())
+            reads.states.push(LetterState { rune: rune.clone(), own, on })
+        }
+    }
+    reads
+}
+
+priv fn SetReads.bit_of(reads: SetReads, set: str) -> Option<u32> {
+    for at in 0..reads.sets.len() { if reads.sets[at] == set { return .Some(1u32 << at.to_u32()) } }
+    .None
+}
+
+/// The sets that a configuration's name says are on, with [`UNREAD_SET`] for one no letter reads.
+pub fn SetReads.config(reads: SetReads, name: str) -> u32 {
+    if name == ams_kernel.DEFAULT_CONFIG { return 0 }
+    let on: u32 = 0
+    for set in name.split("+") { on = on | (reads.bit_of(set) ?? UNREAD_SET) }
+    on
+}
+
+/// The names of some sets.
+priv fn SetReads.named(reads: SetReads, bits: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for at in 0..reads.sets.len() { if bits & (1u32 << at.to_u32()) != 0 { out.push(reads.sets[at].clone()) } }
+    out
+}
+
+/// The sets of `config` that no letter of a text reads.
+pub fn SetReads.missing(reads: SetReads, config: u32, text: [u8]) -> u32 {
+    let left = config
+    for symbol in text { left = left & ~reads.symbols[symbol] }
+    left
+}
+
+/// The symbols that read every one of `missing`: every symbol when there is none.
+pub fn SetReads.before(reads: SetReads, missing: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for at in 0..reads.symbols.len() { if reads.symbols[at] & missing == missing { out.push(at.to_u8()) } }
+    out
+}
+
+/// The part of a slot's name for a message, and its labels.
+pub struct AskedSlot {
+    name: str,
+    labels: Vec<str>,
+}
+
+/// Why no text holds what some slots ask for: the slots that hold nothing but letters a set changes and name one with a set that these slots ask for both on and off, each label as its letter and its sets.
+pub fn SetReads.untextual(reads: SetReads, slots: [AskedSlot]) -> str {
+    let on: u32 = 0
+    let off: u32 = 0
+    let changed: Vec<Vec<u32>> = []
+    for slot in slots {
+        let states: Vec<u32> = []
+        for label in slot.labels { if reads.copies.lookup(label_name(label)) is .Some(state) { states.push(state) } }
+        if states.len() != slot.labels.len() { states.clear() }
+        for state in states {
+            on = on | reads.states[state].on
+            off = off | (reads.states[state].own & ~reads.states[state].on)
+        }
+        changed.push(move states)
+    }
+    let asked: Vec<str> = []
+    for at in 0..changed.len() {
+        let letters: Vec<str> = []
+        let both = false
+        for state in changed[at] {
+            let own = reads.states[state].own
+            let held = reads.states[state].on
+            both = both || own & on & off != 0
+            letters.push("${reads.states[state].rune} ${ams_kernel.sets_text(reads.named(held), reads.named(own & ~held))}")
+        }
+        if !both { continue }
+        let told = std.text.join(letters, " or ")
+        asked.push(if slots[at].name == "" { told } else { "${slots[at].name} $told" })
+    }
+    "no text holds, since it asks for one set both on and off: ${std.text.join(asked, ", ")}"
+}
+
+/// What stands before a label's first dot.
+priv fn label_name(label: str) -> str { label[0..std.bytes.find_byte(label, 0, label.len(), '.')].clone() }
+
+/// A name without the sets a copy's name gives.
+priv fn bare_name(name: str) -> str { name[0..std.bytes.find_byte(name, 0, name.len(), '@')].clone() }
+
+/// What a label or a certificate's token stands for in a text: its symbols, by their number among the pieces, the sets that change its letter, and which of them are on in it. A letter no set changes, a boundary and a settled letter have none.
+@derive(Copy)
+priv struct TargetedLetter {
+    piece: u32,
+    own: u32,
+    on: u32,
+}
+
+/// Whether a text under some sets can hold the letter.
+priv fn TargetedLetter.under(letter: TargetedLetter, config: u32) -> bool { config & letter.own == letter.on }
+
+/// Whether some one of the configurations' sets picks a letter from each slot, so that a text can hold them side by side.
+priv fn is_textual(configs: [u32], slots: [Vec<TargetedLetter>]) -> bool {
+    for on in configs {
+        let every = true
+        for slot in slots {
+            let some = false
+            for letter in slot { some = some || letter.under(on) }
+            every = every && some
+        }
+        if every { return true }
+    }
+    false
+}
+
+/// Plans the targeted mode over the heads in `build` for the configurations `configs`: from the table `every-set` where the build ships it, and otherwise from each one's own.
+pub fn plan_targeted(build: str, configs: [str], every_set: bool, alphabet: [u32], spec: str, unit_texts: u64) -> TargetedPlan needs { std.sys.Host } fails { SweepError } {
+    if alphabet.len() > 256 { fail sweep_failure("the alphabet holds ${alphabet.len()} symbols, more than a targeted text spells") }
+    let positions = Positions { of: Map.new() }
+    let plan = TargetedPlan { configs: [], slices: [], alphabet: [] }
+    for at in 0..alphabet.len() {
+        positions.of.insert(alphabet[at], at.to_u8())
+        plan.alphabet.push(alphabet[at])
+    }
+    let source = read_text_input(spec)?
+    let parsed = ams_kernel.parse_spec(source) catch { ams_kernel.IngestError { message } => fail sweep_failure("$spec: $message") }
+    let spelling = Spelling.of(parsed)
+    if every_set {
+        plan.add_every_set(build, configs, positions, spelling, ams_kernel.Index.new(move parsed), unit_texts)?
+    } else {
+        plan.add_each_config(build, configs, positions, spelling, unit_texts)?
+    }
+    plan
+}
+
+/// A rule's or a certificate's texts gathered for one configuration.
+priv struct GatheredTexts {
+    contexts: TextSet,
+    certificates: TextSet,
+    rules: u64,
+    guards: u64,
+}
+
+/// Plans the texts of each configuration from its own table.
+priv fn TargetedPlan.add_each_config(mut plan: TargetedPlan, build: str, configs: [str], positions: Positions, spelling: Spelling, unit_texts: u64) needs { std.sys.Host } fails { SweepError } {
+    let gathered: Vec<GatheredTexts> = []
+    for _ in configs { gathered.push(GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 0, guards: 0 }) }
+    let pieces = TextSet.new()
+    for at in 0..configs.len() {
+        let config = configs[at].clone()
+        let head = read_targeted_rules(build, config)?
+        // The piece that each label of this head spells, once it has been asked for.
+        let spelled: Vec<Option<u32>> = Vec.filled(head.names.len(), .None)
+        let counted: u64 = 0
+        for rule in 0..head.counts.len() {
+            if !head.counts[rule] { continue }
+            gathered[at].rules += 1
+            let tokens = head.certificate(rule)
+            let source = at
+            if !tokens.is_empty() && tokens[0] == ams_kernel.GUARD_MARKER {
+                gathered[at].guards += 1
+                if tokens.len() < 2 { fail sweep_failure("$config: a guard certificate names no configuration") }
+                let found: Option<u64> = .None
+                for other in 0..configs.len() { if found.is_none() && configs[other] == tokens[1] { found = .Some(other) } }
+                let .Some(named) = found else { fail sweep_failure("$config: a guard certificate names ${tokens[1]}, which is no settlement configuration") }
+                source = named
+                tokens = tokens[2..].to_vec()
+            }
+            let points = spelling.spell(tokens) catch { SweepError { message } => fail sweep_failure("$config: a certificate does not spell: $message") }
+            let _ = gathered[source].certificates.add(positions.places(points, "$config's certificate ${points_text(points)}")?)
+            let slots: Vec<Vec<u32>> = []
+            for slot in 0..6 {
+                let found: Vec<u32> = []
+                for label in head.slot(counted, slot) {
+                    if spelled[label].is_none() {
+                        let named = head.names[label].clone()
+                        let family = spelling.spell([label_name(bare_name(named))]) catch { SweepError { message } => fail sweep_failure("$config: the class member $named does not spell: $message") }
+                        spelled[label] = .Some(pieces.add(positions.places(family, "$config's class member $named")?).to_u32())
+                    }
+                    let piece = spelled[label] ?? 0
+                    if !found.contains(piece) { found.push(piece) }
+                }
+                slots.push(move found)
+            }
+            let walk = ProductWalk.new()
+            while walk.next(slots, pieces) { let _ = gathered[at].contexts.add(walk.text) }
+            counted += 1
+        }
+    }
+    let reads = SetReads { sets: [], symbols: Vec.filled(plan.alphabet.len(), 0), states: [], copies: Map.new() }
+    for at in 0..configs.len() {
+        let held = std.mem.replace(mut gathered[at], GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: 0, guards: 0 })
+        plan.add(configs[at], move held, 0, reads, unit_texts)
+    }
+}
+
+/// A certificate's code points as a message shows them.
+priv fn points_text(points: [u32]) -> str {
+    let out: str = ""
+    for at in 0..points.len() {
+        if at > 0 { out.push(":") }
+        let text = point_text(points[at])
+        out.push(text[2..])
+    }
+    out
+}
+
+/// The letters of the table `every-set`, each label looked up once.
+priv struct TableLetters {
+    /// By a label's number among the head's names: as a settled letter, and as a letter with its sets.
+    settled: Vec<Option<TargetedLetter>>,
+    lettered: Vec<Option<TargetedLetter>>,
+}
+
+/// What a label stands for. The letter of a backtrack is settled.
+priv fn TableLetters.letter(mut letters: TableLetters, reads: SetReads, positions: Positions, spelling: Spelling, names: [str], label: u32, settled: bool, mut pieces: TextSet) -> TargetedLetter fails { SweepError } {
+    let held = if settled { letters.settled[label] } else { letters.lettered[label] }
+    if held is .Some(letter) { return letter }
+    let named = names[label].clone()
+    let key = if settled { bare_name(label_name(named)) } else { label_name(named) }
+    let rune = key.clone()
+    let letter = TargetedLetter { piece: 0, own: 0, on: 0 }
+    if reads.copies.lookup(key) is .Some(state) {
+        rune = reads.states[state].rune.clone()
+        if !settled {
+            letter.own = reads.states[state].own
+            letter.on = reads.states[state].on
+        }
+    }
+    let table = ams_kernel.EVERY_SET
+    let points = spelling.spell([rune]) catch { SweepError { message } => fail sweep_failure("$table: $named does not spell: $message") }
+    letter.piece = pieces.add(positions.places(points, "$table's $named")?).to_u32()
+    if settled { letters.settled[label] = .Some(letter) } else { letters.lettered[label] = .Some(letter) }
+    letter
+}
+
+/// Plans every configuration's texts from the table `every-set`.
+priv fn TargetedPlan.add_every_set(mut plan: TargetedPlan, build: str, configs: [str], positions: Positions, spelling: Spelling, index: ams_kernel.Index, unit_texts: u64) needs { std.sys.Host } fails { SweepError } {
+    let table = ams_kernel.EVERY_SET
+    for combination in ams_kernel.combinations(index) {
+        let covered = false
+        for config in configs { covered = covered || config == combination.token }
+        if !covered { fail sweep_failure("the table $table is for every combination of the stylistic sets, and the sweep covers no ${combination.token}") }
+    }
+    let reads = SetReads.of(index, spelling, positions, plan.alphabet.len())?
+    let ons: Vec<u32> = []
+    for config in configs { ons.push(reads.config(config)) }
+    let pieces = TextSet.new()
+    let rules: Vec<Vec<Vec<TargetedLetter>>> = []
+    let certificates: Vec<Vec<Vec<TargetedLetter>>> = []
+    {
+        let head = read_targeted_rules(build, table)?
+        let letters = TableLetters { settled: Vec.filled(head.names.len(), .None), lettered: Vec.filled(head.names.len(), .None) }
+        for rule in 0..head.counts.len() {
+            if !head.counts[rule] { continue }
+            let from: u64 = if rule == 0 { 0 } else { head.ends[rule - 1] }
+            let tokens = head.certificate(rule)
+            if !tokens.is_empty() && tokens[0] == ams_kernel.GUARD_MARKER { fail sweep_failure("$table: a rule carries a guard certificate, which only a configuration's table has") }
+            let certificate: Vec<Vec<TargetedLetter>> = []
+            for at in from..head.ends[rule] { certificate.push([letters.letter(reads, positions, spelling, head.names, head.tokens[at], false, mut pieces)?]) }
+            if !is_textual(ons, certificate) {
+                let asked: Vec<AskedSlot> = []
+                for token in tokens { asked.push(AskedSlot { name: "", labels: [token.clone()] }) }
+                fail sweep_failure("$table: rule ${rule + 1} has a certificate ${reads.untextual(asked)}")
+            }
+            certificates.push(move certificate)
+            let slots: Vec<Vec<TargetedLetter>> = []
+            for slot in 0..6 {
+                let held: Vec<TargetedLetter> = []
+                for label in head.slot(rules.len(), slot) { held.push(letters.letter(reads, positions, spelling, head.names, label, slot == 0, mut pieces)?) }
+                slots.push(move held)
+            }
+            if !is_textual(ons, slots) {
+                let asked: Vec<AskedSlot> = []
+                for slot in 1..6 {
+                    let labels: Vec<str> = []
+                    for label in head.slot(rules.len(), slot) { labels.push(head.names[label].clone()) }
+                    asked.push(AskedSlot { name: RULE_SLOTS[slot - 1].clone(), labels })
+                }
+                fail sweep_failure("$table: rule ${rule + 1} is one ${reads.untextual(asked)}")
+            }
+            rules.push(move slots)
+        }
+    }
+    for at in 0..configs.len() {
+        let on = ons[at]
+        let held = GatheredTexts { contexts: TextSet.new(), certificates: TextSet.new(), rules: rules.len(), guards: 0 }
+        // Whether some symbol reads all of the sets that a context leaves out.
+        let reached: Map<u32, bool> = Map.new()
+        for slots in rules {
+            let picked: Vec<Vec<u32>> = []
+            for slot in slots {
+                let found: Vec<u32> = []
+                for letter in slot { if letter.under(on) && !found.contains(letter.piece) { found.push(letter.piece) } }
+                picked.push(move found)
+            }
+            let walk = ProductWalk.new()
+            while walk.next(picked, pieces) {
+                let missing = reads.missing(on, walk.text)
+                if reached.lookup(missing).is_none() { reached.insert(missing, !reads.before(missing).is_empty()) }
+                if reached.lookup(missing) ?? false { let _ = held.contexts.add(walk.text) }
+            }
+        }
+        for certificate in certificates {
+            let text: Vec<u8> = []
+            let every = true
+            for token in certificate {
+                every = every && token[0].under(on)
+                text.push_bytes(pieces.pool.text(token[0].piece.to_u64()))
+            }
+            if every { let _ = held.certificates.add(text) }
+        }
+        plan.add(configs[at], move held, on, reads, unit_texts)
+    }
+}
+
+/// Adds a configuration's texts and units. `on` are its sets, as `reads` reads them.
+pub fn TargetedPlan.add(mut plan: TargetedPlan, config: str, move held: GatheredTexts, on: u32, reads: SetReads, unit_texts: u64) {
+    let place = plan.configs.len()
+    let contexts = held.contexts.len()
+    // The certificates that are no context are numbered after the contexts.
+    for id in 0..held.certificates.len() { let _ = held.contexts.add(held.certificates.pool.text(id)) }
+    let texts = TargetedTexts { config: config.clone(), rules: held.rules, guards: held.guards, texts: 0, pool: TextPool { symbols: [], ends: [] }, bases: Vec.with_capacity(held.contexts.len()), before: [] }
+    let lists: Map<u32, u32> = Map.new()
+    let pending: u64 = 0
+    let start: u64 = 0
+    for text in held.contexts.pool.sorted() {
+        let symbols = held.contexts.pool.text(text.to_u64())
+        let missing = reads.missing(on, symbols)
+        let before = NO_LIST
+        let group: u64 = 0
+        if text.to_u64() < contexts {
+            if lists.lookup(missing).is_none() {
+                lists.insert(missing, texts.before.len().to_u32())
+                texts.before.push(reads.before(missing))
+            }
+            before = lists.lookup(missing) ?? NO_LIST
+            group = texts.before[before].len()
+        }
+        let fresh = missing == 0
+        if fresh && !symbols.is_empty() && held.contexts.find(symbols[1..]) is .Some(id) { fresh = id >= contexts }
+        if fresh { group += 1 }
+        texts.bases.push(TargetedBase { text, before, fresh })
+        texts.texts += group
+        pending += group
+        if group > 0 && pending >= unit_texts {
+            plan.slices.push(TargetedSlice { config: place, start, end: texts.bases.len(), texts: pending })
+            start = texts.bases.len()
+            pending = 0
+        }
+    }
+    if pending > 0 { plan.slices.push(TargetedSlice { config: place, start, end: texts.bases.len(), texts: pending }) }
+    texts.pool = std.mem.replace(mut held.contexts.pool, TextPool { symbols: [], ends: [] })
+    plan.configs.push(move texts)
+}
+
+/// The texts of a unit in sweep order.
+priv fn TargetedPlan.slice_texts(plan: TargetedPlan, slice: TargetedSlice) -> (TextPool, Vec<u32>) {
+    let held = plan.configs.get_view(slice.config)
+    let .Some(config) = held else { assert false }
+    let out = TextPool { symbols: [], ends: Vec.with_capacity(slice.texts) }
+    for at in slice.start..slice.end {
+        let base = config.bases[at]
+        let symbols = config.pool.text(base.text.to_u64())
+        if base.fresh {
+            out.symbols.push_bytes(symbols)
+            out.ends.push(out.symbols.len())
+        }
+        if base.before == NO_LIST { continue }
+        for symbol in config.before[base.before] {
+            out.symbols.push(symbol)
+            out.symbols.push_bytes(symbols)
+            out.ends.push(out.symbols.len())
+        }
+    }
+    let order = out.sorted()
+    (out, order)
+}
+
+/// A unit's texts as it reads them on its standard input: one text a line, its code points in hexadecimal with a space between them.
+pub fn TargetedPlan.texts_input(plan: TargetedPlan, slice: TargetedSlice) -> Vec<u8> {
+    let spelled: Vec<str> = []
+    for point in plan.alphabet {
+        // The digits less the zeros that a point is written with to fill four places.
+        let digits = point_text(point)
+        let from: u64 = 2
+        while from + 1 < digits.len() && digits.byte(from) == '0' { from += 1 }
+        spelled.push(digits[from..].clone())
+    }
+    let (texts, order) = plan.slice_texts(slice)
+    let out: Vec<u8> = Vec.with_capacity(texts.symbols.len() * 5 + texts.ends.len())
+    for id in order {
+        let first = true
+        for symbol in texts.text(id.to_u64()) {
+            if !first { out.push(' ') }
+            first = false
+            out.push_str(spelled[symbol])
+        }
+        out.push('\n')
+    }
+    out
+}

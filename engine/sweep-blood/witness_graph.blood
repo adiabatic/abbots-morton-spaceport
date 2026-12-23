@@ -1,0 +1,258 @@
+// The labels of a windows output's rows, and the graph that finds a text for a window. A state is a settled cell and the raw token after it, and a row with input Y, left L and right1 X that settles to M leads from (L, Y) to (M, X), at the code points Y spells. A text starts at the run's edge, at no cost, or after a boundary, at one code point, so the cheapest path to (L, X) gives the shortest inputs after which X follows a position settled to L.
+namespace ams_sweep
+
+/// A run's edge, a slot with nothing in it, and the stand-in for any token that no row names.
+priv const EDGE_LABEL: str = "#EDGE"
+priv const NA_LABEL: str = "#NA"
+priv const ANY_LABEL: str = "*"
+
+/// How the name of a class of tokens begins.
+priv const CLASS_PREFIX: str = "#C"
+
+/// The boundary labels but the edge.
+priv const PLAIN_BOUNDARIES: [str; 3] = ["space", "uni200C", "periodcentered"]
+
+priv fn is_plain_boundary(label: [u8]) -> bool {
+    for boundary in PLAIN_BOUNDARIES { if label == std.bytes.of_str(boundary) { return true } }
+    false
+}
+
+/// Labels, each with a number, given in the order they are first met.
+pub struct LabelTable {
+    priv bytes: Vec<u8>,
+    /// Each label's start and end in the bytes.
+    priv spans: Vec<(u32, u32)>,
+    /// Each label's number plus one, at its hash or in the first free place after it.
+    priv index: Vec<u32>,
+}
+
+pub fn LabelTable.new() -> LabelTable { LabelTable { bytes: [], spans: [], index: Vec.filled(1024, 0) } }
+
+pub fn LabelTable.len(t: LabelTable) -> u64 { t.spans.len() }
+
+@inline
+pub fn LabelTable.label(t: LabelTable, id: u32) -> [u8] from { t } { t.bytes.view_range(t.spans[id].0.to_u64(), t.spans[id].1.to_u64()) }
+
+@inline
+priv fn LabelTable.place(t: LabelTable, label: [u8]) -> u64 {
+    let mask = t.index.len() - 1
+    let at = std.hash.xxh64(label, 0) & mask
+    while t.index[at] != 0 && !std.bytes.eq(t.label(t.index[at] - 1), label) { at = at + 1 & mask }
+    at
+}
+
+pub fn LabelTable.find(t: LabelTable, label: [u8]) -> Option<u32> {
+    let held = t.index[t.place(label)]
+    if held == 0 { .None } else { .Some(held - 1) }
+}
+
+/// The number of a label, which it is given where it has none.
+pub fn LabelTable.id(mut t: LabelTable, label: [u8]) -> u32 {
+    let at = t.place(label)
+    if t.index[at] != 0 { return t.index[at] - 1 }
+    let id = t.spans.len().to_u32()
+    let start = t.bytes.len().to_u32()
+    t.bytes.push_bytes(label)
+    t.spans.push((start, t.bytes.len().to_u32()))
+    t.index[at] = id + 1
+    if t.spans.len() * 2 > t.index.len() {
+        t.index = Vec.filled(t.index.len() * 2, 0)
+        for old in 0..t.spans.len() {
+            let to = t.place(t.label(old.to_u32()))
+            t.index[to] = old.to_u32() + 1
+        }
+    }
+    id
+}
+
+/// Each label's place in the byte order of them all.
+pub fn LabelTable.ranks(t: LabelTable) -> Vec<u32> {
+    let order: Vec<u32> = Vec.with_capacity(t.len())
+    for id in 0..t.len() { order.push(id.to_u32()) }
+    order.sort_by() { a, b => std.bytes.cmp(t.label(a), t.label(b)) }
+    let ranks: Vec<u32> = Vec.filled(t.len(), 0)
+    for rank in 0..order.len() { ranks[order[rank]] = rank.to_u32() }
+    ranks
+}
+
+/// The classes of tokens that the rows name, by the numbers of `names`.
+pub struct TokenClasses {
+    pub names: LabelTable,
+    /// Which list of members a name stands for, plus one, and 0 for one that is no class.
+    priv lists: Vec<u32>,
+    /// Each class's members, ascending.
+    priv members: Vec<Vec<u32>>,
+}
+
+pub fn TokenClasses.new() -> TokenClasses { TokenClasses { names: LabelTable.new(), lists: [], members: [] } }
+
+/// Gives a class its members, in place of those it had.
+pub fn TokenClasses.define(mut c: TokenClasses, class: str, members: [str]) {
+    let list: Vec<u32> = Vec.with_capacity(members.len())
+    for member in members { list.push(c.names.id(std.bytes.of_str(member))) }
+    std.slice.sort_u32(mut list)
+    list.dedup()
+    let id = c.names.id(std.bytes.of_str(class))
+    while c.lists.len() <= id.to_u64() { c.lists.push(0) }
+    if c.lists[id] > 0 {
+        c.members[c.lists[id] - 1] = move list
+        return
+    }
+    c.members.push(move list)
+    c.lists[id] = c.members.len().to_u32()
+}
+
+/// The place of a class's members, or none for a name that is no class.
+@inline
+pub fn TokenClasses.list_of(c: TokenClasses, name: u32) -> Option<u64> { if name.to_u64() < c.lists.len() && c.lists[name] > 0 { .Some(c.lists[name].to_u64() - 1) } else { .None } }
+
+/// Whether a slot's value, a token or a class, names a token.
+pub fn TokenClasses.names_token(c: TokenClasses, value: u32, token: u32) -> bool {
+    if value == token { return true }
+    let .Some(list) = c.list_of(value) else { return false }
+    let found: Option<u64> = c.members[list].find_index() { member => member == token }
+    found.is_some()
+}
+
+/// The fewest code points a label spells: none for the edge, an empty slot and the stand-in, one for a boundary, one for each component of a ligature, and for a class the least of its members'.
+pub fn TokenClasses.letters(c: TokenClasses, label: [u8]) -> u64 {
+    if label == std.bytes.of_str(EDGE_LABEL) || label == std.bytes.of_str(NA_LABEL) || label == std.bytes.of_str(ANY_LABEL) { return 0 }
+    if std.bytes.starts_with(label, std.bytes.of_str(CLASS_PREFIX)) {
+        let least: Option<u64> = .None
+        if c.names.find(label) is .Some(name) {
+            if c.list_of(name) is .Some(list) {
+                for member in c.members[list] {
+                    let count = c.letters(c.names.label(member))
+                    least = .Some(std.num.min(count, least ?? count))
+                }
+            }
+        }
+        return least ?? 1
+    }
+    if is_plain_boundary(label) { return 1 }
+    std.bytes.count_byte(label[0..std.bytes.find_byte(label, 0, label.len(), '.')], '_') + 1
+}
+
+/// How many labels an output may have, so that four of them pack into 64 bits.
+priv const MOST_LABELS: u64 = 65_536
+
+/// No state's place.
+priv const NO_STATE: u32 = 0xFFFF_FFFF
+
+/// The graph of states.
+pub struct WitnessGraph {
+    pub labels: LabelTable,
+    /// Each row's left, input, right1 and outcome, packed in that order, until the graph is solved.
+    priv edges: Vec<u64>,
+    /// Each state that a path reaches or starts from, by its cell and token.
+    priv states: Map<u32, u32>,
+    /// By state: the fewest code points before it, the state before it on the cheapest path, or `NO_STATE` before there is one, and the input between the two.
+    priv costs: Vec<u64>,
+    priv before: Vec<u32>,
+    priv inputs: Vec<u32>,
+    priv cells: Vec<u32>,
+    /// By state, whether a text can start there.
+    priv begins: Vec<bool>,
+    /// The code points each label spells at least.
+    pub letters: Vec<u64>,
+}
+
+pub fn WitnessGraph.new() -> WitnessGraph { WitnessGraph { labels: LabelTable.new(), edges: [], states: Map.new(), costs: [], before: [], inputs: [], cells: [], begins: [], letters: [] } }
+
+/// The number of a label, which it is given where it has none.
+pub fn WitnessGraph.id(mut g: WitnessGraph, label: [u8]) -> u32 fails { SweepError } {
+    let id = g.labels.id(label)
+    if id.to_u64() >= MOST_LABELS { fail sweep_failure("more than $MOST_LABELS labels in one windows output") }
+    id
+}
+
+/// Whether a right1 leads to no state.
+pub fn ends_a_path(right1: [u8]) -> bool { right1 == std.bytes.of_str(EDGE_LABEL) || is_plain_boundary(right1) }
+
+/// Records that `input` after `left` settles to each of `outcomes`, which are texts back to back that end at `ends`, with `right1` after it. A right1 that ends a path records nothing.
+pub fn WitnessGraph.add(mut g: WitnessGraph, left: [u8], input: [u8], right1: [u8], outcomes: [u8], ends: [u32]) fails { SweepError } {
+    if ends_a_path(right1) { return }
+    let head = g.id(left)?.to_u64() << 48 | g.id(input)?.to_u64() << 32 | g.id(right1)?.to_u64() << 16
+    let start: u64 = 0
+    for end in ends {
+        g.edges.push(head | g.id(outcomes[start..end.to_u64()])?.to_u64())
+        start = end.to_u64()
+    }
+}
+
+/// A state's place, which it is given where it has none, with a cost above any path's.
+priv fn WitnessGraph.state(mut g: WitnessGraph, cell_and_token: u32) -> u32 {
+    if g.states.lookup(cell_and_token) is .Some(held) { return held }
+    let state = g.costs.len().to_u32()
+    g.states.insert(cell_and_token, state)
+    g.costs.push(0xFFFF_FFFF)
+    g.before.push(NO_STATE)
+    g.inputs.push(0)
+    g.cells.push(cell_and_token)
+    g.begins.push(false)
+    state
+}
+
+/// Finds the cheapest path to every state, and lets the edges go. States of equal cost are settled in the order of their cell's and then their token's number, and a path that is no cheaper replaces none.
+pub fn WitnessGraph.solve(mut g: WitnessGraph, classes: TokenClasses) {
+    for id in 0..g.labels.len() { g.letters.push(classes.letters(g.labels.label(id.to_u32()))) }
+    let edges = std.mem.take(mut g.edges)
+    std.slice.sort_u64(mut edges)
+    edges.dedup()
+    let edge = g.labels.find(std.bytes.of_str(EDGE_LABEL))
+    // Where each state's edges start, for the states that have any. Their places come first.
+    let starts: Vec<u64> = []
+    // The least cost and cell and token come first.
+    let queue: std.BinaryHeap<u64> = std.BinaryHeap.new()
+    for at in 0..edges.len() {
+        let source = (edges[at] >> 32).to_u32()
+        if at > 0 && (edges[at - 1] >> 32).to_u32() == source { continue }
+        let state = g.state(source)
+        starts.push(at)
+        let left = source >> 16
+        let at_edge = if edge is .Some(id) { id == left } else { false }
+        if !at_edge && !is_plain_boundary(g.labels.label(left)) { continue }
+        g.begins[state] = true
+        g.costs[state] = if at_edge { 0 } else { 1 }
+        queue.push(~(g.costs[state] << 32 | source.to_u64()))
+    }
+    starts.push(edges.len())
+    while queue.pop() is .Some(kept) {
+        let cost = ~kept >> 32
+        let state = g.states.lookup((~kept & 0xFFFF_FFFF).to_u32()) ?? NO_STATE
+        if cost > g.costs[state] || state.to_u64() + 1 >= starts.len() { continue }
+        for at in starts[state]..starts[state + 1] {
+            let input = (edges[at] >> 32 & 0xFFFF).to_u32()
+            let reached = cost + g.letters[input]
+            let target = ((edges[at] & 0xFFFF) << 16 | edges[at] >> 16 & 0xFFFF).to_u32()
+            let next = g.state(target)
+            if reached >= g.costs[next] { continue }
+            g.costs[next] = reached
+            g.before[next] = state
+            g.inputs[next] = input
+            queue.push(~(reached << 32 | target.to_u64()))
+        }
+    }
+}
+
+/// The cheapest inputs after which `input` follows a position settled to `left`, put into `path` in text order, and their code points: none after the edge, and the boundary itself after one. None where no path leads there.
+pub fn WitnessGraph.prefix(g: WitnessGraph, left: u32, input: u32, mut path: Vec<u32>) -> Option<u64> {
+    path.clear()
+    if g.labels.label(left) == std.bytes.of_str(EDGE_LABEL) { return .Some(0) }
+    if is_plain_boundary(g.labels.label(left)) {
+        path.push(left)
+        return .Some(1)
+    }
+    let .Some(state) = g.states.lookup(left << 16 | input) else { return .None }
+    let cost = g.costs[state]
+    if cost == 0xFFFF_FFFF { return .None }
+    let at = state
+    while !g.begins[at] {
+        path.push(g.inputs[at])
+        at = g.before[at]
+    }
+    let first = g.cells[at] >> 16
+    if is_plain_boundary(g.labels.label(first)) { path.push(first) }
+    path.reverse()
+    .Some(cost)
+}

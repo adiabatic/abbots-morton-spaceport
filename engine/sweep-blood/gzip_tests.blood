@@ -1,0 +1,149 @@
+// The gzip readers over whole, joined and damaged files, and the bytes the two packers make.
+namespace ams_sweep
+
+/// `printf 'hello\n' | gzip -n`.
+priv const HELLO: [u8; 26] = [0x1F, 0x8B, 0x08, 0, 0, 0, 0, 0, 0, 0x03, 0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0xE7, 0x02, 0, 0x20, 0x30, 0x3A, 0x36, 0x06, 0, 0, 0]
+
+/// A member that holds `text` in a stored block, with these header flags and the fields they name.
+priv fn stored_member(text: str, flags: u8, fields: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0x1F, 0x8B, 8, flags, 0, 0, 0, 0, 0, 0xFF]
+    out.push_bytes(fields)
+    if flags & FLAG_HEADER_CRC != 0 {
+        let crc = crc32(out)
+        out.push((crc & 0xFF).to_u8())
+        out.push((crc >> 8 & 0xFF).to_u8())
+    }
+    let size = text.len().to_u8()
+    out.push_bytes([1, size, 0, ~size, 0xFF])
+    out.push_bytes(text)
+    out.push_u32_le(crc32(text))
+    out.push_u32_le(text.len().to_u32())
+    out
+}
+
+/// What both readers make of a file: its bytes, or the message both refuse it with. They must agree.
+priv fn both_read(packed: [u8]) -> Result<Vec<u8>, str> needs { std.sys.Host } {
+    let whole = try gunzip(packed)
+    let streamed: Vec<u8> = []
+    let refusal: Option<str> = .None
+    try {
+        let dir = std.r#test.TempDir.with_prefix("ams-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/packed"
+        std.sys.Fs.write(path, packed.to_vec())?
+        let file = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move file)
+        let reader = GzipReader.new()
+        while reader.next(file)? { streamed.push_bytes(reader.piece()) }
+    } catch {
+        SweepError { message } => { refusal = .Some(message.clone()) },
+        std.sys.IoError { .. } => { assert false },
+    }
+    match whole {
+        .Ok(bytes) => {
+            assert refusal.is_none() && bytes == streamed
+            .Ok(move bytes)
+        },
+        .Err(error) => {
+            assert refusal == .Some(error.message.clone())
+            .Err(error.message.clone())
+        },
+    }
+}
+
+priv fn refuses(packed: [u8], words: str) -> bool needs { std.sys.Host } {
+    match both_read(packed) {
+        .Ok(_) => false,
+        .Err(message) => message.contains(words),
+    }
+}
+
+/// Text with matches near and far, and a change now and then.
+priv fn long_text(size: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(size)
+    let word = b"qsTea\tqsPea.full\n"
+    for at in 0..size { out.push(if at % 7919 == 0 { (at % 251).to_u8() } else { word[at % 17] }) }
+    out
+}
+
+test "members back to back unpack in order, and the header's optional fields are passed over" {
+    provide { std.sys.Host } {
+        assert both_read(HELLO) == .Ok(b"hello\n".to_vec())
+        let packed = stored_member("one ", 0, [])
+        packed.push_bytes(stored_member("two ", FLAG_NAME | FLAG_COMMENT, b"name\0comment\0"))
+        packed.push_bytes(stored_member("three", FLAG_EXTRA | FLAG_HEADER_CRC, [3, 0, 1, 2, 3]))
+        packed.push_bytes(pack(b""))
+        assert both_read(packed) == .Ok(b"one two three".to_vec())
+    }
+}
+
+test "a damaged file is refused in the words that say what is wrong" {
+    provide { std.sys.Host } {
+        assert refuses([], "an empty file is not gzip") && refuses(b"plain text, not gzip", "the magic bytes")
+        assert refuses(HELLO[0..14], "is truncated") && refuses(HELLO[0..20], "before its trailer") && refuses(HELLO[0..9], "inside its header")
+        let changes: [(u64, u8, str); 5] = [(18, 1, "CRC-32 is not its trailer's"), (22, 1, "length is not its trailer's"), (2, 15, "method is 7, not deflate"), (3, 0x20, "a reserved flag"), (10, 4, "does not inflate (Failed)")]
+        for (at, change, words) in changes {
+            let damaged = HELLO.to_vec()
+            damaged[at] = damaged[at] ^ change
+            assert refuses(damaged, words)
+        }
+        let trailing = HELLO.to_vec()
+        trailing.push(0)
+        assert refuses(trailing, "inside its header")
+        let checked = stored_member("x", FLAG_HEADER_CRC, [])
+        checked[10] = checked[10] ^ 1
+        assert refuses(checked, "header CRC is not its header's")
+    }
+}
+
+test "a match that reaches before its member is refused, though the member before has the bytes" {
+    provide { std.sys.Host } {
+        let alone: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 2, 0, 18, 217, 65, 255, 3, 0, 0, 0]
+        assert refuses(alone, "does not inflate")
+        let second: Vec<u8> = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 115, 116, 114, 118, 1, 0, 165, 32, 23, 219, 4, 0, 0, 0, 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 98, 0, 72, 3, 131, 163, 3, 0, 0, 0]
+        assert refuses(second, "does not inflate")
+    }
+}
+
+test "a member longer than the reader's window unpacks whole, and the next one is found where it ends" {
+    provide { std.sys.Host } {
+        let bytes = long_text(3_000_000)
+        let packed = pack(bytes)
+        assert packed.len() < bytes.len() / 10
+        packed.push_bytes(pack_best(b"the second member"))
+        bytes.push_bytes(b"the second member")
+        assert both_read(packed) == .Ok(move bytes)
+    }
+}
+
+test "a packed file has the bytes that miniz_oxide makes" {
+    let text = b"qsTea\tqsPea\nqsTea\tqsPea\nqsMay\tqsPea\n"
+    assert hex_of(pack_best(text)) == "1f8b08000000000002ff2b2c0e494de42c2c0e484de42a4461fb265642d900dd6fc45124000000"
+    assert hex_of(pack(text)) == "1f8b08000000000000ff2b2c0e494de42c2c0e484de42a4461fb265642d900dd6fc45124000000"
+    // Several dynamic blocks, whose matches the two levels choose apart.
+    let long: Vec<u8> = []
+    let state: u32 = 1
+    for at in 0..200_000 {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345)
+        long.push(if at % 97 < 60 { ((state >> 16) % 23 + 97).to_u8() } else { long[at - 60] })
+    }
+    // What does not pack is stored.
+    let noise: Vec<u8> = []
+    for _ in 0..70_000 {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345)
+        noise.push((state >> 16 & 0xFF).to_u8())
+    }
+    assert ["${crc32(pack_best(long))}", "${crc32(pack(long))}", "${crc32(pack(noise))}"] == ["1785959349", "1249841101", "2828906223"]
+}
+
+test "the CRC goes on from where it stood" {
+    assert crc32(b"") == 0 && crc32(b"123456789") == 0xCBF4_3926 && crc32_update(crc32(b"1234"), b"56789") == 0xCBF4_3926
+}
+
+test "a file packs and unpacks on a worker thread, whose stack is small" {
+    provide { std.tasks.PoolTasks } {
+        let bytes = long_text(100_000)
+        let answers = std.tasks.par_map([bytes.clone(), bytes.clone(), bytes.clone()], { text => gunzip(pack_best(text)) ?? [] })
+        assert answers.len() == 3 && answers[0] == bytes && answers[2] == bytes
+    }
+}

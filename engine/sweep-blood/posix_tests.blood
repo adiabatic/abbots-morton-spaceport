@@ -1,0 +1,34 @@
+namespace ams_sweep
+
+test "a path's parent and name leave out the slashes and dots at its end" {
+    assert parent_path("a/b.json") == .Some("a") && path_name("a/b.json") == .Some("b.json")
+    assert parent_path("b.json") == .Some("") && path_name("b.json") == .Some("b.json")
+    assert parent_path("/b") == .Some("/") && path_name("/b") == .Some("b")
+    assert parent_path("a//b/") == .Some("a") && path_name("a//b/./") == .Some("b")
+    assert parent_path("/") == .None && path_name("/") == .None
+    assert parent_path("") == .None && path_name("") == .None
+    assert parent_path("a/..") == .Some("a") && path_name("a/..") == .None
+    assert path_name("a/b.") == .Some("b.") && path_name("...") == .Some("...")
+}
+
+test "directories are made with those above them, and what is in the way is named by its error" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-posix")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let deep = "$at/one/two/three"
+        make_directories(deep)?
+        make_directories(deep)?
+        assert is_directory(deep)
+        std.sys.write_text("$at/file", "x")?
+        let refused = try make_directories("$at/file/below")
+        assert refused is .Err(error) && errno_text(error) == "Not a directory (os error 20)"
+        let taken = try make_parent("$at/file/below/name")
+        assert taken is .Err(error) && error.message == "$at/file/below: Not a directory (os error 20)"
+    }
+}
+
+test "an error reads as the system words it, whichever way it comes" {
+    assert ams_kernel.io_text(.BrokenPipe) == "Broken pipe (os error 32)" && errno_text(std.os.Errno { code: std.os.EPIPE }) == "Broken pipe (os error 32)"
+    assert ams_kernel.io_text(.NotEmpty) == errno_text(std.os.Errno { code: std.os.ENOTEMPTY }) && ams_kernel.io_text(.NotEmpty).starts_with("Directory not empty")
+}

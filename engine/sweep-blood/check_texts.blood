@@ -1,0 +1,211 @@
+// `check-texts`: the pin checker's shaping of texts that no pin page holds, and its check of each against candidate expect strings, which `engine/tools/pins_exec.py` runs and decodes.
+//
+// Each line of the requests is a JSON object of exactly `text`, a string that is not empty; `features`, the feature tags to turn on, none twice; `kern`, whether `kern` stays on; and `expects`, the candidate expect strings, which `kern` must be on for.
+//
+// The answer is one line, `{"format": …, "texts": [text, …], "glyphs": {name: glyph, …}}`. A text gives each slot's glyph name, cluster and `[x_offset, y_offset, x_advance]` in shaping order, the junction between each two adjacent characters, the index of the first candidate that matches as `match`, or null, and the failure of each candidate tried before it. A candidate is checked as the one Senior run of a pin. `glyphs` has an entry for each glyph name, in the order the texts first give them: its parse, the sidecar's facts of it, or null with no sidecar, and an `outline` number that two glyphs share exactly when they draw the same.
+namespace ams_sweep
+
+priv const TEXT_ANSWER_FORMAT: str = "ams-text-answer/1"
+
+/// What `check-texts` is asked for.
+@derive(Eq)
+pub struct TextPlan {
+    pub font: str,
+    pub requests: str,
+    pub glyph_facts: Option<str>,
+    pub glyphs_only: bool,
+}
+
+/// Reads the arguments of `check-texts`, or answers None for a usage error: two paths, and each flag at most once.
+pub fn plan_texts(rest: [str]) -> Option<TextPlan> {
+    let paths: Vec<str> = []
+    let glyph_facts: Option<str> = .None
+    let glyphs_only = false
+    for argument in rest {
+        if flag_value(argument, "--glyph-facts=") is .Some(path) {
+            if !set_once(mut glyph_facts, path) { return .None }
+        } else if argument == "--glyphs-only" && !glyphs_only {
+            glyphs_only = true
+        } else if argument.starts_with("--") {
+            return .None
+        } else {
+            paths.push(argument.clone())
+        }
+    }
+    if paths.len() != 2 { return .None }
+    .Some(TextPlan { font: paths[0].clone(), requests: paths[1].clone(), glyph_facts, glyphs_only })
+}
+
+/// One request.
+@derive(Eq)
+pub struct TextRequest {
+    pub text: str,
+    pub features: Vec<str>,
+    pub kern: bool,
+    pub expects: Vec<str>,
+}
+
+/// The strings of a JSON list, or None for a value that is no list of strings.
+priv fn json_strings(doc: ams_kernel.Json, node: u32) -> Option<Vec<str>> {
+    if doc.kind(node) != .Array { return .None }
+    let out: Vec<str> = []
+    for at in 0..doc.len(node) {
+        let item = doc.item(node, at)
+        if doc.kind(item) != .String { return .None }
+        out.push(doc.text(item).to_owned())
+    }
+    .Some(out)
+}
+
+/// How many colons a line has outside its JSON strings.
+priv fn count_colons(line: str) -> u64 {
+    let out: u64 = 0
+    let quoted = false
+    let at: u64 = 0
+    while at < line.len() {
+        let b = line.byte(at)
+        if b == '"' { quoted = !quoted }
+        if quoted && b == '\\' { at += 1 }
+        if !quoted && b == ':' { out += 1 }
+        at += 1
+    }
+    out
+}
+
+/// The request of a line, or None for a line that is not an object of its four keys, each once and with its kind of value.
+priv fn request_of(line: str) -> Option<TextRequest> {
+    let .Some(doc) = (try ams_kernel.parse_json(line)).ok() else { return .None }
+    // No value of a request holds an object, so a colon more than the keys is a key given twice.
+    if doc.kind(doc.root) != .Object || doc.len(doc.root) != 4 || count_colons(line) != 4 { return .None }
+    let .Some(text) = doc.field(doc.root, "text") else { return .None }
+    let .Some(features) = doc.field(doc.root, "features") else { return .None }
+    let .Some(kern) = doc.field(doc.root, "kern") else { return .None }
+    let .Some(expects) = doc.field(doc.root, "expects") else { return .None }
+    if doc.kind(text) != .String || doc.kind(kern) != .True && doc.kind(kern) != .False { return .None }
+    let .Some(tags) = json_strings(doc, features) else { return .None }
+    let .Some(candidates) = json_strings(doc, expects) else { return .None }
+    .Some(TextRequest { text: doc.text(text).to_owned(), features: tags, kern: doc.kind(kern) == .True, expects: candidates })
+}
+
+/// Reads one request line, or says what is wrong with it.
+pub fn read_request(line: str) -> TextRequest fails { SweepError } {
+    let .Some(out) = request_of(line) else { fail sweep_failure("is not an object of exactly text, features, kern and expects, each once") }
+    if out.text.is_empty() { fail sweep_failure("has an empty text") }
+    for at in 0..out.features.len() {
+        for before in 0..at { if out.features[before] == out.features[at] { fail sweep_failure("names the feature ${out.features[at]} twice, at $before and $at") } }
+    }
+    if !out.kern && out.features.contains("kern") { fail sweep_failure("turns kern on among its features and off with its kern key") }
+    if !out.kern && !out.expects.is_empty() { fail sweep_failure("turns kern off and gives candidates, whose check shapes with kern on") }
+    out
+}
+
+/// Checks a request's text against its candidates in order, and answers the first that matches. `failures` gets the failure of each one tried before it.
+priv fn match_candidate(grammar: Grammar, mut font: CheckFont, request: TextRequest, number: u64, mut failures: Vec<str>) -> Option<u64> needs { Harfbuzz } fails { SweepError } {
+    for at in 0..request.expects.len() {
+        let expect = request.expects[at].clone()
+        let place = "request $number, candidate ${repr(expect)}"
+        let parse = grammar.parse(expect) catch { SweepError { message } => fail sweep_failure("$place: $message") }
+        let run = PartitionedRun { run: Run { font: .Senior, text: request.text.clone(), features: request.features.clone() }, tokens: parse.tokens.clone(), connections: parse.connections.clone() }
+        let failure = check_run(mut font, run, expect) catch { CheckStop { message, .. } => fail sweep_failure("$place: $message") }
+        let .Some(told) = failure else { return .Some(at) }
+        failures.push(told)
+    }
+    .None
+}
+
+/// Appends a glyph's facts, those of a glyph the sidecar has no entry for being none.
+priv fn push_glyph_facts(mut out: str, font: CheckFont, name: str) {
+    if !font.has_sidecar {
+        out.push("null")
+        return
+    }
+    if font.facts_of(name) is .Some(facts) {
+        out.push("{\"traits\":")
+        ams_kernel.push_json_strs(mut out, facts.traits)
+        out.push(",\"bitmap\":")
+        push_json_option(mut out, facts.bitmap)
+        out.push(",\"isolated\":${facts.isolated}")
+        out.push("}")
+    } else {
+        out.push("{\"traits\":[],\"bitmap\":null,\"isolated\":false}")
+    }
+}
+
+/// Shapes and checks every request, and answers the document.
+pub fn check_texts(plan: TextPlan, input: str) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+    let grammar = Grammar.embedded()?
+    let font = CheckFont.open(plan.font, plan.glyph_facts, !plan.glyphs_only)?
+    let out: str = "{\"format\":\"$TEXT_ANSWER_FORMAT\",\"texts\":["
+    // The first glyph of each name.
+    let glyphs: Vec<u32> = []
+    let named: Set<str> = Set.new()
+    let number: u64 = 0
+    for line in lines_of(input) {
+        number += 1
+        let request = read_request(line) catch { SweepError { message } => fail sweep_failure("request $number $message") }
+        let text = points_of(request.text)
+        let slots = font.shape(text, request.features, !request.kern) catch { CheckStop { message, .. } => fail sweep_failure("request $number: $message") }
+        let junctions = font.junctions(slots, text.len()) catch { CheckStop { message, .. } => fail sweep_failure("request $number: $message") }
+        let failures: Vec<str> = []
+        let matched = match_candidate(grammar, mut font, request, number, mut failures)?
+        if number > 1 { out.push(",") }
+        push_text(mut out, font, slots, junctions)
+        out.push(",\"match\":")
+        if matched is .Some(at) { out.push("$at") } else { out.push("null") }
+        out.push(",\"failures\":")
+        ams_kernel.push_json_strs(mut out, failures)
+        out.push("}")
+        for slot in slots { if named.insert(font.name(slot.id)) { glyphs.push(slot.id) } }
+    }
+    out.push("],\"glyphs\":{")
+    let outlines: Vec<GlyphDrawing> = []
+    for at in 0..glyphs.len() {
+        let name = font.name(glyphs[at])
+        let outline = font.outline(glyphs[at]) catch { CheckStop { message, .. } => fail sweep_failure("glyph $name: $message") }
+        let place: u64 = 0
+        while place < outlines.len() && !(outlines[place].ops == outline.ops && outlines[place].points == outline.points) { place += 1 }
+        if place == outlines.len() { outlines.push(outline) }
+        if at > 0 { out.push(",") }
+        ams_kernel.push_json_str(mut out, name)
+        out.push(":{\"name\":")
+        push_glyph_name(mut out, name)
+        out.push(",\"facts\":")
+        push_glyph_facts(mut out, font, name)
+        out.push(",\"outline\":$place")
+        out.push("}")
+    }
+    out.push("}")
+    out.push("}\n")
+    font.close()
+    out
+}
+
+/// Appends the slots and the junctions of a shaped text, as the first keys of its object.
+priv fn push_text(mut out: str, font: CheckFont, slots: [Glyph], junctions: [u8]) {
+    out.push("{\"names\":[")
+    for at in 0..slots.len() {
+        if at > 0 { out.push(",") }
+        ams_kernel.push_json_str(mut out, font.name(slots[at].id))
+    }
+    out.push("],\"clusters\":[")
+    for at in 0..slots.len() { out.push(if at > 0 { ",${slots[at].cluster}" } else { "${slots[at].cluster}" }) }
+    out.push("],\"positions\":[")
+    for at in 0..slots.len() {
+        let slot = slots[at]
+        if at > 0 { out.push(",") }
+        out.push("[${slot.x_offset},${slot.y_offset},${slot.x_advance}]")
+    }
+    out.push("],\"junctions\":[")
+    for at in 0..junctions.len() {
+        if at > 0 { out.push(",") }
+        ams_kernel.push_json_str(mut out, font.junction_text(junctions[at]))
+    }
+    out.push("]")
+}
+
+/// Runs `check-texts`, or answers false for a usage error.
+pub fn run_check_texts(rest: [str]) -> bool needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let .Some(plan) = plan_texts(rest) else { return false }
+    write_answer(check_texts(plan, read_text_input(plan.requests)?)?)?
+    true
+}

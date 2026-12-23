@@ -1,0 +1,108 @@
+namespace ams_sweep
+
+priv fn json_of(text: str) -> JsonDoc fails { SweepError } { parse_py(std.bytes.of_str(text), .Refuse)? }
+
+test "counts are written with commas between their thousands" {
+    for case in [(0i64, "0"), (999, "999"), (1000, "1,000"), (1234567, "1,234,567"), (-4321, "-4,321"), (-432, "-432")] { assert thousands(case.0) == case.1 }
+}
+
+test "the changes are since git's commit, or else the manifest's, or else when the snapshot was taken" {
+    let git = PointerGit { commit: .Some("0123456789abcdef0123"), digest: .Some("d") }
+    let cases = [
+        (r#"{"present": true, "digest": "d", "commit": "fedcba9876543210"}"#, "0123456789ab"),
+        (r#"{"present": true, "digest": "e", "commit": "fedcba9876543210"}"#, "fedcba987654"),
+        (r#"{"present": true, "digest": "e", "commit": null, "taken_at": "T"}"#, "the snapshot taken at T"),
+        (r#"{"present": true, "digest": "e", "commit": ""}"#, "the snapshot taken at None"),
+        (r#"{"present": false}"#, "no snapshot"),
+        ("null", "no snapshot"),
+    ]
+    for case in cases { assert baseline_since(json_of(r#"{"baseline": IT}"#.replace("IT", case.0))?, git) == case.1 }
+}
+
+/// A mapping of the gates in these places of [`GATE_KINDS`].
+priv fn gates_of(places: [u64]) -> str {
+    let gates: Vec<str> = []
+    for place in places { gates.push(GATE_KINDS[place].clone()) }
+    "{${std.text.join(gates, ", ")}${"}"}"
+}
+
+/// Gates of a cycle: one that passed, one skipped because it was proved before, one skipped by force, one not run and one that failed.
+priv const GATE_KINDS: [str; 5] = [
+    r#""a": {"status": "green", "green": true, "skip": null}"#,
+    r#""b": {"status": "skipped (x)", "green": false, "skip": "proved"}"#,
+    r#""b": {"status": "skipped", "green": false, "skip": "forced"}"#,
+    r#""a": {"status": "not run", "green": false, "skip": null}"#,
+    r#""c": {"status": "FAILED", "green": false, "skip": null}"#,
+]
+
+/// What the gates row says of a cycle that ended with `ended` over these gates.
+priv fn gates_said(gates: str, ended: str, stamp: str) -> str fails { SweepError } {
+    let summary = json_of(r#"{"format": "ams-cycle-summary/1", "corpus": {"generated_at": "S", "inputs_fingerprint": {"a": 1}}, "gates": GATES, "finished_at": "F", "exit": "ENDED"}"#.replace("GATES", gates).replace("ENDED", ended))?
+    let manifest = json_of(r#"{"inputs_fingerprint": {"a": 1.0}, "generated_at": "STAMP"}"#.replace("STAMP", stamp))?
+    match judge_gates(summary, "/r/cycle_summary.json", manifest) {
+        .Ok(detail) => "ok $detail",
+        .Err(detail) => "fail $detail",
+    }
+}
+
+test "the gates row tells a gate that failed from one that was not run" {
+    assert gates_said(gates_of([0]), "ok", "S")? == "ok The last artifact cycle finished green at F."
+    assert gates_said(gates_of([0, 1]), "ok", "S")? == "ok The last artifact cycle finished green at F; every gate it skipped was already proved on this exact content."
+    assert gates_said(gates_of([2, 3, 4]), "ok", "S")? == "fail The last artifact cycle has failing gates: c."
+    assert gates_said(gates_of([2, 3]), "ok", "S")? == "fail The last artifact cycle left gates unverified: a, b."
+    assert gates_said(gates_of([2, 4]), "failed", "S")? == "fail The last artifact cycle failed with failing gates: c."
+    assert gates_said("{}", "interrupted", "S")? == "fail The last artifact cycle interrupted."
+    assert gates_said("{}", "ok", "T")? == "fail The recorded cycle is for a different corpus than the one being served."
+    assert gates_said("[]", "ok", "S")?.starts_with("fail The cycle summary /r/cycle_summary.json is not in the form the artifact cycle writes")
+    assert gates_said(r#"{"js": {"green": true}}"#, "ok", "S")?.contains("a gate's entry is not")
+}
+
+test "a manifest that no corpus build writes says why" {
+    assert manifest_flaw(json_of(r#"{"generated_at": "S", "human_unit_ids": ["u-1"], "totals": {"units": 1}}"#)?).is_none()
+    let cases = [
+        (r#"{"human_unit_ids": ["u-1"], "totals": {"units": 1}}"#, "its `generated_at` is not a string"),
+        (r#"{"generated_at": "S", "human_unit_ids": ["u-1"], "totals": {"units": true}}"#, "its `totals.units` is not an integer"),
+        (r#"{"generated_at": "S", "human_unit_ids": ["x-1"], "totals": {"units": 1}}"#, "its `human_unit_ids` holds an id that is not a `u-` string"),
+        (r#"{"generated_at": "S", "human_unit_ids": ["u-1", "u-1"], "totals": {"units": 1}}"#, "its `human_unit_ids` names a unit twice"),
+    ]
+    for case in cases { assert manifest_flaw(json_of(case.0)?) == .Some(case.1.clone()) }
+}
+
+priv const FULL_COMPONENTS: str = r#"{"snapshot": "s", "tables": "t", "font_inputs": "f", "review_code": "r", "static": "x", "accept_sweep": "a"}"#
+
+test "a corpus is fresh only while its inputs, its font and its shards are as they were" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-status")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        std.sys.write_text("$at/Senior-Regular.otf", "font")?
+        std.sys.write_text("$at/one.json", "[]")?
+        let request = StatusRequest { repo_root: at.clone(), review_dir: at.clone(), build_out: at.clone(), autosave: "$at/none", cycle_summary: "$at/none", pointer: "$at/none", snapshot_home: "$at/none", human_ids: .None, components: .Some(json_of(FULL_COMPONENTS)?), git: PointerGit { commit: .None, digest: .None } }
+        let text = r#"{"inputs_fingerprint": NOW, "fonts": {"after": {"sha256": "FONT"}}, "classes": [{"shards": ["one.json"]}]}"#.replace("NOW", FULL_COMPONENTS).replace("FONT", ams_kernel.sha256_hex(b"font"))
+        assert judge_freshness(json_of(text)?, request, "R").level == "ok"
+        let assets = judge_freshness(json_of(text.replace("\"x\"", "\"y\""))?, request, "R")
+        assert assets.level == "warn" && assets.states[4] == .Stale && assets.states[0] == .Fresh
+        for change in [("\"t\"", "\"u\"", "changed since the corpus was generated: tables."), ("\"t\"", "null", "until the next build records them: tables."), ("one.json", "two.json", "are missing: two.json."), ("\"sha256\"", "\"sha\"", "is not the built font"), ("\"tables\"", "\"table\"", "does not compare: table."), ("\"a\"", "\"b\"", "found changes this corpus does not show")] {
+            let judged = judge_freshness(json_of(text.replace(change.0, change.1))?, request, "R")
+            assert judged.level == "fail" && judged.remedy == .Some("R") && judged.detail.contains(change.2)
+        }
+    }
+}
+
+test "the units with no verdict are counted apart from the rejected ones" {
+    let store = store_of(r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "verdicts": [{"unit": "u-1", "verdict": "approve", "at": "1"}, {"unit": "u-2", "verdict": "neither", "at": "1"}, {"unit": "u-3", "verdict": "skip", "at": "1"}, {"unit": "u-9", "verdict": "reject", "at": "1"}]}"#)?
+    let found = standings_of(.Some(store), ["u-1", "u-2", "u-3", "u-4"])
+    assert found.blank == 2 && found.rejected == 1
+    assert standings_of(.None, ["u-1"]).blank == 1
+}
+
+test "a request of another shape is refused" {
+    let request = r#"{"format": "ams-review-status-request/1", "repo_root": "/r", "review_dir": "/r/v", "build_out": "/r/b", "autosave": "/r/a", "cycle_summary": "/r/c", "pointer": "/r/p", "snapshot_home": "/r/s", "human_ids": ["u-2", "u-1", "u-2"], "components": {"tables": null}, "git": {"commit": "c", "digest": null}}"#
+    let read = parse_status_request(request)?
+    assert read.human_ids == .Some(["u-1", "u-2"]) && read.git.commit == .Some("c") && read.git.digest.is_none()
+    let cases = [("\"/r/v\"", "\"\"", "`review_dir` is not a non-empty string"), ("\"u-1\"", "1", "`human_ids` holds an id that is not a string"), ("null}, \"git\"", "1}, \"git\"", "`components` is not a string or null"), ("\"digest\"", "\"other\"", "`git.digest` is not a string or null"), ("status-request/1", "status-request/2", "the request is not an ams-review-status-request/1 request"), ("\"pointer\"", "\"painter\"", "the request's fields are [")]
+    for case in cases {
+        let refused = try parse_status_request(request.replace(case.0, case.1))
+        assert refused is .Err(error) && error.message.starts_with(case.2)
+    }
+}

@@ -1,0 +1,206 @@
+namespace ams_sweep
+
+priv const STORE_HEAD: str = r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "verdicts": "#
+
+/// A store's text with these verdicts and what follows them.
+priv fn stored(rest: str) -> str { "$STORE_HEAD$rest" }
+
+priv fn store_of(text: str) -> VerdictStore fails { SweepError } {
+    parse_store(std.bytes.of_str(text), "the store F") catch { StoreRefusal { message, .. } => fail sweep_failure(message) }
+}
+
+/// Every record and tombstone of a store, one a line.
+priv fn VerdictStore.told(store: VerdictStore) -> str {
+    let out: str = ""
+    for record in store.records { out.push("${store.text(record.unit)} ${store.text(record.verdict)} [${store.text(record.note)}] ${store.text(record.at)}\n") }
+    for tombstone in store.cleared { out.push("cleared ${store.text(tombstone.unit)} ${store.text(tombstone.at)}\n") }
+    out
+}
+
+test "a verdict record is well formed as the review app takes one" {
+    let good = [r#""note": """#, r#""note": null"#, r#""note": false"#, r#""note": 0"#, r#""note": 0.0"#, r#""note": []"#, r#""note": {}"#, r#""configs": ["ss03"]"#, r#""note": "x", "more": 1"#]
+    for note in good {
+        let doc = parse_py(std.bytes.of_str(r#"{"unit": "u-1", "verdict": "banana", "at": "", NOTE}"#.replace("NOTE", note)), .Refuse)?
+        assert is_well_formed(doc, 0)
+    }
+    let bad = [
+        r#"{"unit": "u-1", "verdict": "approve", "at": "t", "note": true}"#,
+        r#"{"unit": "u-1", "verdict": "approve", "at": "t", "note": 7}"#,
+        r#"{"unit": "u-1", "verdict": "approve", "at": "t", "note": ["x"]}"#,
+        r#"{"unit": "u-1", "verdict": "approve", "at": "t", "note": {"k": 1}}"#,
+        r#"{"unit": "u-1", "verdict": "approve", "at": 5}"#,
+        r#"{"unit": "u-1", "verdict": "approve"}"#,
+        r#"{"unit": "u-1", "verdict": 5, "at": "t"}"#,
+        r#"{"unit": null, "verdict": "approve", "at": "t"}"#,
+        r#"{"verdict": "approve", "at": "t"}"#,
+        "null",
+        r#"["u-1", "approve", "", "t1"]"#,
+    ]
+    for text in bad {
+        let doc = parse_py(std.bytes.of_str(text), .Refuse)?
+        assert !is_well_formed(doc, 0)
+    }
+}
+
+test "the latest record stands for its unit, and the last tombstone" {
+    let store = store_of(stored(r#"[
+{"unit": "u-b", "verdict": "approve", "note": "first", "at": "2"},
+{"unit": "u-b", "verdict": "reject", "note": "second", "at": "2"},
+{"unit": "u-b", "verdict": "neither", "note": "older", "at": "1"},
+{"unit": "u-a", "verdict": "skip", "note": false, "at": "", "configs": ["ss03"]}
+], "cleared": [{"unit": "u-c", "at": "3"}, {"unit": "u-c", "at": "4"}]}"#))?
+    assert store.stamp == "S"
+    assert store.told() == "u-a skip [] \nu-b approve [first] 2\ncleared u-c 4\n"
+    let .Some(found) = store.record_of("u-a") else { fail sweep_failure("no record") }
+    assert store.is_skip(found) && store.record_of("u-aa").is_none()
+}
+
+test "a store that no writer writes is refused, and a malformed record is named" {
+    let cases = [
+        ("", "EOF while parsing a value at line 1 column 0"),
+        ("[]", "it is not a JSON object"),
+        (r#"{"format": "ams-review-verdicts/2", "manifest_generated_at": "S", "verdicts": []}"#, "its `format` is not ams-review-verdicts/1"),
+        (r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": null, "verdicts": []}"#, "its `manifest_generated_at` is not a string"),
+        (stored("{}}"), "its `verdicts` is not a list"),
+        (stored(r#"[], "cleared": {}}"#), "its `cleared` is not a list"),
+        (stored(r#"[], "cleared": [{"unit": "u-a"}]}"#), "its `cleared` holds an entry that is not an object of a string `unit` and a string `at`"),
+        (r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "manifest_generated_at": "T", "verdicts": []}"#, r#"a mapping holds the key "manifest_generated_at" twice at line 1 column 94"#),
+    ]
+    for case in cases {
+        let refused = try parse_store(std.bytes.of_str(case.0), "the store F")
+        assert refused is .Err(refusal) && !refusal.malformed && refusal.message == "the store F does not read as an ams-review-verdicts/1 store: ${case.1}"
+    }
+    let raw = std.bytes.of_str(stored(r#"[{"unit": "u-a", "verdict": "approve", "at": "1"}, {"verdict": "approve", "at": "1"}]}"#))
+    let .Err(refusal) = try parse_store(raw.clone(), "the store F") else { fail sweep_failure("the record is well formed") }
+    assert refusal.malformed && refusal.message.starts_with("the store F holds a verdict record at index 1 of its `verdicts` list that is not an object")
+    assert refusal.server_view(raw, "the store F") is .Refuses(_)
+}
+
+test "a store is written as the review server writes one" {
+    let store = store_of(stored(r#"[{"unit": "u-b", "verdict": "reject", "note": "too \"close\"\n·Tea·Utter", "at": "2"}, {"unit": "u-a", "verdict": "approve", "at": "1"}], "cleared": [{"unit": "u-c", "at": "4"}, {"unit": "u-a", "at": "3"}]}"#))?
+    let text = store.file_text("T", "E")
+    assert text == r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "T", "exported_at": "E", "verdicts": [
+{"unit": "u-a", "verdict": "approve", "note": "", "at": "1"},
+{"unit": "u-b", "verdict": "reject", "note": "too \"close\"\n·Tea·Utter", "at": "2"}
+], "cleared": [{"unit": "u-c", "at": "4"}]}
+"#
+    assert VerdictStore.empty("T").file_text("T", "E") == "{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"T\", \"exported_at\": \"E\", \"verdicts\": [\n\n]}\n"
+}
+
+/// A store with a verdict of each kind that a carry takes apart.
+priv const CARRIED_STORE: str = r#"[
+{"unit": "u-1", "verdict": "reject", "note": "too close", "at": "A1"},
+{"unit": "u-2", "verdict": "approve", "note": "", "at": "A2"},
+{"unit": "u-3", "verdict": "skip", "note": "", "at": "A3"},
+{"unit": "u-6", "verdict": "skip", "note": "", "at": ""},
+{"unit": "u-9", "verdict": "skip", "note": "", "at": "A9"},
+{"unit": "u-91", "verdict": "skip", "note": "look again", "at": "A91"}
+], "cleared": [{"unit": "u-1", "at": "C1"}, {"unit": "u-4", "at": "C4"}, {"unit": "u-5", "at": "C5"}]}"#
+
+test "a carry keeps the verdicts of the corpus's units and sends the others to the orphans" {
+    provide { std.sys.Host } {
+        let store = store_of(stored(CARRIED_STORE))?
+        let carried = store.carry(["u-1", "u-3", "u-4", "u-6"], .Some("NOW"))
+        assert store.told() == "u-1 reject [too close] A1\ncleared u-3 A3\ncleared u-4 C4\ncleared u-6 NOW\n"
+        assert carried.gone() == 1 && carried.dropped == 4 && !carried.keeps_none()
+        let gone: str = ""
+        for orphan in carried.orphans { gone.push("${store.text(orphan.record.unit)} ${if orphan.skip { "skip" } else { "orphan" }} ") }
+        assert gone == "u-2 orphan u-91 skip "
+    }
+}
+
+test "an orphan document takes only what it lacks, and says what a unit showed" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-orphans")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let store = store_of(stored(r#"[{"unit": "u-2", "verdict": "approve", "note": "é", "at": "A2"}, {"unit": "u-3", "verdict": "reject", "note": "", "at": "A3"}]}"#))?
+        let carried = store.carry([], .Some("NOW"))
+        make_directories("$at/corpus")?
+        std.sys.write_text("$at/corpus/manifest.json", r#"{"classes": [{"shards": ["one.json"]}]}"#)?
+        std.sys.write_text("$at/corpus/one.json", r#"[{"id": "u-3", "notation": "·It·Day", "row_key": "k", "codepoints": "c", "configs": ["ss03"], "summary": null}, {"id": "u-2", "notation": 5}]"#)?
+        carried.say_what_they_showed(store, "$at/corpus")?
+        let empty = read_orphans("$at/orphans", "2026-11-26T12:07:46Z")?
+        assert empty.path == "$at/orphans/2026-11-26T12.07.46Z.json"
+        let .Some(text) = empty.append(store, carried, "R") else { fail sweep_failure("nothing was added") }
+        assert text == r#"{
+ "format": "ams-review-verdicts/1",
+ "manifest_generated_at": "2026-11-26T12:07:46Z",
+ "exported_at": "R",
+ "verdicts": [
+  {
+   "unit": "u-2",
+   "verdict": "approve",
+   "note": "é",
+   "at": "A2",
+   "reason": "orphan",
+   "recorded_at": "R"
+  },
+  {
+   "unit": "u-3",
+   "verdict": "reject",
+   "note": "",
+   "at": "A3",
+   "reason": "orphan",
+   "shown": {
+    "notation": "·It·Day",
+    "row_key": "k",
+    "codepoints": "c",
+    "configs": [
+     "ss03"
+    ],
+    "summary": null
+   },
+   "recorded_at": "R"
+  }
+ ]
+}
+"#
+        empty.write(text)?
+        let held = read_orphans("$at/orphans", "2026-11-26T12:07:46Z")?
+        assert held.append(store, carried, "later").is_none()
+        // Another verdict on a unit that the document knows takes what the unit showed from there.
+        let next = store_of(stored(r#"[{"unit": "u-3", "verdict": "reject", "note": "again", "at": "A4"}]}"#))?
+        let again = next.carry([], .Some("NOW"))
+        let .Some(both) = held.append(next, again, "later") else { fail sweep_failure("nothing was added") }
+        assert both.contains("\"note\": \"again\",\n   \"at\": \"A4\",\n   \"reason\": \"orphan\",\n   \"shown\": {\n    \"notation\": \"·It·Day\"")
+        std.sys.write_text(empty.path, text.replace("row_key", "row"))?
+        let refused = try read_orphans("$at/orphans", "2026-11-26T12:07:46Z")
+        assert refused is .Err(error) && error.message.contains("does not read as its writers write one")
+        assert (try orphan_path("$at/orphans", "2026-11-26T12:07:46Zé")).is_err()
+    }
+}
+
+test "the orphan documents are counted by reason, newest first" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-orphans")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        std.sys.write_text("$at/a.json", stored(r#"[{"unit": "u", "reason": "orphan", "recorded_at": "2"}, {"reason": "conflict", "recorded_at": "1"}, {"reason": "orphan"}, 5]}"#))?
+        std.sys.write_text("$at/b.json", stored(r#"[{"reason": "orphan", "recorded_at": "2"}, {"reason": "orphan", "recorded_at": "1"}]}"#))?
+        std.sys.write_text("$at/c.json", "not json")?
+        std.sys.write_text("$at/d.txt", stored(r#"[{"reason": "orphan", "recorded_at": "9"}]}"#))?
+        let kept = summarize_orphans(at)
+        assert kept[0].count == 4 && kept[0].newest_at == .Some("2") && kept[0].file == .Some("$at/a.json")
+        assert kept[0].recent == [("2", 2), ("1", 1)]
+        assert kept[1].count == 1 && kept[1].recent == [("1", 1)]
+        assert summarize_orphans("$at/missing")[0].count == 0
+    }
+}
+
+test "a store that cannot be replaced stays as it was" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-store")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/verdicts-autosave.json"
+        assert read_store(path, "the store F")?.is_none()
+        let store = store_of(stored(r#"[{"unit": "u-1", "verdict": "approve", "at": "1"}]}"#))?
+        store.write(path, "S", "E")?
+        let before = std.sys.Fs.read_text(path)?
+        make_directories("$path.tmp")?
+        assert (try VerdictStore.empty("T").write(path, "T", "E")).is_err()
+        assert std.sys.Fs.read_text(path)? == before
+        let .Some(read) = read_store(path, "the store F")? else { fail sweep_failure("no store") }
+        assert read.told() == store.told()
+    }
+}

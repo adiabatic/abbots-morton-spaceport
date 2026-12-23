@@ -1,0 +1,293 @@
+// An OpenType font file: its table directory, its horizontal metrics and its character maps. `sfnt_layout.blood` reads GSUB and GPOS, `cff.blood` the CFF table, and `charstring.blood` its outlines.
+//
+// A font is one buffer of bytes, and a table inside it is a [`TableSpan`]: two offsets into that buffer. Nothing is decoded before it is asked for. The rules are read-fonts': a table is refused when its fixed part does not fit, or its format is unknown, and a list whose declared length runs past the table is read as empty. A [`FontFault`]'s message is the one read-fonts gives, so a caller's message built on it reads the same.
+namespace ams_sweep
+
+/// Why a part of a font does not read.
+pub struct FontFault { pub message: str }
+
+/// A table or a part of one: its first byte, and the end of the font table it lies in, past which nothing of it reads.
+@derive(Copy, Eq)
+pub struct TableSpan {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// A font file held in memory.
+pub struct FontFile {
+    pub data: Vec<u8>,
+    /// How many table records the directory holds.
+    priv records: u64,
+}
+
+pub fn font_fault(message: str) -> FontFault { FontFault { message: message.clone() } }
+
+priv fn font_out_of_bounds() -> FontFault { font_fault("An offset was out of bounds") }
+
+pub fn invalid_format(format: u64) -> FontFault { FontFault { message: "Invalid format '$format'" } }
+
+/// The big-endian 16-bit number at a place that is known to lie in the font.
+@inline
+pub fn be16(data: [u8], at: u64) -> u64 { std.bytes.load_u16_be(data, at).to_u64() }
+
+/// The same for a signed number.
+@inline
+pub fn be16_signed(data: [u8], at: u64) -> i64 { std.bytes.load_i16_be(data, at).to_i64() }
+
+@inline
+pub fn be24(data: [u8], at: u64) -> u64 { std.bytes.load_u24_be(data, at).to_u64() }
+
+@inline
+pub fn be32(data: [u8], at: u64) -> u64 { std.bytes.load_u32_be(data, at).to_u64() }
+
+/// A four-byte tag as the number its bytes spell.
+pub fn tag_number(tag: str) -> u64 { be32(std.bytes.of_str(tag), 0) }
+
+/// A tag as text, each byte a Latin-1 character.
+pub fn tag_text(tag: u64) -> str {
+    let out: str = ""
+    for at in 0..4 { out.push_scalar(((tag >> (24 - 8 * at)) & 0xFF).to_u32()) }
+    out
+}
+
+/// Refuses a table shorter than its fixed part.
+pub fn TableSpan.need(t: TableSpan, bytes: u64) fails { FontFault } { if t.start + bytes > t.end { fail font_out_of_bounds() } }
+
+/// How many of a list's `count` items, each of `size` bytes from `start` on, there are to read: all of them, or none when they do not all fit.
+@inline
+pub fn TableSpan.items(t: TableSpan, start: u64, count: u64, size: u64) -> u64 { if start + count * size <= t.end { count } else { 0 } }
+
+/// The table an offset from this one's start leads to, whose fixed part is `least` bytes.
+pub fn TableSpan.follow(t: TableSpan, offset: u64, least: u64) -> TableSpan fails { FontFault } {
+    if offset == 0 { fail font_fault("An offset was unexpectedly null") }
+    let found = TableSpan { start: t.start + offset, end: t.end }
+    found.need(least)?
+    found
+}
+
+/// Reads a font file's table directory. The bytes must be one font, not a collection.
+pub fn FontFile.open(move data: Vec<u8>) -> FontFile fails { FontFault } {
+    let whole = TableSpan { start: 0, end: data.len() }
+    whole.need(12)?
+    let version = be32(data, 0)
+    if version != 0x10000 && version != 0x4F54544F && version != 0x74727565 {
+        let digits: str = ""
+        digits.push_hex_u64(version, 8)
+        fail FontFault { message: "Invalid sfnt version 0x${std.text.ascii_upper_str(digits)}" }
+    }
+    let records = whole.items(12, be16(data, 4), 16)
+    FontFile { data, records }
+}
+
+/// The bytes of the table with a tag, or None when the font lacks it or its bytes run past the file.
+pub fn FontFile.find_table(f: FontFile, tag: str) -> Option<TableSpan> {
+    let wanted = tag_number(tag)
+    for at in 0..f.records {
+        let record = 12 + 16 * at
+        if be32(f.data, record) != wanted { continue }
+        let start = be32(f.data, record + 8)
+        let end = start + be32(f.data, record + 12)
+        if start == 0 || end > f.data.len() { return .None }
+        return .Some(TableSpan { start, end })
+    }
+    .None
+}
+
+/// The table with a tag, whose fixed part is `least` bytes.
+pub fn FontFile.table(f: FontFile, tag: str, least: u64) -> TableSpan fails { FontFault } {
+    let .Some(span) = f.find_table(tag) else { fail FontFault { message: "the $tag table is missing" } }
+    span.need(least)?
+    span
+}
+
+/// The font's units per em, from its `head` table.
+pub fn FontFile.units_per_em(f: FontFile) -> u64 fails { FontFault } { be16(f.data, f.table("head", 54)?.start + 18) }
+
+/// Where a font's advances and side bearings lie.
+@derive(Copy)
+pub struct HorizontalMetrics {
+    priv start: u64,
+    /// How many glyphs have an advance of their own.
+    pub advances: u64,
+    priv bearings: u64,
+    priv bearing_count: u64,
+}
+
+/// The font's `hmtx` table, as `hhea` says to read it.
+pub fn FontFile.horizontal_metrics(f: FontFile) -> HorizontalMetrics fails { FontFault } {
+    let declared = be16(f.data, f.table("hhea", 36)?.start + 34)
+    let span = f.table("hmtx", 0)?
+    let bearings = span.start + 4 * declared
+    HorizontalMetrics { start: span.start, advances: span.items(span.start, declared, 4), bearings, bearing_count: if bearings < span.end { (span.end - bearings) / 2 } else { 0 } }
+}
+
+/// A glyph's advance: its own, else the last one the table gives.
+pub fn FontFile.advance_width(f: FontFile, m: HorizontalMetrics, glyph: u64) -> Option<i64> {
+    if m.advances == 0 { return .None }
+    .Some(be16(f.data, m.start + 4 * std.num.min(glyph, m.advances - 1)).to_i64())
+}
+
+/// A glyph's left side bearing.
+pub fn FontFile.side_bearing(f: FontFile, m: HorizontalMetrics, glyph: u64) -> Option<i64> {
+    if glyph < m.advances { return .Some(be16_signed(f.data, m.start + 4 * glyph + 2)) }
+    let at = glyph - m.advances
+    if at < m.bearing_count { .Some(be16_signed(f.data, m.bearings + 2 * at)) } else { .None }
+}
+
+/// One record of the `cmap` table. A platform past 4 reads as 5.
+@derive(Copy)
+pub struct CmapRecord {
+    pub platform: u64,
+    pub encoding: u64,
+    priv offset: u64,
+}
+
+/// One character map: its format and its bytes.
+@derive(Copy)
+pub struct CmapSubtable {
+    pub format: u64,
+    pub span: TableSpan,
+}
+
+/// The font's `cmap` table.
+pub fn FontFile.cmap(f: FontFile) -> TableSpan fails { FontFault } { f.table("cmap", 4)? }
+
+/// The records of the `cmap` table, in its order.
+pub fn FontFile.cmap_records(f: FontFile, cmap: TableSpan) -> Vec<CmapRecord> {
+    let out: Vec<CmapRecord> = []
+    for at in 0..cmap.items(cmap.start + 4, be16(f.data, cmap.start + 2), 8) {
+        let record = cmap.start + 4 + 8 * at
+        out.push(CmapRecord { platform: std.num.min(be16(f.data, record), 5), encoding: be16(f.data, record + 2), offset: be32(f.data, record + 4) })
+    }
+    out
+}
+
+/// The character map a record leads to.
+pub fn FontFile.cmap_subtable(f: FontFile, cmap: TableSpan, record: CmapRecord) -> CmapSubtable fails { FontFault } {
+    let span = cmap.follow(record.offset, 2)?
+    let format = be16(f.data, span.start)
+    let least: u64 = match format {
+        0 => 262,
+        2 => 518,
+        4 | 12 | 13 => 16,
+        6 | 14 | 15 => 10,
+        8 => 8208,
+        10 => 20,
+        _ => { fail invalid_format(format) },
+    }
+    span.need(least)?
+    CmapSubtable { format, span }
+}
+
+/// A code point and the glyph a character map gives it.
+@derive(Copy, Eq)
+pub struct CmapPair {
+    pub code: u32,
+    pub glyph: u32,
+}
+
+/// `U+` and a code point in at least four uppercase hexadecimal digits.
+priv fn cmap_code_text(code: u32) -> str {
+    let digits: str = ""
+    digits.push_hex_u64(code.to_u64(), 4)
+    "U+${std.text.ascii_upper_str(digits)}"
+}
+
+/// Every pair of a format 4 or 12 character map, by code point, as fontTools decodes it: a format 4 map's last segment is left out, a code point its glyph array sends to 0 is kept, and of two pairs for one code point the later counts. A map in another format and a glyph at or past `glyph_count` are refused.
+pub fn FontFile.cmap_pairs(f: FontFile, map: CmapSubtable, glyph_count: u64) -> Vec<CmapPair> fails { FontFault } {
+    let out: Vec<CmapPair> = []
+    let start = map.span.start
+    if map.format == 4 {
+        let declared = be16(f.data, start + 6) / 2
+        let ends = start + 14
+        let starts = ends + 2 * declared + 2
+        let deltas = starts + 2 * declared
+        let offsets = deltas + 2 * declared
+        let glyphs = offsets + 2 * declared
+        // The number of segments is the number of start codes that read, and the lists beside them are read only as far as the last segment, which stays out.
+        let segments = map.span.items(starts, declared, 2)
+        if segments > 1 { map.span.need(glyphs - start)? }
+        let glyph_items = if glyphs < map.span.end { (map.span.end - glyphs) / 2 } else { 0 }
+        for at in 1..segments {
+            let segment = at - 1
+            let first = be16(f.data, starts + 2 * segment)
+            let last = be16(f.data, ends + 2 * segment)
+            let delta = be16(f.data, deltas + 2 * segment)
+            let offset = be16(f.data, offsets + 2 * segment)
+            for code in first..last + 1 {
+                let glyph = (code + delta) & 0xFFFF
+                if offset != 0 {
+                    // The offset counts from its own place in the list of offsets.
+                    let place = offset / 2 + segment + code - first
+                    if place < segments || place - segments >= glyph_items { fail font_fault("a format 4 cmap segment reads past its glyph index array") }
+                    let held = be16(f.data, glyphs + 2 * (place - segments))
+                    glyph = if held == 0 { 0 } else { (held + delta) & 0xFFFF }
+                }
+                out.push(CmapPair { code: code.to_u32(), glyph: glyph.to_u32() })
+            }
+        }
+    } else if map.format == 12 {
+        for at in 0..map.span.items(start + 16, be32(f.data, start + 12), 12) {
+            let group = start + 16 + 12 * at
+            let first = be32(f.data, group)
+            let glyph = be32(f.data, group + 8)
+            for code in first..be32(f.data, group + 4) + 1 { out.push(CmapPair { code: code.to_u32(), glyph: ((glyph + code - first) & 0xFFFF_FFFF).to_u32() }) }
+        }
+    } else {
+        fail font_fault("a cmap subtable the review corpus reads is in a format it does not read")
+    }
+    let ordered = true
+    for at in 1..out.len() { if out[at - 1].code >= out[at].code { ordered = false } }
+    if !ordered {
+        // Two pairs of one code point keep their order here, so the later is the last of them.
+        let keys: Vec<u64> = []
+        for at in 0..out.len() { keys.push((out[at].code.to_u64() << 32) | at) }
+        keys.sort()
+        let kept: Vec<CmapPair> = []
+        for at in 0..keys.len() { if at + 1 == keys.len() || keys[at + 1] >> 32 != keys[at] >> 32 { kept.push(out[keys[at] & 0xFFFF_FFFF]) } }
+        out = kept
+    }
+    for pair in out { if pair.glyph.to_u64() >= glyph_count { fail FontFault { message: "the cmap maps ${cmap_code_text(pair.code)} to glyph ${pair.glyph}, past the glyph order" } } }
+    out
+}
+
+/// A base character with a variation selector, and the glyph the font gives them: None where the base keeps its own.
+@derive(Copy, Eq)
+pub struct VariationSequence {
+    pub base: u32,
+    pub selector: u32,
+    pub glyph: Option<u32>,
+}
+
+/// Every variation sequence of the font's format 14 character maps, in the font's order. A sequence listed twice is in the answer twice, and the later one counts. A message names its part of the font in full, so a caller adds the font's path alone.
+pub fn FontFile.variation_sequences(f: FontFile, cmap: TableSpan, glyph_count: u64) -> Vec<VariationSequence> fails { FontFault } {
+    let out: Vec<VariationSequence> = []
+    for record in f.cmap_records(cmap) {
+        let map = f.cmap_subtable(cmap, record) catch { FontFault { message } => fail FontFault { message: "a cmap subtable: $message" } }
+        if map.format != 14 { continue }
+        let span = map.span
+        for at in 0..span.items(span.start + 10, be32(f.data, span.start + 6), 11) {
+            let entry = span.start + 10 + 11 * at
+            let selector = be24(f.data, entry).to_u32()
+            let kept = be32(f.data, entry + 3)
+            if kept != 0 {
+                let ranges = span.follow(kept, 4) catch { FontFault { message } => fail FontFault { message: "a cmap subtable: $message" } }
+                for item in 0..span.items(ranges.start + 4, be32(f.data, ranges.start), 4) {
+                    let first = be24(f.data, ranges.start + 4 + 4 * item).to_u32()
+                    for base in first..first + f.data[ranges.start + 7 + 4 * item].to_u32() + 1 { out.push(VariationSequence { base, selector, glyph: .None }) }
+                }
+            }
+            let named = be32(f.data, entry + 7)
+            if named != 0 {
+                let mappings = span.follow(named, 4) catch { FontFault { message } => fail FontFault { message: "a cmap subtable: $message" } }
+                for item in 0..span.items(mappings.start + 4, be32(f.data, mappings.start), 5) {
+                    let place = mappings.start + 4 + 5 * item
+                    let glyph = be16(f.data, place + 3)
+                    if glyph >= glyph_count { fail FontFault { message: "a variation sequence names glyph $glyph, past the glyph order" } }
+                    out.push(VariationSequence { base: be24(f.data, place).to_u32(), selector, glyph: .Some(glyph.to_u32()) })
+                }
+            }
+        }
+    }
+    out
+}

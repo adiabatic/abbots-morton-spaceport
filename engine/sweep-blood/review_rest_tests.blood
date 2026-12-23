@@ -1,0 +1,102 @@
+// The pair adjustments the two fonts do not have alike, and the lines and texts that say so.
+namespace ams_sweep
+
+/// The ranks of a font's glyphs, given in name order, which both fonts have.
+priv fn test_ranks(names: str) -> GlyphRanks {
+    let g = GlyphRanks { texts: [], of_symbol: [], order: [[], []], both: [], letter: [] }
+    for name in names.split(" ") {
+        g.texts.push(name.clone())
+        g.both.push(true)
+        g.letter.push(name.starts_with("qs"))
+    }
+    g
+}
+
+/// The ranks of some names between spaces, sorted.
+priv fn ranks_of(g: GlyphRanks, names: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in names.split(" ") { for at in 0..g.texts.len() { if g.texts[at] == name { out.push(at.to_u32()) } } }
+    out.sort_unstable()
+    out
+}
+
+/// A subtable of pairs. Each row of `rows` is `firsts|seconds|value`, for glyph pairs, or for a class table, whose other second glyphs are in a class that moves nothing.
+priv fn test_pairs(mut b: RuleBook, classes: bool, rows: [str]) -> PairTable {
+    let table = PairTable { firsts: ams_kernel.WordMap.new(0), rows: [], seconds: [], values: [] }
+    for row in rows {
+        let parts = row.split("|")
+        let seconds: ams_kernel.WordMap<u32> = ams_kernel.WordMap.new(0)
+        let from = table.values.len().to_u32()
+        if classes { table.values.push(b.words.intern("nothing").id) }
+        for second in ranks_of(b.glyphs, parts[1]) {
+            if !classes { table.values.push(b.words.intern(parts[2]).id) }
+            seconds.put(rank_key(second), if classes { 1 } else { table.values.len().to_u32() - from - 1 })
+        }
+        if classes { table.values.push(b.words.intern(parts[2]).id) }
+        for first in ranks_of(b.glyphs, parts[0]) { table.firsts.put(rank_key(first), table.rows.len().to_u32()) }
+        table.rows.push(PairRow { seconds: table.seconds.len().to_u32(), values_from: from, values_end: table.values.len().to_u32(), others: classes })
+        table.seconds.push(move seconds)
+    }
+    table
+}
+
+/// A font whose `kern` has one lookup of some subtables.
+priv fn kern_layout(flag: str, digest: str, move pairs: Vec<PairTable>) -> FontLayout {
+    FontLayout { lookups: [FontLookup { flag: flag.clone(), digest: digest.clone(), contextual: .None, rules: [], pairs }], features: [FontFeature { tag: "kern", lookups: [0], label: "" }], scripts: [], unread: [] }
+}
+
+/// How many pairs the class table `f j` before `a b` and another lookup do not move alike, and what a line says of them.
+priv fn pair_reading(flag: str, tables: [(bool, str)]) -> str {
+    let book = RuleBook.new(test_ranks("a b f j"))
+    let old = kern_layout("flag 0", "old", [test_pairs(mut book, true, ["f j|a b|advance -50"])])
+    let pairs: Vec<PairTable> = []
+    for (classes, rows) in tables { pairs.push(test_pairs(mut book, classes, rows.split("; "))) }
+    let new = kern_layout(flag, "new", move pairs)
+    let rest = Rest { book: move book, tables: [], names: [], substitutions: [], positions: [move old, move new] }
+    let found = rest.pair_changes(true, "kern")
+    let (count, said) = rest.unshown_pairs(mut found, ams_kernel.WordMap.new(false))
+    "$count: ${std.text.join(said, "; ")}"
+}
+
+test "a pair is compared by what moves it and not by what holds it" {
+    assert pair_reading("flag 0", [(true, "f j|a b|advance -50")]) == "0: "
+    assert pair_reading("flag 0", [(false, "f|a b|advance -50; j|a b|advance -50")]) == "0: "
+    // A covered first glyph's row ends the lookup, so what stands behind it moves nothing.
+    assert pair_reading("flag 0", [(true, "f j|a b|advance -50"), (true, "f|j|advance -9")]) == "0: "
+    assert pair_reading("flag 0", [(false, "f|a|nothing"), (true, "f j|a b|advance -50")]) == "1: f before a, advance -50 -> no kerning"
+    assert pair_reading("flag 8", [(true, "f j|a b|advance -50")]) == "4: f, j before a, b, advance -50 -> advance -50 (under lookup flag 8)"
+}
+
+test "a line names the pairs that no unit shows" {
+    let rest = Rest { book: RuleBook.new(test_ranks("a b c j k")), tables: [], names: [], substitutions: [], positions: [] }
+    for (shown, line) in [("03 04 13 14 23 24", "0: "), ("03 04 14", "3: b before j, no kerning -> advance -50; c before j, k, no kerning -> advance -50")] {
+        let found = PairChanges { changes: [], glyphs: ams_kernel.ListPool.new(), values: ams_kernel.ListPool.new() }
+        let word = rest.book.words.intern("advance -50").id
+        found.changes.push(PairChange { old: found.values.intern([]), new: found.values.intern([word]), firsts: found.glyphs.intern([0, 1, 2]), seconds: found.glyphs.intern([3, 4]) })
+        let pairs: ams_kernel.WordMap<bool> = ams_kernel.WordMap.new(false)
+        for pair in shown.split(" ") { pairs.put(rank_key((pair.byte(0) - '0').to_u32()) << 32 | (pair.byte(1) - '0').to_u64(), true) }
+        let (count, said) = rest.unshown_pairs(mut found, pairs)
+        assert "$count: ${std.text.join(said, "; ")}" == line
+    }
+}
+
+test "a line says which letters its pairs hold" {
+    let tea = "qsTea qsTea.full qsTea.half.en-y5 qsTea.noentry qsTea_qsOy"
+    for (names, line) in [("U.narrow a b qsTea", "qsTea, U.narrow, a, b"), (tea.clone(), "5 glyphs of qsTea"), ("a $tea zb", "5 glyphs of qsTea, a, zb"), ("a b c d e qsBay qsDay qsMay qsPea qsTea", "5 glyphs of 5 Quikscript letters, a, b, c, d and 1 more")] {
+        let g = test_ranks(names)
+        assert g.few_of_a_pair(ranks_of(g, names)) == line
+    }
+}
+
+test "a difference's units show a sample of its texts" {
+    let grids: Vec<Vec<Vec<u32>>> = []
+    for size in [3u32, 26] {
+        let texts: Vec<Vec<u32>> = []
+        for lead in 0..size { for follow in 0..size { texts.push([0x61 + lead, 0x41 + follow]) } }
+        grids.push(move texts)
+    }
+    let few: Vec<Vec<u32>> = [[0x61, 0x41], [0x61, 0x42], [0x61, 0x43], [0x62, 0x41], [0x63, 0x41]]
+    assert sampled(grids[0]) == few && sampled(grids[1]).len() == 24
+    // Letters and digits come before the rest.
+    assert sampled([[0x21, 0x61], [0x62, 0x61]])[0] == [0x62u32, 0x61]
+}

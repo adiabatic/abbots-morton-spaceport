@@ -1,0 +1,364 @@
+// The facts a sweep reads that neither the kernel nor HarfBuzz gives it: the font's glyph order with each glyph's advance, outline class and anchors, the kern assignment, the glyph the build minted for each settled cell, and what the overlay and the cosmetic sets draw in place of those glyphs. `ams-build sweep-facts` writes them as one JSON document.
+namespace ams_sweep
+
+/// The `format` of a facts file.
+pub const FACTS_FORMAT: str = "ams-sweep-facts/2"
+/// The side of a glyph that has none.
+pub const NO_SIDE: u32 = 0xFFFF_FFFF
+
+/// A glyph's anchors in font units. A point the glyph lacks is marked by its flag and reads as zero.
+@derive(Copy, Eq)
+pub struct Anchors {
+    pub enters: bool,
+    pub exits: bool,
+    pub entry_x: i64,
+    pub entry_y: i64,
+    pub exit_x: i64,
+    pub exit_y: i64,
+}
+
+pub const NO_ANCHORS: Anchors = Anchors { enters: false, exits: false, entry_x: 0, entry_y: 0, exit_x: 0, exit_y: 0 }
+
+/// The kern assignment: each glyph's leading and following side by glyph id, and the value of each facing pair of sides in font units.
+pub struct Kern {
+    pub leading: Vec<u32>,
+    pub following: Vec<u32>,
+    priv values: ams_kernel.WordMap<i64>,
+}
+
+/// The isolated overlay: the features that turn it on, and the glyph each alphabet symbol renders as under them, in the alphabet's order.
+pub struct Overlay {
+    pub features: Vec<str>,
+    pub labels: Vec<str>,
+}
+
+/// One cosmetic configuration: its features, sorted, and the copy each glyph it redraws gives way to.
+pub struct Cosmetic {
+    pub features: Vec<str>,
+    pub renames: Map<str, str>,
+}
+
+/// A facts file.
+pub struct Facts {
+    /// The font's glyph order, and each name's id.
+    pub glyphs: Vec<str>,
+    pub ids: Map<str, u32>,
+    pub advances: Vec<i64>,
+    pub outlines: Vec<u32>,
+    /// By glyph id, or None for facts made with no glyph inventory, over which no join is checked.
+    pub anchors: Option<Vec<Anchors>>,
+    /// None for facts over which no kerned advance is checked.
+    pub kern: Option<Kern>,
+    /// Whether each glyph is a boundary's.
+    pub boundary: Vec<bool>,
+    /// The code points that split a run, and the symbols the texts are made of.
+    pub splitters: Vec<u32>,
+    pub alphabet: Vec<u32>,
+    /// The minted glyph of each settled cell by the cell's label.
+    pub cells: Map<str, str>,
+    pub overlay: Option<Overlay>,
+    pub cosmetic: Vec<Cosmetic>,
+}
+
+/// The key of a pair of sides, which no pair of real sides makes zero.
+@inline
+priv fn side_pair(lead: u32, follow: u32) -> u64 { ((lead.to_u64() + 1) << 32) | (follow.to_u64() + 1) }
+
+pub fn Kern.new(leading: Vec<u32>, following: Vec<u32>) -> Kern { Kern { leading: leading.clone(), following: following.clone(), values: ams_kernel.WordMap.new(0) } }
+
+pub fn Kern.put(mut k: Kern, lead: u32, follow: u32, value: i64) { k.values.put(side_pair(lead, follow), value) }
+
+/// The kern between two glyphs, or None when their sides are no facing pair.
+@inline
+pub fn Kern.between(k: Kern, left: u32, right: u32) -> Option<i64> {
+    let lead = k.leading[left]
+    let follow = k.following[right]
+    if lead == NO_SIDE || follow == NO_SIDE { return .None }
+    k.values.get(side_pair(lead, follow))
+}
+
+/// Whether a code point splits a run.
+@inline
+pub fn Facts.splits(facts: Facts, point: u32) -> bool {
+    for splitter in facts.splitters { if splitter == point { return true } }
+    false
+}
+
+/// Appends a number's text as serde_json writes it back: the digits as they were given, and an exponent as a lowercase `e` and a sign.
+priv fn push_json_number(mut out: str, text: str) {
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        if b != 'e' && b != 'E' { continue }
+        out.push(text[0..at])
+        out.push(if text.byte(at + 1) == '-' || text.byte(at + 1) == '+' { "e" } else { "e+" })
+        out.push(text[at + 1..text.len()])
+        return
+    }
+    out.push(text)
+}
+
+/// Appends a JSON value as serde_json writes it on one line, which is how a refusal quotes it.
+pub fn push_json_node(mut out: str, doc: ams_kernel.Json, node: u32) {
+    match doc.kind(node) {
+        .Null => out.push("null"),
+        .False => out.push("false"),
+        .True => out.push("true"),
+        .Number => push_json_number(mut out, doc.text(node)),
+        .String => ams_kernel.push_json_raw_str(mut out, doc.text(node)),
+        .Array => {
+            out.push("[")
+            for at in 0..doc.len(node) {
+                if at > 0 { out.push(",") }
+                push_json_node(mut out, doc, doc.item(node, at))
+            }
+            out.push("]")
+        },
+        .Object => {
+            out.push("{")
+            for at in 0..doc.len(node) {
+                if at > 0 { out.push(",") }
+                ams_kernel.push_json_raw_str(mut out, doc.key(node, at))
+                out.push(":")
+                push_json_node(mut out, doc, doc.value(node, at))
+            }
+            out.push("}")
+        },
+    }
+}
+
+priv fn quoted_node(doc: ams_kernel.Json, node: u32) -> str {
+    let out: str = ""
+    push_json_node(mut out, doc, node)
+    out
+}
+
+priv fn fact_field(doc: ams_kernel.Json, node: u32, key: str) -> u32 fails { SweepError } {
+    let .Some(found) = doc.field(node, key) else { fail sweep_failure("the facts have no ${ams_kernel.debug_str(key)}") }
+    found
+}
+
+/// The node itself once it is known to be a list.
+priv fn fact_list(doc: ams_kernel.Json, node: u32, what: str) -> u32 fails { SweepError } {
+    if doc.kind(node) != .Array { fail sweep_failure("the facts' $what is not a list") }
+    node
+}
+
+priv fn fact_integer(doc: ams_kernel.Json, node: u32, what: str) -> i64 fails { SweepError } {
+    if doc.kind(node) == .Number { if ams_kernel.parse_integer(doc.text(node)) is .Some(value) { return value } }
+    fail sweep_failure("the facts' $what holds ${quoted_node(doc, node)}, which is not an integer")
+}
+
+priv fn fact_text(doc: ams_kernel.Json, node: u32, what: str) -> view str from { doc } fails { SweepError } {
+    if doc.kind(node) != .String { fail sweep_failure("the facts' $what holds ${quoted_node(doc, node)}, which is not a string") }
+    doc.text(node)
+}
+
+priv fn fact_strings(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fails { SweepError } {
+    let list = fact_list(doc, node, what)?
+    let out: Vec<str> = []
+    for at in 0..doc.len(list) { out.push(fact_text(doc, doc.item(list, at), what)?.to_owned()) }
+    out
+}
+
+priv fn fact_codepoints(doc: ams_kernel.Json, node: u32, what: str) -> Vec<u32> fails { SweepError } {
+    let list = fact_list(doc, node, what)?
+    let out: Vec<u32> = []
+    for at in 0..doc.len(list) {
+        let item = doc.item(list, at)
+        let value = fact_integer(doc, item, what)?
+        if value < 0 || !is_scalar(value.to_u64()) { fail sweep_failure("the facts' $what holds ${quoted_node(doc, item)}, which is not a code point") }
+        out.push(value.to_u32())
+    }
+    out
+}
+
+/// A list that has one entry a glyph.
+priv fn fact_by_glyph(doc: ams_kernel.Json, key: str, glyphs: u64) -> u32 fails { SweepError } {
+    let list = fact_list(doc, fact_field(doc, doc.root, key)?, key)?
+    if doc.len(list) != glyphs { fail sweep_failure("the facts' $key hold ${doc.len(list)} entries for $glyphs glyphs") }
+    list
+}
+
+/// An anchor's point, or None for null.
+priv fn fact_point(doc: ams_kernel.Json, node: u32) -> Option<(i64, i64)> fails { SweepError } {
+    if doc.kind(node) == .Null { return .None }
+    let list = fact_list(doc, node, "anchors")?
+    if doc.len(list) != 2 { fail sweep_failure("the facts' anchors holds ${quoted_node(doc, node)}, which is not an [x, y] point") }
+    let x = fact_integer(doc, doc.item(list, 0), "anchors")?
+    let y = fact_integer(doc, doc.item(list, 1), "anchors")?
+    .Some((x, y))
+}
+
+priv fn read_anchors(doc: ams_kernel.Json, glyphs: u64) -> Option<Vec<Anchors>> fails { SweepError } {
+    if doc.kind(fact_field(doc, doc.root, "anchors")?) == .Null { return .None }
+    let list = fact_by_glyph(doc, "anchors", glyphs)?
+    let out: Vec<Anchors> = Vec.with_capacity(glyphs)
+    for at in 0..glyphs {
+        let node = doc.item(list, at)
+        let pair = fact_list(doc, node, "anchors")?
+        if doc.len(pair) != 2 { fail sweep_failure("the facts' anchors hold ${quoted_node(doc, node)}, which is not an [entry, exit] pair") }
+        let anchors = NO_ANCHORS
+        if fact_point(doc, doc.item(pair, 0))? is .Some(entry) {
+            anchors.enters = true
+            anchors.entry_x = entry.0
+            anchors.entry_y = entry.1
+        }
+        if fact_point(doc, doc.item(pair, 1))? is .Some(exit) {
+            anchors.exits = true
+            anchors.exit_x = exit.0
+            anchors.exit_y = exit.1
+        }
+        out.push(anchors)
+    }
+    .Some(move out)
+}
+
+/// The id of a side's name, given the first time it is met.
+priv fn side_id(mut sides: Map<str, u32>, move name: str) -> u32 {
+    if sides.lookup(name) is .Some(id) { return id }
+    let id = sides.len().to_u32()
+    sides.insert(name, id)
+    id
+}
+
+/// One half of the kern assignment by glyph id. A name the font lacks is passed over, since no slot can hold it.
+priv fn read_sides(doc: ams_kernel.Json, kern: u32, key: str, ids: Map<str, u32>, mut sides: Map<str, u32>) -> Vec<u32> fails { SweepError } {
+    let what = "kern $key"
+    let table = fact_field(doc, kern, key)?
+    if doc.kind(table) != .Object { fail sweep_failure("the facts' $what is not an object") }
+    let out: Vec<u32> = Vec.filled(ids.len(), NO_SIDE)
+    for at in 0..doc.len(table) {
+        let named = fact_text(doc, doc.value(table, at), what)?
+        let side = side_id(mut sides, named.to_owned())
+        if ids.lookup(doc.key(table, at)) is .Some(id) { out[id] = side }
+    }
+    out
+}
+
+priv fn read_kern(doc: ams_kernel.Json, ids: Map<str, u32>) -> Option<Kern> fails { SweepError } {
+    let node = fact_field(doc, doc.root, "kern")?
+    if doc.kind(node) == .Null { return .None }
+    if doc.kind(node) != .Object { fail sweep_failure("the facts' kern is ${quoted_node(doc, node)}, not an object or null") }
+    let sides: Map<str, u32> = Map.new()
+    let leading = read_sides(doc, node, "leading", ids, mut sides)?
+    let following = read_sides(doc, node, "following", ids, mut sides)?
+    let kern = Kern.new(leading, following)
+    let list = fact_list(doc, fact_field(doc, node, "values")?, "kern values")?
+    for at in 0..doc.len(list) {
+        let entry = doc.item(list, at)
+        let triple = fact_list(doc, entry, "kern values")?
+        if doc.len(triple) != 3 { fail sweep_failure("the facts' kern values hold ${quoted_node(doc, entry)}, which is not a [lead, follow, value] triple") }
+        let leads = fact_text(doc, doc.item(triple, 0), "kern values")?
+        let follows = fact_text(doc, doc.item(triple, 1), "kern values")?
+        let lead = side_id(mut sides, leads.to_owned())
+        let follow = side_id(mut sides, follows.to_owned())
+        kern.put(lead, follow, fact_integer(doc, doc.item(triple, 2), "kern values")?)
+    }
+    .Some(move kern)
+}
+
+priv fn read_cells(doc: ams_kernel.Json) -> Map<str, str> fails { SweepError } {
+    let list = fact_list(doc, fact_field(doc, doc.root, "cells")?, "cells")?
+    let out: Map<str, str> = Map.new()
+    for at in 0..doc.len(list) {
+        let entry = doc.item(list, at)
+        let pair = fact_list(doc, entry, "cells")?
+        if doc.len(pair) != 2 { fail sweep_failure("the facts' cells hold ${quoted_node(doc, entry)}, which is not a [label, name] pair") }
+        let label = fact_text(doc, doc.item(pair, 0), "cells")?
+        let name = fact_text(doc, doc.item(pair, 1), "cells")?
+        if out.contains(label) { fail sweep_failure("the facts name the cell ${ams_kernel.debug_str(label)} twice") }
+        out.insert(label.to_owned(), name.to_owned())
+    }
+    out
+}
+
+priv fn read_overlay(doc: ams_kernel.Json, symbols: u64) -> Option<Overlay> fails { SweepError } {
+    let node = fact_field(doc, doc.root, "overlay")?
+    if doc.kind(node) == .Null { return .None }
+    if doc.kind(node) != .Object { fail sweep_failure("the facts' overlay is ${quoted_node(doc, node)}, not an object or null") }
+    let labels = fact_strings(doc, fact_field(doc, node, "labels")?, "overlay labels")?
+    if labels.len() != symbols { fail sweep_failure("the facts' overlay labels hold ${labels.len()} entries for $symbols symbols") }
+    let features = fact_strings(doc, fact_field(doc, node, "features")?, "overlay features")?
+    .Some(Overlay { features, labels })
+}
+
+/// Feature names as a set: sorted, each once.
+pub fn feature_set(names: [str]) -> Vec<str> {
+    let sorted: Vec<str> = []
+    for name in names { sorted.push(name.clone()) }
+    sorted.sort()
+    let out: Vec<str> = []
+    for name in sorted { if out.is_empty() || out[out.len() - 1] != name { out.push(name.clone()) } }
+    out
+}
+
+/// A set of names as Rust's `{:?}` writes it.
+priv fn quoted_set(names: [str]) -> str {
+    let out: str = "{"
+    for at in 0..names.len() {
+        if at > 0 { out.push(", ") }
+        ams_kernel.push_debug_str(mut out, names[at])
+    }
+    out.push("}")
+    out
+}
+
+priv fn read_cosmetic(doc: ams_kernel.Json) -> Vec<Cosmetic> fails { SweepError } {
+    let list = fact_list(doc, fact_field(doc, doc.root, "cosmetic")?, "cosmetic")?
+    let out: Vec<Cosmetic> = []
+    for at in 0..doc.len(list) {
+        let entry = doc.item(list, at)
+        let halves = fact_list(doc, entry, "cosmetic")?
+        if doc.len(halves) != 2 { fail sweep_failure("the facts' cosmetic holds ${quoted_node(doc, entry)}, which is not a [features, renames] pair") }
+        let features = feature_set(fact_strings(doc, doc.item(halves, 0), "cosmetic features")?)
+        for known in out { if known.features == features { fail sweep_failure("the facts give the cosmetic features ${quoted_set(features)} twice") } }
+        let pairs = fact_list(doc, doc.item(halves, 1), "cosmetic renames")?
+        let renames: Map<str, str> = Map.new()
+        for place in 0..doc.len(pairs) {
+            let node = doc.item(pairs, place)
+            let pair = fact_list(doc, node, "cosmetic renames")?
+            if doc.len(pair) != 2 { fail sweep_failure("the facts' cosmetic renames hold ${quoted_node(doc, node)}, which is not a [name, copy] pair") }
+            let from = fact_text(doc, doc.item(pair, 0), "cosmetic renames")?
+            let to = fact_text(doc, doc.item(pair, 1), "cosmetic renames")?
+            if renames.contains(from) { fail sweep_failure("the facts rename the glyph ${ams_kernel.debug_str(from)} twice under ${quoted_set(features)}") }
+            renames.insert(from.to_owned(), to.to_owned())
+        }
+        out.push(Cosmetic { features, renames: move renames })
+    }
+    out
+}
+
+/// Reads a facts file's text. What is missing, of the wrong shape, given twice, or not one entry a glyph or a symbol is refused.
+pub fn read_facts(source: str) -> Facts fails { SweepError } {
+    let doc = ams_kernel.parse_json(source) catch { ams_kernel.JsonError { message } => fail sweep_failure("the facts are not JSON: $message") }
+    if doc.kind(doc.root) != .Object { fail sweep_failure("the facts are not a JSON object") }
+    let format = fact_text(doc, fact_field(doc, doc.root, "format")?, "format")?
+    if format != FACTS_FORMAT { fail sweep_failure("the facts are ${ams_kernel.debug_str(format)}, not ${ams_kernel.debug_str(FACTS_FORMAT)}") }
+    let glyphs = fact_strings(doc, fact_field(doc, doc.root, "glyphs")?, "glyphs")?
+    let count = glyphs.len()
+    let ids: Map<str, u32> = Map.new()
+    for id in 0..count {
+        if ids.contains(glyphs[id]) { fail sweep_failure("the facts name the glyph ${ams_kernel.debug_str(glyphs[id])} twice") }
+        ids.insert(glyphs[id].clone(), id.to_u32())
+    }
+    let advances: Vec<i64> = Vec.with_capacity(count)
+    let list = fact_by_glyph(doc, "advances", count)?
+    for at in 0..count { advances.push(fact_integer(doc, doc.item(list, at), "advances")?) }
+    let outlines: Vec<u32> = Vec.with_capacity(count)
+    list = fact_by_glyph(doc, "outlines", count)?
+    for at in 0..count {
+        let class = fact_integer(doc, doc.item(list, at), "outlines")?
+        if class < 0 || class > 0xFFFF_FFFF { fail sweep_failure("the facts' outlines hold ${quoted_node(doc, doc.item(list, at))}, which is no class id") }
+        outlines.push(class.to_u32())
+    }
+    let anchors = read_anchors(doc, count)?
+    let kern = read_kern(doc, ids)?
+    let boundary: Vec<bool> = Vec.filled(count, false)
+    for name in fact_strings(doc, fact_field(doc, doc.root, "boundary_glyphs")?, "boundary_glyphs")? { if ids.lookup(name) is .Some(id) { boundary[id] = true } }
+    let cells = read_cells(doc)?
+    let alphabet = fact_codepoints(doc, fact_field(doc, doc.root, "alphabet")?, "alphabet")?
+    let overlay = read_overlay(doc, alphabet.len())?
+    let cosmetic = read_cosmetic(doc)?
+    let splitters = fact_codepoints(doc, fact_field(doc, doc.root, "splitters")?, "splitters")?
+    Facts { glyphs: move glyphs, ids: move ids, advances: move advances, outlines: move outlines, anchors: move anchors, kern: move kern, boundary: move boundary, splitters, alphabet, cells: move cells, overlay: move overlay, cosmetic: move cosmetic }
+}

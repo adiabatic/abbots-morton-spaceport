@@ -1,0 +1,145 @@
+// The record that the accept's sweep leaves of the texts it found, as the review corpus's build reads it. A record counts only for the inputs it was made over, which its key names: the snapshot's digest, the tables' stamp, the font's digest, the letters of context and the sweep's method.
+//
+// A file that is no such record, or one for other inputs, counts for nothing, as `sweep_record.py` reads it. A record whose key is these inputs' but writes the context otherwise than as an integer is refused, since the sweep never writes one.
+namespace ams_sweep
+
+/// The value of a record's `format` key.
+pub const SWEEP_RECORD_FORMAT: str = "ams-review-accept-sweep/2"
+
+/// The component of a corpus's fingerprint where no record with finds counts.
+priv const NO_FINDS: str = "9e14762eeb3bdcf52df5a9ba5f31013088f5638e4583bd193facecb0dada3e3d"
+
+/// The inputs a record is for.
+pub struct SweepKey {
+    pub snapshot: str,
+    pub tables: str,
+    pub font: str,
+    pub context: u64,
+    pub method: str,
+}
+
+/// The texts a record found under one configuration, where they end among all the record's texts.
+priv struct SweptTexts {
+    config: str,
+    from: u64,
+    end: u64,
+}
+
+/// A record that counts for a build's inputs.
+pub struct SweepRecord {
+    pub path: str,
+    /// The whole record as it reads.
+    pub doc: ams_kernel.Json,
+    priv key: u32,
+    priv configs: u32,
+    priv spans: Vec<SweptTexts>,
+    priv texts: ams_kernel.ListPool<u32>,
+    /// The ids in `texts` of every configuration's texts.
+    priv ids: Vec<u32>,
+}
+
+/// The text that colon-joined hexadecimal code points spell, or None for one that they do not.
+priv fn swept_text(text: str) -> Option<Vec<u32>> {
+    let out: Vec<u32> = []
+    for part in text.split(":") {
+        if part.is_empty() || part.len() > 6 { return .None }
+        let point: u64 = 0
+        for at in 0..part.len() {
+            let byte = part.byte(at)
+            let digit: u64 = if byte >= '0' && byte <= '9' { (byte - '0').to_u64() } else if byte >= 'a' && byte <= 'f' { (byte - 'a').to_u64() + 10 } else if byte >= 'A' && byte <= 'F' { (byte - 'A').to_u64() + 10 } else { return .None }
+            point = point * 16 + digit
+        }
+        if !is_scalar(point) { return .None }
+        out.push(point.to_u32())
+    }
+    .Some(out)
+}
+
+/// A JSON number's text as a signed integer of 64 bits, or None for any other.
+priv fn signed_number(text: str) -> Option<i64> {
+    let value: Option<i64> = try std.num.parse_i64(text)
+    value
+}
+
+/// Whether a key's context is the count wanted, as Python compares numbers.
+priv fn same_count(doc: ams_kernel.Json, node: u32, wanted: u64) -> bool {
+    match doc.kind(node) {
+        .True => wanted == 1,
+        .False => wanted == 0,
+        .Number => {
+            if as_count(doc, node) is .Some(held) { return held == wanted }
+            let text = doc.text(node).to_owned()
+            if signed_number(text).is_some() { return false }
+            let float: Option<f64> = (try std.num.parse_f64(text)).ok()
+            float == .Some(wanted.to_f64())
+        },
+        _ => false,
+    }
+}
+
+/// The record at a path where it counts for these inputs.
+pub fn SweepRecord.applicable(path: Option<str>, key: Option<SweepKey>) -> Option<SweepRecord> needs { std.sys.Fs } fails { SweepError } {
+    let .Some(place) = path else { return .None }
+    let .Some(wanted) = key else { return .None }
+    if !leads_to_file(place) { return .None }
+    let read: Option<str> = try { std.sys.Fs.read_text(place)? }.ok()
+    let .Some(text) = read else { return .None }
+    let parsed: Option<ams_kernel.Json> = (try ams_kernel.parse_json(text)).ok()
+    let .Some(doc) = move parsed else { return .None }
+    let root = doc.root
+    if doc.kind(root) != .Object { return .None }
+    let .Some(format) = doc.field(root, "format") else { return .None }
+    if !is_the_text(doc, format, SWEEP_RECORD_FORMAT) { return .None }
+    let .Some(held) = doc.field(root, "key") else { return .None }
+    let .Some(configs) = doc.field(root, "configs") else { return .None }
+    if doc.kind(held) != .Object || doc.kind(configs) != .Object { return .None }
+    let spans: Vec<SweptTexts> = []
+    let texts: ams_kernel.ListPool<u32> = ams_kernel.ListPool.new()
+    let ids: Vec<u32> = []
+    for at in 0..doc.len(configs) {
+        let list = doc.value(configs, at)
+        if doc.kind(list) != .Array { return .None }
+        let from = ids.len()
+        for item in 0..doc.len(list) {
+            let node = doc.item(list, item)
+            if doc.kind(node) != .String { return .None }
+            let .Some(points) = swept_text(doc.text(node).to_owned()) else { return .None }
+            ids.push(texts.intern(points))
+        }
+        spans.push(SweptTexts { config: doc.key(configs, at).to_owned(), from, end: ids.len() })
+    }
+    if doc.len(held) != 5 { return .None }
+    for (name, value) in [("snapshot", wanted.snapshot.clone()), ("tables", wanted.tables.clone()), ("font", wanted.font.clone()), ("method", wanted.method.clone())] {
+        let .Some(node) = doc.field(held, name) else { return .None }
+        if !is_the_text(doc, node, value) { return .None }
+    }
+    let .Some(context) = doc.field(held, "ordinary_context") else { return .None }
+    if !same_count(doc, context, wanted.context) { return .None }
+    if as_count(doc, context).is_none() { fail sweep_failure("$place: the key's ordinary_context is ${json_value_text(doc, context)}, which the accept's sweep never writes, in a record that applies to these inputs otherwise; run the accept's sweep again") }
+    .Some(SweepRecord { path: place.clone(), doc, key: held, configs, spans, texts, ids })
+}
+
+/// How many texts the record found.
+pub fn SweepRecord.count(r: SweepRecord) -> u64 { r.ids.len() }
+
+/// The texts found under a configuration, as ids in the record's own pool, which [`SweepRecord.text`] reads.
+pub fn SweepRecord.found_under(r: SweepRecord, config: str) -> [u32] from { r } {
+    for at in 0..r.spans.len() { if r.spans[at].config == config { return r.ids[r.spans[at].from..r.spans[at].end] } }
+    r.ids[0..0]
+}
+
+pub fn SweepRecord.text(r: SweepRecord, id: u32) -> [u32] from { r } { r.texts.get(id) }
+
+/// The record's component of a corpus's fingerprint.
+pub fn SweepRecord.component(r: SweepRecord) -> str fails { SweepError } {
+    if r.count() == 0 { return NO_FINDS }
+    let out = "{\"configs\":"
+    push_sorted_json(mut out, r.doc, r.configs)?
+    out.push(",\"key\":")
+    push_sorted_json(mut out, r.doc, r.key)?
+    out.push_scalar('}')
+    ams_kernel.sha256_hex(out)
+}
+
+/// The component of a build with or without a record.
+pub fn sweep_component(record: Option<SweepRecord>) -> str fails { SweepError } { if record is .Some(held) { held.component()? } else { NO_FINDS } }

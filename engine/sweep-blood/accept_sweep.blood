@@ -1,0 +1,700 @@
+// The accept's sweep with its record: `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]`. The corpus build shows a change by shaping candidate texts, and the sweep looks for changes that no candidate shows: it diffs the windows of every configuration whose rules changed, makes a witness text for each cell change, and scans those beside the corpus build's own candidates. `engine/review/accept_sweep.py` writes the request and prints what this says on standard error, and `engine/review/sweep_record.py` reads the record.
+//
+// A record that is there answers when its key is the key of these inputs: the current snapshot, the build's tables and font, the context and the method. Otherwise, where the request asks for it, the sweep runs: the table diff names the changed letters of each configuration, the window diffs run one after another, then the scan on at most the threads asked for, and the record is written and renamed into place. A table diff that needs the spec, when the request names none, answers `unspelled` before anything is said or written, and the caller asks again with one.
+//
+// The answer is one line of JSON: `{"format", "state": "unspelled"}`, or `{"format", "state": "answered", "swept", "record"}` with whether this run swept and the record that answers for the inputs, or null.
+namespace ams_sweep
+
+priv const SWEEP_REQUEST_FORMAT: str = "ams-accept-sweep-request/1"
+priv const SWEEP_ANSWER_FORMAT: str = "ams-accept-sweep/1"
+
+/// The sweep's method, `sweep_record.METHOD`. A change to what the window diff or its witnesses find, or to which candidates count as showing a change, gives it another name, so that no older record answers.
+pub const SWEEP_METHOD: str = "window-diff/2"
+
+priv const SWEEP_FIELDS: [str; 7] = ["format", "home", "tables", "record", "run", "context", "spec"]
+
+/// What `accept-sweep` is asked for.
+priv struct SweepAsk {
+    /// The snapshots' home.
+    home: str,
+    tables: str,
+    /// Where the record is.
+    record: str,
+    /// Whether to sweep when no record answers.
+    run: bool,
+    /// How many symbols of context the corpus build puts around a letter.
+    context: u64,
+    /// The spec dump's path.
+    spec: Option<str>,
+}
+
+/// The text of a request's field, which must hold one.
+priv fn asked_path(doc: ams_kernel.Json, name: str) -> str fails { SweepError } {
+    let text = string_of(doc, field_of(doc, doc.root, name), name)?
+    if text.is_empty() { fail sweep_failure("$name is empty") }
+    text.to_owned()
+}
+
+priv fn parse_sweep_ask(text: str) -> SweepAsk fails { SweepError } {
+    let refused = "not an $SWEEP_REQUEST_FORMAT request"
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("$refused: $message") }
+    check_record(doc, doc.root, "the request", SWEEP_FIELDS)?
+    let format = field_of(doc, doc.root, "format")
+    if !is_the_text(doc, format, SWEEP_REQUEST_FORMAT) { fail sweep_failure("$refused: its format is ${json_value_text(doc, format)}") }
+    let spec: Option<str> = .None
+    if doc.kind(field_of(doc, doc.root, "spec")) != .Null { spec = .Some(asked_path(doc, "spec")?) }
+    let home = asked_path(doc, "home")?
+    let tables = asked_path(doc, "tables")?
+    let record = asked_path(doc, "record")?
+    let run = doc.kind(field_of(doc, doc.root, "run"))
+    if run != .True && run != .False { fail sweep_failure("run is not a boolean") }
+    let .Some(context) = as_count(doc, field_of(doc, doc.root, "context")) else { fail sweep_failure("context is not a count") }
+    SweepAsk { home, tables, record, run: run == .True, context, spec }
+}
+
+/// A field of a record as a line names it: `None` for one that is missing or null.
+priv fn said_field(doc: ams_kernel.Json, node: u32, key: str) -> str {
+    let .Some(value) = field_in(doc, node, key) else { return "None" }
+    match doc.kind(value) {
+        .Null => "None",
+        .True => "True",
+        .False => "False",
+        .String => doc.text(value).to_owned(),
+        _ => json_value_text(doc, value),
+    }
+}
+
+/// The value under a key, or None for a value that is no object.
+priv fn field_in(doc: ams_kernel.Json, node: u32, key: str) -> Option<u32> { if doc.kind(node) == .Object { doc.field(node, key) } else { .None } }
+
+/// The entries of a record's list, none where the record has no such list.
+priv fn listed_in(doc: ams_kernel.Json, record: u32, key: str) -> Vec<u32> {
+    let entries: Vec<u32> = []
+    if field_in(doc, record, key) is .Some(list) && doc.kind(list) == .Array { for at in 0..doc.len(list) { entries.push(doc.item(list, at)) } }
+    entries
+}
+
+/// The cell changes that a sweep's record says no text shows.
+priv fn unshown_cells(doc: ams_kernel.Json, record: u32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    for entry in listed_in(doc, record, "unwitnessed") { if doc.kind(entry) == .Object { found.push(entry) } }
+    found
+}
+
+/// A count and what it counts, in one of two words.
+pub fn plural(count: u64, one: str, many: str) -> str { "$count ${if count == 1 { one } else { many }}" }
+
+/// What a sweep's record found, in a clause.
+pub fn sweep_summary(doc: ams_kernel.Json, record: u32) -> str {
+    let entries = listed_in(doc, record, "changes")
+    let changes: Set<str> = Set.new()
+    let configs: Vec<str> = []
+    for entry in entries {
+        if field_in(doc, entry, "change") is .Some(change) && doc.kind(change) == .String { let _ = changes.insert(doc.text(change).to_owned()) }
+        configs.push(said_field(doc, entry, "config"))
+    }
+    let clause = "nothing the corpus build's candidates do not show"
+    if changes.len() > 0 { clause = "${plural(changes.len(), "change", "changes")} the corpus build's candidates do not show, under ${std.text.join(sorted_units(move configs), ", ")}" }
+    let missing = unshown_cells(doc, record).len()
+    if missing > 0 { clause.push(", and ${plural(missing, "cell change", "cell changes")} no witness shows") }
+    clause
+}
+
+/// A line for each cell change that a sweep's record says no text shows.
+priv fn unshown_cell_lines(doc: ams_kernel.Json, record: u32) -> Vec<str> {
+    let lines: Vec<str> = []
+    for entry in unshown_cells(doc, record) { lines.push("accept sweep: no text shows ${said_field(doc, entry, "change")} under ${said_field(doc, entry, "config")}, which the window ${said_field(doc, entry, "window")} makes") }
+    lines
+}
+
+/// A changed letter of a configuration, as the scan reads it.
+priv struct SweepLetter {
+    rune: str,
+    /// Its spelling, empty for a rune that has none.
+    word: Vec<u32>,
+    /// The texts of its rules' certificates in either table, the shortest first.
+    certificates: Vec<Vec<u32>>,
+    witnesses: Vec<Vec<u32>>,
+}
+
+priv struct SweptConfig {
+    config: str,
+    letters: Vec<SweepLetter>,
+}
+
+/// What a sweep has to do.
+priv struct SweepPlan {
+    configs: Vec<SweptConfig>,
+    diffs: Vec<WindowDiff>,
+    alphabet: Vec<u32>,
+}
+
+/// How many letters have a spelling, one counted for each configuration.
+priv fn spelled_letters(plan: SweepPlan) -> u64 {
+    let count: u64 = 0
+    for config in plan.configs { for letter in config.letters { if !letter.word.is_empty() { count += 1 } } }
+    count
+}
+
+/// How many witnesses the letters have, one counted for each letter that has it.
+priv fn witness_count(plan: SweepPlan) -> u64 {
+    let count: u64 = 0
+    for config in plan.configs { for letter in config.letters { count += letter.witnesses.len() } }
+    count
+}
+
+/// What the sweep reads of the spec.
+priv struct SweepSpec {
+    spelling: Spelling,
+    view_of_runes: SpecView,
+}
+
+priv fn read_sweep_spec(path: str) -> SweepSpec needs { std.sys.Host } fails { SweepError } {
+    let text = read_text_input(path)?
+    let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
+    SweepSpec { spelling: Spelling.of(spec), view_of_runes: SpecView.of(spec) }
+}
+
+/// The letters that a configuration's settlement entries change, in the order they first name them. An entry whose provenance alone changed is passed over.
+priv fn changed_runes(change: TableChange) -> Vec<str> {
+    let known: Set<str> = Set.new()
+    let runes: Vec<str> = []
+    for entry in change.settlement {
+        if entry.bucket == .ProvenanceOnly { continue }
+        let rune = base_label(entry.key.input).to_owned()
+        if known.insert(rune.clone()) { runes.push(move rune) }
+    }
+    runes
+}
+
+/// Puts texts in order, the shortest first, each once.
+priv fn arrange_texts(mut texts: Vec<Vec<u32>>) {
+    texts.sort_by() { left, right => text_order(left, right) }
+    texts.dedup()
+}
+
+/// The scan's letters of some runes: their spellings and their rules' certificates.
+priv fn sweep_letters(runes_of: SpecView, runes: [str], change: TableChange) -> Vec<SweepLetter> fails { SweepError } {
+    let letters: Vec<SweepLetter> = []
+    let places: Map<str, u64> = Map.new()
+    for rune in runes {
+        places.insert(rune.clone(), letters.len())
+        letters.push(SweepLetter { rune: rune.clone(), word: runes_of.spelled(rune)?, certificates: [], witnesses: [] })
+    }
+    for side in 0..2 {
+        for certificate in if side == 0 { change.old } else { change.new } {
+            let .Some(text) = certificate.text else { continue }
+            if text.is_empty() { continue }
+            if places.lookup(base_label(certificate.input)) is .Some(at) { letters[at].certificates.push(text.clone()) }
+        }
+    }
+    for at in 0..letters.len() { arrange_texts(mut letters[at].certificates) }
+    letters
+}
+
+/// The witnesses of a letter that the corpus build's own candidates do not have, the shortest first: those that do not hold the spelling, or that have more than the context's symbols around it.
+priv fn beyond_the_sweep(witnesses: Vec<Vec<u32>>, word: [u32], context: u64) -> Vec<Vec<u32>> {
+    let kept: Vec<Vec<u32>> = []
+    for text in witnesses { if !holds_word(text, word) || text.len() > context + word.len() { kept.push(text.clone()) } }
+    arrange_texts(mut kept)
+    kept
+}
+
+/// The changed letters of every configuration that the table diff between the snapshot and the build changes, or None when the diff needs the spec and there is none. `spec` is read when it is first needed.
+priv fn changed_configs(ask: SweepAsk, accepted: Snapshot, mut spec: Option<SweepSpec>) -> Option<Vec<SweptConfig>> needs { std.sys.Host } fails { SweepError } {
+    let diff = TableDiff.new(accepted.directory, accepted.configs(), ask.tables, SETTLED_CONFIGS, ask.spec)
+    let configs: Vec<SweptConfig> = []
+    while diff.next()? is .Some(change) {
+        if change.state == .Unspelled { return .None }
+        if change.state != .Changed { continue }
+        let runes = changed_runes(change)
+        if runes.is_empty() { continue }
+        if spec.is_none() {
+            let .Some(path) = ask.spec else { return .None }
+            spec = .Some(read_sweep_spec(path)?)
+        }
+        let .Some(held) = spec else { return .None }
+        let letters = sweep_letters(held.view_of_runes, runes, change)?
+        let spelled = false
+        for letter in letters { spelled = spelled || !letter.word.is_empty() }
+        if spelled { configs.push(SweptConfig { config: change.config.clone(), letters: move letters }) }
+    }
+    .Some(move configs)
+}
+
+/// Gives a configuration's letters the witnesses of its cell changes.
+priv fn add_witnesses(mut config: SweptConfig, diff: WindowDiff, spelling: Spelling, context: u64) fails { SweepError } {
+    let places: Map<str, u64> = Map.new()
+    let found: Vec<Vec<Vec<u32>>> = []
+    for letter in config.letters {
+        places.insert(letter.rune.clone(), found.len())
+        found.push([])
+    }
+    for cell in diff.cells {
+        let place = places.lookup(base_label(cell.input))
+        for labels in cell.witnesses {
+            let .Some(text) = spelling.witness(labels)? else { continue }
+            if !text.is_empty() && place is .Some(at) { found[at].push(move text) }
+        }
+    }
+    for at in 0..found.len() {
+        if config.letters[at].word.is_empty() { continue }
+        let kept = beyond_the_sweep(found[at], config.letters[at].word, context)
+        config.letters[at].witnesses = move kept
+    }
+}
+
+/// Plans the sweep, which runs the table diff and the window diffs. None when the table diff needs the spec and the request names none.
+priv fn plan_the_sweep(ask: SweepAsk, accepted: Snapshot) -> Option<SweepPlan> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError } {
+    let spec: Option<SweepSpec> = .None
+    let changed = changed_configs(ask, accepted, mut spec) catch { SweepError { message } => fail sweep_failure(remedied(message, .Some(accepted.directory.clone()), ask.tables)) }
+    let .Some(configs) = move changed else {
+        if ask.spec.is_some() { fail sweep_failure("the table diff left a configuration unspelled with the spec in hand") }
+        return .None
+    }
+    let plan = SweepPlan { configs: move configs, diffs: [], alphabet: [] }
+    if plan.configs.is_empty() { return .Some(move plan) }
+    say_line("accept sweep: diffing the windows rows of ${plural(plan.configs.len(), "configuration", "configurations")} against the snapshot's, one at a time in this process")
+    for config in plan.configs {
+        plan.diffs.push(diff_windows(accepted.windows(), ask.tables, config.config) catch { SweepError { message } => fail sweep_failure("the window diff cannot read a windows output: $message") })
+    }
+    let .Some(held) = spec else { return .None }
+    for at in 0..plan.configs.len() { add_witnesses(mut plan.configs[at], plan.diffs[at], held.spelling, ask.context)? }
+    plan.alphabet = held.view_of_runes.alphabet()?
+    .Some(move plan)
+}
+
+/// Writes texts as a list of the scan's request.
+priv fn push_sweep_texts(mut pen: JsonPen, config: str, texts: [Vec<u32>]) fails { SweepError } {
+    pen.begin_list()
+    for text in texts { write_scan_text(mut pen, config, text)? }
+    pen.end_list()
+}
+
+/// The scan's request over the fonts.
+priv fn sweep_scan_request(plan: SweepPlan, fonts: InkFonts, context: u64) -> ScanRequest fails { SweepError } {
+    let pen = JsonPen.new(dumps_form(false, .None))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(SCAN_REQUEST_FORMAT)
+    pen.key("glyphs")
+    pen.begin_list()
+    for side in 0..2 {
+        pen.begin_list()
+        for name in fonts.order(side) { pen.text(fonts.name(name)) }
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.key("unlike")
+    pen.begin_list()
+    for name in fonts.unlike() { pen.text(fonts.name(name)) }
+    pen.end_list()
+    pen.key("alphabet")
+    pen.begin_list()
+    for point in plan.alphabet { pen.count(point.to_u64()) }
+    pen.end_list()
+    pen.key("context")
+    pen.count(context)
+    pen.key("configs")
+    pen.begin_list()
+    for config in plan.configs {
+        pen.begin_map()
+        pen.key("config")
+        pen.text(config.config)
+        pen.key("features")
+        pen.texts(features_for(config.config))
+        pen.key("letters")
+        pen.begin_list()
+        for letter in config.letters {
+            pen.begin_map()
+            pen.key("rune")
+            pen.text(letter.rune)
+            pen.key("word")
+            write_scan_text(mut pen, config.config, letter.word)?
+            pen.key("certificates")
+            push_sweep_texts(mut pen, config.config, letter.certificates)?
+            pen.key("witnesses")
+            push_sweep_texts(mut pen, config.config, letter.witnesses)?
+            pen.end_map()
+        }
+        pen.end_list()
+        for name in ["extra_texts", "joins"] {
+            pen.key(name)
+            pen.begin_list()
+            pen.end_list()
+        }
+        pen.end_map()
+    }
+    pen.end_list()
+    pen.end_map()
+    parse_scan_request(pen.out) catch { SweepError { message } => fail sweep_failure("the accept sweep's scan failed: $message") }
+}
+
+/// Scans the snapshot's font and the build's for the plan's letters.
+priv fn scan_the_plan(plan: SweepPlan, accepted: Snapshot, ask: SweepAsk, workers: u64) -> Vec<ConfigAnswer> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz } fails { SweepError } {
+    let before = accepted.font()
+    let after = path_in(ask.tables, FONT_NAME)
+    let fonts = InkFonts.open(before, after)?
+    let made = try sweep_scan_request(plan, fonts, ask.context)
+    fonts.close()
+    let request = made?
+    scan_answers(move request, before, after, workers) catch { SweepError { message } => fail sweep_failure("the accept sweep's scan failed: $message") }
+}
+
+/// A change that no candidate of the corpus build shows.
+@derive(Eq)
+priv struct SweepFind {
+    /// The shortest text that shows it.
+    text: Vec<u32>,
+    /// `settlement <rune>: <old> -> <new>`, or `quiet <rune>` for a letter that the text draws with other ink under the same glyph names.
+    change: str,
+}
+
+/// What a configuration's scan found.
+priv struct SweepFinds {
+    config: str,
+    finds: Vec<SweepFind>,
+}
+
+/// What every settled configuration's scan found, nothing for one that was not scanned.
+priv fn all_finds(answers: [ConfigAnswer]) -> Vec<SweepFinds> {
+    let found: Vec<SweepFinds> = []
+    for config in SETTLED_CONFIGS {
+        let finds: Vec<SweepFind> = []
+        for answer in answers { if answer.config == config { finds = sweep_finds(answer) } }
+        found.push(SweepFinds { config: config.clone(), finds: move finds })
+    }
+    found
+}
+
+/// The row key of a cell change.
+priv fn cell_change_name(rune: str, old: str, new: str) -> str { "settlement $rune: $old -> $new" }
+
+/// What the witnesses of one configuration show that its candidates do not, the shortest text first, then by code points, then by change.
+priv fn sweep_finds(answer: ConfigAnswer) -> Vec<SweepFind> {
+    let shown: Set<str> = Set.new()
+    for cell in answer.substitutions { let _ = shown.insert(cell_change_name(cell.rune, cell.old, cell.new)) }
+    let finds: Vec<SweepFind> = []
+    // The runes on either side of a change that is found here.
+    let moved: Set<str> = Set.new()
+    for cell in answer.witness_cells {
+        let change = cell_change_name(cell.rune, cell.old, cell.new)
+        if shown.contains(change) { continue }
+        let _ = moved.insert(base_label(cell.old).to_owned())
+        let _ = moved.insert(base_label(cell.new).to_owned())
+        finds.push(SweepFind { text: cell.text.clone(), change: move change })
+    }
+    for witness in answer.witness_quiet {
+        let quiet = false
+        for record in answer.quiet {
+            if record.rune != witness.rune { continue }
+            quiet = record.unattributed.is_none()
+            break
+        }
+        if quiet && !moved.contains(witness.rune) { finds.push(SweepFind { text: witness.text.clone(), change: "quiet ${witness.rune}" }) }
+    }
+    finds.sort_by() { left, right =>
+        match text_order(left.text, right.text) {
+            .Equal => left.change.cmp(right.change),
+            order => order,
+        }
+    }
+    finds.dedup()
+    finds
+}
+
+/// A cell change that a window diff found and that no text of the scan shows.
+priv struct UnshownCell {
+    config: str,
+    change: str,
+    /// The cheapest window that makes it.
+    window: str,
+}
+
+priv fn unshown_changes(diffs: [WindowDiff], answers: [ConfigAnswer]) -> Vec<UnshownCell> {
+    let missing: Vec<UnshownCell> = []
+    for diff in diffs {
+        let shown: Set<str> = Set.new()
+        for answer in answers {
+            if answer.config != diff.config { continue }
+            for cell in answer.substitutions { let _ = shown.insert(cell_change_name(cell.rune, cell.old, cell.new)) }
+            for cell in answer.witness_cells { let _ = shown.insert(cell_change_name(cell.rune, cell.old, cell.new)) }
+        }
+        for cell in diff.cells {
+            let change = cell_change_name(base_label(cell.input).to_owned(), cell.old, cell.new)
+            if !shown.contains(change) { missing.push(UnshownCell { config: diff.config.clone(), change: move change, window: std.text.join(cell.example, " ") }) }
+        }
+    }
+    missing
+}
+
+/// What a sweep cost, for the person who reads the record. Each peak is the whole process's so far, and 0 where the part before it did not run.
+@derive(Copy)
+priv struct SweepCost {
+    configs: u64,
+    windows: u64,
+    diff_seconds: f64,
+    peak_diff_bytes: u64,
+    letters: u64,
+    witnesses: u64,
+    texts: u64,
+    threads_asked: u64,
+    seconds: f64,
+    peak_scan_bytes: u64,
+}
+
+/// A text as its code points in hexadecimal with colons between them, as a unit's `codepoints` has them.
+priv fn colon_points(text: [u32]) -> str { spelled_points(text).replace(" ", ":") }
+
+/// The record's text. `found` is what every settled configuration's scan found.
+priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [SweepFinds], missing: [UnshownCell]) -> str {
+    let pen = JsonPen.new(INDENTED)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(SWEEP_RECORD_FORMAT)
+    pen.key("key")
+    pen.begin_map()
+    for (name, value) in [("snapshot", key.snapshot.clone()), ("tables", key.tables.clone()), ("font", key.font.clone())] {
+        pen.key(name)
+        pen.text(value)
+    }
+    pen.key("ordinary_context")
+    pen.count(key.context)
+    pen.key("method")
+    pen.text(key.method)
+    pen.end_map()
+    pen.key("ran_at")
+    pen.text(ran_at)
+    pen.key("cost")
+    pen.begin_map()
+    pen.key("configs")
+    pen.count(cost.configs)
+    pen.key("windows")
+    pen.count(cost.windows)
+    pen.key("diff_seconds")
+    pen.tenths(tenths_of(cost.diff_seconds))
+    pen.key("peak_diff_bytes")
+    pen.count(cost.peak_diff_bytes)
+    pen.key("letters")
+    pen.count(cost.letters)
+    pen.key("witnesses")
+    pen.count(cost.witnesses)
+    pen.key("texts")
+    pen.count(cost.texts)
+    pen.key("threads_asked")
+    pen.count(cost.threads_asked)
+    pen.key("seconds")
+    pen.tenths(tenths_of(cost.seconds))
+    pen.key("peak_scan_bytes")
+    pen.count(cost.peak_scan_bytes)
+    pen.end_map()
+    pen.key("configs")
+    pen.begin_map()
+    for held in found {
+        pen.key(held.config)
+        pen.begin_list()
+        // Two changes of one text are next to each other.
+        for at in 0..held.finds.len() { if at == 0 || held.finds[at].text != held.finds[at - 1].text { pen.text(colon_points(held.finds[at].text)) } }
+        pen.end_list()
+    }
+    pen.end_map()
+    pen.key("changes")
+    pen.begin_list()
+    for held in found {
+        for entry in held.finds {
+            pen.begin_map()
+            pen.key("config")
+            pen.text(held.config)
+            pen.key("change")
+            pen.text(entry.change)
+            pen.key("text")
+            pen.text(colon_points(entry.text))
+            pen.end_map()
+        }
+    }
+    pen.end_list()
+    pen.key("unwitnessed")
+    pen.begin_list()
+    for cell in missing {
+        pen.begin_map()
+        pen.key("config")
+        pen.text(cell.config)
+        pen.key("change")
+        pen.text(cell.change)
+        pen.key("window")
+        pen.text(cell.window)
+        pen.end_map()
+    }
+    pen.end_list()
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+/// Seconds as a whole number of tenths.
+priv fn tenths_of(seconds: f64) -> u64 { std.num.max((seconds * 10.0 + 0.5).floor(), 0.0).to_u64() }
+
+/// Seconds with no decimal, as a line says them.
+priv fn whole_seconds(seconds: f64) -> str {
+    let out: str = ""
+    std.text.push_f64_ties_even(mut out, seconds, 0)
+    out
+}
+
+/// Bytes in gigabytes, as a line says them.
+priv fn gigabytes_said(bytes: u64) -> str {
+    let out: str = ""
+    std.text.push_f64_ties_even(mut out, bytes.to_f64() / 1e9, 2)
+    out
+}
+
+/// What the sweep answers.
+priv enum SweepAnswer {
+    /// The table diff needs the spec.
+    Unspelled,
+    /// The record that answers for the inputs, and whether this run made it.
+    Answered { record: Option<ams_kernel.Json>, swept: bool },
+}
+
+priv fn sweep_answer_line(answer: SweepAnswer) -> str {
+    let out = "{\"format\":\"$SWEEP_ANSWER_FORMAT\",\"state\":"
+    match answer {
+        .Unspelled => out.push("\"unspelled\""),
+        .Answered { record, swept } => {
+            out.push("\"answered\",\"swept\":$swept,\"record\":")
+            if record is .Some(doc) { push_json_value(mut out, doc, doc.root) } else { out.push("null") }
+        },
+    }
+    out.push("}\n")
+    out
+}
+
+/// The snapshot to sweep against, or None, which it says, when none is current.
+priv fn snapshot_to_sweep(home: str) -> Option<Snapshot> needs { std.sys.Host, Posix } fails { SweepError } {
+    match current_snapshot(home)? {
+        .Snapshot { directory } => .Some(load_snapshot(directory)?),
+        .Missing => {
+            say_line("accept sweep: no snapshot is current under $home, so there is nothing to sweep against")
+            .None
+        },
+        .Dangling { name } => {
+            say_line("accept sweep: the current snapshot under $home, $name, is gone, so there is nothing to sweep against")
+            .None
+        },
+    }
+}
+
+/// Finds the record for the request's inputs, and sweeps when none answers and the request asks for it.
+priv fn ensure_sweep(ask: SweepAsk, threads: u64, life: Lifeline) -> SweepAnswer needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    let .Some(accepted) = snapshot_to_sweep(ask.home)? else { return .Answered { record: .None, swept: false } }
+    let font: Option<str> = .None
+    let read = try read_file_whole(path_in(ask.tables, FONT_NAME))
+    if read is .Ok(bytes) { font = .Some(ams_kernel.sha256_hex(bytes)) }
+    let stamp = tables_stamp(ask.tables)? ?? ""
+    if stamp.is_empty() || font.is_none() {
+        say_line("accept sweep: ${ask.tables} holds no font or no tables of one stamp, so there is nothing to sweep")
+        return .Answered { record: .None, swept: false }
+    }
+    let key = SweepKey { snapshot: accepted.digest(), tables: move stamp, font: font ?? "", context: ask.context, method: SWEEP_METHOD.clone() }
+    let found = SweepRecord.applicable(.Some(ask.record.clone()), .Some(key.clone()))?
+    if found.is_some() || !ask.run {
+        let .Some(held) = move found else { return .Answered { record: .None, swept: false } }
+        let SweepRecord { doc, .. } = held
+        if ask.run {
+            say_line("accept sweep: ${ask.record} holds the sweep of these inputs, run at ${said_field(doc, doc.root, "ran_at")}; it found ${sweep_summary(doc, doc.root)}")
+            for line in unshown_cell_lines(doc, doc.root) { say_line(line) }
+        }
+        return .Answered { record: .Some(move doc), swept: false }
+    }
+    let started = std.sys.Clock.now()
+    let .Some(plan) = plan_the_sweep(ask, accepted)? else { return .Unspelled }
+    let diffed = !plan.diffs.is_empty()
+    let cost = SweepCost { configs: plan.diffs.len(), windows: 0, diff_seconds: seconds_from(started), peak_diff_bytes: if diffed { footprint_bytes() } else { 0 }, letters: spelled_letters(plan), witnesses: witness_count(plan), texts: 0, threads_asked: 0, seconds: 0.0, peak_scan_bytes: 0 }
+    let cells: u64 = 0
+    for diff in plan.diffs {
+        cost.windows += diff.windows
+        cells += diff.cells.len()
+    }
+    let answers: Vec<ConfigAnswer> = []
+    if plan.configs.is_empty() {
+        say_line("accept sweep: no letter's rules changed since the accepted snapshot, so there is nothing to sweep")
+    } else {
+        let windows = "${grouped(cost.windows)} changed window${if cost.windows == 1 { "" } else { "s" }} in ${plural(cells, "cell change", "cell changes")}"
+        let letters = "${plural(cost.letters, "letter", "letters")} under ${plural(plan.configs.len(), "configuration", "configurations")}"
+        say_line("accept sweep: the window diff found $windows in ${whole_seconds(cost.diff_seconds)}s; scanning the corpus build's candidates for $letters and ${grouped(cost.witnesses)} witness${if cost.witnesses == 1 { "" } else { "es" }} beside them in this process")
+        answers = scan_the_plan(plan, accepted, ask, std.num.min(threads, std.tasks.Tasks.carrier_limit()))?
+        cost.peak_scan_bytes = footprint_bytes()
+        cost.threads_asked = threads
+    }
+    for answer in answers { cost.texts += answer.texts }
+    let missing = unshown_changes(plan.diffs, answers)
+    cost.seconds = seconds_from(started)
+    let text = sweep_record_text(key, utc_now(), cost, all_finds(answers), missing)
+    if path_name(ask.record).is_none() { fail sweep_failure("${ask.record} names no file") }
+    replace_bytes_committed(life, ask.record, staging_path(ask.record, ".", ".partial"), false, text)?
+    let record = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
+    let peaks = ""
+    if cost.peak_diff_bytes > 0 {
+        peaks = ", the process peaking at ${gigabytes_said(cost.peak_diff_bytes)} GB by the end of its window diffs"
+        if cost.peak_scan_bytes > 0 { peaks.push(" and at ${gigabytes_said(cost.peak_scan_bytes)} GB by the end of its scan, which asked for $threads threads") }
+    }
+    say_line("accept sweep: found ${sweep_summary(record, record.root)} in ${whole_seconds(cost.seconds)}s$peaks; recorded in ${ask.record}")
+    for line in unshown_cell_lines(record, record.root) { say_line(line) }
+    .Answered { record: .Some(move record), swept: true }
+}
+
+priv fn seconds_from(started: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - started).to_f64() / 1e9 }
+
+/// What the command line of `accept-sweep` says.
+priv struct SweepCommand {
+    /// The request's path, or `-` for standard input.
+    request: str,
+    /// The most threads that the scan runs on.
+    threads: u64,
+    lifeline: Option<str>,
+}
+
+/// Reads the arguments of `accept-sweep`, or answers None for a usage error. A number of threads is written in digits and is not 0.
+priv fn plan_sweep_command(rest: [str]) -> Option<SweepCommand> {
+    let request: Option<str> = .None
+    let threads: Option<u64> = .None
+    let lifeline: Option<str> = .None
+    for argument in rest {
+        if flag_value(argument, "--lifeline=") is .Some(value) {
+            if value.is_empty() || lifeline.is_some() { return .None }
+            lifeline = .Some(value.clone())
+        } else if flag_value(argument, "--threads=") is .Some(value) {
+            for at in 0..value.len() { if value.byte(at) < '0' || value.byte(at) > '9' { return .None } }
+            let count: Option<u64> = try std.num.parse_u64(value)
+            if threads.is_some() || (count ?? 0) == 0 { return .None }
+            threads = count
+        } else if argument.starts_with("--") || request.is_some() {
+            return .None
+        } else {
+            request = .Some(argument.clone())
+        }
+    }
+    let .Some(named) = move request else { return .None }
+    .Some(SweepCommand { request: named, threads: threads ?? 1, lifeline })
+}
+
+/// Reads the request, sweeps and answers.
+priv fn answer_sweep(command: SweepCommand, life: Lifeline) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    let text = read_text_input(command.request)?
+    let ask = parse_sweep_ask(text) catch { SweepError { message } => fail sweep_failure("${command.request}: $message") }
+    write_answer(sweep_answer_line(ensure_sweep(ask, command.threads, life)?))?
+}
+
+/// Runs `accept-sweep`. Answers None for a usage error.
+pub fn accept_sweep(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    let .Some(command) = plan_sweep_command(rest) else { return .None }
+    let life = Lifeline.open(command.lifeline, StopWords { command: "accept-sweep", before: "stopping before the record is written", after: "stopping with the record written" })?
+    defer life.close()
+    scope {
+        let watcher = fork { life.keep_watch() }
+        defer std.tasks.Task.cancel(move watcher)
+        life.wait_for_watch()
+        answer_sweep(command, life)?
+    }
+    .Some(0)
+}

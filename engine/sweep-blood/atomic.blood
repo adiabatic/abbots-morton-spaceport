@@ -1,0 +1,75 @@
+// The one way a file is replaced here. The new content goes to a staging file beside the old, is forced to disk first where the file must outlive a power cut, and takes the old one's name, so a reader, a failure or a kill meets the whole of one or the whole of the other. A step that fails removes the staging file and leaves the old file as it was.
+namespace ams_sweep
+
+/// `<prefix><name><suffix>` beside a path: the staging file a writer names for it.
+pub fn staging_path(path: str, prefix: str, suffix: str) -> str {
+    let name = path_name(path)
+    let folder = if name.is_some() { parent_path(path) ?? "" } else { path.clone() }
+    let between = if folder.is_empty() || folder.ends_with("/") { "" } else { "/" }
+    "$folder$between$prefix${name ?? ""}$suffix"
+}
+
+/// A staging file being filled.
+pub struct StagedFile { priv fd: i32 }
+
+/// Appends bytes. A failure is the bare text of the system's error.
+pub fn StagedFile.write(mut file: StagedFile, bytes: [u8]) needs { Posix } fails { SweepError } {
+    write_whole(file.fd, bytes) catch { std.os.Errno { code } => fail sweep_failure(errno_text(std.os.Errno { code })) }
+}
+
+/// Forces a file's content to disk, past the drive's own cache on macOS.
+priv fn force_to_disk(fd: i32) needs { Posix } fails { std.os.Errno } {
+    loop {
+        let tried = if std.os.linux() { try Posix.fsync(fd) } else { try Posix.fcntl(fd, std.os.F_FULLFSYNC, 0) }
+        let .Err(error) = tried else { return }
+        if error.code != std.os.EINTR { fail error }
+    }
+}
+
+/// Makes and fills the staging file and answers its length.
+priv fn fill_staging(path: str, staging: str, durable: bool, fill: (mut StagedFile) -> Result<(), SweepError> from { fill }) -> u64 needs { Posix, std.sys.Fs } fails { SweepError } {
+    let fd = open_file(staging, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o666) catch { std.os.Errno { code } => fail staged_failure(path, staging, code) }
+    let file = StagedFile { fd }
+    let filled = fill(mut file)
+    let forced: Result<(), std.os.Errno> = if filled.is_ok() && durable { try force_to_disk(fd) } else { .Ok(()) }
+    let _ = Posix.close(fd)
+    filled?
+    if forced is .Err(error) { fail staged_failure(path, staging, error.code) }
+    let made = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(staging)) catch { std.sys.IoError { kind, .. } => fail sweep_failure("$staging, staged for $path: ${ams_kernel.io_text(kind)}") }
+    made.len
+}
+
+priv fn staged_failure(path: str, staging: str, code: i32) -> SweepError { sweep_failure("$staging, staged for $path: ${errno_text(std.os.Errno { code })}") }
+
+priv fn renaming_failure(path: str, staging: str, code: i32) -> SweepError { sweep_failure("renaming $staging to $path: ${errno_text(std.os.Errno { code })}") }
+
+/// Replaces a file with what `fill` writes, its directory made first, and answers the length. A failure of `fill` is told in its own words.
+pub fn replace_file(path: str, staging: str, durable: bool, fill: (mut StagedFile) -> Result<(), SweepError> from { fill }) -> u64 needs { Posix, std.sys.Fs } fails { SweepError } {
+    make_parent(path)?
+    errdefer remove_file_quietly(staging)
+    let length = fill_staging(path, staging, durable, fill)?
+    rename_file(staging, path) catch { std.os.Errno { code } => fail renaming_failure(path, staging, code) }
+    length
+}
+
+priv fn fill_with(mut file: StagedFile, path: str, staging: str, bytes: [u8]) needs { Posix } fails { SweepError } {
+    write_whole(file.fd, bytes) catch { std.os.Errno { code } => fail staged_failure(path, staging, code) }
+}
+
+/// Replaces a file with bytes.
+pub fn replace_bytes(path: str, staging: str, durable: bool, bytes: [u8]) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let _ = replace_file(path, staging, durable) { file => try fill_with(mut file, path, staging, bytes) }?
+}
+
+/// Replaces a file with bytes, the renaming being the commit of the command that writes it: no stop comes between the renaming and the mark that it is done.
+pub fn replace_bytes_committed(life: Lifeline, path: str, staging: str, durable: bool, bytes: [u8]) needs { Posix, std.sys.Fs } fails { SweepError } {
+    make_parent(path)?
+    errdefer remove_file_quietly(staging)
+    let _ = fill_staging(path, staging, durable) { file => try fill_with(mut file, path, staging, bytes) }?
+    let renamed = life.commit() { mut commit =>
+        let renamed = try rename_file(staging, path)
+        if renamed.is_ok() { commit.done() }
+        renamed
+    }
+    if renamed is .Err(error) { fail renaming_failure(path, staging, error.code) }
+}

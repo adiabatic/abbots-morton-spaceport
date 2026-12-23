@@ -1,0 +1,925 @@
+// The accepted snapshots: a build's tables, certificates, windows outputs, font and kern table, kept under a home, one directory each, with a record of what each file holds. `snapshot-take` makes one from a build, `snapshot-load` checks one, and `snapshot-install` moves one made elsewhere into a home.
+//
+// A snapshot's directory is named for the first `DIGEST_NAME_LENGTH` hex digits of its digest. It holds `snapshot.json`, the record; each configuration's settlement table, join table and certificates, and the kern table, all gzipped; the font; and in `windows/` each configuration's windows output. The record is `format`, `digest`, `taken_at`, `python`, `tables_stamp`, `configs`, `source`, `files`, the SHA-256 and length of each file beside the record, and `windows`, each configuration's `table_digest` stamp. A gzipped file's content is what it unpacks to, so nothing records how it was packed.
+//
+// The digest is the SHA-256 of `configs`, `files` with only their SHA-256s, `format`, `tables_stamp` and `windows`, as JSON with sorted keys and no spaces.
+//
+// The home's `current` file names the current snapshot. A take writes into a staging directory `.taking-<suffix>` under the home, beside a lock file that it holds locked until it ends, so that a later take can tell what a killed one left. An install checks everything first. Then, where no stop can cut it short, it renames the directory, points `current` at it, and deletes every other snapshot but the one that was current. Where `current` named no snapshot that is there, it deletes none, since nothing says what the lost name kept.
+namespace ams_sweep
+
+/// The format of a snapshot's record.
+pub const SNAPSHOT_FORMAT: str = "ams-review-snapshot/6"
+
+/// The formats of a take's request, and of the three commands' answers.
+pub const TAKE_REQUEST_FORMAT: str = "ams-snapshot-take-request/1"
+pub const TAKE_ANSWER_FORMAT: str = "ams-snapshot-take/1"
+pub const LOAD_ANSWER_FORMAT: str = "ams-snapshot-load/1"
+pub const INSTALL_ANSWER_FORMAT: str = "ams-snapshot-install/1"
+
+/// The names of the record, the font and the directory of windows outputs in a snapshot. The font has the same name in a build.
+pub const RECORD_NAME: str = "snapshot.json"
+pub const FONT_NAME: str = "Senior-Regular.otf"
+pub const WINDOWS_DIRECTORY: str = "windows"
+
+/// The kern table's name in a build and in a snapshot.
+priv const KERN_SOURCE: str = "kern.tsv"
+priv const KERN_NAME: str = "kern.tsv.gz"
+
+/// The name of the file in a home that names its current snapshot.
+priv const CURRENT_NAME: str = "current"
+
+/// How many hex digits of its digest name a snapshot's directory.
+pub const DIGEST_NAME_LENGTH: u64 = 12
+
+priv const STAGING_PREFIX: str = ".taking-"
+
+priv const REBUILD: str = "run `uv run python -m engine.pipeline.run_build`"
+
+priv const TAKE_FIELDS: [str; 7] = ["format", "tables", "home", "spec", "configs", "source", "python"]
+
+/// How many bytes at a time a windows part is copied, where it cannot be linked.
+priv const COPY_BYTES: u64 = 1_048_576
+
+/// The name of a configuration's settlement table in a snapshot.
+pub fn settlement_name(config: str) -> str { "settlement-$config.tsv.gz" }
+
+/// The name of its join table.
+pub fn joins_name(config: str) -> str { "joins-$config.tsv.gz" }
+
+/// The name of its certificates file.
+pub fn certificates_name(config: str) -> str { "certificates-$config.ndjson.gz" }
+
+/// A snapshot's directory, and its record as it reads.
+pub struct Snapshot {
+    pub directory: str,
+    pub record: ams_kernel.Json,
+}
+
+/// A field of the record that holds a string, or none.
+priv fn Snapshot.text(s: Snapshot, field: str) -> Option<str> {
+    let .Some(node) = s.record.field(s.record.root, field) else { return .None }
+    if s.record.kind(node) == .String { .Some(s.record.text(node).to_owned()) } else { .None }
+}
+
+pub fn Snapshot.digest(s: Snapshot) -> str { s.text("digest") ?? "" }
+
+/// When the snapshot was taken, where its record says.
+pub fn Snapshot.taken_at(s: Snapshot) -> Option<str> { s.text("taken_at") }
+
+/// The configurations it holds.
+pub fn Snapshot.configs(s: Snapshot) -> Vec<str> { configs_of(s.record) ?? [] }
+
+/// The path of its font.
+pub fn Snapshot.font(s: Snapshot) -> str { path_in(s.directory, FONT_NAME) }
+
+/// The directory of its windows outputs.
+pub fn Snapshot.windows(s: Snapshot) -> str { path_in(s.directory, WINDOWS_DIRECTORY) }
+
+/// A record's configurations, none where it has none, or what is wrong with them.
+priv fn configs_of(record: ams_kernel.Json) -> Vec<str> fails { SweepError } {
+    let out: Vec<str> = []
+    let .Some(node) = record.field(record.root, "configs") else { return out }
+    if record.kind(node) == .Null { return out }
+    if record.kind(node) != .Array { fail sweep_failure("lists no configurations") }
+    for at in 0..record.len(node) {
+        let item = record.item(node, at)
+        if record.kind(item) != .String { fail sweep_failure("lists a configuration that is not a name") }
+        out.push(record.text(item).to_owned())
+    }
+    out
+}
+
+/// What a file system call's failure reads as.
+priv fn io_failure(path: str, kind: std.sys.IoKind) -> SweepError { sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
+
+priv fn errno_failure(path: str, error: std.os.Errno) -> SweepError { sweep_failure("$path: ${errno_text(error)}") }
+
+priv fn is_plain_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == .File } catch { std.sys.IoError { .. } => false }
+}
+
+/// Whether a path leads to something, through links.
+priv fn entry_is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok() }
+
+/// Whether two paths lead to one file or directory.
+priv fn same_entry(left: str, right: str) -> bool needs { std.sys.Fs } {
+    let a = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(left))
+    let b = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(right))
+    if a is .Ok(one) { if b is .Ok(other) { return one.dev == other.dev && one.inode == other.inode } }
+    false
+}
+
+/// Deletes a directory and all it holds. A link at the path is itself deleted, and a file is refused.
+priv fn remove_directory(path: str) needs { std.sys.Fs } fails { SweepError } {
+    let held = std.sys.Fs.stat_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { kind, .. } => fail io_failure(path, kind) }
+    if held.kind != .Dir && held.kind != .Symlink { fail io_failure(path, .NotDir) }
+    let removed = if held.kind == .Dir { try std.sys.Fs.remove_tree(path) } else { try std.sys.Fs.remove(path) }
+    if removed is .Err(error) { fail io_failure(path, error.kind) }
+}
+
+/// The SHA-256 and length of a file's content, or none for a file that does not read or unpack.
+priv fn content_of(path: str) -> (str, u64) needs { std.sys.Fs } fails { SweepError } {
+    let bytes = unpacked(path)?
+    (ams_kernel.sha256_hex(bytes), bytes.len())
+}
+
+/// Adds a value as `json.dumps` with sorted keys and no spaces writes it. A number that is no integer of 64 bits is refused.
+pub fn push_sorted_json(mut out: str, doc: ams_kernel.Json, node: u32) fails { SweepError } {
+    match doc.kind(node) {
+        .Null => out.push("null"),
+        .False => out.push("false"),
+        .True => out.push("true"),
+        .String => ams_kernel.push_json_str(mut out, doc.text(node)),
+        .Number => {
+            let signed: Option<i64> = try std.num.parse_i64(doc.text(node))
+            if signed.is_none() && as_count(doc, node).is_none() { fail sweep_failure("the accept sweep's record holds the number ${json_value_text(doc, node)}, which it never writes") }
+            out.push(doc.text(node))
+        },
+        .Array => {
+            out.push("[")
+            for at in 0..doc.len(node) {
+                if at > 0 { out.push(",") }
+                push_sorted_json(mut out, doc, doc.item(node, at))?
+            }
+            out.push("]")
+        },
+        .Object => {
+            let first = true
+            for at in sorted_keys(doc, node) {
+                out.push(if first { "{" } else { "," })
+                first = false
+                ams_kernel.push_json_str(mut out, doc.key(node, at))
+                out.push(":")
+                push_sorted_json(mut out, doc, doc.value(node, at))?
+            }
+            out.push(if first { "{}" } else { "}" })
+        },
+    }
+}
+
+/// The places of an object's keys, in the order of the keys' bytes.
+priv fn sorted_keys(doc: ams_kernel.Json, node: u32) -> Vec<u64> {
+    let order: Vec<u64> = Vec.with_capacity(doc.len(node))
+    for at in 0..doc.len(node) { order.push(at) }
+    order.sort_by() { a, b => std.bytes.cmp(std.bytes.of_str(doc.key(node, a)), std.bytes.of_str(doc.key(node, b))) }
+    order
+}
+
+/// Adds an object's keys, each with one field of its value, or null where the value is no object with that field. Anything but an object adds an empty one.
+priv fn push_sorted_fields(mut out: str, doc: ams_kernel.Json, node: Option<u32>, field: str) fails { SweepError } {
+    out.push("{")
+    if node is .Some(map) {
+        if doc.kind(map) == .Object {
+            let first = true
+            for at in sorted_keys(doc, map) {
+                if !first { out.push(",") }
+                first = false
+                ams_kernel.push_json_str(mut out, doc.key(map, at))
+                out.push(":")
+                let value = doc.value(map, at)
+                push_sorted_field(mut out, doc, value, field)?
+            }
+        }
+    }
+    out.push("}")
+}
+
+/// Adds a field of a value, or null where the value is no object with that field.
+priv fn push_sorted_field(mut out: str, doc: ams_kernel.Json, node: u32, field: str) fails { SweepError } {
+    if doc.kind(node) == .Object {
+        if doc.field(node, field) is .Some(held) { return push_sorted_json(mut out, doc, held)? }
+    }
+    out.push("null")
+}
+
+/// The digest of what a record holds.
+priv fn record_digest(record: ams_kernel.Json) -> str fails { SweepError } {
+    let out = "{\"configs\":"
+    try {
+        push_sorted_field(mut out, record, record.root, "configs")?
+        out.push(",\"files\":")
+        push_sorted_fields(mut out, record, record.field(record.root, "files"), "sha256")?
+        out.push(",\"format\":")
+        push_sorted_field(mut out, record, record.root, "format")?
+        out.push(",\"tables_stamp\":")
+        push_sorted_field(mut out, record, record.root, "tables_stamp")?
+        out.push(",\"windows\":")
+        push_sorted_fields(mut out, record, record.field(record.root, "windows"), "table_digest")?
+    } catch { SweepError { .. } => fail sweep_failure("holds a number its writer never writes") }
+    out.push("}")
+    ams_kernel.sha256_hex(std.bytes.of_str(out))
+}
+
+/// The year, month and day of a count of days since 1970-01-01.
+pub fn civil_day(days: i64) -> (i64, i64, i64) {
+    // A year that starts in March ends with its leap day, and 400 of them have 146,097 days. The count starts at 0000-03-01.
+    let from_march = days + 719_468
+    let era = (if from_march >= 0 { from_march } else { from_march - 146_096 }) / 146_097
+    let day_of_era = from_march - era * 146_097
+    let year = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365
+    let day_of_year = day_of_era - (365 * year + year / 4 - year / 100)
+    let month = (5 * day_of_year + 2) / 153
+    let day = day_of_year - (153 * month + 2) / 5 + 1
+    let civil_month = if month < 10 { month + 3 } else { month - 9 }
+    (year + era * 400 + (if civil_month <= 2 { 1 } else { 0 }), civil_month, day)
+}
+
+/// Adds a number that is not negative, with zeros before it up to a width, and then `after`.
+priv fn push_digits(mut out: str, value: i64, width: u64, after: str) {
+    std.text.push_u64_pad_start(mut out, value.to_u64(), width, std.text.Char('0'))
+    out.push(after)
+}
+
+/// A time as `YYYY-MM-DDTHH:MM:SSZ`, from its seconds since 1970, which are not negative.
+priv fn to_the_second(seconds: i64) -> str {
+    let (year, month, day) = civil_day(seconds / 86_400)
+    let within = seconds % 86_400
+    let out = ""
+    push_digits(mut out, year, 4, "-")
+    push_digits(mut out, month, 2, "-")
+    push_digits(mut out, day, 2, "T")
+    push_digits(mut out, within / 3600, 2, ":")
+    push_digits(mut out, within / 60 % 60, 2, ":")
+    push_digits(mut out, within % 60, 2, "Z")
+    out
+}
+
+/// The time now in UTC, to the second.
+pub fn utc_now() -> str needs { std.sys.Clock } { to_the_second(std.num.max(std.sys.Clock.wall().ns, 0) / 1_000_000_000) }
+
+/// Checks a configuration's windows output in a snapshot: its head and head file read, each part the head lists is there at its size, and the head's stamp is `stamp`. Answers its `table_digest` stamp.
+priv fn check_windows(directory: str, config: str, stamp: Option<str>) -> str needs { std.sys.Fs } fails { SweepError } {
+    let head = checked_output(directory, config) catch { SweepError { message } => fail sweep_failure("$directory's $config windows rows are not the ones their head records: $message") }
+    if stamp != .Some(head.inputs.clone()) { fail sweep_failure("$directory's $config windows head is stamped ${repr(head.inputs)}, not ${repr_option(stamp)}") }
+    let digest = head.stamp(TABLE_DIGEST_STAMP) ?? ""
+    if digest.is_empty() { fail sweep_failure("$directory's $config windows head records no $TABLE_DIGEST_STAMP") }
+    digest
+}
+
+/// The head of a windows output whose parts are there and whose head line reads.
+priv fn checked_output(directory: str, config: str) -> WindowsHead needs { std.sys.Fs } fails { SweepError } {
+    let output = WindowsOutput.open(directory, config)?
+    let line = try output.head_line()
+    let head = output.head.clone()
+    output.close()
+    if line is .Err(error) { fail sweep_failure(error.message) }
+    head
+}
+
+/// Reads the record of the snapshot in a directory without checking it against the directory's files. It must be in `SNAPSHOT_FORMAT`, its digest a string, its time a string or null, and its configurations a list of names or null.
+pub fn read_snapshot_record(directory: str) -> Snapshot needs { std.sys.Fs } fails { SweepError } {
+    let path = path_in(directory, RECORD_NAME)
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail sweep_failure("$path does not read: ${ams_kernel.io_text(kind)}"),
+        std.Malformed { .. } => fail sweep_failure("$path does not read: stream did not contain valid UTF-8"),
+    }
+    let record = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("$path does not read: $message") }
+    let format: Option<u32> = if record.kind(record.root) == .Object { record.field(record.root, "format") } else { .None }
+    let known = if format is .Some(node) { is_the_text(record, node, SNAPSHOT_FORMAT) } else { false }
+    if !known { fail sweep_failure(wrong_format(directory, record, format)) }
+    let _ = configs_of(record) catch { SweepError { message } => fail sweep_failure("$path $message") }
+    let snapshot = Snapshot { directory: directory.clone(), record: move record }
+    if snapshot.text("digest").is_none() { fail sweep_failure("$path records no digest") }
+    if snapshot.record.field(snapshot.record.root, "taken_at") is .Some(time) {
+        if snapshot.record.kind(time) != .Null && snapshot.record.kind(time) != .String { fail sweep_failure("$path records a taken_at that is not a time") }
+    }
+    snapshot
+}
+
+/// The refusal of a record in another format, or in none.
+priv fn wrong_format(directory: str, record: ams_kernel.Json, format: Option<u32>) -> str {
+    let found = "None"
+    if format is .Some(node) {
+        let kind = record.kind(node)
+        if kind == .String { found = repr(record.text(node)) } else if kind != .Null { found = json_value_text(record, node) }
+    }
+    "$directory is a $found snapshot, and this reader reads only $SNAPSHOT_FORMAT; take a new one with `uv run python -m engine.review.snapshot take`"
+}
+
+/// Reads the snapshot in a directory and checks it: every file its record names is there with the content the record says, every configuration has its files and a windows output with the record's stamps, the font and the kern table are there, and the digest is the record's own.
+pub fn load_snapshot(directory: str) -> Snapshot needs { std.sys.Fs } fails { SweepError } {
+    let snapshot = read_snapshot_record(directory)?
+    let record = snapshot.record
+    let shown = path_in(directory, RECORD_NAME)
+    let configs = snapshot.configs()
+    let files = record.field(record.root, "files") ?? record.root
+    if files == record.root || record.kind(files) != .Object { fail sweep_failure("$shown names no files") }
+    check_names(record, files, configs) catch { SweepError { message } => fail sweep_failure("$shown $message") }
+    for at in sorted_keys(record, files) { check_file(record, record.value(files, at), path_in(directory, record.key(files, at).to_owned()))? }
+    let windows = record.field(record.root, "windows") ?? record.root
+    if windows == record.root || !are_the_keys(record, windows, configs) { fail sweep_failure("$shown does not record every configuration's windows rows") }
+    let computed = record_digest(record) catch { SweepError { message } => fail sweep_failure("$shown $message") }
+    if snapshot.digest() != computed { fail sweep_failure("$shown's digest is not the digest of what it records") }
+    let stamp = snapshot.text("tables_stamp")
+    for config in configs {
+        let held = check_windows(snapshot.windows(), config, stamp)?
+        let entry = field_of(record, windows, config)
+        let recorded: Option<u32> = if record.kind(entry) == .Object { record.field(entry, "table_digest") } else { .None }
+        let same = if recorded is .Some(node) { is_the_text(record, node, held) } else { false }
+        if !same { fail sweep_failure("${snapshot.windows()}'s $config windows rows are not the ones $RECORD_NAME records") }
+    }
+    snapshot
+}
+
+/// Checks that a record's files name every file a snapshot must have.
+priv fn check_names(record: ams_kernel.Json, files: u32, configs: [str]) fails { SweepError } {
+    let names: Vec<str> = [FONT_NAME, KERN_NAME]
+    for config in configs {
+        names.push(settlement_name(config))
+        names.push(joins_name(config))
+        names.push(certificates_name(config))
+    }
+    let missing: Vec<str> = []
+    for name in names { if record.field(files, name).is_none() { missing.push(name.clone()) } }
+    missing.sort()
+    missing.dedup()
+    if !missing.is_empty() { fail sweep_failure("names none of ${std.text.join(missing, ", ")}") }
+}
+
+/// Checks that a file holds what its entry in the record says.
+priv fn check_file(record: ams_kernel.Json, entry: u32, path: str) needs { std.sys.Fs } fails { SweepError } {
+    if !is_plain_file(path) { fail sweep_failure("$path is missing") }
+    let held = try content_of(path)
+    if held is .Ok(content) {
+        if record.kind(entry) == .Object {
+            let digest = record.field(entry, "sha256")
+            let length = record.field(entry, "bytes")
+            if digest is .Some(sha) { if length is .Some(bytes) { if is_the_text(record, sha, content.0) && as_count(record, bytes) == .Some(content.1) { return } } }
+        }
+    }
+    fail sweep_failure("$path is not the file $RECORD_NAME records")
+}
+
+/// Whether a value is an object whose keys are these names, each named once.
+priv fn are_the_keys(record: ams_kernel.Json, node: u32, names: [str]) -> bool {
+    if record.kind(node) != .Object || record.len(node) != names.len() { return false }
+    let wanted = names.to_vec()
+    wanted.sort()
+    let order = sorted_keys(record, node)
+    for at in 0..order.len() { if record.key(node, order[at]) != wanted[at] { return false } }
+    true
+}
+
+priv fn is_snapshot_name(name: str) -> bool {
+    if name.len() != DIGEST_NAME_LENGTH { return false }
+    for byte in std.bytes.of_str(name) { if !(byte >= '0' && byte <= '9' || byte >= 'a' && byte <= 'f') { return false } }
+    true
+}
+
+/// What the `current` file under a home says.
+@derive(Eq)
+pub enum CurrentSnapshot {
+    /// There is no such file.
+    Missing,
+    /// It names this directory, which holds a record.
+    Snapshot { directory: str },
+    /// It names a snapshot that is gone.
+    Dangling { name: str },
+}
+
+/// Reads the `current` file under a home. One that does not read, or that names no snapshot directory, is refused, since nothing can say what it meant to keep.
+pub fn current_snapshot(home: str) -> CurrentSnapshot needs { std.sys.Fs } fails { SweepError } {
+    let path = path_in(home, CURRENT_NAME)
+    let remedy = "point it at a snapshot directory under $home or delete it"
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => { if kind == .NotFound { return .Missing } else { fail sweep_failure("$path does not read; $remedy") } } }
+    let text = Vec.into_str(move bytes) catch { std.Malformed { .. } => fail sweep_failure("$path is not UTF-8; $remedy") }
+    let name = text.trim_bytes() { byte => byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n' }
+    if !is_snapshot_name(name) { fail sweep_failure("$path names no snapshot directory, which is twelve lowercase hex digits; $remedy") }
+    let directory = path_in(home, name)
+    if is_plain_file(path_in(directory, RECORD_NAME)) { .Snapshot { directory } } else { .Dangling { name } }
+}
+
+/// Points the `current` file under a home at a snapshot's directory.
+priv fn point_current(home: str, name: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let path = path_in(home, CURRENT_NAME)
+    replace_bytes(path, staging_path(path, ".", ".partial"), false, std.bytes.of_str("$name\n"))?
+}
+
+/// Deletes the snapshot directories under a home but those that `keep` names, and answers what is wrong with each that stays.
+priv fn prune_snapshots(home: str, keep: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let left: Vec<str> = []
+    let names = names_under(home) catch {
+        SweepError { message } => {
+            left.push(message)
+            []
+        },
+    }
+    for name in names {
+        let path = path_in(home, name)
+        if !is_snapshot_name(name) || keep.contains(name) || !is_directory(path) { continue }
+        remove_directory(path) catch { SweepError { message } => { left.push(message) } }
+    }
+    left
+}
+
+/// The names in a directory, sorted, but those that are not UTF-8.
+priv fn names_under(directory: str) -> Vec<str> needs { std.sys.Fs } fails { SweepError } {
+    let listing = std.sys.Fs.list_lossless(directory) catch { std.sys.IoError { kind, .. } => fail io_failure(directory, kind) }
+    let names: Vec<str> = Vec.with_capacity(listing.entries.len())
+    for entry in listing.entries { names.push(entry.name.clone()) }
+    names.sort()
+    names
+}
+
+/// Moves the snapshot in a directory, on the file system that holds the home, into the home and makes it current. A directory that is in the home under its own name is only made current, and one whose snapshot the home holds already is deleted. Every check comes before the first change to the home. What cannot be deleted at the end is told on standard error and left for the next install.
+pub fn install_snapshot(life: Lifeline, directory: str, home: str) -> Snapshot needs { Posix, std.sys.Fs } fails { SweepError } { install_snapshot_checked(life, directory, home) { _ => .Ok(()) }? }
+
+/// [`install_snapshot`], with `check` asked of the snapshot once it reads, before the home is read or changed.
+priv fn install_snapshot_checked(life: Lifeline, directory: str, home: str, check: (Snapshot) -> Result<(), SweepError> from { check }) -> Snapshot needs { Posix, std.sys.Fs } fails { SweepError } {
+    let staged = load_snapshot(directory)?
+    check(staged)?
+    make_directories(home) catch { std.os.Errno { code } => fail errno_failure(home, std.os.Errno { code }) }
+    let previous = current_snapshot(home)?
+    let digest = staged.digest()
+    let name = digest[0..DIGEST_NAME_LENGTH].clone()
+    let installed = path_in(home, name)
+    let same = same_entry(directory, installed)
+    let kept: Option<Snapshot> = .None
+    if !same && entry_is_there(installed) {
+        let found = try load_snapshot(installed)
+        match move found {
+            .Ok(other) => {
+                let held = other.digest()
+                if held != digest { fail sweep_failure("$installed holds the snapshot ${held[0..DIGEST_NAME_LENGTH]}, not $digest, whose digest names it; move it aside or delete it") }
+                kept = .Some(move other)
+            },
+            .Err(_) => remove_directory(installed)?,
+        }
+    }
+    let moves = !same && kept.is_none()
+    life.commit() { mut commit => try commit_install(mut commit, if moves { .Some(directory.clone()) } else { .None }, home, name, previous) }?
+    if kept is .Some(found) {
+        remove_directory(directory) catch { SweepError { message } => write_err("snapshot: $message, which is not deleted; the home already holds the snapshot it holds\n") }
+        return Snapshot { directory: installed, record: found.record.clone() }
+    }
+    let Snapshot { record, .. } = move staged
+    Snapshot { directory: installed, record: move record }
+}
+
+/// The part of an install that no stop cuts short: the directory `from` takes its name in the home, if there is one to move, `current` is pointed at it, and what neither names is deleted.
+priv fn commit_install(mut commit: Commit, from: Option<str>, home: str, name: str, previous: CurrentSnapshot) needs { Posix, std.sys.Fs } fails { SweepError } {
+    if from is .Some(directory) {
+        try {
+            set_mode(directory, 0o755)?
+            rename_file(directory, path_in(home, name))?
+        } catch { std.os.Errno { code } => fail errno_failure(directory, std.os.Errno { code }) }
+    }
+    commit.unstage()
+    point_current(home, name)?
+    commit.done()
+    if previous is .Snapshot { directory } {
+        for left in prune_snapshots(home, [name.clone(), file_name(directory)]) { write_err("snapshot: $left, which is not deleted; the next take or install deletes it\n") }
+    }
+}
+
+/// What a take is asked for.
+@derive(Eq)
+pub struct TakeRequest {
+    /// The build's directory.
+    pub tables: str,
+    /// The directory that holds the snapshots.
+    pub home: str,
+    /// The spec dump that the certificates are spelled over, or `-` for standard input.
+    pub spec: str,
+    pub configs: Vec<str>,
+    /// What the record says of the build's place and of the caller's Python.
+    pub source: str,
+    pub python: str,
+}
+
+priv fn nonempty_string(doc: ams_kernel.Json, node: u32, what: str) -> str fails { SweepError } {
+    let text = string_of(doc, node, what)?
+    if text.is_empty() { fail sweep_failure("$what is empty") }
+    text.to_owned()
+}
+
+/// Reads a take's request, one JSON object with exactly the request's fields.
+pub fn parse_take_request(text: str) -> TakeRequest fails { SweepError } {
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("not an $TAKE_REQUEST_FORMAT request: $message") }
+    let top = doc.root
+    check_record(doc, top, "the request", TAKE_FIELDS)?
+    let format = field_of(doc, top, "format")
+    if !is_the_text(doc, format, TAKE_REQUEST_FORMAT) { fail sweep_failure("not an $TAKE_REQUEST_FORMAT request: its format is ${json_value_text(doc, format)}") }
+    let list = field_of(doc, top, "configs")
+    check_list(doc, list, "configs")?
+    let configs: Vec<str> = []
+    for at in 0..doc.len(list) {
+        let config = nonempty_string(doc, doc.item(list, at), "a configuration")?
+        for byte in std.bytes.of_str(config) { if byte == '/' || byte == '\t' || byte == '\n' || byte == '\r' { fail sweep_failure("${ams_kernel.debug_str(config)} is not a configuration's name") } }
+        if configs.contains(config) { fail sweep_failure("configs lists $config a second time") }
+        configs.push(move config)
+    }
+    TakeRequest {
+        tables: nonempty_string(doc, field_of(doc, top, "tables"), "tables")?,
+        home: nonempty_string(doc, field_of(doc, top, "home"), "home")?,
+        spec: nonempty_string(doc, field_of(doc, top, "spec"), "spec")?,
+        configs: move configs,
+        source: string_of(doc, field_of(doc, top, "source"), "source")?.to_owned(),
+        python: string_of(doc, field_of(doc, top, "python"), "python")?.to_owned(),
+    }
+}
+
+/// The input of the row on a settlement table's line, which has its line end: its first field, or the whole line where it has no tab. None for a comment, the column line and a blank line.
+priv fn rule_input(line: str) -> Option<view str> from { line } {
+    if line.starts_with("#") || line.starts_with("input\t") || line.trim_view().is_empty() { return .None }
+    .Some(line[0..std.bytes.find_byte(line, 0, line.len(), '\t')])
+}
+
+/// How many rules a settlement table's text holds, and whether they are the head's, input for input.
+priv fn compare_rules(table: str, rules: HeadRules) -> (u64, bool) {
+    let count: u64 = 0
+    let same = true
+    let start: u64 = 0
+    while start < table.len() {
+        let end = std.num.min(std.bytes.find_byte(table, start, table.len(), '\n') + 1, table.len())
+        if rule_input(table[start..end]) is .Some(input) {
+            same = same && count < rules.len() && rules.input(count) == input
+            count += 1
+        }
+        start = end
+    }
+    (count, same && count == rules.len())
+}
+
+/// The lines of a configuration's certificates file, one for each rule: its number, the text its certificate's tokens spell, or null for no tokens, and the configuration a guard's certificate is under, or null.
+priv fn certificates_text(spelling: Spelling, config: str, rules: HeadRules) -> str fails { SweepError } {
+    let pen = JsonPen.new(COMPACT)
+    let out = ""
+    for rule in 0..rules.len() {
+        let tokens = rules.certificate(rule)
+        let guard = !tokens.is_empty() && tokens[0] == ams_kernel.GUARD_MARKER
+        let text = spelling.certificate(tokens) catch { SweepError { message } => fail sweep_failure("$config: rule $rule's certificate ${repr_list(tokens[if guard { 2 } else { 0 }..])} does not spell out ($message)") }
+        pen.begin_map()
+        pen.key("rule")
+        pen.count(rule)
+        pen.key("text")
+        if text is .Some(points) {
+            pen.begin_list()
+            for point in points { pen.count(point.to_u64()) }
+            pen.end_list()
+        } else { pen.null() }
+        pen.key("under")
+        if guard && tokens.len() > 1 { pen.text(tokens[1]) } else { pen.null() }
+        pen.end_map()
+        out.push(pen.out)
+        out.push("\n")
+        pen.clear()
+    }
+    out
+}
+
+priv fn read_whole(path: str) -> Vec<u8> needs { std.sys.Fs } fails { SweepError } { std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail io_failure(path, kind) } }
+
+priv fn write_file(path: str, bytes: [u8]) needs { Posix } fails { SweepError } {
+    try {
+        let fd = open_file(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o666)?
+        defer { let _ = Posix.close(fd) }
+        write_whole(fd, bytes)?
+    } catch { std.os.Errno { code } => fail errno_failure(path, std.os.Errno { code }) }
+}
+
+/// Gzips a file into another.
+priv fn gzip_file(from: str, to: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let packed = pack_best(read_whole(from)?)
+    write_file(to, packed)?
+}
+
+/// Puts a file at a second path as a hard link, or where none can be made as a copy of its bytes.
+priv fn place_file(from: str, to: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    if (try std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))).is_ok() { return }
+    let source = open_file(from, std.os.O_RDONLY, 0) catch { std.os.Errno { code } => fail errno_failure(from, std.os.Errno { code }) }
+    defer { let _ = Posix.close(source) }
+    let target = open_file(to, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o666) catch { std.os.Errno { code } => fail errno_failure(to, std.os.Errno { code }) }
+    defer { let _ = Posix.close(target) }
+    let buffer = Vec.zeroed_u8(COPY_BYTES)
+    loop {
+        let tried = try Posix.read(source, mut buffer)
+        match tried {
+            .Ok(count) => {
+                if count == 0 { return }
+                write_whole(target, buffer[0..count.to_u64()]) catch { std.os.Errno { code } => fail errno_failure(to, std.os.Errno { code }) }
+            },
+            .Err(error) => { if error.code != std.os.EINTR { fail errno_failure(from, error) } },
+        }
+    }
+}
+
+/// Puts a build's windows output into a directory: its parts and its head file, and then its head.
+priv fn place_windows(tables: str, to: str, config: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let path = path_in(tables, windows_head_name(config))
+    let text = utf8_text(path, read_whole(path)?)?
+    let head = parse_windows_head(path, text)?
+    let head_file = windows_head_file_name(config)
+    let named = false
+    if head.doc.field(head.stamps, HEAD_FILE_STAMP) is .Some(stamp) {
+        if head.doc.kind(stamp) == .Object { if head.doc.field(stamp, "name") is .Some(name) { named = is_the_text(head.doc, name, head_file) } }
+    }
+    if !named { fail sweep_failure("its head names no head file $head_file in its `$HEAD_FILE_STAMP` stamp") }
+    place_file(path_in(tables, head_file), path_in(to, head_file))?
+    for part in head.parts { place_file(path_in(tables, part.name), path_in(to, part.name))? }
+    write_file(path_in(to, windows_head_name(config)), std.bytes.of_str(text))?
+}
+
+/// A take's staging directory, and the lock file beside it, held locked.
+priv linear struct Staging {
+    directory: str,
+    lock: std.os.Fd,
+}
+
+/// Makes a staging directory under a home. Its lock file is made and locked first, so that a directory whose lock is missing or free is no running take's. A lock file that another process took or removed meanwhile is let go, and the next name tried.
+priv fn make_staging(home: str) -> Staging needs { Posix, std.sys.Fs, std.sys.Clock } fails { SweepError } {
+    let seed = (std.sys.Clock.wall().ns % 1_000_000_000).to_u32() ^ std.os.current_pid()
+    for attempt in 0..1000 {
+        let suffix = ""
+        ams_kernel.push_hex(mut suffix, seed.wrapping_add(attempt.to_u32()), 8)
+        let directory = path_in(home, "$STAGING_PREFIX$suffix")
+        let path = staging_lock_path(directory)
+        let opened = try std.sys.Fs.open(path, .CreateNew)
+        let lock = match move opened {
+            .Ok(lock) => lock,
+            .Err(error) => {
+                if error.kind == .Exists { continue }
+                fail io_failure(path, error.kind)
+            },
+        }
+        let held = (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)).is_ok()
+        if !held || !names_the_file(path, lock) {
+            std.sys.Fs.close_quiet(move lock)
+            if !held { remove_file_quietly(path) }
+            continue
+        }
+        let made = try std.sys.Fs.create_dir_mode(directory, 0o700)
+        if made is .Err(error) {
+            remove_file_quietly(path)
+            std.sys.Fs.close_quiet(move lock)
+            if error.kind != .Exists { fail io_failure(directory, error.kind) }
+            continue
+        }
+        return Staging { directory, lock }
+    }
+    fail sweep_failure("$home: no staging directory name is free")
+}
+
+/// Whether a path leads to an open file.
+priv fn names_the_file(path: str, file: std.os.Fd) -> bool needs { std.sys.Fs } {
+    let named = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    let open = try std.sys.Fs.stat_fd(file)
+    if named is .Ok(one) { if open is .Ok(other) { return one.dev == other.dev && one.inode == other.inode } }
+    false
+}
+
+/// Removes what killed takes left under a home, as far as it can: each staging directory whose lock file is missing or free, and each free lock file whose directory is gone. A stopped take's directory may have `.gone` after its name. A lock file that is there and does not open says nothing of its take, so its directory stays, and standard error tells of it.
+priv fn remove_stale_staging(home: str) needs { Posix, std.sys.Fs } {
+    let names = names_under(home) catch { SweepError { .. } => { return } }
+    for name in names {
+        if !name.starts_with(STAGING_PREFIX) { continue }
+        let path = path_in(home, name)
+        let is_lock = name.ends_with(".lock")
+        let base = if is_lock { name[0..name.len() - ".lock".len()].clone() } else { name.clone() }
+        while !is_lock && base.ends_with(".gone") { base = base[0..base.len() - ".gone".len()].clone() }
+        if is_lock && (entry_is_there(path_in(home, base)) || entry_is_there(path_in(home, "$base.gone"))) { continue }
+        let lock_path = staging_lock_path(path_in(home, base))
+        let opened = try std.sys.Fs.open(lock_path, .WriteOnly)
+        match move opened {
+            .Ok(lock) => {
+                if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)).is_ok() { remove_stale(path, lock_path, is_lock) }
+                std.sys.Fs.close_quiet(move lock)
+            },
+            .Err(error) => { if error.kind == .NotFound { remove_stale(path, lock_path, is_lock) } else { write_err("snapshot: $lock_path: ${ams_kernel.io_text(error.kind)}, so $path is left as a take's that may be running\n") } },
+        }
+    }
+}
+
+priv fn remove_stale(path: str, lock_path: str, is_lock: bool) needs { Posix, std.sys.Fs } {
+    if !is_lock && (try remove_directory(path)).is_err() { return }
+    remove_file_quietly(lock_path)
+}
+
+/// Takes a snapshot of a build into a home and makes it current. Two takes into one home have staging directories of their own, but two of the same build may still meet in the name they install under, which the callers' locks rule out.
+pub fn take_snapshot(life: Lifeline, request: TakeRequest) -> Snapshot needs { Posix, std.sys.Host } fails { SweepError } { take_snapshot_checked(life, request) { _ => .Ok(()) }? }
+
+/// [`take_snapshot`], with `check` asked of the staged snapshot before it is installed. A refusal leaves the home's snapshots and `current` as they were.
+pub fn take_snapshot_checked(life: Lifeline, request: TakeRequest, check: (Snapshot) -> Result<(), SweepError> from { check }) -> Snapshot needs { Posix, std.sys.Host } fails { SweepError } {
+    check_sources(request)?
+    let spelling = read_spelling(request.spec)?
+    let home = request.home
+    make_directories(home) catch { std.os.Errno { code } => fail errno_failure(home, std.os.Errno { code }) }
+    let _ = current_snapshot(home)?
+    remove_stale_staging(home)
+    let Staging { directory, lock } = make_staging(home)?
+    life.stage(directory)
+    let taken = try stage_snapshot(life, request, spelling, directory, check)
+    life.commit() { mut commit =>
+        if entry_is_there(directory) { let _ = try remove_directory(directory) }
+        remove_file_quietly(staging_lock_path(directory))
+        commit.unstage()
+    }
+    std.sys.Fs.close_quiet(move lock)
+    taken?
+}
+
+priv fn read_spelling(path: str) -> Spelling needs { std.sys.Host } fails { SweepError } {
+    let text = read_text_input(path)?
+    let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
+    Spelling.of(spec)
+}
+
+/// Checks that the build has every file but the windows outputs'.
+priv fn check_sources(request: TakeRequest) needs { std.sys.Fs } fails { SweepError } {
+    let names: Vec<str> = [FONT_NAME, KERN_SOURCE]
+    for config in request.configs {
+        names.push("settlement-$config.tsv")
+        names.push("joins-$config.tsv")
+    }
+    let missing: Vec<str> = []
+    for name in names { if !is_plain_file(path_in(request.tables, name)) { missing.push(name.clone()) } }
+    missing.sort()
+    if !missing.is_empty() { fail sweep_failure("${request.tables} has no ${std.text.join(missing, ", ")}; $REBUILD first") }
+}
+
+/// Writes the snapshot into the staging directory and installs it.
+priv fn stage_snapshot(life: Lifeline, request: TakeRequest, spelling: Spelling, staging: str, check: (Snapshot) -> Result<(), SweepError> from { check }) -> Snapshot needs { Posix, std.sys.Fs, std.sys.Clock } fails { SweepError } {
+    let tables = request.tables
+    let windows = path_in(staging, WINDOWS_DIRECTORY)
+    std.sys.Fs.create_dir_mode(windows, 0o777) catch { std.sys.IoError { kind, .. } => fail io_failure(windows, kind) }
+    let stamps: Vec<str> = []
+    let digests: Vec<str> = []
+    for config in request.configs {
+        let stamp = stage_tables(tables, staging, spelling, config)?
+        place_windows(tables, windows, config) catch { SweepError { message } => fail sweep_failure("$tables's $config windows rows do not read ($message); $REBUILD") }
+        digests.push(check_windows(windows, config, .Some(stamp.clone()))?)
+        if !stamps.contains(stamp) { stamps.push(move stamp) }
+    }
+    if stamps.len() != 1 { fail sweep_failure("$tables's windows heads carry ${stamps.len()} tables' stamps, so they are not one build's") }
+    if stamps[0] == UNNAMED_INPUTS { fail sweep_failure("$tables's tables were built from sources no fingerprint names (they are stamped ${stamps[0]}), as a scratch build's are, so no snapshot is taken of them") }
+    write_file(path_in(staging, FONT_NAME), read_whole(path_in(tables, FONT_NAME))?)?
+    gzip_file(path_in(tables, KERN_SOURCE), path_in(staging, KERN_NAME))?
+    let files = staged_files(staging)?
+    let taken_at = utc_now()
+    let unnamed = record_text(request, stamps[0], digests, files, taken_at, .None)
+    let parsed = ams_kernel.parse_json(unnamed) catch { ams_kernel.JsonError { .. } => { assert false } }
+    let text = record_text(request, stamps[0], digests, files, taken_at, .Some(record_digest(parsed)?))
+    write_file(path_in(staging, RECORD_NAME), std.bytes.of_str(text))?
+    install_snapshot_checked(life, staging, request.home, check)?
+}
+
+/// Writes a configuration's certificates and tables into the staging directory, once its head's rules are found to be the settlement table's. Answers the head's stamp.
+priv fn stage_tables(tables: str, staging: str, spelling: Spelling, config: str) -> str needs { Posix, std.sys.Fs } fails { SweepError } {
+    let rules = read_head_rules(config, path_in(tables, windows_head_name(config)), path_in(tables, windows_head_file_name(config))) catch {
+        SweepError { message } => fail sweep_failure("$tables's $config windows head does not read ($message); $REBUILD"),
+    }
+    let settlement = path_in(tables, "settlement-$config.tsv")
+    let table = utf8_text(settlement, read_whole(settlement)?)?
+    if std.bytes.find_byte(table, 0, table.len(), '\r') < table.len() { fail sweep_failure("$settlement: a line holds a carriage return") }
+    let (held, same) = compare_rules(table, rules)
+    if !same { fail sweep_failure("$tables's $config settlement table holds $held rules and its windows head ${rules.len()}, not the same rules; $REBUILD") }
+    let certificates = certificates_text(spelling, config, rules)?
+    write_file(path_in(staging, certificates_name(config)), pack_best(std.bytes.of_str(certificates)))?
+    gzip_file(settlement, path_in(staging, settlement_name(config)))?
+    gzip_file(path_in(tables, "joins-$config.tsv"), path_in(staging, joins_name(config)))?
+    rules.stamp
+}
+
+/// A file of a snapshot, and the SHA-256 and length of its content.
+priv struct StagedContent {
+    name: str,
+    sha256: str,
+    bytes: u64,
+}
+
+/// The files in the staging directory, by name, read back.
+priv fn staged_files(staging: str) -> Vec<StagedContent> needs { std.sys.Fs } fails { SweepError } {
+    let out: Vec<StagedContent> = []
+    for name in names_under(staging)? {
+        let path = path_in(staging, name)
+        if is_directory(path) { continue }
+        let (sha256, bytes) = content_of(path)?
+        out.push(StagedContent { name: name.clone(), sha256, bytes })
+    }
+    out
+}
+
+/// The text of a record. `digests` are the windows heads' stamps, by the configurations of the request.
+priv fn record_text(request: TakeRequest, stamp: str, digests: [str], files: [StagedContent], taken_at: str, digest: Option<str>) -> str {
+    let pen = JsonPen.new(INDENTED)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(SNAPSHOT_FORMAT)
+    pen.key("digest")
+    pen.opt_text(digest)
+    pen.key("taken_at")
+    pen.text(taken_at)
+    pen.key("python")
+    pen.text(request.python)
+    pen.key("tables_stamp")
+    pen.text(stamp)
+    pen.key("configs")
+    pen.texts(request.configs)
+    pen.key("source")
+    pen.text(request.source)
+    pen.key("files")
+    pen.begin_map()
+    for file in files {
+        pen.key(file.name)
+        pen.begin_map()
+        pen.key("sha256")
+        pen.text(file.sha256)
+        pen.key("bytes")
+        pen.count(file.bytes)
+        pen.end_map()
+    }
+    pen.end_map()
+    pen.key("windows")
+    pen.begin_map()
+    for at in 0..digests.len() {
+        pen.key(request.configs[at])
+        pen.begin_map()
+        pen.key("table_digest")
+        pen.text(digests[at])
+        pen.end_map()
+    }
+    pen.end_map()
+    pen.end_map()
+    "${pen.out}\n"
+}
+
+/// What a command was given: its positional arguments, and the lifeline to watch, if any.
+@derive(Eq)
+priv struct SnapshotPlan {
+    names: Vec<str>,
+    lifeline: Option<str>,
+}
+
+/// Reads the arguments of a command that takes `count` positional ones, which are not empty unless `may_be_empty`, and at most one `--lifeline=`. None for a usage error.
+priv fn plan_snapshot(rest: [str], count: u64, may_be_empty: bool) -> Option<SnapshotPlan> {
+    let plan = SnapshotPlan { names: [], lifeline: .None }
+    for argument in rest {
+        if argument.starts_with("--lifeline=") {
+            let path = argument["--lifeline=".len()..].clone()
+            if path.is_empty() || plan.lifeline.is_some() { return .None }
+            plan.lifeline = .Some(path)
+        } else if argument.starts_with("--") || (argument.is_empty() && !may_be_empty) {
+            return .None
+        } else {
+            plan.names.push(argument.clone())
+        }
+    }
+    if plan.names.len() == count { .Some(plan) } else { .None }
+}
+
+/// Writes a command's answer: its format, the snapshot's directory where the command put it there, and the record.
+priv fn write_snapshot_answer(format: str, done: Snapshot, placed: bool) needs { std.sys.Stdio } fails { SweepError } {
+    let out = "{\"format\":"
+    ams_kernel.push_json_str(mut out, format)
+    if placed {
+        out.push(",\"directory\":")
+        ams_kernel.push_json_str(mut out, done.directory)
+    }
+    out.push(",\"record\":")
+    push_json_value(mut out, done.record, done.record.root)
+    out.push("}\n")
+    write_answer(out)?
+}
+
+/// Runs `snapshot-take`, or answers None for a usage error.
+pub fn snapshot_take(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError } {
+    let .Some(plan) = plan_snapshot(rest, 1, true) else { return .None }
+    let words = StopWords { command: "snapshot-take", before: "stopping with the home as it was", after: "stopping with the snapshot it took installed and current" }
+    let life = Lifeline.open(plan.lifeline, words)?
+    defer life.close()
+    scope {
+        let watcher = fork { life.keep_watch() }
+        defer std.tasks.Task.cancel(move watcher)
+        life.wait_for_watch()
+        write_snapshot_answer(TAKE_ANSWER_FORMAT, take_requested(life, plan.names[0])?, true)?
+    }
+    .Some(0)
+}
+
+priv fn take_requested(life: Lifeline, path: str) -> Snapshot needs { std.sys.Host, Posix } fails { SweepError } {
+    let text = read_text_input(path)?
+    let request = parse_take_request(text) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+    take_snapshot(life, request)?
+}
+
+/// Runs `snapshot-install`, or answers None for a usage error.
+pub fn snapshot_install(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError } {
+    let .Some(plan) = plan_snapshot(rest, 2, false) else { return .None }
+    let words = StopWords { command: "snapshot-install", before: "stopping with the home as it was", after: "stopping with the snapshot installed and current" }
+    let life = Lifeline.open(plan.lifeline, words)?
+    defer life.close()
+    scope {
+        let watcher = fork { life.keep_watch() }
+        defer std.tasks.Task.cancel(move watcher)
+        life.wait_for_watch()
+        write_snapshot_answer(INSTALL_ANSWER_FORMAT, install_snapshot(life, plan.names[0], plan.names[1])?, true)?
+    }
+    .Some(0)
+}
+
+/// Runs `snapshot-load`, or answers None for a usage error.
+pub fn snapshot_load(rest: [str]) -> Option<u8> needs { std.sys.Host } fails { SweepError } {
+    if rest.len() != 1 || rest[0].is_empty() || rest[0].starts_with("--") { return .None }
+    write_snapshot_answer(LOAD_ANSWER_FORMAT, load_snapshot(rest[0])?, false)?
+    .Some(0)
+}

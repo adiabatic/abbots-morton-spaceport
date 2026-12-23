@@ -1,0 +1,169 @@
+namespace ams_sweep
+
+priv const TABLE_HEAD: str = "# settlement table, config default\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\n"
+priv const JOIN_HEAD: str = "# join table, config default\nleft\tright\tjunction\textension\n"
+
+/// A table of rows written with `|` for a tab.
+priv fn table_of(rows: str, settles: bool) -> DiffTable fails { SweepError } {
+    let table = read_table("t", .Some("${if settles { TABLE_HEAD } else { JOIN_HEAD }}${rows.replace("|", "\t")}"), "default", settles)?
+    table.index_rows("t")?
+    table
+}
+
+priv fn push_summary(mut out: str, entry: SettlementEntry, lead: str) {
+    let old = if entry.old is .Some(value) { value.outcome } else { "-" }
+    let new = if entry.new is .Some(value) { value.outcome } else { "-" }
+    out.push("$lead${entry.bucket.name()} ${entry.key.input} $old>$new\n")
+    for member in entry.paired { push_summary(mut out, member, "  ") }
+}
+
+/// The settlement diff of two tables' rows, an entry a line and a regrouped entry's members after it.
+priv fn diffed(old: str, new: str) -> str fails { SweepError } {
+    let out = ""
+    for entry in diff_settlement(table_of(old, true)?, table_of(new, true)?) { push_summary(mut out, entry, "") }
+    out
+}
+
+test "the settlement diff buckets, pairs and orders its entries" {
+    let old = "qsIt|qsTea.half.ex-y5|-|-|-|-|qsIt.a|-|p\nqsMay|qsPea|qsIt|-|-|-|qsMay.a|-|\nqsPea|space uni200C|-|-|-|-|qsPea.full|-|p\nqsTea|qsOy|-|-|-|-|qsTea.a|-|\n"
+    let new = "qsIt|qsTea.half.ex-y5|-|-|-|-|qsIt.b|-|p\nqsOy|-|-|-|-|-|qsOy.a|-|\nqsPea|space|-|-|-|-|qsPea.full|-|q\nqsPea|uni200C|-|-|-|-|qsPea.locked|-|q\nqsTea|qsOy|-|-|-|-|qsTea.a|-|\n"
+    assert diffed(old, new)? == "changed qsIt qsIt.a>qsIt.b\nregrouped qsPea ->-\n  removed qsPea qsPea.full>-\n  added qsPea ->qsPea.full\n  added qsPea ->qsPea.locked\nremoved qsMay qsMay.a>-\nadded qsOy ->qsOy.a\n"
+    assert diffed(old, old)? == ""
+}
+
+test "regrouped inputs sort, and other groups keep their first appearance" {
+    let old = "qsZoo|a|-|-|-|-|z1|-|\nqsBay|a|-|-|-|-|b1|-|\nqsMay|a|-|-|-|-|m1|-|\nqsBay|b|-|-|-|-|b2|-|\nqsAh|a|-|-|-|-|a1|-|\n"
+    let new = "qsAh|c|-|-|-|-|a2|-|\nqsOy|a|-|-|-|-|o1|-|\nqsZoo|c|-|-|-|-|z2|-|\nqsIt|a|-|-|-|-|i1|-|\nqsOy|b|-|-|-|-|o2|-|\n"
+    assert diffed(old, new)? == "regrouped qsAh ->-\n  removed qsAh a1>-\n  added qsAh ->a2\nregrouped qsZoo ->-\n  removed qsZoo z1>-\n  added qsZoo ->z2\nremoved qsBay b1>-\nremoved qsBay b2>-\nremoved qsMay m1>-\nadded qsOy ->o1\nadded qsOy ->o2\nadded qsIt ->i1\n"
+}
+
+test "slots compare as sets, and provenance alone is a bucket of its own" {
+    let old = "qsPea|space uni200C|-|-|-|-|qsPea.full|-|old\n"
+    assert diffed(old, "qsPea|uni200C space|-|-|-|-|qsPea.full|-|old\n")? == ""
+    assert diffed(old, "qsPea|uni200C space|-|-|-|-|qsPea.full|-|new\n")? == "provenance-only qsPea qsPea.full>qsPea.full\n"
+    assert diffed(old, "qsPea|space uni200C|-|-|-|-|qsPea.full|joint|old\n")? == "changed qsPea qsPea.full>qsPea.full\n"
+}
+
+test "each slot of a row has its own place in the key" {
+    let entries = diff_settlement(table_of("qsPea|b1|l1|l2b l2|l3|l4|qsPea.full|joint|p\n", true)?, table_of("", true)?)
+    assert entries.len() == 1 && std.text.join(entries[0].key.slots, ",") == "b1,l1,l2 l2b,l3,l4"
+    assert entries[0].old == .Some(SettlementValue { outcome: "qsPea.full", joint: true, provenance: "p" }) && entries[0].new.is_none()
+}
+
+test "the join diff keeps the snapshot's order and then the build's" {
+    let out = ""
+    for entry in diff_joins(table_of("a|b|break|0\nc|d|y5|0\ne|f|y0|1\n", false)?, table_of("g|h|y0|0\ne|f|y0|1\nc|d|y5|-1\n", false)?) {
+        let new = if entry.new is .Some(value) { "${value.junction} ${value.extension}" } else { "-" }
+        out.push("${entry.bucket.name()} ${entry.left} ${entry.right} $new\n")
+    }
+    assert out == "removed a b -\nchanged c d y5 -1\nadded g h y0 0\n"
+}
+
+/// Why a table with these rows is refused, or nothing where it reads.
+priv fn table_refusal(rows: str, settles: bool) -> str {
+    let read = try table_of(rows, settles)
+    match move read { .Ok(_) => "", .Err(error) => error.message.clone() }
+}
+
+test "a table that is not in the kernel's form is refused" {
+    let row = "qsPea|a|-|-|-|-|x|-|\n"
+    assert table_refusal("$row$row", true) == "t: line 4 holds the key of line 3" && table_refusal("$row\n$row", true) != ""
+    assert table_refusal("qsPea|a|-|-|-|-|x|-\n", true) == "t: line 3: a settlement row has 8 fields, not 9"
+    assert table_refusal("qsPea|a a|-|-|-|-|x|-|\n", true) == "t: line 3: the slot \"a a\" names a twice" && table_refusal("qsPea|a  b|-|-|-|-|x|-|\n", true) != ""
+    assert table_refusal("a|b|y0|01\n", false) == "t: line 3: the extension \"01\" is not an integer as Python writes one" && table_refusal("a|b|y0|-12\n", false) == ""
+    let other = try read_table("t", .Some(TABLE_HEAD), "ss03", true)
+    assert other.is_err()
+}
+
+test "a certificates file holds one record for each rule, in rule order" {
+    let texts = read_certificates("{\"rule\":0,\"text\":[58998,32],\"under\":null}\n{\"rule\":1,\"text\":null,\"under\":\"ss03\"}\n")?
+    assert texts.len() == 2 && texts[0] == .Some([58998, 32]) && texts[1].is_none() && read_certificates("")?.is_empty()
+    let cases: Vec<(str, str)> = [
+        ("{\"rule\":1,\"text\":null,\"under\":null}", "not rule 0"),
+        ("{\"rule\":0,\"text\":null}", "has no \"under\""),
+        ("{\"rule\":0,\"text\":[1114112],\"under\":null}", "not a code point"),
+        ("{\"rule\":0,\"text\":\"ab\",\"under\":null}", "not a list"),
+        ("{\"rule\":0,\"text\":null,\"under\":3}", "not a string"),
+        ("", "not JSON"),
+    ]
+    for case in cases {
+        let read = try read_certificates("${case.0}\n")
+        assert read is .Err(error) && error.message.contains(case.1)
+    }
+}
+
+test "a refusal is told with what mends it" {
+    let rebuilt = "; rebuild it with `uv run python -m engine.pipeline.run_build`"
+    assert remedied("home/b/joins.tsv: bad", .Some("home/s"), "home/b") == "home/b/joins.tsv: bad$rebuilt"
+    assert remedied("home/s/joins.tsv.gz: bad", .Some("home/s"), "home/b") == "home/s/joins.tsv.gz: bad; take the snapshot again"
+    assert remedied("home/b/s/x: bad", .Some("home/b/s"), "home/b") == "home/b/s/x: bad; take the snapshot again"
+    assert remedied("spec.json: bad", .Some("home/s"), "home/b") == "spec.json: bad"
+}
+
+/// A spec dump of ·Ah, ·Bay and their ligature.
+priv fn small_spec() -> str {
+    let runes: Vec<str> = []
+    let cases: Vec<(str, str, str)> = [("qsAh", "58998", "null"), ("qsBay", "58999", "null"), ("qsBay_qsAh", "null", "[\"qsBay\",\"qsAh\"]")]
+    for case in cases {
+        runes.push("\"${case.0}\":{\"name\":\"${case.0}\",\"codepoint\":${case.1},\"sequence\":${case.2},\"ductus\":{},\"notes\":null,\"mono\":null,\"stances\":{\"bare\":{\"name\":\"bare\",\"motion\":\"flat\",\"traits\":[],\"bitmap\":{\"rows\":[],\"y_offset\":0},\"bitmaps\":{},\"surface\":{\"entries\":{},\"exits\":{},\"pairings\":{\"never\":[],\"only\":null},\"cells\":[],\"unlocks\":[],\"require\":[]}}},\"policy\":{\"order\":[],\"refuse\":[],\"prefer\":[],\"extend\":[],\"contract\":[],\"resolve\":[],\"groups\":{}}}")
+    }
+    "{\"format\":\"ams-spec/1\",\"runes\":{${std.text.join(runes, ",")}},\"registry\":{\"heights\":{},\"boundary_tokens\":{\"space\":{\"codepoint\":32,\"splits_runs\":true},\"zwnj\":{\"codepoint\":8204,\"splits_runs\":true},\"namer-dot\":{\"codepoint\":183,\"splits_runs\":false}},\"features\":{},\"interactions\":[],\"predicate_classes\":{},\"families\":{}}}"
+}
+
+/// The head line of a build whose table has ·Ah's rule and the ligature's.
+priv const TWO_RULES: str = "{\"config\":\"default\",\"inputs\":\"fp\",\"cells\":[],\"rules\":[[\"qsAh\",null,null,null,null,null,\"qsAh.b\",[],false],[\"qsBay_qsAh\",null,null,null,null,null,\"lig\",[],false]],\"identity_guard_rules\":0,\"cited_provenance\":[],\"deep_classes\":[],\"certificates\":[[\"#guard\",\"ss03\",\"qsAh\",\"space\"],[\"qsBay_qsAh\"]]}\n"
+
+/// Writes a build's or, gzipped, a snapshot's two tables of a configuration.
+priv fn write_tables(directory: str, config: str, settlement: str, joins: str, gzipped: bool) needs { Posix } fails { SweepError } {
+    let head = TABLE_HEAD.replace("default", config)
+    let join_head = JOIN_HEAD.replace("default", config)
+    let table = std.bytes.of_str("$head${settlement.replace("|", "\t")}")
+    let join_table = std.bytes.of_str("$join_head${joins.replace("|", "\t")}")
+    if gzipped {
+        write_file("$directory/${settlement_name(config)}", pack(table))?
+        write_file("$directory/${joins_name(config)}", pack(join_table))?
+        return
+    }
+    write_file("$directory/settlement-$config.tsv", table)?
+    write_file("$directory/joins-$config.tsv", join_table)?
+}
+
+test "a configuration is answered in the state its files put it in, and its certificates are spelled" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-table-diff")?
+        defer scratch.close()?
+        let old = "${scratch.path()}/old"
+        let new = "${scratch.path()}/new"
+        make_directories(old)?
+        make_directories(new)?
+        write_file("$new/spec.json", std.bytes.of_str(small_spec()))?
+        write_tables(old, "default", "qsAh|-|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", true)?
+        write_file("$old/${certificates_name("default")}", pack(b"{\"rule\":0,\"text\":[58998],\"under\":null}\n"))?
+        write_tables(new, "default", "qsAh|-|-|-|-|-|qsAh.b|-|\nqsBay_qsAh|-|-|-|-|-|lig|-|\n", "a|b|y0|0\n", false)?
+        write_windows(new, TWO_RULES, "a|b|c|d|e|f|1\n", "")?
+        write_tables(old, "ss03", "qsAh|a b|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", true)?
+        write_tables(new, "ss03", "qsAh|b a|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", false)?
+        write_tables(old, "ss04", "qsAh|-|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", true)?
+        write_tables(new, "ss04", "qsAh|-|-|-|-|-|qsAh.a|-|\n", "a|b|y0|0\n", false)?
+        let configs: Vec<str> = ["ss07", "ss04", "ss03", "default"]
+        let held: Vec<str> = ["default", "ss03", "ss04"]
+        let diff = TableDiff.new(old, held, new, configs, .Some("$new/spec.json"))
+        let states: Vec<DiffState> = []
+        let last: Option<TableChange> = .None
+        while diff.next()? is .Some(change) {
+            states.push(change.state)
+            last = .Some(move change)
+        }
+        assert states == [.Absent, .Same, .Unchanged, .Changed]
+        let .Some(change) = last else { assert false }
+        assert change.settlement.len() == 2 && change.joins.is_empty()
+        assert change.old == [RuleCertificate { input: "qsAh", outcome: "", text: .Some([58998]) }]
+        assert change.new == [RuleCertificate { input: "qsAh", outcome: "qsAh.b", text: .Some([58998, 32]) }, RuleCertificate { input: "qsBay_qsAh", outcome: "lig", text: .Some([58999, 58998]) }]
+        let unspelled = TableDiff.new(old, held, new, ["default", "ss04"], .None)
+        assert unspelled.next()? is .Some(first) && first.state == .Unspelled && unspelled.next()?.is_none()
+        // The head's rules must be the build table's.
+        write_tables(new, "default", "qsAh|-|-|-|-|-|qsAh.b|-|\n", "a|b|y0|0\n", false)?
+        let crossed = TableDiff.new(old, held, new, ["default"], .Some("$new/spec.json"))
+        assert (try crossed.next()).is_err()
+    }
+}

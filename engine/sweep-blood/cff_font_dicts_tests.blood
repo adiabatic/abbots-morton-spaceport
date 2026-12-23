@@ -1,0 +1,31 @@
+// The choice of a glyph's font dictionary in a CID-keyed CFF font, and the matrix the two dictionaries make.
+namespace ams_sweep
+
+/// The font dictionary each glyph is given by a table in hexadecimal, or the refusal.
+priv fn chosen_fonts(table: str, glyphs: [u64]) -> str {
+    let data = hex_bytes(table)
+    let select = font_select_at(data, TableSpan { start: 0, end: data.len() }, 1) catch { FontFault { message } => { return message.clone() } }
+    let out: Vec<str> = []
+    for glyph in glyphs { out.push("${chosen_font(data, select, glyph)}") }
+    std.text.join(out, " ")
+}
+
+test "each format chooses a glyph's font dictionary, and a glyph outside it takes the first" {
+    assert chosen_fonts("FF 00 02 00 01", [0, 1, 2, 3]) == "2 0 1 0"
+    assert chosen_fonts("FF 03 0002 0001 04 0005 07 0009", [0, 1, 4, 5, 8, 9]) == "0 4 4 7 7 0"
+    assert chosen_fonts("FF 04 00000002 00000001 0104 00000005 0007 00000009", [0, 1, 4, 5, 8, 9]) == "0 260 260 7 7 0"
+}
+
+test "a choice of font dictionaries in no known format, or too short for its header, is refused" {
+    assert chosen_fonts("FF 03 0002 00", [0]) == fault_of(try TableSpan { start: 0, end: 1 }.need(2))
+    assert chosen_fonts("FF 02 0002 0001", [0]) == invalid_format(2).message
+    assert chosen_fonts("FF", [0]) == font_out_of_bounds().message
+}
+
+test "a font's matrix and a font dictionary's combine into one with a Y scale of 1" {
+    let top = CffMatrix { xx: 0x10000, yx: 0, xy: 0, yy: 0x10000, dx: 0, dy: 0, upem: 2 }
+    let slanted = CffMatrix { xx: 0x10000, yx: 0, xy: 0x8000, yy: 0x10000, dx: 0, dy: 0, upem: 1000 }
+    let both = top.combined(slanted)
+    assert both == CffMatrix { xx: 0x10000, yx: 0, xy: 0x8000, yy: 0x10000, dx: 0, dy: 0, upem: 2000 }
+    assert both.apply(0, 100) == (50, 100)
+}

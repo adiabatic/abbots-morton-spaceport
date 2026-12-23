@@ -1,0 +1,38 @@
+// This process's peak memory, in bytes, which a run's record carries.
+namespace ams_sweep
+
+/// Words of macOS's `struct rusage_info_v4`: what a process costs the machine now, and the most it ever has.
+priv const FOOTPRINT_WORD: u64 = 9
+priv const PEAK_FOOTPRINT_WORD: u64 = 30
+
+/// The word of `struct rusage` that holds the resident peak.
+priv const RESIDENT_WORD: u64 = 4
+
+/// One word of what macOS tells of a process that is not yet reaped, or None where it tells nothing.
+priv fn process_word(pid: i32, word: u64) -> Option<u64> needs { Posix } {
+    if std.os.linux() {
+        .None
+    } else {
+        // Room for more than the structure, whose length is fixed by the version asked for.
+        let info: [u64; 48] = [0; 48]
+        if Posix.proc_pid_rusage(pid, 4, mut info) == 0 { .Some(info[word]) } else { .None }
+    }
+}
+
+/// The resident peak in a `struct rusage`, which macOS tells in bytes and Linux in KiB.
+priv fn resident_bytes(usage: [i64]) -> u64 {
+    let told = std.num.max(usage[RESIDENT_WORD], 0).to_u64()
+    if std.os.linux() { told * 1024 } else { told }
+}
+
+/// The most this process has held resident, or 0 where the system does not tell.
+pub fn resident_peak_bytes() -> u64 needs { Posix } {
+    let usage: [i64; 18] = [0; 18]
+    if Posix.getrusage(0, mut usage) != 0 { return 0 }
+    resident_bytes(usage)
+}
+
+/// The most this process has cost the machine: its footprint where the system tells that, and its resident peak elsewhere.
+pub fn footprint_bytes() -> u64 needs { Posix, std.sys.Process } {
+    process_word(std.sys.Process.pid().to_i32(), PEAK_FOOTPRINT_WORD) ?? resident_peak_bytes()
+}

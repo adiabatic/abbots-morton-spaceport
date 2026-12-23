@@ -1,0 +1,57 @@
+// The arguments of `check-pins`, its answer over a small page, and the lines of `parse-glyph-names`.
+namespace ams_sweep
+
+test "a check names its root and its fonts, and the pin pages where it names none" {
+    let .Some(plan) = plan_pins(["--senior=Senior.otf", "--glyph-facts=facts.json", "/repo", "--junior=Junior.otf", "--skip-reason=junior:not built here", "--pages=a.html,b.html"]) else {
+        assert false
+        return
+    }
+    assert plan == PinPlan { root: "/repo", pages: ["a.html", "b.html"], senior: .Some("Senior.otf"), glyph_facts: .Some("facts.json"), glyphs_only: false, junior: .Some("Junior.otf"), senior_reason: .None, junior_reason: .Some("not built here") }
+    assert plan_pins(["/repo"]) is .Some(bare) && bare.pages == [PIN_PAGES[0], PIN_PAGES[1]] && bare.senior.is_none() && !bare.glyphs_only
+}
+
+test "a malformed line of check-pins is a usage error" {
+    assert plan_pins(["/repo", "--senior=S.otf", "--glyphs-only"]).is_some() && plan_pins(["--senior=S.otf"]).is_none()
+    for stray in ["/other", "--senior=T.otf", "--pages=", "--pages=a.html,,b.html", "--junior=", "--skip-reason=mono:why", "--skip-reason=junior:", "--skip-reason=junior", "--no-kern"] { assert plan_pins(["/repo", "--senior=S.otf", stray.clone()]).is_none() }
+    assert plan_pins(["/repo", "--senior=S.otf", "--glyphs-only", "--glyphs-only"]).is_none()
+    assert plan_pins(["/repo", "--glyph-facts=f.json"]).is_none() && plan_pins(["/repo", "--glyphs-only"]).is_none()
+    assert plan_pins(["/repo", "--skip-reason=junior:a", "--skip-reason=junior:b"]).is_none()
+}
+
+test "the answer has each pin with its status, and the runs of a font not given are skipped" {
+    provide { std.sys.Host, Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-check")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let font = write_pin_font(root)?
+        std.sys.write_text("$root/p.html", "<td data-expect=\"·Pea ~x~ ·Tea\">\u{e650}\u{e652}</td>\n<td data-expect=\"·Tea\">\u{e650}</td><td data-expect=\"·Pea\"><span class=\"force-junior\">\u{e650}</span></td>")?
+        let .Some(plan) = plan_pins([root, "--pages=p.html", "--senior=$font", "--skip-reason=junior:not built here"]) else {
+            assert false
+            return
+        }
+        let doc = ams_kernel.parse_json(check_pins(plan)?)?
+        let .Some(pins) = doc.field(doc.root, "pins") else {
+            assert false
+            return
+        }
+        let statuses: Vec<str> = []
+        for at in 0..doc.len(pins) { if doc.field(doc.item(pins, at), "status") is .Some(status) { statuses.push(doc.text(status).to_owned()) } }
+        assert statuses == ["pass", "fail", "pass"]
+        assert check_pins(plan)?.contains("not built here")
+    }
+}
+
+test "glyph names parse one to a line, a refused one as its error" {
+    let answer = parse_glyph_names("\"qsTea.full.en-y0\"\n\"qsTea.ss03.half\"\n\"uni200C\"\n")?
+    let doc = ams_kernel.parse_json(answer)?
+    let .Some(names) = doc.field(doc.root, "names") else {
+        assert false
+        return
+    }
+    assert doc.len(names) == 3
+    assert doc.field(doc.item(names, 0), "stance") is .Some(stance) && doc.text(stance) == "full"
+    assert doc.field(doc.item(names, 1), "error") is .Some(error) && doc.text(error) == "'qsTea.ss03.half' is a raw glyph's copy with parts after its sets and lock"
+    assert doc.field(doc.item(names, 2), "base") is .Some(base) && doc.text(base) == "uni200C"
+    let bare = try parse_glyph_names("\"qsTea\"\nqsTea\n")
+    assert refusal_of(bare) == "line 2 is not one JSON string"
+}

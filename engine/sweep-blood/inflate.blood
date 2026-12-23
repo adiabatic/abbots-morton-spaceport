@@ -1,0 +1,478 @@
+// The deflate decoder (RFC 1951) the gzip readers share. It takes its input in pieces and writes into a buffer that its caller empties, and it stops where a piece or the room runs out and goes on from there.
+//
+// What it refuses, and when it calls a stream cut short rather than wrong, is miniz_oxide's reading of the format: an over-subscribed code is wrong, an incomplete one too unless its longest code has one bit, and a fault counts as soon as the bits that show it are there, though the symbol they are part of is cut short.
+namespace ams_sweep
+
+/// Why a decoder stopped.
+@derive(Copy, Eq)
+pub enum InflateEnd {
+    /// The last block has ended.
+    Done,
+    /// The piece is used up and more may follow.
+    NeedsInput,
+    /// The room is used up.
+    Full,
+    /// The input is used up and nothing follows.
+    Truncated,
+    /// The input is no deflate stream.
+    Failed,
+    /// Between two parts of the stream, inside the decoder.
+    Going,
+}
+
+@derive(Copy, Eq)
+priv enum InflatePhase { Header, Stored, Codes, Finished }
+
+// An entry of a code table. The low six bits are the bits its symbol takes, extra bits included; bits 8 to 11 those of its code alone; the high half is a literal, a base, or a sub-table's place.
+priv const LITERAL: u32 = 0x1000
+priv const SUBTABLE: u32 = 0x2000
+priv const END_OF_BLOCK: u32 = 0x4000
+priv const UNUSED_CODE: u32 = 0x8000
+
+priv const LITERAL_ROOT: u64 = 11
+priv const DISTANCE_ROOT: u64 = 9
+
+priv const LENGTH_BASES: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+priv const LENGTH_EXTRAS: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+priv const DISTANCE_BASES: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+priv const DISTANCE_EXTRAS: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+
+/// The order a dynamic block lists the lengths of its code lengths' codes in.
+pub const LENGTH_ORDER: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+@derive(Copy, Eq)
+priv enum CodeKind { Lengths, Literals, Distances }
+
+/// A decoder's place in its stream.
+pub struct Inflater {
+    priv phase: InflatePhase,
+    priv last: bool,
+    /// The bits read from the input and not yet used, the next one lowest, and how many there are.
+    priv bits: u64,
+    priv held: u64,
+    /// What is left of a stored block.
+    priv stored: u64,
+    /// What is left of a match that met the end of the room, and how far back it reaches.
+    priv owed: u64,
+    priv reach: u64,
+    priv literals: [u32; 4096],
+    priv distances: [u32; 1024],
+}
+
+pub fn Inflater.new() -> Inflater {
+    Inflater { phase: .Header, last: false, bits: 0, held: 0, stored: 0, owed: 0, reach: 0, literals: [0; 4096], distances: [0; 1024] }
+}
+
+/// Starts on another stream.
+pub fn Inflater.restart(mut z: Inflater) {
+    z.phase = .Header
+    z.last = false
+    z.bits = 0
+    z.held = 0
+    z.stored = 0
+    z.owed = 0
+}
+
+/// A symbol's entry, less the length of its code.
+priv fn symbol_entry(kind: CodeKind, symbol: u64) -> u32 {
+    match kind {
+        .Lengths => symbol.to_u32() << 16,
+        .Literals => {
+            if symbol < 256 { return LITERAL | symbol.to_u32() << 16 }
+            if symbol == 256 { return END_OF_BLOCK }
+            if symbol > 285 { return UNUSED_CODE }
+            LENGTH_BASES[symbol - 257].to_u32() << 16 | LENGTH_EXTRAS[symbol - 257].to_u32()
+        }
+        .Distances => if symbol > 29 { UNUSED_CODE } else { DISTANCE_BASES[symbol].to_u32() << 16 | DISTANCE_EXTRAS[symbol].to_u32() },
+    }
+}
+
+/// Fills a table from the lengths of a code's symbols. It is indexed by `root` bits; a longer code's entry there names a sub-table, indexed by the bits after them. Answers whether the lengths make a code.
+priv fn build_codes(lengths: [u8], kind: CodeKind, root: u64, mut table: [u32]) -> bool {
+    let counts: [u32; 16] = [0; 16]
+    for length in lengths { counts[(length & 15).to_u64()] += 1 }
+    counts[0] = 0
+    let left: i64 = 1
+    let longest: u64 = 0
+    // The next code of each length.
+    let next: [u32; 17] = [0; 17]
+    let code: u32 = 0
+    for length in 1..16 {
+        next[length] = code
+        if counts[length] > 0 { longest = length }
+        code = (code + counts[length]) << 1
+        left = left * 2 - counts[length].to_i64()
+        if left < 0 { return false }
+    }
+    if left != 0 && (kind == .Lengths || longest > 1) { return false }
+    let size: u64 = 1 << root
+    if left != 0 { for at in 0..size { table[at] = UNUSED_CODE | 1 << 8 | 1 } }
+    // The longest code under each prefix of `root` bits that has a sub-table, and that table's place.
+    let deepest: [u8; 2048] = [0; 2048]
+    let places: [u16; 2048] = [0; 2048]
+    if longest > root {
+        let past = next
+        for length in lengths {
+            let bits = length.to_u64()
+            if bits == 0 { continue }
+            let reversed = past[bits].reverse_bits() >> (32 - bits.to_u32())
+            past[bits] += 1
+            if bits > root {
+                let prefix = reversed.to_u64() & (size - 1)
+                if length > deepest[prefix] { deepest[prefix] = length }
+            }
+        }
+        let place = size
+        for prefix in 0..size {
+            if deepest[prefix] == 0 { continue }
+            let width = deepest[prefix].to_u64() - root
+            places[prefix] = place.to_u16()
+            table[prefix] = SUBTABLE | place.to_u32() << 16 | width.to_u32()
+            place += 1 << width
+        }
+    }
+    for symbol in 0..lengths.len() {
+        let bits = lengths[symbol].to_u64()
+        if bits == 0 { continue }
+        let reversed = (next[bits].reverse_bits() >> (32 - bits.to_u32())).to_u64()
+        next[bits] += 1
+        let entry = symbol_entry(kind, symbol) + (bits << 8 | bits).to_u32()
+        if bits <= root {
+            let at = reversed
+            while at < size {
+                table[at] = entry
+                at += 1 << bits
+            }
+        } else {
+            let prefix = reversed & (size - 1)
+            let start = places[prefix].to_u64()
+            let end: u64 = 1 << (deepest[prefix].to_u64() - root)
+            let at = reversed >> root
+            while at < end {
+                table[start + at] = entry
+                at += 1 << (bits - root)
+            }
+        }
+    }
+    true
+}
+
+@inline(always)
+priv fn Inflater.literal_entry(z: Inflater, bits: u64) -> u32 {
+    let entry = z.literals[bits & 2047]
+    if entry & SUBTABLE == 0 { return entry }
+    z.literals[((entry >> 16).to_u64() + (bits >> LITERAL_ROOT & (1 << (entry & 63).to_u64()) - 1)) & 4095]
+}
+
+@inline(always)
+priv fn Inflater.distance_entry(z: Inflater, bits: u64) -> u32 {
+    let entry = z.distances[bits & 511]
+    if entry & SUBTABLE == 0 { return entry }
+    z.distances[((entry >> 16).to_u64() + (bits >> DISTANCE_ROOT & (1 << (entry & 63).to_u64()) - 1)) & 1023]
+}
+
+/// The value of an entry with a base: the base and the extra bits that follow its code.
+@inline(always)
+priv fn entry_value(entry: u32, bits: u64) -> u64 {
+    let whole = (entry & 63).to_u64()
+    (entry >> 16).to_u64() + ((bits & (1 << whole) - 1) >> (entry >> 8 & 15).to_u64())
+}
+
+/// Reads bytes until there are `wanted` bits, and answers whether there are.
+@inline
+priv fn Inflater.want(mut z: Inflater, wanted: u64, input: [u8], mut at: u64) -> bool {
+    while z.held < wanted {
+        if at >= input.len() { return false }
+        z.bits |= input[at].to_u64() << z.held
+        z.held += 8
+        at += 1
+    }
+    true
+}
+
+@inline
+priv fn Inflater.take(mut z: Inflater, count: u64) -> u64 {
+    let out = z.bits & (1 << count) - 1
+    z.bits >>= count
+    z.held -= count
+    out
+}
+
+/// Reads a block's header. `NeedsInput` says it is cut short, whatever may follow.
+priv fn Inflater.read_header(mut z: Inflater, input: [u8], mut at: u64) -> InflateEnd {
+    if !z.want(3, input, mut at) { return .NeedsInput }
+    z.last = z.take(1) == 1
+    match z.take(2) {
+        0 => {
+            let _ = z.take(z.held & 7)
+            if !z.want(32, input, mut at) { return .NeedsInput }
+            z.stored = z.take(16)
+            if z.take(16) != z.stored ^ 0xFFFF { return .Failed }
+            z.phase = .Stored
+        }
+        1 => {
+            let lengths: [u8; 288] = [8; 288]
+            for symbol in 144..256 { lengths[symbol] = 9 }
+            for symbol in 256..280 { lengths[symbol] = 7 }
+            let fives: [u8; 32] = [5; 32]
+            let _ = build_codes(lengths, .Literals, LITERAL_ROOT, mut z.literals)
+            let _ = build_codes(fives, .Distances, DISTANCE_ROOT, mut z.distances)
+            z.phase = .Codes
+        }
+        2 => return z.read_codes(input, mut at),
+        _ => return .Failed,
+    }
+    .Going
+}
+
+/// Reads the codes a dynamic block opens with.
+priv fn Inflater.read_codes(mut z: Inflater, input: [u8], mut at: u64) -> InflateEnd {
+    if !z.want(14, input, mut at) { return .NeedsInput }
+    let literals = z.take(5) + 257
+    let distances = z.take(5) + 1
+    let listed = z.take(4) + 4
+    if literals > 286 || distances > 30 { return .Failed }
+    let short: [u8; 19] = [0; 19]
+    for place in 0..listed {
+        if !z.want(3, input, mut at) { return .NeedsInput }
+        short[LENGTH_ORDER[place].to_u64()] = z.take(3).to_u8()
+    }
+    let table: [u32; 128] = [0; 128]
+    if !build_codes(short, .Lengths, 7, mut table) { return .Failed }
+    let lengths: [u8; 512] = [0; 512]
+    let count: u64 = 0
+    while count < literals + distances {
+        let entry = table[z.bits & 127]
+        while (entry & 63).to_u64() > z.held {
+            if !z.want(z.held + 1, input, mut at) { return .NeedsInput }
+            entry = table[z.bits & 127]
+        }
+        let _ = z.take((entry & 63).to_u64())
+        let symbol = (entry >> 16).to_u64()
+        if symbol < 16 {
+            lengths[count] = symbol.to_u8()
+            count += 1
+            continue
+        }
+        if symbol == 16 && count == 0 { return .Failed }
+        let extra: u64 = if symbol == 16 { 2 } else if symbol == 17 { 3 } else { 7 }
+        if !z.want(extra, input, mut at) { return .NeedsInput }
+        let times = z.take(extra) + if symbol == 18 { 11 } else { 3 }
+        let repeated: u8 = if symbol == 16 { lengths[count - 1] } else { 0 }
+        for _ in 0..times {
+            lengths[count] = repeated
+            count += 1
+        }
+    }
+    if count != literals + distances { return .Failed }
+    if !build_codes(lengths[literals..count], .Distances, DISTANCE_ROOT, mut z.distances) { return .Failed }
+    if !build_codes(lengths[0..literals], .Literals, LITERAL_ROOT, mut z.literals) { return .Failed }
+    z.phase = .Codes
+    .Going
+}
+
+/// Copies a match of `count` bytes that starts `reach` bytes back. Up to 15 bytes past its end may be written over.
+@inline(always)
+priv fn copy_match_fast(mut out: Vec<u8>, at: u64, reach: u64, count: u64) {
+    let end = at + count
+    let to = at
+    if reach >= 16 {
+        while to < end {
+            let low = std.bytes.load_u64_le(out, to - reach)
+            let high = std.bytes.load_u64_le(out, to - reach + 8)
+            std.bytes.store_u64_le(mut out.items, to, low)
+            std.bytes.store_u64_le(mut out.items, to + 8, high)
+            to += 16
+        }
+    } else if reach >= 8 {
+        while to < end {
+            std.bytes.store_u64_le(mut out.items, to, std.bytes.load_u64_le(out, to - reach))
+            to += 8
+        }
+    } else if reach == 1 {
+        let run = out[at - 1].to_u64().wrapping_mul(0x0101_0101_0101_0101)
+        while to < end {
+            std.bytes.store_u64_le(mut out.items, to, run)
+            to += 8
+        }
+    } else {
+        copy_match(mut out, at, reach, count)
+    }
+}
+
+/// Copies a match of `count` bytes that starts `reach` bytes back, and writes nothing else.
+priv fn copy_match(mut out: Vec<u8>, at: u64, reach: u64, count: u64) {
+    for to in at..at + count { out[to] = out[to - reach] }
+}
+
+/// Decodes while at least 32 bytes of input and 300 of room are left.
+priv fn Inflater.run_fast(mut z: Inflater, input: [u8], mut at: u64, mut out: Vec<u8>, mut pos: u64, base: u64) -> InflateEnd {
+    let bits = z.bits
+    let held = z.held
+    let from = at
+    let to = pos
+    let from_end = input.len() - 32
+    let to_end = out.len() - 300
+    let ended: InflateEnd = .Going
+    while from <= from_end && to <= to_end {
+        bits |= std.bytes.load_u64_le(input, from) << held
+        from += (63 - held) >> 3
+        held |= 56
+        // Three codes of fifteen bits and the extra bits of a length fit in what was read.
+        let entry = z.literal_entry(bits)
+        if entry & LITERAL != 0 {
+            bits >>= (entry & 63).to_u64()
+            held -= (entry & 63).to_u64()
+            out[to] = (entry >> 16).to_u8()
+            to += 1
+            entry = z.literal_entry(bits)
+            if entry & LITERAL != 0 {
+                bits >>= (entry & 63).to_u64()
+                held -= (entry & 63).to_u64()
+                out[to] = (entry >> 16).to_u8()
+                to += 1
+                entry = z.literal_entry(bits)
+                if entry & LITERAL != 0 {
+                    bits >>= (entry & 63).to_u64()
+                    held -= (entry & 63).to_u64()
+                    out[to] = (entry >> 16).to_u8()
+                    to += 1
+                    continue
+                }
+            }
+        }
+        if entry & (END_OF_BLOCK | UNUSED_CODE) != 0 {
+            bits >>= (entry & 63).to_u64()
+            held -= (entry & 63).to_u64()
+            if entry & UNUSED_CODE != 0 { ended = .Failed } else { z.phase = if z.last { .Finished } else { .Header } }
+            break
+        }
+        let length = entry_value(entry, bits)
+        bits >>= (entry & 63).to_u64()
+        held -= (entry & 63).to_u64()
+        bits |= std.bytes.load_u64_le(input, from) << held
+        from += (63 - held) >> 3
+        held |= 56
+        let far = z.distance_entry(bits)
+        if far & UNUSED_CODE != 0 {
+            ended = .Failed
+            break
+        }
+        let reach = entry_value(far, bits)
+        bits >>= (far & 63).to_u64()
+        held -= (far & 63).to_u64()
+        if reach > to - base {
+            ended = .Failed
+            break
+        }
+        copy_match_fast(mut out, to, reach, length)
+        to += length
+    }
+    // A load takes in more bits than `held` counts, and the next one reads them again.
+    z.bits = bits & (1 << held) - 1
+    z.held = held
+    at = from
+    pos = to
+    ended
+}
+
+/// Decodes the symbols of a block to its end, or as far as the input and the room go.
+priv fn Inflater.run_codes(mut z: Inflater, input: [u8], mut at: u64, mut out: Vec<u8>, mut pos: u64, base: u64) -> InflateEnd {
+    loop {
+        if z.owed > 0 {
+            let count = std.num.min(z.owed, out.len() - pos)
+            copy_match(mut out, pos, z.reach, count)
+            pos += count
+            z.owed -= count
+            if z.owed > 0 { return .Full }
+        }
+        if input.len() >= at + 32 && out.len() >= pos + 300 {
+            let ended = z.run_fast(input, mut at, mut out, mut pos, base)
+            if ended != .Going || z.phase != .Codes { return ended }
+        }
+        while z.held <= 55 && at < input.len() {
+            z.bits |= input[at].to_u64() << z.held
+            z.held += 8
+            at += 1
+        }
+        let entry = z.literal_entry(z.bits)
+        if (entry >> 8 & 15).to_u64() > z.held { return .NeedsInput }
+        if entry & UNUSED_CODE != 0 { return .Failed }
+        let used = (entry & 63).to_u64()
+        if entry & LITERAL != 0 {
+            if pos >= out.len() { return .Full }
+            let _ = z.take(used)
+            out[pos] = (entry >> 16).to_u8()
+            pos += 1
+            continue
+        }
+        if entry & END_OF_BLOCK != 0 {
+            let _ = z.take(used)
+            z.phase = if z.last { .Finished } else { .Header }
+            return .Going
+        }
+        if used > z.held { return .NeedsInput }
+        let rest = z.bits >> used
+        let far = z.distance_entry(rest)
+        if used + (far >> 8 & 15).to_u64() > z.held { return .NeedsInput }
+        if far & UNUSED_CODE != 0 { return .Failed }
+        if used + (far & 63).to_u64() > z.held { return .NeedsInput }
+        z.owed = entry_value(entry, z.bits)
+        z.reach = entry_value(far, rest)
+        let _ = z.take(used + (far & 63).to_u64())
+        if z.reach > pos - base { return .Failed }
+    }
+}
+
+/// Copies what the input and the room allow of a stored block.
+priv fn Inflater.run_stored(mut z: Inflater, input: [u8], mut at: u64, mut out: Vec<u8>, mut pos: u64) -> InflateEnd {
+    while z.stored > 0 {
+        if pos >= out.len() { return .Full }
+        if z.held > 0 {
+            out[pos] = z.take(8).to_u8()
+            pos += 1
+            z.stored -= 1
+            continue
+        }
+        let count = std.num.min(std.num.min(z.stored, out.len() - pos), input.len() - at)
+        if count == 0 { return .NeedsInput }
+        out.copy_from_slice(pos, input, at, count)
+        pos += count
+        at += count
+        z.stored -= count
+    }
+    z.phase = if z.last { .Finished } else { .Header }
+    .Going
+}
+
+/// Decodes from `input[at..]` into `out[pos..]`, moving both places on. The stream's own bytes before `pos` start at `base`, and no match may reach past them. `more` says that input may follow this piece.
+///
+/// At [`InflateEnd.Done`] `at` is just past the stream's last byte. At [`InflateEnd.NeedsInput`] what is left from `at` on belongs at the front of the next piece.
+pub fn Inflater.run(mut z: Inflater, input: [u8], mut at: u64, mut out: Vec<u8>, mut pos: u64, base: u64, more: bool) -> InflateEnd {
+    loop {
+        let ended: InflateEnd = match z.phase {
+            .Header => {
+                let start = at
+                let bits = z.bits
+                let held = z.held
+                let read = z.read_header(input, mut at)
+                if read == .NeedsInput {
+                    at = start
+                    z.bits = bits
+                    z.held = held
+                }
+                read
+            }
+            .Stored => z.run_stored(input, mut at, mut out, mut pos),
+            .Codes => z.run_codes(input, mut at, mut out, mut pos, base),
+            .Finished => {
+                at -= z.held >> 3
+                z.bits = 0
+                z.held = 0
+                .Done
+            }
+        }
+        if ended == .NeedsInput { return if more { .NeedsInput } else { .Truncated } }
+        if ended != .Going { return ended }
+    }
+}

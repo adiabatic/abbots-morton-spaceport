@@ -92,18 +92,7 @@ pub fn push_json_strs(mut out: str, items: [str]) {
     out.push("]")
 }
 
-/// The characters past ASCII that a quoted text escapes, first and last of each run: the ones that show nothing or change the character before them. They are the runs a name or a text of this font can meet, the letters' own private-use code points among them, and not every unassigned character Rust knows of.
-priv const UNSEEN: [(u32, u32); 15] = [
-    (0x80, 0xA0), (0xAD, 0xAD), (0x300, 0x36F), (0x483, 0x489), (0x1DC0, 0x1DFF), (0x1FFF, 0x200F), (0x2028, 0x202F), (0x205F, 0x206F), (0x20C5, 0x20FF), (0x3000, 0x3000), (0xD7FC, 0xF8FF),
-    (0xFE00, 0xFE0F), (0xFE1A, 0xFE2F), (0xFEFD, 0xFF00), (0xFFEF, 0xFFFB),
-]
-
-priv fn is_unseen(c: u32) -> bool {
-    for run in UNSEEN { if c >= run.0 && c <= run.1 { return true } }
-    c == 0xFFFE || c == 0xFFFF || c >= 0x3FC40
-}
-
-/// Appends `text` as Rust's `{:?}` writes a string: double quotes, with the quote, the backslash, `\t`, `\n`, `\r` and `\0` escaped, and any other control character, and any of [`UNSEEN`], as `\u{…}`.
+/// Appends `text` as Rust's `{:?}` writes a string: double quotes, with the quote, the backslash, `\t`, `\n`, `\r` and `\0` escaped, and any other control character, and any one [`is_unseen`] tells of, as `\u{…}`.
 pub fn push_debug_str(mut out: str, text: str) {
     out.push("\"")
     for c in text.chars() {

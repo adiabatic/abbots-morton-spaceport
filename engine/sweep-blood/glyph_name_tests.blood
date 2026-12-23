@@ -1,0 +1,46 @@
+// The parts of a glyph name.
+namespace ams_sweep
+
+/// A name's parts as `parse-glyph-names` writes them, or the refusal.
+priv fn name_parts(name: str) -> str {
+    let out: str = ""
+    push_glyph_name(mut out, name)
+    out
+}
+
+/// What [`name_parts`] gives for a name of these parts, each list and height as JSON.
+priv fn parts_json(base: str, stance: str, heights: (str, str), adjustments: str, features: str, locked: bool) -> str {
+    let close = "}"
+    "{\"base\":\"$base\",\"stance\":$stance,\"entry\":${heights.0},\"exit\":${heights.1},\"adjustments\":[$adjustments],\"features\":[$features],\"locked\":$locked$close"
+}
+
+test "a cell label reads as its stance, heights, adjustments and set" {
+    assert name_parts("qsTea.full.en-y0.ex-y05.ex-con-2.locked.ss06") == parts_json("qsTea", "\"full\"", ("0", "5"), "\"ex-con-2\",\"locked\"", "\"ss06\"", true)
+    assert name_parts("qsTea.half.en-bind-low-bend.en-con-1") == parts_json("qsTea", "\"half\"", ("null", "null"), "\"en-bind-low-bend\",\"en-con-1\"", "", false)
+    assert name_parts("qsTea.half.ex-y5") == parts_json("qsTea", "\"half\"", ("null", "5"), "", "", false)
+    assert name_parts("qsOwe.sole.locked.ss06") == parts_json("qsOwe", "\"sole\"", ("null", "null"), "\"locked\"", "\"ss06\"", true)
+}
+
+test "a raw glyph and its copies have no stance, and a glyph of no letter is its name up to the first dot" {
+    assert name_parts("qsTea") == parts_json("qsTea", "null", ("null", "null"), "", "", false)
+    assert name_parts("qsTea.noentry") == parts_json("qsTea", "null", ("null", "null"), "", "", true)
+    assert name_parts("qsTea.ss10") == parts_json("qsTea", "null", ("null", "null"), "", "\"ss10\"", false)
+    assert name_parts("qsTea.ss03_ss05.noentry") == parts_json("qsTea", "null", ("null", "null"), "", "\"ss03\",\"ss05\"", true)
+    assert name_parts("uni200C") == parts_json("uni200C", "null", ("null", "null"), "", "", false)
+    assert name_parts("periodcentered.lowered") == parts_json("periodcentered", "null", ("null", "null"), "", "", false)
+}
+
+test "a name whose parts are out of order is refused" {
+    let copy = try GlyphName.parse("qsTea.ss03.half")
+    assert refusal_of(copy) == "'qsTea.ss03.half' is a raw glyph's copy with parts after its sets and lock"
+    let late = try GlyphName.parse("qsTea.full.en-ext-1.ex-y5")
+    assert refusal_of(late) == "'qsTea.full.en-ext-1.ex-y5' names a height out of the label's order"
+}
+
+test "adjustments and heights read as their patterns" {
+    assert is_adjustment("en-trim-3") && is_adjustment("ex-con-10")
+    assert !is_adjustment("ex-trim-3") && !is_adjustment("en-ext-") && !is_adjustment("en-ext-1a")
+    assert is_extension("ex-ext-2") && !is_extension("en-con-2")
+    assert height_part("en-y007", "en") is .Some(height) && height == "7"
+    assert height_part("en-y", "en").is_none() && height_part("en-y5", "ex").is_none() && height_part("é-y5", "en").is_none()
+}

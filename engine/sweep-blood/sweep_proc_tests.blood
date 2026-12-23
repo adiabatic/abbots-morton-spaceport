@@ -1,0 +1,88 @@
+namespace ams_sweep
+
+/// Reads a descriptor to its end and closes it.
+priv fn drain_pipe(fd: i32) -> str needs { Posix } fails { std.os.Errno } {
+    let out = std.bytes.Bytes.new()
+    let room: [u8; 256] = [0; 256]
+    loop {
+        let got = Posix.read(fd, mut room)?
+        if got == 0 { break }
+        out.push_bytes(room[0..got.to_u64()])
+        continue
+    }
+    let _ = Posix.close(fd)
+    out.to_str() ?? "?"
+}
+
+test "a unit is waited for, read and reaped in that order" {
+    provide { std.sys.Host, Posix } {
+        let unit = start_unit("sh", ["-c", "read line; echo \"$$0 $$line\"; echo wrong >&2; exit 7", "it's"], true)?
+        assert unit.pid > 0 && !has_exited(unit.pid)? && reap(unit.pid)? == .None
+        write_whole(unit.stdin, b"fed\n")?
+        let _ = Posix.close(unit.stdin)
+        assert drain_pipe(unit.stdout)? == "it's fed\n" && drain_pipe(unit.stderr)? == "wrong\n"
+        wait_exit(unit.pid)?
+        assert has_exited(unit.pid)?
+        assert !std.os.macos() || (peak_footprint(unit.pid) ?? 0) > 0
+        let ended = reap(unit.pid)?
+        assert ended is .Some(reaped) && reaped.returncode == 7 && reaped.resident > 0
+        let again = try reap(unit.pid)
+        assert again is .Err(error) && error.message == "reaping process ${unit.pid}: No child processes (os error 10)"
+        let waited = try wait_exit(unit.pid)
+        assert waited is .Err(error) && error.message == "waiting for process ${unit.pid}: No child processes (os error 10)"
+    }
+}
+
+test "a killed unit is reaped with its signal" {
+    provide { std.sys.Host, Posix } {
+        let unit = start_unit("/bin/sleep", ["60"], false)?
+        assert (footprint_now(unit.pid) ?? 0) > 0
+        kill_unit(unit.pid)
+        assert drain_pipe(unit.stdout)? == "" && drain_pipe(unit.stderr)? == ""
+        wait_exit(unit.pid)?
+        assert reap(unit.pid)? is .Some(reaped) && reaped.returncode == 0 - 9
+    }
+}
+
+test "a program that is not there is named" {
+    provide { std.sys.Host, Posix } {
+        let missing = try start_unit("/nowhere/at/all", [], true)
+        assert missing is .Err(error) && error.message == "/nowhere/at/all: No such file or directory (os error 2)"
+    }
+}
+
+test "a unit inherits the lifeline's read end and nothing else, and ends when the driver lets go" {
+    provide { std.sys.Host, Posix } {
+        let line = UnitLifeline.open()?
+        let unit = start_unit("sh", ["-c", "for n in 3 4 5 6 7 8 9; do if [ -e /dev/fd/$$n ]; then echo held; fi; done; cat ${line.path()}"], false)?
+        std.sys.Clock.sleep(std.time.millis(100))
+        assert !has_exited(unit.pid)?
+        line.close()
+        assert drain_pipe(unit.stdout)? == "held\n" && drain_pipe(unit.stderr)? == ""
+        wait_exit(unit.pid)?
+        assert reap(unit.pid)? is .Some(reaped) && reaped.returncode == 0
+    }
+}
+
+test "the machine's memory is told, and a peak never falls" {
+    provide { std.sys.Host, Posix } {
+        let first = footprint_bytes()
+        let held: Vec<u8> = Vec.filled(32 << 20, 1)
+        let second = footprint_bytes()
+        assert first > 1000000 && second >= first + (30 << 20) && held[(32 << 20) - 1] == 1
+        assert resident_peak_bytes() > 1000000 && swap_used().is_some()
+    }
+}
+
+test "a time of day is the weekday, the hour and the minute" {
+    provide { Posix } {
+        let written = day_and_time(1790000000.5)
+        assert written.len() == 9 && "SunMonTueWedThuFriSat".contains(written[0..3]) && written.byte(3) == ' ' && written.byte(6) == ':'
+        assert two_digits(7) == "07" && two_digits(12) == "12"
+    }
+}
+
+test "a field of a proc file is read in KiB" {
+    let status = "VmPeak:\t  900 kB\nVmRSSx:\t 1 kB\nVmRSS:\t    1234 kB\nThreads:\t1\n"
+    assert field_kib(status, "VmRSS") == .Some(1234) && field_kib(status, "VmSwap") == .None && field_kib(status, "Threads") == .None
+}

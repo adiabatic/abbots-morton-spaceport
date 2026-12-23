@@ -1,0 +1,294 @@
+// `check-inventory`: the kern inventory's position check. The inventory, `kern-inventory.json`, gives each witness text's glyphs and pen positions from the glyph records alone. This shapes every text with HarfBuzz over the compiled font with `kern` off and names each text whose glyphs or pen positions differ, so that the kerning view never draws a text otherwise than the font sets it.
+//
+// A slot's position is the advances of the slots before it, summed, plus its x offset. The inventory expects each of a text's glyphs by name at its x in pixels. Under an overlay configuration (`--overlay=`) it expects the copy of the glyph's letter where `--copies=`, a JSON object from a letter's rune to its copy's glyph name, has one. After a glyph whose gap holds a ZWNJ it expects `uni200C` or `space` at the next glyph's x, since HarfBuzz draws a ZWNJ as the font's space glyph.
+//
+// The answer is one line, `{"format": …, "texts": <count>, "problems": [...]}`, with a line of words for each text that differs. A problem is no error, and the exit status is 0.
+namespace ams_sweep
+
+priv const INVENTORY_ANSWER_FORMAT: str = "ams-inventory-check/1"
+
+/// What `check-inventory` is asked for.
+@derive(Eq)
+pub struct InventoryPlan {
+    pub font: str,
+    pub inventory: str,
+    pub copies: Option<str>,
+    /// The overlay configurations' tokens.
+    pub overlay: Vec<str>,
+}
+
+/// Reads the arguments of `check-inventory`, or answers None for a usage error: two paths, and each flag at most once with nothing empty in it.
+pub fn plan_inventory(rest: [str]) -> Option<InventoryPlan> {
+    let paths: Vec<str> = []
+    let copies: Option<str> = .None
+    let overlay: Vec<str> = []
+    for argument in rest {
+        if flag_value(argument, "--copies=") is .Some(path) {
+            if !set_once(mut copies, path) { return .None }
+        } else if flag_value(argument, "--overlay=") is .Some(list) {
+            if !overlay.is_empty() { return .None }
+            let .Some(names) = name_list(list) else { return .None }
+            overlay = names.clone()
+        } else if argument.starts_with("--") {
+            return .None
+        } else {
+            paths.push(argument.clone())
+        }
+    }
+    if paths.len() != 2 { return .None }
+    .Some(InventoryPlan { font: paths[0].clone(), inventory: paths[1].clone(), copies, overlay })
+}
+
+/// The name of an expected slot that stands for a ZWNJ.
+priv const ZWNJ_SLOT: u32 = 0xFFFF_FFFF
+
+/// A slot a text expects: its glyph's name, as an index into [`Inventory.names`] or [`ZWNJ_SLOT`], and its x in pixels.
+@derive(Copy)
+priv struct ExpectedSlot {
+    name: u32,
+    x: i64,
+}
+
+/// One witness text. Its code points and its slots start where the text before it ends.
+@derive(Copy)
+priv struct InventoryText {
+    config: u32,
+    /// The JSON node of the notation.
+    notation: u32,
+    codepoints_end: u32,
+    slots_end: u32,
+}
+
+/// The inventory's texts, laid out one after another.
+pub struct Inventory {
+    priv doc: ams_kernel.Json,
+    priv configs: Vec<str>,
+    priv names: Vec<str>,
+    priv codepoints: Vec<u32>,
+    priv slots: Vec<ExpectedSlot>,
+    priv texts: Vec<InventoryText>,
+}
+
+priv fn needed_field(doc: ams_kernel.Json, node: u32, key: str, place: str) -> u32 fails { SweepError } {
+    if doc.kind(node) == .Object && doc.field(node, key) is .Some(found) { return found }
+    fail sweep_failure("$place holds no $key")
+}
+
+/// The list an object holds under a key, `place` naming the object and `list` the list.
+priv fn list_of(doc: ams_kernel.Json, node: u32, key: str, place: str, list: str) -> u32 fails { SweepError } {
+    let found = needed_field(doc, node, key, place)?
+    if doc.kind(found) != .Array { fail sweep_failure("$list is not a list") }
+    found
+}
+
+priv fn integer_of(doc: ams_kernel.Json, node: u32, place: str) -> i64 fails { SweepError } {
+    if doc.kind(node) == .Number && (try std.num.parse_i64(doc.text(node).to_owned())).ok() is .Some(value) { return value }
+    fail sweep_failure("$place is not an integer")
+}
+
+priv fn whole_number(doc: ams_kernel.Json, node: u32) -> Option<u64> {
+    if doc.kind(node) != .Number { return .None }
+    (try std.num.parse_u64(doc.text(node).to_owned())).ok()
+}
+
+/// An index into a list of `count` entries.
+priv fn index_of(doc: ams_kernel.Json, node: u32, count: u64, place: str) -> u64 fails { SweepError } {
+    if whole_number(doc, node) is .Some(found) && found < count { return found }
+    fail sweep_failure("$place names none of the $count it may")
+}
+
+priv fn check_string(doc: ams_kernel.Json, node: u32, place: str) fails { SweepError } { if doc.kind(node) != .String { fail sweep_failure("$place is not a string") } }
+
+/// Reads the texts of an inventory with the slots each expects. `copies` gives a letter's copy by its rune's name.
+pub fn Inventory.read(move doc: ams_kernel.Json, copies: Map<str, str>, overlay: [str]) -> Inventory fails { SweepError } {
+    let whole = "the inventory"
+    let glyphs = list_of(doc, doc.root, "glyphs", whole, "glyphs")?
+    let runes = list_of(doc, doc.root, "runes", whole, "runes")?
+    let configs = list_of(doc, doc.root, "configs", whole, "configs")?
+    let texts = list_of(doc, doc.root, "texts", whole, "texts")?
+    let out = Inventory { doc: move doc, configs: [], names: [], codepoints: [], slots: [], texts: Vec.with_capacity(0) }
+    // What is no string here is refused where a text names it.
+    for at in 0..out.doc.len(configs) {
+        let config = out.doc.item(configs, at)
+        out.configs.push(if out.doc.kind(config) == .String { out.doc.text(config).to_owned() } else { "" })
+    }
+    let lists = InventoryLists { glyphs, runes, configs, overlaid: [], names: Map.new() }
+    for config in out.configs {
+        let found = false
+        for token in overlay { if token == config { found = true } }
+        lists.overlaid.push(found)
+    }
+    for at in 0..out.doc.len(texts) { out.read_text(mut lists, copies, out.doc.item(texts, at), "texts[$at]")? }
+    out
+}
+
+/// The lists a text's numbers index.
+priv struct InventoryLists {
+    glyphs: u32,
+    runes: u32,
+    configs: u32,
+    /// By configuration, whether it is an overlay.
+    overlaid: Vec<bool>,
+    /// The place of each name in [`Inventory.names`].
+    names: Map<str, u32>,
+}
+
+/// The place of a name in the inventory's names, adding it where it is new.
+priv fn Inventory.name_place(mut v: Inventory, mut lists: InventoryLists, name: str) -> u32 {
+    if lists.names.lookup(name) is .Some(place) { return place }
+    let place = v.names.len().to_u32()
+    v.names.push(name.clone())
+    lists.names.insert(name.clone(), place)
+    place
+}
+
+/// Reads one text.
+priv fn Inventory.read_text(mut v: Inventory, mut lists: InventoryLists, copies: Map<str, str>, text: u32, place: str) fails { SweepError } {
+    let config = index_of(v.doc, needed_field(v.doc, text, "config", place)?, v.configs.len(), "$place.config")?
+    check_string(v.doc, v.doc.item(lists.configs, config), "$place's configuration")?
+    let notation = needed_field(v.doc, text, "notation", place)?
+    check_string(v.doc, notation, "$place.notation")?
+    let positions = list_of(v.doc, text, "x", place, "$place.x")?
+    let zwnj = list_of(v.doc, text, "zwnj", place, "$place.zwnj")?
+    let across: Vec<i64> = []
+    for at in 0..v.doc.len(zwnj) { across.push(integer_of(v.doc, v.doc.item(zwnj, at), "$place.zwnj[$at]")?) }
+    let glyphs = list_of(v.doc, text, "glyphs", place, "$place.glyphs")?
+    let count = v.doc.len(positions)
+    for at in 0..std.num.min(v.doc.len(glyphs), count) {
+        let here = "$place.glyphs[$at]"
+        let glyph = v.doc.item(lists.glyphs, index_of(v.doc, v.doc.item(glyphs, at), v.doc.len(lists.glyphs), here)?)
+        let named = needed_field(v.doc, glyph, "name", here)?
+        check_string(v.doc, named, "$here's name")?
+        let name = v.doc.text(named).to_owned()
+        if lists.overlaid[config] {
+            let rune = v.doc.item(lists.runes, index_of(v.doc, needed_field(v.doc, glyph, "rune", here)?, v.doc.len(lists.runes), "$here's rune")?)
+            let letter = needed_field(v.doc, rune, "name", here)?
+            check_string(v.doc, letter, "$here's rune's name")?
+            if copies.get_view(v.doc.text(letter).to_owned()) is .Some(copy) { name = copy.to_owned() }
+        }
+        let x = integer_of(v.doc, v.doc.item(positions, at), "$place.x[$at]")?
+        v.slots.push(ExpectedSlot { name: v.name_place(mut lists, name), x })
+        if !across.contains(at.to_i64()) { continue }
+        if at + 1 >= count { fail sweep_failure("$place.zwnj names the gap after its last glyph") }
+        v.slots.push(ExpectedSlot { name: ZWNJ_SLOT, x: integer_of(v.doc, v.doc.item(positions, at + 1), "$place.x[${at + 1}]")? })
+    }
+    let points = list_of(v.doc, text, "cp", place, "$place.cp")?
+    for at in 0..v.doc.len(points) {
+        let point = whole_number(v.doc, v.doc.item(points, at)) ?? 0x110000
+        if !is_scalar(point) { fail sweep_failure("$place.cp[$at] is not a code point") }
+        v.codepoints.push(point.to_u32())
+    }
+    v.texts.push(InventoryText { config: config.to_u32(), notation, codepoints_end: v.codepoints.len().to_u32(), slots_end: v.slots.len().to_u32() })
+}
+
+/// A slot HarfBuzz gives: its glyph, its position and its y offset, in font units.
+@derive(Copy)
+pub struct SetSlot {
+    pub glyph: u32,
+    pub x: i64,
+    pub y: i64,
+}
+
+/// Whether a shaped slot is the expected one.
+priv fn Inventory.agrees(v: Inventory, slot: SetSlot, name: str, expected: ExpectedSlot) -> bool {
+    // The pixels are divided out, since a position of the file times the pixel's size may pass 64 bits.
+    if slot.y != 0 || slot.x % PIXEL_SIZE != 0 || slot.x / PIXEL_SIZE != expected.x { return false }
+    if expected.name == ZWNJ_SLOT { name == "space" || name == "uni200C" } else { name == v.names[expected.name] }
+}
+
+/// The problem of a text HarfBuzz sets otherwise than the inventory says. `names` is the font's glyph order.
+pub fn Inventory.problem(v: Inventory, number: u64, slots: [SetSlot], names: [str]) -> Option<str> {
+    let text = v.texts[number]
+    let first = if number == 0 { 0 } else { v.texts[number - 1].slots_end.to_u64() }
+    let expected = v.slots[first..text.slots_end.to_u64()]
+    let differs = slots.len() != expected.len()
+    for at in 0..std.num.min(slots.len(), expected.len()) { if !v.agrees(slots[at], names[slots[at].glyph], expected[at]) { differs = true } }
+    if !differs { return .None }
+    let out = "texts[$number] ${v.doc.text(text.notation)} under ${v.configs[text.config]}: HarfBuzz gives ["
+    for at in 0..slots.len() {
+        if at > 0 { out.push(", ") }
+        let below: i64 = if slots[at].x % PIXEL_SIZE < 0 { 1 } else { 0 }
+        out.push("(${repr(names[slots[at].glyph])}, ${slots[at].x / PIXEL_SIZE - below})")
+    }
+    out.push("], the inventory [")
+    for at in 0..expected.len() {
+        if at > 0 { out.push(", ") }
+        let listed = if expected[at].name == ZWNJ_SLOT { "'space', 'uni200C'" } else { repr(v.names[expected[at].name]) }
+        out.push("([$listed], ${expected[at].x})")
+    }
+    out.push("]")
+    .Some(out)
+}
+
+/// The features a configuration's token turns on, in order: none for `default`, and otherwise the names `+` joins.
+priv fn config_features(config: str) -> Vec<str> {
+    if config == "default" { return [] }
+    let out = config.split("+")
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// Shapes every text over a font, and answers the problems in text order.
+pub fn Inventory.check(v: Inventory, font: str) -> Vec<str> needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+    let bytes = read_font_bytes(font)?
+    let file = FontFile.open(move bytes) catch { FontFault { message } => fail sweep_failure("$font: $message") }
+    let names = glyph_order(file) catch { SweepError { message } => fail sweep_failure("$font: $message") }
+    let shaper = Shaper.open(font, .MonotoneCharacters)?
+    let features: Vec<Option<Vec<Feature>>> = Vec.filled(v.configs.len(), .None)
+    let glyphs: Vec<Glyph> = []
+    let slots: Vec<SetSlot> = []
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for number in 0..v.texts.len() {
+        let text = v.texts[number]
+        let config = text.config.to_u64()
+        if features[config].is_none() { features[config] = .Some(features_of(config_features(v.configs[config]), ["kern"])?) }
+        let end = text.codepoints_end.to_u64()
+        if features[config] is .Some(on) { shaper.shape(v.codepoints[start..end], on, mut glyphs)? }
+        start = end
+        slots.clear()
+        let pen: i64 = 0
+        for glyph in glyphs {
+            if glyph.id.to_u64() >= names.len() { fail sweep_failure("$font: HarfBuzz gives glyph ${glyph.id} past the font's ${names.len()} glyphs") }
+            slots.push(SetSlot { glyph: glyph.id, x: pen + glyph.x_offset.to_i64(), y: glyph.y_offset.to_i64() })
+            pen += glyph.x_advance.to_i64()
+        }
+        if v.problem(number, slots, names) is .Some(told) { out.push(told.clone()) }
+    }
+    shaper.close()
+    out
+}
+
+/// Reads the letters' copies.
+priv fn read_copies(path: str) -> Map<str, str> needs { std.sys.Fs } fails { SweepError } {
+    let doc = read_named_json(path)?
+    if doc.kind(doc.root) != .Object { fail sweep_failure("$path: the copies are not a JSON object") }
+    let out: Map<str, str> = Map.new()
+    for at in 0..doc.len(doc.root) {
+        let copy = doc.value(doc.root, at)
+        if doc.kind(copy) != .String { fail sweep_failure("$path: the copy of ${doc.key(doc.root, at)} is not a string") }
+        out.insert(doc.key(doc.root, at).to_owned(), doc.text(copy).to_owned())
+    }
+    out
+}
+
+/// Checks an inventory over a font, and answers the document.
+pub fn check_inventory(plan: InventoryPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+    let doc = read_named_json(plan.inventory)?
+    let copies: Map<str, str> = Map.new()
+    if plan.copies is .Some(path) { copies = read_copies(path)? }
+    let inventory = Inventory.read(move doc, copies, plan.overlay) catch { SweepError { message } => fail sweep_failure("${plan.inventory}: $message") }
+    let problems = inventory.check(plan.font)?
+    let out: str = "{\"format\":\"$INVENTORY_ANSWER_FORMAT\",\"texts\":${inventory.texts.len()},\"problems\":"
+    ams_kernel.push_json_strs(mut out, problems)
+    out.push("}\n")
+    out
+}
+
+/// Runs `check-inventory`, or answers false for a usage error.
+pub fn run_check_inventory(rest: [str]) -> bool needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let .Some(plan) = plan_inventory(rest) else { return false }
+    write_answer(check_inventory(plan)?)?
+    true
+}

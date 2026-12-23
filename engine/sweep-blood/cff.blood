@@ -1,0 +1,585 @@
+// The CFF table of a font file ([`FontFile`]): its indexes, its dictionaries, its glyph names, and what drawing a glyph needs of it ([`CffOutlines`]). The CFF2 table is not read. `cff_font_dicts.blood` reads the font dictionaries of a CID-keyed font, for the pin checker alone.
+//
+// A dictionary is read in one of two ways, as read-fonts and skrifa each do. A lenient reading passes over an entry it cannot read, and a strict one refuses the dictionary for it. The review corpus draws from a lenient reading and the pin checker from a strict one.
+namespace ams_sweep
+
+/// An INDEX: how many objects it holds, and where its offsets and their bytes lie.
+@derive(Copy)
+pub struct CffIndex {
+    pub count: u64,
+    priv offset_size: u64,
+    /// Where the offsets start, or 0 when they do not all fit, in which case no object reads.
+    priv offsets: u64,
+    /// The place an object's offset, less 1, counts from.
+    priv objects: u64,
+    priv end: u64,
+}
+
+pub const EMPTY_CFF_INDEX: CffIndex = CffIndex { count: 0, offset_size: 0, offsets: 0, objects: 0, end: 0 }
+
+/// The faults of a CFF font and its charstrings, in read-fonts' words.
+pub fn cff_malformed() -> FontFault { font_fault("font data was malformed") }
+
+pub fn cff_missing() -> FontFault { font_fault("a required part of the font was missing") }
+
+pub fn cff_invalid() -> FontFault { font_fault("a program in the font did something invalid") }
+
+pub fn cff_limit() -> FontFault { font_fault("the font exceeded a processing limit") }
+
+/// Reads the INDEX at the start of a table's bytes.
+pub fn cff_index(data: [u8], span: TableSpan) -> CffIndex fails { FontFault } {
+    span.need(3)?
+    let count = be16(data, span.start)
+    let offset_size = data[span.start + 2].to_u64()
+    let objects = span.start + 3 + (count + 1) * offset_size
+    let fits = objects <= span.end
+    CffIndex { count, offset_size, offsets: if fits { span.start + 3 } else { 0 }, objects: if fits { objects } else { span.end }, end: span.end }
+}
+
+/// Reads the INDEX at an offset of a CFF table. One that is the table's last two bytes, both 0, is empty.
+pub fn cff_index_at(data: [u8], cff: TableSpan, offset: u64) -> CffIndex fails { FontFault } {
+    if offset > cff.end - cff.start { fail cff_malformed() }
+    let span = TableSpan { start: cff.start + offset, end: cff.end }
+    if span.end - span.start == 2 && be16(data, span.start) == 0 { return EMPTY_CFF_INDEX }
+    cff_index(data, span) catch { FontFault { .. } => fail cff_malformed() }
+}
+
+/// An object's offset from the first object's place.
+@inline
+priv fn CffIndex.offset(i: CffIndex, data: [u8], at: u64) -> Option<u64> {
+    if at > i.count || i.offsets == 0 { return .None }
+    let place = i.offsets + at * i.offset_size
+    let held: u64 = match i.offset_size {
+        1 => data[place].to_u64(),
+        2 => be16(data, place),
+        3 => be24(data, place),
+        4 => be32(data, place),
+        _ => 0,
+    }
+    if held == 0 { .None } else { .Some(held - 1) }
+}
+
+/// The bytes of one object, or None for one the index lacks or whose bytes run past the table.
+pub fn CffIndex.object(i: CffIndex, data: [u8], at: u64) -> Option<TableSpan> {
+    if at >= i.count { return .None }
+    let .Some(from) = i.offset(data, at) else { return .None }
+    let .Some(to) = i.offset(data, at + 1) else { return .None }
+    if from > to || i.objects + to > i.end { return .None }
+    .Some(TableSpan { start: i.objects + from, end: i.objects + to })
+}
+
+/// What lies after an INDEX that starts at a span's start.
+priv fn CffIndex.after(i: CffIndex, data: [u8], span: TableSpan) -> TableSpan fails { FontFault } {
+    let start = span.start + 2
+    if i.count > 0 {
+        let .Some(last) = i.offset(data, i.count) else { fail font_fault("An offset was out of bounds") }
+        start = i.objects + last
+    }
+    if start > span.end { fail font_fault("An offset was out of bounds") }
+    TableSpan { start, end: span.end }
+}
+
+/// The parts of a CFF table its header leads to.
+@derive(Copy)
+pub struct CffTable {
+    pub span: TableSpan,
+    pub top_dicts: CffIndex,
+    pub strings: CffIndex,
+    pub global_subrs: CffIndex,
+}
+
+pub fn FontFile.cff(f: FontFile) -> CffTable fails { FontFault } {
+    let data: [u8] = f.data.view_of()
+    let span = f.table("CFF ", 4)?
+    let names = TableSpan { start: std.num.min(span.start + std.num.max(data[span.start + 2].to_u64(), 4), span.end), end: span.end }
+    let tops = cff_index(data, names)?.after(data, names)?
+    let top_dicts = cff_index(data, tops)?
+    let texts = top_dicts.after(data, tops)?
+    let strings = cff_index(data, texts)?
+    let subrs = strings.after(data, texts)?
+    CffTable { span, top_dicts, strings, global_subrs: cff_index(data, subrs)? }
+}
+
+/// The most operands a dictionary or a charstring may stack.
+pub const CFF_STACK: u64 = 513
+
+/// The operands of a dictionary or a charstring, each an integer or a 16.16 fixed-point number. As in read-fonts, a place above the top keeps the number it last held, an empty stack's top is the lowest place, and both can be read.
+pub struct CffStack {
+    priv values: Vec<i32>,
+    priv fixed: Vec<bool>,
+    pub count: u64,
+    /// How many places have been written since the stack was new.
+    priv written: u64,
+}
+
+pub fn CffStack.new() -> CffStack { CffStack { values: Vec.filled(CFF_STACK, 0), fixed: Vec.filled(CFF_STACK, false), count: 0, written: 0 } }
+
+/// Makes a stack as good as new.
+pub fn CffStack.renew(mut s: CffStack) {
+    for at in 0..s.written {
+        s.values[at] = 0
+        s.fixed[at] = false
+    }
+    s.count = 0
+    s.written = 0
+}
+
+@inline
+pub fn CffStack.push(mut s: CffStack, value: i32, fixed: bool) fails { FontFault } {
+    if s.count == CFF_STACK { fail cff_limit() }
+    s.values[s.count] = value
+    s.fixed[s.count] = fixed
+    s.count += 1
+    if s.count > s.written { s.written = s.count }
+}
+
+/// The integer at a place, 0 past the last. A fixed-point number is refused.
+pub fn CffStack.integer(s: CffStack, at: u64) -> i32 fails { FontFault } {
+    if at >= CFF_STACK { return 0 }
+    if s.fixed[at] { fail cff_invalid() }
+    s.values[at]
+}
+
+/// The number at a place as a fixed-point one, 0 past the last.
+@inline @overflow(wrap)
+pub fn CffStack.number(s: CffStack, at: u64) -> i32 {
+    if at >= CFF_STACK { return 0 }
+    if s.fixed[at] { s.values[at] } else { s.values[at] << 16 }
+}
+
+/// Takes the top off and says where it was.
+@inline
+priv fn CffStack.take_top(mut s: CffStack) -> u64 {
+    if s.count > 0 { s.count -= 1 }
+    s.count
+}
+
+pub fn CffStack.pop_integer(mut s: CffStack) -> i32 fails { FontFault } {
+    let at = s.take_top()
+    s.integer(at)?
+}
+
+@inline
+pub fn CffStack.pop_number(mut s: CffStack) -> i32 {
+    let at = s.take_top()
+    s.number(at)
+}
+
+/// Makes each number the sum of itself and those below it, as a dictionary's lists of differences are read.
+@overflow(wrap)
+priv fn CffStack.add_up(mut s: CffStack) {
+    if s.count < 2 { return }
+    let sum: i32 = 0
+    for at in 0..s.count {
+        sum += s.number(at)
+        s.values[at] = sum
+        s.fixed[at] = true
+    }
+}
+
+/// Exchanges two places.
+pub fn CffStack.swap(mut s: CffStack, a: u64, b: u64) {
+    let value = s.values[a]
+    let fixed = s.fixed[a]
+    s.values[a] = s.values[b]
+    s.fixed[a] = s.fixed[b]
+    s.values[b] = value
+    s.fixed[b] = fixed
+}
+
+/// The number a one-, two- or three-byte operand encodes, or a five-byte one in a dictionary. `at` is the place after its first byte and moves past it.
+@inline
+pub fn cff_integer(data: [u8], mut at: u64, end: u64, first: u8) -> i32 fails { FontFault } {
+    let b0 = first.to_i32()
+    if b0 >= 32 && b0 <= 246 { return b0 - 139 }
+    let size: u64 = if b0 == 28 { 2 } else if b0 == 29 { 4 } else { 1 }
+    let place = at
+    at += size
+    if at > end { fail cff_malformed() }
+    if b0 == 28 { return std.bytes.load_i16_be(data, place).to_i32() }
+    if b0 == 29 { return std.bytes.load_i32_be(data, place) }
+    let b1 = data[place].to_i32()
+    if b0 <= 250 { (b0 - 247) * 256 + b1 + 108 } else { -(b0 - 251) * 256 - b1 - 108 }
+}
+
+/// Dictionary operators. A two-byte operator is its second byte with 0x100 added.
+priv const DICT_CHARSET: u64 = 15
+priv const DICT_CHARSTRINGS: u64 = 17
+priv const DICT_PRIVATE: u64 = 18
+priv const DICT_SUBRS: u64 = 19
+priv const DICT_ROS: u64 = 0x11E
+priv const DICT_FD_ARRAY: u64 = 0x124
+priv const DICT_FD_SELECT: u64 = 0x125
+priv const DICT_MATRIX: u64 = 0x107
+
+/// The operators a dictionary may hold whose operand is one integer, and is refused when it is a fixed-point number.
+priv const DICT_INTEGERS: [u64; 27] = [0, 1, 2, 3, 4, 13, 15, 16, 17, 19, 24, 0x100, 0x101, 0x105, 0x106, 0x10E, 0x111, 0x113, 0x114, 0x115, 0x116, 0x121, 0x122, 0x123, 0x124, 0x125, 0x126]
+
+priv fn takes_integer(op: u64) -> bool {
+    for known in DICT_INTEGERS { if known == op { return true } }
+    false
+}
+
+/// Whether a dictionary operator is one the format defines, the two of CFF2 apart.
+priv fn is_dict_operator(op: u64) -> bool {
+    if op < 0x100 { return op <= 21 && op != 12 || op == 24 }
+    let second = op - 0x100
+    second <= 14 || (second >= 17 && second <= 23) || (second >= 30 && second <= 38)
+}
+
+/// What the next entry of a dictionary is.
+priv enum DictStep {
+    End,
+    Fault(FontFault),
+    Entry(u64),
+}
+
+/// A walk through a dictionary's entries.
+priv struct DictWalk {
+    at: u64,
+    end: u64,
+    /// Where the entry being read starts, for the font matrix, which is read a second time.
+    mark: u64,
+    stack: CffStack,
+    /// The operand of the entry last given, and of a Private entry the length and the place.
+    value: i32,
+    other: i32,
+    matrix: CffMatrix,
+}
+
+priv fn DictWalk.new(span: TableSpan) -> DictWalk { DictWalk { at: span.start, end: span.end, mark: span.start, stack: CffStack.new(), value: 0, other: 0, matrix: IDENTITY_MATRIX } }
+
+/// Reads the next entry's operands into the walk's fields.
+priv fn DictWalk.next(mut w: DictWalk, data: [u8]) -> DictStep {
+    let read = try w.advance(data)
+    match read {
+        .Ok(op) => if op is .Some(found) { .Entry(found) } else { .End },
+        .Err(fault) => .Fault(font_fault(fault.message)),
+    }
+}
+
+priv fn DictWalk.advance(mut w: DictWalk, data: [u8]) -> Option<u64> fails { FontFault } {
+    while w.at < w.end {
+        let b0 = data[w.at]
+        w.at += 1
+        if b0 == 28 || b0 == 29 || (b0 >= 32 && b0 <= 254) {
+            let value = cff_integer(data, mut w.at, w.end, b0)?
+            w.stack.push(value, false)?
+            continue
+        }
+        if b0 == 30 {
+            // A real number's value matters to the font matrix alone, which reads it again.
+            let _ = read_real(data, mut w.at, w.end)?
+            w.stack.push(0, true)?
+            continue
+        }
+        let op = b0.to_u64()
+        if op == 12 {
+            w.at += 1
+            if w.at > w.end { fail cff_malformed() }
+            op = 0x100 + data[w.at - 1].to_u64()
+        }
+        // CFF2's operators need a variation store, which a CFF font has none of.
+        if op == 22 || op == 23 { fail cff_missing() }
+        if !is_dict_operator(op) {
+            w.stack.count = 0
+            continue
+        }
+        if op == DICT_MATRIX {
+            w.stack.count = 0
+            if read_matrix(data, w.mark, w.end) is .Some(matrix) {
+                w.matrix = matrix
+                return .Some(op)
+            }
+            continue
+        }
+        let entry = try w.read_operands(op)
+        w.stack.count = 0
+        w.mark = w.at
+        match entry {
+            .Ok(_done) => { return .Some(op) },
+            .Err(fault) => { fail font_fault(fault.message) },
+        }
+    }
+    .None
+}
+
+priv fn DictWalk.read_operands(mut w: DictWalk, op: u64) -> bool fails { FontFault } {
+    if op >= 6 && op <= 9 || op == 0x10C || op == 0x10D {
+        w.stack.add_up()
+    } else if op == DICT_PRIVATE || op == DICT_ROS {
+        w.value = w.stack.integer(0)?
+        w.other = w.stack.integer(1)?
+    } else if takes_integer(op) {
+        w.value = w.stack.pop_integer()?
+    }
+    true
+}
+
+/// An offset operand as the 64-bit number read-fonts makes of it, which for a negative one is past every table.
+@inline
+priv fn operand_offset(value: i32) -> u64 { value.to_i64().to_u64() }
+
+/// The bytes a Private entry names, from the start of the CFF table. A negative length or place that brings the end past 2^64 is refused.
+@overflow(wrap)
+priv fn private_range(length: i32, start: i32) -> (u64, u64) fails { FontFault } {
+    let from = operand_offset(start)
+    let to = from + operand_offset(length)
+    if to < from { fail cff_malformed() }
+    (from, to)
+}
+
+/// A part of the CFF table by its first and last offsets, refused when it runs past the table.
+priv fn cff_part(cff: TableSpan, from: u64, to: u64) -> TableSpan fails { FontFault } {
+    if from > to || to > cff.end - cff.start { fail cff_malformed() }
+    TableSpan { start: cff.start + from, end: cff.start + to }
+}
+
+priv const FONT_DICTS: str = "the CFF table holds a font dictionary array, which this reader does not read"
+
+/// How drawing takes the entries of a font's dictionaries.
+@derive(Copy, Eq)
+pub enum CffReading {
+    Lenient,
+    Strict,
+}
+
+/// What drawing a font's glyphs reads of its CFF table.
+pub struct CffOutlines {
+    pub table: CffTable,
+    pub charstrings: CffIndex,
+    pub local_subrs: CffIndex,
+    /// The font's own matrix with a Y scale of 1, and the units per em that go with it.
+    pub matrix: Option<CffMatrix>,
+    /// Where the Private dictionary puts the local subroutines, from the start of the table, or 0.
+    pub subrs_offset: u64,
+    /// The font dictionaries of a CID-keyed font. A strict reading takes an empty array for none.
+    pub font_dicts: Option<CffIndex>,
+    /// Where the table that chooses a glyph's font dictionary starts in the file.
+    pub font_select: Option<TableSpan>,
+}
+
+/// Reads the top dictionary of the table's first font. The answer's local subroutines are still to be found ([`FontFile.read_private`]), with the Private dictionary's place given beside it.
+priv fn FontFile.read_top(f: FontFile, table: CffTable, reading: CffReading) -> (CffOutlines, u64, u64) fails { FontFault } {
+    let data: [u8] = f.data.view_of()
+    let strict = reading == .Strict
+    let .Some(top) = table.top_dicts.object(data, 0) else { fail cff_malformed() }
+    let walk = DictWalk.new(top)
+    let charstrings: Option<CffIndex> = if strict { .Some(EMPTY_CFF_INDEX) } else { .None }
+    let private_from: u64 = 0
+    let private_to: u64 = 0
+    let matrix: Option<CffMatrix> = .None
+    let ros = false
+    let fonts: Option<CffIndex> = .None
+    let select: Option<TableSpan> = .None
+    while true {
+        let op: u64 = match walk.next(data) {
+            .End => { break },
+            .Fault(fault) => {
+                if strict { fail font_fault(fault.message) }
+                continue
+            },
+            .Entry(found) => found,
+        }
+        if op == DICT_CHARSTRINGS {
+            let read = try cff_index_at(data, table.span, operand_offset(walk.value))
+            match read {
+                .Ok(index) => { charstrings = .Some(index) },
+                .Err(fault) => {
+                    if strict { fail font_fault(fault.message) }
+                    charstrings = .None
+                },
+            }
+        } else if op == DICT_PRIVATE {
+            let range = try private_range(walk.value, walk.other)
+            match range {
+                .Ok(found) => {
+                    if !strict { let _ = cff_part(table.span, found.0, found.1)? }
+                    private_from = found.0 & 0xFFFF_FFFF
+                    private_to = found.1 & 0xFFFF_FFFF
+                },
+                .Err(fault) => { if strict { fail font_fault(fault.message) } },
+            }
+        } else if op == DICT_MATRIX {
+            matrix = .Some(walk.matrix.normalized())
+        } else if op == DICT_ROS {
+            ros = true
+        } else if op == DICT_FD_ARRAY {
+            let array = if strict { cff_index_at(data, table.span, operand_offset(walk.value))? } else { EMPTY_CFF_INDEX }
+            fonts = if strict && array.count == 0 { .None } else { .Some(array) }
+        } else if op == DICT_FD_SELECT && strict {
+            select = .Some(font_select_at(data, table.span, operand_offset(walk.value))?)
+        }
+    }
+    let .Some(glyphs) = charstrings else { fail cff_missing() }
+    if ros && fonts.is_none() && !strict { fail cff_missing() }
+    (CffOutlines { table, charstrings: glyphs, local_subrs: EMPTY_CFF_INDEX, matrix, subrs_offset: 0, font_dicts: fonts, font_select: select }, private_from, private_to)
+}
+
+/// Where a Private dictionary puts the local subroutines, from the start of the CFF table, or None where it names none.
+@overflow(wrap)
+priv fn FontFile.read_private(f: FontFile, cff: TableSpan, from: u64, to: u64, reading: CffReading) -> Option<u64> fails { FontFault } {
+    let data: [u8] = f.data.view_of()
+    let walk = DictWalk.new(cff_part(cff, from, to)?)
+    let subrs: Option<u64> = .None
+    while true {
+        match walk.next(data) {
+            .End => { break },
+            .Fault(fault) => { if reading == .Strict { fail font_fault(fault.message) } },
+            .Entry(op) => {
+                if op == DICT_SUBRS {
+                    let place = from + operand_offset(walk.value)
+                    if place < from { fail cff_malformed() }
+                    subrs = .Some(place)
+                }
+            },
+        }
+    }
+    subrs
+}
+
+/// What a glyph takes of its font dictionary: a matrix as it is written, and where the Private dictionary lies in the CFF table.
+pub struct FontDict {
+    pub matrix: Option<CffMatrix>,
+    pub private_from: u64,
+    pub private_to: u64,
+}
+
+/// Reads a font dictionary. One that names no Private dictionary is refused.
+pub fn read_font_dict(data: [u8], dict: TableSpan) -> FontDict fails { FontFault } {
+    let walk = DictWalk.new(dict)
+    let matrix: Option<CffMatrix> = .None
+    let range: Option<(u64, u64)> = .None
+    while true {
+        match walk.next(data) {
+            .End => { break },
+            .Fault(fault) => { fail font_fault(fault.message) },
+            .Entry(op) => {
+                if op == DICT_PRIVATE { range = .Some(private_range(walk.value, walk.other)?) }
+                if op == DICT_MATRIX { matrix = .Some(walk.matrix) }
+            },
+        }
+    }
+    let .Some(private) = range else { fail cff_missing() }
+    FontDict { matrix, private_from: private.0, private_to: private.1 }
+}
+
+/// Reads what the review corpus draws from. The messages name the part that does not read.
+pub fn FontFile.lenient_outlines(f: FontFile) -> CffOutlines fails { FontFault } {
+    let table = f.cff() catch { FontFault { .. } => fail FontFault { message: "the CFF table: ${cff_malformed().message}" } }
+    let read = f.read_top(table, .Lenient) catch { FontFault { message } => fail FontFault { message: "the CFF table: $message" } }
+    let (outlines, from, to) = read
+    if outlines.font_dicts.is_some() { fail font_fault(FONT_DICTS) }
+    let named = f.read_private(table.span, from, to, .Lenient) catch { FontFault { message } => fail FontFault { message: "the CFF private dictionary: $message" } }
+    outlines.subrs_offset = (named ?? 0) & 0xFFFF_FFFF
+    if outlines.subrs_offset != 0 {
+        if outlines.subrs_offset > table.span.end - table.span.start { fail font_fault("the CFF local subroutines lie past the table") }
+        outlines.local_subrs = cff_index_at(f.data, table.span, outlines.subrs_offset) catch { FontFault { .. } => fail font_fault("the CFF local subroutines do not read") }
+    }
+    outlines
+}
+
+/// Whether the font has the metrics skrifa asks of it before it draws anything.
+priv fn FontFile.has_metrics(f: FontFile) -> bool {
+    if (try f.units_per_em()).ok().is_none() { return false }
+    if f.find_table("HMTX").is_some() { return (try f.table("HHEA", 38)).ok().is_some() }
+    (try f.horizontal_metrics()).ok().is_some()
+}
+
+/// Reads what the pin checker draws from, or None for a font skrifa finds no outlines in, every glyph of which draws nothing. A Private dictionary that does not read is refused, since skrifa then refuses each glyph. The parts a CID-keyed font chooses by glyph are still to be found ([`FontFile.glyph_outlines`]).
+pub fn FontFile.strict_outlines(f: FontFile) -> Option<CffOutlines> fails { FontFault } {
+    if !f.has_metrics() { return .None }
+    let .Some(table) = (try f.cff()).ok() else { return .None }
+    let read = try f.read_top(table, .Strict)
+    let .Some(found) = read.ok() else { return .None }
+    let (outlines, from, to) = found
+    if outlines.font_dicts.is_none() { f.read_local_subrs(mut outlines, from, to)? }
+    .Some(outlines)
+}
+
+/// Finds the local subroutines a Private dictionary names, for a strict reading.
+pub fn FontFile.read_local_subrs(f: FontFile, mut outlines: CffOutlines, from: u64, to: u64) fails { FontFault } {
+    let .Some(offset) = f.read_private(outlines.table.span, from, to, .Strict)? else { return }
+    outlines.subrs_offset = offset
+    outlines.local_subrs = cff_index_at(f.data, outlines.table.span, offset)?
+}
+
+/// The string ids of a CFF font's glyphs.
+pub const NO_STRING_ID: u32 = 0xFFFF_FFFF
+
+/// Reads a character set: the string id of each of `count` glyphs, or [`NO_STRING_ID`] for a glyph the set gives none. None when the set itself does not read.
+pub fn cff_string_ids(data: [u8], cff: TableSpan, offset: u64, count: u64) -> Option<Vec<u32>> {
+    let out: Vec<u32> = Vec.with_capacity(count)
+    if offset <= 2 {
+        for glyph in 0..count {
+            out.push(match offset {
+                0 => if glyph <= 228 { glyph.to_u32() } else { NO_STRING_ID },
+                1 => if glyph < CFF_EXPERT.len() { CFF_EXPERT[glyph].to_u32() } else { NO_STRING_ID },
+                _ => if glyph < CFF_EXPERT_SUBSET.len() { CFF_EXPERT_SUBSET[glyph].to_u32() } else { NO_STRING_ID },
+            })
+        }
+        return .Some(out)
+    }
+    if offset >= cff.end - cff.start { return .None }
+    let at = cff.start + offset + 1
+    let format = data[at - 1]
+    if format > 2 { return .None }
+    if count > 0 { out.push(0) }
+    if format == 0 {
+        while out.len() < count {
+            out.push(if at + 2 <= cff.end { be16(data, at).to_u32() } else { NO_STRING_ID })
+            at += 2
+        }
+        return .Some(out)
+    }
+    let size: u64 = if format == 1 { 3 } else { 4 }
+    while out.len() < count {
+        if at + size > cff.end {
+            out.push(NO_STRING_ID)
+            continue
+        }
+        let first = be16(data, at)
+        let more = if format == 1 { data[at + 2].to_u64() } else { be16(data, at + 2) }
+        for id in first..first + more + 1 { if out.len() < count { out.push(if id > 0xFFFF { NO_STRING_ID } else { id.to_u32() }) } }
+        at += size
+    }
+    .Some(out)
+}
+
+/// The string ids of the glyphs of the table's first font, or None for a CID-keyed font, and for one whose character set does not read or which does not say where it is.
+pub fn FontFile.glyph_string_ids(f: FontFile, table: CffTable) -> Option<Vec<u32>> {
+    let data: [u8] = f.data.view_of()
+    let .Some(top) = table.top_dicts.object(data, 0) else { return .None }
+    let walk = DictWalk.new(top)
+    let set: Option<u64> = .None
+    let count: Option<u64> = .None
+    while true {
+        match walk.next(data) {
+            .End => { break },
+            .Fault(_fault) => {},
+            .Entry(op) => {
+                if op == DICT_ROS { return .None }
+                if op == DICT_CHARSET { set = .Some(operand_offset(walk.value)) }
+                if op == DICT_CHARSTRINGS {
+                    let offset = operand_offset(walk.value)
+                    if offset > table.span.end - table.span.start { return .None }
+                    let .Some(index) = (try cff_index(data, TableSpan { start: table.span.start + offset, end: table.span.end })).ok() else { return .None }
+                    count = .Some(index.count)
+                }
+            },
+        }
+    }
+    let .Some(offset) = set else { return .None }
+    let .Some(glyphs) = count else { return .None }
+    cff_string_ids(data, table.span, offset, glyphs)
+}
+
+/// The string with an id, each byte a Latin-1 character, or None where the font holds none.
+pub fn FontFile.cff_string(f: FontFile, table: CffTable, id: u32) -> Option<str> {
+    if id == NO_STRING_ID { return .None }
+    if id.to_u64() < CFF_STRINGS.len() { return .Some(CFF_STRINGS[id.to_u64()].clone()) }
+    let .Some(held) = table.strings.object(f.data, id.to_u64() - CFF_STRINGS.len()) else { return .None }
+    let out: str = ""
+    for at in held.start..held.end { out.push_scalar(f.data[at].to_u32()) }
+    .Some(out)
+}

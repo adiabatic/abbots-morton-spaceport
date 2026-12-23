@@ -1,0 +1,528 @@
+// The writing of a review corpus: a shard for each class that has a unit, `units/<class>.json`; both fonts and the app's static files; and last, once the contract check passes (`review_check.blood`), the manifest. Then the shards that no class lists are deleted. A corpus that fails the check ends the build with its errors, and leaves the files written before it and no new manifest.
+//
+// A fragment is written as text as soon as it is made, and only its text and what the check and the manifest need of it are kept ([`UnitNote`]).
+namespace ams_sweep
+
+/// The manifest's `format` and `mode`.
+priv const MANIFEST_FORMAT: str = "ams-review-manifest/2"
+priv const MANIFEST_MODE: str = "table-diff"
+
+priv const BUILD_COMMAND: str = "uv run python -m engine.review.build"
+priv const SERVE_COMMAND: str = "uv run python -m engine.review.serve"
+
+/// What each stylistic set that README lists does, in shorter words, which the app shows beside a configuration badge's clause.
+priv const FEATURE_DESCRIPTIONS: [(str, str); 6] = [
+    ("ss03", "let letters join to a full-size ·Tea at the x-height"),
+    ("ss04", "allow ·It to join at the baseline on both sides"),
+    ("ss05", "allow ·Tea to join at the baseline on both sides"),
+    ("ss06", "use gapped ·Owe (doesn’t connect at the top)"),
+    ("ss07", "allow ·Owe·Day to join at the x-height again"),
+    ("ss10", "suppress all joins for the wrapped letter(s)"),
+]
+
+/// How each machine check approves a unit, as the manifest states it.
+priv const INK_METHOD: str = "Shaped with uharfbuzz in both shipped fonts (kerning disabled in both, so neither font's kerning enters the comparison) under every config in the unit's set; outlines decomposed with fontTools DecomposingRecordingPen, translated by the cumulative x_advance plus each glyph's x_offset/y_offset, sorted, and compared — the placed ink is identical and the runs are as wide under every config, so only glyph names differ."
+priv const PICTURE_METHOD: str = "Shaped with uharfbuzz in both shipped fonts, kern-neutral, under every config in the unit's set; each placed outline rasterized onto the PIXEL_SIZE grid under nonzero winding and the whole window's cells unioned per font — both fonts paint exactly the same pixels in runs as wide under every config, so the only change is which glyph owns which pixel (an overlap removed at a junction, a stroke handed to a neighbor), which no reviewer can see. Refused, and left for a human, on any curved or off-grid outline or any off-grid placement."
+
+/// One class of units: its id, what the sidebar says of it, what the explain panel says of its units, and whether they take no verdict.
+priv struct DiffClass {
+    id: str,
+    title: str,
+    summary: str,
+    why: str,
+    no_verdict: bool,
+}
+
+/// The classes in the sidebar's order within each section.
+priv fn diff_classes() -> Vec<DiffClass> {
+    [
+        DiffClass {
+            id: "joins",
+            title: "Joins",
+            summary: "Two settled cells meet differently: a pair the accepted build joins or breaks is gone, a new pair appears, or a pair's junction or extension moves.",
+            why: "A join row is the junction and extension the tables give two adjacent cells. Each unit is one changed row with a text that holds the pair side by side in the font of each side the row exists on.",
+            no_verdict: false,
+        },
+        DiffClass {
+            id: "settlement",
+            title: "Settlement",
+            summary: "A letter settles to a different cell than in the accepted build after the same neighbor, or its rules changed with nothing visible.",
+            why: "Each unit is one substitution, a letter after its left neighbor settling to another cell, found by shaping the certificates of the letter's rules and every text of at most three letters that holds it in both fonts. A letter whose rules changed and that no such text shows differently is a unit of its own, machine-approved when every candidate draws alike.",
+            no_verdict: false,
+        },
+        DiffClass {
+            id: "glyphs",
+            title: "Glyphs",
+            summary: "A glyph draws differently than in the accepted build, appeared or went; a character has another glyph; or a pair outside Quikscript is placed or composed differently, with the tables unchanged.",
+            why: "Each unit is one glyph whose drawing differs or that only one font has, shown in the shortest certificate that settles to it, else its code point alone, else a kerning-inventory text that holds it, else its letters under the stylistic set that draws it; one character the two fonts give different glyphs; what a stylistic set does to one character; up to eight pairs of characters outside Quikscript that are placed or composed differently, drawn with kerning on; or up to eight texts of three characters in which a rule outside the letters' settling, such as the namer dot's, draws the middle one differently. Glyphs outside Quikscript are listed under the group non-quikscript.",
+            no_verdict: false,
+        },
+        DiffClass {
+            id: "kerning",
+            title: "Kerning",
+            summary: "A facing pair is kerned by another value than in the accepted build; judged in the kerning view.",
+            why: "Each unit is one facing pair whose kern value moved, drawn with kerning on in its kerning-inventory text. Kern values are authored and judged in the kerning view (the header's Kerning button), so these take no verdict here.",
+            no_verdict: true,
+        },
+        DiffClass {
+            id: "provenance-only",
+            title: "Provenance only",
+            summary: "A letter's rules credit other records and settle as before; nothing to judge.",
+            why: "These letters' settlement rows keep their keys, outcomes and joint flags and differ only in the records they name, so no text renders differently.",
+            no_verdict: true,
+        },
+    ]
+}
+
+/// What a corpus is of, beside its request and its units.
+pub struct CorpusInputs {
+    pub before_font: str,
+    pub before_digest: str,
+    pub after_digest: str,
+    /// The stamp of the build's tables.
+    pub tables: Option<str>,
+    pub sweep: Option<SweepRecord>,
+    pub snapshot: Option<Snapshot>,
+    pub workers: u64,
+}
+
+/// Adds an entry to the open mapping.
+pub fn JsonDoc.put_text(mut doc: JsonDoc, key: str, value: str) {
+    doc.key(key)
+    let _ = doc.add_text(value)
+}
+
+pub fn JsonDoc.put_opt_text(mut doc: JsonDoc, key: str, value: Option<str>) {
+    doc.key(key)
+    let _ = doc.add_opt_text(value)
+}
+
+pub fn JsonDoc.put_count(mut doc: JsonDoc, key: str, value: u64) {
+    doc.key(key)
+    let _ = doc.add_count(value)
+}
+
+pub fn JsonDoc.put_bool(mut doc: JsonDoc, key: str, value: bool) {
+    doc.key(key)
+    let _ = doc.add_bool(value)
+}
+
+pub fn JsonDoc.put_texts(mut doc: JsonDoc, key: str, items: [str]) {
+    doc.key(key)
+    let _ = doc.add_texts(items)
+}
+
+/// Adds counts by kind, in the order of the kinds' names.
+priv fn JsonDoc.put_kinds(mut doc: JsonDoc, key: str, counts: Map<str, u64>) {
+    doc.key(key)
+    let _ = doc.begin_map()
+    let kinds = counts.keys_view().to_vec()
+    kinds.sort()
+    for kind in kinds { doc.put_count(kind, counts.lookup(kind) ?? 0) }
+    doc.end_map()
+}
+
+/// The row of a class that a unit stands for: which kind of row, and what tells it from the others of its kind.
+@derive(Copy, Eq, Hash)
+priv struct ClassRow {
+    kind: u8,
+    config: u32,
+    one: u32,
+    other: u32,
+}
+
+/// The fragments of one class.
+priv struct ClassShard {
+    notes: Vec<UnitNote>,
+    /// The fragments' text, each as it stands in the shard, and where each ends.
+    text: std.bytes.Bytes,
+    ends: Vec<u64>,
+    seen: Set<ClassRow>,
+    rows: u64,
+    /// How many units take a verdict, and the batches they are in.
+    human: u64,
+    batches: Vec<u64>,
+}
+
+/// Counts the rows that a unit stands for and that none before it does: each changed row by configuration, each glyph that differs, each other change of the font and each kern pair.
+priv fn ClassShard.count_rows(mut shard: ClassShard, mut writer: UnitWriter, unit: ReviewUnit) {
+    for at in 0..unit.part_count() {
+        let part = writer.book.part(unit, at)
+        match part.subject {
+            .Cell { .. } | .Letter { .. } => {
+                let runes = writer.book.runes_of(part)
+                for config in writer.book.lists.get(part.configs) {
+                    for rune in runes {
+                        let .Some(span) = writer.rows.span(config, rune) else { continue }
+                        if shard.seen.insert(ClassRow { kind: 0, config, one: span, other: 0 }) { shard.rows += writer.rows.spans[span].labels.to_u64() }
+                    }
+                }
+            }
+            .Join { at: place } => {
+                let join = writer.book.joins[place]
+                for config in writer.book.lists.get(part.configs) { shard.count_row(ClassRow { kind: 1, config, one: join.left, other: join.right }) }
+            }
+            .Glyph { at: place } => shard.count_row(ClassRow { kind: 2, config: 0, one: writer.book.glyphs[place].name, other: 0 }),
+            .Shown { at: place } => {
+                let what = writer.book.shown[place].what.clone()
+                shard.count_row(ClassRow { kind: 3, config: 0, one: writer.book.id(what), other: 0 })
+            }
+            .Kern { at: place } => shard.count_row(ClassRow { kind: 4, config: 0, one: writer.book.kerns[place].leading_side, other: writer.book.kerns[place].following_side }),
+        }
+    }
+}
+
+priv fn ClassShard.count_row(mut shard: ClassShard, row: ClassRow) { if shard.seen.insert(row) { shard.rows += 1 } }
+
+/// Writes each unit's fragment into its class's shard.
+priv fn fill_shards(mut writer: UnitWriter, units: [ReviewUnit], classes: [DiffClass], glosses: JsonDoc) -> Vec<ClassShard> needs { Harfbuzz } fails { SweepError } {
+    let shards: Vec<ClassShard> = []
+    for _ in classes { shards.push(ClassShard { notes: [], text: std.bytes.Bytes.new(), ends: [], seen: Set.new(), rows: 0, human: 0, batches: [] }) }
+    let ids: Set<str> = Set.new()
+    let doc = JsonDoc.new()
+    let pen = JsonPen.at_level(INDENTED, 1)
+    for unit in units {
+        writer.write(unit, mut doc)?
+        let note = note_unit(doc, 0, glosses)
+        let id = doc.text_under(0, "id") ?? ""
+        if !ids.insert(id.clone()) { fail sweep_failure("two table-diff units share the id $id: ${doc.text_under(0, "row_key") ?? ""}") }
+        let class: u64 = 0
+        while classes[class].id != unit.kind.class_id() { class += 1 }
+        shards[class].count_rows(mut writer, unit)
+        pen.clear()
+        pen.value(doc, 0)
+        shards[class].text.push_str(pen.out)
+        shards[class].ends.push(shards[class].text.len())
+        if !note.needs_no_verdict() { shards[class].human += 1 }
+        shards[class].notes.push(move note)
+    }
+    shards
+}
+
+/// Writes a shard's file, the fragments by their ids, and puts the notes in that order.
+priv fn ClassShard.write(mut shard: ClassShard, path: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let order: Vec<u64> = []
+    for at in 0..shard.notes.len() { order.push(at) }
+    order.sort_by() { left, right => shard.notes[left].id.cmp(shard.notes[right].id) }
+    let _ = replace_file(path, staging_path(path, "", ".partial"), false) { file => try shard.write_fragments(mut file, order) }?
+    shard.text = std.bytes.Bytes.new()
+    let places: Vec<u64> = Vec.filled(order.len(), 0)
+    for at in 0..order.len() { places[order[at]] = at }
+    let sorted: Vec<(u64, UnitNote)> = []
+    let next: u64 = 0
+    let taken = std.mem.take(mut shard.notes)
+    for note in move taken {
+        sorted.push((places[next], move note))
+        next += 1
+    }
+    sorted.sort_by() { left, right => left.0.cmp(right.0) }
+    for (_, note) in move sorted { shard.notes.push(move note) }
+}
+
+priv fn ClassShard.write_fragments(shard: ClassShard, mut file: StagedFile, order: [u64]) needs { Posix } fails { SweepError } {
+    let held = std.bytes.Bytes.new()
+    for at in 0..order.len() {
+        held.push_str(if at == 0 { "[\n " } else { ",\n " })
+        held.push_bytes(shard.text.view_of()[(if order[at] == 0 { 0 } else { shard.ends[order[at] - 1] })..shard.ends[order[at]]])
+        if held.len() >= 1048576 {
+            file.write(held.view_of())?
+            held.clear()
+        }
+    }
+    held.push_str("\n]\n")
+    file.write(held.view_of())?
+}
+
+/// What each feature that a badge can name does.
+priv fn feature_glosses(sets: [(str, str)]) -> JsonDoc {
+    let doc = JsonDoc.new()
+    let _ = doc.begin_map()
+    for (tag, text) in FEATURE_DESCRIPTIONS { doc.put_text(tag, text) }
+    for (tag, text) in sets {
+        let known = false
+        for (listed, _) in FEATURE_DESCRIPTIONS { known = known || listed == tag }
+        if !known { doc.put_text(tag, text) }
+    }
+    doc.end_map()
+    doc
+}
+
+/// The units that take a verdict, in the order the app pages them in: their ids, with each one's batch noted in its shard.
+priv fn page_units(mut shards: Vec<ClassShard>, present: [u64], batch_size: u64) -> Vec<str> {
+    let keys: Vec<TriageKey> = []
+    for at in 0..present.len() { for note in shards[present[at]].notes { if !note.needs_no_verdict() { keys.push(TriageKey.of(at, note)) } } }
+    keys.sort_by() { left, right => left.compare(right) }
+    let out: Vec<str> = []
+    for at in 0..keys.len() {
+        let batch = at / batch_size
+        let shard = present[keys[at].class]
+        if shards[shard].batches.is_empty() || shards[shard].batches[shards[shard].batches.len() - 1] != batch { shards[shard].batches.push(batch) }
+        out.push(keys[at].id.clone())
+    }
+    out
+}
+
+/// What the manifest says of its fonts, once the corpus holds them.
+priv fn copy_fonts(request: CorpusRequest, inputs: CorpusInputs) -> JsonDoc needs { Posix, std.sys.Fs, std.sys.Env } fails { SweepError } {
+    let doc = JsonDoc.new()
+    let _ = doc.begin_map()
+    for before in [true, false] {
+        let source = if before { inputs.before_font.clone() } else { request.after_font.clone() }
+        let resolved = if before { request.resolved_before.clone() } else { request.resolved_after.clone() }
+        let font = FontCopy {
+            source: source.clone(),
+            name: if before { "before.otf" } else { "after.otf" },
+            family: if before { "AMS Review Before" } else { "AMS Review After" },
+            named: relative_path(source, resolved, request.repo_root),
+            digest: if before { inputs.before_digest.clone() } else { inputs.after_digest.clone() },
+        }
+        let units = copy_font(request.out, font)?
+        doc.key(if before { "before" } else { "after" })
+        let _ = doc.begin_map()
+        doc.put_text("file", "fonts/${font.name}")
+        doc.put_text("family", font.family)
+        doc.put_text("source", font.named)
+        doc.put_text("sha256", font.digest)
+        doc.put_count("upem", units)
+        doc.end_map()
+    }
+    doc.end_map()
+    doc
+}
+
+/// The files whose times and contents stamp the corpus.
+priv fn stamped_inputs(request: CorpusRequest, inputs: CorpusInputs) -> Vec<str> {
+    let out: Vec<str> = [request.after_font.clone(), path_in(request.new, "kern.tsv"), path_in(request.new, "kern-inventory.json")]
+    if inputs.sweep is .Some(record) { if record.count() > 0 { out.push(record.path.clone()) } }
+    if inputs.snapshot is .Some(held) { out.push(path_in(held.directory, RECORD_NAME)) }
+    for config in SETTLED_CONFIGS {
+        out.push(path_in(request.new, "settlement-$config.tsv"))
+        out.push(path_in(request.new, "joins-$config.tsv"))
+        out.push(path_in(request.new, windows_head_name(config)))
+    }
+    out
+}
+
+/// Adds the record of one class.
+priv fn ClassShard.add_record(shard: ClassShard, mut doc: JsonDoc, class: DiffClass) {
+    let checks: [u64; 2] = [0, 0]
+    let approved: u64 = 0
+    for note in shard.notes {
+        for check in 0..2 { if note.machine[check] { checks[check] += 1 } }
+        if note.machine_approved() { approved += 1 }
+    }
+    let _ = doc.begin_map()
+    doc.put_text("id", class.id)
+    doc.put_text("title", class.title)
+    doc.put_text("summary", class.summary)
+    doc.put_text("section", if class.no_verdict || shard.human == 0 { "no-review-needed" } else { "open-questions" })
+    doc.put_bool("no_verdict", class.no_verdict)
+    doc.put_text("why", class.why)
+    doc.put_count("unit_count", shard.notes.len())
+    doc.put_count("row_count", shard.rows)
+    doc.put_count("machine_approved_count", approved)
+    doc.key("machine_checks")
+    let _ = doc.begin_map()
+    doc.put_count("ink_identical", checks[0])
+    doc.put_count("picture_identical", checks[1])
+    doc.end_map()
+    doc.put_texts("shards", ["units/${class.id}.json"])
+    doc.key("batches")
+    let _ = doc.begin_list()
+    for batch in shard.batches { let _ = doc.add_count(batch) }
+    doc.end_list()
+    doc.end_map()
+}
+
+/// What the manifest says of the units that a machine check approves.
+priv fn add_machine_record(mut doc: JsonDoc, classes: [DiffClass], shards: [ClassShard], present: [u64]) {
+    let by_class: Vec<(str, u64)> = []
+    let units: u64 = 0
+    let rows: u64 = 0
+    let checks: [u64; 2] = [0, 0]
+    for at in present {
+        let approved: u64 = 0
+        for note in shards[at].notes {
+            for check in 0..2 { if note.machine[check] { checks[check] += 1 } }
+            if note.machine_approved() { approved += 1 }
+        }
+        if approved == 0 { continue }
+        by_class.push((classes[at].id.clone(), approved))
+        units += approved
+        rows += shards[at].rows
+    }
+    doc.key("machine_approved")
+    let _ = doc.begin_map()
+    doc.put_count("units", units)
+    doc.put_count("rows", rows)
+    doc.put_text("method", INK_METHOD)
+    doc.key("by_class")
+    let _ = doc.begin_map()
+    for (id, count) in by_class { doc.put_count(id, count) }
+    doc.end_map()
+    doc.key("checks")
+    let _ = doc.begin_map()
+    for check in 0..2 {
+        doc.key(if check == 0 { "ink_identical" } else { "picture_identical" })
+        let _ = doc.begin_map()
+        doc.put_count("units", checks[check])
+        doc.put_count("rows", checks[check])
+        doc.put_text("method", if check == 0 { INK_METHOD } else { PICTURE_METHOD })
+        doc.end_map()
+    }
+    doc.end_map()
+    doc.end_map()
+}
+
+/// Adds what the manifest says of its inputs: the stamp, the head commit, the fingerprint, the source paths, the baseline and the fonts.
+priv fn add_sources(mut doc: JsonDoc, request: CorpusRequest, inputs: CorpusInputs, fonts: JsonDoc) needs { std.sys.Fs } fails { SweepError } {
+    let snapshot_digest: Option<str> = if inputs.snapshot is .Some(held) { .Some(file_sha256(path_in(held.directory, RECORD_NAME))?) } else { .None }
+    doc.put_text("generated_at", generated_at(stamped_inputs(request, inputs), [request.font_inputs.clone(), request.review_code.clone()])?)
+    doc.put_text("repo_head", request.repo_head)
+    doc.key("inputs_fingerprint")
+    let _ = doc.begin_map()
+    doc.put_opt_text("snapshot", snapshot_digest)
+    doc.put_opt_text("tables", inputs.tables)
+    doc.put_text("font_inputs", request.font_inputs)
+    doc.put_text("review_code", request.review_code)
+    doc.put_text("static", request.static_digest)
+    doc.put_text("accept_sweep", sweep_component(inputs.sweep)?)
+    doc.end_map()
+    let source: Option<str> = if inputs.snapshot is .Some(held) { .Some(relative_path(held.directory, request.resolved_snapshot ?? "", request.repo_root)) } else { .None }
+    doc.key("source")
+    let _ = doc.begin_map()
+    doc.put_opt_text("snapshot", source)
+    doc.put_text("new", relative_path(request.new, request.resolved_new, request.repo_root))
+    doc.end_map()
+    doc.key("baseline")
+    let _ = doc.begin_map()
+    if inputs.snapshot is .Some(held) {
+        doc.put_opt_text("commit", request.commit)
+        doc.put_opt_text("taken_at", held.taken_at())
+        doc.put_text("digest", held.digest())
+        doc.put_bool("present", true)
+    } else {
+        for key in ["commit", "taken_at", "digest"] { doc.put_opt_text(key, .None) }
+        doc.put_bool("present", false)
+    }
+    doc.end_map()
+    doc.key("fonts")
+    let _ = doc.add_value(fonts, 0)
+}
+
+/// Writes a corpus and answers the build's answer. `writer` is none for a build with no snapshot, which has no units.
+pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs, found: CorpusFinds, move writer: Option<UnitWriter>) -> JsonDoc needs { std.sys.Host, Harfbuzz, Posix } fails { SweepError } {
+    let classes = diff_classes()
+    let glosses = feature_glosses(found.sets)
+    let table_rows: Vec<(str, ConfigCounts)> = []
+    let shards: Vec<ClassShard> = []
+    if move writer is .Some(held) {
+        shards = fill_shards(mut held, found.units, classes, glosses)?
+        for config in SETTLED_CONFIGS { for counts in held.rows.counts { if held.book.name(counts.config) == config { table_rows.push((config.clone(), counts)) } } }
+    }
+    // The classes with a unit to judge come first.
+    let present: Vec<u64> = []
+    for open in [true, false] { for at in 0..shards.len() { if !shards[at].notes.is_empty() && (!classes[at].no_verdict && shards[at].human > 0) == open { present.push(at) } } }
+    let human = page_units(mut shards, present, request.batch_size)
+    let batches = (human.len() + request.batch_size - 1) / request.batch_size
+    let units: u64 = 0
+    let rows: u64 = 0
+    for at in present {
+        units += shards[at].notes.len()
+        rows += shards[at].rows
+        shards[at].write(path_in(request.out, "units/${classes[at].id}.json"))?
+    }
+    let fonts = copy_fonts(request, inputs)?
+    let doc = JsonDoc.new()
+    let _ = doc.begin_map()
+    doc.put_text("format", MANIFEST_FORMAT)
+    doc.put_text("mode", MANIFEST_MODE)
+    add_sources(mut doc, request, inputs, fonts)?
+    doc.key("alphabet")
+    let _ = doc.begin_map()
+    let built: u64 = 0
+    for point in request.alphabet { if family_of(point).is_some() { built += 1 } }
+    doc.put_count("built", built)
+    doc.put_count("total", LETTERS.len())
+    doc.end_map()
+    doc.put_texts("configs", SETTLED_CONFIGS)
+    doc.key("feature_descriptions")
+    let _ = doc.add_value(glosses, 0)
+    doc.put_count("batch_size", request.batch_size)
+    doc.put_texts("human_unit_ids", human)
+    doc.key("totals")
+    let _ = doc.begin_map()
+    doc.put_count("units", units)
+    doc.put_count("rows", rows)
+    doc.put_count("batches", batches)
+    doc.end_map()
+    add_machine_record(mut doc, classes, shards, present)
+    doc.key("table_rows")
+    let _ = doc.begin_map()
+    for (config, counts) in table_rows {
+        doc.key(config)
+        counts.add_to(mut doc)
+    }
+    doc.end_map()
+    doc.key("font_changes")
+    let _ = doc.begin_map()
+    doc.put_kinds("glyphs", found.glyphs)
+    doc.put_kinds("kern", found.kern)
+    doc.put_texts("unshown", found.unshown)
+    doc.end_map()
+    doc.key("classes")
+    let _ = doc.begin_list()
+    for at in present { shards[at].add_record(mut doc, classes[at]) }
+    doc.end_list()
+    doc.put_text("build_command", BUILD_COMMAND)
+    doc.put_text("serve_command", SERVE_COMMAND)
+    doc.end_map()
+    copy_static(request.out, request.static_dir)?
+    let notes: Vec<Vec<UnitNote>> = []
+    for at in present { notes.push(std.mem.take(mut shards[at].notes)) }
+    let errors = check_corpus(doc, notes)
+    if !errors.is_empty() { fail sweep_failure(contract_failure(errors)) }
+    let text = "${doc.dumps(INDENTED)}\n"
+    let path = path_in(request.out, "manifest.json")
+    let written = life.commit() { mut commit =>
+        let written = try replace_corpus_file(path, std.bytes.of_str(text))
+        if written.is_ok() { commit.done() }
+        written
+    }
+    let _ = written?
+    let pruned = prune_shards(request.out, classes, present)?
+    let answer = JsonDoc.new()
+    let _ = answer.begin_map()
+    answer.put_text("format", CORPUS_ANSWER_FORMAT)
+    answer.put_text("state", "built")
+    answer.put_count("units", units)
+    answer.put_count("rows", rows)
+    answer.put_count("batches", batches)
+    answer.put_opt_text("snapshot", if inputs.snapshot is .Some(held) { .Some(held.digest()) } else { .None })
+    answer.put_count("texts", found.texts)
+    answer.put_count("scan_ms", found.scan_ms)
+    answer.put_count("threads", inputs.workers)
+    answer.put_count("sweep_texts", if inputs.sweep is .Some(record) { record.count() } else { 0 })
+    answer.put_texts("pruned", pruned)
+    answer.put_texts("unshown", found.unshown)
+    answer.end_map()
+    answer
+}
+
+/// Deletes the shards of classes that have no unit and answers their names, sorted. It runs once the manifest is written, so no manifest names a shard that is gone.
+priv fn prune_shards(out: str, classes: [DiffClass], present: [u64]) -> Vec<str> needs { std.sys.Fs } fails { SweepError } {
+    let directory = path_in(out, "units")
+    let removed: Vec<str> = []
+    if !is_directory(directory) { return removed }
+    let kept: Vec<str> = []
+    for at in present { kept.push("${classes[at].id}.json") }
+    let entries = std.sys.Fs.list(directory) catch { std.sys.IoError { kind, .. } => fail path_failure(directory, kind) }
+    for entry in entries {
+        let path = path_in(directory, entry.name)
+        if !entry.name.ends_with(".json") || kept.contains(entry.name) || !leads_to_file(path) { continue }
+        std.sys.Fs.remove(path) catch { std.sys.IoError { kind, .. } => fail path_failure(path, kind) }
+        removed.push(entry.name.clone())
+    }
+    removed.sort()
+    removed
+}

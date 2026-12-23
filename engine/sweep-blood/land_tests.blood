@@ -1,0 +1,107 @@
+namespace ams_sweep
+
+priv const LAND_BASE: [str; 6] = ["--autosave", "a", "--run-dir", "r", "--corpus", "c"]
+
+test "the arguments of a land read in either form, with paths as Python writes them" {
+    let .Some(plan) = plan_land(["--autosave", "/r//verdicts-autosave.json", "--run-dir=/r/var/cycle/x/", "--corpus", "./engine/out/review", "--staged", "/r/review.next", "--live", "/r/review", "--keep-discard", "--now=2026-12-17T11:53:22Z"]) else { fail sweep_failure("a usage error") }
+    assert plan.autosave == "/r/verdicts-autosave.json" && plan.run_dir == "/r/var/cycle/x" && plan.corpus == "engine/out/review"
+    assert plan.keep_discard && plan.now == .Some("2026-12-17T11:53:22Z")
+    assert plan.swap is .Some(swap) && swap.staged == "/r/review.next" && swap.live == "/r/review"
+    assert plan_land(LAND_BASE) is .Some(bare) && bare.swap.is_none() && bare.now.is_none()
+    let wrong = [["--staged", "s"], ["--live", "l"], ["--keep-discard", "--keep-discard"], ["--corpus", "d"], ["--now", "2026-12-17T11:53:22Z"], ["--autosav", "a"]]
+    for extra in wrong {
+        let arguments = LAND_BASE.to_vec()
+        for argument in extra { arguments.push(argument.clone()) }
+        assert plan_land(arguments).is_none()
+    }
+    for extra in ["--now=2026-12-17", "x", "--keep-discard", "--staged"] {
+        let arguments = LAND_BASE.to_vec()
+        arguments.push(extra.clone())
+        assert plan_land(arguments).is_none()
+    }
+    assert py_path("//a/./b//") == "//a/b" && py_path("///a") == "/a" && py_path("./") == "."
+}
+
+/// Makes two corpus trees, `review.next` holding `new` and `review` holding `old`.
+priv fn two_trees(root: str) -> TreeSwap needs { Posix, std.sys.Fs } fails { std.sys.IoError, std.os.Errno } {
+    for tree in [("review.next", "new"), ("review", "old")] {
+        make_directories("$root/${tree.0}")?
+        std.sys.write_text("$root/${tree.0}/mark", tree.1)?
+    }
+    TreeSwap { staged: "$root/review.next", live: "$root/review" }
+}
+
+/// What the live tree and the staged one hold.
+priv fn tree_marks(swap: TreeSwap) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { "${std.sys.Fs.read_text("${swap.live}/mark")?} ${std.sys.Fs.read_text("${swap.staged}/mark")?}" }
+
+test "two trees change places by renames where the file system has no swap" {
+    provide { std.sys.Host, Posix } {
+        for code in [std.os.ENOTSUP, std.os.EINVAL, std.os.ENOSYS] {
+            let scratch = std.r#test.TempDir.with_prefix("ams-sweep-land")?
+            defer scratch.close()?
+            let swap = two_trees(scratch.path())?
+            // What a land that died left is moved aside, never deleted.
+            make_directories("${swap.live}.superseded")?
+            std.sys.write_text("${swap.live}.superseded/mark", "leftover")?
+            finish_exchange(swap, .Err(std.os.Errno { code }))?
+            assert tree_marks(swap)? == "new old" && !std.sys.Fs.exists("${swap.live}.superseded")?
+            assert std.sys.Fs.read_text("${swap.live}.discard/mark")? == "leftover"
+        }
+    }
+}
+
+test "a swap that is refused for another reason moves nothing, and a live tree that is not replaced comes back" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-land")?
+        defer scratch.close()?
+        let swap = two_trees(scratch.path())?
+        assert (try finish_exchange(swap, .Err(std.os.Errno { code: std.os.EACCES }))).is_err()
+        assert tree_marks(swap)? == "old new"
+        let gone = TreeSwap { staged: "${scratch.path()}/none", live: swap.live.clone() }
+        assert (try exchange_by_renames(gone)).is_err()
+        assert tree_marks(swap)? == "old new" && !std.sys.Fs.exists("${swap.live}.superseded")?
+    }
+}
+
+test "a land's report is JSON of ASCII" {
+    assert land_report(land_aborted("the store é")) == r#"{
+ "landed": false,
+ "reason": "the store \u00e9",
+ "old_stamp": null,
+ "new_stamp": null,
+ "carried": false,
+ "records": 0,
+ "orphaned": 0,
+ "skips_dropped": 0,
+ "discard": null,
+ "locked_s": 0.0
+}
+"#
+    let landed = land_aborted("")
+    landed.discard = .Some("/r/review.discard")
+    landed.locked_s = 0.012345
+    assert land_report(landed).ends_with("\"discard\": \"/r/review.discard\",\n \"locked_s\": 0.012\n}\n")
+}
+
+test "a land carries the store onto the corpus it swaps in, and refuses one it does not read" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-land")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let swap = two_trees(at)?
+        std.sys.write_text("${swap.staged}/manifest.json", r#"{"generated_at": "B", "human_unit_ids": ["u-1"]}"#)?
+        std.sys.write_text("${swap.live}/manifest.json", r#"{"generated_at": "A"}"#)?
+        let store = "$at/verdicts-autosave.json"
+        std.sys.write_text(store, "{}")?
+        let .Some(plan) = plan_land(["--autosave=$store", "--run-dir=$at/run", "--corpus=${swap.staged}", "--staged=${swap.staged}", "--live=${swap.live}", "--now=2026-12-17T12:00:00Z"]) else { fail sweep_failure("a usage error") }
+        let refused = land_corpus(plan)?
+        assert !refused.landed && refused.reason.contains("never carries one onto a new corpus")
+        assert std.sys.Fs.read_text(store)? == "{}" && tree_marks(swap)? == "old new"
+        std.sys.write_text(store, r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "A", "verdicts": [{"unit": "u-1", "verdict": "approve", "at": "1"}, {"unit": "u-2", "verdict": "reject", "at": "2"}]}"#)?
+        let landed = land_corpus(plan)?
+        assert landed.landed && landed.carried && landed.records == 1 && landed.orphaned == 1 && landed.discard.is_none()
+        assert std.sys.Fs.read_text("${swap.live}/mark")? == "new" && !std.sys.Fs.exists(swap.staged)? && !std.sys.Fs.exists("${swap.live}.discard")?
+        assert std.sys.Fs.read_text(store)?.starts_with("{\"format\": \"ams-review-verdicts/1\", \"manifest_generated_at\": \"B\", \"exported_at\": \"2026-12-17T12:00:00Z\", \"verdicts\": [\n{\"unit\": \"u-1\"")
+        assert std.sys.Fs.read_text("$at/var/verdict-orphans/A.json")?.contains("\"unit\": \"u-2\"")
+    }
+}

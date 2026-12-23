@@ -1,0 +1,83 @@
+// The glyph order and the junctions of small fonts.
+namespace ams_sweep
+
+/// A reading's refusal, or `read` for one that gives an answer.
+priv fn refusal_of<T>(read: Result<T, SweepError>) -> str {
+    match read {
+        .Ok(_value) => "read",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// The classifier's refusal of a font, or `read`.
+priv fn junction_refusal(lookups: [LookupRecipe]) -> str {
+    let f = gpos_font(lookups) catch { FontFault { message } => { return message.clone() } }
+    refusal_of(try JunctionClassifier.of(f))
+}
+
+/// Three lookups that read, at the heights 0, 5 and 6.
+priv fn three_heights() -> Vec<LookupRecipe> { [cursive_at(300, [5], [3, 5]), cursive_at(0, [1, 5], [1, 5]), cursive_at(250, [5], [2, 5])] }
+
+test "two glyphs join at every height one exits and the other enters" {
+    let lookups = three_heights()
+    lookups.push(cursive_at(400, [5], [5]))
+    let f = gpos_font(lookups)?
+    let c = JunctionClassifier.of(f)?
+    assert c.heights == [0, 5, 6, 8]
+    assert c.classify(1, 5) == "y0" && c.classify(2, 5) == "y5" && c.classify(3, 5) == "y6" && c.classify(5, 5) == "y0+y5+y6+y8"
+    assert c.classify(1, 2) == "break" && c.classify(1, 1) == "y0" && c.classify(4, 5) == "break" && c.classify(5, 900) == "break"
+    assert feature_tags(f, .Gpos)? == ["curs"] && feature_lookups(f, .Gpos, "curs")? == [0, 1, 2, 3] && feature_lookups(f, .Gpos, "kern")?.is_empty()
+}
+
+test "an extension lookup of cursive subtables reads as the lookup itself" {
+    let lookups = three_heights()
+    let extended = cursive_at(-50, [4], [4])
+    extended.extension = true
+    lookups.push(move extended)
+    let c = JunctionClassifier.of(gpos_font(lookups)?)?
+    assert c.heights == [-1, 0, 5, 6] && c.classify(4, 4) == "y-1"
+}
+
+test "a lookup that defines no one height is refused" {
+    assert junction_refusal(three_heights()) == "expected exactly four 'curs' lookups, found 3"
+    assert junction_refusal([]) == "font has no GPOS 'curs' feature"
+    for extension in [false, true] {
+        let lookups = three_heights()
+        lookups.push(LookupRecipe { kind: 2, extension, records: [] })
+        assert junction_refusal(lookups) == "'curs' lookup 3 is LookupType 2, expected 3 (cursive)"
+    }
+    let mixed = cursive_at(300, [1], [])
+    mixed.records.push(CursiveRecord { glyph: 2, entry: .Some(-250), exit: .None })
+    assert junction_refusal([mixed]) == "'curs' lookup 0 anchors are not uniform in Y: [-250, 300]"
+    assert junction_refusal([cursive_at(300, [], [])]) == "'curs' lookup 0 anchors are not uniform in Y: []"
+    assert junction_refusal([cursive_at(410, [1], [])]) == "'curs' lookup 0 anchor Y 410 is not a whole pixel"
+    assert junction_refusal([cursive_at(250, [1], []), cursive_at(250, [2], [])]) == "two 'curs' lookups share height 5"
+}
+
+test "a font without the table is refused with the table's name" {
+    let f = FontFile.open(font_bytes(metric_tables(1000)))?
+    assert refusal_of(try feature_tags(f, .Gsub)) == "the font's GSUB table: the GSUB table is missing"
+    assert refusal_of(try glyph_order(f)) == "the font's CFF table, the only glyph order this reader reads: the CFF  table is missing"
+}
+
+test "a glyph's name is a standard string or one of the font's own" {
+    let recipe = CffRecipe { names: [".notdef", "qsPea", "qsPea.alt"], charstrings: ["0E", "0E", "0E"], globals: [], locals: [], top: "" }
+    let cff = cff_bytes(recipe)
+    let f = FontFile.open(font_bytes([("CFF ", cff.clone())]))?
+    assert glyph_order(f)? == [".notdef", "qsPea", "qsPea.alt"]
+    // Standard strings, by a charset of one range from string 1 on.
+    let table = f.cff()?
+    assert f.cff_string(table, 34) == .Some("A") && f.cff_string(table, 390) == .Some("Semibold") && f.cff_string(table, 393).is_none()
+}
+
+test "a character set lists string ids one by one, in ranges, or by its number" {
+    let span = TableSpan { start: 0, end: 14 }
+    let one_by_one = hex_bytes("000000 00 0005 0009 0007 0000 0000 00")
+    assert cff_string_ids(one_by_one, span, 3, 4) == .Some([0, 5, 9, 7])
+    let short_ranges = hex_bytes("000000 01 0005 01 0190 05 0000 0000")
+    assert cff_string_ids(short_ranges, span, 3, 5) == .Some([0, 5, 6, 400, 401])
+    let long_ranges = hex_bytes("000000 02 FFFF 0001 0007 0000 00 00")
+    assert cff_string_ids(long_ranges, span, 3, 4) == .Some([0, 0xFFFF, NO_STRING_ID, 7])
+    assert cff_string_ids(one_by_one, span, 0, 3) == .Some([0, 1, 2]) && cff_string_ids(one_by_one, span, 1, 3) == .Some([0, 1, 229]) && cff_string_ids(one_by_one, span, 2, 3) == .Some([0, 1, 231])
+    assert cff_string_ids(hex_bytes("000000 03 0000 0000 0000 0000 0000"), span, 3, 4).is_none() && cff_string_ids(one_by_one, span, 14, 4).is_none()
+}

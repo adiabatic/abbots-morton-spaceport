@@ -1,0 +1,174 @@
+// The binding to HarfBuzz, the shaper whose answers the sweeps compare with settlement. Its source is the tree `package.blood` compiles into the program, which is built thread-safe, so threads that each hold a [`Shaper`] of their own may shape at once.
+//
+// [`Shaper`] shapes as uharfbuzz does for the engine suite: one font over the file's first face, one reused buffer, the text added as UTF-32 so that a cluster is a code point's index, and the segment's properties guessed.
+namespace ams_sweep
+
+/// The C functions, under HarfBuzz's own names less their `hb_`. An object is its address.
+pub shareable extern service Harfbuzz {
+    fn version_string() -> u64 = "hb_version_string"
+    fn blob_open(path: std.ffi.CStr) -> u64 = "hb_blob_create_from_file_or_fail"
+    fn blob_destroy(blob: u64) = "hb_blob_destroy"
+    fn face_create(blob: u64, index: u32) -> u64 = "hb_face_create"
+    fn face_destroy(face: u64) = "hb_face_destroy"
+    fn face_glyph_count(face: u64) -> u32 = "hb_face_get_glyph_count"
+    fn font_create(face: u64) -> u64 = "hb_font_create"
+    fn font_destroy(font: u64) = "hb_font_destroy"
+    fn buffer_create() -> u64 = "hb_buffer_create"
+    fn buffer_destroy(buffer: u64) = "hb_buffer_destroy"
+    fn buffer_clear(buffer: u64) = "hb_buffer_clear_contents"
+    fn buffer_set_cluster_level(buffer: u64, level: i32) = "hb_buffer_set_cluster_level"
+    fn buffer_add_utf32(buffer: u64, @ptr text: [u32], length: i32, offset: u32, count: i32) = "hb_buffer_add_utf32"
+    fn buffer_guess(buffer: u64) = "hb_buffer_guess_segment_properties"
+    fn buffer_whole(buffer: u64) -> i32 = "hb_buffer_allocation_successful"
+    fn buffer_infos(buffer: u64, @ptr mut count: [u32]) -> u64 = "hb_buffer_get_glyph_infos"
+    fn buffer_positions(buffer: u64, @ptr mut count: [u32]) -> u64 = "hb_buffer_get_glyph_positions"
+    fn read_feature(@ptr tag: [u8], length: i32, @ptr mut feature: [Feature]) -> i32 = "hb_feature_from_string"
+    fn shape(font: u64, buffer: u64, @ptr features: [Feature], count: u32) = "hb_shape"
+    fn text_length(text: u64) -> u64 = "strlen"
+    fn copy_text(@ptr mut to: [u8], from: u64, bytes: u64) -> u64 = "memcpy"
+    fn copy_infos(@ptr mut to: [GlyphInfo], from: u64, bytes: u64) -> u64 = "memcpy"
+    fn copy_positions(@ptr mut to: [GlyphPosition], from: u64, bytes: u64) -> u64 = "memcpy"
+}
+
+/// `hb_feature_t`.
+@repr(C) @derive(Copy)
+pub struct Feature {
+    pub tag: u32,
+    pub value: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// `hb_glyph_info_t`. After shaping, `codepoint` is the glyph's id.
+@repr(C) @derive(Copy)
+pub struct GlyphInfo {
+    pub codepoint: u32,
+    pub mask: u32,
+    pub cluster: u32,
+    pub var1: u32,
+    pub var2: u32,
+}
+
+/// `hb_glyph_position_t`.
+@repr(C) @derive(Copy)
+pub struct GlyphPosition {
+    pub x_advance: i32,
+    pub y_advance: i32,
+    pub x_offset: i32,
+    pub y_offset: i32,
+    pub spare: u32,
+}
+
+/// How the clusters of a shaped text may merge, with HarfBuzz's own numbers.
+@derive(Copy, Eq)
+pub enum ClusterLevel {
+    /// HarfBuzz's default: a grapheme's later characters join the cluster of its first.
+    MonotoneGraphemes,
+    /// Each character keeps a cluster of its own until a substitution merges it.
+    MonotoneCharacters,
+}
+
+/// One shaped slot. `cluster` is the index, among the text's code points, of the character it came from.
+@derive(Copy, Eq)
+pub struct Glyph {
+    pub id: u32,
+    pub cluster: u32,
+    pub x_advance: i32,
+    pub y_advance: i32,
+    pub x_offset: i32,
+    pub y_offset: i32,
+}
+
+/// HarfBuzz over one font file. [`Shaper.close`] gives its memory back.
+pub struct Shaper {
+    priv font: u64,
+    priv buffer: u64,
+    priv level: i32,
+    priv infos: Vec<GlyphInfo>,
+    priv positions: Vec<GlyphPosition>,
+    /// How many glyphs the face holds.
+    pub glyph_count: u32,
+}
+
+/// A failure told in one line.
+pub struct SweepError { pub message: str }
+
+pub fn sweep_failure(message: str) -> SweepError { SweepError { message: message.clone() } }
+
+/// The linked HarfBuzz's version.
+pub fn harfbuzz_version() -> str needs { Harfbuzz } {
+    let text = Harfbuzz.version_string()
+    let bytes: Vec<u8> = Vec.filled(Harfbuzz.text_length(text), 0)
+    let length = bytes.len()
+    let _ = Harfbuzz.copy_text(mut bytes, text, length)
+    std.text.from_utf8(bytes) catch { std.Malformed { .. } => "" }
+}
+
+/// A feature list to shape with: the features `on`, each over the whole text, then the features `off`, in the order given.
+pub fn features_of(on: [str], off: [str]) -> Vec<Feature> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<Feature> = []
+    for at in 0..on.len() + off.len() {
+        let tag = if at < on.len() { on[at].clone() } else { off[at - on.len()].clone() }
+        let read: [Feature; 1] = [Feature { tag: 0, value: 0, start: 0, end: 0 }]
+        if Harfbuzz.read_feature(std.bytes.of_str(tag), tag.len().to_i32(), mut read) == 0 { fail sweep_failure("HarfBuzz cannot read the feature tag ${ams_kernel.debug_str(tag)}") }
+        read[0].value = if at < on.len() { 1 } else { 0 }
+        out.push(read[0])
+    }
+    out
+}
+
+/// Opens the first face of a font file. A file with no glyphs is refused, which is what HarfBuzz makes of a file that is no font.
+pub fn Shaper.open(path: str, level: ClusterLevel) -> Shaper needs { Harfbuzz } fails { SweepError } {
+    let blob = provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail sweep_failure("$path: not a path HarfBuzz can open") }
+        Harfbuzz.blob_open(name)
+    }
+    if blob == 0 { fail sweep_failure("$path: HarfBuzz cannot read the file") }
+    // The face and the font each hold what they are made from.
+    let face = Harfbuzz.face_create(blob, 0)
+    Harfbuzz.blob_destroy(blob)
+    let glyph_count = Harfbuzz.face_glyph_count(face)
+    let font = Harfbuzz.font_create(face)
+    Harfbuzz.face_destroy(face)
+    let shaper = Shaper { font, buffer: Harfbuzz.buffer_create(), level: if level == .MonotoneGraphemes { 0 } else { 1 }, infos: [], positions: [], glyph_count }
+    if glyph_count == 0 {
+        shaper.close()
+        fail sweep_failure("$path: HarfBuzz finds no glyphs in the file")
+    }
+    shaper
+}
+
+pub fn Shaper.close(move s: Shaper) needs { Harfbuzz } {
+    Harfbuzz.buffer_destroy(s.buffer)
+    Harfbuzz.font_destroy(s.font)
+}
+
+/// Shapes a text and leaves its slots in `out` in the buffer's order, in place of what it held.
+pub fn Shaper.shape(mut s: Shaper, text: [u32], features: [Feature], mut out: Vec<Glyph>) needs { Harfbuzz } fails { SweepError } {
+    out.clear()
+    Harfbuzz.buffer_clear(s.buffer)
+    Harfbuzz.buffer_set_cluster_level(s.buffer, s.level)
+    let length = text.len().to_i32()
+    Harfbuzz.buffer_add_utf32(s.buffer, text, length, 0, length)
+    Harfbuzz.buffer_guess(s.buffer)
+    Harfbuzz.shape(s.font, s.buffer, features, features.len().to_u32())
+    if Harfbuzz.buffer_whole(s.buffer) == 0 { fail sweep_failure("HarfBuzz ran out of memory while shaping") }
+    let counts: [u32; 2] = [0, 0]
+    let infos = Harfbuzz.buffer_infos(s.buffer, mut counts[0..1])
+    let positions = Harfbuzz.buffer_positions(s.buffer, mut counts[1..2])
+    if counts[0] == 0 { return }
+    if counts[0] != counts[1] || infos == 0 || positions == 0 { fail sweep_failure("HarfBuzz returned no positions for a shaped buffer") }
+    // Both arrays hold this many slots and stay as they are until the buffer changes.
+    let count = counts[0].to_u64()
+    if s.infos.len() < count {
+        s.infos = Vec.filled(2 * count, GlyphInfo { codepoint: 0, mask: 0, cluster: 0, var1: 0, var2: 0 })
+        s.positions = Vec.filled(2 * count, GlyphPosition { x_advance: 0, y_advance: 0, x_offset: 0, y_offset: 0, spare: 0 })
+    }
+    let _ = Harfbuzz.copy_infos(mut s.infos, infos, count * 20)
+    let _ = Harfbuzz.copy_positions(mut s.positions, positions, count * 20)
+    for at in 0..count {
+        let info = s.infos[at]
+        let position = s.positions[at]
+        out.push(Glyph { id: info.codepoint, cluster: info.cluster, x_advance: position.x_advance, y_advance: position.y_advance, x_offset: position.x_offset, y_offset: position.y_offset })
+    }
+}

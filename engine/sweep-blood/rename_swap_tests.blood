@@ -1,0 +1,15 @@
+namespace ams_sweep
+
+test "two directories swap places, and a missing one is named by its error" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-swap")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/a/one")?
+        make_directories("$at/b/two")?
+        swap_paths("$at/a", "$at/b")?
+        assert is_directory("$at/a/two") && is_directory("$at/b/one") && !is_directory("$at/a/one")
+        let missing = try swap_paths("$at/a", "$at/c")
+        assert missing is .Err(error) && error.code == std.os.ENOENT
+    }
+}

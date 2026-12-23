@@ -1,0 +1,1006 @@
+// One unit of the font-versus-settlement sweep: texts of one configuration, each shaped with HarfBuzz and compared with the kernel's settlement of the same text. The sweep driver runs a unit as one `sweep-font` process and adds up what the units answer.
+//
+// The unit's features decide its kind ([`Facts.kind_of`]). A settlement configuration's texts are expected to shape to the glyphs the walk names. A cosmetic configuration's are expected to shape to the same glyphs, each one the set redraws replaced by its copy. The isolated overlay's settle nothing: each symbol is expected to shape to its overlay label.
+//
+// A text gets these checks, each of which stops at its first divergence: [`check_split_buffer`] where the text holds a splitter, [`check_glyph_names`], and then [`check_heights`], [`check_join_gaps`] and [`check_break_advances`], or for the overlay [`check_isolated_positions`] in their place. Divergences are counted by kind, and the first [`EXEMPLAR_LIMIT`] are kept whole.
+//
+// A name is compared as a number ([`Names`]): a glyph's is its id in the font, so shaping's answer is compared as it comes.
+namespace ams_sweep
+
+/// How many texts are shaped between progress lines.
+pub const TEXT_CHUNK: u64 = 65_536
+/// How many divergences a result keeps whole.
+pub const EXEMPLAR_LIMIT: u64 = 20
+/// How many windows the walk settles between releases of its engine's memos. The windows beneath a window that spells out its text enter those memos though that window enters none, so without the release they grow with the number of texts.
+pub const ENGINE_WINDOWS: u64 = 65_536
+/// The longest segment whose shaping the split-buffer check keeps. Longer ones are too many to hold and seldom come again.
+pub const SEGMENT_MEMO_LENGTH: u64 = 3
+
+/// The splitter whose slots the checks hide.
+priv const ZWNJ_POINT: u32 = 0x200C
+/// The number every name of a ZWNJ's slot compares as, and how it is written.
+pub const SENTINEL: u32 = 0xFFFF_FFFF
+priv const SENTINEL_TEXT: str = "<zwnj>"
+/// The number of a settled record whose name has not been asked for.
+priv const UNNAMED: u32 = 0xFFFF_FFFE
+/// The comparison mode of a text whose streams match only once their ZWNJ slots are dropped.
+priv const ZWNJ_DROPPED: str = "settlement omits ZWNJ slots; comparing with ZWNJ slots dropped"
+
+/// Every name a comparison can hold, each with one number: a glyph's id, or for a name the font lacks a number past them all.
+pub struct Names {
+    /// How many glyphs the font has.
+    priv glyphs: u64,
+    priv extra: Vec<str>,
+    priv extra_ids: Map<str, u32>,
+}
+
+pub fn Names.new(facts: Facts) -> Names { Names { glyphs: facts.glyphs.len(), extra: [], extra_ids: Map.new() } }
+
+/// The number an expected name compares as.
+pub fn Names.expected(mut n: Names, facts: Facts, name: str) -> u32 {
+    if name == "uni200C" || name == "zwnj" || name == "\u{200C}" { return SENTINEL }
+    if facts.ids.lookup(name) is .Some(id) { return id }
+    if n.extra_ids.lookup(name) is .Some(id) { return id }
+    let id = (n.glyphs + n.extra.len()).to_u32()
+    n.extra.push(name.clone())
+    n.extra_ids.insert(name.clone(), id)
+    id
+}
+
+pub fn Names.text(n: Names, facts: Facts, id: u32) -> str {
+    if id == SENTINEL { return SENTINEL_TEXT }
+    if id.to_u64() < n.glyphs { facts.glyphs[id].clone() } else { n.extra[id.to_u64() - n.glyphs].clone() }
+}
+
+/// A text's place among the texts of its length in product order over the alphabet: its symbols read as the digits of one number, in 128 bits.
+@derive(Copy, Eq)
+pub struct Rank {
+    pub hi: u64,
+    pub lo: u64,
+}
+
+/// `rank * symbols + digit`, or None past 128 bits.
+pub fn Rank.then(rank: Rank, symbols: u64, digit: u64) -> Option<Rank> {
+    // Four digits in base 2^32, the lowest first.
+    let digits: [u64; 4] = [rank.lo & 0xFFFF_FFFF, rank.lo >> 32, rank.hi & 0xFFFF_FFFF, rank.hi >> 32]
+    let carry = digit
+    for at in 0..4 {
+        let sum = digits[at] * symbols + carry
+        digits[at] = sum & 0xFFFF_FFFF
+        carry = sum >> 32
+    }
+    if carry != 0 { return .None }
+    .Some(Rank { hi: (digits[3] << 32) | digits[2], lo: (digits[1] << 32) | digits[0] })
+}
+
+/// The rank in decimal.
+pub fn Rank.text(rank: Rank) -> str {
+    if rank.hi == 0 { return "${rank.lo}" }
+    let digits: [u64; 4] = [rank.hi >> 32, rank.hi & 0xFFFF_FFFF, rank.lo >> 32, rank.lo & 0xFFFF_FFFF]
+    let groups: Vec<u64> = []
+    while digits[0] != 0 || digits[1] != 0 || digits[2] != 0 || digits[3] != 0 {
+        let rest: u64 = 0
+        for at in 0..4 {
+            let whole = (rest << 32) | digits[at]
+            digits[at] = whole / 1_000_000_000
+            rest = whole % 1_000_000_000
+        }
+        groups.push(rest)
+    }
+    let out = "${groups[groups.len() - 1]}"
+    for back in 1..groups.len() {
+        let group = "${groups[groups.len() - 1 - back]}"
+        for _ in group.len()..9 { out.push("0") }
+        out.push(group)
+    }
+    out
+}
+
+/// Whether every text of `length` symbols has a rank: `symbols` to the power `length` is below 2^128.
+pub fn rank_fits(symbols: u64, length: u64) -> bool {
+    if length > 0xFFFF_FFFF { return false }
+    if symbols < 2 { return true }
+    let power = Rank { hi: 0, lo: 1 }
+    for _ in 0..length {
+        let .Some(next) = power.then(symbols, 0) else { return false }
+        power = next
+    }
+    true
+}
+
+/// One divergence kept whole.
+@derive(Eq)
+pub struct Exemplar {
+    pub text: str,
+    /// The slot, or -1 where the divergence is the whole text's.
+    pub position: i64,
+    pub expected: str,
+    pub got: str,
+    pub kind: str,
+    pub length: u64,
+    pub rank: Rank,
+}
+
+/// A kind of divergence: how many there are, and the first one's text, by its length and rank, and place among that text's divergences.
+@derive(Eq)
+pub struct KindCount {
+    pub kind: str,
+    pub count: u64,
+    pub length: u64,
+    pub rank: Rank,
+    pub within: u64,
+}
+
+/// What a unit answers. `kinds` is in the order each kind first appears.
+pub struct UnitResult {
+    pub sequences: u64,
+    pub shaping_runs: u64,
+    pub kinds: Vec<KindCount>,
+    pub exemplars: Vec<Exemplar>,
+    /// Whether some text matched only with its ZWNJ slots dropped, the one comparison mode there is.
+    pub zwnj_dropped: bool,
+}
+
+pub fn UnitResult.new() -> UnitResult { UnitResult { sequences: 0, shaping_runs: 0, kinds: [], exemplars: [], zwnj_dropped: false } }
+
+/// The result as the one JSON document the driver reads.
+pub fn UnitResult.json(result: UnitResult, config: str) -> str {
+    let out: str = "{\"config\":"
+    ams_kernel.push_json_str(mut out, config)
+    out.push(",\"sequences\":${result.sequences},\"shaping_runs\":${result.shaping_runs},\"divergences_by_kind\":{")
+    for at in 0..result.kinds.len() {
+        if at > 0 { out.push(",") }
+        ams_kernel.push_json_str(mut out, result.kinds[at].kind)
+        out.push(":${result.kinds[at].count}")
+    }
+    out.push("},\"first_seen\":{")
+    for at in 0..result.kinds.len() {
+        if at > 0 { out.push(",") }
+        ams_kernel.push_json_str(mut out, result.kinds[at].kind)
+        out.push(":[${result.kinds[at].length},${result.kinds[at].rank.text()},${result.kinds[at].within}]")
+    }
+    out.push("},\"exemplars\":[")
+    for at in 0..result.exemplars.len() {
+        if at > 0 { out.push(",") }
+        let kept = result.exemplars.get_view(at)
+        let .Some(one) = kept else { break }
+        out.push("{\"text\":")
+        ams_kernel.push_json_str(mut out, one.text)
+        out.push(",\"position\":${one.position},\"expected\":")
+        ams_kernel.push_json_str(mut out, one.expected)
+        out.push(",\"got\":")
+        ams_kernel.push_json_str(mut out, one.got)
+        out.push(",\"kind\":")
+        ams_kernel.push_json_str(mut out, one.kind)
+        out.push(",\"length\":${one.length},\"rank\":${one.rank.text()}")
+        out.push("}")
+    }
+    out.push("],\"modes\":[")
+    if result.zwnj_dropped { ams_kernel.push_json_str(mut out, ZWNJ_DROPPED) }
+    out.push("]}")
+    out
+}
+
+/// What the checks record divergences in: the unit's result, and the text being checked, by its code points and by its symbols' places in the alphabet.
+pub struct Divergences {
+    pub result: UnitResult,
+    pub text: Vec<u32>,
+    pub positions: Vec<u32>,
+    /// How many symbols the alphabet has.
+    pub symbols: u64,
+    /// How many divergences the text has so far.
+    priv within: u64,
+}
+
+pub fn Divergences.new(symbols: u64) -> Divergences { Divergences { result: UnitResult.new(), text: [], positions: [], symbols, within: 0 } }
+
+/// Begins a text, given by its symbols' places in the alphabet.
+@inline
+pub fn Divergences.begin(mut d: Divergences, alphabet: [u32], positions: [u32]) {
+    d.text.clear()
+    d.positions.clear()
+    d.within = 0
+    for position in positions {
+        d.positions.push(position)
+        d.text.push(alphabet[position])
+    }
+}
+
+priv fn Divergences.rank(d: Divergences) -> Rank {
+    let rank = Rank { hi: 0, lo: 0 }
+    for position in d.positions { rank = rank.then(d.symbols, position.to_u64()) ?? rank }
+    rank
+}
+
+/// Records a divergence at a slot. `detail` gives what was expected and what was got, and runs only for a divergence kept whole.
+@cold
+pub fn Divergences.append(mut d: Divergences, kind: str, position: i64, detail: () -> (str, str)) {
+    let within = d.within
+    d.within += 1
+    let known = false
+    for held in mut d.result.kinds {
+        if held.kind == kind {
+            held.count += 1
+            known = true
+        }
+    }
+    if !known {
+        let rank = d.rank()
+        d.result.kinds.push(KindCount { kind: kind.clone(), count: 1, length: d.text.len(), rank, within })
+    }
+    if d.result.exemplars.len() >= EXEMPLAR_LIMIT { return }
+    let told = detail()
+    let text: str = ""
+    for point in d.text { text.push_scalar(point) }
+    let rank = d.rank()
+    d.result.exemplars.push(Exemplar { text, position, expected: told.0.clone(), got: told.1.clone(), kind: kind.clone(), length: d.text.len(), rank })
+}
+
+/// Marks in `hidden` the slots that come from a ZWNJ of the text.
+@inline
+pub fn mark_hidden(text: [u32], shaped: [Glyph], mut hidden: Vec<bool>) {
+    hidden.clear()
+    let any = false
+    for point in text { any = any || point == ZWNJ_POINT }
+    for at in 0..shaped.len() { hidden.push(any && shaped[at].cluster.to_u64() < text.len() && text[shaped[at].cluster] == ZWNJ_POINT) }
+}
+
+/// The first slot after `index` that is not hidden, which is the one a kern lookup reads next, or the slot count.
+@inline
+@overflow(wrap)
+priv fn next_slot(index: u64, hidden: [bool]) -> u64 {
+    let at = index + 1
+    while at < hidden.len() && hidden[at] { at += 1 }
+    at
+}
+
+/// The kern the font adds to a slot's advance before the slot `following`: zero at the end of the text and beside a boundary's glyph that has no side there, and None when the two glyphs are no facing pair.
+@inline
+priv fn kern_after(shaped: [Glyph], index: u64, following: u64, kern: Kern, boundary: [bool]) -> Option<i64> {
+    if following >= shaped.len() { return .Some(0) }
+    let left = shaped[index].id
+    let right = shaped[following].id
+    if kern.between(left, right) is .Some(value) { if !(boundary[left] && boundary[right]) { return .Some(value) } }
+    let bare = (boundary[left] && kern.leading[left] == NO_SIDE) || (boundary[right] && kern.following[right] == NO_SIDE)
+    if bare || (boundary[left] && boundary[right]) { .Some(0) } else { .None }
+}
+
+/// The shaped names must be the expected ones. Where the two differ in length, the ZWNJ slots are dropped from both first.
+pub fn check_glyph_names(shaped: [Glyph], hidden: [bool], expected: [u32], names: Names, facts: Facts, mut sink: Divergences) {
+    if shaped.len() != expected.len() {
+        check_without_zwnj(shaped, hidden, expected, names, facts, mut sink)
+        return
+    }
+    for at in 0..expected.len() {
+        let got = if hidden[at] { SENTINEL } else { shaped[at].id }
+        if got == expected[at] { continue }
+        sink.append("name", at.to_i64()) { (names.text(facts, expected[at]), names.text(facts, got)) }
+        return
+    }
+}
+
+priv fn check_without_zwnj(shaped: [Glyph], hidden: [bool], expected: [u32], names: Names, facts: Facts, mut sink: Divergences) {
+    let got: Vec<u32> = []
+    for at in 0..shaped.len() { if !hidden[at] { got.push(shaped[at].id) } }
+    let want: Vec<u32> = []
+    for name in expected { if name != SENTINEL { want.push(name) } }
+    if got.len() != want.len() {
+        sink.append("length", -1) { ("${expected.len()} glyphs", "${shaped.len()} glyphs") }
+        return
+    }
+    sink.result.zwnj_dropped = true
+    for at in 0..want.len() {
+        if got[at] == want[at] { continue }
+        sink.append("name", at.to_i64()) { (names.text(facts, want[at]), names.text(facts, got[at])) }
+        return
+    }
+}
+
+/// Every slot must stand at the height its glyph is drawn at: a join puts an exit on an entry at its own height, and nothing else in the font moves a glyph up or down.
+pub fn check_heights(shaped: [Glyph], facts: Facts, mut sink: Divergences) {
+    for at in 0..shaped.len() {
+        if shaped[at].y_offset == 0 { continue }
+        sink.append("height", at.to_i64()) { ("y offset 0 (${facts.glyphs[shaped[at].id]})", "y offset ${shaped[at].y_offset}") }
+        return
+    }
+}
+
+/// Where a slot's exit and the next slot's entry are at one height, the two points must meet.
+@overflow(wrap)
+pub fn check_join_gaps(shaped: [Glyph], anchors: [Anchors], facts: Facts, mut sink: Divergences) {
+    let pen: i64 = 0
+    for at in 1..shaped.len() {
+        let left = shaped[at - 1]
+        let right = shaped[at]
+        let origin = pen + left.x_offset.to_i64()
+        pen += left.x_advance.to_i64()
+        if !anchors[left.id].exits || !anchors[right.id].enters { continue }
+        let exit_x = origin + anchors[left.id].exit_x
+        let exit_y = left.y_offset.to_i64() + anchors[left.id].exit_y
+        let entry_x = pen + right.x_offset.to_i64() + anchors[right.id].entry_x
+        let entry_y = right.y_offset.to_i64() + anchors[right.id].entry_y
+        if exit_y != entry_y || exit_x == entry_x { continue }
+        sink.append("gap", (at - 1).to_i64()) { ("gap 0 at junction (exit ($exit_x, $exit_y))", "entry ($entry_x, $entry_y) (${facts.glyphs[left.id]} -> ${facts.glyphs[right.id]})") }
+        return
+    }
+}
+
+/// Every slot that does not run into a join must advance by its own advance and the kern before the slot after it, and the two glyphs at a break must be a facing pair. Hidden slots are passed over.
+@overflow(wrap)
+pub fn check_break_advances(shaped: [Glyph], hidden: [bool], anchors: Option<Vec<Anchors>>, kern: Kern, facts: Facts, mut sink: Divergences) {
+    for at in 0..shaped.len() {
+        if hidden[at] { continue }
+        let slot = shaped[at]
+        let following = next_slot(at, hidden)
+        if following < shaped.len() {
+            if anchors is .Some(points) {
+                let next = shaped[following].id
+                if points[slot.id].exits && points[next].enters && points[slot.id].exit_y == points[next].entry_y { continue }
+            }
+        }
+        let .Some(kerned) = kern_after(shaped, at, following, kern, facts.boundary) else {
+            sink.append("kern-side", at.to_i64()) { (facing_pair_text(facts, slot.id, shaped[following].id), "no facing pair of their sides") }
+            return
+        }
+        let want = facts.advances[slot.id] + kerned
+        let got = slot.x_advance.to_i64() - slot.x_offset.to_i64()
+        if got == want { continue }
+        sink.append("kern", at.to_i64()) { ("advance $want (${facts.glyphs[slot.id]}: hmtx plus kern $kerned)", "advance $got") }
+        return
+    }
+}
+
+priv fn facing_pair_text(facts: Facts, left: u32, right: u32) -> str { "a facing pair in kern-classes.json for ${facts.glyphs[left]} | ${facts.glyphs[right]}" }
+
+/// Under the overlay every slot must stand where the pen is, with its own advance and the kern before the next slot, or with no advance if it is hidden.
+@overflow(wrap)
+pub fn check_isolated_positions(shaped: [Glyph], hidden: [bool], facts: Facts, mut sink: Divergences) {
+    for at in 0..shaped.len() {
+        let slot = shaped[at]
+        let want: i64 = 0
+        if !hidden[at] {
+            want = facts.advances[slot.id]
+            if facts.kern is .Some(kern) {
+                let following = next_slot(at, hidden)
+                let .Some(kerned) = kern_after(shaped, at, following, kern, facts.boundary) else {
+                    sink.append("kern-side", at.to_i64()) { (facing_pair_text(facts, slot.id, shaped[following].id), "no facing pair of their sides") }
+                    return
+                }
+                want += kerned
+            }
+        }
+        if slot.x_offset == 0 && slot.y_offset == 0 && slot.x_advance.to_i64() == want { continue }
+        sink.append("overlay-position", at.to_i64()) { ("offset (0, 0) advance $want (${facts.glyphs[slot.id]})", "offset (${slot.x_offset}, ${slot.y_offset}) advance ${slot.x_advance}") }
+        return
+    }
+}
+
+/// A slot of a segment shaped alone, less what the split-buffer check does not read.
+@derive(Copy, Eq)
+pub struct SplitSlot {
+    pub id: u32,
+    pub x_advance: i32,
+    pub x_offset: i32,
+    pub y_offset: i32,
+}
+
+/// The shaped text less its splitters' slots must match `split`, the slots of its segments each shaped alone, in outline, advance and offsets. The kern a slot carries across hidden slots is taken off its advance first.
+@overflow(wrap)
+pub fn check_split_buffer(shaped: [Glyph], hidden: [bool], split: [SplitSlot], facts: Facts, mut sink: Divergences) {
+    let kept: u64 = 0
+    let first: u64 = shaped.len()
+    for at in 0..shaped.len() {
+        if is_splitter_slot(sink.text, shaped[at], facts) { continue }
+        if kept < split.len() && first == shaped.len() {
+            let whole = shaped[at]
+            let alone = split[kept]
+            let advance = whole.x_advance.to_i64()
+            let following = next_slot(at, hidden)
+            if following > at + 1 && following < shaped.len() { if facts.kern is .Some(kern) { advance -= kern_after(shaped, at, following, kern, facts.boundary) ?? 0 } }
+            let same = facts.outlines[whole.id] == facts.outlines[alone.id] && advance == alone.x_advance.to_i64() && whole.x_offset == alone.x_offset && whole.y_offset == alone.y_offset
+            if !same { first = at }
+        }
+        kept += 1
+    }
+    if kept != split.len() {
+        sink.append("split-length", -1) { ("${split.len()} glyphs (split)", "$kept glyphs (full)") }
+        return
+    }
+    if first == shaped.len() { return }
+    let place: u64 = 0
+    for at in 0..first { if !is_splitter_slot(sink.text, shaped[at], facts) { place += 1 } }
+    sink.append("split", place.to_i64()) { ("${facts.glyphs[split[place].id]} (split halves)", "${facts.glyphs[shaped[first].id]} (full)") }
+}
+
+@inline
+priv fn is_splitter_slot(text: [u32], slot: Glyph, facts: Facts) -> bool { slot.cluster.to_u64() < text.len() && facts.splits(text[slot.cluster]) }
+
+/// The texts of one length in product order over the alphabet, the last symbol fixed where one is given, each as its symbols' places in the alphabet.
+pub struct LengthTexts {
+    /// The text the last call of [`LengthTexts.advance`] came to.
+    pub positions: Vec<u32>,
+    priv symbols: u64,
+    priv free: u64,
+    priv started: bool,
+    priv done: bool,
+}
+
+pub fn LengthTexts.new(symbols: u64, length: u64, last: Option<u32>) -> LengthTexts {
+    let positions: Vec<u32> = Vec.filled(length, 0)
+    let free = length
+    if last is .Some(place) {
+        if length > 0 {
+            free = length - 1
+            positions[free] = place
+        }
+    }
+    LengthTexts { positions: move positions, symbols, free, started: false, done: symbols == 0 || length == 0 }
+}
+
+/// Goes to the next text that holds a symbol of every group of `wanted`, each group a flag for every place in the alphabet, or answers false after the last.
+pub fn LengthTexts.advance(mut t: LengthTexts, wanted: [Vec<bool>]) -> bool {
+    while !t.done {
+        if t.started {
+            let slot = t.free
+            loop {
+                if slot == 0 {
+                    t.done = true
+                    return false
+                }
+                slot -= 1
+                t.positions[slot] += 1
+                if t.positions[slot].to_u64() < t.symbols { break }
+                t.positions[slot] = 0
+            }
+        }
+        t.started = true
+        if holds_each(t.positions, wanted) { return true }
+    }
+    false
+}
+
+priv fn holds_each(positions: [u32], wanted: [Vec<bool>]) -> bool {
+    for at in 0..wanted.len() {
+        let held = false
+        for position in positions { held = held || wanted[at][position] }
+        if !held { return false }
+    }
+    true
+}
+
+/// Listed texts in the order given, each as its symbols' places in the alphabet.
+pub struct TextList {
+    priv positions: Vec<u32>,
+    priv ends: Vec<u64>,
+}
+
+/// Reads one text a line. A line with no code point, a code point outside the alphabet and a text too long to rank are refused by the line's number.
+pub fn read_text_list(input: str, alphabet: [u32]) -> TextList fails { SweepError } {
+    let list = TextList { positions: [], ends: [] }
+    let points: Vec<u32> = []
+    let number: u64 = 0
+    let start: u64 = 0
+    while start < input.len() {
+        number += 1
+        let end = input.find_from("\n", start) catch { std.NotFound {} => input.len() }
+        let stop = if end > start && end < input.len() && input.byte(end - 1) == '\r' { end - 1 } else { end }
+        read_codepoints(input[start..stop], mut points) catch { SweepError { message } => fail sweep_failure("line $number: $message") }
+        if points.is_empty() { fail sweep_failure("line $number holds no code point") }
+        if !rank_fits(alphabet.len(), points.len()) { fail sweep_failure("line $number holds ${points.len()} code points, too many to rank over ${alphabet.len()} symbols") }
+        for point in points {
+            let .Some(place) = place_of(alphabet, point) else { fail sweep_failure("line $number: ${point_text(point)} is not a symbol of the facts' alphabet") }
+            list.positions.push(place)
+        }
+        list.ends.push(list.positions.len())
+        start = end + 1
+    }
+    list
+}
+
+pub fn TextList.len(list: TextList) -> u64 { list.ends.len() }
+
+/// The places of a text's symbols.
+pub fn TextList.at(list: TextList, at: u64) -> [u32] from { list } {
+    let start: u64 = if at == 0 { 0 } else { list.ends[at - 1] }
+    list.positions[start..list.ends[at]]
+}
+
+/// The length of the longest text, zero for no texts.
+pub fn TextList.longest(list: TextList) -> u64 {
+    let out: u64 = 0
+    for at in 0..list.len() { out = std.num.max(out, list.at(at).len()) }
+    out
+}
+
+/// The first place of a code point in the alphabet.
+priv fn place_of(alphabet: [u32], point: u32) -> Option<u32> {
+    for at in 0..alphabet.len() { if alphabet[at] == point { return .Some(at.to_u32()) } }
+    .None
+}
+
+/// A code point as `U+` and at least four uppercase hexadecimal digits.
+pub fn point_text(point: u32) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let width: u32 = 4
+    while width < 8 && (point >> (4 * width)) != 0 { width += 1 }
+    let out: str = "U+"
+    for at in 0..width {
+        let digit = ((point >> (4 * (width - 1 - at))) & 15).to_u64()
+        out.push(digits[digit..digit + 1])
+    }
+    out
+}
+
+/// Every text of one symbol through `max_length` symbols, ending in `last` where it is given, and holding a letter of each group of `triggers`.
+pub struct Lengths {
+    pub max_length: u64,
+    pub last: Option<u32>,
+    pub triggers: Vec<Vec<u32>>,
+}
+
+/// The texts of a unit.
+pub enum UnitTexts {
+    Lengths(Lengths),
+    List(TextList),
+}
+
+/// The length of a unit's longest text, which is the walk's horizon.
+pub fn UnitTexts.horizon(texts: UnitTexts) -> u64 {
+    match texts {
+        .Lengths(lengths) => lengths.max_length,
+        .List(list) => list.longest(),
+    }
+}
+
+/// What a unit sweeps besides its texts.
+pub struct UnitPlan {
+    /// The configuration's name, which the result carries.
+    pub config: str,
+    /// What HarfBuzz shapes with, and what the walk settles under.
+    pub features: Vec<str>,
+    pub settle_features: Vec<str>,
+    /// The most windows the walk keeps, if there is a limit.
+    pub memo_windows: Option<u64>,
+    pub simulated_prospect: bool,
+    pub follower_prefer_slots: bool,
+    pub progress: bool,
+    pub cache_stats: bool,
+}
+
+/// What a unit's expected names are.
+@derive(Copy, Eq)
+pub enum UnitKind {
+    /// The walk's.
+    Settlement,
+    /// The walk's, renamed as the facts' cosmetic configuration at this place renames them.
+    Cosmetic(u64),
+    /// The overlay's labels, with nothing settled.
+    Overlay,
+}
+
+/// The kind of a unit, by its features. One that asks for what its kind does not take, and a cosmetic one the facts have no renames for, are refused. A cosmetic set renames the same glyphs whichever settlement sets are on beside it, so the renames may be those of the features the unit does not settle under.
+pub fn Facts.kind_of(facts: Facts, plan: UnitPlan, texts: UnitTexts) -> UnitKind fails { SweepError } {
+    let listed = texts is .List(_)
+    let last = false
+    let triggers = false
+    if texts is .Lengths(lengths) {
+        last = lengths.last.is_some()
+        triggers = !lengths.triggers.is_empty()
+    }
+    if facts.overlay is .Some(overlay) {
+        let isolated = false
+        for feature in plan.features { isolated = isolated || overlay.features.contains(feature) }
+        if isolated {
+            if listed || triggers || !plan.settle_features.is_empty() || plan.memo_windows.is_some() {
+                fail sweep_failure("an overlay unit settles nothing and sweeps every text up to its maximum length: it takes no --texts=, --triggers=, --settle-features= or --memo-windows=")
+            }
+            return .Overlay
+        }
+    }
+    let features = feature_set(plan.features)
+    let settled = feature_set(plan.settle_features)
+    if features == settled { return .Settlement }
+    if listed || last || triggers {
+        fail sweep_failure("a cosmetic configuration's unit, whose --features= differ from its --settle-features=, is swept whole up to its maximum length: it takes no --texts=, --last= or --triggers=")
+    }
+    let left_out: Vec<str> = []
+    for feature in features { if !settled.contains(feature) { left_out.push(feature.clone()) } }
+    for at in 0..facts.cosmetic.len() { if facts.cosmetic[at].features == features { return .Cosmetic(at) } }
+    for at in 0..facts.cosmetic.len() { if facts.cosmetic[at].features == left_out { return .Cosmetic(at) } }
+    fail sweep_failure("the facts give no cosmetic renames for the features ${std.text.join(plan.features, ",")}")
+}
+
+/// The split-buffer check's shapings of short segments, each kept once. A segment shapes the same wherever it is met, since a [`Shaper`] starts every text afresh.
+priv struct SegmentMemo {
+    /// Where a segment's slots are, by its code points: the first above the count.
+    places: ams_kernel.WordMap<u64>,
+    slots: Vec<SplitSlot>,
+}
+
+/// One unit's sweep. Its methods take the spec's index, which the walk reads and does not hold.
+pub struct Unit {
+    priv facts: Facts,
+    priv kind: UnitKind,
+    priv shaper: Shaper,
+    priv features: Vec<Feature>,
+    priv segments: SegmentMemo,
+    priv walk: ams_kernel.Walk,
+    priv names: Names,
+    /// The alphabet's symbols as the walk reads them.
+    priv alphabet: Vec<ams_kernel.Token>,
+    /// The number of the overlay's label for each symbol.
+    priv labels: Vec<u32>,
+    /// The number of each settled record's name, [`UNNAMED`] until it is asked for.
+    priv named: Vec<u32>,
+    priv space: u32,
+    priv zwnj: u32,
+    /// The namer dot's two glyphs, and the runes it is lowered before.
+    priv dot: u32,
+    priv lowered_dot: u32,
+    priv shorts: ams_kernel.Mask,
+    priv sink: Divergences,
+    // What each text reuses.
+    priv raw: Vec<ams_kernel.Token>,
+    priv formed: Vec<ams_kernel.Token>,
+    priv expected: Vec<u32>,
+    priv shaped: Vec<Glyph>,
+    priv hidden: Vec<bool>,
+    priv split: Vec<SplitSlot>,
+    priv alone: Vec<Glyph>,
+    /// The walk's settles at the last release of its engine's memos, and the texts shaped since the last progress line.
+    priv engine_settles: u64,
+    priv chunk: u64,
+}
+
+/// Opens the font and makes the walk for a unit whose longest text has `horizon` symbols. The facts must be this font's, their alphabet the spec's, and the settlement features ones the spec mentions.
+pub fn Unit.open(index: ams_kernel.Index, move facts: Facts, font: str, plan: UnitPlan, kind: UnitKind, horizon: u64) -> Unit needs { Harfbuzz } fails { SweepError } {
+    let shaper = Shaper.open(font, .MonotoneCharacters)?
+    if shaper.glyph_count.to_u64() != facts.glyphs.len() {
+        fail sweep_failure("$font: the font has ${shaper.glyph_count} glyphs and the facts name ${facts.glyphs.len()}; the facts are another font's")
+    }
+    let alphabet: Vec<ams_kernel.Token> = []
+    for point in facts.alphabet {
+        let token = ams_kernel.symbol_at(index, point.to_i64()) catch { ams_kernel.WalkError { message } => fail sweep_failure("the facts' alphabet: $message") }
+        alphabet.push(token)
+    }
+    let settled: Vec<ams_kernel.Sym> = []
+    for name in plan.settle_features {
+        let .Some(feature) = index.sym_of(name) else { fail sweep_failure("$name is a feature the spec never mentions") }
+        settled.push(feature)
+    }
+    let modes = ams_kernel.PLAIN_MODES
+    modes.simulated = plan.simulated_prospect
+    modes.follower_slots = plan.follower_prefer_slots
+    let walk = ams_kernel.Walk.new(index, settled, modes)
+    walk.with_horizon(horizon)
+    let names = Names.new(facts)
+    let dot = names.expected(facts, ams_kernel.NAMER_DOT_GLYPH)
+    let lowered_dot = names.expected(facts, ams_kernel.NAMER_DOT_LOWERED_GLYPH)
+    let shorts = ams_kernel.NO_BITS
+    for class in index.spec.root.registry.predicate_classes {
+        if index.resolve(class.0) != ams_kernel.SHORTS_CLASS { continue }
+        for member in class.1 { if index.names.code(member) != 0 { shorts.add(index.names.code(member)) } }
+    }
+    let labels: Vec<u32> = []
+    if kind == .Overlay { if facts.overlay is .Some(overlay) { for label in overlay.labels { labels.push(names.expected(facts, label)) } } }
+    let space = names.expected(facts, renamed(facts, kind, "space"))
+    let zwnj = names.expected(facts, renamed(facts, kind, "uni200C"))
+    let features = features_of(plan.features, [])?
+    let sink = Divergences.new(facts.alphabet.len())
+    Unit {
+        facts: move facts, kind, shaper: move shaper, features, segments: SegmentMemo { places: ams_kernel.WordMap.new(0), slots: [] }, walk: move walk, names: move names, alphabet, labels, named: [],
+        space, zwnj, dot, lowered_dot, shorts, sink: move sink, raw: [], formed: [], expected: [], shaped: [], hidden: [], split: [], alone: [], engine_settles: 0, chunk: 0,
+    }
+}
+
+/// A name the walk gives as the unit's cosmetic configuration, if it is one's, renames it.
+priv fn renamed(facts: Facts, kind: UnitKind, name: str) -> str {
+    if kind is .Cosmetic(at) { if facts.cosmetic[at].renames.lookup(name) is .Some(copy) { return copy } }
+    name.clone()
+}
+
+/// The expected name of a namer dot before the token `next`. The font draws it lowered before a letter of the registry's Shorts and nowhere else.
+@inline
+priv fn Unit.dot_before(u: Unit, next: ams_kernel.Token) -> u32 { if next.is_letter() && u.shorts.has(next.code()) { u.lowered_dot } else { u.dot } }
+
+/// The expected name of a settled record: the glyph minted for its cell, or the cell's label where none is.
+@cold
+priv fn Unit.name_record(mut u: Unit, index: ams_kernel.Index, id: u32) -> u32 {
+    let label = ams_kernel.cell_label(index, u.walk.settled(id))
+    let name = renamed(u.facts, u.kind, u.facts.cells.lookup(label) ?? label.clone())
+    let number = u.names.expected(u.facts, name)
+    while u.named.len() <= id.to_u64() { u.named.push(UNNAMED) }
+    u.named[id] = number
+    number
+}
+
+/// Leaves in `split` the slots of the text's segments, each shaped alone.
+priv fn Unit.shape_segments(mut u: Unit) needs { Harfbuzz } fails { SweepError } {
+    u.split.clear()
+    let length = u.sink.text.len()
+    let start: u64 = 0
+    while start < length {
+        let end = start
+        while end < length && !u.facts.splits(u.sink.text[end]) { end += 1 }
+        if end > start { u.shape_segment(start, end)? }
+        start = end + 1
+    }
+}
+
+priv fn Unit.shape_segment(mut u: Unit, start: u64, end: u64) needs { Harfbuzz } fails { SweepError } {
+    let short = end - start <= SEGMENT_MEMO_LENGTH
+    let key: u64 = 0
+    if short {
+        // A code point plus one is above zero and below 2^21.
+        for at in start..end { key = (key << 21) | (u.sink.text[at] + 1).to_u64() }
+        if u.segments.places.get(key) is .Some(place) {
+            let from = place >> 16
+            for at in from..from + (place & 0xFFFF) { u.split.push(u.segments.slots[at]) }
+            return
+        }
+    }
+    let segment: [u32] = u.sink.text[start..end]
+    u.shaper.shape(segment, u.features, mut u.alone)?
+    if short { u.segments.places.put(key, (u.segments.slots.len() << 16) | u.alone.len()) }
+    for slot in u.alone {
+        let kept = SplitSlot { id: slot.id, x_advance: slot.x_advance, x_offset: slot.x_offset, y_offset: slot.y_offset }
+        u.split.push(kept)
+        if short { u.segments.slots.push(kept) }
+    }
+}
+
+/// Shapes the text the sink holds and runs the first two checks on it.
+priv fn Unit.shape_text(mut u: Unit) needs { Harfbuzz } fails { SweepError } {
+    u.sink.result.sequences += 1
+    u.shaper.shape(u.sink.text, u.features, mut u.shaped)?
+    u.sink.result.shaping_runs += 1
+    mark_hidden(u.sink.text, u.shaped, mut u.hidden)
+    let divided = false
+    for point in u.sink.text { divided = divided || u.facts.splits(point) }
+    if divided {
+        u.shape_segments()?
+        check_split_buffer(u.shaped, u.hidden, u.split, u.facts, mut u.sink)
+    }
+    check_glyph_names(u.shaped, u.hidden, u.expected, u.names, u.facts, mut u.sink)
+}
+
+/// Settles, shapes and checks one text, given by its symbols' places in the alphabet. The walk's memos are released first when the text could take them past the limit, and its engine's alone once enough windows have settled since the last release.
+priv fn Unit.sweep_text(mut u: Unit, index: ams_kernel.Index, plan: UnitPlan, positions: [u32]) needs { Harfbuzz, std.sys.Stdio } fails { SweepError } {
+    u.sink.begin(u.facts.alphabet, positions)
+    u.raw.clear()
+    for position in positions { u.raw.push(u.alphabet[position]) }
+    let held = u.walk.memo_windows()
+    if held > 0 && held + positions.len() > (plan.memo_windows ?? std.u64.MAX) {
+        u.walk.release()
+        u.engine_settles = u.walk.settles()
+    } else if u.walk.settles() - u.engine_settles >= ENGINE_WINDOWS {
+        u.walk.release_engine()
+        u.engine_settles = u.walk.settles()
+    }
+    u.walk.walk_text(index, u.raw, mut u.formed) catch { ams_kernel.WalkError { message } => fail sweep_failure(message) }
+    u.expected.clear()
+    for at in 0..u.formed.len() {
+        let id = u.walk.stream[at]
+        let name = if id != 0 {
+            let known = if id.to_u64() < u.named.len() { u.named[id] } else { UNNAMED }
+            if known != UNNAMED { known } else { u.name_record(index, id) }
+        } else if u.formed[at] == ams_kernel.SPACE {
+            u.space
+        } else if u.formed[at] == ams_kernel.ZWNJ {
+            u.zwnj
+        } else {
+            u.dot_before(if at + 1 < u.formed.len() { u.formed[at + 1] } else { ams_kernel.EDGE })
+        }
+        u.expected.push(name)
+    }
+    u.shape_text()?
+    check_heights(u.shaped, u.facts, mut u.sink)
+    if u.facts.anchors is .Some(anchors) { check_join_gaps(u.shaped, anchors, u.facts, mut u.sink) }
+    if u.facts.kern is .Some(kern) { check_break_advances(u.shaped, u.hidden, u.facts.anchors, kern, u.facts, mut u.sink) }
+    u.chunk += 1
+    if u.chunk == TEXT_CHUNK { u.report(plan) }
+}
+
+/// Writes a progress line if the plan asks for them, and begins the next chunk.
+priv fn Unit.report(mut u: Unit, plan: UnitPlan) needs { std.sys.Stdio } {
+    u.chunk = 0
+    if plan.progress { std.sys.Stdio.eprintln("[p] shaped ${u.sink.result.sequences}") }
+}
+
+/// Shapes and checks one of the overlay's texts.
+priv fn Unit.sweep_overlay_text(mut u: Unit, positions: [u32]) needs { Harfbuzz } fails { SweepError } {
+    u.sink.begin(u.facts.alphabet, positions)
+    u.expected.clear()
+    for at in 0..positions.len() {
+        let name = if u.alphabet[positions[at]] == ams_kernel.NAMER_DOT { u.dot_before(if at + 1 < positions.len() { u.alphabet[positions[at + 1]] } else { ams_kernel.EDGE }) } else { u.labels[positions[at]] }
+        u.expected.push(name)
+    }
+    u.shape_text()?
+    check_isolated_positions(u.shaped, u.hidden, u.facts, mut u.sink)
+}
+
+/// Sweeps the unit's texts and answers its result.
+pub fn Unit.sweep(mut u: Unit, index: ams_kernel.Index, plan: UnitPlan, texts: UnitTexts) -> UnitResult needs { Harfbuzz, std.sys.Stdio, std.sys.Process } fails { SweepError } {
+    match texts {
+        .Lengths(lengths) => u.sweep_lengths(index, plan, lengths)?,
+        .List(list) => {
+            for at in 0..list.len() { u.sweep_text(index, plan, list.at(at))? }
+            if u.chunk > 0 { u.report(plan) }
+        },
+    }
+    if plan.cache_stats { for line in u.walk.cache_stats(plan.config) { std.sys.Stdio.eprintln(line) } }
+    std.mem.replace(mut u.sink.result, UnitResult.new())
+}
+
+priv fn Unit.sweep_lengths(mut u: Unit, index: ams_kernel.Index, plan: UnitPlan, lengths: Lengths) needs { Harfbuzz, std.sys.Stdio } fails { SweepError } {
+    let symbols = u.alphabet.len()
+    if !rank_fits(symbols, lengths.max_length) { fail sweep_failure("texts of length ${lengths.max_length} over $symbols symbols are too long to rank") }
+    let last: Option<u32> = .None
+    if lengths.last is .Some(point) {
+        last = place_of(u.facts.alphabet, point)
+        if last.is_none() { fail sweep_failure("${point_text(point)} is not a symbol of the facts' alphabet") }
+    }
+    let wanted: Vec<Vec<bool>> = []
+    for group in lengths.triggers {
+        let flags: Vec<bool> = []
+        for point in u.facts.alphabet { flags.push(group.contains(point)) }
+        wanted.push(move flags)
+    }
+    for length in 1..=lengths.max_length {
+        let texts = LengthTexts.new(symbols, length, last)
+        if u.kind == .Overlay {
+            while texts.advance(wanted) { u.sweep_overlay_text(texts.positions)? }
+            u.report(plan)
+            continue
+        }
+        while texts.advance(wanted) { u.sweep_text(index, plan, texts.positions)? }
+        if u.chunk > 0 { u.report(plan) }
+    }
+}
+
+/// Gives HarfBuzz's memory back.
+pub fn Unit.close(move u: Unit) needs { Harfbuzz } { u.shaper.close() }
+
+/// The command line of `sweep-font`.
+priv struct SweepRequest {
+    spec: str,
+    facts: str,
+    font: str,
+    /// The path of the listed texts, or None for a unit of every text of some lengths.
+    list: Option<str>,
+    lengths: Lengths,
+    unit: UnitPlan,
+    lifeline: Option<str>,
+}
+
+/// A code point as a flag writes it, `U+` and four to six uppercase hexadecimal digits.
+pub fn codepoint_flag(text: str) -> Option<u32> {
+    let .Some(point) = ams_kernel.parse_codepoint(text) else { return .None }
+    if is_scalar(point.to_u64()) { .Some(point.to_u32()) } else { .None }
+}
+
+/// A count above zero as a flag writes it, in digits alone.
+pub fn count_flag(text: str) -> Option<u64> {
+    let count = ams_kernel.parse_count(text) ?? 0
+    if count > 0 { .Some(count) } else { .None }
+}
+
+/// Reads the arguments of `sweep-font`, or answers None for a usage error. Every flag but `--triggers=` is given at most once.
+priv fn plan_sweep(rest: [str]) -> Option<SweepRequest> {
+    let positionals: Vec<str> = []
+    let max_length: Option<u64> = .None
+    let list: Option<str> = .None
+    let last: Option<u32> = .None
+    let features: Option<Vec<str>> = .None
+    let settle_features: Option<Vec<str>> = .None
+    let triggers: Vec<Vec<u32>> = []
+    let memo_windows: Option<u64> = .None
+    let config: Option<str> = .None
+    let candidacy = false
+    let slots_off = false
+    let progress = false
+    let cache_stats = false
+    let lifeline: Option<str> = .None
+    for argument in rest {
+        if flag_value(argument, "--max-length=") is .Some(value) {
+            if max_length.is_some() { return .None }
+            max_length = count_flag(value)
+            if max_length.is_none() { return .None }
+        } else if flag_value(argument, "--texts=") is .Some(value) {
+            if value.is_empty() || list.is_some() { return .None }
+            list = .Some(value.clone())
+        } else if flag_value(argument, "--last=") is .Some(value) {
+            if last.is_some() { return .None }
+            last = codepoint_flag(value)
+            if last.is_none() { return .None }
+        } else if flag_value(argument, "--features=") is .Some(value) {
+            if features.is_some() { return .None }
+            features = name_list(value)
+            if features.is_none() { return .None }
+        } else if flag_value(argument, "--settle-features=") is .Some(value) {
+            if settle_features.is_some() { return .None }
+            settle_features = name_list(value)
+            if settle_features.is_none() { return .None }
+        } else if flag_value(argument, "--triggers=") is .Some(value) {
+            let .Some(names) = name_list(value) else { return .None }
+            let group: Vec<u32> = []
+            for name in names {
+                let .Some(point) = codepoint_flag(name) else { return .None }
+                group.push(point)
+            }
+            triggers.push(move group)
+        } else if flag_value(argument, "--memo-windows=") is .Some(value) {
+            if memo_windows.is_some() { return .None }
+            memo_windows = count_flag(value)
+            if memo_windows.is_none() { return .None }
+        } else if flag_value(argument, "--config=") is .Some(value) {
+            if value.is_empty() || config.is_some() { return .None }
+            config = .Some(value.clone())
+        } else if argument == "--candidacy-prospect" && !candidacy {
+            candidacy = true
+        } else if argument == "--follower-prefer-slots-off" && !slots_off {
+            slots_off = true
+        } else if argument == "--progress" && !progress {
+            progress = true
+        } else if argument == "--cache-stats" && !cache_stats {
+            cache_stats = true
+        } else if flag_value(argument, "--lifeline=") is .Some(value) {
+            if value.is_empty() || lifeline.is_some() { return .None }
+            lifeline = .Some(value.clone())
+        } else if argument.starts_with("--") {
+            return .None
+        } else {
+            positionals.push(argument.clone())
+        }
+    }
+    if positionals.len() != 3 || max_length.is_some() == list.is_some() { return .None }
+    if list.is_some() && (last.is_some() || !triggers.is_empty()) { return .None }
+    .Some(SweepRequest {
+        spec: positionals[0].clone(), facts: positionals[1].clone(), font: positionals[2].clone(), list, lengths: Lengths { max_length: max_length ?? 0, last, triggers: move triggers },
+        unit: UnitPlan { config: config ?? "default", features: features ?? [], settle_features: settle_features ?? [], memo_windows, simulated_prospect: !candidacy, follower_prefer_slots: !slots_off, progress, cache_stats },
+        lifeline,
+    })
+}
+
+priv fn read_sweep_index(path: str) -> ams_kernel.Index needs { std.sys.Host } fails { SweepError } {
+    let text = read_text_input(path)?
+    let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
+    ams_kernel.Index.new(move spec)
+}
+
+/// Reads a facts file, or standard input for `-`.
+pub fn read_sweep_facts(path: str) -> Facts needs { std.sys.Host } fails { SweepError } {
+    let text = read_text_input(path)?
+    read_facts(text) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+}
+
+/// Runs `sweep-font`: sweeps one unit and writes its result. Answers None for a usage error. A closed lifeline ends the run with nothing written.
+pub fn sweep_font(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } fails { SweepError } {
+    let .Some(request) = plan_sweep(rest) else { return .None }
+    let life = Lifeline.open(request.lifeline, StopWords { command: "sweep-font", before: "nothing written", after: "nothing written" })?
+    defer life.close()
+    scope {
+        let watcher = fork { life.keep_watch() }
+        defer std.tasks.Task.cancel(move watcher)
+        life.wait_for_watch()
+        sweep_unit(request)?
+    }
+    .Some(0)
+}
+
+priv fn sweep_unit(request: SweepRequest) needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let index = read_sweep_index(request.spec)?
+    let facts = read_sweep_facts(request.facts)?
+    let texts = if request.list is .Some(path) {
+        let listed = read_text_input(path)?
+        let list = read_text_list(listed, facts.alphabet) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+        UnitTexts.List(move list)
+    } else {
+        UnitTexts.Lengths(request.lengths.clone())
+    }
+    let kind = facts.kind_of(request.unit, texts)?
+    let unit = Unit.open(index, move facts, request.font, request.unit, kind, texts.horizon())?
+    let result = unit.sweep(index, request.unit, texts)?
+    unit.close()
+    write_answer("${result.json(request.unit.config)}\n")?
+}

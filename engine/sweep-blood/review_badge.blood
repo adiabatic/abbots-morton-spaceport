@@ -1,0 +1,108 @@
+// A unit's configuration badge: how the review app says under which configurations a unit's change shows. A unit under every configuration of the corpus has none. Otherwise the badge is the smallest conjunction of feature constraints that selects exactly its configurations, such as `only when ss03 is on and ss05 is off`, or, where at most three constraints do not pin them, the list of them.
+namespace ams_sweep
+
+/// The most constraints a badge's gate holds.
+priv const GATE_CONSTRAINTS: u64 = 3
+
+/// One constraint of a gate.
+@derive(Eq)
+pub struct GateClause {
+    pub feature: str,
+    pub on: bool,
+}
+
+/// A badge: its gate, empty where it has none, and its note, none for a unit under every configuration.
+@derive(Eq)
+pub struct ConfigBadge {
+    pub gate: Vec<GateClause>,
+    pub note: Option<str>,
+}
+
+/// Every `size`-subset of `0..count`, in the order of `itertools.combinations`, each as the mask of its members with the first at the lowest bit.
+priv fn subsets(count: u64, size: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if size > count { return out }
+    let chosen: Vec<u64> = Vec.with_capacity(size)
+    for at in 0..size { chosen.push(at) }
+    loop {
+        let mask: u64 = 0
+        for member in chosen { mask = mask | 1 << member }
+        out.push(mask)
+        let at = size
+        while at > 0 && chosen[at - 1] == at - 1 + count - size { at -= 1 }
+        if at == 0 { return out }
+        chosen[at - 1] += 1
+        for next in at..size { chosen[next] = chosen[next - 1] + 1 }
+    }
+}
+
+/// A clause's words, as the first of its gate or a later one.
+pub fn GateClause.text(clause: GateClause, first: bool) -> str { "${if first { "only when" } else { "and" }} ${clause.feature} is ${clause.state()}" }
+
+pub fn GateClause.state(clause: GateClause) -> str { if clause.on { "on" } else { "off" } }
+
+/// The badge of a unit under some of the configurations of the corpus. Of the gates with the fewest constraints, the one with the most features on is taken, and then the first in the order of the features' tags.
+pub fn config_badge(configs: [str], universe: [str]) -> ConfigBadge {
+    let all = true
+    for config in universe { all = all && is_one_of(config, configs) }
+    if all { return ConfigBadge { gate: [], note: .None } }
+    // A configuration outside the corpus's is selected by no gate.
+    let pinned = true
+    for config in configs { pinned = pinned && is_one_of(config, universe) }
+    let tags: Vec<str> = []
+    for config in universe { if config != "default" { for tag in config.split("+") { if !tags.contains(tag) { tags.push(tag.clone()) } } } }
+    tags.sort()
+    // Each configuration's features, as the mask of their places among the tags.
+    let features: Vec<u64> = []
+    for config in universe {
+        let mask: u64 = 0
+        if config != "default" { for tag in config.split("+") { for at in 0..tags.len() { if tags[at] == tag { mask = mask | 1 << at } } } }
+        features.push(mask)
+    }
+    if pinned {
+        for size in 1..=std.num.min(GATE_CONSTRAINTS, tags.len()) {
+            let named = subsets(tags.len(), size)
+            for off_count in 0..=size {
+                let states = subsets(size, size - off_count)
+                for wanted in named { for state in states { if gate_selects(wanted, state, configs, universe, features) { return badge_of(wanted, state, tags) } } }
+            }
+        }
+    }
+    ConfigBadge { gate: [], note: .Some("only under: ${std.text.join(configs.to_vec(), ", ")}") }
+}
+
+/// The features that a gate wants on: of the members of `named`, in ascending order, those whose places `state` holds.
+priv fn wanted_on(named: u64, state: u64) -> u64 {
+    let out: u64 = 0
+    let place: u64 = 0
+    for at in 0..64 {
+        if named >> at & 1 == 0 { continue }
+        if state >> place & 1 == 1 { out = out | 1 << at }
+        place += 1
+    }
+    out
+}
+
+/// Whether a gate over the features of `named` selects exactly the unit's configurations.
+priv fn gate_selects(named: u64, state: u64, configs: [str], universe: [str], features: [u64]) -> bool {
+    let on = wanted_on(named, state)
+    for at in 0..universe.len() { if (features[at] & named == on) != is_one_of(universe[at], configs) { return false } }
+    true
+}
+
+/// The badge of a gate, its features that are on before those that are off.
+priv fn badge_of(named: u64, state: u64, tags: [str]) -> ConfigBadge {
+    let on = wanted_on(named, state)
+    let gate: Vec<GateClause> = []
+    let note: str = ""
+    for wanted in [true, false] {
+        for at in 0..tags.len() {
+            if named >> at & 1 == 0 || (on >> at & 1 == 1) != wanted { continue }
+            let clause = GateClause { feature: tags[at].clone(), on: wanted }
+            if !gate.is_empty() { note.push(" ") }
+            note.push(clause.text(gate.is_empty()))
+            gate.push(move clause)
+        }
+    }
+    ConfigBadge { gate, note: .Some(note) }
+}

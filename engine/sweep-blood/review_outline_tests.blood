@@ -1,0 +1,47 @@
+// What the review corpus takes from a charstring, and what it refuses.
+namespace ams_sweep
+
+/// The one glyph's outline, a letter for each command and its points, or the refusal.
+priv fn outline_text(charstring: str) -> str {
+    let f = drawn_font(charstring, ["8BEF050B"], ["EF8B050B"]) catch { FontFault { message } => { return message.clone() } }
+    let read = try read_outlines(f, [".notdef", "drawn"])
+    match read {
+        .Ok(found) => {
+            let points: Vec<i32> = []
+            for value in found.glyph_points(1) { points.push(value << 16) }
+            drawing_text(GlyphDrawing { ops: found.glyph_ops(1).to_vec(), points })
+        },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "every command is recorded as it is drawn" {
+    let shapes: Vec<(str, str)> = [
+        ("BD8B15 EF8B058BEF05278B058B2705 0E", "M50,0 L150,0 L150,100 L50,100 L50,0 Z"),
+        ("EFEF15 BD8B158BBD05 0E", "M100,100 Z M150,100 L150,150 Z"),
+        ("8B8B15 EF8B058B8B058BEF05 0E", "M0,0 L100,0 L100,0 L100,100 Z"),
+        ("EF8B058BEF05 0E", "M0,0 L100,0 L100,100 Z"),
+        ("959F01A9B30313C0 8B8B15BD8B0513808BBD05 0E", "M0,0 L50,0 L50,50 Z"),
+        ("8B8B15 200A201D 0E", "M0,0 L100,0 L100,100 Z"),
+        ("0E", ""),
+    ]
+    for shape in shapes { assert outline_text(shape.0) == shape.1 }
+}
+
+test "what fontTools might read otherwise is refused" {
+    let refusals: Vec<(str, str)> = [
+        ("8B8B15 FF00320000 8B05 0E", "a fixed-point operand"),
+        ("8B8B15 9595959595959595959595BD 0C23 0E", "the operator 12 35"),
+        ("8B8BCCCD 0E", "an accented character (`seac`)"),
+        ("8B8B15 8B10 0E", "the operator 16"),
+        ("0A", "a subroutine call with no index"),
+        ("210A 0E", "a call of a subroutine the font lacks"),
+    ]
+    for refusal in refusals { assert outline_text(refusal.0) == "glyph drawn: its charstring holds ${refusal.1}, which the font compile does not write and the review corpus does not read" }
+    for cut in ["8B8B15 1C00", "959F01 13", "8B0C"] { assert outline_text(cut) == "glyph drawn: its charstring ends inside an operand or a hint mask" }
+}
+
+test "a subroutine that calls itself is refused" {
+    let f = drawn_font("200A 0E", [], ["200A 0B"])?
+    assert refusal_of(try read_outlines(f, [".notdef", "drawn"])) == "glyph drawn: its charstring holds subroutine calls nested too deep, which the font compile does not write and the review corpus does not read"
+}

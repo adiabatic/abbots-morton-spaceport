@@ -1,0 +1,158 @@
+// The few Python values that the review corpus sorts by and hashes the `repr` of. A value is held as bytes that compare as it does.
+namespace ams_sweep
+
+// The tags of a `Py`, in the order in which it places two values of different types.
+priv const PY_END: u8 = 0
+priv const PY_NONE: u8 = 1
+priv const PY_INT: u8 = 2
+priv const PY_TEXT: u8 = 3
+priv const PY_TUPLE: u8 = 4
+
+/// A Python value whose `repr` is hashed or sorted on: `None`, an integer, a string, or a tuple of such values. It is built by adding one value, or a tuple's items between [`Py.begin`] and [`Py.end`].
+///
+/// Two values compare as Python compares them: integers by value, strings by code point, tuples item by item with a shorter prefix first. Where Python refuses to compare, `None` comes first, then integers, strings and tuples.
+// The bytes of a value compare as the value does: an integer's eight, highest first with the sign turned over, and a string's own with each zero byte followed by 0xFF, up to a zero byte that no 0xFF follows. A tuple ends with a byte below every tag.
+@derive(Eq, Hash)
+pub struct Py {
+    priv bytes: Vec<u8>,
+}
+
+pub fn Py.new() -> Py { Py { bytes: [] } }
+
+pub fn Py.clear(mut py: Py) { py.bytes.clear() }
+
+pub fn Py.none(mut py: Py) { py.bytes.push(PY_NONE) }
+
+pub fn Py.int(mut py: Py, value: i64) {
+    py.bytes.push(PY_INT)
+    let bits = value.cast_unsigned() ^ 1 << 63
+    for at in 0..8 { py.bytes.push((bits >> (56 - at * 8) & 0xFF).to_u8()) }
+}
+
+pub fn Py.text(mut py: Py, text: str) {
+    py.bytes.push(PY_TEXT)
+    let bytes: [u8] = text
+    for b in bytes {
+        py.bytes.push(b)
+        if b == 0 { py.bytes.push(0xFF) }
+    }
+    py.bytes.push(PY_END)
+}
+
+/// Adds a string, or `None` for none.
+pub fn Py.opt_text(mut py: Py, text: Option<str>) { if text is .Some(held) { py.text(held) } else { py.none() } }
+
+/// Starts a tuple.
+pub fn Py.begin(mut py: Py) { py.bytes.push(PY_TUPLE) }
+
+/// Ends the tuple started last.
+pub fn Py.end(mut py: Py) { py.bytes.push(PY_END) }
+
+/// Adds a copy of another value.
+pub fn Py.value(mut py: Py, other: Py) { py.bytes.push_bytes(other.bytes) }
+
+pub fn Py.compare(left: Py, right: Py) -> Ordering { left.bytes.view_of().cmp(right.bytes.view_of()) }
+
+/// The integer at `at`, just past its tag.
+priv fn Py.int_at(py: Py, at: u64) -> i64 { (std.bytes.load_u64_be(py.bytes, at) ^ 1 << 63).cast_signed() }
+
+/// The string at `at`, just past its tag. It moves `at` past the string.
+priv fn Py.text_at(py: Py, mut at: u64) -> str {
+    let out: Vec<u8> = []
+    loop {
+        let b = py.bytes[at]
+        at += 1
+        if b == 0 {
+            if at >= py.bytes.len() || py.bytes[at] != 0xFF { break }
+            at += 1
+        }
+        out.push(b)
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Appends `repr(value)`. A string with a character past U+00FF is refused, since what Python writes for those rests on its Unicode tables.
+pub fn Py.push_repr(py: Py, mut out: str) fails { SweepError } {
+    let at: u64 = 0
+    py.push_repr_at(mut at, mut out)?
+}
+
+priv fn Py.push_repr_at(py: Py, mut at: u64, mut out: str) fails { SweepError } {
+    let tag = py.bytes[at]
+    at += 1
+    match tag {
+        PY_NONE => out.push("None"),
+        PY_INT => {
+            std.text.push_i64(mut out, py.int_at(at))
+            at += 8
+        }
+        PY_TEXT => push_py_repr(mut out, py.text_at(mut at))?,
+        _ => {
+            out.push("(")
+            let count: u64 = 0
+            while py.bytes[at] != PY_END {
+                if count > 0 { out.push(", ") }
+                py.push_repr_at(mut at, mut out)?
+                count += 1
+            }
+            at += 1
+            out.push(if count == 1 { ",)" } else { ")" })
+        }
+    }
+}
+
+/// `repr(value)`.
+pub fn Py.repr(py: Py) -> str fails { SweepError } {
+    let out: str = ""
+    py.push_repr(mut out)?
+    out
+}
+
+/// Appends a string's `repr`, refusing what [`Py.push_repr`] refuses.
+pub fn push_py_repr(mut out: str, text: str) fails { SweepError } {
+    for c in text.chars() {
+        if c <= 0xFF { continue }
+        fail sweep_failure("${ams_kernel.debug_str(text)} holds U+${std.text.fmt_hex_u64_upper(c.to_u64(), 4)}, past U+00FF, whose Python `repr` the review corpus does not reproduce")
+    }
+    push_repr(mut out, text)
+}
+
+/// Writes a value as `json.dumps` does: `None` as null and a tuple as a list.
+pub fn JsonPen.py(mut pen: JsonPen, py: Py) {
+    let at: u64 = 0
+    while at < py.bytes.len() {
+        let tag = py.bytes[at]
+        at += 1
+        match tag {
+            PY_END => pen.end_list(),
+            PY_NONE => pen.null(),
+            PY_INT => {
+                pen.int(py.int_at(at))
+                at += 8
+            }
+            PY_TEXT => pen.text(py.text_at(mut at)),
+            _ => pen.begin_list(),
+        }
+    }
+}
+
+/// Adds a value as `json.loads` reads it back from [`JsonPen.py`]'s text.
+pub fn JsonDoc.add_py(mut doc: JsonDoc, py: Py) -> u32 {
+    let node = doc.nodes.len().to_u32()
+    let at: u64 = 0
+    while at < py.bytes.len() {
+        let tag = py.bytes[at]
+        at += 1
+        match tag {
+            PY_END => doc.end_list(),
+            PY_NONE => { let _ = doc.add_null() },
+            PY_INT => {
+                let _ = doc.add_int(py.int_at(at))
+                at += 8
+            }
+            PY_TEXT => { let _ = doc.add_text(py.text_at(mut at)) },
+            _ => { let _ = doc.begin_list() },
+        }
+    }
+    node
+}

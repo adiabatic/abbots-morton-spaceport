@@ -1,0 +1,62 @@
+namespace ams_sweep
+
+/// How units stand in a store that holds these verdicts, one for each unit from `u-1` on, an empty one for a unit with none.
+priv fn standing_of(verdicts: [str]) -> AcceptStanding fails { StoreRefusal } {
+    let human: Vec<str> = []
+    let records: Vec<str> = []
+    for at in 0..verdicts.len() {
+        human.push("u-${at + 1}")
+        if !verdicts[at].is_empty() { records.push(r#"{"unit": "u-N", "verdict": "V", "note": "", "at": "1"}"#.replace("N", "${at + 1}").replace("V", verdicts[at])) }
+    }
+    let text = r#"{"format": "ams-review-verdicts/1", "manifest_generated_at": "S", "exported_at": "S", "verdicts": [RECORDS]}"#.replace("RECORDS", std.text.join(records, ", "))
+    stand(parse_store(std.bytes.of_str(text), "the store")?, human, .None)
+}
+
+test "the verdicts that stand open and the units without one refuse an accept" {
+    let refused = standing_of(["", "skip", "reject", "reject", "approve"])?
+    assert standing_refusal(refused) == .Some("of the corpus's 5 human units, 1 blank, 1 skip, 2 reject: verdict every unit, approving, finding either fine or calling identical, before the accept, or fix what was rejected and run `make artifact-cycle` first")
+    assert unaccepted_count(standing_of(["", "neither", "approve"])?) == 2
+}
+
+test "a store whose every human unit is accepted refuses nothing" {
+    assert standing_refusal(standing_of(["approve", "identical", "either"])?) == .None
+    assert standing_refusal(standing_of([])?) == .None
+}
+
+/// A snapshot whose record is `record`.
+priv fn snapshot_of(record: str) -> Snapshot fails { ams_kernel.JsonError } { Snapshot { directory: "/h/444444444444", record: ams_kernel.parse_json(record)? } }
+
+test "the pointer names the snapshot, on lines of two spaces" {
+    let taken = snapshot_of(r#"{"format": "ams-review-snapshot/6", "digest": "4444", "taken_at": "2026-12-13T04:37:05Z", "python": null}"#)?
+    assert pointer_text(taken) == """
+        {
+          "format": "ams-review-snapshot-pointer/1",
+          "snapshot_format": "ams-review-snapshot/6",
+          "digest": "4444",
+          "taken_at": "2026-12-13T04:37:05Z",
+          "python": null
+        }
+
+        """
+}
+
+/// What a staged snapshot with this font and these tables is refused for, where the build was checked to have the font `f` and the tables `t`, or an empty text.
+priv fn staged_refusal(font: str, tables: str, retake: bool) -> str fails { ams_kernel.JsonError } {
+    let staged = snapshot_of(r#"{"files": {"Senior-Regular.otf": {"sha256": FONT}}, "tables_stamp": TABLES}"#.replace("FONT", font).replace("TABLES", tables))?
+    let checked = try check_staged(BuildMark { font: .Some("f"), tables: .Some("t") }, staged, retake)
+    if checked is .Err(error) { error.message.clone() } else { "" }
+}
+
+test "a staged snapshot of another build than the one checked is refused" {
+    assert staged_refusal(r#""f""#, r#""t""#, false)?.is_empty()
+    assert staged_refusal(r#""g""#, r#""t""#, false)?.starts_with("the build changed while the accept ran: its font is not what the corpus shows")
+    assert staged_refusal(r#""f""#, "null", false)?.starts_with("the build changed while the accept ran: its tables are not")
+    assert staged_refusal(r#""g""#, r#""u""#, true)?.starts_with("the build changed while the retake ran: its font and its tables are not what was checked")
+}
+
+test "a font or tables of which nothing is known are never the ones that were staged" {
+    let no_font = snapshot_of(r#"{"tables_stamp": "t"}"#)?
+    assert (try check_staged(BuildMark { font: .None, tables: .Some("t") }, no_font, false)).is_err()
+    let no_tables = snapshot_of(r#"{"files": {"Senior-Regular.otf": {"sha256": "f"}}}"#)?
+    assert (try check_staged(BuildMark { font: .Some("f"), tables: .None }, no_tables, false)).is_err()
+}

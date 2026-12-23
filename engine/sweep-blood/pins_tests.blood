@@ -1,0 +1,79 @@
+// The pins of a page: their runs, features and lines, and the pages refused for a pin that would go unread.
+namespace ams_sweep
+
+/// The runs of the one pin that holds some markup inside a span of the stylistic set 10.
+priv fn runs_text(inner: str) -> str {
+    let pins = collect_pins("page.html", "<span data-expect=\"x\"><span data-stylistic-set=\"10\">$inner</span></span>") catch { SweepError { message } => { return message.clone() } }
+    let out: str = "${pins.len()}:"
+    for run in pins[0].runs { out.push(" ${run.font.name()} ${run.text} ${std.text.join(run.features, "+")}") }
+    out
+}
+
+/// The text of each pin of a page, or the refusal.
+priv fn pin_texts(html: str) -> str {
+    let pins = collect_pins("page.html", html.clone()) catch { SweepError { message } => { return message.clone() } }
+    let out: Vec<str> = []
+    for pin in pins { out.push(pin.text.clone()) }
+    std.text.join(out, ",")
+}
+
+test "a nested run keeps the stylistic sets of the elements open around it" {
+    assert runs_text("A<span class=\"force-junior\">B</span>C") == "1: senior A ss10 junior B ss10 senior C ss10"
+    assert runs_text("A<span data-stylistic-set=\"02\">B</span>C") == "1: senior A ss10 senior B ss10+ss02 senior C ss10"
+    assert runs_text("A<span class=\"force-junior\" data-stylistic-set=\"02\">B</span>C") == "1: senior A ss10 junior B ss10+ss02 senior C ss10"
+}
+
+test "a pin carries its line, its pending reason and its own stylistic set, and an empty expect is no pin" {
+    let pins = collect_pins("page.html", "\n<td data-expect=\"·May | ·Tea\" data-stylistic-set=\"03\" data-expect-pending=\"why\">\u{e665}\u{e652}</td><dd data-expect=\"\">x</dd>")?
+    assert pins.len() == 1 && pins[0].source() == "page.html:2" && pins[0].features == ["ss03"]
+    assert pins[0].pending is .Some(reason) && reason == "why"
+    let runs = pins[0].runs_with_tokens(Grammar.embedded()?)?
+    assert runs.len() == 1 && runs[0].run.features == ["ss03"] && runs[0].connections == [Connection.Break]
+    assert runs[0].tokens.len() == 2 && runs[0].tokens[0].base == "qsMay" && runs[0].tokens[1].base == "qsTea"
+}
+
+test "each run takes its own tokens and the connections between them, and a token across two runs is refused" {
+    let grammar = Grammar.embedded()?
+    let split = collect_pins("page.html", "<span data-expect=\"·Pea ~x~ ·Tea | ·Day\">\u{e650}\u{e652}<span class=\"force-junior\">\u{e653}</span></span>")?
+    let runs = split[0].runs_with_tokens(grammar)?
+    assert runs.len() == 2 && runs[0].tokens.len() == 2 && runs[0].connections == [Connection.Height { y: 5 }]
+    assert runs[1].tokens.len() == 1 && runs[1].connections.is_empty() && runs[1].run.font == .Junior
+    let across = collect_pins("page.html", "<span data-expect=\"·Day+Utter\">\u{e653}<span class=\"force-junior\">\u{e67a}</span></span>")?
+    let refused = try across[0].runs_with_tokens(grammar)
+    assert refusal_of(refused).contains("straddles run boundary at char 1")
+}
+
+test "a pin that would go unread refuses the page at the line of its element" {
+    let known = "is not one a pin has: data-expect, data-expect-noncanonically and data-expect-pending are"
+    let pages: Vec<(str, str)> = [
+        ("\n<td data-expect=\"·Pea\">\n<span>a</td><td data-expect=\"·Tea\">b</td>", "2: the pin holds a <span> that is not closed before </td>"),
+        ("<p>\n<span data-expect=\"·Pea\">a</p>\n<span data-expect=\"·Tea\">b</span>", "2: the pin's <span> is not closed before </p>"),
+        ("<tr><td data-expect=\"·Pea\">a<td data-expect=\"·Tea\">b</td></tr>", "1: the pin's <td> is not closed before </tr>"),
+        ("<span data-expect=\"·Pea\">a", "1: the pin's <span> is not closed before the page ends"),
+        ("<p>\n<b data-expect=\"·Pea\">a</b></p>", "2: data-expect on a <b>, where no pin is read; put it on a <td>, <span> or <dd>"),
+        ("<p data-expect-pending=\"why\">a</p>", "1: data-expect-pending on a <p>, where no pin is read; put it on a <td>, <span> or <dd>"),
+        ("<span data-expects=\"·Pea\">a</span>&bogus;", "1: the attribute data-expects $known"),
+        ("<span data-expect=\"·Pea\">a<i data-expect-pendin=\"why\"></i></span>", "1: the attribute data-expect-pendin $known"),
+        ("<p>\n<span data-expect=\"·Pea\">&bogus;</span>", "2: a character reference this scanner does not read: &bogus;"),
+    ]
+    for page in pages { assert pin_texts(page.0) == "page.html:${page.1}" }
+}
+
+test "a pin may hold other elements, those with no end tag among them" {
+    assert pin_texts("<td data-expect=\"·Pea\"><b>a</b><br>b<br/></td><td data-expect=\"·Tea\">c</td>") == "ab,c"
+    for tag in ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"] { assert pin_texts("<td data-expect=\"·Pea\">a<$tag>b</td><td data-expect=\"·Tea\">c</td>") == "ab,c" }
+}
+
+test "pins read from a file keep their lines whatever its line endings" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-pins")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text("${dir.path()}/page.html", "<!doctype html>\r\n<!-- <span data-expect=\"·Tea\">x</span> -->\r<span data-expect=\"·Pea\">a</span>\r\n<p>\n<span data-expect='·May' data-stylistic-set=\"03\">c\r\nd<br/></span>\n</p>")?
+        let pins = read_pins(dir.path(), ["page.html"])?
+        assert pins.len() == 2
+        assert pins[0].line == 3 && pins[0].expect == "·Pea" && pins[0].text == "a" && pins[0].features.is_empty()
+        assert pins[1].line == 5 && pins[1].expect == "·May" && pins[1].text == "c\nd" && pins[1].features == ["ss03"]
+        let absent = try read_pins(dir.path(), ["absent.html"])
+        assert refusal_of(absent).contains("absent.html")
+    }
+}

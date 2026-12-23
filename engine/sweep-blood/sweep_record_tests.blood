@@ -1,0 +1,67 @@
+namespace ams_sweep
+
+priv fn sweep_key(context: u64) -> Option<SweepKey> { .Some(SweepKey { snapshot: "s", tables: "t", font: "f", context, method: "window-diff/2" }) }
+
+/// Writes a record whose key has this context, as JSON, and this method.
+priv fn write_record(path: str, context: str, method: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = "{\"format\": \"$SWEEP_RECORD_FORMAT\", \"key\": {\"snapshot\": \"s\", \"tables\": \"t\", \"font\": \"f\", \"ordinary_context\": $context, \"method\": \"$method\"}, \"configs\": {\"ss03\": [], \"default\": [\"E650:e652\", \"20\"]}"
+    out.push_scalar('}')
+    std.sys.write_text(path, out)?
+}
+
+test "a sweep record counts for its own inputs alone" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-record")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/record.json"
+        assert SweepRecord.applicable(.Some(path.clone()), sweep_key(2))?.is_none()
+        write_record(path, "2", "window-diff/2")?
+        let .Some(record) = SweepRecord.applicable(.Some(path.clone()), sweep_key(2))? else { fail sweep_failure("the record does not count") }
+        assert record.count() == 2 && record.found_under("ss03").is_empty() && record.found_under("ss07").is_empty()
+        assert record.text(record.found_under("default")[0]) == [0xE650, 0xE652]
+        assert sweep_component(.Some(record))? == ams_kernel.sha256_hex(r#"{"configs":{"default":["E650:e652","20"],"ss03":[]},"key":{"font":"f","method":"window-diff/2","ordinary_context":2,"snapshot":"s","tables":"t"}}"#)
+        assert SweepRecord.applicable(.Some(path.clone()), sweep_key(3))?.is_none() && SweepRecord.applicable(.Some(path.clone()), .None)?.is_none()
+        write_record(path, "2.0", "window-diff/1")?
+        assert SweepRecord.applicable(.Some(path.clone()), sweep_key(2))?.is_none()
+        write_record(path, "3", "window-diff/2")?
+        assert SweepRecord.applicable(.Some(path.clone()), sweep_key(2))?.is_none()
+    }
+}
+
+test "a context that is a float or a boolean is refused where the record counts otherwise" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-record")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/record.json"
+        for (context, wanted) in [("2.0", 2u64), ("true", 1)] {
+            write_record(path, context, "window-diff/2")?
+            let refused = try SweepRecord.applicable(.Some(path.clone()), sweep_key(wanted))
+            assert refused is .Err(error) && error.message.starts_with("$path: the key's ordinary_context is $context, which")
+        }
+    }
+}
+
+test "a file that is no record counts for nothing" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-record")?
+        defer scratch.close()?
+        let path = "${scratch.path()}/record.json"
+        write_record(path, "2", "window-diff/2")?
+        let whole = std.sys.Fs.read_text(path)?
+        for (from, to) in [("sweep/2", "sweep/1"), ("E650:e652", "E650:"), ("\"20\"", "\"0000020\""), ("\"20\"", "\"D800\""), ("\"20\"", "32"), ("\"ss03\": []", "\"ss03\": 1"), ("\"font\": \"f\", ", ""), ("\"configs\": ", "")] {
+            assert whole.contains(from)
+            std.sys.write_text(path, whole.replace(from, to))?
+            assert SweepRecord.applicable(.Some(path.clone()), sweep_key(2))?.is_none()
+        }
+    }
+}
+
+test "a record's values are written compact with sorted keys, and a float is refused" {
+    let doc = ams_kernel.parse_json(r#"{"b":[1,"·"],"a":{"d":null,"c":true}}"#)?
+    let out: str = ""
+    push_sorted_json(mut out, doc, doc.root)?
+    assert out == r#"{"a":{"c":true,"d":null},"b":[1,"\u00b7"]}"#
+    let float = ams_kernel.parse_json("[2.5]")?
+    let refused = try push_sorted_json(mut out, float, float.root)
+    assert refused is .Err(error) && error.message == "the accept sweep's record holds the number 2.5, which it never writes"
+}

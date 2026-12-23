@@ -1,0 +1,69 @@
+// The arguments of `check-inventory`, the slots an inventory's texts expect, and the words of a text that differs.
+namespace ams_sweep
+
+test "a line names its font, its inventory, its copies and its overlay" {
+    assert plan_inventory(["Senior.otf", "kern-inventory.json", "--copies=copies.json", "--overlay=ss10,ss11"]) == .Some(InventoryPlan { font: "Senior.otf", inventory: "kern-inventory.json", copies: .Some("copies.json"), overlay: ["ss10", "ss11"] })
+    assert plan_inventory(["a", "b"]) == .Some(InventoryPlan { font: "a", inventory: "b", copies: .None, overlay: [] })
+    for stray in ["--copies=", "--overlay=", "--overlay=ss10,", "--help", "c"] { assert plan_inventory(["a", "b", stray.clone()]).is_none() }
+    assert plan_inventory(["a", "b", "--copies=a", "--copies=b"]).is_none() && plan_inventory(["a", "b", "--overlay=a", "--overlay=b"]).is_none()
+}
+
+/// An inventory of two letters, whose texts are given as JSON.
+priv fn inventory_of(texts: str) -> Inventory fails { SweepError } {
+    let close = "}"
+    let doc = ams_kernel.parse_json("{\"configs\":[\"default\",\"ss10\"],\"runes\":[{\"name\":\"qsTea\"},{\"name\":\"qsIt\"}],\"glyphs\":[{\"name\":\"qsTea.full\",\"rune\":0},{\"name\":\"qsIt\",\"rune\":1}],\"texts\":[$texts]$close") catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
+    let copies: Map<str, str> = Map.new()
+    copies.insert("qsTea", "qsTea.ss10")
+    Inventory.read(move doc, copies, ["ss10"])?
+}
+
+priv const INVENTORY_NAMES: [str; 5] = ["qsTea.full", "space", "uni200C", "qsIt", "qsTea.ss10"]
+
+priv const ZWNJ_TEXT: str = r#"{"cp":[58962,8204,58992],"config":0,"glyphs":[0,1],"x":[0,2],"zwnj":[0],"notation":"·Tea | ◊ZWNJ | ·It"}"#
+
+/// The problem of a text whose slots are given as glyphs and positions.
+priv fn problem_of(v: Inventory, number: u64, slots: [(u32, i64, i64)]) -> Option<str> {
+    let names: Vec<str> = []
+    for name in INVENTORY_NAMES { names.push(name.clone()) }
+    let set: Vec<SetSlot> = []
+    for slot in slots { set.push(SetSlot { glyph: slot.0, x: slot.1, y: slot.2 }) }
+    v.problem(number, set, names)
+}
+
+test "a text set as expected is no problem, with a ZWNJ as either of its glyphs" {
+    let v = inventory_of(ZWNJ_TEXT)?
+    assert v.codepoints == [0xE652, 0x200C, 0xE670]
+    assert problem_of(v, 0, [(0, 0, 0), (1, 100, 0), (3, 100, 0)]).is_none()
+    assert problem_of(v, 0, [(0, 0, 0), (2, 100, 0), (3, 100, 0)]).is_none()
+}
+
+test "a text set otherwise is named with both lists, its positions floored to pixels" {
+    let v = inventory_of(ZWNJ_TEXT)?
+    assert problem_of(v, 0, [(0, 0, 0), (1, 100, 0), (3, 149, 0)]) is .Some(moved) && moved == "texts[0] ·Tea | ◊ZWNJ | ·It under default: HarfBuzz gives [('qsTea.full', 0), ('space', 2), ('qsIt', 2)], the inventory [(['qsTea.full'], 0), (['space', 'uni200C'], 2), (['qsIt'], 2)]"
+    assert problem_of(v, 0, [(0, -1, 0), (1, 100, 0), (3, 100, 0)]) is .Some(left) && left.contains("HarfBuzz gives [('qsTea.full', -1), ")
+    assert problem_of(v, 0, [(0, 0, 0), (1, 100, 0), (4, 100, 0)]).is_some()
+    assert problem_of(v, 0, [(0, 0, 0), (1, 100, 50), (3, 100, 0)]).is_some()
+    assert problem_of(v, 0, [(0, 0, 0), (3, 100, 0)]).is_some()
+    assert problem_of(v, 0, [(0, 0, 0), (1, 100, 0), (3, 100, 0), (3, 150, 0)]).is_some()
+}
+
+test "a position no pixel count reaches is a problem" {
+    for far in ["-9223372036854775808", "9223372036854775807"] {
+        let close = "}"
+        let v = inventory_of("{\"cp\":[58962],\"config\":0,\"glyphs\":[0],\"x\":[$far],\"zwnj\":[],\"notation\":\"n\"$close")?
+        assert problem_of(v, 0, [(0, 0, 0)]) is .Some(told) && told.ends_with("the inventory [(['qsTea.full'], $far)]")
+    }
+}
+
+test "an overlay configuration expects its letters' copies" {
+    let v = inventory_of("$ZWNJ_TEXT,${r#"{"cp":[58962,58992],"config":1,"glyphs":[0,1],"x":[0,3],"zwnj":[],"notation":"m"}"#}")?
+    assert problem_of(v, 1, [(4, 0, 0), (3, 150, 0)]).is_none()
+    assert problem_of(v, 1, [(0, 0, 0), (3, 150, 0)]) is .Some(told) && told.starts_with("texts[1] m under ss10: ")
+}
+
+test "an inventory with a number that names nothing is refused with its place" {
+    let glyph = try inventory_of(r#"{"cp":[58962],"config":0,"glyphs":[0,7],"x":[0,2],"zwnj":[],"notation":"n"}"#)
+    assert refusal_of(glyph) == "texts[0].glyphs[1] names none of the 2 it may"
+    let gap = try inventory_of(r#"{"cp":[58962],"config":0,"glyphs":[0],"x":[0],"zwnj":[0],"notation":"n"}"#)
+    assert refusal_of(gap) == "texts[0].zwnj names the gap after its last glyph"
+}

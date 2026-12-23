@@ -1,0 +1,255 @@
+// The scanner the pin collector reads the pin pages through. [`PageScanner.next`] steps through the HTML the project writes: start tags with their attributes and lines, end tags, and the text between them. It refuses everything else with the page's line, rather than guess what a browser would make of it.
+//
+// A start tag is `<`, a name, attributes with whitespace before each, and `>` or `/>`. An attribute is a name, alone or with a value in double or single quotes. Text and values have their character references decoded: a number of a character that is no control character, or a name in [`NAMED_REFERENCES`]. A `&` before neither `#` nor an ASCII letter is an ampersand. Comments, doctypes, and the content of a `<script>` or `<style>` are skipped.
+namespace ams_sweep
+
+/// The named character references a page may use.
+priv const NAMED_REFERENCES: [(str, u32); 20] = [
+    ("amp", 38), ("lt", 60), ("gt", 62), ("quot", 34), ("apos", 39), ("nbsp", 0xA0), ("zwnj", 0x200C), ("zwj", 0x200D), ("ensp", 0x2002), ("emsp", 0x2003), ("thinsp", 0x2009),
+    ("ldquo", 0x201C), ("rdquo", 0x201D), ("lsquo", 0x2018), ("rsquo", 0x2019), ("pound", 0xA3), ("minus", 0x2212), ("ndash", 0x2013), ("mdash", 0x2014), ("hellip", 0x2026),
+]
+
+/// Why a page does not read: a line, and what is there.
+pub struct PageFault {
+    pub line: u64,
+    pub message: str,
+}
+
+/// An attribute's name in lowercase, and its value, which an attribute alone has none of.
+pub struct PageAttribute {
+    pub name: str,
+    pub value: Option<str>,
+}
+
+/// What the scanner has come to.
+@derive(Copy, Eq)
+pub enum PagePart {
+    /// A start tag: `tag`, `attributes` and `line` are its own.
+    Start,
+    /// An end tag, named by `tag`. A tag closed with `/>`, a `<script>` and a `<style>` give one after their start.
+    End,
+    /// Text, in `text`.
+    Text,
+    Finished,
+}
+
+/// What a start tag leaves for the next step.
+@derive(Copy, Eq)
+priv enum PagePending { Nothing, Close, RawContent }
+
+/// A scan of one page.
+pub struct PageScanner {
+    priv html: str,
+    priv at: u64,
+    priv pending: PagePending,
+    /// How far lines are counted, and the line there.
+    priv counted: u64,
+    pub line: u64,
+    /// The last tag's name, in lowercase.
+    pub tag: str,
+    pub attributes: Vec<PageAttribute>,
+    pub text: str,
+}
+
+/// Reads a page as UTF-8, with each `\r\n` and each other `\r` as `\n`.
+pub fn read_page(path: str) -> str needs { std.sys.Fs } fails { SweepError } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
+    if ams_kernel.utf8_flaw(bytes) is .Some(flaw) { fail sweep_failure("$path: not UTF-8: $flaw") }
+    let kept: u64 = 0
+    for at in 0..bytes.len() {
+        let b = bytes[at]
+        if b == '\r' && at + 1 < bytes.len() && bytes[at + 1] == '\n' { continue }
+        bytes[kept] = if b == '\r' { '\n' } else { b }
+        kept += 1
+    }
+    bytes.truncate(kept)
+    std.text.from_utf8(bytes) catch { std.Malformed { .. } => fail sweep_failure("$path: not UTF-8") }
+}
+
+pub fn PageScanner.new(move html: str) -> PageScanner { PageScanner { html: move html, at: 0, pending: .Nothing, counted: 0, line: 1, tag: "", attributes: [], text: "" } }
+
+/// The byte at a place, or 0 past the page's end.
+@inline
+priv fn PageScanner.byte(s: PageScanner, at: u64) -> u8 { if at < s.html.len() { s.html.byte(at) } else { 0 } }
+
+/// The line of a place, which no earlier call's place comes after.
+priv fn PageScanner.line_of(mut s: PageScanner, at: u64) -> u64 {
+    while s.counted < at {
+        if s.html.byte(s.counted) == '\n' { s.line += 1 }
+        s.counted += 1
+    }
+    s.line
+}
+
+priv fn PageScanner.fault(mut s: PageScanner, at: u64, message: str) -> PageFault { PageFault { line: s.line_of(at), message: message.clone() } }
+
+@inline
+priv fn is_page_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' || b == 12 }
+
+@inline
+priv fn is_ascii_letter(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
+
+@inline
+priv fn is_name_byte(b: u8) -> bool { is_ascii_letter(b) || b >= '0' && b <= '9' }
+
+/// The end of a tag's name that starts at a place.
+priv fn PageScanner.tag_end(s: PageScanner, from: u64) -> u64 {
+    let at = from
+    while is_name_byte(s.byte(at)) || s.byte(at) == '-' { at += 1 }
+    at
+}
+
+priv fn PageScanner.skip_spaces(s: PageScanner, from: u64) -> u64 {
+    let at = from
+    while is_page_space(s.byte(at)) { at += 1 }
+    at
+}
+
+/// The place of a text at or after a place, or None.
+priv fn PageScanner.find(s: PageScanner, text: str, from: u64) -> Option<u64> { (try s.html.find_from(text, from)).ok() }
+
+/// The character a reference's name or number stands for, or None.
+priv fn reference_point(name: str) -> Option<u32> {
+    if !name.starts_with("#") {
+        for known in NAMED_REFERENCES { if known.0 == name { return .Some(known.1) } }
+        return .None
+    }
+    let hexadecimal = name.len() > 1 && (name.byte(1) == 'x' || name.byte(1) == 'X')
+    let start: u64 = if hexadecimal { 2 } else { 1 }
+    if name.len() == start { return .None }
+    let point: u64 = 0
+    if hexadecimal {
+        let .Some(read) = parse_hex_point(name[start..].clone()) else { return .None }
+        point = read.to_u64()
+    } else {
+        for at in start..name.len() {
+            let b = name.byte(at)
+            if b < '0' || b > '9' { return .None }
+            point = point * 10 + (b - '0').to_u64()
+            if point > 0x10FFFF { return .None }
+        }
+    }
+    if is_scalar(point) && !is_control(point.to_u32()) { .Some(point.to_u32()) } else { .None }
+}
+
+/// A stretch of the page with its character references decoded.
+priv fn PageScanner.decode(mut s: PageScanner, from: u64, end: u64) -> str fails { PageFault } {
+    let out: str = ""
+    let copied = from
+    let at = from
+    while at < end {
+        if s.html.byte(at) != '&' {
+            at += 1
+            continue
+        }
+        let first: u8 = if at + 1 < end { s.html.byte(at + 1) } else { 0 }
+        if first != '#' && !is_ascii_letter(first) {
+            at += 1
+            continue
+        }
+        let stop = at + 1
+        while stop < end && (is_name_byte(s.html.byte(stop)) || s.html.byte(stop) == '#') { stop += 1 }
+        let name = s.html[at + 1..stop].clone()
+        if stop == end || s.html.byte(stop) != ';' { fail s.fault(at, "a character reference without its `;`: &$name") }
+        let .Some(point) = reference_point(name) else { fail s.fault(at, "a character reference this scanner does not read: &$name;") }
+        out.push(s.html[copied..at])
+        out.push_scalar(point)
+        at = stop + 1
+        copied = at
+    }
+    out.push(s.html[copied..end])
+    out
+}
+
+/// Steps to the page's next part.
+pub fn PageScanner.next(mut s: PageScanner) -> PagePart fails { PageFault } {
+    let pending = s.pending
+    s.pending = .Nothing
+    if pending == .Close { return .End }
+    if pending == .RawContent {
+        let closing = "</${s.tag}>"
+        let .Some(close) = s.find(closing, s.at) else { fail PageFault { line: s.line, message: "an unterminated <${s.tag}>" } }
+        s.at = close + closing.len()
+        return .End
+    }
+    while s.at < s.html.len() {
+        let at = s.at
+        if s.html.byte(at) != '<' {
+            let end = s.find("<", at) ?? s.html.len()
+            s.text = s.decode(at, end)?
+            s.at = end
+            return .Text
+        }
+        let next = s.byte(at + 1)
+        if next == '!' && s.byte(at + 2) == '-' && s.byte(at + 3) == '-' {
+            let .Some(close) = s.find("-->", at + 4) else { fail s.fault(at, "an unterminated comment") }
+            s.at = close + 3
+        } else if next == '!' && at + 9 <= s.html.len() && s.is_doctype(at) {
+            let .Some(close) = s.find(">", at) else { fail s.fault(at, "an unterminated doctype") }
+            s.at = close + 1
+        } else if next == '/' {
+            let end = s.tag_end(at + 2)
+            let close = s.skip_spaces(end)
+            if !is_ascii_letter(s.byte(at + 2)) || s.byte(close) != '>' { fail s.fault(at, "a malformed end tag") }
+            s.tag = std.text.ascii_lower_str(s.html[at + 2..end].clone())
+            s.at = close + 1
+            return .End
+        } else if is_ascii_letter(next) {
+            s.read_start(at)?
+            return .Start
+        } else {
+            fail s.fault(at, "a `<` that starts no tag, comment or doctype this scanner reads")
+        }
+    }
+    .Finished
+}
+
+/// Whether a doctype starts at a place, in any case.
+priv fn PageScanner.is_doctype(s: PageScanner, at: u64) -> bool {
+    let word = b"<!doctype"
+    for step in 0..word.len() {
+        let b = s.html.byte(at + step)
+        if b != word[step] && !(b >= 'A' && b <= 'Z' && b + 32 == word[step]) { return false }
+    }
+    true
+}
+
+/// Reads the start tag at a place into `tag` and `attributes`, and moves past it.
+priv fn PageScanner.read_start(mut s: PageScanner, at: u64) fails { PageFault } {
+    let cursor = s.tag_end(at + 1)
+    let name = std.text.ascii_lower_str(s.html[at + 1..cursor].clone())
+    s.attributes.clear()
+    loop {
+        let spaced = s.skip_spaces(cursor)
+        if spaced >= s.html.len() { fail s.fault(at, "an unterminated <$name> tag") }
+        let first = s.html.byte(spaced)
+        if first == '>' {
+            s.at = spaced + 1
+            s.pending = if name == "script" || name == "style" { .RawContent } else { .Nothing }
+            break
+        }
+        if first == '/' && s.byte(spaced + 1) == '>' {
+            s.at = spaced + 2
+            s.pending = .Close
+            break
+        }
+        if spaced == cursor { fail s.fault(at, "a malformed <$name> tag") }
+        let end = spaced
+        while is_name_byte(s.byte(end)) || s.byte(end) == '-' || s.byte(end) == '_' || s.byte(end) == ':' || s.byte(end) == '.' { end += 1 }
+        if end == spaced { fail s.fault(at, "a malformed attribute in the <$name> tag") }
+        let attribute = std.text.ascii_lower_str(s.html[spaced..end].clone())
+        for given in s.attributes { if given.name == attribute { fail s.fault(at, "the attribute $attribute given twice in the <$name> tag") } }
+        cursor = end
+        let value: Option<str> = .None
+        if s.byte(end) == '=' {
+            let quote = s.byte(end + 1)
+            if quote != '"' && quote != '\'' { fail s.fault(at, "the attribute $attribute with a value in no quotes in the <$name> tag") }
+            let .Some(close) = s.find(if quote == '"' { "\"" } else { "'" }, end + 2) else { fail s.fault(at, "an unterminated value of $attribute in the <$name> tag") }
+            value = .Some(s.decode(end + 2, close)?)
+            cursor = close + 1
+        }
+        s.attributes.push(PageAttribute { name: attribute, value })
+    }
+    let _ = s.line_of(at)
+    s.tag = name
+}

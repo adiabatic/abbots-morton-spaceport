@@ -1,0 +1,347 @@
+// The Python text forms that the review corpus, the snapshot, the accept sweep and the review control plane write and hash: JSON as `json.dumps` writes it, and the `repr` of the few Python values an identity is made from. An id is made from the hash of such a text, so a form may not change by a byte.
+//
+// JSON is written in one of two ways. A `JsonPen` writes a document straight into a text, for a writer that never looks at what it wrote. A `JsonDoc` holds a document, whether read from a file or built with the calls the pen has, and any of its values can be read, compared or written.
+namespace ams_sweep
+
+/// How `json.dumps` is asked to write: whether it escapes what is not ASCII, how far it indents a level where it breaks lines, and where it leaves spaces.
+@derive(Copy)
+pub struct JsonForm {
+    pub ascii: bool,
+    pub lines: bool,
+    pub indent: u64,
+    /// Whether a space follows the item separator, and the colon after a key.
+    pub item_space: bool,
+    pub key_space: bool,
+}
+
+/// `separators=(",", ":")`, in which an identity is hashed.
+pub const COMPACT: JsonForm = JsonForm { ascii: true, lines: false, indent: 0, item_space: false, key_space: false }
+
+/// `indent=1`, in which the corpus's shards and manifest are written.
+pub const INDENTED: JsonForm = JsonForm { ascii: true, lines: true, indent: 1, item_space: false, key_space: true }
+
+/// `json.dumps(.., ensure_ascii=ascii, indent=indent)`.
+pub fn dumps_form(ascii: bool, indent: Option<u64>) -> JsonForm {
+    JsonForm { ascii, lines: indent.is_some(), indent: indent ?? 0, item_space: indent.is_none(), key_space: true }
+}
+
+/// Appends `text` as `json.dumps` quotes a string.
+pub fn push_json_text(mut out: str, text: str, ascii: bool) {
+    if ascii { ams_kernel.push_json_str(mut out, text) } else { ams_kernel.push_json_raw_str(mut out, text) }
+}
+
+/// What the next value a pen writes comes after.
+@derive(Copy, Eq)
+priv enum PenPlace { Start, Opening, Item }
+
+/// Writes a JSON document into a text, one value after another. A value in a mapping follows its key.
+///
+/// ```
+/// let pen = JsonPen.new(COMPACT)
+/// pen.begin_map()
+/// pen.key("units")
+/// pen.int(3)
+/// pen.end_map()
+/// ```
+pub struct JsonPen {
+    /// What has been written. A writer of a long document may empty it into its file between two values.
+    pub out: str,
+    priv form: JsonForm,
+    priv level: u64,
+    priv place: PenPlace,
+}
+
+pub fn JsonPen.new(form: JsonForm) -> JsonPen { JsonPen.at_level(form, 0) }
+
+/// A pen for one value that sits `level` deep in an indented document.
+pub fn JsonPen.at_level(form: JsonForm, level: u64) -> JsonPen { JsonPen { out: "", form, level, place: .Start } }
+
+/// Takes what has been written, and leaves the pen ready for another document.
+pub fn JsonPen.take(mut pen: JsonPen) -> str {
+    pen.place = .Start
+    std.mem.take(mut pen.out)
+}
+
+/// Goes back to the start of an empty document, keeping the text's room.
+pub fn JsonPen.clear(mut pen: JsonPen) {
+    pen.place = .Start
+    pen.out.clear()
+}
+
+priv const BLANKS: str = "                                                                "
+
+priv fn JsonPen.break_line(mut pen: JsonPen) {
+    pen.out.push("\n")
+    let left = pen.form.indent * pen.level
+    while left > 64 {
+        pen.out.push(BLANKS)
+        left -= 64
+    }
+    pen.out.push(BLANKS[0..left])
+}
+
+/// Writes what goes before an item or a key.
+priv fn JsonPen.separate(mut pen: JsonPen) {
+    if pen.place == .Start { return }
+    if pen.place == .Item { pen.out.push(if pen.form.item_space { ", " } else { "," }) }
+    if pen.form.lines { pen.break_line() }
+}
+
+priv fn JsonPen.begin(mut pen: JsonPen, bracket: str) {
+    pen.separate()
+    pen.out.push(bracket)
+    pen.level += 1
+    pen.place = .Opening
+}
+
+priv fn JsonPen.end(mut pen: JsonPen, bracket: str) {
+    pen.level -= 1
+    if pen.place == .Item && pen.form.lines { pen.break_line() }
+    pen.out.push(bracket)
+    pen.place = .Item
+}
+
+pub fn JsonPen.begin_list(mut pen: JsonPen) { pen.begin("[") }
+
+pub fn JsonPen.end_list(mut pen: JsonPen) { pen.end("]") }
+
+pub fn JsonPen.begin_map(mut pen: JsonPen) { pen.begin("{") }
+
+pub fn JsonPen.end_map(mut pen: JsonPen) { pen.end("}") }
+
+/// Writes a mapping's next key, whose value the next call writes.
+pub fn JsonPen.key(mut pen: JsonPen, key: str) {
+    pen.separate()
+    push_json_text(mut pen.out, key, pen.form.ascii)
+    pen.out.push(if pen.form.key_space { ": " } else { ":" })
+    pen.place = .Start
+}
+
+/// Writes a value that is JSON text already.
+pub fn JsonPen.raw(mut pen: JsonPen, json: str) {
+    pen.separate()
+    pen.out.push(json)
+    pen.place = .Item
+}
+
+pub fn JsonPen.null(mut pen: JsonPen) { pen.raw("null") }
+
+pub fn JsonPen.bool(mut pen: JsonPen, value: bool) { pen.raw(if value { "true" } else { "false" }) }
+
+pub fn JsonPen.text(mut pen: JsonPen, text: str) {
+    pen.separate()
+    push_json_text(mut pen.out, text, pen.form.ascii)
+    pen.place = .Item
+}
+
+/// Writes a string, or `null` for none.
+pub fn JsonPen.opt_text(mut pen: JsonPen, text: Option<str>) { if text is .Some(held) { pen.text(held) } else { pen.null() } }
+
+/// Writes a list of strings.
+pub fn JsonPen.texts(mut pen: JsonPen, items: [str]) {
+    pen.begin_list()
+    for item in items { pen.text(item) }
+    pen.end_list()
+}
+
+pub fn JsonPen.int(mut pen: JsonPen, value: i64) {
+    pen.separate()
+    std.text.push_i64(mut pen.out, value)
+    pen.place = .Item
+}
+
+/// Writes a count.
+pub fn JsonPen.count(mut pen: JsonPen, value: u64) {
+    pen.separate()
+    std.text.push_u64(mut pen.out, value)
+    pen.place = .Item
+}
+
+/// Writes a float as Python's `repr` writes it.
+pub fn JsonPen.float(mut pen: JsonPen, value: f64) {
+    pen.separate()
+    push_py_float(mut pen.out, value)
+    pen.place = .Item
+}
+
+/// Writes a float that was rounded to one decimal place, from its count of tenths.
+pub fn JsonPen.tenths(mut pen: JsonPen, tenths: u64) {
+    pen.separate()
+    push_tenths(mut pen.out, tenths)
+    pen.place = .Item
+}
+
+priv fn push_tenths(mut out: str, tenths: u64) {
+    std.text.push_u64(mut out, tenths / 10)
+    out.push(".")
+    std.text.push_u64(mut out, tenths % 10)
+}
+
+/// Writes a value of a held document.
+pub fn JsonPen.value(mut pen: JsonPen, doc: JsonDoc, node: u32) {
+    match doc.kind(node) {
+        .Null => pen.null(),
+        .False => pen.bool(false),
+        .True => pen.bool(true),
+        .Int => pen.int(doc.int(node)),
+        .Float => pen.float(doc.float(node)),
+        .Tenths => pen.tenths(doc.tenths(node)),
+        .Text => pen.text(doc.text(node)),
+        .List => {
+            pen.begin_list()
+            let end = doc.after(node)
+            let at = node + 1
+            while at < end {
+                pen.value(doc, at)
+                at = doc.after(at)
+            }
+            pen.end_list()
+        }
+        .Map => {
+            pen.begin_map()
+            let end = doc.after(node)
+            let at = node + 1
+            while at < end {
+                pen.key(doc.text(at))
+                pen.value(doc, at + 1)
+                at = doc.after(at + 1)
+            }
+            pen.end_map()
+        }
+    }
+}
+
+/// A float as Python's `repr` writes it: the fewest digits that read back as the same float, with a point for a decimal exponent from -4 to 15 and an `e` for any other.
+pub fn py_float(value: f64) -> str {
+    let out: str = ""
+    push_py_float(mut out, value)
+    out
+}
+
+/// Appends [`py_float`].
+pub fn push_py_float(mut out: str, value: f64) {
+    if std.f64.is_nan(value) {
+        out.push("NaN")
+        return
+    }
+    if value.to_bits() >> 63 == 1 { out.push("-") }
+    if std.f64.is_infinite(value) {
+        out.push("Infinity")
+        return
+    }
+    if value == 0.0 {
+        out.push("0.0")
+        return
+    }
+    let size = value.abs()
+    let shortest: str = ""
+    std.text.push_f64_shortest(mut shortest, size)
+    // The digits without the zeros around them, and the decimal exponent of the first.
+    let digits: u64 = 0
+    let count: u64 = 0
+    let zeros: u64 = 0
+    let exponent: i64 = 0
+    let pointed = false
+    let started = false
+    let at: u64 = 0
+    while at < shortest.len() && shortest.byte(at) != 'e' {
+        let b = shortest.byte(at)
+        at += 1
+        if b == '.' {
+            pointed = true
+            continue
+        }
+        if b != '0' { started = true }
+        if started && !pointed { exponent += 1 }
+        if !started {
+            if pointed { exponent -= 1 }
+            continue
+        }
+        if b == '0' {
+            zeros += 1
+            continue
+        }
+        for _ in 0..zeros { digits *= 10 }
+        digits = digits * 10 + (b - '0').to_u64()
+        count += zeros + 1
+        zeros = 0
+    }
+    exponent -= 1
+    if at < shortest.len() { exponent += std.num.parse_i64(shortest[at + 1..shortest.len()]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 } }
+    if count >= 15 { digits = even_on_a_tie(size, digits, exponent + 1 - count.to_i64()) }
+    let text: str = ""
+    std.text.push_u64(mut text, digits)
+    if exponent < -4 || exponent > 15 {
+        out.push(text[0..1])
+        if count > 1 {
+            out.push(".")
+            out.push(text[1..count])
+        }
+        out.push(if exponent < 0 { "e-" } else { "e+" })
+        if exponent.unsigned_abs() < 10 { out.push("0") }
+        std.text.push_u64(mut out, exponent.unsigned_abs())
+        return
+    }
+    if exponent < 0 {
+        out.push("0.")
+        for _ in 1..exponent.unsigned_abs() { out.push("0") }
+        out.push(text)
+        return
+    }
+    let whole = exponent.unsigned_abs() + 1
+    if count <= whole {
+        out.push(text)
+        for _ in count..whole { out.push("0") }
+        out.push(".0")
+    } else {
+        out.push(text[0..whole])
+        out.push(".")
+        out.push(text[whole..count])
+    }
+}
+
+/// The digits of `value`, `digits` times ten to the `scale`, or the even one of the two nearest numbers of that many digits where `value` is exactly halfway between them, which is the one CPython writes. That needs a value whose exact digits end one past these, so only a long one has it.
+priv fn even_on_a_tie(value: f64, digits: u64, scale: i64) -> u64 {
+    if digits & 1 == 0 { return digits }
+    if is_exactly(value, digits * 10 + 5, scale - 1) { return digits + 1 }
+    if is_exactly(value, digits * 10 - 5, scale - 1) { return digits - 1 }
+    digits
+}
+
+/// Whether `value` is `number`, an odd one, times ten to the `scale`.
+priv fn is_exactly(value: f64, number: u64, scale: i64) -> bool {
+    let bits = value.to_bits()
+    let exponent = (bits >> 52 & 0x7FF).to_i64()
+    let odd = bits & 0xF_FFFF_FFFF_FFFF
+    if exponent > 0 { odd |= 1 << 52 }
+    let twos = std.num.max(exponent, 1) - 1075 + odd.trailing_zeros().to_i64()
+    odd >>= odd.trailing_zeros()
+    if twos != scale { return false }
+    // What is left are the fives.
+    let fives = scale.unsigned_abs()
+    if fives > 30 { return false }
+    let (large, small) = if scale < 0 { (number, odd) } else { (odd, number) }
+    for _ in 0..fives {
+        if large % 5 != 0 { return false }
+        large = large / 5
+    }
+    large == small
+}
+
+/// `round(value, 3)` as Python rounds a float to three places: from its exact value, a tie to the even digit.
+pub fn round3(value: f64) -> f64 {
+    if !std.f64.is_finite(value) { return value }
+    let text: str = ""
+    std.text.push_f64_ties_even(mut text, value, 3)
+    std.num.parse_f64(text) catch { std.Malformed { .. } => value }
+}
+
+/// Bytes in lowercase hexadecimal.
+pub fn hex_of(bytes: [u8]) -> str {
+    let out: str = ""
+    for b in bytes { out.push_hex_u64(b.to_u64(), 2) }
+    out
+}
+
+/// `hashlib.sha1(bytes).hexdigest()`. The SHA-256 is `ams_kernel.sha256_hex`.
+pub fn sha1_hex(bytes: [u8]) -> str { hex_of(std.crypto.sha1(bytes)) }

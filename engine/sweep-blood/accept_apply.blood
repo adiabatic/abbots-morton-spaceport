@@ -1,0 +1,507 @@
+// The accept's writes and what it says of them: `ams-sweep accept-apply <request> [--lifeline=<path>] [--now=STAMP]`. `engine/review/accept.py` checks everything that can refuse the accept beforehand, writes the request and reads the answer.
+//
+// `plan` reads the corpus and the store without the store's lock and answers what an apply would write, and why it would refuse. `apply` holds the lock for all of this, in order: it reads the corpus and the store; refuses while a human unit has no verdict or one that stands open, unless it is a retake; takes the snapshot of the build, which it refuses before it is installed when it is not of the build that the corpus shows, or for a retake of the build that the caller checked; writes the tracked pointer; keeps the store's bytes as they were found; and writes an empty store. What it does it says line by line on standard error.
+//
+// A refusal exits 1 and has written nothing. A step that fails once the snapshot is installed answers `partly-written`, with what is there and what to run. A stop signal or a closed lifeline before the install ends the accept with nothing written, and one after it ends nothing: the accept writes the rest and answers first. So only a kill leaves a part of an accept, and at every moment the verdicts are in the store or in the kept one.
+namespace ams_sweep
+
+priv const APPLY_REQUEST_FORMAT: str = "ams-accept-apply-request/1"
+priv const PLAN_ANSWER_FORMAT: str = "ams-accept-plan/1"
+priv const APPLY_ANSWER_FORMAT: str = "ams-accept-apply/1"
+
+/// The fields of a request, sorted.
+priv const APPLY_FIELDS: [str; 12] = ["checked", "corpus", "format", "git", "home", "mode", "pointer", "retake", "store", "sweep", "tables", "take"]
+
+/// Where the accept keeps the store as it found it, from the store's directory.
+priv const KEPT_STORE: str = "var/keep/review-accept/store.json.gz"
+
+/// The verdicts that stand between a unit and the accept. One with no verdict does as well.
+priv const OPEN_VERDICTS: [str; 3] = ["skip", "reject", "neither"]
+
+/// What tells one build from another. None is for what is missing.
+priv struct BuildMark {
+    font: Option<str>,
+    /// The stamp that its tables carry.
+    tables: Option<str>,
+}
+
+/// What `accept-apply` is asked for.
+priv struct AcceptRequest {
+    /// The request as it was read, which holds the sweep's record.
+    doc: ams_kernel.Json,
+    store: str,
+    corpus: str,
+    tables: str,
+    home: str,
+    pointer: str,
+    retake: bool,
+    /// The build that a retake's caller checked.
+    checked: Option<BuildMark>,
+    git: PointerGit,
+    /// The path of the sweep's record, and where the record is in the request, if one was found.
+    sweep: Option<(str, Option<u32>)>,
+    /// None for the plan.
+    take: Option<TakeRequest>,
+}
+
+priv fn parse_accept_request(text: str) -> AcceptRequest fails { SweepError } {
+    let doc = open_request(text, APPLY_FIELDS, APPLY_REQUEST_FORMAT)?
+    let root = doc.root
+    let mode = field_of(doc, root, "mode")
+    let applies = doc.kind(mode) == .String && doc.text(mode) == "apply"
+    if !applies && !(doc.kind(mode) == .String && doc.text(mode) == "plan") { fail sweep_failure("`mode` is neither `plan` nor `apply`") }
+    let flag = doc.kind(field_of(doc, root, "retake"))
+    if flag != .True && flag != .False { fail sweep_failure("`retake` is not a boolean") }
+    let retake = flag == .True
+    let given = field_of(doc, root, "checked")
+    let checked: Option<BuildMark> = .None
+    if doc.kind(given) == .Object && doc.len(given) == 2 {
+        let font = asked_opt_text(doc, doc.field(given, "font"), "checked.font")?
+        let tables = asked_opt_text(doc, doc.field(given, "tables"), "checked.tables")?
+        checked = .Some(BuildMark { font, tables })
+    } else if doc.kind(given) != .Null {
+        fail sweep_failure("`checked` is not `{font, tables}` or null")
+    }
+    if checked.is_some() != (applies && retake) { fail sweep_failure("`checked` is given for a retake's `apply` and for nothing else") }
+    let git = field_of(doc, root, "git")
+    check_git(doc, git)?
+    let swept = field_of(doc, root, "sweep")
+    let sweep: Option<(str, Option<u32>)> = .None
+    if doc.kind(swept) == .Object && doc.len(swept) == 2 {
+        let path = asked_text(doc, swept, "path")?
+        let record: Option<u32> = .None
+        let held = doc.field(swept, "record") ?? swept
+        if held != swept && doc.kind(held) == .Object { record = .Some(held) } else if held == swept || doc.kind(held) != .Null { fail sweep_failure("`sweep.record` is not a mapping or null") }
+        sweep = .Some((path, record))
+    } else if doc.kind(swept) != .Null {
+        fail sweep_failure("`sweep` is not `{path, record}` or null")
+    }
+    let asked = field_of(doc, root, "take")
+    let take: Option<TakeRequest> = .None
+    if doc.kind(asked) == .Object {
+        take = .Some(take_of(doc, asked)?)
+    } else if doc.kind(asked) != .Null {
+        fail sweep_failure("`take` is not a mapping or null")
+    }
+    if applies != take.is_some() { fail sweep_failure("`take` is given for `apply` and for nothing else") }
+    let store = asked_text(doc, root, "store")?
+    let corpus = asked_text(doc, root, "corpus")?
+    let tables = asked_text(doc, root, "tables")?
+    let home = asked_text(doc, root, "home")?
+    let pointer = asked_text(doc, root, "pointer")?
+    let commit = request_git(doc, git)?
+    AcceptRequest { doc, store, corpus, tables, home, pointer, retake, checked, git: commit, sweep, take }
+}
+
+/// The request of the take: the fields that `take` holds, over the build and the home that the accept's own request names.
+priv fn take_of(doc: ams_kernel.Json, asked: u32) -> TakeRequest fails { SweepError } {
+    let text: str = "{\"format\":"
+    push_json_text(mut text, "ams-snapshot-take-request/1", false)
+    text.push(",\"tables\":")
+    push_json_text(mut text, asked_text(doc, doc.root, "tables")?, false)
+    text.push(",\"home\":")
+    push_json_text(mut text, asked_text(doc, doc.root, "home")?, false)
+    // A field that is there twice keeps its first place and takes its last value.
+    for at in 0..doc.len(asked) {
+        text.push(",")
+        push_json_text(mut text, doc.key(asked, at), false)
+        text.push(":")
+        push_json_value(mut text, doc, doc.value(asked, at))
+    }
+    text.push("}")
+    parse_take_request(text) catch { SweepError { message } => fail sweep_failure("`take`: $message") }
+}
+
+/// The corpus as the accept reads it.
+priv struct AcceptCorpus {
+    manifest: JsonDoc,
+    /// Its human units in order, each once.
+    human: Vec<str>,
+}
+
+/// Reads the corpus's manifest. Its human units are the strings of `human_unit_ids`, none where that is no list.
+priv fn read_accept_corpus(corpus: str) -> AcceptCorpus needs { Posix, std.sys.Fs } fails { SweepError } {
+    let refused = "the corpus $corpus has no manifest that reads"
+    let raw = read_file_whole(path_in(corpus, "manifest.json")) catch { std.os.Errno { code } => fail sweep_failure("$refused (${errno_text(std.os.Errno { code })})") }
+    let manifest = parse_py(move raw, .LastWins) catch { SweepError { message } => fail sweep_failure("$refused ($message)") }
+    if !manifest.is_map(0) { fail sweep_failure("$refused (it is not a JSON object)") }
+    let human: Vec<str> = []
+    let ids = manifest.get(0, "human_unit_ids") ?? 0
+    if manifest.is_list(ids) {
+        let end = manifest.after(ids)
+        let at = manifest.first(ids)
+        while at < end {
+            if manifest.is_text(at) { human.push(manifest.text(at).to_owned()) }
+            at = manifest.after(at)
+        }
+    }
+    AcceptCorpus { manifest, human: sorted_units(move human) }
+}
+
+/// How the corpus's human units stand in the store.
+priv struct AcceptStanding {
+    /// The store's bytes, or None when there is no store.
+    raw: Option<Vec<u8>>,
+    /// How many human units there are.
+    units: u64,
+    /// How many have no verdict.
+    blank: u64,
+    /// How many have each of [`OPEN_VERDICTS`].
+    open: [u64; 3],
+}
+
+/// How many units have no verdict or one that stands open.
+priv fn unaccepted_count(standing: AcceptStanding) -> u64 { standing.blank + standing.open[0] + standing.open[1] + standing.open[2] }
+
+/// Why the corpus's changes cannot be accepted as the store stands, or None.
+priv fn standing_refusal(standing: AcceptStanding) -> Option<str> {
+    let parts: Vec<str> = []
+    if standing.blank > 0 { parts.push("${grouped(standing.blank)} blank") }
+    for at in 0..OPEN_VERDICTS.len() { if standing.open[at] > 0 { parts.push("${grouped(standing.open[at])} ${OPEN_VERDICTS[at]}") } }
+    if parts.is_empty() { return .None }
+    .Some("of the corpus's ${grouped(standing.units)} human units, ${std.text.join(parts, ", ")}: verdict every unit, approving, finding either fine or calling identical, before the accept, or fix what was rejected and run `make artifact-cycle` first")
+}
+
+/// Counts the verdicts of a store on the human units.
+priv fn stand(store: VerdictStore, human: [str], move raw: Option<Vec<u8>>) -> AcceptStanding {
+    let standing = AcceptStanding { raw, units: human.len(), blank: 0, open: [0; 3] }
+    for unit in human {
+        let .Some(record) = store.record_of(unit) else {
+            standing.blank += 1
+            continue
+        }
+        for at in 0..OPEN_VERDICTS.len() { if store.text(record.verdict) == OPEN_VERDICTS[at] { standing.open[at] += 1 } }
+    }
+    standing
+}
+
+/// Reads the store against the human units. One that does not read, or that holds a record the review server refuses, refuses the accept, so that it never empties one.
+priv fn read_accept_standing(path: str, human: [str]) -> AcceptStanding needs { Posix, std.sys.Fs } fails { SweepError } {
+    let read = try read_file_whole(path)
+    let raw = match move read {
+        .Ok(raw) => raw,
+        .Err(error) => {
+            if error.code == std.os.ENOENT { return stand(VerdictStore.empty(""), human, .None) }
+            fail sweep_failure("$path: ${errno_text(error)}")
+        },
+    }
+    let name = "the store $path"
+    let store = parse_store(raw.clone(), name) catch { StoreRefusal { malformed, message } => {
+        let refusal = StoreRefusal { malformed, message: message.clone() }
+        let why = if malformed { "a store holding such a record" } else { "a store it does not read" }
+        fail sweep_failure("$message, and the accept refuses $why so that it never empties one; ${refusal.tail(raw, name)}")
+    } }
+    stand(store, human, .Some(move raw))
+}
+
+/// A path's name in a message, or an empty text.
+priv fn name_said(path: str) -> str { path_name(path) ?? "" }
+
+/// What a retake accepts unreviewed: every change since the commit that the old snapshot stands for, and the corpus's counts where the store reads.
+priv fn span_line(corpus: AcceptCorpus, standing: Option<AcceptStanding>, git: PointerGit) -> str {
+    let line = "--retake accepts unreviewed every change since ${baseline_since(corpus.manifest, git)}"
+    if standing is .Some(found) {
+        let units = "None"
+        if corpus.manifest.get(0, "totals") is .Some(totals) && !corpus.manifest.falsy(totals) && corpus.manifest.get(totals, "units") is .Some(count) { units = corpus.manifest.py_str(count) }
+        line.push(": the corpus lists $units changes, ${grouped(found.units)} of them human units, ${grouped(unaccepted_count(found))} not accepted")
+    }
+    line
+}
+
+/// The line of the accept's sweep: what its record found, that it runs once nothing refuses, or that a retake skips it.
+priv fn sweep_line(request: AcceptRequest) -> str {
+    if request.retake { return "skip the accept's sweep, as --retake skips the verdict checks" }
+    if request.sweep is .Some(swept) && swept.1 is .Some(record) { return "take the accept sweep's record ${name_said(swept.0)}, which found ${sweep_summary(request.doc, record)}" }
+    "run the accept's sweep once the refusals below clear, and refuse while it finds a change the corpus does not show"
+}
+
+/// The name of the snapshot that `current` names, there or gone.
+priv fn current_name(named: Option<CurrentSnapshot>) -> Option<str> {
+    let .Some(current) = named else { return .None }
+    match current {
+        .Snapshot { directory } => .Some(name_said(directory)),
+        .Dangling { name } => .Some(name.clone()),
+        .Missing => .None,
+    }
+}
+
+/// Where the store is kept as it was found.
+priv fn kept_store_path(store: str) -> str { path_in(parent_path(store) ?? "", KEPT_STORE) }
+
+/// What an apply checks and writes, in its order. `standing` is None for a store that does not read, and `named` for a `current` that does not.
+priv fn plan_lines(request: AcceptRequest, corpus: AcceptCorpus, standing: Option<AcceptStanding>, named: Option<CurrentSnapshot>) -> Vec<str> needs { Posix, std.sys.Fs } {
+    let kept = ""
+    if named is .Some(current) {
+        kept = match current {
+            .Snapshot { directory } => ", and keep ${name_said(directory)} as the previous one",
+            .Dangling { name } => ", and delete no other snapshot, since the current one, $name, is gone",
+            .Missing => ", and delete no other snapshot, since none is current",
+        }
+    }
+    let store = name_said(request.store)
+    let keeps = "keep no store ($store does not exist)"
+    let dropped: u64 = 0
+    if standing is .Some(found) {
+        if found.raw.is_some() { keeps = "keep $store as found at ${kept_store_path(request.store)}" }
+        dropped = found.units - found.blank
+    } else if (try std.sys.Fs.lstat(request.store)).is_ok() {
+        keeps = "keep no store: $store does not read as a verdict store, which --apply refuses (below)"
+    }
+    let stamp = "None"
+    if corpus.manifest.get(0, "generated_at") is .Some(node) { stamp = corpus.manifest.py_str(node) }
+    let tables = tables_stamp(request.tables) catch { SweepError { .. } => .None }
+    let lines = [
+        sweep_line(request),
+        "take a snapshot of ${request.tables} (tables ${tables ?? "None"}) into ${request.home}, make it current$kept",
+        "write ${request.pointer} naming it",
+        move keeps,
+        "write an empty $store stamped for the corpus $stamp, dropping its ${grouped(dropped)} verdicts on the corpus's human units",
+        "tell the open review tabs to reload onto the empty store, when this checkout's review server listens",
+    ]
+    if request.retake && !shows_the_font(request, corpus.manifest) {
+        lines.push("accept whatever differs between the fonts that no unit shows, which this corpus does not list, since it shows another font than the build's")
+    } else {
+        push_unshown_lines(mut lines, corpus.manifest)
+    }
+    lines
+}
+
+/// Whether the corpus's after font is the build's, which a retake does not ask for.
+priv fn shows_the_font(request: AcceptRequest, manifest: JsonDoc) -> bool needs { Posix, std.sys.Fs } {
+    let built = read_file_whole(path_in(request.tables, FONT_NAME)) catch { std.os.Errno { .. } => { return false } }
+    manifest.text_at(["fonts", "after", "sha256"]) == .Some(ams_kernel.sha256_hex(built))
+}
+
+/// Adds what the accept says of the differences between the fonts that no unit of the corpus shows, which is nothing where there is none.
+priv fn push_unshown_lines(mut lines: Vec<str>, manifest: JsonDoc) {
+    let unshown = manifest.reach(["font_changes", "unshown"]) ?? 0
+    if !manifest.is_list(unshown) {
+        lines.push("accept whatever differs between the fonts that no unit shows, which this corpus does not list")
+        return
+    }
+    let count = manifest.len(unshown)
+    if count == 0 { return }
+    lines.push("accept with the units ${plural(count, "difference", "differences")} between the fonts that no unit shows:")
+    let end = manifest.after(unshown)
+    let at = manifest.first(unshown)
+    while at < end {
+        lines.push("  ${manifest.py_str(at)}")
+        at = manifest.after(at)
+    }
+}
+
+/// What an apply would write, and why it would refuse.
+priv fn accept_plan(request: AcceptRequest) -> str needs { Posix, std.sys.Fs } fails { SweepError } {
+    let corpus = read_accept_corpus(request.corpus)?
+    let named: Option<CurrentSnapshot> = .None
+    let found = try current_snapshot(request.home)
+    if move found is .Ok(current) { named = .Some(move current) }
+    let standing: Option<AcceptStanding> = .None
+    let refusal: Option<str> = .None
+    let read = try read_accept_standing(request.store, corpus.human)
+    match move read {
+        .Ok(stands) => {
+            if !request.retake { refusal = standing_refusal(stands) }
+            standing = .Some(move stands)
+        },
+        .Err(error) => { refusal = .Some(error.message.clone()) },
+    }
+    let pen = JsonPen.new(dumps_form(true, .None))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(PLAN_ANSWER_FORMAT)
+    pen.key("refusal")
+    pen.opt_text(refusal)
+    pen.key("span")
+    if request.retake { pen.text(span_line(corpus, standing, request.git)) } else { pen.null() }
+    pen.key("lines")
+    pen.texts(plan_lines(request, corpus, standing, named))
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+/// What to run after an accept that wrote a part, the snapshot `now` being installed. A retake runs again as it is. Any other accept is refused while `current` names another snapshot than the pointer, so the accepted one is made current again first.
+priv fn recovery(request: AcceptRequest, before: Option<CurrentSnapshot>, now: str) -> str {
+    if request.retake { return "`make review-accept ARGS='--apply --retake'` again keeps that snapshot and writes them" }
+    let accepted = "the accepted snapshot"
+    if current_name(before) is .Some(name) { accepted.push(" $name") }
+    "`make review-snapshot-remake` makes $accepted current again, keeping $now beside it, and `make review-accept ARGS=--apply` then keeps $now and writes them"
+}
+
+/// The string that keys lead to from a record's root, or None where they lead to none.
+priv fn record_text_at(record: ams_kernel.Json, keys: [str]) -> Option<str> {
+    let node = record.root
+    for key in keys {
+        if record.kind(node) != .Object { return .None }
+        let .Some(value) = record.field(node, key) else { return .None }
+        node = value
+    }
+    if record.kind(node) == .String { .Some(record.text(node).to_owned()) } else { .None }
+}
+
+/// Refuses a staged snapshot that is not of the build, by its font's digest and its tables' stamp.
+priv fn check_staged(build: BuildMark, staged: Snapshot, retake: bool) fails { SweepError } {
+    let font = record_text_at(staged.record, ["files", FONT_NAME, "sha256"])
+    let tables = record_text_at(staged.record, ["tables_stamp"])
+    let same_font = font.is_some() && font == build.font
+    let same_tables = tables.is_some() && tables == build.tables
+    if same_font && same_tables { return }
+    let moved = if same_tables { "its font is" } else if same_font { "its tables are" } else { "its font and its tables are" }
+    fail sweep_failure(if retake {
+        "the build changed while the retake ran: $moved not what was checked against the sources on disk, so the snapshot may not be of this tree's build; the accepted snapshot and the store are as they were; once the build is over, run `make review-accept ARGS='--apply --retake'` again"
+    } else {
+        "the build changed while the accept ran: $moved not what the corpus shows, so the verdicts are not on it; the accepted snapshot and the store are as they were; run `make artifact-cycle`, which builds the corpus over the build as it is and keeps every verdict whose unit is still in it, and verdict what is new"
+    })
+}
+
+/// How an apply that did not refuse ended.
+priv enum AcceptOutcome {
+    Accepted { digest: str },
+    Partly { message: str },
+}
+
+/// The pointer's text for a snapshot.
+priv fn pointer_text(taken: Snapshot) -> str {
+    let pen = JsonPen.new(dumps_form(true, .Some(2)))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(POINTER_FORMAT)
+    pen.key("snapshot_format")
+    pen.opt_text(record_text_at(taken.record, ["format"]))
+    pen.key("digest")
+    pen.text(taken.digest())
+    pen.key("taken_at")
+    pen.opt_text(taken.taken_at())
+    pen.key("python")
+    pen.opt_text(record_text_at(taken.record, ["python"]))
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+/// Keeps the store's bytes as they were found, and only then writes the empty store. The caller holds the store's lock.
+priv fn clear_store(path: str, stamp: str, standing: Option<AcceptStanding>, now: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    if standing is .Some(found) && found.raw is .Some(bytes) {
+        let kept = kept_store_path(path)
+        let parent = parent_path(kept) ?? ""
+        make_directories(parent) catch { std.os.Errno { code } => fail sweep_failure("$parent: ${errno_text(std.os.Errno { code })}") }
+        replace_bytes(kept, staging_path(kept, "", ".tmp"), true, pack(bytes))?
+    }
+    VerdictStore.empty(stamp).write(path, stamp, now)?
+}
+
+priv fn say_line(line: str) needs { Posix } { write_err("$line\n") }
+
+/// The section of an apply, whose caller holds the store's lock.
+priv fn accept_section(request: AcceptRequest, take: TakeRequest, now: Option<str>, life: Lifeline) -> AcceptOutcome needs { Posix, std.sys.Host } fails { SweepError } {
+    let corpus = read_accept_corpus(request.corpus)?
+    let .Some(stamp) = corpus.manifest.text_at(["generated_at"]) else { fail sweep_failure("the corpus ${request.corpus} names no generated_at") }
+    let before: Option<CurrentSnapshot> = .Some(current_snapshot(request.home)?)
+    let found = read_accept_standing(request.store, corpus.human)?
+    if !request.retake && standing_refusal(found) is .Some(refusal) { fail sweep_failure(refusal) }
+    let standing: Option<AcceptStanding> = .Some(move found)
+    if request.retake { say_line(span_line(corpus, standing, request.git)) }
+    for line in plan_lines(request, corpus, standing, before) { say_line(line) }
+    let shown = BuildMark { font: corpus.manifest.text_at(["fonts", "after", "sha256"]), tables: corpus.manifest.text_at(["inputs_fingerprint", "tables"]) }
+    let build = if request.checked is .Some(checked) { checked } else { shown }
+    let pointer = name_said(request.pointer)
+    let store = name_said(request.store)
+    life.finish_after_commit()
+    let tried = try take_snapshot_checked(life, take) { staged => try check_staged(build, staged, request.retake) }
+    let taken = match move tried {
+        .Ok(taken) => taken,
+        .Err(error) => {
+            // A take can fail once it has installed the snapshot, and `current` tells.
+            let after = current_snapshot(request.home) catch { SweepError { .. } => CurrentSnapshot.Missing }
+            if after is .Snapshot { directory } && current_name(before) != path_name(directory) {
+                let name = name_said(directory)
+                return .Partly("the take refused after it installed the snapshot $name, which is current under ${request.home} (${error.message}); $pointer is not written and $store is as found; ${recovery(request, before, name)}")
+            }
+            fail error
+        },
+    }
+    let name = name_said(taken.directory)
+    let pointed = try replace_bytes(request.pointer, staging_path(request.pointer, ".", ".partial"), true, pointer_text(taken))
+    if pointed is .Err(error) { return .Partly("the snapshot $name is installed and current under ${request.home}, but $pointer is not written (${error.message}) and $store is as found; ${recovery(request, before, name)}") }
+    let cleared = try clear_store(request.store, stamp, standing, stamp_now(now))
+    if cleared is .Err(error) { return .Partly("the snapshot $name is current under ${request.home} and $pointer names it, but $store is not emptied (${error.message}) and still holds the verdicts the accept took; `make review-accept ARGS='--apply --retake'` keeps it as found and empties it") }
+    .Accepted(taken.digest())
+}
+
+/// Runs an apply under the store's lock, and answers how it ended.
+priv fn accept_apply_section(request: AcceptRequest, take: TakeRequest, now: Option<str>, life: Lifeline) -> str needs { Posix, std.sys.Host } fails { SweepError } {
+    let lock = store_lock_path(request.store)
+    let held = hold_lock(lock) { => say_line(store_wait_line(lock)) }?
+    let ended = try accept_section(request, take, now, life)
+    held.release()
+    let (state, digest, message): (str, Option<str>, Option<str>) = match ended? {
+        .Accepted { digest } => ("accepted", .Some(digest.clone()), .None),
+        .Partly { message } => ("partly-written", .None, .Some(message.clone())),
+    }
+    let pen = JsonPen.new(dumps_form(true, .None))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(APPLY_ANSWER_FORMAT)
+    pen.key("state")
+    pen.text(state)
+    pen.key("digest")
+    pen.opt_text(digest)
+    pen.key("message")
+    pen.opt_text(message)
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+/// What the command line of `accept-apply` says.
+priv struct AcceptCommand {
+    /// The request's path, or `-` for standard input.
+    request: str,
+    lifeline: Option<str>,
+    /// The time that a write stamps, for the tests.
+    now: Option<str>,
+}
+
+/// Reads the arguments of `accept-apply`, or answers None for a usage error.
+priv fn plan_accept(rest: [str]) -> Option<AcceptCommand> {
+    let request: Option<str> = .None
+    let lifeline: Option<str> = .None
+    let now: Option<str> = .None
+    for argument in rest {
+        if flag_value(argument, "--lifeline=") is .Some(value) {
+            if value.is_empty() || lifeline.is_some() { return .None }
+            lifeline = .Some(value.clone())
+        } else if flag_value(argument, "--now=") is .Some(value) {
+            if value.is_empty() || now.is_some() { return .None }
+            now = .Some(value.clone())
+        } else if argument.starts_with("--") || request.is_some() {
+            return .None
+        } else {
+            request = .Some(argument.clone())
+        }
+    }
+    let .Some(named) = move request else { return .None }
+    .Some(AcceptCommand { request: named, lifeline, now })
+}
+
+/// Reads the request and answers it.
+priv fn answer_accept(command: AcceptCommand, life: Lifeline) needs { std.sys.Host, Posix } fails { SweepError } {
+    let text = read_text_input(command.request)?
+    let request = parse_accept_request(text) catch { SweepError { message } => fail sweep_failure("${command.request}: $message") }
+    write_answer(if request.take is .Some(take) { accept_apply_section(request, take, command.now, life)? } else { accept_plan(request)? })?
+}
+
+/// Runs `accept-apply`. Answers None for a usage error.
+pub fn accept_apply(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError } {
+    let .Some(command) = plan_accept(rest) else { return .None }
+    let life = Lifeline.open(command.lifeline, StopWords { command: "accept-apply", before: "stopping with nothing written", after: "the take had installed the snapshot, so it writes the pointer and the store and answers before it ends" })?
+    defer life.close()
+    scope {
+        let watcher = fork { life.keep_watch() }
+        defer std.tasks.Task.cancel(move watcher)
+        life.wait_for_watch()
+        answer_accept(command, life)?
+    }
+    .Some(0)
+}

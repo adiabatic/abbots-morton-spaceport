@@ -1,0 +1,309 @@
+// The glyph name map an escaped character of a `data-expect` string is read by ([`Grammar.embedded`]): the repository's `postscript_glyph_names.yaml`, line for line, so that the program needs no file beside it.
+namespace ams_sweep
+
+/// The text of `postscript_glyph_names.yaml`.
+pub const GLYPH_NAMES_YAML: str = r#"# Standard PostScript glyph names to Unicode codepoints
+# Reference: Adobe Glyph List (AGL)
+
+# Space
+space: 0x0020
+
+# Digits
+zero: 0x0030
+one: 0x0031
+two: 0x0032
+three: 0x0033
+four: 0x0034
+five: 0x0035
+six: 0x0036
+seven: 0x0037
+eight: 0x0038
+nine: 0x0039
+
+# Punctuation
+exclam: 0x0021
+quotedbl: 0x0022
+numbersign: 0x0023
+dollar: 0x0024
+percent: 0x0025
+ampersand: 0x0026
+quotesingle: 0x0027
+parenleft: 0x0028
+parenright: 0x0029
+asterisk: 0x002A
+plus: 0x002B
+comma: 0x002C
+hyphen: 0x002D
+period: 0x002E
+slash: 0x002F
+colon: 0x003A
+semicolon: 0x003B
+less: 0x003C
+equal: 0x003D
+greater: 0x003E
+question: 0x003F
+at: 0x0040
+bracketleft: 0x005B
+backslash: 0x005C
+bracketright: 0x005D
+asciicircum: 0x005E
+underscore: 0x005F
+grave: 0x0060
+braceleft: 0x007B
+bar: 0x007C
+braceright: 0x007D
+asciitilde: 0x007E
+
+# Dotless variants (used as bases for accented composites)
+dotlessi: 0x0131
+dotlessj: 0x0237
+
+# Ydieresis
+Ydieresis: 0x0178
+
+# Latin Extended-A
+Ohungarumlaut: 0x0150
+ohungarumlaut: 0x0151
+Uhungarumlaut: 0x0170
+uhungarumlaut: 0x0171
+
+# Spacing Modifier Letters
+ring: 0x02DA
+dotaccent: 0x02D9
+ogonek: 0x02DB
+tilde: 0x02DC
+hungarumlaut: 0x02DD
+
+# Greek
+tonos: 0x0384
+pi: 0x03C0
+
+# Latin-1 Supplement
+exclamdown: 0x00A1
+cent: 0x00A2
+sterling: 0x00A3
+currency: 0x00A4
+yen: 0x00A5
+brokenbar: 0x00A6
+section: 0x00A7
+dieresis: 0x00A8
+copyright: 0x00A9
+ordfeminine: 0x00AA
+guillemotleft: 0x00AB
+logicalnot: 0x00AC
+registered: 0x00AE
+macron: 0x00AF
+degree: 0x00B0
+plusminus: 0x00B1
+twosuperior: 0x00B2
+threesuperior: 0x00B3
+acute: 0x00B4
+mu: 0x00B5
+paragraph: 0x00B6
+periodcentered: 0x00B7
+cedilla: 0x00B8
+onesuperior: 0x00B9
+ordmasculine: 0x00BA
+guillemotright: 0x00BB
+onequarter: 0x00BC
+onehalf: 0x00BD
+threequarters: 0x00BE
+questiondown: 0x00BF
+Agrave: 0x00C0
+Aacute: 0x00C1
+Acircumflex: 0x00C2
+Atilde: 0x00C3
+Adieresis: 0x00C4
+Aring: 0x00C5
+AE: 0x00C6
+Ccedilla: 0x00C7
+Egrave: 0x00C8
+Eacute: 0x00C9
+Ecircumflex: 0x00CA
+Edieresis: 0x00CB
+Igrave: 0x00CC
+Iacute: 0x00CD
+Icircumflex: 0x00CE
+Idieresis: 0x00CF
+Eth: 0x00D0
+Ntilde: 0x00D1
+Ograve: 0x00D2
+Oacute: 0x00D3
+Ocircumflex: 0x00D4
+Otilde: 0x00D5
+Odieresis: 0x00D6
+multiply: 0x00D7
+Oslash: 0x00D8
+Ugrave: 0x00D9
+Uacute: 0x00DA
+Ucircumflex: 0x00DB
+Udieresis: 0x00DC
+Yacute: 0x00DD
+Thorn: 0x00DE
+germandbls: 0x00DF
+agrave: 0x00E0
+aacute: 0x00E1
+acircumflex: 0x00E2
+atilde: 0x00E3
+adieresis: 0x00E4
+aring: 0x00E5
+ae: 0x00E6
+ccedilla: 0x00E7
+egrave: 0x00E8
+eacute: 0x00E9
+ecircumflex: 0x00EA
+edieresis: 0x00EB
+igrave: 0x00EC
+iacute: 0x00ED
+icircumflex: 0x00EE
+idieresis: 0x00EF
+eth: 0x00F0
+ntilde: 0x00F1
+ograve: 0x00F2
+oacute: 0x00F3
+ocircumflex: 0x00F4
+otilde: 0x00F5
+odieresis: 0x00F6
+divide: 0x00F7
+oslash: 0x00F8
+ugrave: 0x00F9
+uacute: 0x00FA
+ucircumflex: 0x00FB
+udieresis: 0x00FC
+yacute: 0x00FD
+thorn: 0x00FE
+ydieresis: 0x00FF
+
+# Latin Extended Additional
+Germandbls: 0x1E9E
+
+# General punctuation
+minus: 0x2212
+endash: 0x2013
+emdash: 0x2014
+dagger: 0x2020
+daggerdbl: 0x2021
+bullet: 0x2022
+ellipsis: 0x2026
+
+# Quotes
+quoteleft: 0x2018
+quoteright: 0x2019
+quotesinglbase: 0x201A
+quotedblleft: 0x201C
+quotedblright: 0x201D
+quotedblbase: 0x201E
+
+# Currency
+Euro: 0x20AC
+
+# General punctuation (continued)
+guilsinglleft: 0x2039
+guilsinglright: 0x203A
+fraction: 0x2044
+
+# Letterlike Symbols
+numero: 0x2116
+trademark: 0x2122
+Ohm: 0x2126
+estimated: 0x212E
+
+# Number Forms
+onethird: 0x2153
+twothirds: 0x2154
+oneeighth: 0x215B
+threeeighths: 0x215C
+fiveeighths: 0x215D
+seveneighths: 0x215E
+
+# Arrows
+arrowleft: 0x2190
+arrowup: 0x2191
+arrowright: 0x2192
+arrowdown: 0x2193
+
+# Math
+partialdiff: 0x2202
+increment: 0x2206
+product: 0x220F
+summation: 0x2211
+radical: 0x221A
+infinity: 0x221E
+integral: 0x222B
+approxequal: 0x2248
+notequal: 0x2260
+lessequal: 0x2264
+greaterequal: 0x2265
+
+# Geometric Shapes
+lozenge: 0x25CA
+
+# Superscripts (beyond Latin-1)
+zerosuperior: 0x2070
+foursuperior: 0x2074
+fivesuperior: 0x2075
+sixsuperior: 0x2076
+sevensuperior: 0x2077
+eightsuperior: 0x2078
+ninesuperior: 0x2079
+
+# Subscripts
+zeroinferior: 0x2080
+oneinferior: 0x2081
+twoinferior: 0x2082
+threeinferior: 0x2083
+fourinferior: 0x2084
+fiveinferior: 0x2085
+sixinferior: 0x2086
+seveninferior: 0x2087
+eightinferior: 0x2088
+nineinferior: 0x2089
+
+# Quikscript (CSUR PUA)
+qsPea: 0xE650
+qsBay: 0xE651
+qsTea: 0xE652
+qsDay: 0xE653
+qsKey: 0xE654
+qsGay: 0xE655
+qsThaw: 0xE656
+qsThey: 0xE657
+qsFee: 0xE658
+qsVie: 0xE659
+qsSee: 0xE65A
+qsZoo: 0xE65B
+qsShe: 0xE65C
+qsJai: 0xE65D
+qsCheer: 0xE65E
+qsJay: 0xE65F
+qsYe: 0xE660
+qsWay: 0xE661
+qsHe: 0xE662
+qsWhy: 0xE663
+qsIng: 0xE664
+qsMay: 0xE665
+qsNo: 0xE666
+qsLow: 0xE667
+qsRoe: 0xE668
+qsLoch: 0xE669
+qsLlan: 0xE66A
+qsExcite: 0xE66B
+qsExam: 0xE66C
+qsAngleParenLeft: 0xE66E
+qsAngleParenRight: 0xE66F
+qsIt: 0xE670
+qsEat: 0xE671
+qsEt: 0xE672
+qsEight: 0xE673
+qsAt: 0xE674
+qsI: 0xE675
+qsAh: 0xE676
+qsAwe: 0xE677
+qsOx: 0xE678
+qsOy: 0xE679
+qsUtter: 0xE67A
+qsOut: 0xE67B
+qsOwe: 0xE67C
+qsFoot: 0xE67D
+qsOoze: 0xE67E
+"#

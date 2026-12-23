@@ -1,0 +1,481 @@
+// The candidate scan over two stand-in fonts whose answers can be read by hand, and the reading of a request.
+namespace ams_sweep
+
+/// The stand-in alphabet's first symbol, `a`.
+priv const STAND_FIRST: u32 = 0x61
+
+/// The two fonts over `symbols` symbols from `a`: each symbol is its own glyph, 100 units wide, and the after font draws `b` after `a` as `g1.after`, makes one glyph `g2_g3` of `c` and `d`, and sets `e` 120 wide. A text in `refused` fails to shape.
+priv layer ScanShaping.Stand(symbols: u32, move refused: Vec<Vec<u32>>): ScanShaping {
+    fn open_pair(before: str, after: str) -> FontPair { FontPair { shapers: [] } }
+    fn shape_side(mut fonts: FontPair, side: u64, text: [u32], features: [Feature], mut out: Vec<Glyph>) fails { SweepError } {
+        for other in refused { if compare_texts(other, text) == .Equal { fail sweep_failure("the stand-in refuses it") } }
+        out.clear()
+        let at: u64 = 0
+        while at < text.len() {
+            let symbol = text[at] - STAND_FIRST
+            let id = symbol
+            let width: i32 = 100
+            let step: u64 = 1
+            if side == 1 {
+                if symbol == 1 && at > 0 && text[at - 1] == STAND_FIRST {
+                    id = symbols
+                } else if symbol == 2 && at + 1 < text.len() && text[at + 1] == STAND_FIRST + 3 {
+                    id = symbols + 1
+                    step = 2
+                } else if symbol == 4 {
+                    width = 120
+                }
+            }
+            out.push(Glyph { id, cluster: at.to_u32(), x_advance: width, y_advance: 0, x_offset: 0, y_offset: 0 })
+            at += step
+        }
+    }
+    fn close_pair(move fonts: FontPair) {}
+}
+
+priv fn points_in(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let point: u32 = c
+        out.push(point)
+    }
+    out
+}
+
+/// Items with commas between them.
+priv fn joined(items: [str]) -> str {
+    let out: str = ""
+    for at in 0..items.len() {
+        if at > 0 { out.push(",") }
+        out.push(items[at])
+    }
+    out
+}
+
+priv fn scan_json_strings(items: [str]) -> str {
+    let out: str = "["
+    for at in 0..items.len() {
+        if at > 0 { out.push(",") }
+        push_json_or_null(mut out, items[at])
+    }
+    out.push("]")
+    out
+}
+
+/// `null` for the text `-`, and a JSON string for any other.
+priv fn push_json_or_null(mut out: str, text: str) { if text == "-" { out.push("null") } else { ams_kernel.push_json_str(mut out, text) } }
+
+priv fn split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in text.split(" ") { if !word.is_empty() { out.push(word.clone()) } }
+    out
+}
+
+/// A letter's JSON: its rune, its spelling, or `-` for none, and its certificates and witnesses between spaces.
+priv fn letter_json(rune: str, word: str, certificates: str, witnesses: str) -> str {
+    let out: str = "{\"rune\":"
+    push_json_or_null(mut out, rune)
+    out.push(",\"word\":")
+    push_json_or_null(mut out, word)
+    out.push(",\"certificates\":${scan_json_strings(split_words(certificates))},\"witnesses\":${scan_json_strings(split_words(witnesses))}")
+    out.push("}")
+    out
+}
+
+/// A join row's JSON, from `left right tables left_word right_word inventory`, where `tables` is `old`, `new` or `both` and `-` stands for none.
+priv fn row_json(row: str) -> str {
+    let parts = split_words(row)
+    let names: [str; 6] = ["left", "right", "old", "left_word", "right_word", "inventory"]
+    let out: str = "{"
+    for at in 0..6 {
+        if at > 0 { out.push(",") }
+        out.push("\"${names[at]}\":")
+        if at == 2 { out.push("${parts[2] != "new"},\"new\":${parts[2] != "old"}") } else { push_json_or_null(mut out, parts[at]) }
+    }
+    out.push("}")
+    out
+}
+
+/// A configuration's JSON. One not named `default` turns on the feature of its name.
+priv fn config_json(name: str, letters: [str], extra_texts: str, joins: [str]) -> str {
+    let rows: Vec<str> = []
+    for join in joins { rows.push(row_json(join)) }
+    let features: str = if name == "default" { "" } else { name.clone() }
+    let out: str = "{\"config\":\"$name\",\"features\":${scan_json_strings(split_words(features))},\"letters\":[${joined(letters)}],\"extra_texts\":${scan_json_strings(split_words(extra_texts))},\"joins\":[${joined(rows)}]"
+    out.push("}")
+    out
+}
+
+/// A request's JSON over the stand-in fonts, `g5` unlike.
+priv fn stand_request(symbols: u32, context: u64, configs: [str]) -> str {
+    let names: Vec<str> = []
+    let alphabet: Vec<str> = []
+    for symbol in 0..symbols {
+        names.push("g$symbol")
+        alphabet.push("${STAND_FIRST + symbol}")
+    }
+    names.push("g1.after")
+    names.push("g2_g3")
+    let order = scan_json_strings(names)
+    let out: str = "{\"format\":\"$SCAN_REQUEST_FORMAT\",\"glyphs\":[$order,$order],\"unlike\":[\"g5\"],\"alphabet\":[${joined(alphabet)}],\"context\":$context,\"configs\":[${joined(configs)}]"
+    out.push("}")
+    out
+}
+
+/// The answers to a request over the stand-in fonts that refuse the texts between spaces in `refused`.
+priv fn stand_answers(request: str, workers: u64, chunk: u64, refused: str) -> Vec<ConfigAnswer> needs { std.tasks.Tasks, Harfbuzz } fails { SweepError } {
+    let parsed = parse_scan_request(request)?
+    let symbols = parsed.alphabet.len().to_u32()
+    let texts: Vec<Vec<u32>> = []
+    for text in split_words(refused) { texts.push(points_in(text)) }
+    let scan = CandidateScan.new(move parsed)?
+    provide { ScanShaping.Stand(symbols, move texts) } { run_chunked(scan, ("", ""), workers, chunk)? }
+}
+
+/// What a request fails with over the stand-in fonts, or `no failure`.
+priv fn stand_failure(request: str, workers: u64, chunk: u64, refused: str) -> str needs { std.tasks.Tasks, Harfbuzz } {
+    let ran = try { stand_answers(request, workers, chunk, refused)?.len() }
+    match ran {
+        .Ok(_) => "no failure",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// A text as it is written in these tests, or `-` for none.
+priv fn plain(text: Option<Vec<u32>>) -> str { if text is .Some(points) { plain_text(points) } else { "-" } }
+
+priv fn plain_text(points: [u32]) -> str {
+    let out: str = ""
+    for point in points { out.push_scalar(point) }
+    out
+}
+
+/// One line for each part of an answer.
+priv fn answer_lines(answer: ConfigAnswer) -> Vec<str> {
+    let out: Vec<str> = ["${answer.config}: ${answer.texts}"]
+    for cell in answer.substitutions {
+        let line: str = "cell ${cell.rune} ${cell.old} ${cell.new} ${cell.length}:"
+        for text in cell.texts { line.push(" ${plain_text(text)}") }
+        for left in cell.lefts { line.push(" (${left.0} ${left.1})") }
+        out.push(line)
+    }
+    for quiet in answer.quiet { out.push("quiet ${quiet.rune} ${plain(quiet.unattributed)} ${plain(quiet.quiet_certificate)} ${plain(quiet.quiet)} ${plain(quiet.certificate)}") }
+    for join in answer.joins {
+        let source: str = match join.source {
+            .Candidate => "candidate",
+            .Inventory => "inventory",
+            .Extended => "extended",
+            .Search => "search",
+        }
+        out.push("join ${plain(join.text)} $source")
+    }
+    for cell in answer.witness_cells { out.push("witness cell ${cell.rune} ${cell.old} ${cell.new} ${plain_text(cell.text)}") }
+    for quiet in answer.witness_quiet { out.push("witness quiet ${quiet.rune} ${plain_text(quiet.text)}") }
+    out
+}
+
+/// Six symbols, one symbol of context, and two configurations: `default` with four changed letters, an extra text and six join rows, one for each way the search ends; `ss04` with no letters, so its rows are found by the bounded search or not at all.
+priv fn worked_scan() -> str {
+    let letters = [letter_json("g1", "b", "ab ba", ""), letter_json("g4", "e", "", ""), letter_json("g5", "f", "fa", ""), letter_json("g3", "d", "da d", "")]
+    let rows = ["g0 g1.after new a b -", "g2 g3 old c d -", "g2_g3 g4 new cd e cde", "g4 g0 both e a -", "g1.after g4 new b e -", "g0 g0.never both a a -"]
+    let more = ["g0 g1.after new a b -", "g2 g3 old c d -", "g0 g0.never both a a -", "g9 g0 both - a -"]
+    stand_request(6, 1, [config_json("default", letters, "cd", rows), config_json("ss04", [], "", more)])
+}
+
+// `default` has 36 candidates: the sweeps of `b`, `e`, `f` and `d` with one symbol on either side, and `cd`. `ab` shows `b` after `a` drawn as `g1.after`, and `cd` the after font's one glyph, whose rune is its own, since it covers more. `e` is wider in the after font and `g5` draws unlike, so their texts are never quiet. The search shapes `cde`, `be` and `abe`, and the 48 texts the bounded search makes of `a` and `a`, none holding the pair that is never drawn; `ss04` shapes `ab`, `cd` and the same 48.
+test "the worked request answers as read by hand" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let answers = stand_answers(worked_scan(), 1, SCAN_CHUNK, "")?
+        assert answer_lines(answers[0]) == [
+            "default: 87",
+            "cell g1 g1 g1.after 2: ab (g0 g0)",
+            "cell g2_g3 g2 g2_g3 2: cd (#EDGE #EDGE)",
+            "quiet g4 e - - -",
+            "quiet g5 f - - fa",
+            "quiet g3 de d d d",
+            "join ab candidate",
+            "join cd candidate",
+            "join cde inventory",
+            "join ea candidate",
+            "join abe extended",
+            "join - candidate",
+        ]
+        assert answer_lines(answers[1]) == ["ss04: 50", "join ab search", "join cd search", "join - candidate", "join - candidate"]
+    }
+}
+
+// The witnesses in order are `ab`, `eb`, `fd`, `aab` and `cdb`. `eb` sets `e` wider with every name alike, so it is the quiet witness of both letters that list it; `fd` draws `g5` unlike and comes after it.
+test "the witnesses answer as read by hand at any width" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let letters = [letter_json("g1", "b", "", "aab eb cdb"), letter_json("g3", "d", "d", "eb fd"), letter_json("g0", "a", "", "ab")]
+        let request = stand_request(6, 0, [config_json("default", letters, "", [])])
+        for shape in [(1u64, SCAN_CHUNK), (2, 1), (3, 2), (8, SCAN_CHUNK)] {
+            let answers = stand_answers(request, shape.0, shape.1, "")?
+            assert answer_lines(answers[0]) == [
+                "default: 8",
+                "quiet g1 - - b -",
+                "quiet g3 - d d d",
+                "quiet g0 - - a -",
+                "witness cell g1 g1 g1.after ab",
+                "witness cell g2_g3 g2 g2_g3 cdb",
+                "witness quiet g1 eb",
+                "witness quiet g3 eb",
+            ]
+        }
+    }
+}
+
+test "a cell change that a candidate and a witness both show is listed with each one's text" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let answers = stand_answers(stand_request(6, 0, [config_json("default", [letter_json("g1", "b", "ab", "aab")], "", [])]), 1, SCAN_CHUNK, "")?
+        assert answer_lines(answers[0]) == ["default: 3", "cell g1 g1 g1.after 2: ab (g0 g0)", "witness cell g1 g1 g1.after aab"]
+    }
+}
+
+// `ab` and `abe` hold both rows' pairs, but only as witnesses, and the only candidate, `e`, holds neither.
+test "a witness gives a join row neither a text nor a prefix" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let rows = ["g0 g1.after new - - -", "g1.after g4 new - e -"]
+        let answers = stand_answers(stand_request(6, 0, [config_json("default", [letter_json("g4", "e", "", "ab abe")], "", rows)]), 1, SCAN_CHUNK, "")?
+        assert answer_lines(answers[0]) == ["default: 3", "quiet g4 e - - -", "join - candidate", "join - candidate", "witness cell g1 g1 g1.after ab"]
+    }
+}
+
+// Only `bba` holds `b` then `a`, after `bb` and the six texts with a symbol before.
+test "the bounded search tries the spellings, then each symbol before them, then each after" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let answers = stand_answers(stand_request(6, 0, [config_json("default", [], "", ["g1 g0 new b b -"])]), 1, SCAN_CHUNK, "")?
+        assert answer_lines(answers[0]) == ["default: 8", "join bba search"]
+    }
+}
+
+// Both rows' searches shape `ab`: one as the inventory's text, the other as its two spellings.
+test "a text that two groups of rows shape is counted once" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let request = stand_request(6, 0, [config_json("default", [], "", ["g0 g1.after new - b ab", "g0 g1 old a b -"])])
+        for workers in 1..4 {
+            let answers = stand_answers(request, workers, SCAN_CHUNK, "")?
+            assert answer_lines(answers[0]) == ["default: 1", "join ab inventory", "join ab search"]
+        }
+    }
+}
+
+test "a witness fails after every candidate and before the join search" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let first = config_json("default", [letter_json("g1", "b", "ab", "eb cdb")], "", ["g1.after g4 new b e -"])
+        let request = stand_request(6, 0, [first, config_json("ss03", [letter_json("g3", "d", "", "")], "", [])])
+        for workers in [1u64, 2, 8] {
+            for chunk in [1u64, SCAN_CHUNK] {
+                assert stand_failure(request, workers, chunk, "cdb d be") == "ss03: shaping 0064 in the before font: the stand-in refuses it"
+                assert stand_failure(request, workers, chunk, "cdb be") == "default: shaping 0063 0064 0062 in the before font: the stand-in refuses it"
+                assert stand_failure(request, workers, chunk, "be") == "default: shaping 0062 0065 in the before font: the stand-in refuses it"
+            }
+        }
+    }
+}
+
+test "the earliest failure is reported at any width" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        for workers in [1u64, 2, 8] {
+            for chunk in [1u64, SCAN_CHUNK] {
+                assert stand_failure(worked_scan(), workers, chunk, "ef fd abe") == "default: shaping 0065 0066 in the before font: the stand-in refuses it"
+                assert stand_failure(worked_scan(), workers, chunk, "aaf abe") == "default: shaping 0061 0062 0065 in the before font: the stand-in refuses it"
+            }
+        }
+    }
+}
+
+test "the answer does not depend on the width or the item length" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let letters = [letter_json("g1", "b", "ab", "aab cdab eb fb abcd eeee cdcdb"), letter_json("g4", "e", "", ""), letter_json("g3", "d", "d", "eb fd fdfd")]
+        let rows = ["g0 g1.after new a b -", "g1.after g4 new b e -", "g0 g0.never both a a -"]
+        let request = stand_request(30, 2, [config_json("default", letters, "cdcd", rows), config_json("ss03", letters, "", rows)])
+        let once = stand_answers(request, 1, std.u64.MAX, "")?
+        assert once[0].texts > 3 * SCAN_CHUNK
+        assert !once[0].witness_cells.is_empty() && !once[0].witness_quiet.is_empty()
+        for shape in [(1u64, SCAN_CHUNK), (2, SCAN_CHUNK), (3, 97), (8, SCAN_CHUNK)] { assert stand_answers(request, shape.0, shape.1, "")? == once }
+    }
+}
+
+// Thirty symbols take five bits each, so a text of thirteen does not pack.
+test "a text too long to pack is swept, ordered and found like any other" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let word = "cccccccccccb"
+        let request = stand_request(30, 1, [config_json("default", [letter_json("g1", word, "ccccccccccccb", "")], "ccccccccccccccab cccccccccccccab", ["g2 g1 both c b -"])])
+        for shape in [(1u64, SCAN_CHUNK), (3, 7)] {
+            let answers = stand_answers(request, shape.0, shape.1, "")?
+            assert answer_lines(answers[0]) == ["default: 64", "cell g1 g1 g1.after 15: cccccccccccccab (g0 g0)", "join cb extended"]
+        }
+    }
+}
+
+test "words keep the order of their texts and give the texts back" {
+    let words = text_words([30, 10, 20, 10])
+    assert words.symbols == [10, 20, 30]
+    let long: Vec<u32> = Vec.filled(40, 20)
+    let longer: Vec<u32> = Vec.filled(41, 10)
+    let texts: Vec<Vec<u32>> = [[], [10], [30], [10, 10], [10, 30], [20, 10], [30, 30], [10, 10, 10], long, longer]
+    let list: Vec<u64> = []
+    for at in 0..texts.len() { list.push(words.word(texts[texts.len() - 1 - at])) }
+    for at in 0..3 { list.push(list[at]) }
+    words.arrange(mut list)
+    assert list.len() == texts.len()
+    for at in 0..texts.len() {
+        assert words.text(list[at]) == texts[at]
+        assert words.index_of(list, words.word(texts[at])) == at
+    }
+}
+
+/// How many texts a sweep of `7 8` over three symbols makes, and that none is there twice.
+priv fn swept(context: u64) -> Vec<str> {
+    let words = text_words([7, 8, 10, 11, 12])
+    let sweep = SweepContexts.new(words, [10, 11, 12], context)
+    let made: Vec<u64> = []
+    sweep.push_sweep(mut words, [7, 8], mut made)
+    words.arrange(mut made)
+    let out: Vec<str> = []
+    for word in made { out.push(spelled_points(words.text(word))) }
+    out
+}
+
+/// How many texts a sweep of forty symbols makes, which does not pack.
+priv fn swept_long(symbols: u64, context: u64) -> u64 {
+    let words = text_words([7, 8, 10, 11, 12])
+    let alphabet: Vec<u32> = [10, 11, 12]
+    alphabet.truncate(symbols)
+    let sweep = SweepContexts.new(words, alphabet, context)
+    let spelling: Vec<u32> = Vec.filled(40, 7)
+    let made: Vec<u64> = []
+    sweep.push_sweep(mut words, spelling, mut made)
+    words.arrange(mut made)
+    made.len()
+}
+
+test "the sweep makes every text within its context" {
+    assert swept(0) == ["0007 0008"]
+    assert swept(1) == ["0007 0008", "0007 0008 000A", "0007 0008 000B", "0007 0008 000C", "000A 0007 0008", "000B 0007 0008", "000C 0007 0008"]
+    assert swept(2).len() == 34
+    assert swept(2)[33] == "000C 000C 0007 0008"
+    assert sweep_size(3, 0) == .Some(1)
+    assert sweep_size(3, 2) == .Some(34)
+    assert swept_long(0, 9) == 1
+    assert swept_long(3, 2) == 34
+    assert sweep_size(0, std.u64.MAX) == .Some(1)
+    assert sweep_size(47, std.u64.MAX) == .None
+}
+
+test "a sweep too large to index is refused only for a configuration that sweeps" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        assert stand_failure(stand_request(6, 40, [config_json("default", [letter_json("g1", "b", "", "")], "", [])]), 1, SCAN_CHUNK, "") == "default: the sweep of 40 symbols of context over 6 symbols is too large to index"
+        assert stand_failure(stand_request(6, 40, [config_json("default", [letter_json("g1", "-", "ab", "")], "", [])]), 1, SCAN_CHUNK, "") == "no failure"
+    }
+}
+
+test "a feature HarfBuzz cannot read is refused with its configuration" { provide { std.tasks.PoolTasks, Harfbuzz } { assert stand_failure(stand_request(6, 0, [config_json("toolong", [], "", [])]), 1, SCAN_CHUNK, "") == "toolong: HarfBuzz cannot read the feature tag \"toolong\"" } }
+
+/// The substitutions of two runs over a text of three, each as its rune, its left glyphs and its two glyphs. A run is its glyph names and their clusters.
+priv fn substituted(before: [str], before_at: [u32], after: [str], after_at: [u32]) -> Vec<str> needs { Harfbuzz } fails { SweepError } {
+    let names: Vec<str> = []
+    for name in before { names.push(name.clone()) }
+    for name in after { if !names.contains(name) { names.push(name.clone()) } }
+    let order = scan_json_strings(names)
+    let request: str = "{\"format\":\"$SCAN_REQUEST_FORMAT\",\"glyphs\":[$order,$order],\"unlike\":[],\"alphabet\":[],\"context\":0,\"configs\":[]"
+    request.push("}")
+    let scan = CandidateScan.new(parse_scan_request(request)?)?
+    let found: Vec<Substitution> = []
+    find_substitutions(scan, named_run(scan, before, before_at), named_run(scan, after, after_at), 3, mut found)
+    let out: Vec<str> = []
+    for s in found { out.push("${cell_rune(scan, s.cell)} ${scan_name(scan, s.left_before)} ${scan_name(scan, s.left_after)} ${scan_name(scan, s.cell.old())} ${scan_name(scan, s.cell.new())}") }
+    out
+}
+
+priv fn named_run(scan: CandidateScan, names: [str], clusters: [u32]) -> ScanRun {
+    let out = ScanRun { glyphs: [], names: [] }
+    for at in 0..names.len() {
+        out.glyphs.push(Glyph { id: 0, cluster: clusters[at], x_advance: 100, y_advance: 0, x_offset: 0, y_offset: 0 })
+        out.names.push((scan.request.symbols.find(names[at]) ?? ams_kernel.Sym { id: 0 }).id)
+    }
+    out
+}
+
+test "the substitutions of two runs are the clusters whose glyph or span differs" {
+    provide { Harfbuzz } {
+        let extended = ["qsDay.full", "qsTea.half.en-y5.en-ext-1", "qsMay.loop"]
+        let plain_tea = ["qsDay.full", "qsTea.half.en-y5", "qsMay.loop"]
+        assert substituted(extended, [0, 1, 2], plain_tea, [0, 1, 2])? == ["qsTea qsDay.full qsDay.full qsTea.half.en-y5.en-ext-1 qsTea.half.en-y5"]
+        assert substituted(extended, [0, 1, 2], extended, [0, 1, 2])?.is_empty()
+        // The after font's ligature covers more, so the rune is its own.
+        assert substituted(["qsDay.full", "qsUtter.mono", "qsTea.half"], [0, 1, 2], ["qsDay_qsUtter.full", "qsTea.half"], [0, 2])? == ["qsDay_qsUtter #EDGE #EDGE qsDay.full qsDay_qsUtter.full"]
+        assert substituted(["qsDay_qsUtter.full", "qsTea.half"], [0, 2], ["qsDay.full", "qsUtter.mono", "qsTea.half"], [0, 1, 2])? == ["qsDay_qsUtter #EDGE #EDGE qsDay_qsUtter.full qsDay.full"]
+        // A cluster is known by its first glyph, and what it is seen after is the glyph just before it.
+        assert substituted(["a", "b", "c"], [0, 0, 2], ["a", "x", "d"], [0, 0, 2])? == ["d b x c d"]
+    }
+}
+
+test "a glyph is refused for a y advance, a lower cluster or an id past the order" {
+    let glyph = Glyph { id: 3, cluster: 2, x_advance: 100, y_advance: 0, x_offset: 0, y_offset: 0 }
+    assert glyph_fault(glyph, 2, 4) == .None
+    assert glyph_fault(Glyph { y_advance: 1, ..glyph }, 2, 4) == .Some("glyph id 3 has a nonzero y advance")
+    assert glyph_fault(glyph, 3, 4) == .Some("cluster 2 follows a greater one")
+    assert glyph_fault(glyph, 2, 3) == .Some("glyph id 3 is outside the font's glyph order")
+}
+
+priv const WHOLE_REQUEST: str = "{\"format\":\"ams-review-scan-request/2\",\"glyphs\":[[\"a\",\"b\"],[\"a\",\"c\"]],\"unlike\":[\"a\"],\"alphabet\":[97,98],\"context\":2,\"configs\":[{\"config\":\"default\",\"features\":[\"ss03\"],\"letters\":[{\"rune\":\"qsPea\",\"word\":\"a\",\"certificates\":[\"ab\",\"b\"],\"witnesses\":[\"bab\"]}],\"extra_texts\":[\"ba\",\"a\"],\"joins\":[{\"left\":\"a\",\"right\":\"b\",\"old\":true,\"new\":true,\"left_word\":\"a\",\"right_word\":null,\"inventory\":\"ab\"}]}]}"
+
+test "a whole request reads as what it says" {
+    let request = parse_scan_request(WHOLE_REQUEST)?
+    assert request.symbols.resolve(request.glyphs[1][1]) == "c"
+    assert request.symbols.resolve(request.unlike[0]) == "a"
+    assert request.alphabet == [97, 98]
+    assert request.context == 2
+    let config: view ScanConfig = request.configs[0]
+    assert request.symbols.resolve(config.features[0]) == "ss03"
+    let letter: view ScanLetter = config.letters[0]
+    assert request.symbols.resolve(letter.rune) == "qsPea"
+    assert plain_text(request.texts.get(letter.word)) == "a"
+    assert plain_text(request.texts.get(letter.certificates[1])) == "b"
+    assert plain_text(request.texts.get(letter.witnesses[0])) == "bab"
+    assert plain_text(request.texts.get(config.extra_texts[0])) == "ba"
+    let join = config.joins[0]
+    assert request.symbols.resolve(join.right) == "b"
+    assert join.old && join.new && join.right_word == 0
+    assert plain_text(request.texts.get(join.left_word)) == "a"
+    assert plain_text(request.texts.get(join.inventory)) == "ab"
+}
+
+/// What the whole request is refused for once `old`, which it holds, is `new`.
+priv fn request_fault(old: str, new: str) -> str {
+    if !WHOLE_REQUEST.contains(old) { return "the request does not hold $old" }
+    let read = try { parse_scan_request(WHOLE_REQUEST.replace(old, new))?.context }
+    match read {
+        .Ok(_) => "no fault",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a malformed request is refused where it is malformed" {
+    let cases: Vec<(str, str, str)> = [
+        ("request/2", "request/0", "not an ams-review-scan-request/2 request: format marker is \"ams-review-scan-request/0\""),
+        ("\"format\":\"ams-review-scan-request/2\",", "", "not an ams-review-scan-request/2 request: format marker is absent"),
+        ("\"context\":2,", "\"context\":2,\"extra\":1,", "a review-scan request carries exactly the fields its writer writes: missing [], unknown [\"extra\"]"),
+        ("\"context\":2,", "", "a review-scan request carries exactly the fields its writer writes: missing [\"context\"], unknown []"),
+        (",[\"a\",\"c\"]", "", "at glyphs: expected the two fonts' glyph orders, before and after"),
+        ("[\"a\",\"c\"]", "[\"a\",\"a\"]", "at glyphs.1.1: the glyph a is listed twice"),
+        ("\"unlike\":[\"a\"]", "\"unlike\":[\"b\"]", "at unlike.0: the glyph b is not in both"),
+        ("[97,98]", "[97,97]", "at alphabet.1: the symbol U+0061 is listed twice"),
+        ("[97,98]", "[55296]", "at alphabet.0: expected a code point"),
+        ("\"context\":2", "\"context\":-1", "at context: expected a count"),
+        ("[\"ss03\"]", "[\"\"]", "at configs.0.features.0: expected a name"),
+        ("\"word\":\"a\"", "\"word\":\"\"", "at configs.0.letters.0.word: expected a text"),
+        ("[\"ab\",\"b\"]", "[\"b\",\"b\"]", "at configs.0.letters.0.certificates.1: the certificate 0062 is listed twice"),
+        ("[\"ab\",\"b\"]", "[\"\"]", "at configs.0.letters.0.certificates.0: expected a text"),
+        ("[\"bab\"]", "[\"ba\",\"ba\"]", "at configs.0.letters.0.witnesses.1: the witness 0062 0061 is listed twice"),
+        ("[\"bab\"]", "[\"\"]", "at configs.0.letters.0.witnesses.0: expected a text, got the empty string"),
+        ("[\"ba\",\"a\"]", "[\"ba\",\"ba\"]", "at configs.0.extra_texts.1: the text 0062 0061 is listed twice"),
+        ("[\"ba\",\"a\"]", "[\"ba\",\"\"]", "at configs.0.extra_texts.1: expected a text, got the empty string"),
+        ("\"old\":true,\"new\":true", "\"old\":false,\"new\":false", "at configs.0.joins.0: the join row a + b is in neither table"),
+        ("\"new\":true", "\"new\":false", "at configs.0.joins.0.inventory: the join row a + b has an inventory text but the new table does not hold it"),
+        ("\"inventory\":\"ab\"", "\"inventory\":\"\"", "at configs.0.joins.0.inventory: expected a text"),
+    ]
+    for case in cases { assert request_fault(case.0, case.1).starts_with(case.2) }
+}

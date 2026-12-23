@@ -1,0 +1,1017 @@
+// The two fonts a review corpus compares, the snapshot's (`before`) and the new build's (`after`), as the corpus build reads them ([`InkFonts`]): each text shaped in both under a configuration, what each glyph draws, the junctions between neighbors, whether a text's ink is the same in both fonts, how it differs, and the glyphs whose facts differ.
+//
+// **Shapes.** A glyph's outline is what fontTools' `DecomposingRecordingPen` records of its charstring (`review_outline.blood`). It is held as its shape, the outline moved so that its least X and least Y are 0, and that origin ([`ShapeKey`]). An outline with no point is a shape at the origin, and a glyph that draws nothing has shape 0 and puts down no ink. Two glyphs draw alike when their keys are equal, and shapes and names are numbered once for both fonts.
+//
+// **Ink.** A run's ink is a piece for each glyph with a shape, in run order: the shape, where it lies in the run, and its origin's X. A text's ink is identical when both runs' pieces, without that origin, are the same whatever their order and the runs are as wide. A shape's picture is the cells of the 50-unit pixel grid that it fills under nonzero winding; a shape with a curve or a point off the grid has none, and neither has a piece placed off it.
+//
+// **A delta** ([`InkFonts.config_diff`]) is what only the before run draws, what only the after run draws, and how far a tail of the run slid. Where every piece has a picture it is read from the two runs' cells: the longest tail whose cells in the after run are those in the before run moved by whole columns is put back, that move is the shift, and the cells that then differ are moved so that the least column is 0. Otherwise it is read from the pieces: a prefix that is equal and a suffix that slid as one are dropped, and the pieces that are left and have no equal in the other run are moved so that the least X is 0. An id is made from the hash of its `repr`.
+//
+// **A glyph's facts** are its outline, its advance and left side bearing, and its cursive anchors: a pair of entry and exit for each record of a cursive GPOS lookup, leaving out the lookups that the `kern` feature alone reaches. Pairs are held in the order of their `repr`, each once, without the lookup they are in, which a change elsewhere in the font may renumber.
+namespace ams_sweep
+
+/// Font units per pixel of the grid a picture is read on.
+pub const INK_PIXEL: i64 = 50
+
+/// The two fonts, as the messages name them.
+priv const INK_SIDES: [str; 2] = ["before", "after"]
+
+/// Where a glyph's shape sits in the glyph's own frame. Shape 0 draws nothing.
+@derive(Copy, Eq)
+pub struct ShapeKey {
+    pub shape: u32,
+    pub x: i64,
+    pub y: i64,
+}
+
+/// The shapes of both fonts, each held once, with the cells each fills.
+pub struct InkShapes {
+    /// Each shape's outline as a list: a command's `DRAW_` number and then its points' numbers.
+    priv outlines: ams_kernel.ListPool<u32>,
+    /// By shape, whether it has a point, and whether it has a picture.
+    priv draws: Vec<bool>,
+    priv pictured: Vec<bool>,
+    /// Each shape's cells in turn, as [`cell_word`] packs them, ascending; and by shape, where they end.
+    priv cells: Vec<u64>,
+    priv cell_ends: Vec<u64>,
+}
+
+pub fn InkShapes.new() -> InkShapes { InkShapes { outlines: ams_kernel.ListPool.new(), draws: [false], pictured: [true], cells: [], cell_ends: [0] } }
+
+/// A cell as a word. Two words compare as the cells' columns do, and then as their rows do.
+@inline
+pub fn cell_word(column: i64, row: i64) -> u64 { ((column + 0x8000_0000).cast_unsigned() << 32) | (row + 0x8000_0000).cast_unsigned() }
+
+@inline
+priv fn cell_column(cell: u64) -> i64 { (cell >> 32).to_i64() - 0x8000_0000 }
+
+@inline
+priv fn cell_row(cell: u64) -> i64 { (cell & 0xFFFF_FFFF).to_i64() - 0x8000_0000 }
+
+/// What [`moved_cell`] adds to a cell to move it.
+@inline
+priv fn cell_move(columns: i64, rows: i64) -> u64 { ((columns << 32) + rows).cast_unsigned() }
+
+@inline
+@overflow(wrap)
+priv fn moved_cell(cell: u64, by: u64) -> u64 { cell + by }
+
+/// How many numbers a command's points have.
+@inline
+priv fn command_numbers(op: u32) -> u64 { if op == DRAW_CLOSE.to_u32() { 0 } else if op == DRAW_CURVE.to_u32() { 6 } else { 2 } }
+
+/// The shape of an outline, given as its commands and its points' numbers, and its origin.
+pub fn InkShapes.place(mut s: InkShapes, ops: [u8], points: [i32]) -> ShapeKey {
+    if ops.is_empty() { return ShapeKey { shape: 0, x: 0, y: 0 } }
+    let x: i32 = if points.is_empty() { 0 } else { points[0] }
+    let y: i32 = if points.is_empty() { 0 } else { points[1] }
+    for at in 0..points.len() / 2 {
+        x = std.num.min(x, points[2 * at])
+        y = std.num.min(y, points[2 * at + 1])
+    }
+    let list: Vec<u32> = Vec.with_capacity(ops.len() + points.len())
+    let at: u64 = 0
+    for op in ops {
+        list.push(op.to_u32())
+        for number in 0..command_numbers(op.to_u32()) {
+            // The points lie at or above the origin, so the difference is a `u32` even where it is no `i32`.
+            list.push((points[at].to_i64() - (if number % 2 == 0 { x } else { y }).to_i64()).to_u32())
+            at += 1
+        }
+    }
+    let shape = s.outlines.intern(list)
+    if shape.to_u64() == s.draws.len() {
+        s.draws.push(!points.is_empty())
+        s.pictured.push(push_rectilinear_cells(list, mut s.cells))
+        s.cell_ends.push(s.cells.len())
+    }
+    ShapeKey { shape, x: x.to_i64(), y: y.to_i64() }
+}
+
+/// The cells of a shape that has a picture.
+priv fn InkShapes.shape_cells(s: InkShapes, shape: u32) -> [u64] from { s } {
+    let start: u64 = if shape == 0 { 0 } else { s.cell_ends[shape - 1] }
+    s.cells[start..s.cell_ends[shape]]
+}
+
+/// One upright edge of a contour, with 1 for an edge that runs up and -1 for one that runs down.
+@derive(Copy)
+priv struct UprightEdge {
+    x: i64,
+    low: i64,
+    high: i64,
+    turn: i64,
+}
+
+/// Appends the grid cells that an outline of [`InkShapes`] fills under nonzero winding, ascending. It says no and appends none for an outline with a curve, a contour left open, or a point off the grid.
+priv fn push_rectilinear_cells(outline: [u32], mut cells: Vec<u64>) -> bool {
+    let edges: Vec<UprightEdge> = []
+    let contour: Vec<(i64, i64)> = []
+    let at: u64 = 0
+    while at < outline.len() {
+        let op = outline[at]
+        if op == DRAW_CURVE.to_u32() { return false }
+        at += 1
+        if op != DRAW_CLOSE.to_u32() {
+            if op == DRAW_MOVE.to_u32() { contour.clear() }
+            contour.push((outline[at].to_i64(), outline[at + 1].to_i64()))
+            at += 2
+            continue
+        }
+        for corner in 0..contour.len() {
+            let from = contour[corner]
+            let to = contour[if corner + 1 == contour.len() { 0 } else { corner + 1 }]
+            if from.0 % INK_PIXEL != 0 || from.1 % INK_PIXEL != 0 { return false }
+            if from.0 == to.0 && from.1 != to.1 { edges.push(UprightEdge { x: from.0, low: std.num.min(from.1, to.1), high: std.num.max(from.1, to.1), turn: if to.1 > from.1 { 1 } else { -1 } }) }
+        }
+        contour.clear()
+    }
+    if !contour.is_empty() { return false }
+    if edges.is_empty() { return true }
+    edges.sort_by() { a, b => a.x.cmp(b.x) }
+    let bottom = edges[0].low
+    let top = edges[0].high
+    for edge in edges {
+        bottom = std.num.min(bottom, edge.low)
+        top = std.num.max(top, edge.high)
+    }
+    let found: Vec<u64> = []
+    for row in bottom / INK_PIXEL..top / INK_PIXEL {
+        let center = row * INK_PIXEL + INK_PIXEL / 2
+        let winding: i64 = 0
+        let from: i64 = 0
+        for edge in edges {
+            if edge.low > center || center > edge.high { continue }
+            if winding != 0 { for column in from / INK_PIXEL..edge.x / INK_PIXEL { found.push(cell_word(column, row)) } }
+            winding += edge.turn
+            from = edge.x
+        }
+    }
+    found.sort_unstable()
+    cells.append_copy(found)
+    true
+}
+
+/// Where a shape lies in a run.
+@derive(Copy, Eq)
+pub struct PlacedShape {
+    pub shape: u32,
+    pub x: i64,
+    pub y: i64,
+}
+
+priv fn PlacedShape.compare(a: PlacedShape, b: PlacedShape) -> Ordering {
+    if a.shape != b.shape { return a.shape.cmp(b.shape) }
+    if a.x != b.x { a.x.cmp(b.x) } else { a.y.cmp(b.y) }
+}
+
+/// Orders two placed outlines as Python orders their tuples: command by command, a command by its name and then its points, and an outline before one it starts.
+priv fn InkShapes.compare_placed(s: InkShapes, a: PlacedShape, b: PlacedShape) -> Ordering {
+    let left = s.outlines.get(a.shape)
+    let right = s.outlines.get(b.shape)
+    let at: u64 = 0
+    while at < left.len() && at < right.len() {
+        if left[at] != right[at] { return left[at].cmp(right[at]) }
+        let numbers = command_numbers(left[at])
+        at += 1
+        for number in 0..numbers {
+            let one = left[at].to_i64() + (if number % 2 == 0 { a.x } else { a.y })
+            let other = right[at].to_i64() + (if number % 2 == 0 { b.x } else { b.y })
+            if one != other { return one.cmp(other) }
+            at += 1
+        }
+    }
+    left.len().cmp(right.len())
+}
+
+/// Appends the `repr` of a placed outline: a tuple of its commands, each its name and a tuple of its points.
+pub fn InkShapes.push_outline_repr(s: InkShapes, placed: PlacedShape, mut out: str) {
+    let outline = s.outlines.get(placed.shape)
+    let at: u64 = 0
+    let count: u64 = 0
+    out.push("(")
+    while at < outline.len() {
+        let op = outline[at]
+        at += 1
+        out.push(if count > 0 { ", ('" } else { "('" })
+        out.push(if op == DRAW_CLOSE.to_u32() { "closePath" } else if op == DRAW_CURVE.to_u32() { "curveTo" } else if op == DRAW_LINE.to_u32() { "lineTo" } else { "moveTo" })
+        out.push("', (")
+        let points = command_numbers(op) / 2
+        for point in 0..points {
+            if point > 0 { out.push(", ") }
+            push_pair_repr(mut out, outline[at].to_i64() + placed.x, outline[at + 1].to_i64() + placed.y)
+            at += 2
+        }
+        out.push(if points == 1 { ",))" } else { "))" })
+        count += 1
+    }
+    out.push(if count == 1 { ",)" } else { ")" })
+}
+
+priv fn push_pair_repr(mut out: str, left: i64, right: i64) {
+    out.push("(")
+    std.text.push_i64(mut out, left)
+    out.push(", ")
+    std.text.push_i64(mut out, right)
+    out.push(")")
+}
+
+/// The `repr` of placed outlines as a tuple in their order, each moved left by `x0`.
+priv fn InkShapes.outlines_repr(s: InkShapes, placed: [PlacedShape], x0: i64) -> str {
+    let list: Vec<PlacedShape> = []
+    for one in placed { list.push(PlacedShape { shape: one.shape, x: one.x - x0, y: one.y }) }
+    list.sort_by() { a, b => s.compare_placed(a, b) }
+    let out: str = "("
+    for at in 0..list.len() {
+        if at > 0 { out.push(", ") }
+        s.push_outline_repr(list[at], mut out)
+    }
+    out.push(if list.len() == 1 { ",)" } else { ")" })
+    out
+}
+
+/// The `repr` of ascending cells as a tuple, each moved left by `x0` columns.
+priv fn cells_repr(cells: [u64], x0: i64) -> str {
+    let out: str = "("
+    for at in 0..cells.len() {
+        if at > 0 { out.push(", ") }
+        push_pair_repr(mut out, cell_column(cells[at]) - x0, cell_row(cells[at]))
+    }
+    out.push(if cells.len() == 1 { ",)" } else { ")" })
+    out
+}
+
+/// One shaped glyph.
+@derive(Copy, Eq)
+pub struct InkGlyph {
+    pub name: ams_kernel.Sym,
+    /// Its id in its own font.
+    pub id: u32,
+    pub cluster: u32,
+    pub x_offset: i32,
+    pub y_offset: i32,
+    pub x_advance: i32,
+}
+
+/// A text's two runs among those [`InkFonts`] keeps, which [`InkFonts.run`] gives.
+@derive(Copy)
+pub struct RunPair {
+    priv start: u64,
+    priv middle: u64,
+    priv end: u64,
+}
+
+/// Where a run places a glyph: its offsets, and its advance less the glyph's own.
+@derive(Copy, Eq)
+pub struct InkPlacement {
+    pub x: i64,
+    pub y: i64,
+    pub advance: i64,
+}
+
+/// One piece of ink: a shape, where it lies, and its origin's X in the glyph's own frame.
+@derive(Copy, Eq)
+pub struct InkPiece {
+    pub shape: u32,
+    pub x: i64,
+    pub y: i64,
+    pub origin: i64,
+}
+
+/// One configuration's ink delta. `lost` and `gained` are the `repr` of what only the before run and only the after run draws, `()` for nothing.
+@derive(Eq)
+pub struct InkDelta {
+    pub lost: str,
+    pub gained: str,
+    pub shift: i64,
+}
+
+pub fn InkDelta.identity() -> InkDelta { InkDelta { lost: "()", gained: "()", shift: 0 } }
+
+pub fn InkDelta.is_identity(d: InkDelta) -> bool { d.lost == "()" && d.gained == "()" && d.shift == 0 }
+
+pub fn InkDelta.repr(d: InkDelta) -> str { "(${d.lost}, ${d.gained}, ${d.shift})" }
+
+/// `d-` and the first twelve hexadecimal digits of the SHA-1 of the delta's `repr`.
+pub fn InkDelta.digest(d: InkDelta) -> str { "d-${sha1_hex(d.repr())[0..12]}" }
+
+/// A glyph's entry and exit anchors in one record of a cursive lookup.
+@derive(Copy, Eq)
+priv struct AnchorPair {
+    entry: Option<FontAnchor>,
+    exit: Option<FontAnchor>,
+}
+
+priv fn AnchorPair.repr(p: AnchorPair) -> str {
+    let out: str = "("
+    push_anchor_repr(mut out, p.entry)
+    out.push(", ")
+    push_anchor_repr(mut out, p.exit)
+    out.push(")")
+    out
+}
+
+priv fn push_anchor_repr(mut out: str, anchor: Option<FontAnchor>) { if anchor is .Some(place) { push_pair_repr(mut out, place.x, place.y) } else { out.push("None") } }
+
+/// What a font says of its glyphs beside their outlines.
+priv struct InkFacts {
+    metrics: HorizontalMetrics,
+    /// Each glyph's distinct anchor pairs in the order of their `repr`, and by glyph id where they end.
+    anchors: Vec<AnchorPair>,
+    anchor_ends: Vec<u64>,
+}
+
+/// A glyph's advance and left side bearing, or None where the font lacks either.
+priv fn InkSide.glyph_metrics(s: InkSide, facts: InkFacts, glyph: u64) -> Option<(i64, i64)> {
+    let .Some(advance) = s.font.advance_width(facts.metrics, glyph) else { return .None }
+    let .Some(bearing) = s.font.side_bearing(facts.metrics, glyph) else { return .None }
+    .Some((advance, bearing))
+}
+
+priv fn InkFacts.glyph_anchors(facts: InkFacts, glyph: u64) -> [AnchorPair] from { facts } {
+    let start: u64 = if glyph == 0 { 0 } else { facts.anchor_ends[glyph - 1] }
+    facts.anchors[start..facts.anchor_ends[glyph]]
+}
+
+/// One font of a comparison.
+priv struct InkSide {
+    path: str,
+    font: FontFile,
+    order: Vec<ams_kernel.Sym>,
+    /// By name, one more than the glyph's id, or 0. A name past the end is one that only the other font has.
+    ids: Vec<u32>,
+    shaper: Shaper,
+    classifier: Option<JunctionClassifier>,
+    keys: Vec<ShapeKey>,
+    /// Read when first asked for.
+    facts: Option<InkFacts>,
+}
+
+priv fn InkSide.id_of(s: InkSide, name: ams_kernel.Sym) -> Option<u64> {
+    if name.id.to_u64() >= s.ids.len() || s.ids[name.id] == 0 { return .None }
+    .Some(s.ids[name.id].to_u64() - 1)
+}
+
+/// The two fonts of a comparison. A `side` is 0 for the before font and 1 for the after font.
+pub struct InkFonts {
+    priv sides: Vec<InkSide>,
+    /// Every glyph name of either font.
+    pub names: ams_kernel.Interner,
+    priv shapes: InkShapes,
+    /// Each configuration shaped under, with whether `kern` was on, and its features.
+    priv settings: Vec<(str, bool)>,
+    priv features: Vec<Vec<Feature>>,
+    /// The texts shaped so far, each after its setting's place, and each one's runs, or None where shaping it failed.
+    priv shaped: ams_kernel.ListPool<u32>,
+    priv pairs: Vec<Option<RunPair>>,
+    priv glyphs: Vec<InkGlyph>,
+}
+
+/// The features a configuration turns on: none for `default`, else each tag between its `+` once, in order.
+pub fn features_for(config: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if config.is_empty() || config == "default" { return out }
+    for tag in config.split("+") { if !out.contains(tag) { out.push(tag.clone()) } }
+    out
+}
+
+priv fn open_ink_side(path: str, mut names: ams_kernel.Interner, mut shapes: InkShapes) -> InkSide needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail sweep_failure("$path: ${ams_kernel.io_text(kind)}") }
+    let font = FontFile.open(move data) catch { FontFault { message } => fail sweep_failure("$path: not a font: $message") }
+    let texts = glyph_order(font) catch { SweepError { message } => fail sweep_failure("$path: $message") }
+    let classifier: Option<JunctionClassifier> = (try JunctionClassifier.of(font)).ok()
+    let order: Vec<ams_kernel.Sym> = Vec.with_capacity(texts.len())
+    let ids: Vec<u32> = []
+    for text in texts {
+        let name = names.intern(text)
+        while ids.len() <= names.len() { ids.push(0) }
+        if ids[name.id] != 0 { fail sweep_failure("$path: the glyph order names $text twice") }
+        order.push(name)
+        ids[name.id] = order.len().to_u32()
+    }
+    let shaper = Shaper.open(path, .MonotoneGraphemes)?
+    if shaper.glyph_count.to_u64() != order.len() {
+        let counted = shaper.glyph_count
+        shaper.close()
+        fail sweep_failure("$path: HarfBuzz counts $counted glyphs where the CFF charset names ${order.len()}")
+    }
+    let outlines = read_outlines(font, texts) catch {
+        SweepError { message } => {
+            shaper.close()
+            fail sweep_failure("$path: $message")
+        },
+    }
+    let keys: Vec<ShapeKey> = Vec.with_capacity(order.len())
+    for glyph in 0..order.len() { keys.push(shapes.place(outlines.glyph_ops(glyph), outlines.glyph_points(glyph))) }
+    InkSide { path: path.clone(), font, order, ids, shaper, classifier, keys, facts: .None }
+}
+
+/// Opens the snapshot's font and the new build's. [`InkFonts.close`] gives HarfBuzz's memory back.
+pub fn InkFonts.open(before: str, after: str) -> InkFonts needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let names = ams_kernel.Interner.new()
+    let shapes = InkShapes.new()
+    let sides: Vec<InkSide> = []
+    sides.push(open_ink_side(before, mut names, mut shapes)?)
+    let second = open_ink_side(after, mut names, mut shapes) catch {
+        SweepError { message } => {
+            for side in move sides { side.shaper.close() }
+            fail sweep_failure(message)
+        },
+    }
+    sides.push(second)
+    InkFonts { sides, names, shapes, settings: [], features: [], shaped: ams_kernel.ListPool.new(), pairs: [.None], glyphs: [] }
+}
+
+pub fn InkFonts.close(move f: InkFonts) needs { Harfbuzz } { for side in move f.sides { side.shaper.close() } }
+
+pub fn InkFonts.path(f: InkFonts, side: u64) -> view str from { f } { f.sides[side].path }
+
+/// One font file's bytes.
+pub fn InkFonts.data(f: InkFonts, side: u64) -> [u8] from { f } { f.sides[side].font.data }
+
+/// One font's glyph names, by glyph id.
+pub fn InkFonts.order(f: InkFonts, side: u64) -> [ams_kernel.Sym] from { f } { f.sides[side].order }
+
+pub fn InkFonts.name(f: InkFonts, name: ams_kernel.Sym) -> view str from { f } { f.names.resolve(name) }
+
+/// The place of a configuration's features, which are read once. The font's kerning stays off unless `kerning` turns it on, even where the configuration names it.
+priv fn ink_setting(mut f: InkFonts, config: str, kerning: bool) -> u32 needs { Harfbuzz } fails { SweepError } {
+    for at in 0..f.settings.len() { if f.settings[at].1 == kerning && f.settings[at].0 == config { return at.to_u32() } }
+    let on: Vec<str> = []
+    for tag in features_for(config) { if !kerning || tag != "kern" { on.push(tag.clone()) } }
+    let off: Vec<str> = []
+    if kerning { on.push("kern") } else { off.push("kern") }
+    let features = features_of(on, off) catch { SweepError { message } => fail sweep_failure("$config: $message") }
+    f.features.push(features)
+    f.settings.push((config.clone(), kerning))
+    f.features.len().to_u32() - 1
+}
+
+/// Appends a text's run in one font.
+priv fn InkFonts.shape_side(mut f: InkFonts, side: u64, text: [u32], setting: u32, mut glyphs: Vec<Glyph>, mut out: Vec<InkGlyph>) needs { Harfbuzz } fails { SweepError } {
+    f.sides[side].shaper.shape(text, f.features[setting], mut glyphs) catch { SweepError { message } => fail sweep_failure("shaping ${spelled_points(text)} in the ${INK_SIDES[side]} font: $message") }
+    let last: u32 = 0
+    for glyph in glyphs {
+        if glyph_fault(glyph, last, f.sides[side].order.len()) is .Some(fault) { fail sweep_failure("shaping ${spelled_points(text)} in the ${INK_SIDES[side]} font: $fault") }
+        last = glyph.cluster
+        out.push(InkGlyph { name: f.sides[side].order[glyph.id], id: glyph.id, cluster: glyph.cluster, x_offset: glyph.x_offset, y_offset: glyph.y_offset, x_advance: glyph.x_advance })
+    }
+}
+
+/// A text's runs in both fonts under a configuration, with `kern` on or off as `kerning` says. A text is shaped once and its runs are kept.
+pub fn InkFonts.runs(mut f: InkFonts, text: [u32], config: str, kerning: bool) -> RunPair needs { Harfbuzz } fails { SweepError } {
+    let setting = ink_setting(mut f, config, kerning)?
+    let key: Vec<u32> = Vec.with_capacity(text.len() + 1)
+    key.push(setting)
+    push_points(mut key, text)
+    let at = f.shaped.intern(key).to_u64()
+    if at == f.pairs.len() { f.pairs.push(.None) }
+    if f.pairs[at] is .Some(pair) { return pair }
+    let glyphs: Vec<Glyph> = []
+    let kept: Vec<InkGlyph> = []
+    f.shape_side(0, text, setting, mut glyphs, mut kept) catch { SweepError { message } => fail sweep_failure("$config: $message") }
+    let middle = kept.len()
+    f.shape_side(1, text, setting, mut glyphs, mut kept) catch { SweepError { message } => fail sweep_failure("$config: $message") }
+    let start = f.glyphs.len()
+    f.glyphs.append_copy(kept)
+    let pair = RunPair { start, middle: start + middle, end: f.glyphs.len() }
+    f.pairs[at] = .Some(pair)
+    pair
+}
+
+/// One of a text's two runs.
+@inline
+pub fn InkFonts.run(f: InkFonts, pair: RunPair, side: u64) -> [InkGlyph] from { f } { if side == 0 { f.glyphs[pair.start..pair.middle] } else { f.glyphs[pair.middle..pair.end] } }
+
+/// A text's before run and after run as [`InkFonts.runs`] shapes them, which are not kept, for a probe of many texts.
+pub fn InkFonts.shape(mut f: InkFonts, text: [u32], config: str, kerning: bool) -> (Vec<InkGlyph>, Vec<InkGlyph>) needs { Harfbuzz } fails { SweepError } {
+    let setting = ink_setting(mut f, config, kerning)?
+    let glyphs: Vec<Glyph> = []
+    let before: Vec<InkGlyph> = []
+    let after: Vec<InkGlyph> = []
+    f.shape_side(0, text, setting, mut glyphs, mut before)?
+    f.shape_side(1, text, setting, mut glyphs, mut after)?
+    (before, after)
+}
+
+/// Where a run of one font places each of its glyphs.
+pub fn InkFonts.placement(mut f: InkFonts, side: u64, run: [InkGlyph]) -> Vec<InkPlacement> fails { SweepError } {
+    f.sides[side].read_facts()?
+    let out: Vec<InkPlacement> = Vec.with_capacity(run.len())
+    let s: view InkSide = f.sides[side]
+    let .Some(facts) = s.facts else { return out }
+    for glyph in run {
+        let own: i64 = 0
+        if s.id_of(glyph.name) is .Some(id) { if s.glyph_metrics(facts, id) is .Some(metrics) { own = metrics.0 } }
+        out.push(InkPlacement { x: glyph.x_offset.to_i64(), y: glyph.y_offset.to_i64(), advance: glyph.x_advance.to_i64() - own })
+    }
+    out
+}
+
+priv fn run_width(run: [InkGlyph]) -> i64 {
+    let out: i64 = 0
+    for glyph in run { out += glyph.x_advance.to_i64() }
+    out
+}
+
+/// How much wider the after font's run of a text is than the before font's.
+pub fn InkFonts.width_delta(mut f: InkFonts, text: [u32], config: str, kerning: bool) -> i64 needs { Harfbuzz } fails { SweepError } {
+    let pair = f.runs(text, config, kerning)?
+    f.pair_width_delta(pair)
+}
+
+priv fn InkFonts.pair_width_delta(f: InkFonts, pair: RunPair) -> i64 { run_width(f.run(pair, 1)) - run_width(f.run(pair, 0)) }
+
+/// A glyph's shape and origin in one font.
+@inline
+pub fn InkFonts.shape_key(f: InkFonts, side: u64, glyph: u32) -> ShapeKey { f.sides[side].keys[glyph] }
+
+/// Every glyph name that both fonts have and do not draw alike, sorted.
+pub fn InkFonts.unlike(f: InkFonts) -> Vec<ams_kernel.Sym> {
+    let out: Vec<ams_kernel.Sym> = []
+    for glyph in 0..f.sides[0].order.len() {
+        let name = f.sides[0].order[glyph]
+        if f.sides[1].id_of(name) is .Some(other) { if f.sides[0].keys[glyph] != f.sides[1].keys[other] { out.push(name) } }
+    }
+    out.sort_by() { a, b => f.names.resolve(a).cmp(f.names.resolve(b)) }
+    out
+}
+
+/// The junction between each two neighbors of a run: the lowest height they join at, such as `y5`, or `break`. Every one is a break in a font whose junctions the pin checker does not read.
+pub fn InkFonts.junctions(f: InkFonts, side: u64, run: [InkGlyph]) -> Vec<str> {
+    let out: Vec<str> = []
+    for at in 1..run.len() {
+        if f.sides[side].classifier is .Some(classifier) {
+            let joins = classifier.joins(run[at - 1].id.to_u64(), run[at].id.to_u64())
+            out.push(classifier.join_text(joins & 0u8.wrapping_sub(joins)))
+        } else {
+            out.push("break")
+        }
+    }
+    out
+}
+
+/// A run's ink, in run order.
+pub fn InkFonts.run_ink(f: InkFonts, side: u64, run: [InkGlyph]) -> Vec<InkPiece> {
+    let out: Vec<InkPiece> = Vec.with_capacity(run.len())
+    let pen: i64 = 0
+    for glyph in run {
+        let key = f.sides[side].keys[glyph.id]
+        if key.shape != 0 { out.push(InkPiece { shape: key.shape, x: pen + glyph.x_offset.to_i64() + key.x, y: glyph.y_offset.to_i64() + key.y, origin: key.x }) }
+        pen += glyph.x_advance.to_i64()
+    }
+    out
+}
+
+/// The pieces' shapes and places, sorted.
+priv fn sorted_places(pieces: [InkPiece]) -> Vec<PlacedShape> {
+    let out: Vec<PlacedShape> = Vec.with_capacity(pieces.len())
+    for piece in pieces { out.push(PlacedShape { shape: piece.shape, x: piece.x, y: piece.y }) }
+    out.sort_by() { a, b => a.compare(b) }
+    out
+}
+
+/// Whether two runs' pieces are the same whatever their order.
+priv fn same_ink(before: [InkPiece], after: [InkPiece]) -> bool {
+    if before.len() != after.len() { return false }
+    let at: u64 = 0
+    while at < before.len() && before[at].shape == after[at].shape && before[at].x == after[at].x && before[at].y == after[at].y { at += 1 }
+    at == before.len() || sorted_places(before[at..before.len()]) == sorted_places(after[at..after.len()])
+}
+
+/// Whether both fonts put the same ink in the same places, in runs as wide, under every configuration.
+pub fn InkFonts.ink_identical(mut f: InkFonts, text: [u32], configs: [str], kerning: bool) -> bool needs { Harfbuzz } fails { SweepError } {
+    for config in configs {
+        let pair = f.runs(text, config, kerning)?
+        if f.pair_width_delta(pair) != 0 || !same_ink(f.run_ink(0, f.run(pair, 0)), f.run_ink(1, f.run(pair, 1))) { return false }
+    }
+    true
+}
+
+/// Whether every configuration's delta is the identity and its runs are as wide.
+pub fn InkFonts.picture_identical(mut f: InkFonts, text: [u32], configs: [str], kerning: bool) -> bool needs { Harfbuzz } fails { SweepError } {
+    for config in configs {
+        let pair = f.runs(text, config, kerning)?
+        if f.pair_width_delta(pair) != 0 || !f.pair_diff(pair).is_identity() { return false }
+    }
+    true
+}
+
+/// Appends the cells of each piece, which are ascending within a piece, and in `ends` where each piece's end. It says no where a piece has no picture.
+priv fn InkFonts.push_pictures(f: InkFonts, pieces: [InkPiece], mut cells: Vec<u64>, mut ends: Vec<u64>) -> bool {
+    for piece in pieces {
+        if f.shapes.draws[piece.shape] {
+            if !f.shapes.pictured[piece.shape] || piece.x % INK_PIXEL != 0 || piece.y % INK_PIXEL != 0 { return false }
+            let by = cell_move(piece.x / INK_PIXEL, piece.y / INK_PIXEL)
+            for cell in f.shapes.shape_cells(piece.shape) { cells.push(moved_cell(cell, by)) }
+        }
+        ends.push(cells.len())
+    }
+    true
+}
+
+/// The ink delta of a text under one configuration.
+pub fn InkFonts.config_diff(mut f: InkFonts, text: [u32], config: str, kerning: bool) -> InkDelta needs { Harfbuzz } fails { SweepError } {
+    let pair = f.runs(text, config, kerning)?
+    f.pair_diff(pair)
+}
+
+priv fn InkFonts.pair_diff(f: InkFonts, pair: RunPair) -> InkDelta {
+    let before = f.run_ink(0, f.run(pair, 0))
+    let after = f.run_ink(1, f.run(pair, 1))
+    if same_ink(before, after) { return InkDelta.identity() }
+    let before_cells: Vec<u64> = []
+    let after_cells: Vec<u64> = []
+    let before_ends: Vec<u64> = [0]
+    let after_ends: Vec<u64> = [0]
+    if f.push_pictures(before, mut before_cells, mut before_ends) && f.push_pictures(after, mut after_cells, mut after_ends) { return picture_diff(before_cells, before_ends, after_cells, after_ends) }
+    f.shapes.piece_diff(before, after)
+}
+
+/// Puts in `out` the union of two ascending lists, and leaves the first empty.
+priv fn merge_cells(mut held: Vec<u64>, more: [u64], mut out: Vec<u64>) {
+    out.clear()
+    let at: u64 = 0
+    for cell in more {
+        while at < held.len() && held[at] < cell {
+            out.push(held[at])
+            at += 1
+        }
+        if at < held.len() && held[at] == cell { at += 1 }
+        out.push(cell)
+    }
+    while at < held.len() {
+        out.push(held[at])
+        at += 1
+    }
+    held.clear()
+}
+
+/// Puts in `out` what an ascending list holds and another does not.
+priv fn cells_beyond(cells: [u64], others: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    for cell in cells {
+        while at < others.len() && others[at] < cell { at += 1 }
+        if at == others.len() || others[at] != cell { out.push(cell) }
+    }
+    out
+}
+
+/// Whether two ascending lists are the same once the second is moved.
+priv fn same_cells(cells: [u64], others: [u64], by: u64) -> bool {
+    if cells.len() != others.len() { return false }
+    for at in 0..cells.len() { if cells[at] != moved_cell(others[at], by) { return false } }
+    true
+}
+
+/// The delta of two runs whose pieces all have pictures. A run is its pieces' cells in turn, each piece's ascending, and where they start and end.
+priv fn picture_diff(before: [u64], before_ends: [u64], after: [u64], after_ends: [u64]) -> InkDelta {
+    let tail: u64 = 0
+    let shift: i64 = 0
+    let before_tail: Vec<u64> = []
+    let after_tail: Vec<u64> = []
+    let spare: Vec<u64> = []
+    for k in 1..std.num.min(before_ends.len(), after_ends.len()) {
+        merge_cells(mut before_tail, before[before_ends[before_ends.len() - 1 - k]..before_ends[before_ends.len() - k]], mut spare)
+        std.mem.swap(mut before_tail, mut spare)
+        merge_cells(mut after_tail, after[after_ends[after_ends.len() - 1 - k]..after_ends[after_ends.len() - k]], mut spare)
+        std.mem.swap(mut after_tail, mut spare)
+        if before_tail.is_empty() || after_tail.is_empty() { continue }
+        let slid = cell_column(after_tail[0]) - cell_column(before_tail[0])
+        if same_cells(before_tail, after_tail, cell_move(-slid, 0)) {
+            tail = k
+            shift = slid
+        }
+    }
+    let one: Vec<u64> = []
+    for cell in before { one.push(cell) }
+    let other: Vec<u64> = []
+    let head = after_ends[after_ends.len() - 1 - tail]
+    for at in 0..after.len() { other.push(if at < head { after[at] } else { moved_cell(after[at], cell_move(-shift, 0)) }) }
+    one.sort_unstable()
+    one.dedup()
+    other.sort_unstable()
+    other.dedup()
+    let lost = cells_beyond(one, other)
+    let gained = cells_beyond(other, one)
+    let x0: i64 = 0
+    if !lost.is_empty() { x0 = cell_column(lost[0]) }
+    if !gained.is_empty() && (lost.is_empty() || cell_column(gained[0]) < x0) { x0 = cell_column(gained[0]) }
+    InkDelta { lost: cells_repr(lost, x0), gained: cells_repr(gained, x0), shift }
+}
+
+/// What a sorted list holds more of than another.
+priv fn places_beyond(places: [PlacedShape], others: [PlacedShape]) -> Vec<PlacedShape> {
+    let out: Vec<PlacedShape> = []
+    let at: u64 = 0
+    for place in places {
+        while at < others.len() && others[at].compare(place) == .Less { at += 1 }
+        if at < others.len() && others[at] == place { at += 1 } else { out.push(place) }
+    }
+    out
+}
+
+/// The delta of two runs by their pieces, where one has no picture.
+priv fn InkShapes.piece_diff(s: InkShapes, before: [InkPiece], after: [InkPiece]) -> InkDelta {
+    let start: u64 = 0
+    while start < before.len() && start < after.len() && before[start] == after[start] { start += 1 }
+    let stripped: u64 = 0
+    let shift: i64 = 0
+    while before.len() - stripped > start && after.len() - stripped > start {
+        let old = before[before.len() - 1 - stripped]
+        let new = after[after.len() - 1 - stripped]
+        if old.shape != new.shape || old.y != new.y || old.origin != new.origin { break }
+        if stripped == 0 { shift = new.x - old.x } else if new.x - old.x != shift { break }
+        stripped += 1
+    }
+    let one = sorted_places(before[start..before.len() - stripped])
+    let other = sorted_places(after[start..after.len() - stripped])
+    let lost = places_beyond(one, other)
+    let gained = places_beyond(other, one)
+    let x0: Option<i64> = .None
+    for place in lost { if s.draws[place.shape] { x0 = .Some(std.num.min(x0 ?? place.x, place.x)) } }
+    for place in gained { if s.draws[place.shape] { x0 = .Some(std.num.min(x0 ?? place.x, place.x)) } }
+    let .Some(least) = x0 else { return InkDelta { lost: "()", gained: "()", shift } }
+    InkDelta { lost: s.outlines_repr(lost, least), gained: s.outlines_repr(gained, least), shift }
+}
+
+/// The SHA-256 of the `repr` of what a run of one font draws and its width: the cells its pieces fill together where every piece has a picture, else the placed outlines, sorted. The run's glyph names, and which glyph draws what, are not in it.
+pub fn InkFonts.picture_digest(f: InkFonts, side: u64, run: [InkGlyph]) -> str {
+    let pieces = f.run_ink(side, run)
+    let cells: Vec<u64> = []
+    let ends: Vec<u64> = []
+    let ink = if f.push_pictures(pieces, mut cells, mut ends) {
+        cells.sort_unstable()
+        cells.dedup()
+        cells_repr(cells, 0)
+    } else {
+        f.shapes.outlines_repr(sorted_places(pieces), 0)
+    }
+    ams_kernel.sha256_hex("($ink, ${run_width(run)})")
+}
+
+/// One glyph that differs or that one font alone has: the digest of its facts in each font, empty for a font without it, and what differs, of `outline`, `metrics` and `anchors` in that order, or `removed` or `added` alone.
+@derive(Eq)
+pub struct GlyphChange {
+    pub name: str,
+    pub old: str,
+    pub new: str,
+    pub differs: Vec<str>,
+}
+
+pub fn GlyphChange.compare(a: GlyphChange, b: GlyphChange) -> Ordering {
+    if a.name != b.name { return a.name.cmp(b.name) }
+    if a.old != b.old { return a.old.cmp(b.old) }
+    if a.new != b.new { return a.new.cmp(b.new) }
+    for at in 0..std.num.min(a.differs.len(), b.differs.len()) { if a.differs[at] != b.differs[at] { return a.differs[at].cmp(b.differs[at]) } }
+    a.differs.len().cmp(b.differs.len())
+}
+
+/// The digest of a glyph's facts in one font: the SHA-256 of the `repr` of its outline, its metrics and its anchors. None where the font has no glyph of that name.
+pub fn InkFonts.facts_digest(mut f: InkFonts, side: u64, name: str) -> Option<str> fails { SweepError } {
+    f.sides[side].read_facts()?
+    let .Some(symbol) = f.names.find(name) else { return .None }
+    let .Some(id) = f.sides[side].id_of(symbol) else { return .None }
+    .Some(f.glyph_digest(side, id))
+}
+
+/// The digest of a glyph's facts in a font whose facts are read.
+priv fn InkFonts.glyph_digest(f: InkFonts, side: u64, glyph: u64) -> str {
+    let s: view InkSide = f.sides[side]
+    let .Some(facts) = s.facts else { return "" }
+    let key = s.keys[glyph]
+    let out: str = "("
+    f.shapes.push_outline_repr(PlacedShape { shape: key.shape, x: key.x, y: key.y }, mut out)
+    out.push(", ")
+    if s.glyph_metrics(facts, glyph) is .Some(metrics) { push_pair_repr(mut out, metrics.0, metrics.1) } else { out.push("None") }
+    out.push(", (")
+    let anchors = facts.glyph_anchors(glyph)
+    for at in 0..anchors.len() {
+        if at > 0 { out.push(", ") }
+        out.push(anchors[at].repr())
+    }
+    out.push(if anchors.len() == 1 { ",))" } else { "))" })
+    ams_kernel.sha256_hex(out)
+}
+
+/// Every glyph that both fonts name and whose facts differ, sorted by name. Two files with the same bytes have none.
+pub fn InkFonts.glyph_changes(mut f: InkFonts) -> Vec<GlyphChange> fails { SweepError } {
+    let out: Vec<GlyphChange> = []
+    if f.data(0) == f.data(1) { return out }
+    for side in 0..2 { f.sides[side].read_facts()? }
+    let .Some(old_facts) = f.sides[0].facts else { return out }
+    let .Some(new_facts) = f.sides[1].facts else { return out }
+    for old in 0..f.sides[0].order.len() {
+        let name = f.sides[0].order[old]
+        let .Some(new) = f.sides[1].id_of(name) else { continue }
+        let differs: Vec<str> = []
+        if f.sides[0].keys[old] != f.sides[1].keys[new] { differs.push("outline") }
+        if f.sides[0].glyph_metrics(old_facts, old) != f.sides[1].glyph_metrics(new_facts, new) { differs.push("metrics") }
+        if old_facts.glyph_anchors(old) != new_facts.glyph_anchors(new) { differs.push("anchors") }
+        if !differs.is_empty() { out.push(GlyphChange { name: f.names.resolve(name).to_owned(), old: f.glyph_digest(0, old), new: f.glyph_digest(1, new), differs }) }
+    }
+    out.sort_by() { a, b => a.compare(b) }
+    out
+}
+
+/// Every glyph that one font alone names, sorted by name.
+pub fn InkFonts.one_sided(mut f: InkFonts) -> Vec<GlyphChange> fails { SweepError } {
+    let out: Vec<GlyphChange> = []
+    for side in 0..2 { f.sides[side].read_facts()? }
+    for side in 0..2 {
+        for glyph in 0..f.sides[side].order.len() {
+            let name = f.sides[side].order[glyph]
+            if f.sides[1 - side].id_of(name).is_some() { continue }
+            let digest = f.glyph_digest(side, glyph)
+            let text = f.names.resolve(name).to_owned()
+            out.push(if side == 0 { GlyphChange { name: text, old: digest, new: "", differs: ["removed"] } } else { GlyphChange { name: text, old: "", new: digest, differs: ["added"] } })
+        }
+    }
+    out.sort_by() { a, b => a.compare(b) }
+    out
+}
+
+priv fn InkSide.read_facts(mut s: InkSide) fails { SweepError } {
+    if s.facts.is_some() { return }
+    let metrics = s.font.horizontal_metrics() catch { FontFault { message } => fail sweep_failure("${s.path}: the hmtx table: $message") }
+    let found = cursive_pairs(s.font, s.order.len()) catch { SweepError { message } => fail sweep_failure("${s.path}: $message") }
+    // By glyph, its pairs with their `repr`.
+    let facts = InkFacts { metrics, anchors: [], anchor_ends: [] }
+    let at: u64 = 0
+    for glyph in 0..s.order.len() {
+        let keyed: Vec<(str, AnchorPair)> = []
+        while at < found.len() && found[at].0 == glyph {
+            keyed.push((found[at].1.repr(), found[at].1))
+            at += 1
+        }
+        keyed.sort_by() { a, b => a.0.cmp(b.0) }
+        for one in 0..keyed.len() { if one == 0 || keyed[one].0 != keyed[one - 1].0 { facts.anchors.push(keyed[one].1) } }
+        facts.anchor_ends.push(facts.anchors.len())
+    }
+    s.facts = .Some(facts)
+}
+
+/// The lookups that a feature's lookups reach, themselves included, through contextual rules.
+priv fn reached_lookups(f: FontFile, lookups: [TableSpan], move roots: Vec<u64>) -> Vec<bool> fails { SweepError } {
+    let seen: Vec<bool> = Vec.filled(lookups.len(), false)
+    while roots.try_pop() is .Some(index) {
+        if index >= lookups.len() || seen[index] { continue }
+        seen[index] = true
+        f.push_invoked_lookups(lookups[index], mut roots) catch { FontFault { message } => fail sweep_failure(message) }
+    }
+    seen
+}
+
+/// Every record of the cursive lookups that the `kern` feature alone does not reach, as a glyph and its anchors, by glyph. A font whose GPOS table is missing or cut has none.
+priv fn cursive_pairs(f: FontFile, glyph_count: u64) -> Vec<(u64, AnchorPair)> fails { SweepError } {
+    let out: Vec<(u64, AnchorPair)> = []
+    let .Ok(gpos) = (try f.layout(.Gpos)) else { return out }
+    let list = f.position_lookups(gpos) catch { FontFault { message } => fail sweep_failure("the GPOS lookup list: $message") }
+    let lookups: Vec<TableSpan> = []
+    for at in 0..list.count { lookups.push(f.position_lookup(list, at) catch { FontFault { message } => fail sweep_failure("a GPOS lookup: $message") }) }
+    let features = f.feature_list(gpos) catch { FontFault { message } => fail sweep_failure("the GPOS feature list: $message") }
+    let kern_roots: Vec<u64> = []
+    let other_roots: Vec<u64> = []
+    let kern = tag_number("kern")
+    for at in 0..f.feature_count(features) {
+        let read = try { if f.feature_tag(features, at) == kern { f.push_feature_lookups(features, at, mut kern_roots)? } else { f.push_feature_lookups(features, at, mut other_roots)? } }
+        if read is .Err(fault) { fail sweep_failure("a GPOS feature: ${fault.message}") }
+    }
+    let others = reached_lookups(f, lookups, move other_roots)?
+    let kerned = reached_lookups(f, lookups, move kern_roots)?
+    let glyphs: Vec<u64> = []
+    for index in 0..lookups.len() {
+        if kerned[index] && !others[index] { continue }
+        let subtables = f.position_subtables(lookups[index]) catch { FontFault { message } => fail sweep_failure("a GPOS lookup's subtables: $message") }
+        if subtables.kind != CURSIVE_LOOKUP { continue }
+        for at in 0..subtables.count {
+            let subtable = f.cursive_subtable(subtables, at) catch { FontFault { message } => fail sweep_failure("a cursive subtable: $message") }
+            if subtable.format != 1 { fail sweep_failure("a cursive lookup has a format 2 subtable, which this reader does not read") }
+            f.cursive_glyphs(subtable, mut glyphs) catch { FontFault { message } => fail sweep_failure("a cursive coverage: $message") }
+            for record in 0..glyphs.len() {
+                if glyphs[record] >= glyph_count { fail sweep_failure("a cursive coverage lists glyph ${glyphs[record]}, past the glyph order") }
+                let entry = f.cursive_anchor(subtable, record, .Entry) catch { FontFault { message } => fail sweep_failure("a cursive anchor: $message") }
+                let exit = f.cursive_anchor(subtable, record, .Exit) catch { FontFault { message } => fail sweep_failure("a cursive anchor: $message") }
+                out.push((glyphs[record], AnchorPair { entry, exit }))
+            }
+        }
+    }
+    out.sort_by() { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// A code point and the name of the glyph a character map gives it.
+@derive(Copy, Eq)
+pub struct MappedGlyph {
+    pub code: u32,
+    pub name: ams_kernel.Sym,
+}
+
+/// A base character with a variation selector, and the glyph's name, or None where the base keeps its own glyph.
+@derive(Copy, Eq)
+pub struct NamedSequence {
+    pub base: u32,
+    pub selector: u32,
+    pub name: Option<ams_kernel.Sym>,
+}
+
+/// What one font's best character map gives, by code point, and its variation sequences, by base and then by selector.
+@derive(Eq)
+pub struct InkCharacters {
+    pub points: Vec<MappedGlyph>,
+    pub sequences: Vec<NamedSequence>,
+}
+
+/// One character map of a font, by code point.
+@derive(Eq)
+pub struct InkCharacterMap {
+    pub platform: u64,
+    pub encoding: u64,
+    pub points: Vec<MappedGlyph>,
+}
+
+/// A glyph's name and the code points that either font's best character map gives it, ascending.
+@derive(Eq)
+pub struct GlyphCodes {
+    pub name: ams_kernel.Sym,
+    pub codes: Vec<u32>,
+}
+
+/// The platform and encoding of the character maps that `TTFont.getBestCmap` looks for, in its order.
+priv const BEST_CMAPS: [(u64, u64); 8] = [(3, 10), (0, 6), (0, 4), (3, 1), (0, 3), (0, 2), (0, 1), (0, 0)]
+
+priv fn InkSide.cmap_table(s: InkSide) -> TableSpan fails { SweepError } { s.font.cmap() catch { FontFault { message } => fail sweep_failure("${s.path}: the cmap table: $message") } }
+
+priv fn InkSide.map_of(s: InkSide, cmap: TableSpan, record: CmapRecord) -> CmapSubtable fails { SweepError } { s.font.cmap_subtable(cmap, record) catch { FontFault { message } => fail sweep_failure("${s.path}: a cmap subtable: $message") } }
+
+/// What a character map gives, by code point.
+priv fn InkSide.mapped(s: InkSide, map: CmapSubtable) -> Vec<MappedGlyph> fails { SweepError } {
+    let pairs = s.font.cmap_pairs(map, s.order.len()) catch { FontFault { message } => fail sweep_failure("${s.path}: $message") }
+    let out: Vec<MappedGlyph> = Vec.with_capacity(pairs.len())
+    for pair in pairs { out.push(MappedGlyph { code: pair.code, name: s.order[pair.glyph] }) }
+    out
+}
+
+/// What the font's best character map gives, or nothing where it has none of those looked for.
+priv fn InkSide.best_map(s: InkSide) -> Vec<MappedGlyph> fails { SweepError } {
+    let cmap = s.cmap_table()?
+    let records = s.font.cmap_records(cmap)
+    for wanted in BEST_CMAPS {
+        for record in records { if record.platform == wanted.0 && record.encoding == wanted.1 { return s.mapped(s.map_of(cmap, record)?)? } }
+    }
+    []
+}
+
+/// What one font's best character map and its variation sequences give.
+pub fn InkFonts.characters(f: InkFonts, side: u64) -> InkCharacters fails { SweepError } {
+    let s: view InkSide = f.sides[side]
+    let points = s.best_map()?
+    let cmap = s.cmap_table()?
+    let found = s.font.variation_sequences(cmap, s.order.len()) catch { FontFault { message } => fail sweep_failure("${s.path}: $message") }
+    // By base and selector, and then by place, since the later of two counts.
+    let keys: Vec<(u64, u64)> = []
+    for at in 0..found.len() { keys.push(((found[at].base.to_u64() << 32) | found[at].selector.to_u64(), at)) }
+    keys.sort_by() { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let sequences: Vec<NamedSequence> = []
+    for at in 0..keys.len() {
+        if at + 1 < keys.len() && keys[at + 1].0 == keys[at].0 { continue }
+        let one = found[keys[at].1]
+        let name: Option<ams_kernel.Sym> = if one.glyph is .Some(glyph) { .Some(s.order[glyph]) } else { .None }
+        sequences.push(NamedSequence { base: one.base, selector: one.selector, name })
+    }
+    InkCharacters { points, sequences }
+}
+
+/// Every character map of one font but its variation sequences, by platform and then by encoding. Of two with the same, the later counts.
+pub fn InkFonts.character_maps(f: InkFonts, side: u64) -> Vec<InkCharacterMap> fails { SweepError } {
+    let s: view InkSide = f.sides[side]
+    let cmap = s.cmap_table()?
+    let out: Vec<InkCharacterMap> = []
+    for record in s.font.cmap_records(cmap) {
+        let map = s.map_of(cmap, record)?
+        if map.format == 14 { continue }
+        let points = s.mapped(map)?
+        let at: u64 = 0
+        while at < out.len() && (out[at].platform != record.platform || out[at].encoding != record.encoding) { at += 1 }
+        if at < out.len() { out[at].points = points } else { out.push(InkCharacterMap { platform: record.platform, encoding: record.encoding, points }) }
+    }
+    out.sort_by() { a, b => if a.platform == b.platform { a.encoding.cmp(b.encoding) } else { a.platform.cmp(b.platform) } }
+    out
+}
+
+/// Each glyph name that either font's best character map gives a code point, sorted.
+pub fn InkFonts.cmap_texts(f: InkFonts) -> Vec<GlyphCodes> fails { SweepError } {
+    let keys: Vec<u64> = []
+    for side in f.sides { for one in side.best_map()? { keys.push((one.name.id.to_u64() << 32) | one.code.to_u64()) } }
+    keys.sort()
+    keys.dedup()
+    let out: Vec<GlyphCodes> = []
+    for key in keys {
+        let name = ams_kernel.Sym { id: (key >> 32).to_u32() }
+        if out.is_empty() || out[out.len() - 1].name != name { out.push(GlyphCodes { name, codes: [] }) }
+        let last = out.len() - 1
+        out[last].codes.push((key & 0xFFFF_FFFF).to_u32())
+    }
+    out.sort_by() { a, b => f.names.resolve(a.name).cmp(f.names.resolve(b.name)) }
+    out
+}

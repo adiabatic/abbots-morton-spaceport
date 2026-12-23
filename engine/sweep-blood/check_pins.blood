@@ -1,0 +1,154 @@
+// The pin checker's commands over the pin pages and the glyph names, which `engine/tools/pins_exec.py` runs and decodes. Each answers one JSON document on one line.
+//
+// `check-pins` answers `{"format": …, "pins": [pin, …]}`, one entry a pin in page order and document order: `page`, `line`, `text` and `expect`; `features`, those of its own `data-stylistic-set`; `runs`, each with its `font`, `text` and further `features`; `pending`, its reason or null; `status` ([`PinOutcome.status`]); `errors` and `vocabulary`, its failures and its faults; and `checked_runs` and `skipped_runs`. A page is named as the command line names it. A Senior run's joins are checked unless `--glyphs-only` holds it to glyph identity, and a Junior run's never are.
+//
+// `parse-glyph-names` reads a glyph name a line, as a JSON string, and answers `{"format": …, "names": [name, …]}`, one entry a line ([`push_glyph_name`]).
+namespace ams_sweep
+
+priv const PIN_ANSWER_FORMAT: str = "ams-pin-answer/1"
+
+priv const GLYPH_NAME_ANSWER_FORMAT: str = "ams-glyph-name-answer/1"
+
+/// What `check-pins` is asked for.
+@derive(Eq)
+pub struct PinPlan {
+    pub root: str,
+    pub pages: Vec<str>,
+    pub senior: Option<str>,
+    pub glyph_facts: Option<str>,
+    pub glyphs_only: bool,
+    pub junior: Option<str>,
+    /// Why the runs of a font not given are skipped, where the command line says.
+    pub senior_reason: Option<str>,
+    pub junior_reason: Option<str>,
+}
+
+/// The value of a flag's argument, `flag` ending in `=`, or None for another argument.
+pub fn flag_value(argument: str, flag: str) -> Option<str> { if argument.starts_with(flag) { .Some(argument[flag.len()..].clone()) } else { .None } }
+
+/// Sets a flag's value, and says whether that is one the command line may give: not empty, and the flag's first.
+pub fn set_once(mut slot: Option<str>, value: str) -> bool {
+    if value.is_empty() || slot.is_some() { return false }
+    slot = .Some(value.clone())
+    true
+}
+
+/// Reads the arguments of `check-pins`, or answers None for a usage error: one root, each flag at most once, a skip reason once a font, no empty value or page name, and a sidecar or `--glyphs-only` only beside `--senior=`.
+pub fn plan_pins(rest: [str]) -> Option<PinPlan> {
+    let out = PinPlan { root: "", pages: [], senior: .None, glyph_facts: .None, glyphs_only: false, junior: .None, senior_reason: .None, junior_reason: .None }
+    let roots: u64 = 0
+    for argument in rest {
+        if flag_value(argument, "--pages=") is .Some(list) {
+            if !out.pages.is_empty() { return .None }
+            let .Some(names) = name_list(list) else { return .None }
+            out.pages = names.clone()
+        } else if flag_value(argument, "--senior=") is .Some(path) {
+            if !set_once(mut out.senior, path) { return .None }
+        } else if flag_value(argument, "--glyph-facts=") is .Some(path) {
+            if !set_once(mut out.glyph_facts, path) { return .None }
+        } else if flag_value(argument, "--junior=") is .Some(path) {
+            if !set_once(mut out.junior, path) { return .None }
+        } else if flag_value(argument, "--skip-reason=senior:") is .Some(reason) {
+            if !set_once(mut out.senior_reason, reason) { return .None }
+        } else if flag_value(argument, "--skip-reason=junior:") is .Some(reason) {
+            if !set_once(mut out.junior_reason, reason) { return .None }
+        } else if argument == "--glyphs-only" && !out.glyphs_only {
+            out.glyphs_only = true
+        } else if argument.starts_with("--") {
+            return .None
+        } else {
+            out.root = argument.clone()
+            roots += 1
+        }
+    }
+    if roots != 1 || out.senior.is_none() && (out.glyph_facts.is_some() || out.glyphs_only) { return .None }
+    if out.pages.is_empty() { for page in PIN_PAGES { out.pages.push(page.clone()) } }
+    .Some(out)
+}
+
+/// Appends a pin and what the checker finds of it.
+priv fn push_pin(mut out: str, pin: Pin, found: PinOutcome) {
+    out.push("{\"page\":")
+    ams_kernel.push_json_str(mut out, pin.page)
+    out.push(",\"line\":${pin.line},\"text\":")
+    ams_kernel.push_json_str(mut out, pin.text)
+    out.push(",\"expect\":")
+    ams_kernel.push_json_str(mut out, pin.expect)
+    out.push(",\"features\":")
+    ams_kernel.push_json_strs(mut out, pin.features)
+    out.push(",\"runs\":[")
+    for at in 0..pin.runs.len() {
+        let run = pin.runs[at]
+        if at > 0 { out.push(",") }
+        out.push("{\"font\":\"${run.font.name()}\",\"text\":")
+        ams_kernel.push_json_str(mut out, run.text)
+        out.push(",\"features\":")
+        ams_kernel.push_json_strs(mut out, run.features)
+        out.push("}")
+    }
+    out.push("],\"pending\":")
+    push_json_option(mut out, pin.pending)
+    out.push(",\"status\":\"${found.status(pin)}\",\"errors\":")
+    ams_kernel.push_json_strs(mut out, found.errors)
+    out.push(",\"vocabulary\":")
+    ams_kernel.push_json_strs(mut out, found.vocabulary)
+    out.push(",\"checked_runs\":${found.checked_runs},\"skipped_runs\":")
+    ams_kernel.push_json_strs(mut out, found.skipped_runs)
+    out.push("}")
+}
+
+/// Checks every pin and answers the document.
+pub fn check_pins(plan: PinPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+    let grammar = Grammar.embedded()?
+    let fonts = PinFonts { held: [], senior: .None, junior: .None, senior_reason: "no senior font", junior_reason: "no junior font" }
+    if plan.senior_reason is .Some(reason) { fonts.senior_reason = reason.clone() }
+    if plan.junior_reason is .Some(reason) { fonts.junior_reason = reason.clone() }
+    if plan.senior is .Some(path) {
+        fonts.senior = .Some(fonts.held.len())
+        fonts.held.push(CheckFont.open(path, plan.glyph_facts, !plan.glyphs_only)?)
+    }
+    if plan.junior is .Some(path) {
+        fonts.junior = .Some(fonts.held.len())
+        fonts.held.push(CheckFont.open(path, .None, false)?)
+    }
+    let pins = read_pins(plan.root, plan.pages)?
+    let out: str = "{\"format\":\"$PIN_ANSWER_FORMAT\",\"pins\":["
+    for at in 0..pins.len() {
+        if at > 0 { out.push(",") }
+        push_pin(mut out, pins[at], check_pin(grammar, mut fonts, pins[at]))
+    }
+    out.push("]")
+    out.push("}\n")
+    for font in move fonts.held { font.close() }
+    out
+}
+
+/// Runs `check-pins`, or answers false for a usage error.
+pub fn run_check_pins(rest: [str]) -> bool needs { std.sys.Host, Harfbuzz } fails { SweepError } {
+    let .Some(plan) = plan_pins(rest) else { return false }
+    write_answer(check_pins(plan)?)?
+    true
+}
+
+/// Parses each line, a glyph name as a JSON string, and answers the document. A line that is no JSON string is refused by its number.
+pub fn parse_glyph_names(input: str) -> str fails { SweepError } {
+    let out: str = "{\"format\":\"$GLYPH_NAME_ANSWER_FORMAT\",\"names\":["
+    let number: u64 = 0
+    for line in lines_of(input) {
+        number += 1
+        let doc = ams_kernel.parse_json(line) catch { ams_kernel.JsonError { .. } => fail sweep_failure("line $number is not one JSON string") }
+        if doc.kind(doc.root) != .String { fail sweep_failure("line $number is not one JSON string") }
+        if number > 1 { out.push(",") }
+        push_glyph_name(mut out, doc.text(doc.root).to_owned())
+    }
+    out.push("]")
+    out.push("}\n")
+    out
+}
+
+/// Runs `parse-glyph-names`, or answers false for a usage error.
+pub fn run_parse_glyph_names(rest: [str]) -> bool needs { std.sys.Host } fails { SweepError } {
+    if rest.len() != 1 { return false }
+    write_answer(parse_glyph_names(read_text_input(rest[0])?)?)?
+    true
+}

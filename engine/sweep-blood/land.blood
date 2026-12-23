@@ -1,0 +1,350 @@
+// The land, `ams-sweep land`: it moves a pass's corpus into place and carries the verdict store onto it. The artifact cycle runs it as its land step (`engine/review/landing.py`).
+//
+// It holds the store's lock from its read of the store to its write, and holds the stop signals back as long, so no save of the review server and no Ctrl-C falls between the two. A store on another stamp than the new corpus is carried onto it by unit id, and what the corpus has no unit for goes to the orphan document of the old stamp. Everything that can refuse is read before anything moves. Then the trees are swapped, the orphan document is written, and last the store, so what the store loses is kept before it is gone. A land that is killed between the swap and the store's write leaves the store on its old stamp beside the new corpus, and the next save or land carries it.
+//
+// Under the lock a tree is only renamed. The tree that was swapped out is deleted after the lock is let go, or left for a caller that asks for it.
+//
+// A land that refuses says why in its report and on standard output and exits 1, with nothing moved. A failure to read, write or rename once the section has begun exits 1 and writes no report.
+namespace ams_sweep
+
+/// The report's name under the run directory.
+priv const LAND_REPORT: str = "land-report.json"
+
+/// The switch that narrows the alphabet, the marker of a run, and the marker of the one run that may narrow it.
+priv const RUNES_ENV: str = "AMS_RUNES"
+priv const CYCLE_RUN_ENV: str = "AMS_CYCLE_RUN"
+priv const FAULT_KIT_RUN: str = "fault-kit"
+
+/// How a land ends that could not say what it did.
+priv const UNSAID_STATUS: u8 = 101
+
+priv const LAND_USAGE: str = "ams-sweep land --autosave FILE --run-dir DIR --corpus DIR [--staged DIR --live DIR [--keep-discard]] [--now=STAMP]"
+
+/// Why a command refuses while the alphabet switch is set outside the fault kit.
+pub fn small_alphabet_refusal(what: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(runes) = std.sys.Env.var(RUNES_ENV) else { return .None }
+    if std.sys.Env.var(CYCLE_RUN_ENV) == .Some(FAULT_KIT_RUN) { return .None }
+    .Some("$what refuses: $RUNES_ENV is set (${repr(runes)}), which narrows the alphabet, and only the fault kit ($CYCLE_RUN_ENV=$FAULT_KIT_RUN) builds a small alphabet, in a tree of its own; unset $RUNES_ENV to run $what on the whole alphabet")
+}
+
+/// A path as Python's `str(Path(text))` writes it: without repeated slashes, `.` components and a slash at the end, but with two slashes at the start kept.
+pub fn py_path(text: str) -> str {
+    let out: str = ""
+    if text.starts_with("//") && !text.starts_with("///") { out.push("//") } else if text.starts_with("/") { out.push("/") }
+    let first = true
+    for part in text.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if !first { out.push("/") }
+        first = false
+        out.push(part)
+    }
+    if out.is_empty() { "." } else { out }
+}
+
+/// Two corpus trees that change places.
+priv struct TreeSwap {
+    staged: str,
+    live: str,
+}
+
+/// What `land` is asked for.
+priv struct LandPlan {
+    autosave: str,
+    run_dir: str,
+    corpus: str,
+    swap: Option<TreeSwap>,
+    keep_discard: bool,
+    now: Option<str>,
+}
+
+priv const LAND_OPTIONS: [str; 6] = ["--autosave", "--run-dir", "--corpus", "--staged", "--live", "--now"]
+
+/// Reads the arguments of `land`, or answers None for a usage error. An option takes its value after an equals sign or as the next argument, but `--now` only after an equals sign, and none is given twice.
+priv fn plan_land(rest: [str]) -> Option<LandPlan> {
+    let values: Vec<str> = ["", "", "", "", "", ""]
+    let keep_discard = false
+    let at: u64 = 0
+    while at < rest.len() {
+        let argument = rest[at].clone()
+        at += 1
+        if argument == "--keep-discard" {
+            if keep_discard { return .None }
+            keep_discard = true
+            continue
+        }
+        let name = argument.clone()
+        let value: Option<str> = .None
+        if ams_kernel.split_once(argument, "=") is .Some(halves) {
+            name = halves.0.clone()
+            value = .Some(halves.1.clone())
+        }
+        let place: u64 = 0
+        while place < LAND_OPTIONS.len() && LAND_OPTIONS[place] != name { place += 1 }
+        if place == LAND_OPTIONS.len() { return .None }
+        if value.is_none() {
+            if name == "--now" || at == rest.len() { return .None }
+            value = .Some(rest[at].clone())
+            at += 1
+        }
+        let given = value ?? ""
+        if given.is_empty() || !values[place].is_empty() { return .None }
+        values[place] = move given
+    }
+    if values[0].is_empty() || values[1].is_empty() || values[2].is_empty() { return .None }
+    let swap: Option<TreeSwap> = .None
+    if !values[3].is_empty() && !values[4].is_empty() {
+        swap = .Some(TreeSwap { staged: py_path(values[3]), live: py_path(values[4]) })
+    } else if !values[3].is_empty() || !values[4].is_empty() || keep_discard {
+        return .None
+    }
+    if !values[5].is_empty() && !is_write_stamp(values[5]) { return .None }
+    let now: Option<str> = if values[5].is_empty() { .None } else { .Some(values[5].clone()) }
+    .Some(LandPlan { autosave: py_path(values[0]), run_dir: py_path(values[1]), corpus: py_path(values[2]), swap, keep_discard, now })
+}
+
+/// Whether a text is a time as every write stamps it, `YYYY-MM-DDTHH:MM:SSZ`.
+priv fn is_write_stamp(text: str) -> bool {
+    let shape = "dddd-dd-ddTdd:dd:ddZ"
+    if text.len() != shape.len() { return false }
+    for at in 0..shape.len() {
+        let b = text.byte(at)
+        let good = if shape.byte(at) == 'd' { b >= '0' && b <= '9' } else { b == shape.byte(at) }
+        if !good { return false }
+    }
+    true
+}
+
+/// What a land did.
+priv struct LandResult {
+    landed: bool,
+    reason: str,
+    old_stamp: Option<str>,
+    new_stamp: Option<str>,
+    carried: bool,
+    /// How many verdicts the store holds after the land.
+    records: u64,
+    /// How many verdicts went to the orphan document because their units are gone.
+    orphaned: u64,
+    skips_dropped: u64,
+    /// The tree that was swapped out, where it is left for the caller.
+    discard: Option<str>,
+    /// How long the section took.
+    locked_s: f64,
+}
+
+priv fn land_aborted(reason: str) -> LandResult { LandResult { landed: false, reason: reason.clone(), old_stamp: .None, new_stamp: .None, carried: false, records: 0, orphaned: 0, skips_dropped: 0, discard: .None, locked_s: 0.0 } }
+
+/// The report's text.
+priv fn land_report(result: LandResult) -> str {
+    let pen = JsonPen.new(dumps_form(true, .Some(1)))
+    pen.begin_map()
+    pen.key("landed")
+    pen.bool(result.landed)
+    pen.key("reason")
+    pen.text(result.reason)
+    pen.key("old_stamp")
+    pen.opt_text(result.old_stamp)
+    pen.key("new_stamp")
+    pen.opt_text(result.new_stamp)
+    pen.key("carried")
+    pen.bool(result.carried)
+    pen.key("records")
+    pen.count(result.records)
+    pen.key("orphaned")
+    pen.count(result.orphaned)
+    pen.key("skips_dropped")
+    pen.count(result.skips_dropped)
+    pen.key("discard")
+    pen.opt_text(result.discard)
+    pen.key("locked_s")
+    pen.float(round3(result.locked_s))
+    pen.end_map()
+    pen.out.push("\n")
+    pen.take()
+}
+
+/// The corpus that is landed: its stamp, and its human units in order.
+priv struct NewCorpus {
+    stamp: str,
+    human: Vec<str>,
+}
+
+priv fn read_new_corpus(corpus: str) -> NewCorpus needs { Posix, std.sys.Fs } fails { SweepError } {
+    let path = path_in(corpus, "manifest.json")
+    let raw = read_file_whole(path) catch { std.os.Errno { code } => fail sweep_failure("$path: ${errno_text(std.os.Errno { code })}") }
+    let manifest = parse_py(move raw, .Refuse) catch { SweepError { message } => fail sweep_failure("$path does not read: $message") }
+    let stamp = manifest.get(0, "generated_at") ?? 0
+    if !manifest.is_text(stamp) { fail sweep_failure("$path names no `generated_at` string, so no store can be stamped for it") }
+    let human: Vec<str> = []
+    let ids = manifest.get(0, "human_unit_ids") ?? 0
+    let whole = manifest.is_list(ids)
+    if whole {
+        for id in ids + 1..manifest.after(ids) {
+            whole = whole && manifest.is_text(id)
+            if whole { human.push(manifest.text(id).to_owned()) }
+        }
+    }
+    if !whole { fail sweep_failure("$path's `human_unit_ids` is not a list of strings, so the land cannot tell which verdicts stay") }
+    human.sort()
+    NewCorpus { stamp: manifest.text(stamp).to_owned(), human }
+}
+
+/// A path beside another, whose name is the other's with `suffix` after it.
+priv fn beside(path: str, suffix: str) -> str { staging_path(path, "", suffix) }
+
+/// Whether a path leads to anything, through links.
+priv fn tree_is_there(path: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok() }
+
+/// Makes two trees change places by renaming each, through `<live>.superseded`. A tree left there by a land that died is renamed to a discard name first. Where the staged tree cannot take the live one's name, the live tree gets it back.
+priv fn exchange_by_renames(swap: TreeSwap) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let superseded = beside(swap.live, ".superseded")
+    if tree_is_there(superseded) { let _ = move_to_discard(superseded, swap.live) }
+    rename_file(swap.live, superseded) catch { std.os.Errno { code } => fail sweep_failure("${swap.live}: ${errno_text(std.os.Errno { code })}") }
+    let taken = try rename_file(swap.staged, swap.live)
+    if taken is .Err(error) {
+        let _ = try rename_file(superseded, swap.live)
+        fail sweep_failure("${swap.staged}: ${errno_text(error)}")
+    }
+    rename_file(superseded, swap.staged) catch { std.os.Errno { code } => fail sweep_failure("$superseded: ${errno_text(std.os.Errno { code })}") }
+}
+
+/// Finishes an exchange whose swap call answered `swapped`: by the renames where the file system has no such call.
+priv fn finish_exchange(swap: TreeSwap, swapped: Result<(), std.os.Errno>) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let .Err(error) = swapped else { return }
+    if error.code != std.os.ENOTSUP && error.code != std.os.EINVAL && error.code != std.os.ENOSYS { fail sweep_failure("${swap.staged}: ${errno_text(error)}") }
+    exchange_by_renames(swap)?
+}
+
+/// Renames a tree to the first free discard name beside the live one, and answers where it is then: where it was, if it cannot be renamed.
+priv fn move_to_discard(tree: str, live: str) -> str needs { Posix, std.sys.Fs } {
+    let discard = beside(live, ".discard")
+    let number: u64 = 0
+    while tree_is_there(discard) {
+        number += 1
+        discard = beside(live, ".discard-$number")
+    }
+    if (try rename_file(tree, discard)).is_ok() { discard } else { tree.clone() }
+}
+
+/// Why the land refuses a store it cannot carry.
+priv fn refused_land(plan: LandPlan, refusal: StoreRefusal, name: str) -> LandResult needs { Posix, std.sys.Fs } {
+    let raw = read_file_whole(plan.autosave) ?? []
+    let why = if refusal.malformed { "the land refuses a store holding such a record so that it never lands one" } else { "the land refuses a store it does not read so that it never carries one onto a new corpus" }
+    land_aborted("${refusal.message}, and $why; ${refusal.tail(raw, name)}")
+}
+
+/// The land's section, which the store's lock and the stop signals held back surround.
+priv fn land_section(plan: LandPlan, corpus: NewCorpus) -> LandResult needs { Posix, std.sys.Host } fails { SweepError } {
+    let started = std.sys.Clock.now()
+    let name = "the store ${plan.autosave}"
+    let result = land_aborted("")
+    let found = read_store(plan.autosave, name) catch {
+        StoreRefusal { malformed, message } => { return refused_land(plan, StoreRefusal { malformed, message: message.clone() }, name) },
+        SweepError { message } => fail sweep_failure(message),
+    }
+    // The carry, and the orphan document it adds to, if any, before anything moves.
+    let carried: Option<Carried> = .None
+    let kept: Option<OrphanDoc> = .None
+    let store = VerdictStore.empty("")
+    if move found is .Some(read) {
+        store = move read
+        result.old_stamp = .Some(store.stamp.clone())
+        if store.stamp != corpus.stamp {
+            let moved = store.carry(corpus.human, plan.now)
+            if !moved.keeps_none() {
+                let document = try read_orphans(orphans_dir_for(plan.autosave), store.stamp)
+                match move document {
+                    .Ok(whole) => { kept = .Some(move whole) },
+                    .Err(error) => { return land_aborted("${error.message}; the land refuses to add to it, so that it never drops a record kept there") },
+                }
+                if plan.swap is .Some(swap) {
+                    let shown = try moved.say_what_they_showed(store, swap.live)
+                    if shown is .Err(error) { write_err("ams-sweep: land: ${error.message}; the verdicts this land sets aside name their units alone\n") }
+                }
+            }
+            result.carried = true
+            result.orphaned = moved.gone()
+            result.skips_dropped = moved.dropped
+            carried = .Some(move moved)
+        }
+    }
+    if plan.swap is .Some(swap) {
+        finish_exchange(swap, try swap_paths(swap.staged, swap.live))?
+        result.discard = .Some(move_to_discard(swap.staged, swap.live))
+    }
+    if carried is .Some(moved) {
+        if kept is .Some(document) && document.append(store, moved, stamp_now(plan.now)) is .Some(text) { document.write(text)? }
+        store.write(plan.autosave, corpus.stamp, stamp_now(plan.now))?
+    }
+    result.landed = true
+    result.new_stamp = .Some(corpus.stamp.clone())
+    result.records = store.records.len()
+    result.locked_s = (std.sys.Clock.now() - started).to_f64() / 1_000_000_000.0
+    result
+}
+
+/// Lands the corpus the plan names, and answers what it did or why it did nothing.
+priv fn land_corpus(plan: LandPlan) -> LandResult needs { Posix, std.sys.Host } fails { SweepError } {
+    let read = try read_new_corpus(plan.corpus)
+    let corpus = match move read {
+        .Ok(corpus) => corpus,
+        .Err(error) => { return land_aborted("${error.message}, and the land refuses a corpus whose manifest it cannot read for its stamp and human units") },
+    }
+    let held = hold_lock(store_lock_path(plan.autosave), { => () })?
+    let done = with_stops_held_back() { try land_section(plan, corpus) }
+    held.release()
+    let result = done?
+    if result.discard is .Some(tree) && !plan.keep_discard {
+        // What was swapped out stays where it is no tree.
+        let is_file = try { std.sys.Fs.lstat(tree)?.kind == .File } catch { std.sys.IoError { .. } => true }
+        if !is_file { let _ = try std.sys.Fs.remove_tree(tree) }
+        result.discard = .None
+    }
+    result
+}
+
+/// Writes the report under the plan's run directory, which is made first.
+priv fn write_land_report(plan: LandPlan, result: LandResult) needs { Posix, std.sys.Fs } fails { SweepError } {
+    make_directories(plan.run_dir) catch { std.os.Errno { code } => fail sweep_failure("${plan.run_dir}: ${errno_text(std.os.Errno { code })}") }
+    let path = path_in(plan.run_dir, LAND_REPORT)
+    replace_bytes(path, staging_path(path, "", ".tmp"), true, land_report(result))?
+}
+
+/// What a land says once its report is written.
+priv fn LandResult.told(result: LandResult, plan: LandPlan) -> str {
+    if !result.landed { return "land aborted: ${result.reason}; nothing moved\n" }
+    let what = if plan.swap.is_some() { "the corpus" } else { "nothing" }
+    let stamp = result.new_stamp ?? ""
+    let out = if result.carried {
+        "landed $what and carried the store onto $stamp: ${result.records} verdicts, ${result.orphaned} orphaned, ${result.skips_dropped} skips dropped\n"
+    } else {
+        "landed $what on $stamp; the store's ${result.records} verdicts stay as they are\n"
+    }
+    out.push("[t] land-locked ")
+    std.text.push_f64_ties_even(mut out, result.locked_s, 1)
+    out.push("s\n")
+    out
+}
+
+/// Runs `land`. It writes its own usage line.
+pub fn land_command(rest: [str]) -> Option<u8> needs { std.sys.Host, Posix } fails { SweepError } {
+    if small_alphabet_refusal("the land") is .Some(refusal) {
+        std.sys.Stdio.eprintln(refusal)
+        return .Some(1)
+    }
+    let .Some(plan) = plan_land(rest) else {
+        std.sys.Stdio.eprintln("usage: $LAND_USAGE")
+        return .Some(2)
+    }
+    let result = try {
+        let result = land_corpus(plan)?
+        write_land_report(plan, result)?
+        result
+    } catch { SweepError { message } => fail sweep_failure("land: $message") }
+    write_answer(result.told(plan)) catch { SweepError { message } => {
+        // The land is done and its report written, so this is no failure of the land: it ends with a status of its own.
+        std.sys.Stdio.eprintln("ams-sweep: land: $message")
+        return .Some(UNSAID_STATUS)
+    } }
+    .Some(if result.landed { 0 } else { 1 })
+}

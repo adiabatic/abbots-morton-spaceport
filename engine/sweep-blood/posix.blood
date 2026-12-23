@@ -1,0 +1,237 @@
+// The system calls the standard library lacks, or whose error numbers it folds together, and the few steps built on them that every writer here takes: a directory made with those above it, a file opened, bytes written whole.
+//
+// A message that quotes a system error quotes its number too, so a failure stays a `std.os.Errno` until [`errno_text`] writes it.
+namespace ams_sweep
+
+/// The C functions, under their own names. A path crosses as a `CStr`, a structure as the words it is made of, and an address as a `u64`.
+pub shareable extern service Posix {
+    fn open(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open"
+    fn close(fd: i32) -> i32 = "close"
+    fn read(fd: i32, mut to: [u8]) -> i64 fails { std.os.Errno } = "read"
+    fn pread(fd: i32, mut to: [u8], from: i64) -> i64 fails { std.os.Errno } = "pread"
+    fn write(fd: i32, bytes: [u8]) -> i64 fails { std.os.Errno } = "write"
+    fn fsync(fd: i32) -> i32 fails { std.os.Errno } = "fsync"
+    fn fcntl(fd: i32, command: i32, ...argument: i32) -> i32 fails { std.os.Errno } = "fcntl"
+    fn flock(fd: i32, operation: i32) -> i32 fails { std.os.Errno } = "flock"
+    @target(os = "macos")
+    fn executable_path(@ptr mut to: [u8], @ptr mut size: [u32]) -> i32 = "_NSGetExecutablePath"
+    @target(os = "linux")
+    fn readlink(path: std.ffi.CStr, mut to: [u8]) -> i64 fails { std.os.Errno } = "readlink"
+    fn mkdir(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "mkdir"
+    fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod"
+    fn unlink(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "unlink"
+    fn rename(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 fails { std.os.Errno } = "rename"
+    @target(os = "macos")
+    fn renamex(from: std.ffi.CStr, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renamex_np"
+    @target(os = "linux")
+    fn renameat2(from_dir: i32, from: std.ffi.CStr, to_dir: i32, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renameat2"
+    fn poll(@ptr mut asked: [std.os.PollFd], count: std.ffi.CNfds, timeout_ms: i32) -> i32 fails { std.os.Errno } = "poll"
+    fn pipe(@ptr mut ends: [i32]) -> i32 fails { std.os.Errno } = "pipe"
+    fn exit_now(status: i32) = "_exit"
+
+    fn thread_mask(how: i32, @ptr set: [u64], @ptr mut old: [u64]) -> i32 = "pthread_sigmask"
+    fn sigpending(@ptr mut set: [u64]) -> i32 = "sigpending"
+    fn signal(number: i32, handler: u64) -> u64 = "signal"
+    fn kill(pid: i32, number: i32) -> i32 = "kill"
+    @target(os = "macos")
+    fn sigaction(number: i32, new: u64, @ptr mut old: [u64]) -> i32 = "sigaction"
+    @target(os = "macos")
+    fn kqueue() -> i32 fails { std.os.Errno } = "kqueue"
+    @target(os = "macos")
+    fn kevent(queue: i32, @ptr changes: [std.os.Kevent64], change_count: i32, @ptr mut events: [std.os.Kevent64], event_count: i32, flags: u32, @ptr timeout: [i64]) -> i32 fails { std.os.Errno } = "kevent64"
+    @target(os = "linux")
+    fn signalfd(fd: i32, @ptr set: [u64], flags: i32) -> i32 fails { std.os.Errno } = "signalfd"
+
+    fn waitid(kind: i32, id: u32, @ptr mut info: [u32], options: i32) -> i32 fails { std.os.Errno } = "waitid"
+    fn wait4(pid: i32, @ptr mut status: [i32], options: i32, @ptr mut usage: [i64]) -> i32 fails { std.os.Errno } = "wait4"
+    fn getrusage(who: i32, @ptr mut usage: [i64]) -> i32 = "getrusage"
+    @target(os = "macos")
+    fn proc_pid_rusage(pid: i32, flavor: i32, @ptr mut info: [u64]) -> i32 = "proc_pid_rusage"
+    @target(os = "macos")
+    fn sysctl(name: std.ffi.CStr, @ptr mut old: [u64], @ptr mut size: [u64], new: u64, new_size: u64) -> i32 = "sysctlbyname"
+
+    fn spawn(@ptr mut pid: [i32], program: u64, @ptr actions: [u64], @ptr attributes: [u64], @ptr arguments: [u64], environment: u64) -> i32 = "posix_spawnp"
+    fn actions_init(@ptr mut actions: [u64]) -> i32 = "posix_spawn_file_actions_init"
+    fn actions_destroy(@ptr mut actions: [u64]) -> i32 = "posix_spawn_file_actions_destroy"
+    fn actions_dup(@ptr mut actions: [u64], from: i32, to: i32) -> i32 = "posix_spawn_file_actions_adddup2"
+    fn actions_open(@ptr mut actions: [u64], fd: i32, path: std.ffi.CStr, flags: i32, mode: u32) -> i32 = "posix_spawn_file_actions_addopen"
+    fn attributes_init(@ptr mut attributes: [u64]) -> i32 = "posix_spawnattr_init"
+    fn attributes_destroy(@ptr mut attributes: [u64]) -> i32 = "posix_spawnattr_destroy"
+    fn attributes_flags(@ptr mut attributes: [u64], flags: i16) -> i32 = "posix_spawnattr_setflags"
+    fn attributes_mask(@ptr mut attributes: [u64], @ptr set: [u64]) -> i32 = "posix_spawnattr_setsigmask"
+    fn attributes_default(@ptr mut attributes: [u64], @ptr set: [u64]) -> i32 = "posix_spawnattr_setsigdefault"
+    @target(os = "macos")
+    fn environment_place() -> u64 = "_NSGetEnviron"
+    @target(os = "linux")
+    fn find_symbol(library: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    /// `memcpy` answers where it copies to, which with no bytes to copy is the address of a slice.
+    fn address_of(@ptr mut bytes: [u8], from: u64, count: u64) -> u64 = "memcpy"
+    fn read_word(@ptr mut to: [u64], from: u64, count: u64) -> u64 = "memcpy"
+
+    fn tzset() = "tzset"
+    fn localtime(@ptr seconds: [i64], @ptr mut parts: [i32]) -> u64 = "localtime_r"
+}
+
+/// How an error reads: its description and its number.
+pub fn errno_text(error: std.os.Errno) -> str { "${error.message()} (os error ${error.code})" }
+
+/// A path as C reads it, for as long as the arena around the call. A path that holds a NUL names no file, and fails as an invalid argument.
+pub fn c_path(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { std.os.Errno } {
+    std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail std.os.Errno { code: std.os.EINVAL } }
+}
+
+/// The path of the program this process runs.
+pub fn own_program() -> str needs { Posix } fails { SweepError } {
+    let path: [u8; 4096] = [0; 4096]
+    let length: u64 = 0
+    if std.os.linux() {
+        length = (Posix.readlink(c"/proc/self/exe", mut path) catch { std.os.Errno { code } => fail sweep_failure("this executable: ${errno_text(std.os.Errno { code })}") }).to_u64()
+    } else {
+        let size: [u32; 1] = [4096]
+        if Posix.executable_path(mut path, mut size) != 0 { fail sweep_failure("this executable: its path is too long") }
+        while path[length] != 0 { length += 1 }
+    }
+    std.text.from_utf8_lossy(path[0..length])
+}
+
+/// Opens a file, closed again when this process runs another program. An interrupted call runs again.
+pub fn open_file(path: str, flags: i32, mode: u32) -> i32 needs { Posix } fails { std.os.Errno } {
+    loop {
+        let tried = provide { std.mem.Arena } {
+            let name = c_path(path)?
+            try Posix.open(name, flags | std.os.O_CLOEXEC, mode)
+        }
+        match tried {
+            .Ok(fd) => { return fd },
+            .Err(error) => { if error.code != std.os.EINTR { fail error } },
+        }
+    }
+}
+
+/// Writes bytes whole to a descriptor.
+pub fn write_whole(fd: i32, bytes: [u8]) needs { Posix } fails { std.os.Errno } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + (1 << 30), bytes.len())
+        let tried = try Posix.write(fd, bytes[at..end])
+        match tried {
+            .Ok(wrote) => { at += wrote.to_u64() },
+            .Err(error) => { if error.code != std.os.EINTR { fail error } },
+        }
+    }
+}
+
+/// Writes text to standard error as far as it can: a reader that is gone is no failure.
+pub fn write_err(text: str) needs { Posix } { let _ = try write_whole(2, std.bytes.of_str(text)) }
+
+/// Gives a file its name, in place of what holds it.
+pub fn rename_file(from: str, to: str) needs { Posix } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let old = c_path(from)?
+        let new = c_path(to)?
+        let _ = Posix.rename(old, new)?
+    }
+}
+
+priv fn unlink_file(path: str) needs { Posix } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let name = c_path(path)?
+        let _ = Posix.unlink(name)?
+    }
+}
+
+/// Removes a file, if there is one that can be removed.
+pub fn remove_file_quietly(path: str) needs { Posix } {
+    let _ = try unlink_file(path)
+}
+
+priv fn make_one_directory(path: str) needs { Posix } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let name = c_path(path)?
+        let _ = Posix.mkdir(name, 0o777)?
+    }
+}
+
+/// Opens `/dev/null` in the place of each of the three standard streams that the process was started without. Otherwise the next file that is opened takes the number of one, and what the process says is written into it. It must run before anything else is opened.
+pub fn open_missing_streams() needs { Posix } {
+    provide { std.mem.Arena } {
+        let Ok(name) = try c_path("/dev/null") else { return }
+        loop {
+            let fd = Posix.open(name, std.os.O_RDWR, 0) ?? -1
+            if fd > 2 { let _ = Posix.close(fd) }
+            if fd < 0 || fd > 2 { break }
+        }
+    }
+}
+
+/// Gives a file or directory its permissions.
+pub fn set_mode(path: str, mode: u32) needs { Posix } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        let name = c_path(path)?
+        let _ = Posix.chmod(name, mode)?
+    }
+}
+
+/// Whether a path leads to a directory, through links.
+pub fn is_directory(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == .Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// Makes a directory and the missing ones above it. One that is there already is no failure.
+pub fn make_directories(path: str) needs { Posix, std.sys.Fs } fails { std.os.Errno } {
+    if path.is_empty() { return }
+    let first = try make_one_directory(path)
+    let .Err(error) = first else { return }
+    if error.code != std.os.ENOENT {
+        if is_directory(path) { return }
+        fail error
+    }
+    let .Some(above) = parent_path(path) else { fail error }
+    make_directories(above)?
+    let second = try make_one_directory(path)
+    let .Err(again) = second else { return }
+    if !is_directory(path) { fail again }
+}
+
+/// Makes the directory a file is to stand in, or fails with the line that names it.
+pub fn make_parent(path: str) needs { Posix, std.sys.Fs } fails { SweepError } {
+    let .Some(above) = parent_path(path) else { return }
+    make_directories(above) catch { std.os.Errno { code } => fail sweep_failure("$above: ${errno_text(std.os.Errno { code })}") }
+}
+
+/// Where a path ends once the slashes and the `.` components at its end are left out. A path that is nothing else keeps its first character.
+priv fn trimmed_end(path: str, end: u64) -> u64 {
+    let at = end
+    while at > 1 {
+        if path.byte(at - 1) == '/' {
+            at -= 1
+        } else if path.byte(at - 1) == '.' && path.byte(at - 2) == '/' {
+            at -= 1
+        } else {
+            break
+        }
+    }
+    at
+}
+
+/// Where the last component of a path begins and ends. The root has none, and neither has the empty path.
+priv fn last_component(path: str) -> Option<(u64, u64)> {
+    let end = trimmed_end(path, path.len())
+    if end == 0 || (end == 1 && path.byte(0) == '/') { return .None }
+    let start = end
+    while start > 0 && path.byte(start - 1) != '/' { start -= 1 }
+    .Some((start, end))
+}
+
+/// The path of the directory that holds a path's last component: empty for a bare name, and none for the root and the empty path.
+pub fn parent_path(path: str) -> Option<str> {
+    let .Some(last) = last_component(path) else { return .None }
+    .Some(path[0..trimmed_end(path, last.0)].clone())
+}
+
+/// A path's last component, unless it is `.` or `..`.
+pub fn path_name(path: str) -> Option<str> {
+    let .Some(last) = last_component(path) else { return .None }
+    let name = path[last.0..last.1].clone()
+    if name == "." || name == ".." { .None } else { .Some(name) }
+}

@@ -1,0 +1,20 @@
+namespace ams_sweep
+
+test "signals that are held back arrive one at a time, the lowest number first" {
+    provide { std.sys.Host, Posix } {
+        let me = std.sys.Process.pid().to_i32()
+        let stops = StopSignals.block()?
+        assert stops.take() == .None
+        let _ = Posix.kill(me, std.os.SIGTERM)
+        assert stops.take() == .Some(std.os.SIGTERM) && stops.take() == .None
+        // Those that wait already when the signals are taken over are found too.
+        let again = StopSignals.block()?
+        assert again.take() == .Some(std.os.SIGTERM)
+        let _ = Posix.close(stops.fd)
+        let _ = Posix.close(again.fd)
+    }
+}
+
+test "a stop signal has a name" {
+    assert signal_name(std.os.SIGHUP) == "SIGHUP" && signal_name(std.os.SIGINT) == "SIGINT" && signal_name(std.os.SIGTERM) == "SIGTERM"
+}

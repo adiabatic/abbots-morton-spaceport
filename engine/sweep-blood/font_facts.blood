@@ -1,0 +1,448 @@
+// The parts of a font that are no glyph's and no layout rule's, for the review corpus's comparison of its two fonts (`review_rest.blood`): the name table by string, the tables of fixed fields by field, GDEF by glyph name, and the CFF's top dictionary by operator. Each part's `*_lines` answers a line for each difference, and whether anything read of the table differs.
+//
+// The stamps of a font, which differ between any two builds, get no line: the version string, the unique identifier, the font revision, the checksum and the two times. A field that the compiler derives from the glyphs gets none while a glyph or a code point changed.
+namespace ams_sweep
+
+/// The top dictionary's bounding box, which the compiler derives.
+priv const FONT_BOX: str = "top dictionary operator 5"
+
+/// How many characters of a name a line has.
+priv const NAME_SHOWN: u64 = 80
+
+/// What a comparison of two tables finds.
+pub struct TableLines {
+    pub lines: Vec<str>,
+    /// Whether anything read of them differs.
+    pub read: bool,
+}
+
+/// One string of the name table.
+@derive(Eq)
+priv struct NameString {
+    platform: u64,
+    encoding: u64,
+    language: u64,
+    text: str,
+}
+
+/// The strings of one name identifier, by platform, encoding and language.
+@derive(Eq)
+priv struct NameStrings {
+    id: u64,
+    strings: Vec<NameString>,
+}
+
+/// A font's name table, by identifier.
+pub struct FontNames { priv names: Vec<NameStrings> }
+
+/// A string of a name record: of the Macintosh platform a character a byte, and else UTF-16.
+priv fn name_text(bytes: [u8], platform: u64) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        if platform == 1 {
+            out.push_scalar(bytes[at].to_u32())
+            at += 1
+            continue
+        }
+        let unit = unit_at(bytes, at)
+        at += 2
+        if unit >= 0xD800 && unit < 0xDC00 && at < bytes.len() {
+            let next = unit_at(bytes, at)
+            if next >= 0xDC00 && next < 0xE000 {
+                out.push_scalar(0x10000 + (unit - 0xD800 << 10) + (next - 0xDC00))
+                at += 2
+                continue
+            }
+        }
+        out.push_scalar(if unit >= 0xD800 && unit < 0xE000 { 0xFFFD } else { unit })
+    }
+    out
+}
+
+/// A 16-bit unit of a string whose last one may lack its second byte.
+priv fn unit_at(bytes: [u8], at: u64) -> u32 { bytes[at].to_u32() << 8 | (if at + 1 < bytes.len() { bytes[at + 1].to_u32() } else { 0 }) }
+
+pub fn FontNames.read(table: Option<[u8]>) -> FontNames fails { SweepError } {
+    let out = FontNames { names: [] }
+    let .Some(bytes) = table else { return out }
+    let storage = raw16(bytes, 4)?
+    for index in 0..raw16(bytes, 2)? {
+        let at = 6 + 12 * index
+        let from = raw16(bytes, at + 10)?
+        let held = raw_slice(bytes, storage + from, raw16(bytes, at + 8)?)?
+        let platform = raw16(bytes, at)?
+        let name = NameString { platform, encoding: raw16(bytes, at + 2)?, language: raw16(bytes, at + 4)?, text: name_text(held, platform) }
+        let id = raw16(bytes, at + 6)?
+        let place = out.place(id) ?? out.names.len()
+        if place == out.names.len() { out.names.push(NameStrings { id, strings: [] }) }
+        out.names[place].put(move name)
+    }
+    out.names.sort_by() { left, right => left.id.cmp(right.id) }
+    for at in 0..out.names.len() {
+        out.names[at].strings.sort_by() { left, right =>
+            let order = left.platform.cmp(right.platform)
+            if order == .Equal { order = left.encoding.cmp(right.encoding) }
+            if order == .Equal { left.language.cmp(right.language) } else { order }
+        }
+    }
+    out
+}
+
+/// Keeps a string in place of an earlier one for the same platform, encoding and language.
+priv fn NameStrings.put(mut n: NameStrings, move name: NameString) {
+    for at in 0..n.strings.len() {
+        if same_name_record(n.strings[at], name) {
+            n.strings[at] = move name
+            return
+        }
+    }
+    n.strings.push(move name)
+}
+
+priv fn same_name_record(left: NameString, right: NameString) -> bool { left.platform == right.platform && left.encoding == right.encoding && left.language == right.language }
+
+priv fn FontNames.place(n: FontNames, id: u64) -> Option<u64> {
+    for at in 0..n.names.len() { if n.names[at].id == id { return .Some(at) } }
+    .None
+}
+
+/// A name as a line has it: in quotation marks, cut where it is long, with a control character or one of the private use area by its number, since a console shows no Quikscript letter.
+priv fn quoted_name(text: str) -> str {
+    let out = "\u{201C}"
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == NAME_SHOWN {
+            out.push("\u{2026}")
+            break
+        }
+        count += 1
+        let code: u32 = c
+        if code < 0x20 || (code >= 0x7F && code < 0xA0) || (code >= 0xE000 && code <= 0xF8FF) { out.push("<U+${std.text.fmt_hex_u64_upper(code.to_u64(), 4)}>") } else { out.push_scalar(code) }
+    }
+    out.push("\u{201D}")
+    out
+}
+
+/// A name's distinct strings, as a line has them.
+pub fn FontNames.said(n: FontNames, id: u64) -> str {
+    let .Some(place) = n.place(id) else { return "none" }
+    let shown: Vec<str> = []
+    for at in 0..n.names[place].strings.len() { shown.push(quoted_name(n.names[place].strings[at].text)) }
+    shown.sort()
+    shown.dedup()
+    std.text.join(shown, ", ")
+}
+
+/// What a name identifier stands for.
+priv fn name_noun(id: u64) -> str {
+    match id {
+        0 => "the copyright",
+        1 => "the family name",
+        2 => "the style name",
+        3 => "the unique identifier",
+        4 => "the full name",
+        5 => "the version",
+        6 => "the PostScript name",
+        7 => "the trademark",
+        8 => "the manufacturer",
+        9 => "the designer",
+        10 => "the description",
+        11 => "the vendor's address",
+        12 => "the designer's address",
+        13 => "the license",
+        14 => "the license's address",
+        16 => "the typographic family name",
+        17 => "the typographic style name",
+        19 => "the sample text",
+        _ => if id >= 256 { "a feature's label" } else { "a name" },
+    }
+}
+
+/// Whether a name that differs is a stamp: the version string or the unique identifier, for the same platforms and languages in both fonts, and every version string a version.
+priv fn is_name_stamp(id: u64, old: NameStrings, new: NameStrings) -> bool {
+    if (id != 3 && id != 5) || old.strings.len() != new.strings.len() { return false }
+    for at in 0..old.strings.len() {
+        if !same_name_record(old.strings[at], new.strings[at]) { return false }
+        if id == 5 && !(old.strings[at].text.starts_with("Version ") && new.strings[at].text.starts_with("Version ")) { return false }
+    }
+    true
+}
+
+pub fn name_lines(before: FontNames, after: FontNames) -> TableLines {
+    let out = TableLines { lines: [], read: false }
+    let ids: Vec<u64> = []
+    for at in 0..before.names.len() { ids.push(before.names[at].id) }
+    for at in 0..after.names.len() { ids.push(after.names[at].id) }
+    ids.sort()
+    ids.dedup()
+    for id in ids {
+        let old = before.place(id)
+        let new = after.place(id)
+        if old is .Some(one) && new is .Some(other) {
+            if before.names[one] == after.names[other] { continue }
+            out.read = true
+            if is_name_stamp(id, before.names[one], after.names[other]) { continue }
+        }
+        out.read = true
+        let was = before.said(id)
+        let is = after.said(id)
+        out.lines.push(if was == is { "name $id, ${name_noun(id)}, $was, is given for other platforms or languages" } else { "name $id, ${name_noun(id)}: $was -> $is" })
+    }
+    out
+}
+
+/// How a field is shown, and whether the compiler derives it from the glyphs.
+@derive(Copy, Eq)
+priv enum FieldKind { Plain, Signed, Derived }
+
+/// One field of a table of fixed fields: its name, and its place and length in bytes.
+priv struct FontField {
+    name: str,
+    at: u64,
+    length: u64,
+    kind: FieldKind,
+}
+
+priv fn field(name: str, at: u64, length: u64, kind: FieldKind) -> FontField { FontField { name: name.clone(), at, length, kind } }
+
+/// The fields of a table that are compared, or None for a table of another kind. `head` is without its stamps.
+priv fn font_fields(tag: str) -> Option<Vec<FontField>> {
+    match tag {
+        "head" => .Some([
+            field("version", 0, 4, .Plain), field("magicNumber", 12, 4, .Plain), field("flags", 16, 2, .Plain), field("unitsPerEm", 18, 2, .Plain),
+            field("bounding box", 36, 8, .Derived), field("macStyle", 44, 2, .Plain), field("lowestRecPPEM", 46, 2, .Plain), field("fontDirectionHint", 48, 2, .Plain),
+            field("indexToLocFormat", 50, 2, .Plain), field("glyphDataFormat", 52, 2, .Plain),
+        ]),
+        "hhea" => .Some([
+            field("version", 0, 4, .Plain), field("ascender", 4, 2, .Signed), field("descender", 6, 2, .Signed), field("lineGap", 8, 2, .Signed),
+            field("advanceWidthMax", 10, 2, .Derived), field("minLeftSideBearing", 12, 2, .Derived), field("minRightSideBearing", 14, 2, .Derived), field("xMaxExtent", 16, 2, .Derived),
+            field("caretSlopeRise", 18, 2, .Signed), field("caretSlopeRun", 20, 2, .Signed), field("caretOffset", 22, 2, .Signed), field("reserved", 24, 8, .Plain),
+            field("metricDataFormat", 32, 2, .Plain), field("numberOfHMetrics", 34, 2, .Derived),
+        ]),
+        "OS/2" => .Some([
+            field("version", 0, 2, .Plain), field("xAvgCharWidth", 2, 2, .Derived), field("usWeightClass", 4, 2, .Plain), field("usWidthClass", 6, 2, .Plain),
+            field("fsType", 8, 2, .Plain), field("subscript, superscript and strikeout", 10, 20, .Plain), field("sFamilyClass", 30, 2, .Plain), field("panose", 32, 10, .Plain),
+            field("ulUnicodeRange", 42, 16, .Plain), field("achVendID", 58, 4, .Plain), field("fsSelection", 62, 2, .Plain), field("usFirstCharIndex", 64, 2, .Derived),
+            field("usLastCharIndex", 66, 2, .Derived), field("sTypoAscender", 68, 2, .Signed), field("sTypoDescender", 70, 2, .Signed), field("sTypoLineGap", 72, 2, .Signed),
+            field("usWinAscent", 74, 2, .Plain), field("usWinDescent", 76, 2, .Plain), field("ulCodePageRange", 78, 8, .Plain), field("sxHeight", 86, 2, .Signed),
+            field("sCapHeight", 88, 2, .Signed), field("usDefaultChar", 90, 2, .Plain), field("usBreakChar", 92, 2, .Plain), field("usMaxContext", 94, 2, .Derived),
+        ]),
+        "post" => .Some([
+            field("version", 0, 4, .Plain), field("italicAngle", 4, 4, .Plain), field("underlinePosition", 8, 2, .Signed), field("underlineThickness", 10, 2, .Signed),
+            field("isFixedPitch", 12, 4, .Plain), field("memory use", 16, 16, .Plain),
+        ]),
+        "maxp" => .Some([field("version", 0, 4, .Plain), field("numGlyphs", 4, 2, .Derived)]),
+        _ => .None,
+    }
+}
+
+/// A field as a line has it: a number, or the hexadecimal of a longer one, or `none` where the table ends before it.
+priv fn FontField.shown(f: FontField, table: [u8]) -> str {
+    if f.at + f.length > table.len() { return "none" }
+    if f.kind == .Signed { return std.text.show(be16_signed(table, f.at)) }
+    if f.length == 2 { return std.text.show(be16(table, f.at)) }
+    "0x${hex_of(table[f.at..f.at + f.length])}"
+}
+
+/// The lines of a table of fixed fields, or None for another table. A derived field gets no line while `redrawn`.
+pub fn field_lines(tag: str, before: [u8], after: [u8], redrawn: bool) -> Option<TableLines> {
+    let .Some(fields) = font_fields(tag) else { return .None }
+    // The stamps of `head` are all that differs where no field does.
+    let out = TableLines { lines: [], read: tag == "head" }
+    for at in 0..fields.len() {
+        let old = fields[at].shown(before)
+        let new = fields[at].shown(after)
+        if old == new { continue }
+        out.read = true
+        if fields[at].kind != .Derived || !redrawn { out.lines.push("$tag ${fields[at].name}: $old -> $new") }
+    }
+    .Some(out)
+}
+
+/// GDEF as it is compared: each glyph's class and mark attachment class, by glyph, the mark sets, each sorted, and whether it holds attachment points, ligature carets or a version that is not read.
+@derive(Eq)
+priv struct GlyphDefinitions {
+    classes: Vec<Vec<u32>>,
+    sets: Vec<Vec<u32>>,
+    unread: bool,
+}
+
+priv fn read_definitions(table: [u8], g: GlyphRanks, side: u64) -> GlyphDefinitions fails { SweepError } {
+    let out = GlyphDefinitions { classes: [], sets: [], unread: false }
+    for at in [4u64, 10] {
+        let offset = raw16(table, at)?
+        out.classes.push(if offset == 0 { Vec.filled(g.texts.len(), 0) } else { class_table(raw_from(table, offset)?, g.order[side], g.texts.len())? })
+    }
+    let version = raw16(table, 2)?
+    out.unread = raw16(table, 6)? != 0 || raw16(table, 8)? != 0 || version > 2
+    if version < 2 || raw16(table, 12)? == 0 { return out }
+    let at = raw16(table, 12)?
+    for set in 0..raw16(table, at + 2)? {
+        let names = coverage_names(table, at + raw32(table, at + 4 + 4 * set)?, g.order[side])?
+        names.sort_unstable()
+        names.dedup()
+        out.sets.push(move names)
+    }
+    out
+}
+
+/// A GDEF glyph class as a line has it.
+priv fn definition_class(class: u32) -> str {
+    match class {
+        0 => "none",
+        1 => "base",
+        2 => "ligature",
+        3 => "mark",
+        4 => "component",
+        _ => "another",
+    }
+}
+
+/// Whether two lists of mark sets differ in the glyphs both fonts have.
+priv fn sets_differ(g: GlyphRanks, before: [Vec<u32>], after: [Vec<u32>]) -> bool {
+    if before.len() != after.len() { return true }
+    for at in 0..before.len() {
+        let old: Vec<u32> = []
+        let new: Vec<u32> = []
+        for name in before[at] { if g.both[name] { old.push(name) } }
+        for name in after[at] { if g.both[name] { new.push(name) } }
+        if old != new { return true }
+    }
+    false
+}
+
+pub fn definition_lines(g: GlyphRanks, before: [u8], after: [u8]) -> TableLines fails { SweepError } {
+    let old = read_definitions(before, g, 0)?
+    let new = read_definitions(after, g, 1)?
+    let out = TableLines { lines: [], read: old != new }
+    for at in 0..2 {
+        let moved: Vec<str> = []
+        for name in 0..g.texts.len() {
+            let was = old.classes[at][name]
+            let is = new.classes[at][name]
+            if was == is || !g.both[name] { continue }
+            moved.push(if at == 0 { "${g.texts[name]} ${definition_class(was)} -> ${definition_class(is)}" } else { "${g.texts[name]} $was -> $is" })
+        }
+        if !moved.is_empty() { out.lines.push("the ${if at == 0 { "GDEF class" } else { "mark attachment class" }} of ${counted(moved.len(), "glyph")}: ${some_of(moved)}") }
+    }
+    if sets_differ(g, old.sets, new.sets) { out.lines.push("GDEF's mark sets hold other glyphs") }
+    if old.unread || new.unread { out.lines.push("GDEF holds attachment points, ligature carets or a version this does not read, and differs") }
+    out
+}
+
+/// A count and its noun, which takes an `s` for any count but one.
+pub fn counted(count: u64, noun: str) -> str { "$count $noun${if count == 1 { "" } else { "s" }}" }
+
+/// The entries of a CFF INDEX, each its start and end in the table, and where the INDEX ends.
+priv fn index_entries(table: [u8], at: u64) -> (Vec<(u64, u64)>, u64) fails { SweepError } {
+    let count = raw16(table, at)?
+    let out: Vec<(u64, u64)> = []
+    if count == 0 { return (out, at + 2) }
+    let size = raw8(table, at + 2)?
+    let data = at + 2 + (count + 1) * size
+    let start = index_offset(table, at + 3, size)?
+    for entry in 0..count {
+        let end = index_offset(table, at + 3 + (entry + 1) * size, size)?
+        let _ = raw_slice(table, data + start, end.saturating_sub(start))?
+        out.push((data + start, data + std.num.max(start, end)))
+        start = end
+    }
+    (out, data + start)
+}
+
+priv fn index_offset(table: [u8], at: u64, size: u64) -> u64 fails { SweepError } {
+    let out: u64 = 0
+    for byte in 0..size { out = out << 8 | raw8(table, at + byte)? }
+    out
+}
+
+/// A number of a dictionary that names no string.
+priv const NO_STRING: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// The length of the operand at a place of a dictionary, and its value where it is one that can name a string.
+@overflow(wrap)
+priv fn top_operand(top: [u8], at: u64) -> (u64, u64) fails { SweepError } {
+    let byte = raw8(top, at)?
+    if byte == 28 { return (3, raw16(top, at + 1)?) }
+    if byte == 29 { return (5, raw32(top, at + 1)?) }
+    if byte == 30 {
+        let end = at + 1
+        while raw8(top, end)? & 0x0F != 0x0F && raw8(top, end)? >> 4 != 0x0F { end += 1 }
+        return (end + 1 - at, NO_STRING)
+    }
+    if byte >= 32 && byte <= 246 { return (1, byte - 139) }
+    if byte >= 247 && byte <= 250 { return (2, (byte - 247) * 256 + raw8(top, at + 1)? + 108) }
+    (2, NO_STRING)
+}
+
+/// The operators of a CFF's top dictionary, each with its operands in hexadecimal or the string they name, but for those that hold a place in the file, with the font's name and the private dictionary's bytes, sorted.
+priv fn cff_entries(table: [u8]) -> Vec<(str, str)> fails { SweepError } {
+    let (fonts, after_names) = index_entries(table, raw8(table, 2)?)?
+    let (dictionaries, after_top) = index_entries(table, after_names)?
+    let (strings, _) = index_entries(table, after_top)?
+    if dictionaries.is_empty() { fail sweep_failure("the CFF table has no font") }
+    let top = table[dictionaries[0].0..dictionaries[0].1]
+    let out: Map<str, str> = Map.new()
+    out.insert("font name", if fonts.is_empty() { "" } else { std.text.from_utf8_lossy(table[fonts[0].0..fonts[0].1]) })
+    let at: u64 = 0
+    let operands: u64 = 0
+    let numbers: Vec<u64> = []
+    while at < top.len() {
+        let byte = raw8(top, at)?
+        if byte > 21 {
+            let (length, number) = top_operand(top, at)?
+            numbers.push(number)
+            at += length
+            continue
+        }
+        let held = hex_of(raw_slice(top, operands, at - operands)?)
+        let second: u64 = if at + 1 < top.len() { raw8(top, at + 1)? } else { 0 }
+        let name = "top dictionary operator $byte"
+        if byte == 12 {
+            name.push(" ${raw8(top, at + 1)?}")
+            at += 1
+        }
+        at += 1
+        if byte == 18 {
+            if numbers.len() == 2 { out.insert("private dictionary", hex_of(raw_slice(table, numbers[1], numbers[0])?)) }
+        } else if byte < 15 || byte > 17 {
+            // The charset, the encoding and the charstrings hold places; the glyph order and the outlines are compared by name.
+            let names = byte <= 4 || (byte == 12 && (second == 0 || second == 21 || second == 22 || second == 38))
+            if names && !numbers.is_empty() {
+                let number = numbers[0]
+                held = if number >= 391 && number - 391 < strings.len() { "\u{201C}${std.text.from_utf8_lossy(table[strings[number - 391].0..strings[number - 391].1])}\u{201D}" } else { "standard string $number" }
+            }
+            out.insert(name, held)
+        }
+        operands = at
+        numbers.clear()
+    }
+    let entries: Vec<(str, str)> = []
+    for key in out.keys_view() { entries.push((key.clone(), out.lookup(key) ?? "")) }
+    entries.sort_by() { left, right => left.0.cmp(right.0) }
+    entries
+}
+
+/// The first 64 bytes of an entry, or all of it where they end within a character.
+priv fn entry_shown(text: str) -> view str from { text } { if text.len() > 64 && text.is_char_boundary(64) { text[0..64] } else { text[0..text.len()] } }
+
+/// The lines of the top dictionary's differences. The bounding box is the glyphs' own, so it gets none while `redrawn`.
+pub fn cff_lines(before: [u8], after: [u8], redrawn: bool) -> Vec<str> fails { SweepError } {
+    let old = cff_entries(before)?
+    let new = cff_entries(after)?
+    let out: Vec<str> = []
+    let one: u64 = 0
+    let other: u64 = 0
+    while one < old.len() || other < new.len() {
+        let order: Ordering = if one == old.len() { .Greater } else if other == new.len() { .Less } else { old[one].0.cmp(new[other].0) }
+        let key = if order == .Greater { new[other].0.clone() } else { old[one].0.clone() }
+        let was = if order == .Greater { "none" } else { entry_shown(old[one].1).to_owned() }
+        let is = if order == .Less { "none" } else { entry_shown(new[other].1).to_owned() }
+        let same = order == .Equal && old[one].1 == new[other].1
+        if order != .Greater { one += 1 }
+        if order != .Less { other += 1 }
+        if !same && !(redrawn && key == FONT_BOX) { out.push("the CFF's $key: $was -> $is") }
+    }
+    out
+}

@@ -1,0 +1,108 @@
+// How the tokens of a certificate and the labels of a window diff's witness spell out as text over a spec. A boundary's label is its boundary token's code point; any other token names a rune, which is its own code point or, for a ligature, those of its sequence.
+namespace ams_sweep
+
+/// The label the tables give each boundary token of the registry.
+priv const BOUNDARY_LABELS: [(str, str); 4] = [("edge", "#EDGE"), ("space", "space"), ("zwnj", "uni200C"), ("namer-dot", "periodcentered")]
+
+/// The largest code point.
+pub const MAX_CODE_POINT: i64 = 0x10FFFF
+
+/// What a spec says about spelling.
+pub struct Spelling {
+    /// Why the registry's boundary tokens spell nothing, if they do not.
+    priv unlabeled: Option<str>,
+    priv boundaries: Map<str, i64>,
+    /// Each rune's place in the two lists.
+    priv runes: Map<str, u32>,
+    priv points: Vec<Option<i64>>,
+    /// The runes a ligature is made of, by name, and none for a letter.
+    priv sequences: Vec<Vec<str>>,
+}
+
+pub fn Spelling.of(spec: ams_kernel.Spec) -> Spelling {
+    let s = Spelling { unlabeled: .None, boundaries: Map.new(), runes: Map.new(), points: [], sequences: [] }
+    for (symbol, token) in spec.root.registry.boundary_tokens {
+        let name = spec.symbols.resolve(symbol)
+        let labeled = false
+        for (kind, label) in BOUNDARY_LABELS {
+            if kind != name { continue }
+            s.boundaries.insert(label.clone(), token.codepoint)
+            labeled = true
+        }
+        if !labeled { s.unlabeled = .Some("the boundary token $name has no label") }
+    }
+    for (symbol, rune) in spec.root.runes {
+        s.runes.insert(spec.symbols.resolve(symbol).to_owned(), s.points.len().to_u32())
+        s.points.push(rune.codepoint)
+        let parts: Vec<str> = []
+        if rune.sequence is .Some(sequence) { for part in sequence { parts.push(spec.symbols.resolve(part).to_owned()) } }
+        s.sequences.push(move parts)
+    }
+    s
+}
+
+priv fn Spelling.check_boundaries(s: Spelling) fails { SweepError } { if s.unlabeled is .Some(problem) { fail sweep_failure(problem) } }
+
+priv fn code_point(value: i64) -> u32 fails { SweepError } {
+    if value < 0 || value > MAX_CODE_POINT { fail sweep_failure("$value is not a code point") }
+    value.to_u32()
+}
+
+/// The code points that a certificate's tokens spell.
+pub fn Spelling.spell(s: Spelling, tokens: [str]) -> Vec<u32> fails { SweepError } {
+    s.check_boundaries()?
+    let out: Vec<u32> = Vec.with_capacity(tokens.len())
+    for token in tokens {
+        if s.boundaries.lookup(token) is .Some(value) {
+            out.push(code_point(value)?)
+            continue
+        }
+        let .Some(rune) = s.runes.lookup(token) else { fail sweep_failure("${ams_kernel.debug_str(token)} names no rune") }
+        if s.sequences[rune].is_empty() {
+            let .Some(point) = s.points[rune] else { fail sweep_failure("ligature rune $token names $token, which carries no code point") }
+            out.push(code_point(point)?)
+        }
+        for part in s.sequences[rune] {
+            let .Some(named) = s.runes.lookup(part) else { fail sweep_failure("$token names ${ams_kernel.debug_str(part)}, which names no rune") }
+            let .Some(point) = s.points[named] else { fail sweep_failure("ligature rune $token names $part, which carries no code point") }
+            out.push(code_point(point)?)
+        }
+    }
+    out
+}
+
+/// The text that a window diff's witness spells, where a label other than a boundary's is its rune's name and what follows its first dot. None where a label spells nothing.
+pub fn Spelling.witness(s: Spelling, labels: [str]) -> Option<Vec<u32>> fails { SweepError } {
+    s.check_boundaries()?
+    let values: Vec<i64> = []
+    for label in labels {
+        if s.boundaries.lookup(label) is .Some(value) {
+            values.push(value)
+            continue
+        }
+        let end = std.bytes.find_byte(label, 0, label.len(), '.')
+        let .Some(rune) = s.runes.lookup(label[0..end]) else { return .None }
+        if s.sequences[rune].is_empty() {
+            let .Some(point) = s.points[rune] else { return .None }
+            values.push(point)
+        }
+        for part in s.sequences[rune] {
+            let .Some(named) = s.runes.lookup(part) else { return .None }
+            let .Some(point) = s.points[named] else { return .None }
+            values.push(point)
+        }
+    }
+    let out: Vec<u32> = Vec.with_capacity(values.len())
+    for value in values {
+        if value < 0 || !is_scalar(value.to_u64()) { fail sweep_failure("$value is not a character's code point") }
+        out.push(value.to_u32())
+    }
+    .Some(out)
+}
+
+/// The text of a certificate, whose first two tokens are a marker and a configuration where it is a guard's. None where no token is left.
+pub fn Spelling.certificate(s: Spelling, tokens: [str]) -> Option<Vec<u32>> fails { SweepError } {
+    let from: u64 = if tokens.len() > 0 && tokens[0] == ams_kernel.GUARD_MARKER { 2 } else { 0 }
+    if tokens.len() <= from { return .None }
+    .Some(s.spell(tokens[from..tokens.len()])?)
+}

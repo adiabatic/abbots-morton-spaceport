@@ -1,0 +1,656 @@
+// The drawing a CFF glyph's Type 2 charstring makes, by the rules of read-fonts' evaluator, and the cleaned-up drawing skrifa hands a pen.
+//
+// [`CharstringReader.draw`] gives every move, line, curve and close as the charstring draws it, and [`clean_drawing`] what skrifa's unscaled, unhinted drawing makes of that.
+namespace ams_sweep
+
+pub const DRAW_CLOSE: u8 = 0
+pub const DRAW_CURVE: u8 = 1
+pub const DRAW_LINE: u8 = 2
+pub const DRAW_MOVE: u8 = 3
+
+/// How many numbers of a drawing's points a command takes.
+@inline
+pub fn draw_numbers(op: u8) -> u64 {
+    if op == DRAW_CLOSE { return 0 }
+    if op == DRAW_CURVE { 6 } else { 2 }
+}
+
+/// A glyph's drawing: its commands, and the X and Y of each of their points in turn, in 16.16 fixed-point numbers.
+@derive(Eq)
+pub struct GlyphDrawing {
+    pub ops: Vec<u8>,
+    pub points: Vec<i32>,
+}
+
+pub fn GlyphDrawing.new() -> GlyphDrawing { GlyphDrawing { ops: [], points: [] } }
+
+pub fn GlyphDrawing.clear(mut d: GlyphDrawing) {
+    d.ops.clear()
+    d.points.clear()
+}
+
+@inline
+priv fn GlyphDrawing.point(mut d: GlyphDrawing, op: u8, x: i32, y: i32) {
+    d.ops.push(op)
+    d.points.push(x)
+    d.points.push(y)
+}
+
+/// How deep subroutine calls may nest.
+priv const CALL_DEPTH: u64 = 10
+
+/// How many operands and operators one glyph may take.
+priv const CHARSTRING_STEPS: u64 = 1000000
+
+/// How a curve's next point takes its operands.
+@derive(Copy, Eq)
+priv enum CurvePoint {
+    /// X moves by an operand and Y by the next.
+    Both,
+    OnlyX,
+    OnlyY,
+    /// X moves, and Y returns to where the curves began.
+    BackY,
+    /// The coordinate that has gone farther from where the curves began moves, and the other returns there.
+    Larger,
+    /// Y moves, and X too when a last operand is left for it.
+    YThenX,
+    /// X moves, and Y too when a last operand is left for it.
+    XThenY,
+}
+
+priv const RR_CURVE: [CurvePoint; 3] = [.Both, .Both, .Both]
+priv const HH_CURVE: [CurvePoint; 3] = [.OnlyX, .Both, .OnlyX]
+priv const VV_CURVE: [CurvePoint; 3] = [.OnlyY, .Both, .OnlyY]
+priv const HV_CURVE: [CurvePoint; 3] = [.OnlyX, .Both, .YThenX]
+priv const VH_CURVE: [CurvePoint; 3] = [.OnlyY, .Both, .XThenY]
+priv const FLEX_CURVES: [CurvePoint; 6] = [.Both, .Both, .Both, .Both, .Both, .Both]
+priv const HFLEX_CURVES: [CurvePoint; 6] = [.OnlyX, .Both, .OnlyX, .OnlyX, .BackY, .OnlyX]
+priv const HFLEX1_CURVES: [CurvePoint; 6] = [.Both, .Both, .OnlyX, .OnlyX, .Both, .BackY]
+priv const FLEX1_CURVES: [CurvePoint; 6] = [.Both, .Both, .Both, .Both, .Both, .Larger]
+
+/// Draws the glyphs of one font, one after another. Its buffers are used again for each.
+pub struct CharstringReader {
+    stack: CffStack,
+    /// The first operand the next curve takes.
+    taken: u64,
+    x: i32,
+    y: i32,
+    open: bool,
+    /// Whether moves gather the vectors of a flex and draw nothing.
+    flexing: bool,
+    in_accent: bool,
+    stems: u64,
+    steps: u64,
+    storage: [i32; 32],
+}
+
+pub fn CharstringReader.new() -> CharstringReader { CharstringReader { stack: CffStack.new(), taken: 0, x: 0, y: 0, open: false, flexing: false, in_accent: false, stems: 0, steps: 0, storage: [0; 32] } }
+
+/// Puts a glyph's drawing in `out`, in place of what it held.
+pub fn CharstringReader.draw(mut r: CharstringReader, f: FontFile, o: CffOutlines, glyph: u64, mut out: GlyphDrawing) fails { FontFault } {
+    out.clear()
+    r.stack.renew()
+    r.taken = 0
+    r.x = 0
+    r.y = 0
+    r.open = false
+    r.flexing = false
+    r.in_accent = false
+    r.stems = 0
+    r.steps = 0
+    r.storage = [0; 32]
+    let .Some(code) = o.charstrings.object(f.data, glyph) else { fail cff_malformed() }
+    let ended = r.run(f, o, code, 0, mut out)?
+    if !ended { r.end_glyph(f, o, 0, mut out)? }
+    if r.open { out.ops.push(DRAW_CLOSE) }
+}
+
+@inline
+priv fn CharstringReader.clear_stack(mut r: CharstringReader) {
+    r.stack.count = 0
+    r.taken = 0
+}
+
+/// The operand at a place, or 0 at or past the top.
+@inline
+priv fn CharstringReader.operand(r: CharstringReader, at: u64) -> i32 { if at < r.stack.count { r.stack.number(at) } else { 0 } }
+
+/// Starts a contour at the current point, ending the one before.
+@inline
+priv fn CharstringReader.move_here(mut r: CharstringReader, mut out: GlyphDrawing) {
+    if r.open { out.ops.push(DRAW_CLOSE) }
+    r.open = true
+    out.point(DRAW_MOVE, r.x, r.y)
+    r.clear_stack()
+}
+
+/// Starts a contour at the origin where none is open.
+@inline
+priv fn CharstringReader.ensure_open(mut r: CharstringReader, mut out: GlyphDrawing) {
+    if r.open { return }
+    out.point(DRAW_MOVE, 0, 0)
+    r.open = true
+}
+
+/// Draws a line by the operands at a place.
+@inline @overflow(wrap)
+priv fn CharstringReader.line(mut r: CharstringReader, at: u64, mut out: GlyphDrawing) {
+    r.x += r.operand(at)
+    r.y += r.operand(at + 1)
+    r.ensure_open(mut out)
+    out.point(DRAW_LINE, r.x, r.y)
+}
+
+/// Draws a curve for every three of `points`. `last` says a curve that may end off its axis has the operand for it.
+@overflow(wrap)
+priv fn CharstringReader.curves(mut r: CharstringReader, points: [CurvePoint], last: bool, mut out: GlyphDrawing) {
+    let from_x = r.x
+    let from_y = r.y
+    r.ensure_open(mut out)
+    for at in 0..points.len() {
+        if at % 3 == 0 { out.ops.push(DRAW_CURVE) }
+        let first = r.stack.number(r.taken)
+        let second = r.stack.number(r.taken + 1)
+        let used: u64 = 1
+        match points[at] {
+            .Both => {
+                r.x += first
+                r.y += second
+                used = 2
+            },
+            .OnlyX => { r.x += first },
+            .OnlyY => { r.y += first },
+            .BackY => {
+                r.x += first
+                r.y = from_y
+            },
+            .Larger => {
+                if wrapped_size(r.x - from_x) > wrapped_size(r.y - from_y) {
+                    r.x += first
+                    r.y = from_y
+                } else {
+                    r.y += first
+                    r.x = from_x
+                }
+            },
+            .YThenX => {
+                r.y += first
+                if last {
+                    r.x += second
+                    used = 2
+                }
+            },
+            .XThenY => {
+                r.x += first
+                if last {
+                    r.y += second
+                    used = 2
+                }
+            },
+        }
+        r.taken += used
+        out.points.push(r.x)
+        out.points.push(r.y)
+    }
+}
+
+/// The size of a number whose size may wrap.
+@overflow(wrap)
+priv fn wrapped_size(a: i32) -> i32 { if a < 0 { -a } else { a } }
+
+/// Runs one charstring or subroutine, and says whether it ended the glyph itself. A glyph ended inside a subroutine goes on after the call.
+priv fn CharstringReader.run(mut r: CharstringReader, f: FontFile, o: CffOutlines, code: TableSpan, depth: u64, mut out: GlyphDrawing) -> bool fails { FontFault } {
+    if depth > CALL_DEPTH { fail cff_limit() }
+    let data: [u8] = f.data.view_of()
+    let at = code.start
+    while at < code.end {
+        r.steps += 1
+        if r.steps > CHARSTRING_STEPS { fail cff_limit() }
+        let b0 = data[at]
+        at += 1
+        if b0 >= 32 && b0 < 255 || b0 == 28 {
+            let value = cff_integer(data, mut at, code.end, b0)?
+            r.stack.push(value, false)?
+            continue
+        }
+        match b0 {
+            255 => {
+                at += 4
+                if at > code.end { fail cff_malformed() }
+                r.stack.push(std.bytes.load_i32_be(data, at - 4), true)?
+            },
+            1 | 3 | 18 | 23 => { r.count_stems() },
+            19 | 20 => {
+                r.count_stems()
+                at += (r.stems + 7) / 8
+                if at > code.end { fail cff_malformed() }
+            },
+            4 | 21 | 22 => { r.move_by(b0, mut out)? },
+            5 => {
+                let place: u64 = 0
+                while place < r.stack.count {
+                    r.line(place, mut out)
+                    place += 2
+                }
+                r.clear_stack()
+            },
+            6 | 7 => { r.axis_lines(b0 == 6, mut out) },
+            8 | 24 => {
+                while r.left() >= 6 { r.curves(RR_CURVE, false, mut out) }
+                if b0 == 24 {
+                    let place = r.taken
+                    r.line(place, mut out)
+                }
+                r.clear_stack()
+            },
+            25 => {
+                while r.left() > 6 {
+                    let place = r.taken
+                    r.line(place, mut out)
+                    r.taken += 2
+                }
+                while r.left() >= 6 { r.curves(RR_CURVE, false, mut out) }
+                r.clear_stack()
+            },
+            26 | 27 => { r.straight_curves(b0 == 27, mut out) },
+            30 | 31 => {
+                let count = r.stack.count & ~2
+                r.taken = r.stack.count - count
+                let horizontal = b0 == 31
+                while r.taken < count {
+                    let last = count - r.taken == 5
+                    if horizontal { r.curves(HV_CURVE, last, mut out) } else { r.curves(VH_CURVE, last, mut out) }
+                    horizontal = !horizontal
+                }
+                r.clear_stack()
+            },
+            10 | 29 => {
+                let index = r.stack.pop_integer()?
+                let subrs = if b0 == 10 { o.local_subrs } else { o.table.global_subrs }
+                let .Some(called) = subrs.subroutine(data, index) else { fail cff_malformed() }
+                let _ = r.run(f, o, called, depth + 1, mut out)?
+            },
+            11 => { return false },
+            14 => {
+                r.end_glyph(f, o, depth, mut out)?
+                return true
+            },
+            15 | 16 => { fail cff_missing() },
+            12 => {
+                if at == code.end {
+                    r.clear_stack()
+                    continue
+                }
+                let b1 = data[at]
+                at += 1
+                r.run_escaped(f, o, b1, depth, mut out)?
+            },
+            // `hsbw`, a Type 1 operator, does nothing.
+            13 => {},
+            _ => { r.clear_stack() },
+        }
+    }
+    false
+}
+
+/// The bytes of the subroutine a call's operand names, which counts from below 0.
+pub fn CffIndex.subroutine(i: CffIndex, data: [u8], operand: i32) -> Option<TableSpan> {
+    let bias: i64 = if i.count < 1240 { 107 } else if i.count < 33900 { 1131 } else { 32768 }
+    let at = operand.to_i64() + bias
+    if at < 0 { return .None }
+    i.object(data, at.to_u64())
+}
+
+/// How many operands the next curve has.
+@inline
+priv fn CharstringReader.left(r: CharstringReader) -> u64 { if r.stack.count > r.taken { r.stack.count - r.taken } else { 0 } }
+
+priv fn CharstringReader.count_stems(mut r: CharstringReader) {
+    // An odd operand is the glyph's width.
+    r.stems += r.stack.count / 2
+    r.clear_stack()
+}
+
+/// Runs `rmoveto`, `hmoveto` or `vmoveto`.
+@overflow(wrap)
+priv fn CharstringReader.move_by(mut r: CharstringReader, op: u8, mut out: GlyphDrawing) fails { FontFault } {
+    if r.flexing {
+        if op == 21 { return }
+        r.stack.push(0, false)?
+        if op == 4 { r.stack.exchange()? }
+        return
+    }
+    if op != 22 { r.y += r.stack.pop_number() }
+    if op != 4 { r.x += r.stack.pop_number() }
+    r.move_here(mut out)
+}
+
+/// Runs `hlineto` or `vlineto`.
+@overflow(wrap)
+priv fn CharstringReader.axis_lines(mut r: CharstringReader, horizontal: bool, mut out: GlyphDrawing) {
+    for place in 0..r.stack.count {
+        if (place % 2 == 0) == horizontal { r.x += r.stack.number(place) } else { r.y += r.stack.number(place) }
+        r.ensure_open(mut out)
+        out.point(DRAW_LINE, r.x, r.y)
+    }
+    r.clear_stack()
+}
+
+/// Runs `hhcurveto` or `vvcurveto`.
+@overflow(wrap)
+priv fn CharstringReader.straight_curves(mut r: CharstringReader, horizontal: bool, mut out: GlyphDrawing) {
+    let count = r.stack.count & ~2
+    r.taken = r.stack.count - count
+    while r.taken < count {
+        if (count - r.taken) % 2 != 0 {
+            if horizontal { r.y += r.stack.number(r.taken) } else { r.x += r.stack.number(r.taken) }
+            r.taken += 1
+        }
+        if horizontal { r.curves(HH_CURVE, false, mut out) } else { r.curves(VV_CURVE, false, mut out) }
+    }
+    r.clear_stack()
+}
+
+/// Runs `endchar`, whose leftover operands place an accent on a base.
+priv fn CharstringReader.end_glyph(mut r: CharstringReader, f: FontFile, o: CffOutlines, depth: u64, mut out: GlyphDrawing) fails { FontFault } {
+    if r.stack.count > 1 { r.accent(f, o, false, depth, mut out)? }
+}
+
+/// The charstring of the glyph the Standard encoding gives a character code.
+priv fn encoded_glyph(ids: [u32], code: i32) -> u64 fails { FontFault } {
+    if code < 0 || code > 255 { fail cff_invalid() }
+    let id = CFF_STANDARD_ENCODING[code.to_u64()].to_u32()
+    for glyph in 0..ids.len() { if ids[glyph] == id { return glyph } }
+    fail cff_invalid()
+}
+
+/// Draws an accent and its base, which `seac` draws from the base on and `endchar` from the accent on.
+@overflow(wrap)
+priv fn CharstringReader.accent(mut r: CharstringReader, f: FontFile, o: CffOutlines, explicit: bool, depth: u64, mut out: GlyphDrawing) fails { FontFault } {
+    if r.in_accent { fail cff_limit() }
+    r.in_accent = true
+    let accent_code = r.stack.pop_integer()?
+    let base_code = r.stack.pop_integer()?
+    let named = f.glyph_string_ids(o.table)
+    let ids = named ?? iso_adobe_ids(o.charstrings.count)
+    let accent_glyph = encoded_glyph(ids, accent_code)?
+    let base_glyph = encoded_glyph(ids, base_code)?
+    let .Some(accent) = o.charstrings.object(f.data, accent_glyph) else { fail cff_malformed() }
+    let .Some(base) = o.charstrings.object(f.data, base_glyph) else { fail cff_malformed() }
+    let dy = r.stack.pop_number()
+    let dx = r.stack.pop_number()
+    let base_x = if explicit { 0 } else { r.x }
+    let base_y = if explicit { 0 } else { r.y }
+    for turn in 0..2 {
+        let is_base = (turn == 0) == explicit
+        r.clear_stack()
+        r.stems = 0
+        r.x = if is_base { base_x } else { dx }
+        r.y = if is_base { base_y } else { dy }
+        let _ = r.run(f, o, if is_base { base } else { accent }, depth + 1, mut out)?
+    }
+    r.in_accent = false
+}
+
+priv fn iso_adobe_ids(count: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for glyph in 0..count { out.push(if glyph <= 228 { glyph.to_u32() } else { NO_STRING_ID }) }
+    out
+}
+
+/// Runs an operator of two bytes, by its second.
+@overflow(wrap)
+priv fn CharstringReader.run_escaped(mut r: CharstringReader, f: FontFile, o: CffOutlines, op: u8, depth: u64, mut out: GlyphDrawing) fails { FontFault } {
+    match op {
+        // `dotsection` marks hints, `sbw` and `setcurrentpoint` are Type 1's, and `pop` takes what a call left on this stack already.
+        0 | 7 | 17 | 33 => {},
+        3 | 4 | 15 => {
+            let b = r.stack.pop_number()
+            let a = r.stack.pop_number()
+            let holds = if op == 3 { a != 0 && b != 0 } else if op == 4 { a != 0 || b != 0 } else { a == b }
+            r.stack.push(if holds { 1 } else { 0 }, false)?
+        },
+        5 => {
+            let a = r.stack.pop_number()
+            r.stack.push(if a == 0 { 1 } else { 0 }, false)?
+        },
+        6 => { r.accent(f, o, true, depth, mut out)? },
+        9 | 14 => {
+            let a = r.stack.pop_number()
+            let answer = if a == -0x8000_0000 { 0x7FFF_FFFF } else if op == 9 { wrapped_size(a) } else { -a }
+            r.stack.push(answer, true)?
+        },
+        10 | 11 | 12 | 24 => {
+            let b = r.stack.pop_number()
+            let a = r.stack.pop_number()
+            r.stack.push(arithmetic(op, a, b), true)?
+        },
+        16 => { r.call_other(mut out)? },
+        18 => { let _ = r.stack.pop_number() },
+        20 => {
+            let place = r.stack.pop_integer()?
+            let value = r.stack.pop_number()
+            if place >= 0 && place < 32 { r.storage[place.to_u64()] = value }
+        },
+        21 => {
+            let place = r.stack.pop_integer()?
+            if place >= 0 && place < 32 {
+                let value = r.storage[place.to_u64()]
+                r.stack.push(value, true)?
+            }
+        },
+        22 => {
+            let second = r.stack.pop_number()
+            let first = r.stack.pop_number()
+            r.push_choice(first <= second)?
+        },
+        26 => {
+            let a = r.stack.pop_number()
+            r.stack.push(fixed_root(a), true)?
+        },
+        27 => {
+            let a = r.stack.pop_number()
+            r.stack.push(a, true)?
+            r.stack.push(a, true)?
+        },
+        28 => { r.stack.exchange()? },
+        29 => {
+            let back = r.stack.pop_integer()?
+            let count = r.stack.count
+            if count > 0 {
+                let place = if back < 0 { count - 1 } else if back.to_u64() >= count { 0 } else { count - 1 - back.to_u64() }
+                let value = r.stack.number(place)
+                r.stack.push(value, true)?
+            }
+        },
+        30 => {
+            let shift = r.stack.pop_integer()?
+            let count = r.stack.pop_integer()?
+            r.stack.roll(count, shift)?
+        },
+        34 => { r.flex(HFLEX_CURVES, mut out) },
+        35 => { r.flex(FLEX_CURVES, mut out) },
+        36 => { r.flex(HFLEX1_CURVES, mut out) },
+        37 => { r.flex(FLEX1_CURVES, mut out) },
+        // `vstem3`, `hstem3` and the operators the format does not define.
+        _ => { r.clear_stack() },
+    }
+}
+
+priv fn CharstringReader.flex(mut r: CharstringReader, points: [CurvePoint], mut out: GlyphDrawing) {
+    r.curves(points, false, mut out)
+    r.clear_stack()
+}
+
+/// Takes two numbers off the stack and pushes the lower of them when `first` holds, else the upper.
+priv fn CharstringReader.push_choice(mut r: CharstringReader, first: bool) fails { FontFault } {
+    let upper = r.stack.pop_number()
+    let lower = r.stack.pop_number()
+    r.stack.push(if first { lower } else { upper }, true)?
+}
+
+@overflow(wrap)
+priv fn arithmetic(op: u8, a: i32, b: i32) -> i32 {
+    match op {
+        10 => a + b,
+        11 => a - b,
+        24 => fixed_mul(a, b),
+        _ => fixed_div(a, b),
+    }
+}
+
+/// The square root of a number, by Newton's method from half of it, or 0 for one that is not above 0.
+priv fn fixed_root(value: i32) -> i32 {
+    if value <= 0 { return 0 }
+    let root = if value < 10 { value } else { value >> 1 }
+    while true {
+        let next = low_bits((root.to_i64() + fixed_div(value, root).to_i64() + 1) >> 1)
+        if next == root { break }
+        root = next
+    }
+    root
+}
+
+/// Runs `callothersubr`, which in a Type 2 charstring still draws a flex and does arithmetic.
+priv fn CharstringReader.call_other(mut r: CharstringReader, mut out: GlyphDrawing) fails { FontFault } {
+    let routine = r.stack.pop_integer()?
+    let count = r.stack.pop_integer()?
+    if routine == 0 && count == 3 {
+        r.flexing = false
+        r.ensure_open(mut out)
+        r.gathered_flex(mut out)?
+    } else if routine == 1 && count == 0 {
+        r.flexing = true
+    } else if routine == 12 || routine == 13 {
+        r.clear_stack()
+    } else if routine >= 20 && routine <= 23 && count == 2 {
+        let b = r.stack.pop_number()
+        let a = r.stack.pop_number()
+        if routine == 23 && b == 0 { fail cff_invalid() }
+        r.stack.push(arithmetic(if routine == 20 { 10 } else if routine == 21 { 11 } else if routine == 22 { 24 } else { 12 }, a, b), true)?
+    } else if routine == 27 && count == 4 {
+        let d = r.stack.pop_number()
+        let c = r.stack.pop_number()
+        r.push_choice(c <= d)?
+    } else if routine >= 14 && routine <= 25 || routine == 27 {
+        // The rest of these blend the masters of a font that has them, which a CFF font is not.
+        fail cff_invalid()
+    } else if count < 0 || count.to_u64() >= r.stack.count {
+        r.stack.count = 0
+    } else {
+        r.stack.count -= count.to_u64()
+    }
+}
+
+/// Draws the two curves of the vectors a flex gathered, and leaves its end point on the stack.
+@overflow(wrap)
+priv fn CharstringReader.gathered_flex(mut r: CharstringReader, mut out: GlyphDrawing) fails { FontFault } {
+    // From the top: the end point, the flex height, the six points, and the reference point the first is given from.
+    let held: Vec<i32> = []
+    for _i in 0..17 { held.push(r.stack.pop_number()) }
+    r.clear_stack()
+    r.stack.push(held[14] + held[16], true)?
+    r.stack.push(held[13] + held[15], true)?
+    for pair in 0..5 {
+        r.stack.push(held[12 - 2 * pair], true)?
+        r.stack.push(held[11 - 2 * pair], true)?
+    }
+    r.curves(FLEX_CURVES, false, mut out)
+    r.clear_stack()
+    r.stack.push(held[1], true)?
+    r.stack.push(held[0], true)?
+}
+
+/// Exchanges the top two operands.
+priv fn CffStack.exchange(mut s: CffStack) fails { FontFault } {
+    if s.count < 2 { fail cff_invalid() }
+    let top = s.count - 1
+    s.swap(top, top - 1)
+}
+
+/// Turns the top `count` operands by `shift` places toward the top.
+priv fn CffStack.roll(mut s: CffStack, count: i32, shift: i32) fails { FontFault } {
+    if count < 2 { return }
+    let size = count.to_u64()
+    if size > s.count { fail cff_invalid() }
+    let from = s.count - size
+    let turn = ((shift.to_i64() % count.to_i64() + count.to_i64()) % count.to_i64()).to_u64()
+    // Reversing the whole run and then each of its two parts turns it.
+    s.reverse(from, s.count)
+    s.reverse(from, from + turn)
+    s.reverse(from + turn, s.count)
+}
+
+priv fn CffStack.reverse(mut s: CffStack, start: u64, end: u64) {
+    let low = start
+    let high = end
+    while high > low + 1 {
+        high -= 1
+        s.swap(low, high)
+        low += 1
+    }
+}
+
+/// How skrifa places the points of an unscaled drawing.
+@derive(Copy)
+priv struct PenPlacing {
+    matrix: Option<CffMatrix>,
+    scale: Option<i32>,
+}
+
+priv fn CffOutlines.placing(o: CffOutlines, upem: u64) -> PenPlacing {
+    let .Some(matrix) = o.matrix else { return PenPlacing { matrix: .None, scale: .None } }
+    PenPlacing { matrix: if matrix.is_identity() { .None } else { .Some(matrix) }, scale: if matrix.upem.to_i64() == upem.to_i64() { .None } else { .Some(fixed_mul_div(64 * FIXED_ONE, upem.to_i32(), matrix.upem)) } }
+}
+
+@overflow(wrap)
+priv fn PenPlacing.place(p: PenPlacing, x: i32, y: i32) -> (i32, i32) {
+    let whole = (fixed_mul(x, 0x400) >> 10, fixed_mul(y, 0x400) >> 10)
+    if p.matrix is .Some(matrix) { whole = matrix.apply(whole.0, whole.1) }
+    if p.scale is .Some(scale) { return (fixed_mul(whole.0, scale) << 10, fixed_mul(whole.1, scale) << 10) }
+    (whole.0 << 16, whole.1 << 16)
+}
+
+/// Puts in `out` the drawing skrifa hands a pen for a glyph drawn as `raw`, unscaled and unhinted, in a font of `upem` units per em. Its points lie on whole font units, and it leaves out a move that draws nothing, a line that goes nowhere, and a last line back to the contour's start.
+pub fn clean_drawing(o: CffOutlines, upem: u64, raw: GlyphDrawing, mut out: GlyphDrawing) {
+    out.clear()
+    let placing = o.placing(upem)
+    let held: [i32; 6] = [0; 6]
+    // The command held back until the next one shows whether it draws, DRAW_CLOSE standing for none.
+    let waiting = DRAW_CLOSE
+    let open = false
+    let start: Option<(i32, i32)> = .None
+    let at: u64 = 0
+    for turn in 0..raw.ops.len() + 1 {
+        let op = if turn < raw.ops.len() { raw.ops[turn] } else { DRAW_CLOSE }
+        let next: [i32; 6] = [0; 6]
+        let numbers = draw_numbers(op)
+        for pair in 0..numbers / 2 {
+            let placed = placing.place(raw.points[at + 2 * pair], raw.points[at + 2 * pair + 1])
+            next[2 * pair] = placed.0
+            next[2 * pair + 1] = placed.1
+        }
+        at += numbers
+        let last = if waiting == DRAW_CURVE { (held[4], held[5]) } else { (held[0], held[1]) }
+        if op == DRAW_LINE && waiting != DRAW_CLOSE && last.0 == next[0] && last.1 == next[1] { continue }
+        if op != DRAW_MOVE && waiting != DRAW_CLOSE {
+            let closing = op == DRAW_CLOSE
+            let returns = waiting == DRAW_LINE && start is .Some(from) && from.0 == held[0] && from.1 == held[1]
+            if waiting == DRAW_MOVE && !closing {
+                open = true
+                start = .Some((held[0], held[1]))
+            }
+            if !closing || waiting == DRAW_CURVE || waiting == DRAW_LINE && !returns {
+                out.ops.push(waiting)
+                for number in 0..draw_numbers(waiting) { out.points.push(held[number]) }
+            }
+        }
+        if op == DRAW_CLOSE && open {
+            out.ops.push(DRAW_CLOSE)
+            open = false
+        }
+        waiting = op
+        held = next
+    }
+}

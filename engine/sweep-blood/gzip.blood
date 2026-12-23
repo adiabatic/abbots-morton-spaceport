@@ -1,0 +1,231 @@
+// Gzip files (RFC 1952): read whole ([`gunzip`]) or a piece at a time ([`GzipReader`]), and written at two levels ([`pack_best`], [`pack`]).
+//
+// A file is one or more members back to back. A member is a header of ten bytes, the optional fields its flags name, a deflate stream, and a trailer with the CRC-32 and the length, modulo 2^32, of what it unpacks to. An empty file is refused, and so are bytes after the last member, zero padding among them, a member that is cut short, and one whose stream, trailer or header CRC is wrong. No match reaches into the member before.
+//
+// A written member's header is the one Python's `gzip` writes with no name and a zero time. Its packed bytes are not Python's, since Python packs with zlib, so nothing may rest on them but the file itself.
+namespace ams_sweep
+
+// The header's flags.
+priv const FLAG_HEADER_CRC: u8 = 0x02
+priv const FLAG_EXTRA: u8 = 0x04
+priv const FLAG_NAME: u8 = 0x08
+priv const FLAG_COMMENT: u8 = 0x10
+priv const FLAG_RESERVED: u8 = 0xE0
+
+/// The most bytes one byte of a deflate stream can unpack to, which bounds how much a trailer's length may reserve before the stream is checked.
+priv const DEFLATE_RATIO: u64 = 1032
+
+/// How much of the reserved room is taken into use at first.
+priv const FIRST_ROOM: u64 = 1_048_576
+
+/// The CRC-32 of a gzip trailer.
+pub fn crc32(bytes: [u8]) -> u32 { std.hash.crc32(bytes) }
+
+/// The CRC-32 of the bytes `crc` is of, followed by `bytes`.
+pub fn crc32_update(crc: u32, bytes: [u8]) -> u32 { std.hash.crc32_from(crc, bytes) }
+
+priv const CUT_IN_HEADER: str = "a gzip member ends inside its header"
+priv const CUT_STREAM: str = "a gzip member's deflate stream is truncated"
+priv const BAD_STREAM: str = "a gzip member's deflate stream does not inflate (Failed)"
+
+/// How long the header at `start` is, with its optional fields.
+priv fn header_length(file: [u8], start: u64) -> u64 fails { SweepError } {
+    let size = file.len() - start
+    if size < 10 { fail sweep_failure(CUT_IN_HEADER) }
+    if file[start] != 0x1F || file[start + 1] != 0x8B { fail sweep_failure("not gzip: the magic bytes are not 1f 8b") }
+    if file[start + 2] != 8 { fail sweep_failure("a gzip member's compression method is ${file[start + 2]}, not deflate") }
+    let flags = file[start + 3]
+    if flags & FLAG_RESERVED != 0 { fail sweep_failure("a gzip member's header sets a reserved flag") }
+    let at: u64 = 10
+    if flags & FLAG_EXTRA != 0 {
+        if size < at + 2 { fail sweep_failure("a gzip member ends inside its extra field") }
+        at += 2 + std.bytes.load_u16_le(file, start + at).to_u64()
+    }
+    for flag in [FLAG_NAME, FLAG_COMMENT] {
+        if flags & flag == 0 { continue }
+        while at < size && file[start + at] != 0 { at += 1 }
+        if at >= size { fail sweep_failure("a gzip member ends inside its name or comment") }
+        at += 1
+    }
+    if flags & FLAG_HEADER_CRC != 0 {
+        if at + 2 > size { fail sweep_failure("a gzip member ends inside its header CRC") }
+        if (crc32(file[start..start + at]) & 0xFFFF) != std.bytes.load_u16_le(file, start + at).to_u32() { fail sweep_failure("a gzip member's header CRC is not its header's") }
+        at += 2
+    }
+    if at > size { fail sweep_failure(CUT_IN_HEADER) }
+    at
+}
+
+/// Checks the trailer at `at` against what its member unpacked to.
+priv fn check_trailer(file: [u8], at: u64, crc: u32, length: u32) fails { SweepError } {
+    if file.len() < at + 8 { fail sweep_failure("a gzip member ends before its trailer") }
+    if std.bytes.load_u32_le(file, at) != crc { fail sweep_failure("a gzip member's CRC-32 is not its trailer's") }
+    if std.bytes.load_u32_le(file, at + 4) != length { fail sweep_failure("a gzip member's length is not its trailer's") }
+}
+
+/// The unpacked bytes of a whole gzip file.
+pub fn gunzip(packed: [u8]) -> Vec<u8> fails { SweepError } {
+    if packed.is_empty() { fail sweep_failure("an empty file is not gzip") }
+    // The last trailer's length is the whole file's where it has one member.
+    let told: u64 = if packed.len() < 4 { 0 } else { std.bytes.load_u32_le(packed, packed.len() - 4).to_u64() }
+    let room = std.num.max(std.num.min(told, packed.len() * DEFLATE_RATIO), 65_536)
+    // The room is reserved whole and taken into use as it fills, since a damaged file's trailer may tell of far too much.
+    let out: Vec<u8> = Vec.with_capacity(room)
+    out.resize_u8(std.num.min(room, FIRST_ROOM), 0)
+    let z = Inflater.new()
+    let at: u64 = 0
+    let length: u64 = 0
+    while at < packed.len() {
+        at += header_length(packed, at)?
+        let start = length
+        z.restart()
+        loop {
+            match z.run(packed, mut at, mut out, mut length, start, false) {
+                .Done => break,
+                .Full => {
+                    let size = out.len()
+                    out.resize_u8(if size < room { std.num.min(size * 2, room) } else { size * 2 }, 0)
+                }
+                .Truncated => fail sweep_failure(CUT_STREAM),
+                _ => fail sweep_failure(BAD_STREAM),
+            }
+        }
+        check_trailer(packed, at, crc32(out.view_range(start, length)), (length - start & 0xFFFF_FFFF).to_u32())?
+        at += 8
+    }
+    out.truncate(length)
+    out
+}
+
+/// How many packed bytes a [`GzipReader`] reads at a time, and how many unpacked ones it makes at most.
+priv const PIECE_BYTES: u64 = 1_048_576
+
+/// How far back a match may reach, which the reader keeps before what it unpacks next.
+priv const HISTORY: u64 = 32_768
+
+/// The reader moves its history to the front of its window once less room than this is left.
+priv const LEAST_ROOM: u64 = 65_536
+
+/// A gzip file unpacked a piece at a time, in memory that does not grow with the file. It refuses the files [`gunzip`] refuses, in the same words, once the pieces before the damage have been read.
+///
+/// ```
+/// let reader = GzipReader.new()
+/// while reader.next(file)? { use(reader.piece()) }
+/// ```
+pub struct GzipReader {
+    priv input: std.bytes.Bytes,
+    priv at: u64,
+    priv ended: bool,
+    priv inflater: Inflater,
+    priv window: Vec<u8>,
+    /// The piece, in the window.
+    priv start: u64,
+    priv end: u64,
+    priv crc: u32,
+    priv length: u64,
+    priv in_member: bool,
+    priv members: u64,
+}
+
+pub fn GzipReader.new() -> GzipReader {
+    GzipReader {
+        input: std.bytes.Bytes.with_capacity(PIECE_BYTES + 4096), at: 0, ended: false, inflater: Inflater.new(), window: Vec.zeroed_u8(PIECE_BYTES + HISTORY),
+        start: 0, end: 0, crc: 0, length: 0, in_member: false, members: 0,
+    }
+}
+
+/// The bytes the last [`GzipReader.next`] unpacked.
+pub fn GzipReader.piece(r: GzipReader) -> [u8] from { r } { r.window.view_range(r.start, r.end) }
+
+/// Reads on until `wanted` bytes are held or the file ends, never past `most` held bytes in one go.
+priv fn GzipReader.fill(mut r: GzipReader, file: std.os.Fd, wanted: u64, most: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.input.len() - r.at >= wanted || r.ended { return }
+    r.input.consume(r.at)
+    r.at = 0
+    while r.input.len() < wanted && !r.ended {
+        let room = std.num.max(most, wanted) - r.input.len()
+        r.input.reserve(room)
+        if std.sys.Fs.read_some_max(file, mut r.input, room)? == 0 { r.ended = true }
+    }
+}
+
+/// Reads past a member's header.
+priv fn GzipReader.read_member_header(mut r: GzipReader, file: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError, SweepError } {
+    let wanted: u64 = 10
+    loop {
+        r.fill(file, wanted, PIECE_BYTES)?
+        let read = try header_length(r.input, r.at)
+        match read {
+            .Ok(length) => {
+                r.at += length
+                return
+            },
+            .Err(error) => {
+                if r.ended || !error.message.contains(" ends inside ") { fail sweep_failure(error.message) }
+            },
+        }
+        wanted = r.input.len() - r.at + 4096
+    }
+}
+
+/// Unpacks the next piece from the file, which [`GzipReader.piece`] then shows, and answers whether there was one. The file must be the same at every call, and no one else may read from it.
+pub fn GzipReader.next(mut r: GzipReader, file: std.os.Fd) -> bool needs { std.sys.Fs } fails { std.sys.IoError, SweepError } {
+    r.start = r.end
+    loop {
+        if !r.in_member {
+            r.fill(file, 1, PIECE_BYTES)?
+            if r.at == r.input.len() {
+                if r.members == 0 { fail sweep_failure("an empty file is not gzip") }
+                return false
+            }
+            r.read_member_header(file)?
+            r.inflater.restart()
+            r.start = 0
+            r.end = 0
+            r.crc = 0
+            r.length = 0
+            r.in_member = true
+        }
+        if r.window.len() - r.end < LEAST_ROOM {
+            r.window.copy_within(0, r.end - HISTORY, HISTORY)
+            r.start = HISTORY
+            r.end = HISTORY
+        }
+        if r.at == r.input.len() { r.fill(file, 1, PIECE_BYTES)? }
+        let ended = r.inflater.run(r.input, mut r.at, mut r.window, mut r.end, 0, !r.ended)
+        r.crc = crc32_update(r.crc, r.window.view_range(r.start, r.end))
+        r.length += r.end - r.start
+        match ended {
+            .Done => {
+                r.fill(file, 8, PIECE_BYTES)?
+                check_trailer(r.input, r.at, r.crc, (r.length & 0xFFFF_FFFF).to_u32())?
+                r.at += 8
+                r.in_member = false
+                r.members += 1
+            },
+            .Full => {},
+            // A header that the piece cuts short stays at its front.
+            .NeedsInput => {
+                let held = r.input.len() - r.at
+                r.fill(file, held + 1, held + PIECE_BYTES)?
+            },
+            .Truncated => fail sweep_failure(CUT_STREAM),
+            _ => fail sweep_failure(BAD_STREAM),
+        }
+        if r.end > r.start { return true }
+    }
+}
+
+priv fn pack_member(bytes: [u8], effort: u64, flags: u8) -> Vec<u8> {
+    let out: Vec<u8> = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, flags, 0xFF]
+    deflate_into(bytes, effort, mut out)
+    out.push_u32_le(crc32(bytes))
+    out.push_u32_le((bytes.len() & 0xFFFF_FFFF).to_u32())
+    out
+}
+
+/// `bytes` as a gzip file of one member, packed at level 9.
+pub fn pack_best(bytes: [u8]) -> Vec<u8> { pack_member(bytes, 768, 2) }
+
+/// `bytes` as a gzip file of one member, packed at level 6.
+pub fn pack(bytes: [u8]) -> Vec<u8> { pack_member(bytes, 128, 0) }
