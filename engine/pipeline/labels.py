@@ -8,7 +8,6 @@ from __future__ import annotations
 from engine.pipeline.model import ResolvedSpec
 
 BOUNDARY_GLYPH_NAMES = {"space", "uni200C", "periodcentered", "periodcentered.lowered"}
-_BOUNDARY_KIND_LABELS = {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}
 
 
 def spec_alphabet(spec: ResolvedSpec) -> tuple[str, ...]:

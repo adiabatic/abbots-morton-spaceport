@@ -1,6 +1,6 @@
 //! A text from the command line to the token stream settlement reads: an explain sequence ([`parse_sequence`]) or a probe window ([`parse_window`]) read into code points, the code points read into raw tokens ([`Tokenizer`]), and the raw tokens formed into ligatures against the late-formation guard ([`Formation`]).
 //!
-//! The tokenizer reads a registered boundary token's code point as that boundary, and otherwise a registered family's code point as that family's letter; the Python side's `settle.tokens_from_codepoints` reads code points the same way. The first code point no text can hold refuses the text with one of three messages, where `<hex>` is the code point as [`Codepoint::hex4`] writes it:
+//! The tokenizer reads a registered boundary token's code point as that boundary, and otherwise a registered family's code point as that family's letter; the engine tests' `settle.tokens_from_codepoints` reads code points the same way. The first code point no text can hold refuses the text with one of three messages, where `<hex>` is the code point as [`Codepoint::hex4`] writes it:
 //!
 //! - `U+<hex> is not in the registry`, for a code point no family and no boundary token registers, an oversized one among them;
 //! - `U+<hex> (<family>) is registered but not modeled in this spec`, for a registered family the spec models no rune for;

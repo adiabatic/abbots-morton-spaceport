@@ -1,4 +1,4 @@
-"""Tests for the boundary to the build crate's read-back in a process of its own (`engine/pipeline/readback_exec.py`, which the scratch build and the tests that compile a font of their own run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, the scratch directory `verify` writes the plan into, and the message a report that does not pass is raised with (`readback.divergence_message`). What read-back checks is held by the crate's own tests (`engine/build-rs/tests/readback.rs` over the cases of `engine/build-rs/tests/fixtures/readback/`, and the unit tests of `readback.rs` and the modules it names); engine/test_mini_fonts.py reads freshly compiled mini fonts back through it, and engine/test_python_emitters.py holds the plan `plan_text` writes to the crate's emission's."""
+"""Tests for the boundary to the build crate's read-back in a process of its own (`engine/pipeline/readback_exec.py`, which the tests that compile a font of their own run): the request, the answer and its decoding, the refusals and failures it raises, the limit on how long it waits, the summary a caller writes when the binary gives no report, and the scratch directory `verify` writes the plan into. What read-back checks is held by the crate's own tests (`engine/build-rs/tests/readback.rs` over the cases of `engine/build-rs/tests/fixtures/readback/`, and the unit tests of `readback.rs` and the modules it names); engine/test_mini_fonts.py reads freshly compiled mini fonts back through it."""
 
 from __future__ import annotations
 
@@ -304,20 +304,3 @@ def test_a_failure_summary_does_not_pass_and_names_the_refusal_or_the_failure():
     )
     failed = json.loads(readback_exec.failure_summary("font.otf", build_exec.RunError("exited -11")))
     assert (failed["pass"], failed["error"], "refused" in failed) == (False, "exited -11", False)
-
-
-def test_the_red_line_names_the_intent_s_rules_when_an_intent_line_diverges():
-    """`readback.divergence_message` keeps the line every red run prints, and adds the note that names the file stating the intent's rules only when the report counts an intent divergence. The build crate's after-tables run adds the same note to a build's message."""
-    report = {"divergence_count": 2, "checked": {"intent_divergences": 1}}
-    first = "2 read-back divergence(s) between the scratch font and the plan; see out/readback_summary.json"
-    assert readback.divergence_message(report, "the scratch font", "out/readback_summary.json") == (
-        f"{first}\n{readback.INTENT_NOTE}"
-    )
-    for checked in ({"intent_divergences": 0}, {}):
-        plain = {"divergence_count": 2, "checked": checked}
-        assert readback.divergence_message(plain, "the scratch font", "out/readback_summary.json") == first
-    crate = ENGINE / "build-rs" / "src"
-    assert f'"{readback.INTENT_NOTE}"' in (crate / "after_tables" / "read_back.rs").read_text()
-    for name in ("senior", "ink", "latin", "face"):
-        assert (crate / "readback_intent" / f"{name}.rs").is_file() and f"{name}.rs" in readback.INTENT_NOTE
-    assert "engine/build-rs/src/readback_intent/senior.rs" in readback.INTENT_NOTE

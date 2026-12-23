@@ -1,9 +1,10 @@
-"""Tests over the pipeline's mini fixture compiled as the build compiles it, through the Python emitters (`emit_gsub`, `emit_gpos`) and the build crate's compile (`compile_exec.build_font`), the path `engine/tools/scratch_build.py` and the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz shapes them (the conformance sweep's cases over a mini build are the sweep crate's tests, engine/sweep-rs/tests/sweep_font.rs), and that each reads back clean through the build crate's read-back (`readback_exec.verify`) against the Python emitters' plan written as the crate's emission writes one (`readback_exec.plan_text`), as a scratch build reads back. Read-back's own checks, the corruptions of these fonts among them, are the crate's tests (engine/build-rs/tests/readback.rs and its cases).
+"""Tests over the pipeline's mini fixture compiled as the build compiles it, from what the build crate emits (`fixtures.built_emission`) through its compile (`compile_exec.build_font`), the path the tests that compile a font of their own take: what the compiled fonts hold and how HarfBuzz shapes them (the conformance sweep's cases over a mini build are the sweep crate's tests, engine/sweep-rs/tests/sweep_font.rs), and that each reads back clean through the build crate's read-back (`readback_exec.verify`) against the plan the crate emitted for it. Read-back's own checks, the corruptions of these fonts among them, are the crate's tests (engine/build-rs/tests/readback.rs and its cases).
 
-The fixtures: `built`, the mini fixture under `default` and `ss03`, its settlement lookup dispatched on the glyph after the input; `undispatched`, the mini fixture narrowed to an alphabet whose settlement lookup is too small to dispatch; `kerned`, the mini fixture with two kern records, compiled with and without its kern lookup; and `full`, the same records and a variation sequence compiled as run_build compiles the shipped font, Bold beside it. `engine/build-rs/tests/fixtures/make_readback_fixtures.py` builds its `full` and `undispatched` cases as these fixtures are built.
+The fixtures are of the mini fixture whose letters all kern alone (`engine/test_glyph_chain_exec.py`'s `kernable_spec`), which the glyph chain takes: `built`, under `default` and `ss03`, its settlement lookup dispatched on the glyph after the input; `undispatched`, narrowed to an alphabet whose settlement lookup is too small to dispatch; `kerned`, with two kern records, compiled with and without its kern lookup; and `full`, the same records and a variation sequence compiled as run_build compiles the shipped font, Bold beside it. `engine/build-rs/tests/fixtures/make_readback_fixtures.py` builds its `full` and `undispatched` cases as these fixtures are built.
 """
 
 import dataclasses
+import itertools
 import json
 from types import SimpleNamespace
 
@@ -13,19 +14,27 @@ import yaml
 from engine.pipeline import (
     compile_exec,
     conform,
-    emit_gpos,
-    emit_gsub,
     fingerprint,
     fixtures,
-    geometry,
-    glyph_chain_exec,
     kern,
     kernel_exec,
     minting,
     readback_exec,
+    settle,
     spec_load,
 )
-from engine.pipeline.model import KernBlock, KernFollower, KernRecord, VariationSelector
+from engine.pipeline.model import (
+    Condition,
+    KernBlock,
+    KernFollower,
+    KernRecord,
+    PolicyRecord,
+    Provenance,
+    VariationSelector,
+    When,
+)
+from engine.review import kern_routes
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_shaper import Shaper
 from engine.tools import gsub_rules
 
@@ -35,22 +44,27 @@ CONFIGS = ("default", "ss03")
 UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
 
 
-def _compiled(spec, font_path):
-    """Run the emit and compile path over `spec` and return the font at `font_path`, the GSUB plan, the cursive registrations, the ss10 copies, what the crate computes the build's intent for the font from (`readback_exec.intent_sources`), as a scratch build hands it, and the names of the glyphs minted for it."""
-    tables: dict[str, tuple] = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
-    }
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    dots = glyph_chain_exec.namer_dot_glyphs()
-    curs_glyphs = {**cell_glyphs, **bare, **copies}
-    gsub_plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
-    gpos_fea = emit_gpos.emit_gpos(curs_glyphs, spec=spec)
-    glyphs = {**curs_glyphs, **dots}
-    compile_exec.build_font(glyphs, gsub_plan.fea_text + "\n" + gpos_fea, font_path)
-    cursive = emit_gpos.cursive_registrations(curs_glyphs, spec=spec)
-    sources = readback_exec.intent_sources(glyphs.values(), _codepoints(spec), whole=False)
-    return font_path, gsub_plan, cursive, ss10_copies, sources, {record.name for record in glyphs.values()}
+def compiled(spec, directory, name="SeniorMini.otf", *, whole=False) -> SimpleNamespace:
+    """Build `spec`'s tables for `CONFIGS` under `directory`, run the build crate's glyph chain and emission over them (`fixtures.built_emission`), and compile the font they make there. With `whole` it is compiled as a build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular. Returns the spec, the emission, the fonts, what the crate computes the build's intent for the font from (`readback_exec.intent_sources`), and the names of the glyphs minted for it."""
+    midword = fixtures.midword_glyphs() if whole else ()
+    emission = fixtures.built_emission(spec, directory / "tables", CONFIGS, midword=midword)
+    bold = directory / "Senior-Bold.otf" if whole else None
+    font = compile_exec.build_font(
+        emission.glyphs,
+        emission.features(),
+        directory / name,
+        glyph_files=compile_exec.font_data()[0] if whole else None,
+        variation_sequences=emission.chain.variation_sequences if whole else None,
+        bold_path=bold,
+    )
+    return SimpleNamespace(
+        spec=spec,
+        emission=emission,
+        font=font,
+        bold=bold,
+        sources=readback_exec.intent_sources(emission.glyphs.values(), _codepoints(spec), whole=whole),
+        minted={record.name for record in emission.glyphs.values()},
+    )
 
 
 def _codepoints(spec) -> dict:
@@ -58,16 +72,20 @@ def _codepoints(spec) -> dict:
     return {name: rune.codepoint for name, rune in spec.runes.items()}
 
 
+def undispatched_spec():
+    """The mini fixture narrowed to `UNDISPATCHED_ALPHABET` as the alphabet switch narrows a spec (`spec_load.narrowed`)."""
+    return spec_load.narrowed(fixtures.mini_spec(), UNDISPATCHED_ALPHABET)
+
+
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
-    return _compiled(fixtures.mini_spec(), tmp_path_factory.mktemp("senior-mini") / "SeniorMini.otf")
+    return compiled(kernable_spec(), tmp_path_factory.mktemp("senior-mini"))
 
 
 @pytest.fixture(scope="module")
 def undispatched(tmp_path_factory):
-    """The mini fixture narrowed to `UNDISPATCHED_ALPHABET` as the alphabet switch narrows a spec (`spec_load.narrowed`), compiled like `built`. Its settlement lookup holds its rules itself."""
-    spec = spec_load.narrowed(fixtures.mini_spec(), UNDISPATCHED_ALPHABET)
-    return _compiled(spec, tmp_path_factory.mktemp("senior-undispatched") / "SeniorUndispatched.otf")
+    """`undispatched_spec`, compiled like `built`. Its settlement lookup holds its rules itself."""
+    return compiled(undispatched_spec(), tmp_path_factory.mktemp("senior-undispatched"))
 
 
 def _feature_record(font, table_tag, feature_tag):
@@ -77,9 +95,9 @@ def _feature_record(font, table_tag, feature_tag):
     raise AssertionError(f"{table_tag} registers no {feature_tag} feature")
 
 
-def _stage_index(font, plan, stage):
+def _stage_index(font, emission, stage):
     calt = _feature_record(font, "GSUB", "calt")
-    return calt.Feature.LookupListIndex[plan.calt_stages.index(stage)]
+    return calt.Feature.LookupListIndex[emission.plan["gsub"]["calt_stages"].index(stage)]
 
 
 def _single_mapping(lookup) -> dict[str, str] | None:
@@ -115,38 +133,36 @@ def _held(font_path) -> SimpleNamespace:
         font.close()
 
 
-def _read_back(font_path, plan, cursive, kern_plan=None, **arguments) -> readback_exec.Answer:
-    """The build crate's read-back of `font_path` against the Python emitters' plan."""
-    text = readback_exec.plan_text(plan, cursive, kern_plan)
-    return readback_exec.verify(font_path, text.encode(), **arguments)
+def _read_back(font_path, emission, **arguments) -> readback_exec.Answer:
+    """The build crate's read-back of `font_path` against the plan it emitted for the font."""
+    return readback_exec.verify(font_path, emission.texts["plan"].encode(), **arguments)
 
 
 class TestTheCompiledMiniFonts:
     def test_the_plan_carries_every_stage_in_definition_order(self, built):
-        _font_path, plan, _cursive, copies, _sources, _minted = built
-        assert plan.calt_stages == (
+        plan = built.emission.plan["gsub"]
+        assert plan["calt_stages"] == [
             "qs_formation_guarded",
             "qs_formation",
             "qs_zwnj",
             "qs_settle",
             "qs_namer_dot_word_start",
-        )
-        assert len(plan.settle_rules) == plan.rule_count > 0
-        assert plan.ss10_input == dict(copies)
-        assert sorted(plan.marker_lines) == ["ss02", "ss03", "ss04", "ss05"]
-        assert plan.formation_plain == ((("qsTea", "qsOy"), "qsTea_qsOy"),)
-        assert plan.namer_dot_stage is not None and plan.namer_dot_stage[0] == "periodcentered"
+        ]
+        assert len(built.emission.settle_rules()) == plan["rule_count"] > 0
+        assert plan["ss10_input"] == built.emission.chain.ss10_copies
+        assert sorted(plan["marker_lines"]) == ["ss02", "ss03", "ss04", "ss05"]
+        assert plan["formation_plain"] == [[["qsTea", "qsOy"], "qsTea_qsOy"]]
+        assert plan["namer_dot_stage"] is not None and plan["namer_dot_stage"][0] == "periodcentered"
 
     def test_settlement_resolves_through_lookups_between_the_zwnj_lock_and_settlement(self, built):
-        """Every settlement rule, as the nested lookups of the dispatch hold it, takes its outcome from a single-substitution lookup that the emitter defines after the ZWNJ lock and before the settlement's outer lookup. The lookups between those two stages are these, plus the one the feature compiler creates for the ZWNJ lock's inline `by`, directly after the ZWNJ lock. The k-th of them maps each input glyph to the k-th distinct outcome its planned rules name, so there are as many as the most outcomes any input glyph takes."""
+        """Every settlement rule, as the nested lookups of the dispatch hold it, takes its outcome from a single-substitution lookup that the emission defines after the ZWNJ lock and before the settlement's outer lookup. The lookups between those two stages are these, plus the one the feature compiler creates for the ZWNJ lock's inline `by`, directly after the ZWNJ lock. The k-th of them maps each input glyph to the k-th distinct outcome its planned rules name, so there are as many as the most outcomes any input glyph takes."""
         from fontTools.ttLib import TTFont
 
-        font_path, plan, _cursive, _copies, _sources, _minted = built
-        font = TTFont(str(font_path))
+        font = TTFont(str(built.font))
         try:
             lookups = font["GSUB"].table.LookupList.Lookup
-            zwnj_lock = _stage_index(font, plan, "qs_zwnj")
-            settlement = _stage_index(font, plan, "qs_settle")
+            zwnj_lock = _stage_index(font, built.emission, "qs_zwnj")
+            settlement = _stage_index(font, built.emission, "qs_settle")
             buckets = gsub_rules.per_glyph_buckets(list(lookups), settlement)
             assert zwnj_lock + 1 < settlement
             assert buckets
@@ -165,7 +181,7 @@ class TestTheCompiledMiniFonts:
         finally:
             font.close()
         first_seen: dict[str, list[str]] = {}
-        for rule in plan.settle_rules:
+        for rule in built.emission.settle_rules():
             outcomes = first_seen.setdefault(rule.input_glyph, [])
             if rule.outcome not in outcomes:
                 outcomes.append(rule.outcome)
@@ -176,22 +192,19 @@ class TestTheCompiledMiniFonts:
         assert set().union(*mappings) == set(first_seen)
 
     def test_each_compiled_mini_font_reads_back_clean_through_the_crate(self, built, undispatched):
-        """The dispatched and the undispatched mini fonts read back clean against the Python emitters' plans and the build's intent, each in the form its settlement lookup takes, and the report the crate answers counts every plan rule, every glyph and every code point. The crate computes the intent it counts, so the glyphs and code points are the ones the fixture minted and its spec types, which the font, read without the crate, holds too."""
-        for (font_path, plan, cursive, _copies, sources, minted), spec, dispatched in (
-            (built, fixtures.mini_spec(), True),
-            (undispatched, spec_load.narrowed(fixtures.mini_spec(), UNDISPATCHED_ALPHABET), False),
-        ):
-            glyphs = minted | BOUNDARIES
-            typed = {code: name for name, code in _codepoints(spec).items() if code is not None}
+        """The dispatched and the undispatched mini fonts read back clean against the plans the crate emitted for them and the build's intent, each in the form its settlement lookup takes, and the report the crate answers counts every plan rule, every glyph and every code point. The crate computes the intent it counts, so the glyphs and code points are the ones the fixture minted and its spec types, which the font, read without the crate, holds too."""
+        for build, dispatched in ((built, True), (undispatched, False)):
+            glyphs = build.minted | BOUNDARIES
+            typed = {code: name for name, code in _codepoints(build.spec).items() if code is not None}
             typed |= TYPED_BESIDE_THE_RUNES
-            held = _held(font_path)
+            held = _held(build.font)
             assert (held.glyphs, held.cmap, held.classes) == (glyphs, typed, None)
-            answer = _read_back(font_path, plan, cursive, intent_sources=sources)
+            answer = _read_back(build.font, build.emission, intent_sources=build.sources)
             assert answer.report["pass"], answer.report["divergences"]
-            assert answer.report["font"] == str(font_path)
+            assert answer.report["font"] == str(build.font)
             checked = answer.report["checked"]
             assert checked["settle_dispatched"] is dispatched
-            assert checked["settle_rules"] == plan.rule_count > 0
+            assert checked["settle_rules"] == build.emission.gsub_rule_count > 0
             assert (checked["advances"], checked["cmap"], checked["glyph_classes"]) == (
                 len(glyphs),
                 len(typed),
@@ -208,13 +221,75 @@ KERN_RECORDS = {
 IT, PEA, ZWNJ = chr(0xE670), chr(0xE650), "\u200c"
 
 
-def _kerned_spec(variation: bool):
-    """The mini fixture with `KERN_RECORDS`, and with `variation` a variation sequence that selects ·Tea's half stance."""
-    base = fixtures.mini_spec()
+def _boundary_kinds_spec():
+    """The mini fixture (`kernable_spec`) narrowed to six runes, with a prefer on three of them that tells one kind of boundary from another: ·Pea takes no exit before ·It with a namer dot after it, ·May takes none at the start of a word, and ·It takes no entry before a namer dot."""
+    spec = spec_load.narrowed(kernable_spec(), ("qsPea", "qsTea", "qsOy", "qsTea_qsOy", "qsIt", "qsMay"))
+    dot = Condition(is_token="namer-dot")
+    added = {
+        "qsPea": ("exit", When(right=Condition(family=("qsIt",), then=dot))),
+        "qsMay": ("exit", When(word="initial")),
+        "qsIt": ("entry", When(right=dot)),
+    }
+    runes = dict(spec.runes)
+    for name, (side, when) in added.items():
+        policy = runes[name].policy
+        record = PolicyRecord(
+            kind="prefer",
+            id="tells-boundaries-apart",
+            cell={side: "none"},
+            mode="absolute",
+            when=when,
+            provenance=Provenance(f"glyph_data/runes/{name}.yaml", f"policy.prefer[{len(policy.prefer)}]"),
+        )
+        runes[name] = dataclasses.replace(
+            runes[name], policy=dataclasses.replace(policy, prefer=(*policy.prefer, record))
+        )
+    return dataclasses.replace(spec, runes=runes)
+
+
+def test_the_font_tells_apart_the_boundaries_a_record_tells_apart(tmp_path):
+    """Every text of up to four symbols, the space, the ZWNJ and the namer dot among them, shapes in HarfBuzz as it settles in the crate where records name one kind of boundary. A ZWNJ in front of a namer dot is the case a class without `uni200C` would get wrong, since HarfBuzz would skip it."""
+    spec = _boundary_kinds_spec()
+    build = compiled(spec, tmp_path, "Boundaries.otf")
+    rules = build.emission.settle_rules()
+    after_a_dot = [rule.backtrack for rule in rules if rule.backtrack and "periodcentered" in rule.backtrack]
+    assert after_a_dot and all("uni200C" in backtrack for backtrack in after_a_dot)
+    assert any({"space", "uni200C"} in rule.lookahead for rule in rules)
+    assert _read_back(build.font, build.emission, intent_sources=build.sources).report["pass"]
+    tables: dict[str, tuple] = {
+        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
+    }
+    names = {cell: record.name for cell, record in minting.mint_cell_glyphs(spec, tables).items()}
+    boundaries = {
+        "space": {"space"},
+        "zwnj": {"space", "uni200C"},
+        "namer-dot": {"periodcentered", "periodcentered.lowered"},
+    }
+    codes = [code for code in _codepoints(spec).values() if code is not None] + list(TYPED_BESIDE_THE_RUNES)
+    texts = [text for length in range(1, 5) for text in itertools.product(codes, repeat=length)]
+    guard = kernel_exec.guard_sweep(spec)
+    formed = [settle.form_ligatures(spec, settle.tokens_from_codepoints(spec, text), guard) for text in texts]
+    shaper = Shaper(build.font)
+    for config in CONFIGS:
+        features = conform.features_for_config(config)
+        settled = kernel_exec.settle_sequences(spec, [(tokens, features) for tokens in formed])
+        for text, tokens, traces in zip(texts, formed, settled, strict=True):
+            shaped = [slot["name"] for slot in shaper.shape("".join(map(chr, text)), features)]
+            wanted = [
+                {names[trace.settled.cell]} if token.kind == "letter" else boundaries[token.kind]
+                for token, trace in zip(tokens, traces, strict=True)
+            ]
+            assert len(shaped) == len(wanted), (config, tokens, shaped)
+            assert all(got in want for got, want in zip(shaped, wanted)), (config, tokens, shaped, wanted)
+
+
+def kerned_spec(variation: bool, records=KERN_RECORDS):
+    """The mini fixture (`kernable_spec`) with `records`, and with `variation` a variation sequence that selects ·Tea's half stance."""
+    base = kernable_spec()
     runes = {
         name: (
-            dataclasses.replace(rune, kern=KernBlock(records=KERN_RECORDS[name], inherits=rune.kern.inherits))
-            if name in KERN_RECORDS
+            dataclasses.replace(rune, kern=KernBlock(records=records[name], inherits=rune.kern.inherits))
+            if name in records
             else rune
         )
         for name, rune in base.runes.items()
@@ -231,56 +306,35 @@ def _kerned_spec(variation: bool):
 
 @pytest.fixture(scope="module")
 def kerned(tmp_path_factory):
-    """The mini fixture with two kern records, compiled twice from one set of tables: with the kern lookup and without it. The mini ·May's isolated cell keeps an exit, which the kern stage refuses for an ss10 copy, so only the letters whose isolated cells have no live side take part in the overlay's pairs here."""
-    spec = _kerned_spec(variation=False)
-    tables: dict[str, tuple] = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
-    }
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    dots = glyph_chain_exec.namer_dot_glyphs()
-    sources = {
-        name: copy
-        for name, copy in ss10_copies.items()
-        if geometry.isolated_cell(spec, name).entry is None
-        and geometry.isolated_cell(spec, name).exit is None
-    }
-    resolution = kern.resolve(spec, tables, cell_glyphs, sources)
-    plan = emit_gpos.kern_plan(resolution, cell_glyphs)
-    curs_glyphs = {**cell_glyphs, **bare, **copies}
-    gsub_plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
+    """The mini fixture with two kern records, compiled twice from one set of tables: with the kern lookup and without it. Every letter's ss10 copy takes part in the pairs its isolated cell does."""
     directory = tmp_path_factory.mktemp("senior-kern")
-    fonts = {}
-    for name, kern_plan in (("kerned", plan), ("plain", None)):
-        fonts[name] = compile_exec.build_font(
-            {**curs_glyphs, **dots},
-            gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan),
-            directory / f"Senior{name.title()}.otf",
-        )
-    kern.write_classes(resolution, cell_glyphs, directory)
-    return SimpleNamespace(
-        spec=spec,
-        plan=plan,
-        gsub_plan=gsub_plan,
-        cursive=emit_gpos.cursive_registrations(curs_glyphs, spec=spec),
-        fonts=fonts,
-        cell_glyphs=cell_glyphs,
+    build = compiled(kerned_spec(variation=False), directory, "SeniorKerned.otf")
+    plain = compile_exec.build_font(
+        build.emission.glyphs, build.emission.features(kern=False), directory / "SeniorPlain.otf"
     )
+    return SimpleNamespace(emission=build.emission, kerned=build.font, plain=plain)
 
 
 class TestTheKernLookup:
     def test_a_kerned_build_reads_back_clean_through_the_crate(self, kerned):
         """The kerned font reads back clean against the kern plan, the kern lookup's rules in both shapes counted, and the plain font against a plan with no kern rule."""
-        answer = _read_back(kerned.fonts["kerned"], kerned.gsub_plan, kerned.cursive, kerned.plan)
+        answer = _read_back(kerned.kerned, kerned.emission)
         assert answer.report["pass"], answer.report["divergences"]
         checked = answer.report["checked"]["kern"]
-        assert checked["pairs"] == len(kerned.plan.relation()) > 0
-        assert checked["adjacent_rules"] == checked["one_zwnj_rules"] == len(kerned.plan.rules)
-        plain = _read_back(kerned.fonts["plain"], kerned.gsub_plan, kerned.cursive, emit_gpos.KernPlan())
+        rules = kerned.emission.plan["kern"]
+        pairs = {
+            pair for _lead, lead, _follow, follow, _by in rules for pair in itertools.product(lead, follow)
+        }
+        assert checked["pairs"] == len(pairs) > 0
+        assert checked["adjacent_rules"] == checked["one_zwnj_rules"] == len(rules)
+        unkerned = json.dumps({**kerned.emission.plan, "kern": []}, separators=(",", ":")) + "\n"
+        plain = readback_exec.verify(kerned.plain, unkerned.encode())
         assert plain.report["pass"], plain.report["divergences"]
+        wrong = _read_back(kerned.plain, kerned.emission)
+        assert not wrong.report["pass"]
 
     def test_harfbuzz_kerns_a_break_once_adjacent_across_one_zwnj_and_under_ss10(self, kerned):
-        shaper = Shaper(kerned.fonts["kerned"])
+        shaper = Shaper(kerned.kerned)
         none = frozenset()
         plain = shaper.shape(IT + PEA, none, kern=False)[0]["x_advance"]
         assert shaper.shape(IT + PEA, none)[0]["x_advance"] == plain - 50
@@ -292,57 +346,47 @@ class TestTheKernLookup:
         assert shaper.shape(IT + PEA, ss10)[0]["x_advance"] == copy - 50
         assert shaper.shape(IT + ZWNJ + PEA, ss10)[0]["x_advance"] == copy - 50
 
+    def test_the_kern_preview_holds_the_kerning_a_build_of_the_edited_values_gives(self, kerned, tmp_path):
+        """`kern_routes.with_live_kern` over the built font and the resolution of edited records, resolved as the review server resolves them (over the built tables, with the records `engine/pipeline/minting.py` mints), gives the font a build of the edited records compiles: the same GPOS byte for byte, and every other table but `head` as the built font has it. The built font's own kerning is another."""
+        from fontTools.ttLib import TTFont
+
+        edited = {**KERN_RECORDS, "qsIt": (dataclasses.replace(KERN_RECORDS["qsIt"][0], by=-3),)}
+        spec = kerned_spec(variation=False, records=edited)
+        tables: dict[str, tuple] = {
+            config: kernel_exec.build_tables(
+                kerned_spec(variation=False), conform.features_for_config(config)
+            )
+            for config in CONFIGS
+        }
+        glyphs = minting.mint_cell_glyphs(spec, tables)
+        _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
+        resolution = kern.resolve(spec, tables, glyphs, ss10_copies)
+        preview = tmp_path / "Preview.otf"
+        with fixtures.build_binary_held():
+            preview.write_bytes(kern_routes.with_live_kern(kerned.kerned.read_bytes(), resolution, glyphs))
+        rebuilt = compiled(spec, tmp_path, "Rebuilt.otf").font
+        with TTFont(kerned.kerned) as source, TTFont(preview) as live, TTFont(rebuilt) as wanted:
+            assert live.getTableData("GPOS") == wanted.getTableData("GPOS") != source.getTableData("GPOS")
+            assert live.keys() == source.keys()
+            for tag in source.keys():
+                if tag not in ("GlyphOrder", "GPOS", "head"):
+                    assert live.getTableData(tag) == source.getTableData(tag), tag
+        none = frozenset()
+        advance = {
+            path: Shaper(path).shape(IT + PEA, none)[0]["x_advance"] for path in (kerned.kerned, preview)
+        }
+        assert advance[preview] == advance[kerned.kerned] - 100
+
     def test_the_kern_lookup_moves_the_font_content_digest(self, kerned):
-        plain, kerned_font = kerned.fonts["plain"], kerned.fonts["kerned"]
-        assert fingerprint.font_content_digest(plain) != fingerprint.font_content_digest(kerned_font)
+        plain, with_kern = kerned.plain, kerned.kerned
+        assert fingerprint.font_content_digest(plain) != fingerprint.font_content_digest(with_kern)
 
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory):
-    """The mini fixture with two kern records and a variation sequence, compiled as run_build compiles the shipped font: with the non-Quikscript part of glyph_data/ (`compile_exec.font_data`), the namer dot's mid-word glyphs, the variation glyphs, and Bold beside Regular."""
-    spec = _kerned_spec(variation=True)
-    tables: dict[str, tuple] = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
-    }
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    variation = fixtures.mint_variation_glyphs(spec, cell_glyphs)
-    dots = glyph_chain_exec.namer_dot_glyphs()
-    eligible = {
-        name: copy
-        for name, copy in ss10_copies.items()
-        if geometry.isolated_cell(spec, name).entry is None
-        and geometry.isolated_cell(spec, name).exit is None
-    }
-    kern_plan = emit_gpos.kern_plan(kern.resolve(spec, tables, cell_glyphs, eligible), cell_glyphs)
-    curs_glyphs = {**cell_glyphs, **bare, **copies}
-    gsub_plan = emit_gsub.emit_gsub(
-        spec,
-        tables,
-        glyphs={**cell_glyphs, **bare, **variation.glyphs},
-        ss10_copies=ss10_copies,
-        namer_midword=fixtures.midword_glyphs(),
-    )
-    directory = tmp_path_factory.mktemp("senior-full")
-    glyphs = {**curs_glyphs, **variation.glyphs, **dots}
-    font_path = compile_exec.build_font(
-        glyphs,
-        gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan),
-        directory / "Senior-Regular.otf",
-        glyph_files=compile_exec.font_data()[0],
-        variation_sequences=variation.sequences,
-        bold_path=directory / "Senior-Bold.otf",
-    )
-    return SimpleNamespace(
-        spec=spec,
-        font=font_path,
-        bold=directory / "Senior-Bold.otf",
-        plan=gsub_plan,
-        kern=kern_plan,
-        cursive=emit_gpos.cursive_registrations(curs_glyphs, spec=spec),
-        variation=variation,
-        sources=readback_exec.intent_sources(glyphs.values(), _codepoints(spec), whole=True),
-        minted={record.name for record in glyphs.values()},
+    """The mini fixture with two kern records and a variation sequence, compiled as a build compiles the shipped font (`compiled`)."""
+    return compiled(
+        kerned_spec(variation=True), tmp_path_factory.mktemp("senior-full"), "Senior-Regular.otf", whole=True
     )
 
 
@@ -361,7 +405,7 @@ class TestTheFullFont:
     """The mini fixture compiled as the shipped font: the Latin features the plan does not own, the namer dot's mid-word row and the lowering row after a ZWNJ that comes with it, a variation sequence, and Bold."""
 
     def test_the_full_font_reads_back_clean_through_the_crate_with_bold_and_the_sidecar(self, full):
-        """The full font, Bold beside it, reads back clean against the Python emitters' plan with its variation sequence and against the build's intent, every glyph of the font among it and the Latin marks and bases classed, all of them the ones minted and the ones the glyph files hold, and the crate's coverage check holds a sidecar to its glyph order: one that names every rune glyph passes, and one that misses a rune glyph and names a glyph the font lacks is answered with both."""
+        """The full font, Bold beside it, reads back clean against the plan the crate emitted for it with its variation sequence and against the build's intent, every glyph of the font among it and the Latin marks and bases classed, all of them the ones minted and the ones the glyph files hold, and the crate's coverage check holds a sidecar to its glyph order: one that names every rune glyph passes, and one that misses a rune glyph and names a glyph the font lacks is answered with both."""
         from fontTools.ttLib import TTFont
 
         order = TTFont(str(full.font)).getGlyphOrder()
@@ -379,11 +423,9 @@ class TestTheFullFont:
         covering = json.dumps({"format": "ams-glyph-facts/1", "glyphs": {name: {} for name in glyphs}})
         answer = _read_back(
             full.font,
-            full.plan,
-            full.cursive,
-            full.kern,
+            full.emission,
             bold=full.bold,
-            variation_sequences=full.variation.sequences,
+            variation_sequences=full.emission.chain.variation_sequences,
             coverage=(covering, runes),
             intent_sources=full.sources,
         )
@@ -399,7 +441,7 @@ class TestTheFullFont:
         assert checked["bold"]["overstruck"] > 0
         assert answer.coverage is None
         short = json.dumps({"glyphs": {name: {} for name in glyphs[1:]} | {"qsGone": {}}})
-        answer = _read_back(full.font, full.plan, full.cursive, full.kern, coverage=(short, runes))
+        answer = _read_back(full.font, full.emission, coverage=(short, runes))
         assert answer.coverage == (
             f"the glyph-facts sidecar does not cover the font: no facts for 1 rune glyph(s) of the font, {[glyphs[0]]}; facts for 1 glyph(s) the font lacks, ['qsGone']"
         )

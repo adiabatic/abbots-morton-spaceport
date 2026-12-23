@@ -1,8 +1,6 @@
-"""Run read-back, the check that a compiled font holds exactly what its emission planned, in a process of its own (`ams-build readback`, `engine/build-rs/src/readback.rs`, whose module docs say what it checks and specify the request and the answer), and decode what it answers. A scratch build runs it after its compile (`engine/tools/scratch_build.py`), and so do the tests that compile a font of their own; a build reads its fonts back inside the after-tables run (`engine/pipeline/after_tables_exec.py`).
+"""Run read-back, the check that a compiled font holds exactly what its emission planned, in a process of its own (`ams-build readback`, `engine/build-rs/src/readback.rs`, whose module docs say what it checks and specify the request and the answer), and decode what it answers. The tests that compile a font of their own run it; every build, a scratch build among them, reads its fonts back inside the after-tables run (`engine/pipeline/after_tables_exec.py`), which gives the failures this module names.
 
 `verify` writes the plan's bytes and the request to a scratch directory, runs the binary over them (`run`) and returns the answer (`Answer`): the text of `readback_summary.json`, the report it holds, the coverage check's `glyph_facts.GlyphFactsError` message or None, and the binary's peaks. `request_document` writes the request: the compiled Regular, the Bold beside it or none, the plan file (`ams-emit-plan/1`), the glyph chain's variation sequences, for the glyph-facts sidecar's coverage check the sidecar's text and the spec's runes, and what the crate computes the build's intent for the font's glyphs, advances, cmap and GDEF glyph classes from (`IntentSources`, `engine/build-rs/src/readback_intent/senior.rs`), or none for a read-back that checks none of them. The answer to a request with those sources holds the intent the crate computed (`Answer.intent`), which `run` and `verify` hold the answer to (`answer_to`): an answer with an intent the request did not ask for, or without the one it did, is an answer outside the specification and raises `build_exec.RunError`. A request, a plan or a font the binary refuses raises `ReadbackRunError` with the binary's message; any other failure of the binary, one that has not answered and exited within `TIMEOUT` among them, its pipes closed or not, raises `build_exec.RunError`. A report that does not pass is an answer, not an error: the caller writes the summary and then raises `readback.ReadbackError`. When the binary gives no report, the caller writes `failure_summary` in its place, so a summary left by an earlier build never stands beside a font it did not read.
-
-`plan_text` writes the plan from the Python emitters' objects (`emit_gsub.GsubPlan`, the cursive registrations, `emit_gpos.KernPlan`), byte for byte what the crate's emission writes for the same plan, so a scratch build, which runs the Python emitters, reads back through the same check.
 """
 
 from __future__ import annotations
@@ -255,72 +253,3 @@ def failure_summary(font: Path | str, error: build_exec.RunError) -> str:
         "divergence_count": 0,
     }
     return json.dumps(report, indent=2) + "\n"
-
-
-def plan_text(gsub: Any, cursive: Mapping[int, Mapping[str, Any]], kern: Any | None) -> str:
-    """The plan `engine/build-rs/src/emit.rs` specifies, written from the Python emitters' objects: `gsub` an `emit_gsub.GsubPlan`, `cursive` the registrations `emit_gpos.cursive_registrations` gives, and `kern` an `emit_gpos.KernPlan`, None for a plan with no kern rule. Every mapping is in key order and every glyph set a sorted list, and the classes are the settlement rows' sets in the order the rows first name them, as the crate writes them."""
-    classes: list[list[str]] = []
-    positions: dict[tuple[str, ...], int] = {}
-
-    def class_of(members: Iterable[str]) -> int:
-        key = tuple(sorted(members))
-        if key not in positions:
-            positions[key] = len(classes)
-            classes.append(list(key))
-        return positions[key]
-
-    def mapping(pairs: Mapping[str, str]) -> dict[str, str]:
-        return dict(sorted(pairs.items()))
-
-    rows = [
-        [
-            rule.input_glyph,
-            None if rule.backtrack is None else class_of(rule.backtrack),
-            [class_of(slot) for slot in rule.lookahead],
-            rule.outcome,
-            [[name, index] for name, index in rule.sources],
-        ]
-        for rule in gsub.settle_rules
-    ]
-    stage = gsub.namer_dot_stage
-    document = {
-        "format": PLAN_FORMAT,
-        "classes": classes,
-        "gsub": {
-            "rule_count": gsub.rule_count,
-            "marker_glyphs": mapping(gsub.marker_glyphs),
-            "locked_glyphs": mapping(gsub.locked_glyphs),
-            "named_glyphs": sorted(gsub.named_glyphs),
-            "ss10_input": mapping(gsub.ss10_input),
-            "formation_guarded_rows": [
-                [list(row.sequence), [sorted(slot) for slot in row.lookahead], row.ligature]
-                for row in gsub.formation_guarded_rows
-            ],
-            "formation_plain": [
-                [list(components), ligature] for components, ligature in gsub.formation_plain
-            ],
-            "marker_lines": {feature: mapping(pairs) for feature, pairs in sorted(gsub.marker_lines.items())},
-            "settle_rules": rows,
-            "namer_dot_stage": None if stage is None else [stage[0], stage[1], sorted(stage[2])],
-            "namer_midword": sorted(gsub.namer_midword),
-            "calt_stages": list(gsub.calt_stages),
-            "cosmetic_lines": {
-                feature: mapping(pairs) for feature, pairs in sorted(gsub.cosmetic_lines.items())
-            },
-        },
-        "cursive": [
-            [
-                y,
-                [
-                    [name, None if entry is None else list(entry), None if exit_ is None else list(exit_)]
-                    for name, (entry, exit_) in sorted(glyphs.items())
-                ],
-            ]
-            for y, glyphs in sorted(cursive.items())
-        ],
-        "kern": [
-            [rule.lead_class, list(rule.lead), rule.follow_class, list(rule.follow), rule.value]
-            for rule in (kern.rules if kern is not None else ())
-        ],
-    }
-    return json.dumps(document, separators=(",", ":")) + "\n"

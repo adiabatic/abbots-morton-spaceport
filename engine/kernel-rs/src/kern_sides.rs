@@ -15,11 +15,11 @@ use crate::index::SpecIndex;
 use crate::kern_breaks::Pair;
 use crate::kern_input::{GlyphRecord, KernRequest};
 
-/// The blank pixels the font compiles on each side of a letter's drawing, `geometry.INK_X_OFFSET`.
+/// The blank pixels the font compiles on each side of a letter's drawing.
 pub const INK_X_OFFSET: i64 = 1;
 /// The pixel the font compile (engine/build-rs/src/assembly.rs) trims from a Quikscript letter's computed advance.
 pub const SENIOR_TIGHTENING: i64 = 1;
-/// The state of a side with no live height, `model.NONE_STATE`.
+/// The state of a side with no live height.
 pub const NONE_STATE: &str = "none";
 /// The stance of the cell a kern glyph stands for, `model.KERN_GLYPH_STANCE`. No rune's stance can carry it, since a stance name starts with a letter.
 pub const KERN_GLYPH_STANCE: &str = "#glyph";

@@ -74,7 +74,7 @@ pub const CYCLE_RUN_ENV: &str = "AMS_CYCLE_RUN";
 pub const OUTPUT_COUNTS_ENV: &str = "AMS_OUTPUT_COUNTS";
 /// `output_sink.STAGING_SUFFIX`.
 pub const STAGING_SUFFIX: &str = ".partial";
-/// `cycle_paths.FOLD_CLAIM_NAME`: the claim record's name in the cycle's directory.
+/// The claim record's name in the cycle's directory (`cycle_paths.CYCLE_VAR`).
 pub const FOLD_CLAIM_NAME: &str = "fold-claim.json";
 /// `table.WINDOWS_FORMAT`.
 pub const WINDOWS_FORMAT: &str = "ams-windows/3";
@@ -492,7 +492,7 @@ impl Head {
         std::iter::once(&self.base).chain(&self.segments)
     }
 
-    /// `row_delta.Head.segment_rows_bytes`.
+    /// The rows bytes of the segments together.
     pub fn segment_rows_bytes(&self) -> u64 {
         self.segments
             .iter()

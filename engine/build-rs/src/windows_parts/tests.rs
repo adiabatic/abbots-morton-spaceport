@@ -610,7 +610,7 @@ fn every_sequence_has_its_test() {
     );
 }
 
-/// The constants, the names and the texts are the ones recorded from the Python modules, which the Python readers hold too.
+/// The constants, the names and the texts are the ones in `refusals.json`, recorded from Python modules that wrote these files. The Python readers hold the ones a reader needs; the others, the fold claim's name among them, are the writer's alone.
 #[test]
 fn the_constants_and_the_names_are_the_python_modules() {
     let document = fixture("refusals.json");

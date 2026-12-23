@@ -4,7 +4,7 @@
 //!
 //! A walk can hold a combination of the stylistic sets to the table `every-set` ([`Replay::against_every_set`], [`crate::every_set`]) instead of to a table of its own. The original spec settles its texts with the combination's sets on, and only the lookup in the rules reads a letter under its copy's name, so the derivation that produced the table has no part in what it is held to. Its text set takes a group of letters for each of its sets ([`crate::every_set::text_groups`]) and leaves out the texts a smaller combination answers for.
 //!
-//! The walk is partitioned by last symbol. With no last symbol given, each symbol of the alphabet in turn is a unit: the texts ending in it, lengths 1 through the maximum, in the order a walk narrowed to that symbol walks them. Within a unit each window key is settled once and every later occurrence is a memo lookup, and after each unit the walk releases its memo and its engine's memos, so it holds one unit's memos at a time. A window whose key can recur in a text ending in another symbol stays in a side memo that the unit releases leave alone, so no window is settled twice and a walk's window count is its count of distinct windows. The key alone decides that at the window's first settle ([`crate::walk::Walk::crosses`]): a window crosses units when a boundary in its rights, or four letters there, leave room for another raw token within the maximum length, a superset of the windows that do cross. When the text set sets a ceiling, the walk also clears its memos, the side memo with them, before any text that could exceed it. A window met again after a ceiling release is settled again with the same result, because every memo here is a pure cache and a left label names one left state. A miss costs one engine call in the same process, with no batched round trip and no shaper, which is why walking every text is affordable here and not in Python. The cost still grows with the number of distinct raw windows, which is the alphabet size to the power of the maximum length, so each build walks to the conformance sweep's maximum length (`run_build_exec.REPLAY_MAX_LENGTH`) and deeper walks belong to the periodic sweep. Under the window locality rule, a rune edit needs only the texts naming an edited family or a rune whose records read one, so `run_build` passes those families and the walk skips every other text. A walk can also be narrowed to the texts ending in one alphabet symbol ([`TextSet::last`]), one unit with no unit release, which is how the deep replay (`engine/tools/deep_replay.py`) runs in units of one configuration and one last symbol.
+//! The walk is partitioned by last symbol. With no last symbol given, each symbol of the alphabet in turn is a unit: the texts ending in it, lengths 1 through the maximum, in the order a walk narrowed to that symbol walks them. Within a unit each window key is settled once and every later occurrence is a memo lookup, and after each unit the walk releases its memo and its engine's memos, so it holds one unit's memos at a time. A window whose key can recur in a text ending in another symbol stays in a side memo that the unit releases leave alone, so no window is settled twice and a walk's window count is its count of distinct windows. The key alone decides that at the window's first settle ([`crate::walk::Walk::crosses`]): a window crosses units when a boundary in its rights, or four letters there, leave room for another raw token within the maximum length, a superset of the windows that do cross. When the text set sets a ceiling, the walk also clears its memos, the side memo with them, before any text that could exceed it. A window met again after a ceiling release is settled again with the same result, because every memo here is a pure cache and a left label names one left state. A miss costs one engine call in the same process, with no batched round trip and no shaper, which is why walking every text is affordable here and not in Python. The cost still grows with the number of distinct raw windows, which is the alphabet size to the power of the maximum length, so each build walks to the conformance sweep's maximum length (`run_build_exec.REPLAY_MAX_LENGTH`) and deeper walks belong to the periodic sweep. Under the window locality rule, a rune edit needs only the texts naming an edited family or a rune whose records read one, so the build passes those families and the walk skips every other text. A walk can also be narrowed to the texts ending in one alphabet symbol ([`TextSet::last`]), one unit with no unit release, which is how the deep replay (`engine/tools/deep_replay.py`) runs in units of one configuration and one last symbol.
 
 use std::rc::Rc;
 
@@ -1290,6 +1290,84 @@ mod tests {
             );
         }
         assert_eq!(lone(&["qsPea", "qsTea", "qsPea", "qsIt"]).junction, None);
+    }
+
+    /// Where records tell one kind of boundary from another, the table answers every text as the engine does, and each of the records decides something: the text with the kind it names settles otherwise than the same text with another.
+    #[test]
+    fn boundaries_a_record_tells_apart_settle_apart_in_the_table_as_in_the_engine() {
+        let index = crate::liveness::tests::boundary_kinds_spec();
+        let (rules, _) = folded_with_classes(&index);
+        replay(&index, &rules)
+            .walk_texts(TextSet::all(6))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let first = |text: &[&str], boundary: &str| {
+            let tokens: Vec<RightToken> = text
+                .iter()
+                .map(|name| match *name {
+                    "?" => match boundary {
+                        "space" => crate::types::SPACE,
+                        "zwnj" => ZWNJ,
+                        _ => crate::types::NAMER_DOT,
+                    },
+                    rune => fixtures::letter(&index, rune),
+                })
+                .collect();
+            let mut walk = replay(&index, &rules);
+            walk.walk_text(&tokens, &mut Vec::new(), &mut Report::default())
+                .expect("the fixture's texts settle");
+            let settled = walk.walk.stream()[usize::from(text[0] == "?")].expect("a letter");
+            walk.walk.settled(settled).junction.is_some()
+        };
+        for (text, before_a_dot) in [
+            (&["qsPea", "qsTea", "?"][..], true),
+            (&["qsPea", "qsIt", "?"], true),
+            (&["qsPea", "qsMay", "?"], false),
+            (&["qsPea", "qsMay", "qsMay", "?"], false),
+            (&["qsPea", "qsMay", "qsMay", "qsMay", "?"], false),
+            (&["?", "qsMay", "qsMay", "qsTea"], true),
+        ] {
+            assert_eq!(first(text, "namer-dot"), before_a_dot, "{text:?}");
+            for boundary in ["space", "zwnj"] {
+                let other = first(text, boundary);
+                assert_eq!(other, !before_a_dot, "{text:?} at a {boundary}");
+            }
+        }
+    }
+
+    /// The boundaries before a letter settle apart in the table as in the engine where only a resolve of the next letter tells them apart, by its `left:` or its `word:`.
+    #[test]
+    fn a_next_letter_s_resolve_that_tells_boundaries_apart_builds_and_answers_as_the_engine() {
+        let dot = fixtures::condition(&[("is_token", "\"namer-dot\"")]);
+        let other = fixtures::condition(&[("except_", &fixtures::seq(&[&dot]))]);
+        let word = |position: &str| fixtures::when(&[("word", &fixtures::quote(position))]);
+        for (high, low, on_the_dot) in [
+            (
+                fixtures::when(&[("left", &dot)]),
+                fixtures::when(&[("left", &other)]),
+                "x-height",
+            ),
+            (word("initial"), word("medial"), "baseline"),
+        ] {
+            let index = crate::liveness::tests::follower_resolves_spec(&high, &low);
+            let (rules, _) = folded_with_classes(&index);
+            replay(&index, &rules)
+                .walk_texts(TextSet::all(6))
+                .unwrap_or_else(|error| panic!("{error}"));
+            for boundary in [crate::types::SPACE, crate::types::NAMER_DOT] {
+                let text = [
+                    boundary,
+                    fixtures::letter(&index, "qsPea"),
+                    fixtures::letter(&index, "qsTea"),
+                ];
+                let mut walk = replay(&index, &rules);
+                walk.walk_text(&text, &mut Vec::new(), &mut Report::default())
+                    .expect("the fixture's texts settle");
+                let settled = walk.walk.stream()[1].expect("a letter");
+                let junction = walk.walk.settled(settled).junction.expect("a join");
+                let at_the_dot = boundary == crate::types::NAMER_DOT;
+                assert_eq!(index.resolve(junction) == on_the_dot, at_the_dot, "{high}");
+            }
+        }
     }
 
     /// A class at a deep slot that loses or gains a member is caught, and the error names the window the change misanswers. In `fixtures::deep_classes`' table, the `look3` rule and the `look4` rule over the class of `qsIt` and `qsPea` give `qsTea.full`. Dropping `qsPea` from either class sends the window with `qsPea` at that slot to a later rule that gives `qsTea.half`, and adding `qsTea` to the `look3` rule's class, or `qsMay` to the `look4` rule's, sends a window that settles to `qsTea.half` to the class's rule.

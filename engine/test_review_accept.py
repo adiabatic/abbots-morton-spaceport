@@ -6,6 +6,7 @@ The build is a real table build of the pipeline's mini fixture spec with the fro
 import fcntl
 import functools
 import gzip
+import io
 import json
 import os
 import platform
@@ -16,7 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fontTools.ttLib import TTFont
@@ -34,6 +35,12 @@ SPEC = fixtures.mini_spec()
 STAMP = "2026-11-26T09:00:00Z"
 HUMAN = ["u-1AAAAAAAAAA", "u-1BBBBBBBBBB"]
 READY = ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True)
+
+
+@pytest.fixture(autouse=True)
+def _patient_with_other_workers(monkeypatch):
+    """Let a dry run wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary runs cargo under that lock, and the workers take turns. The test of the short wait sets its own."""
+    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
 @pytest.fixture(scope="module")
@@ -659,22 +666,25 @@ def test_the_apply_waits_for_a_writer_holding_the_store_s_lock_and_says_so(repo,
     held = store_lock(store, quiet=True)
     held.__enter__()
     released: list[float] = []
+    waiting = f"waiting for the verdict store's lock ({lock_path_for(store)}); another writer holds it"
+    said, ended = cast(io.StringIO, sys.stdout), threading.Event()
 
     def release() -> None:
+        # The accept may first wait its turn for the sweep binary, so the lock goes a while after it says that it waits for it, not after a set time.
+        while waiting not in said.getvalue() and not ended.wait(0.05):
+            pass
+        time.sleep(0.5)
         released.append(time.time())
         held.__exit__(None, None, None)
 
-    timer = threading.Timer(1.0, release)
-    timer.start()
+    releasing = threading.Thread(target=release, daemon=True)
+    releasing.start()
     try:
         assert _run(repo, built, apply=True) == 0
     finally:
-        timer.join()
-    out = capsys.readouterr().out
-    assert (
-        out.count(f"waiting for the verdict store's lock ({lock_path_for(store)}); another writer holds it")
-        == 1
-    )
+        ended.set()
+        releasing.join()
+    assert capsys.readouterr().out.count(waiting) == 1
     assert released and store.stat().st_mtime >= released[0] - 0.05
     assert json.loads(store.read_text(encoding="utf-8"))["verdicts"] == []
 
@@ -1521,10 +1531,13 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
 
 # A process that runs `accept.run`'s `--apply` over a checkout `_stopped_checkout` made, with the readiness check, the sweep and the reload stubbed, and stops where its second argument says: in the sweep (`sweep`), or in the reload it sends the open tabs (`tell`), each saying so in the file `driver-at`; or, with `build-read`, it puts a FIFO where a windows head of the build is once the refusals before the section are clear, so the binary waits on it inside its section, before its take installs anything.
 _ACCEPT_DRIVER = """
-import os, sys, time
+import os, signal, sys, time
 from pathlib import Path
 from engine.pipeline import fixtures
 from engine.review import accept, accept_sweep
+
+# A suite in the background of a shell without job control starts this with SIGINT ignored.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 root, stop_at = Path(sys.argv[1]), sys.argv[2]
 tables = root / "build"

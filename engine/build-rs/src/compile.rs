@@ -1,4 +1,4 @@
-//! `ams-build compile`: the font compile, from which every font this repository builds comes. A build compiles Senior inside its glyph chain's process ([`compile_from`], through the chain's `compile` field, [`crate::glyph_chain`]); `engine/pipeline/compile_exec.py` writes a request for Mono and Junior (`build_family.build_mono_and_junior`), for the scratch build and the tests that compile a font of their own, and a kern request for the review app's live kern preview. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), compiles the layout tables from the font's feature file ([`crate::latin_fea`] writes the Latin features and assembles the file, [`crate::layout`] compiles it and dispatches the settlement lookup through [`crate::pack_gsub`]), and writes Regular and, when asked, Bold, both with the one layout. Mono bundles Departure Mono's glyphs and takes its layout tables, remapped to Mono's glyph order ([`crate::departure`]).
+//! `ams-build compile`: the font compile, from which every font this repository builds comes. A build compiles Senior inside its glyph chain's process ([`compile_from`], through the chain's `compile` field, [`crate::glyph_chain`]); `engine/pipeline/compile_exec.py` writes a request for Mono and Junior (`build_family.build_mono_and_junior`), for the tests that compile a font of their own, and a kern request for the review app's live kern preview. It reads the runes' glyph records from its request and the font's non-Quikscript data from the files the request names ([`crate::font_data`]), assembles the glyph order, the cmap, the outlines and the metrics ([`crate::assembly`]), writes `CFF ` ([`crate::cff_write`]) and `head`, `hhea`, `hmtx`, `maxp`, `OS/2`, `name`, `post`, `cmap` and `gasp` ([`crate::font_tables`], whose docs give every field), compiles the layout tables from the font's feature file ([`crate::latin_fea`] writes the Latin features and assembles the file, [`crate::layout`] compiles it and dispatches the settlement lookup through [`crate::pack_gsub`]), and writes Regular and, when asked, Bold, both with the one layout. Mono bundles Departure Mono's glyphs and takes its layout tables, remapped to Mono's glyph order ([`crate::departure`]).
 //!
 //! # The request
 //!
@@ -102,7 +102,7 @@ pub enum FeatureFiles {
 pub enum Quikscript {
     /// None.
     None,
-    /// One text: a hand-written feature code, as the scratch build and the tests that compile a font of their own hand over.
+    /// One text: a hand-written feature code, as the tests that compile a font of their own hand over.
     Text(String),
     /// The rune feature text in the emission's three texts ([`crate::emit`]), `kern` empty when no pair is kerned.
     Rune {
@@ -962,22 +962,15 @@ pub fn run(request_path: &str, timings: &mut Timings) -> Result<Ran, String> {
     let start = Instant::now();
     let input = std::fs::read_to_string(request_path)
         .map_err(|error| format!("{request_path}: {error}"))?;
-    let format = serde_json::from_str::<Value>(&input)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("format")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-    if format.as_deref() == Some(kern_compile::KERN_REQUEST_FORMAT) {
+    let value = serde_json::from_str::<Value>(&input).unwrap_or_default();
+    if value.get("format").and_then(Value::as_str) == Some(kern_compile::KERN_REQUEST_FORMAT) {
         unique_keys(&input).map_err(|error| {
             format!(
                 "not an {} request: {error}",
                 kern_compile::KERN_REQUEST_FORMAT
             )
         })?;
-        return kern_compile::run(&input, timings, start);
+        return kern_compile::run(&value, timings, start);
     }
     let request = parse_request(&input)?;
     let compiled = compile(&request, timings)?;

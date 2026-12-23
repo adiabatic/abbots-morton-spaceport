@@ -245,7 +245,7 @@ def _ink_columns(row: str) -> list[int]:
 
 
 def check_cell_bindings(spec: ResolvedSpec) -> None:
-    """Warns about explicit cells: rows matching no enumerable cell under any feature configuration."""
+    """Warns about explicit cells: rows matching no enumerable cell under any feature configuration. Tests are its users: one holds the live rune files to it, which nothing else checks."""
     for rune_name, rune_obj in spec.runes.items():
         cells = set()
         for cell in enumerate_cells(spec, rune_name, _all_features(spec)):

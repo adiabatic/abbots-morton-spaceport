@@ -19,13 +19,7 @@ from typing import Collection, Literal, Mapping
 
 Height = str  # "baseline" | "x-height" | "y6" | "top" (registry-validated)
 
-NONE_STATE = "none"
-UNJOINED_SUFFIX = "-unjoined"
-
-RIGHT_WINDOW_SLOTS = 4  # right1..rightN, the raw window settlement sees. table.py checks its Window and Rule slot counts against this at import, so raising the chain cap without widening the table fails at import instead of emitting records that read past the window.
-RIGHT_CHAIN_CAP = (
-    RIGHT_WINDOW_SLOTS - 1
-)  # the most then: hops past the immediate right neighbor that the spec loader's lint allows a prefer or a resolve (engine/spec-rs/src/lint.rs, whose SHORT_CHAIN_CAP holds the records the kernel decides from two letters to one hop), counting hops inside except: entries; derived from the window size
+RIGHT_WINDOW_SLOTS = 4  # right1..rightN, the raw window settlement sees. table.py checks its Window and Rule slot counts against this at import, so raising it without widening the table fails at import instead of emitting records that read past the window. The spec loader's lint caps a prefer's and a resolve's `then:` hops one below it (`RIGHT_CHAIN_CAP` in engine/spec-rs/src/lint.rs).
 
 KERNEL_FIELD = (
     "kernel"  # dataclass field metadata key; a field that sets it to False stays out of kernel_io's spec dump
@@ -485,19 +479,6 @@ def locked_glyph_name(raw_name: str) -> str:
     return f"{raw_name}.noentry"
 
 
-MARKER_TAG_SEPARATOR = "@"
-
-
-def marker_tag_name(label: str) -> str | None:
-    """Returns the glyph a marker tag names, or None when `label` is not a tag. A configuration's table names a raw label that another configuration spells differently, which the crate imports from that configuration (`engine/kernel-rs/src/crossconfig.rs`), as a tag: the rune or its locked copy, `MARKER_TAG_SEPARATOR`, then the features that configuration sets for the rune joined by `_`. `qsTea@` names the bare rune, `qsTea@ss03_ss05` the marker copy qsTea.ss03_ss05, and `qsTea.noentry@ss03` that copy's locked copy, qsTea.ss03.noentry."""
-    raw, separator, state = label.partition(MARKER_TAG_SEPARATOR)
-    if not separator:
-        return None
-    rune = raw.removesuffix(".noentry")
-    name = marker_glyph_name(rune, state.split("_") if state else ())
-    return locked_glyph_name(name) if raw != rune else name
-
-
 def raw_rename_map(spec: ResolvedSpec | None, features: frozenset[str]) -> dict[str, str]:
     """Returns the marker renaming for a configuration, the map from raw labels to their marker copies: each rune with marker copies for an active set maps to its marker copy, and its locked copy maps to the marker's locked copy. The marker lookups rename every occurrence of such a rune before settlement runs, so settlement never sees its bare label. Returns an empty map when `spec` is None."""
     renames: dict[str, str] = {}
@@ -551,18 +532,6 @@ def cosmetic_record(spec: ResolvedSpec, cell: CellId, features: Collection[str])
         if record.stance == cell.stance and record.feature in features:
             return record
     return None
-
-
-def cosmetic_renames(
-    spec: ResolvedSpec, features: Collection[str], glyph_names: Mapping[CellId, str]
-) -> dict[str, str]:
-    """Map the name of each cell glyph in `glyph_names` that a cosmetic set in `features` redraws (`cosmetic_record`) to its cosmetic copy's name. The emitted font's cosmetic lookups make exactly these substitutions after settlement, so a configuration's expected stream is its settlement configuration's with these names replaced."""
-    renames: dict[str, str] = {}
-    for cell, name in glyph_names.items():
-        record = cosmetic_record(spec, cell, features)
-        if record is not None:
-            renames[name] = cosmetic_copy_name(name, record.feature)
-    return renames
 
 
 def cosmetic_copies(

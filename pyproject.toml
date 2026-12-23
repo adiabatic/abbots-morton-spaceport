@@ -22,9 +22,6 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-# The default run skips `slow` tests. `make test-engine-slow` runs the engine suite's slow tests.
-markers = ["slow: expensive deep sweeps, excluded from the default test run"]
-addopts = "-m 'not slow'"
 # `test/` holds the Python suite and `site/` the data-expect HTML corpora that the root `conftest.py` collects as shaping tests.
 testpaths = ["test", "site"]
 

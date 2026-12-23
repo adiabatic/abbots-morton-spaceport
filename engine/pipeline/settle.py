@@ -1,10 +1,10 @@
 """The settlement vocabulary: the types a window and its trace are stated in, boundary semantics, the tokenizer from codepoints to tokens, and ligature formation, which runs before settlement. Settlement itself runs in the crate under `engine/kernel-rs`, reached through `engine.pipeline.kernel_exec`. This module does not import `kernel_exec`.
 
-A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbor to the left. A `Candidate` is one option ranked at a position: a stance of the rune there, with its entry and the junction toward the next letter. `RankedCandidate` and `Elimination` are the ranked and eliminated candidates a trace lists, and a `TransitionTrace` is the full result for one position. `kernel_exec` decodes the crate's `settle-cases` results into these types.
+A `RightToken` is one raw lookahead slot. A `LeftContext` is the settled neighbor to the left. A `Candidate` is one option ranked at a position: a stance of the rune there, with its entry and the junction toward the next letter. `RankedCandidate` and `Elimination` are the ranked and eliminated candidates a trace lists, and a `TransitionTrace` is the full result for one position. `kernel_exec` decodes the crate's `settle-cases` results into these types, for the tests.
 
 Space and ZWNJ split runs and determine word position. The namer dot does not split runs. A condition can address it as `is: namer-dot`, and because it has no join surface it breaks adjacency. A boundary position settles to `boundary_settled`, which this module computes without asking the kernel.
 
-`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the late-formation guard (`engine/kernel-rs/src/guard.rs`) over the two raw tokens after the sequence. The guard verdicts come from the crate through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`.
+`form_ligatures` runs before every other stage, the stylistic-set markers included. It matches the modeled ligature runes greedily left to right, longest sequence first, and each match is subject to the late-formation guard (`engine/kernel-rs/src/guard.rs`) over the two raw tokens after the sequence. The guard verdicts come from the crate through `kernel_exec.guard_sweep`, are passed in as an argument, and are read only in `guard_blocks`. The tokenizer and formation serve the texts the tests settle (`kernel_exec.settle_sequences`); what ships reads and forms its texts in the crates (`engine/build-rs/src/text.rs`, `engine/kernel-rs/src/walk.rs`).
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from typing import NamedTuple
 
 from engine.pipeline.model import KERN_GLYPH_STANCE, CellId, Height, Provenance, ResolvedSpec, Settled
 
-BOUNDARY_KINDS = ("edge", "space", "zwnj", "namer-dot")
 BOUNDARY_STANCE = "boundary"
 
 _NO_EXIT_INDEX = 9999
@@ -97,10 +96,6 @@ def boundary_cell(kind: str) -> CellId:
 
 def boundary_settled(kind: str) -> Settled:
     return Settled(cell=boundary_cell(kind), junction=None, extension=0)
-
-
-def is_boundary_settled(settled: Settled) -> bool:
-    return settled.cell.stance == BOUNDARY_STANCE
 
 
 def cell_label(spec: ResolvedSpec, cell: CellId) -> str:

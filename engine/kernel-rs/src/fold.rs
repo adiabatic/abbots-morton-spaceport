@@ -38,7 +38,7 @@ type FoldReporter<'a> = dyn FnMut(&str, Duration) + 'a;
 /// The label for a slot the window does not carry, `table.NA_LABEL`.
 pub const NA_LABEL: &str = "#NA";
 
-/// The lookahead class every boundary-outcome rule carries, `table.BOUNDARY_LOOKAHEAD_CLASS`. Its order is fixed here and is not sorted.
+/// The lookahead class of a boundary-outcome rule, `table.BOUNDARY_LOOKAHEAD_CLASS`. Its order is fixed here and is not sorted. Where the boundaries settle apart, each of their rules carries the glyphs from its front up to the last one it answers ([`crate::rulefold`]), so `uni200C`, the first, is in every one.
 pub const BOUNDARY_LOOKAHEAD_CLASS: [&str; 3] = ["uni200C", "space", "periodcentered"];
 
 /// The ZWNJ's label, one of the three boundaries [`boundary_cells`] reads at a row's left slot and its first right slot.
@@ -74,6 +74,14 @@ pub struct Rule {
     pub joint: bool,
 }
 
+/// The records a rule cites, by pointer. A rule can cite one that did not fire: a stance's exit row whose `toward:` keeps the stance out before some letter is why the letter takes another stance there, and it fires only where it lets a neighbor in.
+fn cited_records(rule: &Rule) -> impl Iterator<Item = &str> {
+    rule.provenance
+        .iter()
+        .flat_map(|note| note.split_whitespace())
+        .filter(|word| word.contains(".yaml:"))
+}
+
 impl Rule {
     /// The five constrained slots in the order a replay tests them.
     fn slots(&self) -> [&Option<Vec<Rc<str>>>; 5] {
@@ -107,6 +115,7 @@ pub struct DecisionTable {
     pub outcomes: Vec<Label>,
     pub rules: Vec<Rule>,
     pub identity_guard_rules: i64,
+    /// The pointers of the records that fired while the table was built ([`crate::engine::Engine::fired`]) and of those its rules cite.
     pub cited_provenance: Vec<String>,
     pub deep_classes: Vec<(String, Vec<String>)>,
     pub cells: Vec<CellId>,
@@ -114,7 +123,7 @@ pub struct DecisionTable {
     pub certificates: Vec<Vec<String>>,
     /// The windows the table imported from other configurations ([`crate::crossconfig`]), in key order, each as its six labels, its outcome, and the token of the configuration it is live in. The windows head carries them.
     pub imports: Vec<[String; 8]>,
-    /// The build's configurations in [`Spellings::rank`] order and each rule's [`crate::crossconfig::bucket`] in rule order: where the exchange expects the emitter to ship the rules, which the windows head carries for `emit_gsub._fold_rules` to check. Both are empty for a fold outside a table build.
+    /// The build's configurations in [`Spellings::rank`] order and each rule's [`crate::crossconfig::bucket`] in rule order: where the exchange expects the emitter to ship the rules, which the windows head carries for the emission to check (`fold` in engine/build-rs/src/emit_gsub.rs). Both are empty for a fold outside a table build.
     pub fold_order: Vec<String>,
     pub buckets: Vec<u8>,
     /// The cells that settle immediately before a ZWNJ and the cells that settle immediately after one, each sorted ([`boundary_cells`]). No join row crosses a boundary, so these are the only record of the pairs a ZWNJ separates, which the kern stage (`engine/pipeline/kern.py`) reads from the windows head as breaks.
@@ -912,22 +921,20 @@ fn fold_input(
     slice: LabelRows<'_>,
 ) -> Result<RuleFold, String> {
     let rune = input_glyph.split('.').next().unwrap_or(input_glyph);
-    if !index
-        .sym_of(rune)
-        .is_some_and(|name| index.is_modeled(name))
-    {
+    let Some(name) = index.sym_of(rune).filter(|name| index.is_modeled(*name)) else {
         return Err(format!(
             "{input_glyph}: the spec models no rune {}",
             python_repr(rune)
         ));
-    }
+    };
+    let told_apart = || index.tells_left_boundaries_apart(name);
     let imported = imports.for_input(input_glyph);
     if imported.is_empty() {
-        rules_for_input(input_glyph, &slice)
+        rules_for_input(input_glyph, &slice, told_apart)
     } else {
         let order = MergedRows::order(&slice, imported);
         let merged = MergedRows::new(slice, imported, &order);
-        rules_for_input(input_glyph, &merged)
+        rules_for_input(input_glyph, &merged, told_apart)
     }
 }
 
@@ -1384,6 +1391,15 @@ impl Parked {
         let buckets = crossing.map_or_else(Vec::new, |(spellings, own)| {
             crate::crossconfig::rule_buckets(spellings, own, &rules)
         });
+        let mut cited_provenance = product.cited_provenance;
+        let mut cited: HashSet<&str> = cited_provenance.iter().map(String::as_str).collect();
+        let unfired: Vec<String> = rules
+            .iter()
+            .flat_map(cited_records)
+            .filter(|record| cited.insert(record))
+            .map(str::to_owned)
+            .collect();
+        cited_provenance.extend(unfired);
         let decision = DecisionTable {
             config: product.config,
             transitions: Transitions(Held::Parked(class_rows)),
@@ -1391,7 +1407,7 @@ impl Parked {
             outcomes: product.outcomes,
             rules,
             identity_guard_rules: identity_guards,
-            cited_provenance: product.cited_provenance,
+            cited_provenance,
             deep_classes: product.deep_classes,
             cells: product.cells,
             certificates,
@@ -2482,7 +2498,7 @@ fn assert_reachable_cells(
 ///
 /// The reduced replay checks the same statement as the whole-table replay, for two reasons. A committed block's rules carry the whole block in `backtrack`, so every member of the block matches the same slots as the representative and its rows first-match the same rule. Replaying one member therefore decides the block. And every rule reachable only from a boundary left (the default block's rules, which carry no backtrack) is replayed against every member of the boundary block, which the reduction keeps whole. So a rule unreachable under the reduction is unreachable over the whole table too. `engine/test_table.py`'s `replay` checks both claims on the mini fixture with its own first-match-wins implementation.
 ///
-/// The fold runs this replay under the reduction (through [`first_match_rows`]), so `build-tables` fails on an unreachable rule as it folds, and a Python caller sees a `KernelRunError`.
+/// The fold runs this replay under the reduction (through [`first_match_rows`]), so `build-tables` fails on an unreachable rule as it folds, and the build with it.
 pub fn assert_outcome_partition(
     rows: &LabelRows<'_>,
     rules: &[Rule],
@@ -3212,6 +3228,62 @@ mod tests {
         assert!(!folded.decision.cited_provenance.is_empty());
     }
 
+    /// A stance whose one exit goes `toward:` a letter outside the alphabet loses to the next stance, and the rule that says so cites the exit's row. The row never fires, and the table lists it among the records cited all the same.
+    #[test]
+    fn a_record_only_a_rule_cites_is_among_the_records_cited() {
+        let row = |overrides: &[(&str, &str)]| {
+            fixtures::map(&[("baseline", &fixtures::row("baseline", overrides))])
+        };
+        let toward = fixtures::condition(&[("family", &fixtures::names(&["qsOoze"]))]);
+        let scoped = row(&[
+            ("scope", &fixtures::seq(&[&toward])),
+            ("provenance", r#"["qsPea.yaml","exits.baseline"]"#),
+        ]);
+        let stance = |name: &str, side: &str, rows: &str| {
+            fixtures::stance(name, &[("surface", &fixtures::surface(&[(side, rows)]))])
+        };
+        let pea = fixtures::rune(
+            "qsPea",
+            &[(
+                "stances",
+                &fixtures::map(&[
+                    ("scoped", &stance("scoped", "exits", &scoped)),
+                    ("free", &stance("free", "exits", &row(&[]))),
+                ]),
+            )],
+        );
+        let tea = fixtures::rune(
+            "qsTea",
+            &[(
+                "stances",
+                &fixtures::map(&[("plain", &stance("plain", "entries", &row(&[])))]),
+            )],
+        );
+        let index = fixtures::index_of(&fixtures::dump(
+            &fixtures::map(&[("qsPea", &pea), ("qsTea", &tea)]),
+            &fixtures::four_family_registry(),
+        ));
+        let product =
+            enumerate_transitions(&index, &[], DEFAULT_MODES).expect("the fixpoint closes");
+        let record = "qsPea.yaml:exits.baseline".to_owned();
+        assert!(
+            !product.cited_provenance.contains(&record),
+            "it never fires"
+        );
+        let decision = fold_product(&index, product).expect("and folds").decision;
+        assert!(
+            decision
+                .rules
+                .iter()
+                .any(|rule| rule.provenance.contains(&record))
+        );
+        let named = decision
+            .cited_provenance
+            .iter()
+            .filter(|cited| **cited == record);
+        assert_eq!(named.count(), 1);
+    }
+
     /// The ordered rules predict every row under the whole-table replay, which the fixture is small enough to afford, and under the reduced replay the build runs.
     #[test]
     fn every_enumerated_row_is_what_the_ordered_rules_predict() {
@@ -3683,7 +3755,28 @@ mod tests {
 
     impl Bench {
         fn new() -> Self {
-            let index = fixtures::mini();
+            Self::over(fixtures::mini())
+        }
+
+        /// The bench over the same letters, where `qsPea` has a record that tells one kind of boundary on its left from another.
+        fn telling_boundaries_apart() -> Self {
+            let record = fixtures::record(&[
+                ("kind", "\"prefer\""),
+                ("mode", "\"absolute\""),
+                ("cell", &fixtures::map(&[("exit", "\"none\"")])),
+                ("when", &fixtures::when(&[("word", "\"initial\"")])),
+            ]);
+            let dump = fixtures::mini_dump();
+            let index = fixtures::index_of(&dump.replacen(
+                "\"prefer\":[]",
+                &format!("\"prefer\":[{record}]"),
+                1,
+            ));
+            assert!(index.tells_left_boundaries_apart(fixtures::sym(&index, "qsPea")));
+            Self::over(index)
+        }
+
+        fn over(index: SpecIndex) -> Self {
             let cell = CellId {
                 rune: fixtures::sym(&index, "qsPea"),
                 stance: fixtures::sym(&index, "half"),
@@ -4407,9 +4500,9 @@ mod tests {
         assert!(error.contains("'qsTea', 'full'"), "{error}");
     }
 
-    /// The rule fold's first error: two boundary lefts that settle differently would need two default rule groups, and with no backtrack to tell them apart the second group could never match.
+    /// The rule fold's first error: a ZWNJ left beside the other boundary lefts, settling apart from one of them. The input after a ZWNJ is its lock output, a label of its own, so no enumeration holds the two together, and every boundary class of a backtrack names the ZWNJ.
     #[test]
-    fn boundary_lefts_that_settle_differently_are_refused() {
+    fn a_zwnj_left_that_settles_apart_from_another_boundary_is_refused() {
         let bench = Bench::new();
         let product = bench.product(
             vec![
@@ -4419,7 +4512,7 @@ mod tests {
                     false,
                 ),
                 bench.row(
-                    ["qsIt", "space", "qsMay", "#NA", "#NA", "#NA", "qsIt.y"],
+                    ["qsIt", "uni200C", "qsMay", "#NA", "#NA", "#NA", "qsIt.y"],
                     0,
                     false,
                 ),
@@ -4429,8 +4522,242 @@ mod tests {
         let error = fold_product(&bench.index, product).expect_err("two default blocks");
         assert_eq!(
             error,
-            "qsIt: boundary left contexts split across outcome blocks: [('#EDGE',), ('space',)]"
+            "qsIt: boundary left contexts split across outcome blocks: [('#EDGE',), ('uni200C',)] — a letter after a ZWNJ has a label of its own, so the fault is in the crate's listing of the rows, not in the rune files"
         );
+    }
+
+    /// The rows of `qsPea` after `left` that carry `before` and then a boundary: one for each of `at`, a boundary's label and its outcome.
+    fn boundary_rows(
+        bench: &Bench,
+        left: &str,
+        before: &[&str],
+        at: &[(&str, &str)],
+    ) -> Vec<TransitionRow> {
+        at.iter()
+            .map(|(boundary, outcome)| {
+                let mut labels = ["qsPea", left, "#NA", "#NA", "#NA", "#NA", outcome];
+                labels[2..2 + before.len()].copy_from_slice(before);
+                labels[2 + before.len()] = boundary;
+                bench.row(labels, 0, false)
+            })
+            .collect()
+    }
+
+    /// Boundaries that settle apart in one lookahead slot, at each of the four: a rule for each run of boundary glyphs with one outcome, each class naming the glyphs before the run too, and a fallback for the edge of the text where a row reaches it. An identity outcome keeps its rule where a rule behind it would answer its glyph and has none where nothing would. [`fold_product`]'s replay holds every rule to every row.
+    #[test]
+    fn boundaries_that_settle_apart_in_a_slot_have_a_rule_each() {
+        let bench = Bench::new();
+        let class = |end: usize| BOUNDARY_LOOKAHEAD_CLASS[..end].to_vec();
+        type Case<'a> = (
+            &'a [(&'a str, &'a str)],
+            Vec<(Option<Vec<&'a str>>, &'a str)>,
+        );
+        let cases: [Case<'_>; 6] = [
+            (
+                &[
+                    ("#EDGE", "a"),
+                    ("space", "a"),
+                    ("uni200C", "a"),
+                    ("periodcentered", "b"),
+                ],
+                vec![(Some(class(2)), "a"), (Some(class(3)), "b"), (None, "a")],
+            ),
+            (
+                &[
+                    ("#EDGE", "a"),
+                    ("space", "b"),
+                    ("uni200C", "c"),
+                    ("periodcentered", "a"),
+                ],
+                vec![
+                    (Some(class(1)), "c"),
+                    (Some(class(2)), "b"),
+                    (Some(class(3)), "a"),
+                    (None, "a"),
+                ],
+            ),
+            (
+                &[
+                    ("#EDGE", "qsPea"),
+                    ("space", "qsPea"),
+                    ("uni200C", "qsPea"),
+                    ("periodcentered", "b"),
+                ],
+                vec![(Some(class(2)), "qsPea"), (Some(class(3)), "b")],
+            ),
+            (
+                &[
+                    ("#EDGE", "a"),
+                    ("space", "a"),
+                    ("uni200C", "a"),
+                    ("periodcentered", "qsPea"),
+                ],
+                vec![
+                    (Some(class(2)), "a"),
+                    (Some(class(3)), "qsPea"),
+                    (None, "a"),
+                ],
+            ),
+            (&[("periodcentered", "b")], vec![(Some(class(3)), "b")]),
+            (
+                &[("#EDGE", "a"), ("space", "a"), ("uni200C", "a")],
+                vec![(Some(class(3)), "a"), (None, "a")],
+            ),
+        ];
+        for depth in 0..4 {
+            let before = &["a", "b", "c"][..depth];
+            for (at, wanted) in &cases {
+                let mut rows = boundary_rows(&bench, "qsMay.x", before, at);
+                let mut letter = ["qsPea", "qsMay.x", "#NA", "#NA", "#NA", "#NA", "n"];
+                letter[2..2 + depth].copy_from_slice(before);
+                letter[2 + depth] = "d";
+                rows.push(bench.row(letter, 0, false));
+                rows.push(bench.row(
+                    ["qsPea", "#EDGE", "z", "#NA", "#NA", "#NA", "far"],
+                    0,
+                    false,
+                ));
+                let folded = fold_product(&bench.index, bench.product(rows, Vec::new()))
+                    .unwrap_or_else(|error| panic!("slot {depth}, {at:?}: {error}"));
+                let got: Vec<(Option<Vec<&str>>, &str)> = folded
+                    .decision
+                    .rules
+                    .iter()
+                    .filter(|rule| rule.backtrack.is_some())
+                    .map(|rule| {
+                        let slot = rule.slots()[depth + 1].as_ref();
+                        let slot = slot.map(|class| class.iter().map(|label| &**label).collect());
+                        (slot, &*rule.outcome)
+                    })
+                    .filter(|(slot, _)| slot.as_deref() != Some(&["d"][..]))
+                    .collect();
+                assert_eq!(&got, wanted, "slot {depth}, {at:?}");
+            }
+        }
+    }
+
+    /// The rows of `qsPea` after one boundary: to `qsPea.e` at the end of the text and before a boundary glyph, and before `a` to `outcome`, whatever follows, or before `a` and each of `then` to its outcome.
+    fn after_a_boundary(
+        bench: &Bench,
+        left: &str,
+        outcome: &str,
+        then: &[(&str, &str)],
+    ) -> Vec<TransitionRow> {
+        let edge = ["qsPea", left, "#EDGE", "#NA", "#NA", "#NA", "qsPea.e"];
+        let mut rows = vec![bench.row(edge, 0, false)];
+        rows.extend(bench.edge_kin(edge));
+        if then.is_empty() {
+            rows.push(bench.row(["qsPea", left, "a", "#NA", "#NA", "#NA", outcome], 0, false));
+        }
+        for (right2, outcome) in then {
+            rows.push(bench.row(
+                ["qsPea", left, "a", right2, "#NA", "#NA", outcome],
+                0,
+                false,
+            ));
+        }
+        rows
+    }
+
+    /// A boundary left that settles apart from the edge of the text has rules of its own, whose backtrack names it and the ZWNJ, and the rules without a backtrack stay the edge's.
+    #[test]
+    fn a_boundary_left_that_settles_apart_from_the_edge_is_a_committed_block() {
+        let bench = Bench::telling_boundaries_apart();
+        let mut rows = after_a_boundary(&bench, "#EDGE", "qsPea.n", &[]);
+        rows.extend(after_a_boundary(&bench, "space", "qsPea.n", &[]));
+        rows.extend(after_a_boundary(&bench, "periodcentered", "qsPea.d", &[]));
+        let folded = fold_product(&bench.index, bench.product(rows, Vec::new()))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let answers = |left: &str| {
+            let by_input = rules_by_input(&folded.decision.rules);
+            let at = first_match(&by_input, ["qsPea", left, "a", "#NA", "#NA", "#NA"])
+                .expect("a rule answers it");
+            let rule = &folded.decision.rules[at];
+            let backtrack = rule.backtrack.as_ref().map(|class| class.join(" "));
+            (rule.outcome.to_string(), backtrack)
+        };
+        assert_eq!(answers("#EDGE"), ("qsPea.n".to_owned(), None));
+        assert_eq!(answers("space"), ("qsPea.n".to_owned(), None));
+        let dot = Some("periodcentered uni200C".to_owned());
+        assert_eq!(answers("periodcentered"), ("qsPea.d".to_owned(), dot));
+    }
+
+    /// A product that has lost the rows of one letter after one kind of boundary and before one first right is refused where no record tells the boundaries on the letter's left apart, though its records may tell those on its right apart, and the words lay the fault on the crate. A letter with such a record has rows that may part, so this check passes over its loss.
+    #[test]
+    fn rows_lost_after_one_kind_of_boundary_are_refused_where_no_record_tells_them_apart() {
+        let cause = "no record tells one kind of boundary on the letter's left from another, so the fault is in the crate's listing of the rows, not in the rune files";
+        for (index, telling) in [
+            (fixtures::mini(), &[][..]),
+            (
+                crate::liveness::tests::boundary_kinds_spec(),
+                &["qsMay", "qsIt"][..],
+            ),
+        ] {
+            let whole = enumerate_transitions(&index, &[], DEFAULT_MODES).expect("it closes");
+            fold_product(&index, whole.clone()).expect("the whole product folds");
+            let mut windows: Vec<[Label; 3]> = whole
+                .transitions
+                .iter()
+                .map(|row| [row.input_glyph, row.left, row.right1])
+                .filter(|window| {
+                    ["space", "periodcentered"].contains(&&**whole.labels.text(window[1]))
+                })
+                .collect();
+            windows.dedup();
+            for window in &windows {
+                let mut lost = whole.clone();
+                lost.transitions
+                    .retain(|row| [row.input_glyph, row.left, row.right1] != *window);
+                let refused = fold_product(&index, lost).err().unwrap_or_default();
+                let texts = window.map(|label| whole.labels.text(label).to_string());
+                assert_eq!(
+                    refused.ends_with(cause),
+                    !telling.contains(&&*texts[0]),
+                    "{texts:?}: {refused}"
+                );
+            }
+            let letters: HashSet<Label> = windows.iter().map(|window| window[0]).collect();
+            assert_eq!(letters.len(), 4, "every letter lost a row");
+        }
+    }
+
+    /// Where the boundaries settle apart in the first slot, each boundary rule's joint flag is its own row's, and the fallback's is the edge's.
+    #[test]
+    fn a_first_slot_boundary_rule_takes_the_joint_flag_of_its_row() {
+        let bench = Bench::new();
+        for (edge_joint, dot_joint) in [(false, true), (true, false)] {
+            let at = [
+                ("#EDGE", "a"),
+                ("space", "a"),
+                ("uni200C", "a"),
+                ("periodcentered", "b"),
+            ];
+            let mut rows = boundary_rows(&bench, "qsMay.x", &[], &at);
+            for (row, (label, _)) in rows.iter_mut().zip(at) {
+                row.joint = match label {
+                    "periodcentered" => dot_joint,
+                    _ => edge_joint,
+                };
+            }
+            rows.push(bench.row(
+                ["qsPea", "#EDGE", "z", "#NA", "#NA", "#NA", "far"],
+                0,
+                false,
+            ));
+            let folded = fold_product(&bench.index, bench.product(rows, Vec::new()))
+                .unwrap_or_else(|error| panic!("{error}"));
+            let got: Vec<(&str, bool)> = folded
+                .decision
+                .rules
+                .iter()
+                .filter(|rule| rule.backtrack.is_some())
+                .map(|rule| (&*rule.outcome, rule.joint))
+                .collect();
+            assert_eq!(
+                got,
+                [("a", edge_joint), ("b", dot_joint), ("a", edge_joint)]
+            );
+        }
     }
 
     /// The rule fold's second error, for a boundary block with no slot-dropped row: there is no `(r1, #NA, #NA, #NA)` row to sample, so the disagreeing set is empty and the message writes it as Python's `set()`.
@@ -4879,7 +5206,7 @@ mod tests {
         );
     }
 
-    /// A lock output's rows have the ZWNJ as their only left, so its rules are the default block alone and none carries a backtrack. `emit_gsub._assert_no_match_across_zwnj` requires that of every lock output, since a backtrack class there would be tried on the glyph before the ZWNJ.
+    /// A lock output's rows have the ZWNJ as their only left, so its rules are the default block alone and none carries a backtrack. The emission (`assert_invariants` in engine/build-rs/src/emit_gsub.rs) requires that of every lock output, since a backtrack class there would be tried on the glyph before the ZWNJ.
     #[test]
     fn a_lock_output_s_rules_carry_no_backtrack() {
         let bench = Bench::new();
@@ -5274,6 +5601,39 @@ mod tests {
         );
     }
 
+    /// A window after a namer dot crosses to another configuration where neither has one like it after the edge of the text or a space, since there `qsPea` reads no further than `a`.
+    #[test]
+    fn a_window_after_one_kind_of_boundary_crosses_alone() {
+        let bench = Bench::telling_boundaries_apart();
+        let spellings = default_and_ss03(&bench.index);
+        let rows = |dot: &[(&str, &str)]| {
+            let mut rows = after_a_boundary(&bench, "#EDGE", "qsPea.n", &[]);
+            rows.extend(after_a_boundary(&bench, "space", "qsPea.n", &[]));
+            rows.extend(after_a_boundary(&bench, "periodcentered", "", dot));
+            bench.product(rows, Vec::new())
+        };
+        let mut ss03 = rows(&[("b", "qsPea.x"), ("c", "qsPea.y")]);
+        ss03.config = "ss03".to_owned();
+        let held = exchange(
+            &bench.index,
+            &spellings,
+            vec![rows(&[("b", "qsPea.x")]), ss03],
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let window = ["qsPea", "periodcentered", "a", "c", "#NA", "#NA"];
+        let imported: Vec<[&str; 6]> = held[0]
+            .imports
+            .rows()
+            .iter()
+            .map(ImportedRow::key_text)
+            .collect();
+        assert_eq!(imported, [window]);
+        let rules = held[0].rules();
+        assert_overlaps_keep_their_order(&rules);
+        let fired = first_match(&rules_by_input(&rules), window).expect("answered");
+        assert_eq!(&*rules[fired].outcome, "qsPea.y");
+    }
+
     /// `default`'s and `ss03`'s products for [`a_rule_folded_from_imported_windows_takes_another_configuration_s_key_only_with_its_outcome`], every left a boundary. `default` settles `qsPea` after `b qsMay` by the slot after it, to `qsPea.n` before `x` and to `qsPea.m` before `y` or the run edge, and to `qsPea.m` after `b c`. `ss03`, where `qsMay` is its own marker copy, settles `qsPea` to `qsPea.m` after `b` or its copy, whatever follows.
     fn colliding_key_products(bench: &Bench) -> Vec<FixpointProduct> {
         let mut default_rows = bench.boundary_block("qsPea", "z", "qsPea.z");
@@ -5477,19 +5837,24 @@ mod tests {
         assert!(error.contains("'z'"), "{error}");
     }
 
-    /// `ss03` leaves a slot open that `default` carries, after a left that is a committed block in `ss03`, whose rules ship first, and in `default`'s default block. The windows there that `default` settles otherwise all carry its own glyph for `qsMay`, which `ss03` never spells, at the open slot or one past it. One lookup serves both: `ss03` takes each window in and answers it with a rule that names the glyph, whatever letter comes before it, and its fallback answers its own row, with no rule for the boundaries, which that row stands for.
+    /// `ss03` leaves a slot open that `default` carries, after a left that is a committed block in `ss03`, whose rules ship first, and in `default`'s default block. The windows there that `default` settles otherwise all carry its own glyph for `qsMay`, which `ss03` never spells, at the open slot or one past it, and the slot left open is the second or the third. One lookup serves both: `ss03` takes each window in and answers it with a rule that names the glyph, whatever letter comes before it, and its fallback answers its own row, with no rule for the boundaries, which that row stands for.
     #[test]
     fn an_open_slot_and_a_glyph_its_configuration_never_spells_share_one_lookup() {
-        fn deep<'l>(left: &'l str, past: &[&'l str], outcome: &'l str) -> [&'l str; 7] {
-            let slot = |at: usize| past.get(at).copied().unwrap_or("#NA");
-            ["qsPea", left, "a", "b", slot(0), slot(1), outcome]
-        }
-        for before in [&[][..], &["a"][..]] {
+        for (carried, before) in [
+            (&["a", "b"][..], &[][..]),
+            (&["a", "b"], &["a"]),
+            (&["a"], &["a"]),
+        ] {
+            let deep = |left: &'static str, past: &[&'static str], outcome: &'static str| {
+                let rights = [carried, past].concat();
+                let slot = |at: usize| rights.get(at).copied().unwrap_or("#NA");
+                ["qsPea", left, slot(0), slot(1), slot(2), slot(3), outcome]
+            };
             let bench = Bench::new();
             let spellings = default_and_ss03(&bench.index);
             let mut default_rows = bench.boundary_block("qsPea", "c", "qsPea.n");
             for left in ["#EDGE", "space", "periodcentered", "uni200C", "qsTea.y"] {
-                let mut add = |past: &[&str], outcome: &str| {
+                let mut add = |past: &[&'static str], outcome: &'static str| {
                     let labels = deep(left, past, outcome);
                     if past.last() == Some(&"#EDGE") {
                         default_rows.extend(bench.edge_kin(labels));
@@ -5534,14 +5899,9 @@ mod tests {
                 .map(|rule| (rule_shape(rule), &*rule.outcome))
                 .collect();
             let shape = |past: &[&'static str]| {
-                let slot = |at: usize| past.get(at).map(|label| vec![*label]);
-                [
-                    Some(vec!["qsTea.y"]),
-                    Some(vec!["a"]),
-                    Some(vec!["b"]),
-                    slot(0),
-                    slot(1),
-                ]
+                let rights = [carried, past].concat();
+                let slot = |at: usize| rights.get(at).map(|label| vec![*label]);
+                [Some(vec!["qsTea.y"]), slot(0), slot(1), slot(2), slot(3)]
             };
             assert_eq!(
                 committed,
@@ -5633,7 +5993,7 @@ mod tests {
         );
     }
 
-    /// Asserts the fact the shipped order rests on, over one table's rules: when an earlier rule and a later rule of one input both match some window, the emitter's sort (`emit_gsub._ordered_settle_rules`, [`crate::crossconfig::bucket`]) never moves the later one ahead. A backtrack-free rule never precedes a backtrack rule it overlaps, and between two rules of one status every lookahead slot the later one constrains, the earlier one constrains with the same class. So whatever labels count as marker copies, the later rule's bucket is never earlier.
+    /// Asserts the fact the shipped order rests on, over one table's rules: when an earlier rule and a later rule of one input both match some window, the emitter's sort (`shipped_order` in engine/build-rs/src/emit_gsub.rs, [`crate::crossconfig::bucket`]) never moves the later one ahead. A backtrack-free rule never precedes a backtrack rule it overlaps, and between two rules of one status every lookahead slot the later one constrains, the earlier one constrains with the same class. So whatever labels count as marker copies, the later rule's bucket is never earlier.
     fn assert_overlaps_keep_their_order(rules: &[Rule]) -> usize {
         let overlap = |one: &Rule, other: &Rule| {
             one.slots()
@@ -5773,7 +6133,7 @@ mod tests {
         );
     }
 
-    /// The rows of each configuration that the settlement lookup of a font of the configurations' tables alone answers otherwise than the configuration's table: every configuration's rules in canonical labels ([`SharedRules`]), kept at their first occurrence in [`Spellings::rank`] order and table order and stably sorted by [`crate::crossconfig::bucket`], as `emit_gsub._fold_rules` and `_ordered_settle_rules` ship them, then first-matched against every own row of every configuration in canonical labels. A key two configurations ship with two outcomes, which `_fold_rules` refuses, is a miss too.
+    /// The rows of each configuration that the settlement lookup of a font of the configurations' tables alone answers otherwise than the configuration's table: every configuration's rules in canonical labels ([`SharedRules`]), kept at their first occurrence in [`Spellings::rank`] order and table order and stably sorted by [`crate::crossconfig::bucket`], as the emission ships them (`fold` and `shipped_order` in engine/build-rs/src/emit_gsub.rs), then first-matched against every own row of every configuration in canonical labels. A key two configurations ship with two outcomes, which the emission refuses, is a miss too.
     fn shipped_misses(
         spellings: &Spellings,
         configs: &[(LabelRows<'_>, Vec<Rule>)],

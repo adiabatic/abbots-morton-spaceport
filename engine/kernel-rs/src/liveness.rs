@@ -2022,6 +2022,111 @@ pub(crate) mod tests {
         ])
     }
 
+    /// A spec whose records tell one kind of boundary from another, on each side and at each right slot a record reads. `qsPea` prefers no exit before one, two or three `qsMay` with a namer dot after them, nor before `qsTea` with anything but a namer dot after it, so the namer dot is all that ever follows a `qsTea` it joined. `qsMay` prefers no exit at the start of a word and `qsIt` no entry at the end of one.
+    pub(crate) fn boundary_kinds_spec() -> SpecIndex {
+        let dot = fixtures::condition(&[("is_token", "\"namer-dot\"")]);
+        let after = |family: &str, then: &str| {
+            fixtures::condition(&[("family", &fixtures::names(&[family])), ("then", then)])
+        };
+        let none = |rune: &str, position: usize, side: &str, when: &[(&str, &str)]| {
+            prefer(
+                rune,
+                position,
+                &[
+                    ("mode", "\"absolute\""),
+                    ("cell", &fixtures::map(&[(side, "\"none\"")])),
+                    ("when", &fixtures::when(when)),
+                ],
+            )
+        };
+        let may = after("qsMay", &dot);
+        let two = after("qsMay", &may);
+        let three = after("qsMay", &two);
+        let tea = after(
+            "qsTea",
+            &fixtures::condition(&[("except_", &fixtures::seq(&[&dot]))]),
+        );
+        let high = object(&[safe("x-height")]);
+        let policy = |records: &[&str]| fixtures::policy(&[("prefer", &fixtures::seq(records))]);
+        spec_of(&[
+            letter(
+                "qsPea",
+                &[stance("stroke", &surface("{}", &high, &[]))],
+                &policy(&[
+                    &none("qsPea", 0, "exit", &[("right", &tea)]),
+                    &none("qsPea", 1, "exit", &[("right", &may)]),
+                    &none("qsPea", 2, "exit", &[("right", &two)]),
+                    &none("qsPea", 3, "exit", &[("right", &three)]),
+                ]),
+            ),
+            letter(
+                "qsTea",
+                &[stance("hook", &surface(&high, "{}", &[]))],
+                &plain_policy(),
+            ),
+            letter(
+                "qsMay",
+                &[stance("plain", &surface(&high, &high, &[]))],
+                &policy(&[&none("qsMay", 0, "exit", &[("word", "\"initial\"")])]),
+            ),
+            letter(
+                "qsIt",
+                &[stance("solo", &surface(&high, "{}", &[]))],
+                &policy(&[&none("qsIt", 0, "entry", &[("word", "\"final\"")])]),
+            ),
+        ])
+    }
+
+    /// A spec whose resolves part a letter's outcomes by the boundary before it though none of the letter's own records reads one. `qsPea` prefers its baseline exit before `qsTea`, and `qsTea` its x-height entry after `qsPea`. `qsTea` holds the two resolves against `qsPea`'s prefer: under `high` the join is at the x-height, under `low` at the baseline.
+    pub(crate) fn follower_resolves_spec(high: &str, low: &str) -> SpecIndex {
+        let both = object(&[safe("baseline"), safe("x-height")]);
+        let side = |side: &str, height: &str| fixtures::map(&[(side, &fixtures::quote(height))]);
+        let beside = |side: &str, family: &str| {
+            let family = fixtures::condition(&[("family", &fixtures::names(&[family]))]);
+            fixtures::when(&[(side, &family)])
+        };
+        let wants = |rune: &str, cell: &str, when: &str| {
+            let fields = [
+                ("mode", "\"absolute\""),
+                ("id", "\"wants\""),
+                ("cell", cell),
+                ("when", when),
+            ];
+            fixtures::seq(&[&prefer(rune, 0, &fields)])
+        };
+        let resolve = |when: &str, height: &str| {
+            fixtures::record(&[
+                ("kind", "\"resolve\""),
+                ("against", r#"["qsPea","wants"]"#),
+                ("when", when),
+                ("pick", &side("exit", height)),
+            ])
+        };
+        let first = wants(
+            "qsPea",
+            &side("exit", "baseline"),
+            &beside("right", "qsTea"),
+        );
+        let second = wants(
+            "qsTea",
+            &side("entry", "x-height"),
+            &beside("left", "qsPea"),
+        );
+        let resolves = fixtures::seq(&[&resolve(high, "x-height"), &resolve(low, "baseline")]);
+        spec_of(&[
+            letter(
+                "qsPea",
+                &[stance("stroke", &surface("{}", &both, &[]))],
+                &fixtures::policy(&[("prefer", &first)]),
+            ),
+            letter(
+                "qsTea",
+                &[stance("hook", &surface(&both, "{}", &[]))],
+                &fixtures::policy(&[("prefer", &second), ("resolve", &resolves)]),
+            ),
+        ])
+    }
+
     /// A window outside every chain's deep-slot rune set, opened by the prospect branch alone: `qsPea`'s two exits tie where the third token makes `qsTea` give up its onward join, and the input letter's prefer then decides differently.
     #[test]
     fn a_chain_dead_context_opens_on_the_prospect_branch() {

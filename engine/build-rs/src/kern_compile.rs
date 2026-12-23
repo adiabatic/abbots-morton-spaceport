@@ -1,4 +1,4 @@
-//! The kern recompile: a font of this build, with its rune kern lookups replaced by those a new rune kern text compiles to and every other table as its bytes stand, for a caller whose edit moved only runes' `kern:` blocks: the review app's kerning view, which shows an edit before a build makes it (a `--kern-only` build compiles whole). It is a request of `ams-build compile` ([`KERN_REQUEST_FORMAT`], the docs of [`crate::compile`] give the rest) and a library entry, [`recompile`], for a caller that holds the fonts and the text in its own process.
+//! The kern recompile: a font of this build, with its rune kern lookups replaced by those a new rune kern text compiles to, or a new resolution of the kern records, and every other table as its bytes stand, for a caller whose edit moved only runes' `kern:` blocks: the review app's kerning view, which shows an edit before a build makes it (a `--kern-only` build compiles whole). It is a request of `ams-build compile` ([`KERN_REQUEST_FORMAT`], the docs of [`crate::compile`] give the rest) and a library entry, [`recompile`], for a caller that holds the fonts and the text in its own process.
 //!
 //! # What it keeps and what it compiles
 //!
@@ -8,8 +8,9 @@
 //!
 //! # The request
 //!
-//! One JSON object, holding exactly these fields: `format` ([`KERN_REQUEST_FORMAT`]); `fonts`, `{"regular": {"source", "output"}, "bold": {"source", "output"} or null}`, each a font this crate compiled and the path to write its recompile at (the same path rewrites it); and `kern`, the path of the new rune kern text ([`crate::emit`]'s `kern`), or null for none. The fonts are written as a whole compile writes its files ([`crate::compile::write_files`]): their paths checked first (a regular file or one still to be made, no two naming one file), each written to a temporary file of its own beside its path, then all renamed over their paths once every write has succeeded, so a source rewritten in place is its old bytes or its new ones whole, and a request that fails replaces nothing unless the file system changes under the run. The answer is the compile's ([`crate::compile::answer`]), Regular first, and the feature compiler's warnings over the kern text go on stderr as a compile's do, each line counted in the kern text. With `--timings` the `[t]` lines are `compile_kern_read` (the request and the fonts), `compile_kern_features` (the feature compiler over the kern text), `compile_kern_splice` (the GPOS read, spliced and serialized, and `usMaxContext`), `compile_kern_write` (the fonts' tables laid out) and `compile_total`.
+//! One JSON object, holding exactly these fields: `format` ([`KERN_REQUEST_FORMAT`]); `fonts`, `{"regular": {"source", "output"}, "bold": {"source", "output"} or null}`, each a font this crate compiled and the path to write its recompile at (the same path rewrites it); and `kern`, null for no kerned pair, the path of the new rune kern text ([`crate::emit`]'s `kern`), or the resolution of the kern records the text is written from, as a build writes it ([`crate::emit_gpos::kern_plan`], [`crate::emit_gpos::emit_kern`]), for a caller that holds the resolution and no text. A resolution is `{"classes", "anchors"}`: `kern-classes.json`'s document ([`crate::kern_stage`]), which gives each glyph its leading and its following side and each pair of facing sides its value in pixels (a pair it leaves out has no kern), and, for each settled cell's glyph with an anchor, `[entry, exit]`, each `[x, y]` in pixels or null, the entry live or coverage-only. A resolution whose lookup could move a join is refused with the plan's message. The fonts are written as a whole compile writes its files ([`crate::compile::write_files`]): their paths checked first (a regular file or one still to be made, no two naming one file), each written to a temporary file of its own beside its path, then all renamed over their paths once every write has succeeded, so a source rewritten in place is its old bytes or its new ones whole, and a request that fails replaces nothing unless the file system changes under the run. The answer is the compile's ([`crate::compile::answer`]), Regular first, and the feature compiler's warnings over the kern text go on stderr as a compile's do, each line counted in the kern text. With `--timings` the `[t]` lines are `compile_kern_read` (the request, the fonts and the plan and text of a resolution), `compile_kern_features` (the feature compiler over the kern text), `compile_kern_splice` (the GPOS read, spliced and serialized, and `usMaxContext`), `compile_kern_write` (the fonts' tables laid out) and `compile_total`.
 
+use ams_kernel::hash::HashMap;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -25,7 +26,9 @@ use write_fonts::tables::layout::{
 use write_fonts::types::Tag;
 
 use crate::compile::{Font, Ran, Timings, answer, write_files};
-use crate::glyph_chain::{object, shape};
+use crate::emit_gpos::{Ends, emit_kern, kern_plan};
+use crate::glyph_chain::{integer, list, mapping, object, shape};
+use crate::kern_stage::{CLASSES_FORMAT, KernSides};
 use crate::layout;
 
 /// The value of a kern request's `format` key.
@@ -33,12 +36,131 @@ pub const KERN_REQUEST_FORMAT: &str = "ams-compile-kern-request/1";
 const FIELDS: &[&str] = &["format", "fonts", "kern"];
 const FONTS: &[&str] = &["regular", "bold"];
 const PAIR: &[&str] = &["source", "output"];
+const RESOLUTION: &[&str] = &["classes", "anchors"];
+const CLASSES: &[&str] = &["format", "leading", "following", "values"];
 
-/// One parsed kern request: each style's source and output path, Regular first, and the kern text's path.
+/// Where a kern request's new rune kern text comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kern {
+    /// No kerned pair.
+    None,
+    /// The text's path.
+    Text(String),
+    /// The resolution the text is written from.
+    Resolution(Resolution),
+}
+
+/// A resolution of the kern records: each glyph's sides with each facing pair's value, and the settled cells' glyphs that have an anchor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolution {
+    pub sides: KernSides,
+    pub ends: Vec<(String, Ends)>,
+}
+
+impl Resolution {
+    /// The rune kern text a build writes for the resolution, or the message its plan is refused with.
+    pub fn text(&self) -> Result<String, String> {
+        let ends: HashMap<&str, Ends> = self
+            .ends
+            .iter()
+            .map(|(glyph, ends)| (glyph.as_str(), *ends))
+            .collect();
+        Ok(emit_kern(&kern_plan(&self.sides, &ends)?))
+    }
+}
+
+/// One parsed kern request: each style's source and output path, Regular first, and the kern.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernRequest {
     pub fonts: Vec<(&'static str, String, String)>,
-    pub kern: Option<String>,
+    pub kern: Kern,
+}
+
+/// An anchor, `[x, y]` in pixels or null.
+fn anchor(value: &Value, what: &str) -> Result<Option<(i64, i64)>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    match list(value, what)? {
+        [x, y] => Ok(Some((
+            integer(x, &format!("{what}[0]"))?,
+            integer(y, &format!("{what}[1]"))?,
+        ))),
+        held => Err(format!(
+            "{what} holds {} items, not an x and a y",
+            held.len()
+        )),
+    }
+}
+
+/// The index in `sides` of the side `name` on the leading face or the following one, a new one the first time it is named.
+fn side<'v>(
+    sides: &mut KernSides,
+    held: &mut HashMap<(bool, &'v str), usize>,
+    leads: bool,
+    name: &'v str,
+) -> usize {
+    *held.entry((leads, name)).or_insert_with(|| {
+        sides.names.push(name.to_owned());
+        sides.leading_face.push(leads);
+        sides.names.len() - 1
+    })
+}
+
+/// Parses a request's resolution. A side is named by its text on each face, so the leading and the following sides of one name are two.
+fn resolution(value: &Value) -> Result<Resolution, String> {
+    let top = object(value, "kern", RESOLUTION)?;
+    let classes = object(&top["classes"], "kern.classes", CLASSES)?;
+    if classes["format"].as_str() != Some(CLASSES_FORMAT) {
+        return Err(format!(
+            "kern.classes is not an {CLASSES_FORMAT} document: its format is {}",
+            classes["format"]
+        ));
+    }
+    let mut sides = KernSides::default();
+    let mut held: HashMap<(bool, &str), usize> = HashMap::default();
+    for (key, leads) in [("leading", true), ("following", false)] {
+        let mut face = Vec::new();
+        for (glyph, named) in mapping(&classes[key], &format!("kern.classes.{key}"))? {
+            let named = text(named, &format!("kern.classes.{key}.{glyph}"))?;
+            face.push((glyph.clone(), side(&mut sides, &mut held, leads, named)));
+        }
+        if leads {
+            sides.leading = face;
+        } else {
+            sides.following = face;
+        }
+    }
+    for (at, item) in list(&classes["values"], "kern.classes.values")?
+        .iter()
+        .enumerate()
+    {
+        let what = format!("kern.classes.values[{at}]");
+        let [lead, follow, by] = list(item, &what)? else {
+            return Err(format!(
+                "{what} is not a leading side, a following side and a value"
+            ));
+        };
+        let lead = side(&mut sides, &mut held, true, text(lead, &what)?);
+        let follow = side(&mut sides, &mut held, false, text(follow, &what)?);
+        let by = integer(by, &what)?;
+        sides.pairs.push((lead, follow, by));
+    }
+    let mut ends = Vec::new();
+    for (glyph, pair) in mapping(&top["anchors"], "kern.anchors")? {
+        let what = format!("kern.anchors.{glyph}");
+        let [entry, exit] = list(pair, &what)? else {
+            return Err(format!("{what} is not an entry and an exit"));
+        };
+        ends.push((
+            glyph.clone(),
+            Ends {
+                entry: anchor(entry, &format!("{what}[0]"))?,
+                exit: anchor(exit, &format!("{what}[1]"))?,
+            },
+        ));
+    }
+    Ok(Resolution { sides, ends })
 }
 
 fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
@@ -48,10 +170,8 @@ fn text<'v>(value: &'v Value, what: &str) -> Result<&'v str, String> {
 }
 
 /// Parses a kern request (the module docs' second section).
-pub fn parse_request(input: &str) -> Result<KernRequest, String> {
-    let value: Value = serde_json::from_str(input)
-        .map_err(|error| format!("not an {KERN_REQUEST_FORMAT} request: {error}"))?;
-    let top = object(&value, "the request", FIELDS)?;
+pub fn parse_request(value: &Value) -> Result<KernRequest, String> {
+    let top = object(value, "the request", FIELDS)?;
     if top["format"].as_str() != Some(KERN_REQUEST_FORMAT) {
         return Err(format!(
             "not an {KERN_REQUEST_FORMAT} request: its format is {}",
@@ -80,8 +200,15 @@ pub fn parse_request(input: &str) -> Result<KernRequest, String> {
         return Err("fonts.regular.output and fonts.bold.output name one path".to_owned());
     }
     let kern = match &top["kern"] {
-        Value::Null => None,
-        kern => Some(text(kern, "kern")?.to_owned()),
+        Value::Null => Kern::None,
+        Value::String(path) => Kern::Text(path.clone()),
+        kern @ Value::Object(_) => Kern::Resolution(resolution(kern)?),
+        kern => {
+            return Err(format!(
+                "kern is {}, not null, a path or a resolution",
+                shape(kern)
+            ));
+        }
     };
     Ok(KernRequest { fonts: pairs, kern })
 }
@@ -487,16 +614,19 @@ fn lookup_flag(lookup: &PositionLookup) -> LookupFlag {
 }
 
 /// Runs a kern request: recompiles the fonts, writes them, and returns the answer line with the feature compiler's warnings.
-pub fn run(input: &str, timings: &mut Timings, start: Instant) -> Result<Ran, String> {
-    let request = parse_request(input)?;
+pub fn run(value: &Value, timings: &mut Timings, start: Instant) -> Result<Ran, String> {
+    let request = parse_request(value)?;
     let sources: Vec<Vec<u8>> = request
         .fonts
         .iter()
         .map(|(_, source, _)| std::fs::read(source).map_err(|error| format!("{source}: {error}")))
         .collect::<Result<_, _>>()?;
     let kern = match &request.kern {
-        Some(path) => std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?,
-        None => String::new(),
+        Kern::None => String::new(),
+        Kern::Text(path) => {
+            std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?
+        }
+        Kern::Resolution(resolution) => resolution.text()?,
     };
     timings.record("compile_kern_read", start);
     let views: Vec<&[u8]> = sources.iter().map(Vec::as_slice).collect();
@@ -739,30 +869,151 @@ mod tests {
         assert!(recompile(&views, KERN).unwrap().warnings.is_empty());
     }
 
+    fn request(kern: Value) -> Value {
+        serde_json::json!({
+            "format": KERN_REQUEST_FORMAT,
+            "fonts": {"regular": {"source": "R.otf", "output": "r.otf"}, "bold": null},
+            "kern": kern,
+        })
+    }
+
     #[test]
     fn a_kern_request_names_its_fonts_and_its_text() {
-        let request = parse_request(
-            r#"{"format": "ams-compile-kern-request/1", "fonts": {"regular": {"source": "R.otf", "output": "r.otf"}, "bold": null}, "kern": "kern.fea"}"#,
-        )
-        .unwrap();
+        let parsed = parse_request(&request("kern.fea".into())).unwrap();
         assert_eq!(
-            request,
+            parsed,
             KernRequest {
                 fonts: vec![("Regular", "R.otf".to_owned(), "r.otf".to_owned())],
-                kern: Some("kern.fea".to_owned()),
+                kern: Kern::Text("kern.fea".to_owned()),
             }
         );
         assert_eq!(
-            parse_request(
-                r#"{"format": "ams-compile-kern-request/1", "fonts": {"regular": {"source": "R.otf", "output": "o.otf"}, "bold": {"source": "B.otf", "output": "o.otf"}}, "kern": null}"#
-            )
-            .unwrap_err(),
+            parse_request(&request(Value::Null)).unwrap().kern,
+            Kern::None
+        );
+        assert_eq!(
+            parse_request(&request(7.into())).unwrap_err(),
+            "kern is a number, not null, a path or a resolution"
+        );
+        let mut one_path = request(Value::Null);
+        one_path["fonts"]["bold"] = serde_json::json!({"source": "B.otf", "output": "r.otf"});
+        assert_eq!(
+            parse_request(&one_path).unwrap_err(),
             "fonts.regular.output and fonts.bold.output name one path"
         );
+        let mut none = request(Value::Null);
+        none["fonts"]["regular"] = Value::Null;
         assert!(
-            parse_request(r#"{"format": "ams-compile-kern-request/1", "fonts": {"regular": null, "bold": null}, "kern": null}"#)
+            parse_request(&none)
                 .unwrap_err()
                 .starts_with("fonts.regular is")
         );
+    }
+
+    /// A resolution of ·Pea before ·Oy by one pixel less and ·Tea by nothing, `qsPea` a side on both faces, and no anchor.
+    fn kerned() -> Value {
+        serde_json::json!({
+            "classes": {
+                "format": CLASSES_FORMAT,
+                "leading": {"qsPea": "qsPea", "qsTea": "qsTea"},
+                "following": {"qsOy": "qsOy", "qsPea": "qsPea"},
+                "values": [["qsPea", "qsOy", -1], ["qsTea", "qsOy", 0]],
+            },
+            "anchors": {},
+        })
+    }
+
+    fn text_of(kern: Value) -> Result<String, String> {
+        match parse_request(&request(kern))?.kern {
+            Kern::Resolution(resolution) => resolution.text(),
+            other => panic!("{other:?} is no resolution"),
+        }
+    }
+
+    /// The text a resolution gives is the one the build's own planner and writer give the same sides, a side of one name on each face two sides, and a recompile takes it.
+    #[test]
+    fn a_resolution_gives_the_text_a_build_writes() {
+        let sides = KernSides {
+            names: ["qsPea", "qsTea", "qsOy", "qsPea"]
+                .map(str::to_owned)
+                .to_vec(),
+            leading_face: vec![true, true, false, false],
+            leading: vec![("qsPea".to_owned(), 0), ("qsTea".to_owned(), 1)],
+            following: vec![("qsOy".to_owned(), 2), ("qsPea".to_owned(), 3)],
+            pairs: vec![(0, 2, -1), (1, 2, 0)],
+        };
+        let built = emit_kern(&kern_plan(&sides, &HashMap::default()).unwrap());
+        let text = text_of(kerned()).unwrap();
+        assert_eq!(text, built);
+        assert!(text.contains("pos [qsPea] <0 0 -50 0>;"), "{text}");
+        assert_eq!(recompiled(&whole(KERN), &text).unwrap(), whole(&text));
+        let mut nothing = kerned();
+        nothing["classes"]["values"] = serde_json::json!([]);
+        assert_eq!(text_of(nothing).unwrap(), "");
+    }
+
+    /// A resolution whose lookup could move a join is refused with the plan's message, and an anchor on a glyph no kerned pair meets that way is let be.
+    #[test]
+    fn a_resolution_that_could_move_a_join_is_refused() {
+        let anchored = |glyph: &str, ends: Value| {
+            let mut kern = kerned();
+            kern["anchors"][glyph] = ends;
+            text_of(kern)
+        };
+        assert!(
+            anchored("qsOy", serde_json::json!([[0, 5], null]))
+                .unwrap_err()
+                .starts_with("qsOy carries a cursive entry anchor at (0, 5) but follows")
+        );
+        assert!(
+            anchored("qsPea", serde_json::json!([null, [3, 0]]))
+                .unwrap_err()
+                .starts_with("qsPea exits at (3, 0) but a kern record adjusts it")
+        );
+        for (glyph, ends) in [
+            ("qsOy", serde_json::json!([null, [3, 0]])),
+            ("qsPea", serde_json::json!([[0, 5], null])),
+            ("qsTea", serde_json::json!([[0, 5], [3, 0]])),
+        ] {
+            assert_eq!(anchored(glyph, ends), text_of(kerned()), "{glyph}");
+        }
+    }
+
+    #[test]
+    fn a_resolution_out_of_shape_is_refused() {
+        type Edit = fn(&mut Value);
+        let cases: [(Edit, &str); 7] = [
+            (
+                |kern| kern["classes"]["format"] = "ams-kern-classes/1".into(),
+                "kern.classes is not an ams-kern-classes/2 document: its format is \"ams-kern-classes/1\"",
+            ),
+            (|kern| kern["extra"] = Value::Null, "kern holds the fields"),
+            (
+                |kern| kern["classes"]["leading"]["qsPea"] = 1.into(),
+                "kern.classes.leading.qsPea is a number",
+            ),
+            (
+                |kern| kern["classes"]["values"][0] = serde_json::json!(["qsPea", "qsOy"]),
+                "kern.classes.values[0] is not a leading side, a following side and a value",
+            ),
+            (
+                |kern| kern["classes"]["values"][1][2] = 0.5.into(),
+                "kern.classes.values[1]",
+            ),
+            (
+                |kern| kern["anchors"]["qsPea"] = serde_json::json!([null]),
+                "kern.anchors.qsPea is not an entry and an exit",
+            ),
+            (
+                |kern| kern["anchors"]["qsPea"] = serde_json::json!([[1], null]),
+                "kern.anchors.qsPea[0] holds 1 items, not an x and a y",
+            ),
+        ];
+        for (edit, message) in cases {
+            let mut kern = kerned();
+            edit(&mut kern);
+            let refusal = text_of(kern).unwrap_err();
+            assert!(refusal.starts_with(message), "{refusal}");
+        }
     }
 }

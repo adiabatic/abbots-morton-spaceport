@@ -17,19 +17,19 @@ pub use crate::token::{EDGE, NAMER_DOT, RightToken, SPACE, UNKNOWN, ZWNJ};
 /// The boundary kinds that split a run; word position is derived from them. [`TokenKind::splits_runs`] is the form the code uses, and `the_kind_predicates_agree_with_the_constant_lists` checks that the two agree.
 pub const SPLITTING_KINDS: [&str; 3] = ["edge", "space", "zwnj"];
 
-/// Every kind except `letter` and `unknown`, `settle.BOUNDARY_KINDS`: the splitting kinds plus the namer dot, which is a boundary that does not split a run.
+/// Every kind except `letter` and `unknown`: the splitting kinds plus the namer dot, which is a boundary that does not split a run.
 pub const BOUNDARY_KINDS: [&str; 4] = ["edge", "space", "zwnj", "namer-dot"];
 
 /// The stance name a boundary cell carries, and the marker [`is_boundary_settled`] reads. `settle.BOUNDARY_STANCE`.
 pub const BOUNDARY_STANCE: &str = "boundary";
 
-/// The state of a side that did not join. `model.NONE_STATE`.
+/// The state of a side that did not join.
 pub const NONE_STATE: &str = "none";
 
 /// The state of a side that did join, in `self_entry:` and `self_exit:`, whose vocabulary is `live` or `none` instead of a height. Python writes the string inline; it is a constant here so the interned vocabulary has one source.
 pub const LIVE_STATE: &str = "live";
 
-/// The suffix a `cells:` row adds to a height to name its unjoined exit state. `model.UNJOINED_SUFFIX`. [`SpecIndex::unjoined_state`] combines a height and this suffix into one symbol.
+/// The suffix a `cells:` row adds to a height to name its unjoined exit state. [`SpecIndex::unjoined_state`] combines a height and this suffix into one symbol.
 pub const UNJOINED_SUFFIX: &str = "-unjoined";
 
 /// The exit index of a non-joining candidate, `settle._NO_EXIT_INDEX`. It is a large number instead of an `Option` so that it sorts after every real exit index in the final tiebreak and in the ranked list, as in Python. Real exit counts are single digits, so 9999 is always larger.
@@ -847,7 +847,7 @@ pub fn boundary_settled(vocab: &Vocab, kind: TokenKind) -> Settled {
     }
 }
 
-/// Whether a settled record belongs to a boundary, `settle.is_boundary_settled`. The stance is the marker, because no rune declares a stance by that name.
+/// Whether a settled record belongs to a boundary. The stance is the marker, because no rune declares a stance by that name.
 pub fn is_boundary_settled(vocab: &Vocab, settled: &Settled) -> bool {
     settled.cell.stance == vocab.boundary
 }

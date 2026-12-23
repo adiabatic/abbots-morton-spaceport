@@ -20,8 +20,6 @@ from engine.pipeline.model import (
     parse_adjustment,
 )
 
-PIXEL = 50
-INK_X_OFFSET = 1
 MAX_GLYPH_NAME_BYTES = 63
 
 # A copy of the height table in glyph_data/script.yaml, so junction_gap and verify_unjoined_safe can take height names without a registry.

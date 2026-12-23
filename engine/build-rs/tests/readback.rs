@@ -202,14 +202,21 @@ fn every_case_answers_its_golden_report() {
     }
 }
 
-/// The clean fonts pass, with and without the build's intent, a corruption of each fails, and the count line follows the first fifty divergences.
+/// The clean fonts pass, with and without the build's intent, a corruption of each fails, and the count line follows the first fifty divergences. The reports are the binary's own and not the goldens, which the golden test may be writing meanwhile.
 #[test]
 fn the_fixtures_pass_and_fail_where_they_should() {
+    let cases = cases();
     let report = |name: &str| -> Value {
-        serde_json::from_str(&read(&manifest(&format!(
-            "tests/golden/readback/{name}.json"
-        ))))
-        .expect("a golden is JSON")
+        let case = cases
+            .iter()
+            .find(|case| case["name"] == name)
+            .expect("the case");
+        let place = format!("report-{name}");
+        let output = run(&place, &request_in(case, &place));
+        assert!(output.status.success(), "{name}: {}", stderr(&output));
+        let answer: Value = serde_json::from_slice(&output.stdout).expect("the answer is JSON");
+        serde_json::from_str(answer["summary"].as_str().expect("a summary"))
+            .expect("the summary is JSON")
     };
     for clean in [
         "full",

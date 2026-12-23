@@ -2454,8 +2454,8 @@ class TestKernOnly:
             run_build.readback_exec.ReadbackRunError(
                 "Senior-Regular.otf: its GSUB table holds FeatureVariations"
             ),
-            run_build.after_tables_exec.emit_gpos.KernPlanError("qsTea.half has an entry anchor"),
-            run_build.after_tables_exec.emit_gsub.EmitError("feature fold conflict at ('qsTea',)"),
+            run_build.after_tables_exec.kern.KernPlanError("qsTea.half has an entry anchor"),
+            run_build.after_tables_exec.EmitError("feature fold conflict at ('qsTea',)"),
             run_build.glyph_chain_exec.GlyphChainError("cell label 'qsTea.x' exceeds 63 bytes"),
             run_build.kern_inventory.KernInventoryRefusal("site/index.html:4: &T is no whole reference"),
             run_build.kern_inventory.KernInventoryError("the kern glyph period has no code point"),

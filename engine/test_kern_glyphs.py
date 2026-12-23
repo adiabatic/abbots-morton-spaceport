@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import defects, emit_gpos, fingerprint, kern, minting, spec_load
+from engine.pipeline import defects, fingerprint, kern, minting, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.settle import cell_label
@@ -31,6 +31,7 @@ from engine.test_kern import (
     _alphabet,
     roomy_alphabet,
     cell,
+    kerning_of,
     realized,
     tables,
     values,
@@ -671,10 +672,10 @@ class TestThePlanAndTheGates:
 
     def test_a_mark_sits_in_the_lookup_s_classes_under_its_glyph_name(self, tmp_path):
         spec, resolution, cells = self._kerned(tmp_path)
-        relation = emit_gpos.kern_plan(resolution, cells).relation()
-        assert relation[(cell_label(spec, NO_LOOP), "period")] == -1 * emit_gpos.PIXEL
-        assert relation[("quotedblleft", cell_label(spec, TEA_FULL))] == -1 * emit_gpos.PIXEL
-        assert ("period", cell_label(spec, TEA_FULL)) not in relation
+        moved = kerning_of(resolution, cells, tmp_path)
+        assert moved[(cell_label(spec, NO_LOOP), "period")] == -50
+        assert moved[("quotedblleft", cell_label(spec, TEA_FULL))] == -50
+        assert ("period", cell_label(spec, TEA_FULL)) not in moved
 
     def test_the_classes_document_gives_each_mark_its_sides(self, tmp_path):
         spec, resolution, cells = self._kerned(tmp_path)

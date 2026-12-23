@@ -37,6 +37,12 @@ AFTER_FONT_BYTES = b"OTTO-after"
 GATE_NAMES = ("js", "engine_contracts", "conform", "make_test")
 
 
+@pytest.fixture(autouse=True)
+def _patient_with_other_workers(monkeypatch):
+    """Let readiness wait as long as it takes for the sweep binary's relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary runs cargo under that lock, and the workers take turns. The tests of the short wait set their own."""
+    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def sweep_built():
     """The sweep binary built and stamped with its sources, which the readiness check, building nothing, requires (`sweep_binary.require_current`)."""
@@ -603,6 +609,8 @@ from engine.review import serve, snapshot_exec
 from engine.tools import sweep_binary
 root = Path(sys.argv[1])
 patch = json.loads(sys.argv[3])
+# As the tests' own process waits (`_patient_with_other_workers`).
+sweep_binary.BUSY_WAIT_SECONDS = sweep_binary.TIMEOUT
 serve.REPO_ROOT = root
 serve.REVIEW_DIR = root / "engine" / "out" / "review"
 serve.BUILD_OUT = root / "engine" / "out" / "build"

@@ -4,6 +4,7 @@
 
 use std::io::Write as _;
 use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -917,12 +918,22 @@ fn held_take(
             .expect("mkfifo runs")
             .success()
     );
-    let mut child = Command::new(SWEEP)
-        .args([
-            "snapshot-take",
-            "-",
-            &format!("--lifeline={}", fifo.display()),
-        ])
+    let mut command = Command::new(SWEEP);
+    command.args([
+        "snapshot-take",
+        "-",
+        &format!("--lifeline={}", fifo.display()),
+    ]);
+    // SAFETY: the closure runs in the forked child before `exec` and makes async-signal-safe calls alone, `signal` with `SIG_DFL`, which installs no handler.
+    unsafe {
+        command.pre_exec(|| {
+            for stop in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                libc::signal(stop, libc::SIG_DFL);
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -984,9 +995,7 @@ fn a_stop_signal_stops_a_take_as_its_lifeline_closing_does() {
             if std::time::Instant::now() > deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!(
-                    "SIG{signal} did not stop the take: a process that starts with it ignored, as a shell script's background job starts with SIGINT, keeps it ignored, so run this test where it is not"
-                );
+                panic!("SIG{signal} did not stop the take");
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

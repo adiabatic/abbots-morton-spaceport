@@ -3,6 +3,7 @@
 import itertools
 import json
 import os
+import re
 import textwrap
 import warnings
 from collections.abc import Iterable
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, emit_gpos, fixtures, geometry, kernel_io, model, spec_exec, spec_load
+from engine.pipeline import conform, fixtures, geometry, kernel_io, model, spec_exec, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
 
@@ -290,9 +291,12 @@ def test_the_rune_store_matches_its_ligature_omission_ledger():
 
 
 def test_the_engines_height_tables_are_the_registrys(spec):
-    """`geometry.HEIGHT_Y` and `emit_gpos.CURS_HEIGHT_YS` copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
+    """`geometry.HEIGHT_Y` and the build crate's `CURS_HEIGHT_YS` (engine/build-rs/src/emit_gpos.rs) copy the registry's `heights:` so they work without a spec; a height edited in one place and not the others fails here."""
     assert geometry.HEIGHT_Y == dict(spec.registry.heights)
-    assert emit_gpos.CURS_HEIGHT_YS == tuple(sorted(spec.registry.heights.values()))
+    emission = Path(__file__).resolve().parent / "build-rs" / "src" / "emit_gpos.rs"
+    held = re.search(r"pub const CURS_HEIGHT_YS: \[i64; \d+\] = (\[.+?\]);", emission.read_text())
+    assert held is not None
+    assert json.loads(held[1]) == sorted(spec.registry.heights.values())
 
 
 def test_ligature_transparency_expands_left_facing_family_lists(spec):

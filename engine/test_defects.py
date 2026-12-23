@@ -581,11 +581,3 @@ class TestDeadPolicy:
         unused = "\n".join(report.unused_records)
         # qsIt's baseline-exit extension has only a `self_entry` condition and names no family, so when no rule cites it, it is unused, not waiting on an absent family.
         assert "qsIt.yaml:policy.extend[2]" in unused
-
-    def test_fail_if_broken_raises(self, spec):
-        cell, record = _realize(
-            spec, "qsMay", "loop", None, "x-height", safety_checks=(("exit", "x-height"),)
-        )
-        report = defects.run_gates(spec, _tables(rules=[_cite_all_policy(spec)]), {cell: record})
-        with pytest.raises(AssertionError):
-            report.fail_if_broken()

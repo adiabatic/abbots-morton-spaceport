@@ -13,9 +13,9 @@
 //!
 //! # The texts
 //!
-//! - `substitution`: the GSUB feature text, `emit_gsub.GsubPlan.fea_text`.
-//! - `cursive`: the `curs` feature, `emit_gpos.emit_curs`.
-//! - `kern`: the kern lookup, `emit_gpos.emit_kern`, empty when no facing pair has a value other than 0. The rune feature text ([`crate::compile::Quikscript::text`]) is the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; the `.fea` sidecar a build writes beside Senior (`Senior.fea`) is the Latin features, a blank line, that text and a newline.
+//! - `substitution`: the GSUB feature text ([`crate::emit_gsub`]).
+//! - `cursive`: the `curs` feature ([`crate::emit_gpos`]).
+//! - `kern`: the kern lookup ([`crate::emit_gpos`]), empty when no facing pair has a value other than 0. The rune feature text ([`crate::compile::Quikscript::text`]) is the substitution, a newline, the cursive text, and when the kern text is not empty a newline and it; the `.fea` sidecar a build writes beside Senior (`Senior.fea`) is the Latin features, a blank line, that text and a newline.
 //! - `behavior_classes`: `behavior_classes.json`, `{"format": "ams-behavior-classes/1", "classes": [token, …]}` indented by two spaces with a trailing newline, the tokens [`emit_gsub::behavior_classes`] gives and, when the kern lookup has a rule, [`emit_gpos::KERN_BEHAVIOR_CLASSES`], sorted.
 //! - `emitted_order`: the shipped settlement order ([`emit_gsub::emitted_order_tsv`]), which a build's walks hand `replay-emitted` ([`crate::table_gates`]).
 //! - `plan`: what read-back checks the compiled font against ([`PLAN_FORMAT`]), one line of compact JSON with a trailing newline, as the next section says.
@@ -25,13 +25,13 @@
 //! `{"format": "ams-emit-plan/1", "classes", "gsub", "cursive", "kern"}`, every mapping in key order and every glyph set a sorted list:
 //!
 //! - `classes`: each distinct glyph set a settlement row names, its backtrack's and its lookahead slots', in the order the rows first name them; a row names a set by its position here.
-//! - `gsub`, the fields of `emit_gsub.GsubPlan` but the feature text and its class definitions: `rule_count`; `marker_glyphs` (`{marker copy: rune}`); `locked_glyphs` (`{lock output: lock input}`); `named_glyphs` (a set); `ss10_input` (`{cmap glyph: ss10 copy}`); `formation_guarded_rows` (`[[sequence], [lookahead set, …], ligature or null]` in emitted order); `formation_plain` (`[[components], ligature]` in emitted order); `marker_lines` (`{set: {source: target}}`); `settle_rules` (`[input, backtrack class or null, [lookahead class, …], outcome, [[configuration, rule index], …]]` in shipped order, the lookahead slots that are not empty in slot order, each row's sources in fold order); `namer_dot_stage` (`[dot, lowered, followers]` or null); `namer_midword` (a set); `calt_stages` (lookup names in `calt` order); `cosmetic_lines` (`{set: {cell glyph: copy}}`).
-//! - `cursive`: `emit_gpos.cursive_registrations`, `[[y, [[glyph, entry, exit], …]], …]` with the heights ascending and each height's glyphs in name order, each anchor `[x, y]` in font units or null.
-//! - `kern`: `emit_gpos.KernPlan.rules`, `[[lead class, [glyph, …], follow class, [glyph, …], value], …]` in emission order.
+//! - `gsub`, the GSUB stages: `rule_count`; `marker_glyphs` (`{marker copy: rune}`); `locked_glyphs` (`{lock output: lock input}`); `named_glyphs` (a set); `ss10_input` (`{cmap glyph: ss10 copy}`); `formation_guarded_rows` (`[[sequence], [lookahead set, …], ligature or null]` in emitted order); `formation_plain` (`[[components], ligature]` in emitted order); `marker_lines` (`{set: {source: target}}`); `settle_rules` (`[input, backtrack class or null, [lookahead class, …], outcome, [[configuration, rule index], …]]` in shipped order, the lookahead slots that are not empty in slot order, each row's sources in fold order); `namer_dot_stage` (`[dot, lowered, followers]` or null); `namer_midword` (a set); `calt_stages` (lookup names in `calt` order); `cosmetic_lines` (`{set: {cell glyph: copy}}`).
+//! - `cursive`: the `curs` registrations, `[[y, [[glyph, entry, exit], …]], …]` with the heights ascending and each height's glyphs in name order, each anchor `[x, y]` in font units or null.
+//! - `kern`: the kern lookup's rules, `[[lead class, [glyph, …], follow class, [glyph, …], value], …]` in emission order.
 //!
 //! # The answer's `emission`
 //!
-//! After the chain's fields, `"emission"` holds either `{"refused": [error, message]}`, where `error` is `EmitError` or `KernPlanError` and `message` that Python exception's text, with no emission output written, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: the settlement row count and the kern rule count `pipeline_summary.json` records, the texts `answered` names (`{name: text}` in its order), and, when the request asks for them, each configuration's context ([`emit_gsub::emitted_context_tsv`]) in table order, `{}` otherwise. A refusal comes in this order: the kern lookup's plan first, then the GSUB emission, then its behavior classes. The chain's own files are written either way.
+//! After the chain's fields, `"emission"` holds either `{"refused": [error, message]}`, where `error` is `EmitError` or `KernPlanError` and `message` its text, which `after_tables_exec` raises as the Python exception of that name, with no emission output written, or `{"gsub_rule_count", "kern_rules", "texts", "contexts"}`: the settlement row count and the kern rule count `pipeline_summary.json` records, the texts `answered` names (`{name: text}` in its order), and, when the request asks for them, each configuration's context ([`emit_gsub::emitted_context_tsv`]) in table order, `{}` otherwise. A refusal comes in this order: the kern lookup's plan first, then the GSUB emission, then its behavior classes. The chain's own files are written either way.
 
 use std::fmt::Write as _;
 
@@ -169,7 +169,7 @@ pub fn parse_request(
     }))
 }
 
-/// What the emission comes to: a refusal with the Python exception's name and message, or what it emitted.
+/// What the emission comes to: a refusal with the name of the Python exception it is raised as and its message, or what it emitted.
 pub enum Emission {
     Refused(&'static str, String),
     Emitted(Box<Emitted>),
@@ -215,7 +215,7 @@ pub fn run(
     inputs: &Inputs<'_>,
 ) -> Result<Emission, String> {
     let minted = inputs.minted;
-    let kern_rules = match emit_gpos::kern_plan(inputs.sides, &minted.cells) {
+    let kern_rules = match emit_gpos::kern_plan(inputs.sides, &emit_gpos::ends(&minted.cells)) {
         Ok(rules) => rules,
         Err(message) => return Ok(Emission::Refused("KernPlanError", message)),
     };

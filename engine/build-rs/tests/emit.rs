@@ -7,10 +7,11 @@
 //! - `narrowed`: six runes of the rune files under `default`, `ss04` and `ss03+ss05` (`tests/fixtures/emit/narrowed/`), each table cut to some of its rules: ·See+Utter forms under a guard whose blocking followers make the class `@qs_form_guard_qsSee_qsUtter`, `ss04`'s table names a marker tag (`qsLow@ss03`), and the rows carry joint rows and lookahead slots past the first.
 //! - `every-set`: six runes of the rune files and the one table that covers every combination of the stylistic sets (`tests/fixtures/emit/every-set/`), whose rules ship in place of the configurations': its raw labels name a letter's sets (`qsTea@ss03_ss05`), and the emission spells them as the marker copies. `engine/test_every_set_emission.py` compiles what it emits and shapes it under every combination.
 //!
-//! The expected texts under `tests/golden/emit/<fixture>/` are what the Python emitters (`emit_gsub`, `emit_gpos`) write over the same inputs, which `make_emit_fixtures.py` writes and `engine/test_emit_fixtures.py` holds them to, all but `behavior_classes.json`, which only the crate writes and which is the crate's own output; `engine/test_python_emitters.py` holds the Python emitters' texts and plan to the crate's over the pipeline's mini builds as well. A change that means to move the texts is written with the fixture writer, and `behavior_classes.json`, or every golden once the Python emitters go (they stay for the scratch build, the review app's kern splice and Junior's namer dot, and `engine/test_emit_fixtures.py` goes with them), from the crate's output with
+//! The expected texts under `tests/golden/emit/<fixture>/` are the crate's own output, and what they say is held elsewhere too: a font compiled from an emission holds its plan (`tests/readback.rs`, engine/test_mini_fonts.py), shapes as settlement does (the sweeps, engine/test_every_set_emission.py), and ships every rule of its tables once (engine/test_emission.py). A change that means to move the texts writes them again, `tests/golden/emit/units/hand.fea` of `emit_gsub.rs`'s unit tests among them, with
 //!
 //! ```text
 //! AMS_BLESS_GOLDEN=1 cargo test --manifest-path engine/build-rs/Cargo.toml --test emit
+//! AMS_BLESS_GOLDEN=1 cargo test --manifest-path engine/build-rs/Cargo.toml --bin ams-build the_hand_tables
 //! ```
 //!
 //! and every difference read against the change before it is kept.
@@ -512,7 +513,7 @@ fn a_table_whose_model_of_the_shipped_order_disagrees_is_refused() {
     assert!(
         message.starts_with("ss05: rule 0 for ")
             && message.ends_with(
-                "; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
+                "; `bucket` in engine/kernel-rs/src/crossconfig.rs and `sort_key` in engine/build-rs/src/emit_gsub.rs disagree"
             ),
         "{message}"
     );
@@ -527,7 +528,7 @@ fn a_table_whose_model_of_the_shipped_order_disagrees_is_refused() {
     );
     assert_eq!(
         message,
-        "ss07: the crate's exchange expects the fold to visit ['ss03', 'default'] in that order, but the emitter visits ['default', 'ss03', 'ss03+ss05', 'ss04', 'ss05', 'ss07']; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `_fold_rules` disagree"
+        "ss07: the crate's exchange expects the fold to visit ['ss03', 'default'] in that order, but the emission visits ['default', 'ss03', 'ss03+ss05', 'ss04', 'ss05', 'ss07']; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `fold` in engine/build-rs/src/emit_gsub.rs disagree"
     );
 }
 
@@ -586,6 +587,20 @@ fn a_rule_the_fold_cannot_ship_is_refused() {
             && message.ends_with(" names the marker tag qsPea@ss03, which this spec's marker features do not give another configuration (relevant features [])"),
         "{message}"
     );
+}
+
+/// The letters fixture's extras are the glyph chain's `letters` fixture's without the two kern records the kern lookup refuses, ·It's and the `stops` group's, so the refusal below is those records' alone.
+#[test]
+fn the_letters_extras_leave_out_the_records_the_kern_lookup_refuses() {
+    let parsed = |path: &str| -> Value {
+        serde_json::from_str(&read(&manifest(path))).expect("the extras parse")
+    };
+    let mut whole = parsed(LETTERS_WHOLE_EXTRAS);
+    let kept = parsed(LETTERS.extras);
+    assert_ne!(kept, whole);
+    whole["kern"]["runes"]["qsIt"]["records"] = json!([]);
+    whole["kern"]["kern_groups"]["stops"]["kern"]["records"] = json!([]);
+    assert_eq!(kept, whole);
 }
 
 /// A kerned pair whose following glyph carries a coverage-only entry anchor, which a `selectable: false` entry row gives every cell of its stance, is refused with `KernPlanError`'s message: the letters fixture's ·It and its `stops` group kern before ·Tea, and ·Tea's `half` stance enters at y8 coverage-only.

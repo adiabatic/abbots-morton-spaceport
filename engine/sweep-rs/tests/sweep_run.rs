@@ -212,8 +212,17 @@ impl Driver {
         Self::watched(command)
     }
 
-    /// `command` started in a process group of its own, its stdout and stderr piped, under the watchdog.
+    /// `command` started in a process group of its own, its stdout and stderr piped, under the watchdog, with the stop signals at their defaults, whatever this process was started ignoring, as `nohup` and a shell's background job ignore some.
     fn watched(mut command: Command) -> Self {
+        // SAFETY: the closure runs in the forked child before `exec` and makes async-signal-safe calls alone, `signal` with `SIG_DFL`, which installs no handler.
+        unsafe {
+            command.pre_exec(|| {
+                for stop in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                    libc::signal(stop, libc::SIG_DFL);
+                }
+                Ok(())
+            });
+        }
         let child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

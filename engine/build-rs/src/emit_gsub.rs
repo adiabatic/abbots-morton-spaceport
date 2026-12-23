@@ -1,16 +1,27 @@
-//! GSUB emission, as `engine/pipeline/emit_gsub.py` writes it (its module docstring describes the eight stages and why they come in that order): the feature text, its structured plan for read-back, the behavior classes, the shipped settlement order and each configuration's label context for the kernel's `replay-emitted`.
+//! GSUB emission: the feature text, its structured plan for read-back, the behavior classes, the shipped settlement order and each configuration's label context for the kernel's `replay-emitted`. The settlement tables become positive rules whose backtrack matches settled glyphs, since GSUB backtrack sees the glyphs substituted earlier in the pass, and whose lookahead matches raw ones.
 //!
-//! **The fold** (`emit_gsub._fold_rules`), for a font whose rules are the configurations' tables' and not the one table's below. Every configuration's rules are folded into one list, the configurations visited in the order of their feature lists (`default` first, then `ss03`, `ss03+ss05`, `ss04`, …, compared as lists of names). Before a configuration's rules are read, a crate-built table's model of the shipped order is checked: one bucket for each rule when the head lists buckets, and its `fold_order` naming the configurations folded here in the order they are visited. Then each rule's marker tags are checked against the spec's marker features ([`check_tag`]), its raw labels are renamed to the configuration's marker copies and its tags spelled as the copies they name ([`Renamer`]), its bucket is checked against the sort key it ships under, and it is folded: a rule whose input and five slots equal an earlier row's adds its configuration and index to that row's sources, and one whose outcome differs is a fold conflict. Each table rule is the source of exactly one row, so `emit_gsub._assert_fold_sources` holds by construction.
+//! **The stages.** Lookups are defined in the order they must apply, because definition order fixes their LookupList indices, and both HarfBuzz and CoreText apply lookups from different features in index order.
 //!
-//! **The one table** (`emit_gsub.EverySet`), which Senior's rules are. In place of the configurations' tables the caller hands the emission the table [`EVERY_SET`] ([`Rules::EverySet`]), whose alphabet has a letter for each state of the letters the stylistic sets change. Its raw labels name their sets (`qsTea@ss03_ss05`), and each is spelled as the marker copy that state has in the font ([`Markers::every_set_renames`]); a label that names sets no copy stands for is refused ([`check_states`]). It must carry the model of the shipped order a configuration's table may leave out, a `fold_order` of its own name alone and one bucket for each rule, which is checked in the same way. Everything after the fold is the same for both forms.
+//! 1. The ss10 input substitution: single substitutions from each letter's raw cmap glyph to its anchor-free `.ss10` copy. It comes first so that under ss10 it runs before formation. The copies appear in no formation sequence, marker line, ZWNJ lock class or settlement input, so under ss10 no ligature forms, nothing settles, and each letter keeps its own cluster.
+//! 2. Formation: a type-4 lookup over the registry's ligature sequences. A ligature that the late-formation guard (`engine/kernel-rs/src/guard.rs`) ever blocks moves into its own chaining-context lookup, `qs_formation_guarded`, which runs first. Its generated `ignore sub` rows implement the guard over the two raw lookahead slots. ZWNJ-explicit forming rows come before them, because HarfBuzz skips a ZWNJ in contextual matching and a guard class could otherwise match across one. The verdicts do not depend on the configuration, so formation can run before the marker substitutions.
+//! 3. The stylistic-set marker substitutions (unlock sets and policy-only sets): unconditional, one lookup per set, after formation so that turning on a set cannot undo a ligature. Composite markers represent several sets on at once.
+//! 4. The ZWNJ lock: `sub uni200C @qs_lock_input' by @qs_lock_output`. The input class holds every rune, ligature runes included, and every marker copy ([`lock_inputs`]), and the output class each one's `.noentry` copy ([`locked`]), so no rune follows a ZWNJ raw. A rune with an entry on some stance settles from its lock output to `.locked` cells, which have no entry anchor; a rune with none settles from it to its ordinary cells.
+//! 5. The settlement rows' outcome lookups, registered in no feature and referenced by name from those rows. Each is a single substitution, and lookup k holds each input glyph's k-th distinct outcome, for the input glyphs whose rows name that many, so there are as many as the most outcomes any input glyph has ([`outcome_lookups`]). A row names its lookup because feaLib resolves `lookup NAME` through a dict, while an inline `by` makes it rescan every rule since the last `subtable;` for a compatible inner lookup, which is quadratic in the rows per family.
+//! 6. One settlement lookup, `qs_settle`, of chained-context rows of the form `sub <backtrack> X' lookup NAME <lookahead>;`, with a `subtable;` break between input families and positive rules only. It is marked `useExtension` so that its per-rule format-3 subtables sit behind 32-bit Extension offsets. Without it, the depth-4 rules push the uint16 subtable-offset headroom below read-back's floor (`SUBTABLE_OFFSET_HEADROOM_FLOOR` in engine/build-rs/src/readback.rs).
+//! 7. The namer-dot `calt`, after settlement: the dot is lowered before a Short letter, except before a ZWNJ and after a mid-word glyph. Its follower class includes the ss10 copies of the Short letters, so the dot still lowers under ss10. The mid-word glyphs (the Latin letters and digits the glyph files hold, `midword_glyphs` in engine/build-rs/src/junior.rs) are the exception: after one, a `·` is a mid-word middot, as in Catalan `l·l`, and keeps its height. A ZWNJ between the two ends the word, and the dot after it lowers. HarfBuzz reads the mid-word row's backtrack through a ZWNJ, so a lowering row that names the ZWNJ comes ahead of the mid-word row. A font without Latin glyphs has neither row. [`namer_dot_lookup`] writes the lookup and its classes, which Junior's namer dot repeats under names without the `qs_` prefix (engine/build-rs/src/junior.rs).
+//! 8. One single-substitution lookup per cosmetic set, `qs_<set>_cosmetic`, registered under that set alone: each unjoined cell glyph a `cosmetic:` record redraws to its cosmetic copy, which the glyph chain mints (`engine/build-rs/src/mint.rs`). It comes last, so every settlement row and the namer dot have read the cell glyph before it is redrawn, and the set changes no join.
 //!
-//! **The shipped order** (`emit_gsub._ordered_settle_rules`). Each input's rows, in fold order, sorted stably by `(no backtrack, no marker copy or ZWNJ in a lookahead slot)`; the inputs' lists are grouped by family (the input's name up to its first dot) in the order each family first appears.
+//! **The fold**, for a font whose rules are the configurations' tables' and not the one table's below. Every configuration's rules are folded into one list, the configurations visited in the order of their feature lists (`default` first, then `ss03`, `ss03+ss05`, `ss04`, …, compared as lists of names). Before a configuration's rules are read, a crate-built table's model of the shipped order is checked: one bucket for each rule when the head lists buckets, and its `fold_order` naming the configurations folded here in the order they are visited. Then each rule's marker tags are checked against the spec's marker features ([`check_tag`]), its raw labels are renamed to the configuration's marker copies and its tags spelled as the copies they name ([`Renamer`]), its bucket is checked against the sort key it ships under, and it is folded: a rule whose input and five slots equal an earlier row's adds its configuration and index to that row's sources, and one whose outcome differs is a fold conflict. Each table rule is the source of exactly one row.
 //!
-//! **The feature text** is `emit_gsub.emit_gsub`'s, byte for byte: the class definitions in the order rows first name them, the ZWNJ lock classes, the ss10 input substitution, the guarded and plain formation lookups, one marker lookup per stylistic set, the ZWNJ lock, the settlement outcome lookups, the settlement lookup with a `subtable;` between families, the namer dot, the cosmetic lookups, then the features. A class of one member is that member, and a class is named once for its sorted members, its name its first row's hint, suffixed `_1`, `_2`, … past a name already defined.
+//! **The one table**, which Senior's rules are. In place of the configurations' tables the caller hands the emission the table [`EVERY_SET`] ([`Rules::EverySet`]), whose alphabet has a letter for each state of the letters the stylistic sets change. Its raw labels name their sets (`qsTea@ss03_ss05`), and each is spelled as the marker copy that state has in the font ([`Markers::every_set_renames`]); a label that names sets no copy stands for is refused ([`check_states`]). It must carry the model of the shipped order a configuration's table may leave out, a `fold_order` of its own name alone and one bucket for each rule, which is checked in the same way. Everything after the fold is the same for both forms.
 //!
-//! **The checks** after the text, in `emit_gsub.emit_gsub`'s order, each an [`Failure::Emit`] with the Python emitter's message: no locked copy or lock output in a lookahead class and no glyph outside the planned set (`_assert_invariants`), no `ignore sub` line but the ones the emitter writes, no rule that HarfBuzz could match across a ZWNJ (`_assert_no_match_across_zwnj`), and no rule that sets a lookahead slot past a free one (`_assert_no_lookahead_gap`). Two checks come ahead of the text, right after the formation lines (`check_formation_order`, `emit_gsub._check_formation_order`): no guarded ligature starts inside a plain one's sequence, or inside a guarded one where that one's guard blocks it, and no ligature's sequence takes a ligature. Before them [`formation`] refuses a guarded sequence that begins another ligature's ([`shares_a_longer_ligature`]).
+//! **The shipped order.** Each input's rows, in fold order, sorted stably by `(no backtrack, no marker copy or ZWNJ in a lookahead slot)`; the inputs' lists are grouped by family (the input's name up to its first dot) in the order each family first appears.
 //!
-//! **The late-formation guard.** Its verdicts are [`GuardState`]'s, quantified over every subset of the capability features, which is what `guard-sweep` prints and `kernel_exec.guard_sweep` reads. The emission asks only the verdicts formation reads ([`formation`]): for each ligature rune in the spec's order, each rune with no sequence (a letter) at the first raw slot in name order, against each letter and then the run edge, a space, a ZWNJ and the namer dot at the second, each verdict once. A verdict the guard cannot give is a [`Failure::Run`] with the engine's message, so the binary exits 1 before any file the request names is written, the chain's own among them, and a build stops with that message before it writes `kern.tsv` (`run_build.failure_text`). No fixture and no build reaches a guard that cannot answer. The Python emitter `engine/tools/scratch_build.py` runs asks every verdict first, the ligatures and the unknown token among the slots, from a `guard-sweep` process (`kernel_exec.guard_sweep`).
+//! **The feature text**, in order: the class definitions in the order rows first name them, the ZWNJ lock classes, the ss10 input substitution, the guarded and plain formation lookups, one marker lookup per stylistic set, the ZWNJ lock, the settlement outcome lookups, the settlement lookup with a `subtable;` between families, the namer dot, the cosmetic lookups, then the features. A class of one member is that member, and a class is named once for its sorted members, its name its first row's hint, suffixed `_1`, `_2`, … past a name already defined.
+//!
+//! **The checks** after the text, in this order, each a [`Failure::Emit`] with its message: no locked copy or lock output in a lookahead class and no glyph outside the planned set, no `ignore sub` line but the ones this module writes, no rule that HarfBuzz could match across a ZWNJ ([`assert_invariants`]), and no rule that sets a lookahead slot past a free one ([`assert_no_lookahead_gap`]). Two checks come ahead of the text, right after the formation lines ([`check_formation_order`]): no guarded ligature starts inside a plain one's sequence, or inside a guarded one where that one's guard blocks it, and no ligature's sequence takes a ligature. Before them [`formation`] refuses a guarded sequence that begins another ligature's ([`shares_a_longer_ligature`]).
+//!
+//! **The late-formation guard.** Its verdicts are [`GuardState`]'s, quantified over every subset of the capability features, which is what `guard-sweep` prints and `kernel_exec.guard_sweep` reads. The emission asks only the verdicts formation reads ([`formation`]): for each ligature rune in the spec's order, each rune with no sequence (a letter) at the first raw slot in name order, against each letter and then the run edge, a space, a ZWNJ and the namer dot at the second, each verdict once. A verdict the guard cannot give is a [`Failure::Run`] with the engine's message, so the binary exits 1 before any file the request names is written, the chain's own among them, and a build stops with that message before it writes `kern.tsv` (`run_build.failure_text`). No fixture and no build reaches a guard that cannot answer.
 
 use std::fmt::Write as _;
 use std::hash::BuildHasher;
@@ -29,16 +40,16 @@ use crate::pyjson::{repr_list, repr_text, repr_texts};
 use crate::tables::{Labels, Shipping};
 use crate::view::View;
 
-/// `emit_gsub.BEHAVIOR_CLASSES_FORMAT`.
+/// The format of the behavior classes' file, which `artifact_cycle.BEHAVIOR_CLASSES_FORMAT` names too.
 pub const BEHAVIOR_CLASSES_FORMAT: &str = "ams-behavior-classes/1";
 /// The configuration the shipped order's header names, since the order covers all of them.
 pub const EMITTED_ORDER_CONFIG: &str = "emitted";
-/// The feature text's first line. It names the Python emitter this module ports, whose text this one is byte for byte; `Senior.fea` holds it, so a change to it moves that file's bytes.
-pub const HEADER: &str = "# Generated by engine/pipeline/emit_gsub.py. Do not hand-edit.";
-/// The namer dot and its lowered form, `emit_gsub.emit_gsub`'s `namer_dot`.
+/// The feature text's first line, which names this module. `Senior.fea` holds it, so a change to it moves that file's bytes.
+pub const HEADER: &str = "# Generated by engine/build-rs/src/emit_gsub.rs. Do not hand-edit.";
+/// The namer dot and its lowered form.
 pub const NAMER_DOT_GLYPHS: (&str, &str) = ("periodcentered", "periodcentered.lowered");
 const ZWNJ_GLYPH: &str = "uni200C";
-/// `emit_gsub._BOUNDARY_GLYPHS`: the glyphs a settlement class names for a boundary.
+/// The glyphs a settlement class names for a boundary.
 const BOUNDARY_GLYPHS: [&str; 3] = ["uni200C", "space", "periodcentered"];
 /// The predicate class whose letters lower the namer dot before them.
 const SHORTS: &str = "shorts";
@@ -50,10 +61,10 @@ const CALT_STAGES: [&str; 5] = [
     "qs_settle",
     "qs_namer_dot_word_start",
 ];
-/// `emit_gsub._LOCK_CLASS_FAULT`.
-const LOCK_CLASS_FAULT: &str = "the ZWNJ lock's input class is every rune and every marker copy (`_lock_input_members`), so this is a fault in the emitter or the crate, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither";
+/// What a refusal says of a rule whose glyph the ZWNJ lock's classes miss.
+const LOCK_CLASS_FAULT: &str = "the ZWNJ lock's input class is every rune and every marker copy (`lock_inputs`), so this is a fault in the emission or the tables, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither";
 
-/// How the emission can fail: an `emit_gsub.EmitError` with its message, or an error of the run.
+/// How the emission can fail: a refusal with its message, or an error of the run.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
     Emit(String),
@@ -66,7 +77,7 @@ impl From<String> for Failure {
     }
 }
 
-/// `emit_gsub._fea_safe`: each character that is not an ASCII letter, digit, dot or underscore becomes an underscore. Every label is ASCII ([`crate::tables::admissible_label`]), where Python's `isalnum` is this.
+/// Each character that is not an ASCII letter, digit, dot or underscore becomes an underscore. Every label is ASCII ([`crate::tables::admissible_label`]).
 pub fn fea_safe(label: &str) -> String {
     label
         .chars()
@@ -80,7 +91,7 @@ pub fn fea_safe(label: &str) -> String {
         .collect()
 }
 
-/// `emit_gsub._config_features`: the configuration's features, its name split at `+` less `default`, sorted with no repeat.
+/// The configuration's features, its name split at `+` less `default`, sorted with no repeat.
 pub fn config_features(config: &str) -> Vec<&str> {
     let mut features: Vec<&str> = config
         .split('+')
@@ -91,7 +102,7 @@ pub fn config_features(config: &str) -> Vec<&str> {
     features
 }
 
-/// The named classes of the feature text (`emit_gsub._ClassRegistry`).
+/// The named classes of the feature text.
 #[derive(Default)]
 pub struct Classes {
     by_members: HashMap<Vec<u32>, String>,
@@ -172,7 +183,7 @@ impl<'a> Rules<'a> {
     }
 }
 
-/// Renames a table's rules (`emit_gsub._renamed`), a configuration's by [`Markers::renames`] and the table [`EVERY_SET`]'s by [`Markers::every_set_renames`], with every marker tag's spelling kept once it is made.
+/// Renames a table's rules, a configuration's by [`Markers::renames`] and the table [`EVERY_SET`]'s by [`Markers::every_set_renames`], with every marker tag's spelling kept once it is made.
 struct Renamer {
     renames: HashMap<u32, u32>,
     spelled: HashMap<u32, u32>,
@@ -189,7 +200,7 @@ impl Renamer {
         }
     }
 
-    /// `model.marker_tag_name`.
+    /// The glyph a marker tag names: `qsTea@` the bare rune, `qsTea@ss03_ss05` the marker copy qsTea.ss03_ss05, and `qsTea.noentry@ss03` that copy's lock output.
     fn spell(tag: &str) -> String {
         let (raw, state) = tag.split_once(TAG_SEPARATOR).unwrap_or((tag, ""));
         let rune = raw.strip_suffix(LOCKED_SUFFIX).unwrap_or(raw);
@@ -250,7 +261,7 @@ impl Renamer {
     }
 }
 
-/// `emit_gsub._settle_sort_key`: `(no backtrack, no marker copy or ZWNJ in a lookahead slot)`, lowest first.
+/// The key an input's rows ship in the order of: `(no backtrack, no marker copy or ZWNJ in a lookahead slot)`, lowest first.
 fn sort_key(slots: &[Option<Box<[u32]>>; 5], early: &HashSet<u32>) -> (bool, bool) {
     let marked = slots[1..]
         .iter()
@@ -270,7 +281,7 @@ fn repr_slot(labels: &Labels, slot: Option<&[u32]>) -> String {
     )
 }
 
-/// `emit_gsub._check_tags`: a tag in a lookahead slot names a marker rune and a subset of its marker features, and never the subset `features` itself gives the rune.
+/// A tag in a lookahead slot names a marker rune and a subset of its marker features, and never the subset `features` itself gives the rune.
 fn check_tag(
     markers: &Markers<'_>,
     config: &str,
@@ -303,7 +314,7 @@ fn check_tag(
     Ok(())
 }
 
-/// `emit_gsub._check_every_set`: the table [`EVERY_SET`] carries its own name, a fold order of that name alone and one bucket for each rule.
+/// The table [`EVERY_SET`] carries its own name, a fold order of that name alone and one bucket for each rule.
 fn check_every_set(table: &ConfigTable<'_>) -> Result<(), String> {
     let ConfigTable { config, shipping } = table;
     if *config != EVERY_SET {
@@ -326,7 +337,7 @@ fn check_every_set(table: &ConfigTable<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// `emit_gsub._check_states`: every label of a rule of the table [`EVERY_SET`] that names sets is one `renames` spells as a glyph, and none in the backtrack or the outcome, where only a settled letter stands, is one of a letter that has not settled, with sets or without, in the locked form or not. The message says the letter and its sets, not the label.
+/// Every label of a rule of the table [`EVERY_SET`] that names sets is one `renames` spells as a glyph, and none in the backtrack or the outcome, where only a settled letter stands, is one of a letter that has not settled, with sets or without, in the locked form or not. The message says the letter and its sets, not the label.
 fn check_states(
     labels: &Labels,
     markers: &Markers<'_>,
@@ -437,7 +448,7 @@ pub fn fold(
                 .collect();
             if visited != listed {
                 return Err(format!(
-                    "{config}: the crate's exchange expects the fold to visit {} in that order, but the emitter visits {}; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `_fold_rules` disagree",
+                    "{config}: the crate's exchange expects the fold to visit {} in that order, but the emission visits {}; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `fold` in engine/build-rs/src/emit_gsub.rs disagree",
                     repr_list(expected),
                     repr_list(&folded_names)
                 ));
@@ -474,7 +485,7 @@ pub fn fold(
                         "crate's exchange"
                     };
                     return Err(format!(
-                        "{config}: rule {index} for {} sorts into bucket {shipped} here, but the {placed} placed it in bucket {bucket}; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree",
+                        "{config}: rule {index} for {} sorts into bucket {shipped} here, but the {placed} placed it in bucket {bucket}; `bucket` in engine/kernel-rs/src/crossconfig.rs and `sort_key` in engine/build-rs/src/emit_gsub.rs disagree",
                         labels.name(rule.input)
                     ));
                 }
@@ -522,7 +533,7 @@ pub fn fold(
     Ok(Fold { rows, order })
 }
 
-/// `emit_gsub._ordered_settle_rules`, as the module docstring says.
+/// The rows' shipped order, as the module docs say.
 fn shipped_order(labels: &Labels, rows: &[Folded], early: &HashSet<u32>) -> Vec<usize> {
     let mut inputs: Vec<(u32, Vec<usize>)> = Vec::new();
     let mut input_at: HashMap<u32, usize> = HashMap::default();
@@ -555,7 +566,7 @@ fn family_of(name: &str) -> &str {
     name.split('.').next().unwrap_or(name)
 }
 
-/// One row of the guarded formation lookup as glyph sets (`emit_gsub.FormationRow`): the input sequence, the lookahead slots nearest first, each sorted, and the ligature it forms, or `None` for an `ignore sub` row.
+/// One row of the guarded formation lookup as glyph sets: the input sequence, the lookahead slots nearest first, each sorted, and the ligature it forms, or `None` for an `ignore sub` row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormationRow {
     pub sequence: Vec<String>,
@@ -563,7 +574,7 @@ pub struct FormationRow {
     pub ligature: Option<String>,
 }
 
-/// What `emit_gsub._formation_lines` returns: the guarded lookup's lines, the plain lookup's, the `ignore sub` statements the emitter writes there, the guarded rows and the plain ligatures.
+/// What [`formation`] returns: the guarded lookup's lines, the plain lookup's, the `ignore sub` statements among the guarded lines, the guarded rows and the plain ligatures.
 struct Formation {
     guarded: Vec<String>,
     plain: Vec<String>,
@@ -623,7 +634,7 @@ fn guard_verdicts(
     }
 }
 
-/// The formation lines, split by the late-formation guard as `emit_gsub._formation_lines` splits them, each verdict `verdict`'s, or a refusal: a guard the lookup cannot express, or a guarded sequence that begins another ligature's ([`shares_a_longer_ligature`]).
+/// The formation lines, split by the late-formation guard, each verdict `verdict`'s, or a refusal: a guard the lookup cannot express, or a guarded sequence that begins another ligature's ([`shares_a_longer_ligature`]).
 fn formation(
     view: View<'_>,
     labels: &mut Labels,
@@ -677,7 +688,7 @@ fn formation(
                 partly_blocked.push((follower, released));
             } else if any_boundary {
                 return Err(Failure::Emit(format!(
-                    "late-formation guard for {name} before {follower} blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup"
+                    "late-formation guard for {name} before {follower} blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup. A record of {follower}, {name} or one of {name}'s letters tells one kind of boundary after {follower} from another, with `is: namer-dot` or with a `word:`, since a namer dot does not end a word: have it name every boundary, with `is: boundary`, or only letters"
                 )));
             } else {
                 letter_blocked.push((follower, blocked));
@@ -806,7 +817,7 @@ fn shares_a_longer_ligature(
     None
 }
 
-/// The namer-dot lookup (`emit_gsub.NamerDotLookup`): its lines in order, its name and its mid-word row.
+/// The namer-dot lookup: its lines in order, its name and its mid-word row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamerDotLookup {
     pub lines: Vec<String>,
@@ -814,7 +825,7 @@ pub struct NamerDotLookup {
     pub midword_ignore: Option<String>,
 }
 
-/// `emit_gsub.namer_dot_lookup`: the lookup that lowers the namer dot before a follower, with its classes, its names starting with `prefix`, Senior's under `qs_` and Junior's under none.
+/// The lookup that lowers the namer dot before a follower, with its classes, its names starting with `prefix`, Senior's under `qs_` and Junior's under none.
 pub fn namer_dot_lookup(
     dot: &str,
     lowered: &str,
@@ -931,7 +942,7 @@ fn check_formation_order(
 /// Each (input, outcome) pair's settlement outcome lookup, by its number.
 type OutcomeNames = HashMap<(u32, u32), usize>;
 
-/// `emit_gsub._settle_outcome_lookups`: each (input, outcome) pair's lookup, the `k`th for its input's `k`th distinct outcome in shipped order, and each lookup's substitution lines.
+/// Each (input, outcome) pair's lookup, the `k`th for its input's `k`th distinct outcome in shipped order, and each lookup's substitution lines.
 fn outcome_lookups(labels: &Labels, fold: &Fold) -> (OutcomeNames, Vec<Vec<String>>) {
     let mut outcome_names: HashMap<(u32, u32), usize> = HashMap::default();
     let mut outcomes_seen: HashMap<u32, usize> = HashMap::default();
@@ -957,7 +968,7 @@ fn outcome_lookups(labels: &Labels, fold: &Fold) -> (OutcomeNames, Vec<Vec<Strin
     (outcome_names, outcome_lines)
 }
 
-/// `emit_gsub._settle_lines`: one line a row in shipped order, its classes named under `classes`, with a `subtable;` where the input's family changes and its provenance and joint flag in a comment; the lines joined by newlines, with no newline after the last.
+/// One line a row in shipped order, its classes named under `classes`, with a `subtable;` where the input's family changes and its provenance and joint flag in a comment; the lines joined by newlines, with no newline after the last.
 fn settle_lines(
     labels: &Labels,
     classes: &mut Classes,
@@ -1026,7 +1037,7 @@ fn settle_lines(
     text
 }
 
-/// `emit_gsub._lock_input_members`: every rune and every marker copy of one, sorted.
+/// Every rune and every marker copy of one, sorted.
 pub fn lock_inputs(markers: &Markers<'_>) -> Vec<String> {
     let mut inputs: Vec<String> = Vec::new();
     for rune in &markers.runes {
@@ -1039,7 +1050,7 @@ pub fn lock_inputs(markers: &Markers<'_>) -> Vec<String> {
     inputs
 }
 
-/// The plan's structured copy of every stage but the settlement rows (`emit_gsub.GsubPlan`), beside the feature text; the settlement rows are the fold's, in its shipped order.
+/// The plan's structured copy of every stage but the settlement rows, beside the feature text; the settlement rows are the fold's, in its shipped order.
 #[derive(Debug, Default)]
 pub struct GsubPlan {
     pub fea: String,
@@ -1069,7 +1080,7 @@ pub struct Inputs<'a> {
     pub markers: &'a Markers<'a>,
 }
 
-/// The GSUB emission over `inputs`: the plan with its feature text and the fold, or the first failure in `emit_gsub.emit_gsub`'s order.
+/// The GSUB emission over `inputs`: the plan with its feature text and the fold, or the first failure in the module docs' order.
 pub fn emit(
     view: View<'_>,
     index: &SpecIndex,
@@ -1128,7 +1139,7 @@ pub fn emit(
     }
     let _ = writeln!(fea, "@qs_lock_input = [{}];", lock_inputs.join(" "));
     let _ = writeln!(fea, "@qs_lock_output = [{}];", lock_outputs.join(" "));
-    // Each part is followed by the newline `"\n".join(parts)` puts between it and the next.
+    // A blank line stands between the class definitions and the first lookup, and between each two lookups after it.
     fea.push('\n');
     let ss10 = &minted.ss10_copies;
     if !ss10.is_empty() {
@@ -1369,7 +1380,7 @@ fn sorted_names(labels: &Labels, ids: impl IntoIterator<Item = u32>) -> Vec<Stri
     names
 }
 
-/// `emit_gsub._rule_label`: the input, the outcome and the table rules the row folds, `<configuration>#<rule index>`.
+/// How a refusal names a row: the input, the outcome and the table rules the row folds, `<configuration>#<rule index>`.
 fn rule_label(labels: &Labels, row: &Folded, tables: &[ConfigTable<'_>]) -> String {
     let sources: Vec<String> = row
         .sources
@@ -1383,7 +1394,7 @@ fn rule_label(labels: &Labels, row: &Folded, tables: &[ConfigTable<'_>]) -> Stri
     label
 }
 
-/// `emit_gsub._assert_invariants` over the rows in fold order, then `emit_gsub._assert_no_match_across_zwnj` over them in the shipped order.
+/// The checks of the glyphs the rows name and of the `ignore sub` lines, over the rows in fold order, then the check that no rule can match across a ZWNJ, over them in the shipped order. That check holds because every rule's input is a lock input or a lock output, every lookahead member is a boundary glyph or a lock input, a rule whose input is a lock output has no backtrack unless it names `uni200C`, and every class that names `space` or `periodcentered` names `uni200C` too.
 fn assert_invariants(
     labels: &Labels,
     fold: &Fold,
@@ -1519,7 +1530,7 @@ fn assert_invariants(
     Ok(())
 }
 
-/// `emit_gsub._assert_no_lookahead_gap`: refuses a rule that sets a lookahead slot past one it leaves free. A rule's line lists the classes of its set slots one after another, so the font would read the class past the gap one letter too early.
+/// Refuses a rule that sets a lookahead slot past one it leaves free. A rule's line lists the classes of its set slots one after another, so the font would read the class past the gap one letter too early.
 fn assert_no_lookahead_gap(
     labels: &Labels,
     fold: &Fold,
@@ -1543,7 +1554,7 @@ fn assert_no_lookahead_gap(
     Ok(())
 }
 
-/// A settlement row as the plan holds it (`emit_gsub.SettleRule`): the input, the backtrack as a sorted set or `None`, the lookahead slots that are not empty as sorted sets in slot order, and the outcome.
+/// A settlement row as the plan holds it: the input, the backtrack as a sorted set or `None`, the lookahead slots that are not empty as sorted sets in slot order, and the outcome.
 pub fn plan_row(labels: &Labels, row: &Folded) -> (Option<Vec<String>>, Vec<Vec<String>>) {
     let set = |members: &[u32]| sorted_names(labels, members.iter().copied());
     (
@@ -1793,7 +1804,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_label_is_made_fea_safe_as_python_makes_it() {
+    fn a_label_is_made_fea_safe() {
         assert_eq!(fea_safe("qsTea.ss03_ss05"), "qsTea.ss03_ss05");
         assert_eq!(fea_safe("qsTea.en-y5.ex-ext-1"), "qsTea.en_y5.ex_ext_1");
         assert_eq!(fea_safe("qsTea@ss03"), "qsTea_ss03");
@@ -1853,9 +1864,9 @@ mod tests {
         }
     }
 
-    /// A rule two configurations share is one row naming both; each input's rows ship with the backtrack rules first, grouped by family in the order the families first appear; and the shipped order's text names each row's sources. A bucket, a fold order or an outcome the fold cannot ship is refused with the Python emitter's message.
+    /// A rule two configurations share is one row naming both; each input's rows ship with the backtrack rules first, grouped by family in the order the families first appear; and the shipped order's text names each row's sources. A bucket, a fold order or an outcome the fold cannot ship is refused with its message.
     #[test]
-    fn the_fold_ships_each_window_once_in_the_emitter_s_order() {
+    fn the_fold_ships_each_window_once_in_the_shipped_order() {
         let index = crate::fixture::index();
         let markers = Markers::new(View::new(&index));
         let mut labels = Labels::default();
@@ -1916,13 +1927,13 @@ mod tests {
         };
         assert_eq!(
             refusal(&mut labels, &wrong),
-            "default: rule 1 for qsNo sorts into bucket 1 here, but the crate's exchange placed it in bucket 3; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
+            "default: rule 1 for qsNo sorts into bucket 1 here, but the crate's exchange placed it in bucket 3; `bucket` in engine/kernel-rs/src/crossconfig.rs and `sort_key` in engine/build-rs/src/emit_gsub.rs disagree"
         );
         wrong.buckets = default.buckets.clone();
         wrong.fold_order = vec!["ss09".to_owned(), "default".to_owned()];
         assert_eq!(
             refusal(&mut labels, &wrong),
-            "default: the crate's exchange expects the fold to visit ['ss09', 'default'] in that order, but the emitter visits ['default', 'ss09']; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `_fold_rules` disagree"
+            "default: the crate's exchange expects the fold to visit ['ss09', 'default'] in that order, but the emission visits ['default', 'ss09']; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `fold` in engine/build-rs/src/emit_gsub.rs disagree"
         );
         let conflicting = Shipping {
             rules: vec![rule(&mut labels, "qsNo", &[], &["qsMay"], "qsNo.flat")],
@@ -2011,7 +2022,7 @@ mod tests {
         );
         assert_eq!(
             refusal(EVERY_SET, &|table, _| table.buckets[1] = 3),
-            "every-set: rule 1 for qsMay sorts into bucket 2 here, but the table placed it in bucket 3; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
+            "every-set: rule 1 for qsMay sorts into bucket 2 here, but the table placed it in bucket 3; `bucket` in engine/kernel-rs/src/crossconfig.rs and `sort_key` in engine/build-rs/src/emit_gsub.rs disagree"
         );
         let tea = "every-set: the rule for qsMay names qsTea with the sets ['ss05', 'ss03'] on, and qsTea has a copy for each combination of ['ss02', 'ss03', 'ss05'], its sets in that order";
         for slot in 0..5 {
@@ -2076,9 +2087,9 @@ mod tests {
         );
     }
 
-    /// Over the pipeline's mini fixture (`tests/fixtures/mini-spec.json`, `fixtures.mini_spec()`'s dump), the guard splits ·Day+Utter's formation into every kind of row (·Low blocks before everything, ·Tea before ·Tea alone, and ·See before every boundary and every letter but ·Low), and ·Tea+Oy forms plainly; the lines and rows are `emit_gsub._formation_lines`' over the same dump.
+    /// Over the pipeline's mini fixture (`tests/fixtures/mini-spec.json`, `fixtures.mini_spec()`'s dump), the guard splits ·Day+Utter's formation into every kind of row (·Low blocks before everything, ·Tea before ·Tea alone, and ·See before every boundary and every letter but ·Low), and ·Tea+Oy forms plainly.
     #[test]
-    fn formation_follows_the_guard_as_the_python_emitter_does() {
+    fn formation_follows_the_guard() {
         let text = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/mini-spec.json"
@@ -2148,8 +2159,9 @@ mod tests {
         );
     }
 
+    /// The followers are sorted with no repeat, and the mid-word row and the ZWNJ row ahead of it come only with mid-word glyphs.
     #[test]
-    fn the_namer_dot_lookup_is_the_python_emitter_s() {
+    fn the_namer_dot_lookup_lowers_the_dot_before_its_followers() {
         let followers = vec![
             "qsTea.ss10".to_owned(),
             "qsIt".to_owned(),
@@ -2193,7 +2205,7 @@ mod tests {
         );
     }
 
-    /// The pipeline's mini fixture (`tests/fixtures/mini-spec.json`, `fixtures.mini_spec()`'s dump), which `engine/test_emit.py` emits over.
+    /// The pipeline's mini fixture (`tests/fixtures/mini-spec.json`, `fixtures.mini_spec()`'s dump).
     fn mini() -> SpecIndex {
         let text = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -2242,7 +2254,7 @@ mod tests {
         }
     }
 
-    /// `engine/test_emit.py`'s glyphs: eleven of the mini fixture's cells, each named by its label.
+    /// The hand tables' glyphs: eleven of the mini fixture's cells, each named by its label.
     fn hand_minted(view: View<'_>) -> Minted {
         let cells = [
             ("qsIt", "sole", None, None, ""),
@@ -2274,7 +2286,7 @@ mod tests {
         }
     }
 
-    /// `engine/test_emit.py`'s fixture rules, one configuration's: two with a lookahead (one naming a boundary class), a joint backtrack rule, and a marker copy's rule.
+    /// The hand tables' rules, one configuration's: two with a lookahead (one naming a boundary class), a joint backtrack rule, and a marker copy's rule.
     fn hand_rules(labels: &mut Labels) -> Shipping {
         let none: &[&str] = &[];
         Shipping {
@@ -2316,7 +2328,7 @@ mod tests {
         }
     }
 
-    /// The emission over one configuration's `shipping`, as `emit_gsub.emit_gsub` runs over `engine/test_emit.py`'s tables.
+    /// The emission over one configuration's `shipping`.
     fn hand_emit(
         index: &SpecIndex,
         labels: &mut Labels,
@@ -2363,21 +2375,23 @@ mod tests {
         "settle:zwnj-in-lookahead",
     ];
 
-    /// Over `engine/test_emit.py`'s tables the feature text is the Python emitter's (`tests/golden/emit/units/hand.fea`, which `tests/fixtures/make_emit_fixtures.py` writes and `engine/test_emit_fixtures.py` holds to it): the stages in definition order, the composite marker lookups, the ZWNJ lock's classes, a `subtable;` between each two families, the joint row's comment, and the namer dot before the Short letters' cells with no mid-word row; and its behavior classes are exactly [`HAND_TOKENS`].
+    /// Over the hand-made tables the feature text is its golden (`tests/golden/emit/units/hand.fea`, which `AMS_BLESS_GOLDEN=1` writes again): the stages in definition order, the composite marker lookups, the ZWNJ lock's classes, a `subtable;` between each two families, the joint row's comment, and the namer dot before the Short letters' cells with no mid-word row; and its behavior classes are exactly [`HAND_TOKENS`].
     #[test]
-    fn the_hand_tables_emit_the_python_emitter_s_text() {
+    fn the_hand_tables_emit_the_golden_text() {
         let index = mini();
         let view = View::new(&index);
         let mut labels = Labels::default();
         let shipping = hand_rules(&mut labels);
         let minted = hand_minted(view);
         let (plan, fold) = hand_emit(&index, &mut labels, &shipping, &minted, &[]).expect("emits");
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden/emit/units/hand.fea");
+        if std::env::var_os("AMS_BLESS_GOLDEN").is_some() {
+            std::fs::write(&golden, &plan.fea).expect("writable");
+        }
         assert_eq!(
             plan.fea,
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/golden/emit/units/hand.fea"
-            ))
+            std::fs::read_to_string(&golden).expect("the golden")
         );
         assert_eq!(plan.rule_count, 4);
         assert!(plan.fea.contains(
@@ -2492,7 +2506,7 @@ mod tests {
 
     /// The checks after the text refuse a rule the fold cannot ship: a fold conflict, a lock output in a lookahead class, and a glyph outside the planned set.
     #[test]
-    fn a_rule_the_emitter_cannot_ship_is_refused() {
+    fn a_rule_the_emission_cannot_ship_is_refused() {
         let index = mini();
         let view = View::new(&index);
         let none: &[&str] = &[];
@@ -2574,7 +2588,37 @@ mod tests {
         }
     }
 
-    /// The four ways a settlement rule could match across a ZWNJ under HarfBuzz's skip are each refused with `emit_gsub._assert_no_match_across_zwnj`'s message (`TestNoMatchAcrossZwnj`), a lookahead member the lock does not replace listing at most five.
+    /// An `ignore sub` line that the emission did not plan is refused, listing at most three, and a planned one is not, whatever comment follows it.
+    #[test]
+    fn an_ignore_line_the_emission_did_not_plan_is_refused() {
+        let (named, locked, lock_inputs) = Default::default();
+        let checked = Checked {
+            named: &named,
+            locked: &locked,
+            boundary: &[],
+            lock_inputs: &lock_inputs,
+        };
+        let allowed = HashSet::from_iter(["ignore sub a b';"]);
+        let check = |fea: &str| {
+            let fold = Fold {
+                rows: Vec::new(),
+                order: Vec::new(),
+            };
+            assert_invariants(&Labels::default(), &fold, &checked, fea, &allowed, &[])
+        };
+        let planned = "lookup x {\n    ignore sub a b'; # why\n    sub a b' by c;\n} x;\n";
+        assert_eq!(check(planned), Ok(()));
+        assert_eq!(
+            check(&format!("{planned}    ignore sub c d'; # stray\n")),
+            Err("selection-semantics ignore sub leaked into the emitted FEA: [\"    ignore sub c d'; # stray\"]".to_owned())
+        );
+        assert_eq!(
+            check("ignore sub c;\nignore sub d;\nignore sub e;\nignore sub f;\n"),
+            Err("selection-semantics ignore sub leaked into the emitted FEA: ['ignore sub c;', 'ignore sub d;', 'ignore sub e;']".to_owned())
+        );
+    }
+
+    /// The four ways a settlement rule could match across a ZWNJ under HarfBuzz's skip are each refused with a message of their own, a lookahead member the lock does not replace listing at most five.
     #[test]
     fn a_rule_that_could_match_across_a_zwnj_is_refused() {
         let index = mini();
@@ -2621,7 +2665,7 @@ mod tests {
             assert_invariants(&labels, &fold, &checked, "", &HashSet::default(), &tables)
                 .expect_err("refused")
         };
-        const FAULT: &str = "the ZWNJ lock's input class is every rune and every marker copy (`_lock_input_members`), so this is a fault in the emitter or the crate, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither";
+        const FAULT: &str = "the ZWNJ lock's input class is every rune and every marker copy (`lock_inputs`), so this is a fault in the emission or the tables, not in a rune: the class misses a glyph the tables settle, or a table names a glyph that is neither";
         assert_eq!(
             refusal(
                 "qsIt",
@@ -2680,7 +2724,7 @@ mod tests {
         );
     }
 
-    /// Verdicts that block a ligature at some boundaries and not others are refused; a follower blocked before several letters and the followers blocked before everything each make a guard class (`test_letter_blocked_follower_gets_a_two_slot_ignore` with chosen verdicts), as `emit_gsub._formation_lines` writes them over the same verdicts.
+    /// Verdicts that block a ligature at some boundaries and not others are refused; a follower blocked before several letters and the followers blocked before everything each make a guard class.
     #[test]
     fn chosen_verdicts_shape_the_guarded_formation_lookup() {
         let index = mini();
@@ -2692,7 +2736,7 @@ mod tests {
         };
         assert_eq!(
             formation(view, &mut labels, &mut classes, &mut inexpressible).err(),
-            Some(Failure::Emit("late-formation guard for qsTea_qsOy before qsIt blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup".to_owned()))
+            Some(Failure::Emit("late-formation guard for qsTea_qsOy before qsIt blocks at some but not all boundary second slots — inexpressible in the pre-marker formation lookup. A record of qsIt, qsTea_qsOy or one of qsTea_qsOy's letters tells one kind of boundary after qsIt from another, with `is: namer-dot` or with a `word:`, since a namer dot does not end a word: have it name every boundary, with `is: boundary`, or only letters".to_owned()))
         );
         let mut classed = |liga: &str, follower: &str, second: Second<'_>| {
             Ok(liga == "qsDay_qsUtter"
@@ -2856,7 +2900,7 @@ mod tests {
         );
     }
 
-    /// A guard's blocking row takes the letters it matches, so a guarded ligature that starts inside the blocked one there is refused with both names, a doubled ligature before a third of its letter among them; one that starts at a letter the guard does not block before, or at a ZWNJ, and a row that forms are not.
+    /// A guard's blocking row takes the letters it matches, so a guarded ligature that starts inside the blocked one there is refused with both names, a doubled ligature before a third of its letter and one that runs past the last letter the row looks at among them; one that starts at a letter the guard does not block before, or at a ZWNJ, and a row that forms are not.
     #[test]
     fn a_guarded_ligature_that_starts_where_a_guard_blocks_another_is_refused() {
         let index = mini();
@@ -2880,6 +2924,14 @@ mod tests {
             rows.extend(forming());
             assert_eq!(check(&rows), refusal, "{blocked:?}");
         }
+        assert_eq!(
+            check(&[
+                row(&day, &[&["qsTea"]], None),
+                row(&day, &[], Some("day")),
+                row(&["qsUtter", "qsTea", "qsOy"], &[], Some("long")),
+            ]),
+            Err("the guard of day (qsDay qsUtter) blocks it where long (qsUtter qsTea qsOy) starts at the qsUtter inside it: the row that blocks day takes its letters, so the font never tries long there, where settlement can form it — inexpressible in the pre-marker formation lookup".to_owned())
+        );
         for (lookahead, ligature) in [
             (&["qsLow"], None),
             (&["uni200C"], None),
@@ -3054,7 +3106,7 @@ mod tests {
         );
     }
 
-    /// A locked input and a ZWNJ in a backtrack each add a token; one family's rows cross no subtable; and a guard row of a shape the emitter does not write, a formation of one component and an unknown `calt` stage are refused, each with its message.
+    /// A locked input and a ZWNJ in a backtrack each add a token; one family's rows cross no subtable; and a guard row of a shape the emission does not write, a formation of one component and an unknown `calt` stage are refused, each with its message.
     #[test]
     fn the_behavior_classes_name_every_shape_and_refuse_an_unknown_one() {
         let mut labels = Labels::default();

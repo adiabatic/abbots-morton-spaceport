@@ -1203,12 +1203,13 @@ def test_an_edit_to_the_sweeps_own_code_makes_both_sweeps_due_and_reruns_only_th
     """Over a tree holding a behavior-class sidecar, every file of the sweep keys and the pipeline code, a code edit to the facts modules, to either module that runs the facts or the driver, to the driver, the unit or the heads' readers the targeted mode reads the tables through, or to the Python that plans the sweeps and reads their answers (`conform.py`, `deep_sweep.py`) moves the per-edit sweep's key and the deep sweep's, so neither skips on a green its own code has outgrown. An edit to the facts modules or to the two runners moves the run_build key through gate-side labels alone (`artifact_cycle.gate_side_label`) and leaves the tables' stamp where it was, so the cycle reruns the gates over the build on disk and builds nothing. An edit to `deep_sweep.py`, which no build or gate runs, moves no run_build label and leaves the tables' stamp where it was; one to `conform.py`, which the table build reads too, moves it as a build-side label."""
     import shutil
 
-    from engine.pipeline.emit_gsub import BEHAVIOR_CLASSES_FORMAT
     from engine.tools import artifact_cycle
 
     sidecar = tmp_path / "engine" / "out" / "build" / "behavior_classes.json"
     sidecar.parent.mkdir(parents=True)
-    sidecar.write_text(json.dumps({"format": BEHAVIOR_CLASSES_FORMAT, "classes": ["settle:bk0-la2"]}))
+    sidecar.write_text(
+        json.dumps({"format": artifact_cycle.BEHAVIOR_CLASSES_FORMAT, "classes": ["settle:bk0-la2"]})
+    )
     copied = (
         {
             path.relative_to(REPO_ROOT).as_posix()

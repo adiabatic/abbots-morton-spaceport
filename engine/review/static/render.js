@@ -86,7 +86,7 @@ export function markOffset(x, fontSize, upem) {
   return (x * fontSize) / upem;
 }
 
-// Chromium ends a shaping run at the namer dot (U+00B7), whose Script_Extensions leave out the letters' Unknown script, so the dot is shaped without seeing the letter after it, and the rule that lowers it before a Short letter (`emit_gsub.namer_dot_lookup`) never fires. The server's /fonts/browser/ copies map U+F8FF to the dot's glyph as well (`namer_dot_stand_in_font` in engine/review/serve.py), and the samples write U+F8FF in the dot's place, which keeps each sample in one run.
+// Chromium ends a shaping run at the namer dot (U+00B7), whose Script_Extensions leave out the letters' Unknown script, so the dot is shaped without seeing the letter after it, and the rule that lowers it before a Short letter (`namer_dot_lookup` in engine/build-rs/src/emit_gsub.rs) never fires. The server's /fonts/browser/ copies map U+F8FF to the dot's glyph as well (`namer_dot_stand_in_font` in engine/review/serve.py), and the samples write U+F8FF in the dot's place, which keeps each sample in one run.
 export const NAMER_DOT_STAND_IN = '';
 
 export function namerDotStandIn(text) {

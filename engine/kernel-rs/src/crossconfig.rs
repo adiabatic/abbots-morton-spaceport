@@ -1,12 +1,12 @@
 //! Cross-configuration liveness: the windows each configuration's table takes from the others before it is folded for the last time.
 //!
-//! The font's rules are the table `every-set`'s ([`crate::every_set`]), which takes no part in this exchange: the exchange makes the configurations' tables fold into one settlement lookup (`emit_gsub._ordered_settle_rules`) that answers every configuration's windows, the lookup a font of those tables alone ships, as one built without `every-set` is. This module calls that fold the shipped lookup, and its order the shipped order. A settled left's label is the same under every configuration, so a rule one configuration folds can match a window that only another configuration reaches. A configuration's fold decides a block's rules from the rows it has, and a key it never reaches is a don't-care there: a block may answer it with whatever its other rows settle to. The shipped order sorts every rule with a backtrack ahead of every rule without one, so such a rule can fire on another configuration's window before that configuration's own rule does.
+//! The font's rules are the table `every-set`'s ([`crate::every_set`]), which takes no part in this exchange: the exchange makes the configurations' tables fold into one settlement lookup (`shipped_order` in engine/build-rs/src/emit_gsub.rs) that answers every configuration's windows, the lookup a font of those tables alone ships, as one built without `every-set` is. This module calls that fold the shipped lookup, and its order the shipped order. A settled left's label is the same under every configuration, so a rule one configuration folds can match a window that only another configuration reaches. A configuration's fold decides a block's rules from the rows it has, and a key it never reaches is a don't-care there: a block may answer it with whatever its other rows settle to. The shipped order sorts every rule with a backtrack ahead of every rule without one, so such a rule can fire on another configuration's window before that configuration's own rule does.
 //!
-//! For any window, the rule the shipped lookup fires is the first match of the earliest configuration (in fold order) whose table holds it, and that configuration's own first match: the emitter's sort never moves a later rule of one table ahead of an earlier rule of that table that matches some window both match, because within one table a later rule that overlaps an earlier one is never in an earlier [`bucket`] (a backtrack-free rule never precedes a backtrack rule it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes; `fold.rs`'s `the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` checks this), and `_fold_rules` keeps each rule at its first occurrence. So the fired rule is whichever configuration's own first match ships earliest, and the shipped lookup answers every window every configuration keeps live exactly when, for every such window, no configuration's first match that gives another outcome ships ahead of every first match that gives the window's own. Where a rule ships is its [`bucket`] under the emitter's sort, then, inside a bucket, the [`Spellings::rank`] of the earliest configuration that holds it. This module enforces that statement on the tables before they are written. Both are this module's model of the emitter's order, so each table carries them to the emitter ([`Spellings::fold_order`], [`rule_buckets`], the windows head's `fold_order` and `buckets`), and `emit_gsub._fold_rules` raises where its own order disagrees. Since `_fold_rules` folds the rules two tables share into one, it also refuses a key two tables give two outcomes. So a source also sends a configuration the rows its own rule answers when that configuration publishes the rule's key with another outcome, and the exchange ends only with one outcome per key ([`one_outcome_per_key`]).
+//! For any window, the rule the shipped lookup fires is the first match of the earliest configuration (in fold order) whose table holds it, and that configuration's own first match: the emitter's sort never moves a later rule of one table ahead of an earlier rule of that table that matches some window both match, because within one table a later rule that overlaps an earlier one is never in an earlier [`bucket`] (a backtrack-free rule never precedes a backtrack rule it overlaps, and between rules of one status the later one constrains only lookahead slots the earlier one constrains, with the same classes; `fold.rs`'s `the_emitter_s_sort_never_moves_an_overlapping_rule_ahead` checks this), and the fold keeps each rule at its first occurrence. So the fired rule is whichever configuration's own first match ships earliest, and the shipped lookup answers every window every configuration keeps live exactly when, for every such window, no configuration's first match that gives another outcome ships ahead of every first match that gives the window's own. Where a rule ships is its [`bucket`] under the emitter's sort, then, inside a bucket, the [`Spellings::rank`] of the earliest configuration that holds it. This module enforces that statement on the tables before they are written. Both are this module's model of the emitter's order, so each table carries them to the emitter ([`Spellings::fold_order`], [`rule_buckets`], the windows head's `fold_order` and `buckets`), and the emission refuses a table where its own order disagrees (`fold` in engine/build-rs/src/emit_gsub.rs). Since the fold makes the rules two tables share one, it also refuses a key two tables give two outcomes. So a source also sends a configuration the rows its own rule answers when that configuration publishes the rule's key with another outcome, and the exchange ends only with one outcome per key ([`one_outcome_per_key`]).
 //!
 //! The exchange runs in rounds between the configurations of one build ([`crate::fanout::run_configs_tables`]). Each configuration publishes its current rules ([`SharedRules`]). Each configuration then reads every configuration's rules and, as a source, evaluates them over its own rows ([`exports`]), and sends each configuration exactly the rows whose wrong answer there would ship first, and the rows its own rule answers where that configuration publishes the rule's key with another outcome ([`ForeignRow`]). A receiver takes them in ([`Imports::absorb`]), refolds the inputs that gained rows, and publishes again. The next round evaluates only the inputs some configuration refolded, and the rounds stop when no configuration sends anything. If two configurations then still publish a key with two outcomes, one more round, over the inputs of such keys ([`contested`]), also sends a configuration the rows it answers wrongly with such a rule, which can show each of the two the slot its rule left out; the rounds go on from there, and the key is refused when that round moves nothing. An imported row is a row like the configuration's own to [`crate::rulefold`], so the refolded rules answer it, and the fold's replay checks that they do. The rules an imported row is the only reason for are guard rules, and each carries a certificate settled under the configuration the row is live in ([`crate::certificate::guard_certificate`]).
 //!
-//! Labels cross between configurations through [`Spellings`]. A rune has a marker copy for each set of its marker features: the stylistic sets its unlock rows name, plus each policy-only set (one no rune's unlock rows name) that one of its own policy records is gated on. Each configuration renames the rune's raw labels to its own copy before settlement (`model.raw_rename_map`). So a raw label means a different glyph under two configurations that set the rune's features differently. Between configurations the crate writes such a label as a tag, `<raw>@<features>`, naming the features the source configuration sets for the rune (`qsTea@` for the bare rune, `qsTea.noentry@ss03_ss05` for a locked copy under both sets), and a configuration writes its own copy as the raw label. A tag in a configuration's rules names a glyph its own stream never holds, so the crate's replays never match it, and the emitter spells it as the marker copy it names (`emit_gsub._renamed`). The crate never needs a marker copy's name. The late-formation guard (`guard.rs`) quantifies over the policy-only sets too, so its verdicts hold under every configuration. `engine/test_settle.py`'s per-configuration guard sweep checks that, not the conform sweep, whose two sides form ligatures from the same quantified verdicts.
+//! Labels cross between configurations through [`Spellings`]. A rune has a marker copy for each set of its marker features: the stylistic sets its unlock rows name, plus each policy-only set (one no rune's unlock rows name) that one of its own policy records is gated on. Each configuration renames the rune's raw labels to its own copy before settlement (`model.raw_rename_map`). So a raw label means a different glyph under two configurations that set the rune's features differently. Between configurations the crate writes such a label as a tag, `<raw>@<features>`, naming the features the source configuration sets for the rune (`qsTea@` for the bare rune, `qsTea.noentry@ss03_ss05` for a locked copy under both sets), and a configuration writes its own copy as the raw label. A tag in a configuration's rules names a glyph its own stream never holds, so the crate's replays never match it, and the emitter spells it as the marker copy it names (`Renamer` in engine/build-rs/src/emit_gsub.rs). The crate never needs a marker copy's name. The late-formation guard (`guard.rs`) quantifies over the policy-only sets too, so its verdicts hold under every configuration. `engine/test_settle.py`'s per-configuration guard sweep checks that, not the conform sweep, whose two sides form ligatures from the same quantified verdicts.
 //!
 //! A row's `#NA` after a letter means that the window does not carry that slot, so the outcome is the same for every label there ([`crate::fold::open_slot`], which the shipped-order walk reads too). The evaluation reads it so: a source row is answered wrongly when any continuation through the slot reaches a rule with another outcome first. A receiver refuses an imported row that overlaps one of its own rows, or another imported row, with a different outcome, since one shipped lookup cannot give both, and names both configurations. The refusal counts as live every continuation of an open slot that the open row's own configuration can spell, even one it never reaches, as the shipped-order walk does. A marker rune's glyph under another configuration's sets is no continuation, since the open row's configuration renames that rune to a glyph of its own before it settles anything: under ss04 a window open after two letters says nothing about a window that carries `qsIt@`, the bare ·It, and the lookup tells the two texts apart by that glyph. An open slot is therefore read by the configurations its row is live in, which is why a receiver keeps them all ([`ImportedRow::live`]). Relaxing the refusal alone would move the error into the walk, after the table build and with a less pointed message, and relaxing both would need each continuation's reachability in the source, computed at the build's memory peak.
 
@@ -98,7 +98,7 @@ impl Spellings {
         }
     }
 
-    /// Where the emitter's fold appends a configuration's rules (`emit_gsub._fold_rules`, which visits the configurations sorted by their sorted feature lists): `default` first. Inside one [`bucket`], a rule of a configuration with a lower rank ships first.
+    /// Where the emitter's fold appends a configuration's rules (`fold` in engine/build-rs/src/emit_gsub.rs, which visits the configurations sorted by their sorted feature lists): `default` first. Inside one [`bucket`], a rule of a configuration with a lower rank ships first.
     pub fn rank(&self, config: usize) -> usize {
         self.ranks[config]
     }
@@ -201,7 +201,7 @@ pub struct SharedRule {
     pub key: Box<str>,
 }
 
-/// Where the emitter's sort puts a rule (`emit_gsub._ordered_settle_rules`), from its slots in canonical labels: the rules with a backtrack ahead of those without, and inside each, the rules whose lookahead names a marker copy (a tag with features, or its locked copy) or `uni200C` ahead of the rest. A lower bucket ships earlier, and the sort is stable, so rules of one bucket ship in the order the fold appends them.
+/// Where the emitter's sort puts a rule (`sort_key` in engine/build-rs/src/emit_gsub.rs), from its slots in canonical labels: the rules with a backtrack ahead of those without, and inside each, the rules whose lookahead names a marker copy (a tag with features, or its locked copy) or `uni200C` ahead of the rest. A lower bucket ships earlier, and the sort is stable, so rules of one bucket ship in the order the fold appends them.
 pub fn bucket<S: AsRef<str>>(slots: [Option<&[S]>; 5]) -> u8 {
     let named = |slot: Option<&[S]>, wanted: &dyn Fn(&str) -> bool| {
         slot.is_some_and(|members| members.iter().any(|member| wanted(member.as_ref())))
@@ -225,7 +225,7 @@ pub struct SharedRules {
     pub keys: HashMap<Box<str>, Box<str>>,
 }
 
-/// The text two rules share exactly when the emitter folds them into one shipped rule (`emit_gsub._fold_rules` keys a rule by its input and its five slots, members in order, after renaming): the canonical input and slots, tab-separated.
+/// The text two rules share exactly when the emitter folds them into one shipped rule (`fold` in engine/build-rs/src/emit_gsub.rs keys a rule by its input and its five slots, members in order, after renaming): the canonical input and slots, tab-separated.
 fn rule_key<S: AsRef<str>>(input: &str, slots: [Option<&[S]>; 5]) -> Box<str> {
     let mut key = String::from(input);
     for slot in slots {
@@ -267,7 +267,7 @@ fn canonical_slots(spellings: &Spellings, config: usize, rule: &Rule) -> [Canoni
 /// One slot's class in canonical labels, `None` where the slot is unconstrained.
 pub type CanonicalClass = Option<Box<[Box<str>]>>;
 
-/// Each of `config`'s rules' [`bucket`], in rule order. The windows head carries them beside [`Spellings::fold_order`], and `emit_gsub._fold_rules` raises when either disagrees with the order it ships, so this module's model of that order is checked against the emitter on every build.
+/// Each of `config`'s rules' [`bucket`], in rule order. The windows head carries them beside [`Spellings::fold_order`], and the emission refuses a table when either disagrees with the order it ships, so this module's model of that order is checked against the emitter on every build.
 pub fn rule_buckets(spellings: &Spellings, config: usize, rules: &[Rule]) -> Vec<u8> {
     rules
         .iter()
@@ -309,7 +309,7 @@ impl SharedRules {
     }
 }
 
-/// Checks that no rule of `config` has a key another configuration publishes with another outcome. `emit_gsub._fold_rules` folds the rules two tables share into one and refuses a key two tables give two outcomes, so the error names the first such rule's key, both configurations and both outcomes. `published` holds every configuration's rules, `config`'s own included, by list position.
+/// Checks that no rule of `config` has a key another configuration publishes with another outcome. The emission folds the rules two tables share into one and refuses a key two tables give two outcomes, so the error names the first such rule's key, both configurations and both outcomes. `published` holds every configuration's rules, `config`'s own included, by list position.
 pub fn one_outcome_per_key(
     spellings: &Spellings,
     config: usize,
@@ -706,7 +706,7 @@ pub(crate) fn find_row<'a>(
 ///
 /// The shipped first match on a window is the first match of whichever configuration's own first match ships earliest, since the emitter's sort keeps each table's order among the rules that match one window and the fold keeps a rule at its first occurrence. So a row is sent to a configuration when that configuration's first match on some window of the row gives another outcome and ships ahead of every first match, in any configuration, that gives the row's outcome (`misanswering`). The source's own first match is one of those, so a wrong rule shipped after it never needs a row; this is how a marker-copy rule's head start in the shipped order already protects the windows that name the copy. A row whose outcome no configuration's rule gives, because it settles to the input, is sent to every configuration whose rule matches it. In a `splitting` round, a row is also sent to a configuration whose wrong first match has a key that another configuration, the source or a third, publishes with another outcome, wherever that rule ships: two configurations can each hold the rows of only one of two outcomes under a glyph neither spells, and shorten their rules to one key, and the rows of the other outcome are what makes each rule name the slot that tells the two apart. A row is also sent to every configuration that publishes the key of the source's own first match on it with another outcome, since the emitter ships one rule for that key.
 ///
-/// For each input, each class of lefts that share their rows and that every configuration's backtrack classes admit alike is evaluated once, over its first left's rows, and every left of the class sends the rows found. A row with a boundary in some slot also sends the rows that differ from it only by another boundary there, which the source holds beside it: the receiver's boundary lefts must keep one signature, and a boundary rule and the fallback behind it each need a row to reach them.
+/// For each input, each class of lefts that share their rows and that every configuration's backtrack classes admit alike is evaluated once, over its first left's rows, and every left of the class sends the rows found. A row with a boundary in some slot also sends the rows that differ from it only by another boundary there, which the source holds beside it: the receiver's boundary lefts that settle alike must keep one signature, or the receiver writes each a block of its own, and a boundary rule and the fallback behind it each need a row to reach them.
 pub fn exports<'a, R: KeyedRows<'a>, C: Chains>(
     from: &Source<'_, R, C>,
     inputs: Option<&HashSet<Box<str>>>,
@@ -1070,7 +1070,6 @@ impl Imports {
                 accepted.push((key, row, live));
             }
         }
-        check_boundary_lefts(tokens, receiver, own, &accepted)?;
         let mut changed: Vec<Rc<str>> = Vec::new();
         for (key, row, live) in accepted {
             let key: [Rc<str>; 6] = key.each_ref().map(|label| self.pool.share(label));
@@ -1121,14 +1120,6 @@ fn overlapping_rows<'a>(rows: &impl KeyedRows<'a>, key: [&str; 6]) -> Vec<usize>
     found
 }
 
-/// The half-open range of `rows` whose input is `input` and whose left is `left`.
-fn pair_span<'a>(rows: &impl KeyedRows<'a>, input: &str, left: &str) -> (usize, usize) {
-    (
-        rows.lower_bound(0, rows.len(), &[input, left]),
-        rows.upper_bound(0, rows.len(), &[input, left]),
-    )
-}
-
 /// The error for a received row that overlaps a held row with a different outcome, each given as its key, its outcome and the configuration it is live in.
 fn conflict(
     tokens: &[String],
@@ -1146,48 +1137,6 @@ fn conflict(
         held_outcome,
         tokens[holder],
     )
-}
-
-/// Checks that every accepted row with a boundary left arrived for exactly the boundary lefts `own` has for its input.
-fn check_boundary_lefts<'a>(
-    tokens: &[String],
-    receiver: usize,
-    own: &impl KeyedRows<'a>,
-    accepted: &[([String; 6], ForeignRow, u64)],
-) -> Result<(), String> {
-    let mut arrived: BTreeMap<[&str; 5], Vec<&str>> = BTreeMap::new();
-    for (key, _row, _live) in accepted {
-        if boundaryish(&key[1]) {
-            arrived
-                .entry([&key[0], &key[2], &key[3], &key[4], &key[5]])
-                .or_default()
-                .push(&key[1]);
-        }
-    }
-    let mut held: HashMap<&str, Vec<&str>> = HashMap::default();
-    for (rest, lefts) in &mut arrived {
-        let input = rest[0];
-        let wanted = held.entry(input).or_insert_with(|| {
-            let mut found: Vec<&str> = BOUNDARY_LEFTS
-                .iter()
-                .copied()
-                .filter(|left| {
-                    let (start, end) = pair_span(own, input, left);
-                    start < end
-                })
-                .collect();
-            found.sort_unstable();
-            found
-        });
-        lefts.sort_unstable();
-        if lefts != wanted {
-            return Err(format!(
-                "{}: {} has the boundary lefts {:?} here, but the windows another configuration keeps live after {} arrive for {:?}",
-                tokens[receiver], input, wanted, rest[1], lefts
-            ));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

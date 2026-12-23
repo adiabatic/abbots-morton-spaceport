@@ -838,6 +838,40 @@ fn a_kern_request_writes_the_fonts_a_whole_compile_writes() {
             assert_eq!(entry["bytes"], written.len());
         }
     }
+    // A resolution of the kern records in place of the text writes the font its text does.
+    let out = scratch("compile", "kern-resolved");
+    let recompiled = |name: &str, kern: Value| -> Vec<u8> {
+        let output = out.join(format!("{name}.otf"));
+        let request = json!({
+            "format": "ams-compile-kern-request/1",
+            "fonts": {"regular": {"source": golden("senior", "Regular").to_str().expect("UTF-8"), "output": output.to_str().expect("UTF-8")}, "bold": null},
+            "kern": kern,
+        });
+        let path = out.join(format!("{name}.json"));
+        std::fs::write(&path, request.to_string()).expect("writable");
+        run_ok(&path);
+        std::fs::read(output).expect("written")
+    };
+    let kern = out.join("kern.fea");
+    std::fs::write(
+        &kern,
+        "lookup qs_kern_value_m50 {\n    pos [qsPea] <0 0 -50 0>;\n} qs_kern_value_m50;\n@qs_kern_lead_0 = [qsPea];\n@qs_kern_follow_0_0 = [qsTea];\nfeature kern {\n    lookup qs_kern {\n        pos @qs_kern_lead_0' lookup qs_kern_value_m50 @qs_kern_follow_0_0;\n        pos @qs_kern_lead_0' lookup qs_kern_value_m50 uni200C @qs_kern_follow_0_0;\n    } qs_kern;\n} kern;\n",
+    )
+    .expect("writable");
+    let resolved = recompiled(
+        "resolved",
+        json!({
+            "classes": {
+                "format": "ams-kern-classes/2",
+                "leading": {"qsPea": "qsPea"},
+                "following": {"qsTea": "qsTea"},
+                "values": [["qsPea", "qsTea", -1]],
+            },
+            "anchors": {},
+        }),
+    );
+    assert!(resolved == recompiled("text", kern.to_str().expect("UTF-8").into()));
+    assert!(resolved != std::fs::read(golden("senior", "Regular")).expect("the golden"));
     // A warning of the feature compiler is a `[warn]` line, its place counted in the kern text.
     let out = scratch("compile", "kern-warned");
     let kern = out.join("kern.fea");

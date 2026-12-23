@@ -6,13 +6,15 @@ Each rune transcribes spec_load's resolved output for this rune set, not the raw
 
 There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the late-formation guard's worked example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; engine/test_conform.py's deep-slot tests use the real spec. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out. Apart from those chained records, a record is left out of `mini_spec` only where it is vacuous over its alphabet: without qsTea's full-baseline-entry refusal, ·Tea·Tea, ·Pea·Tea and an entered ·It·Tea would join, contradicting the rune files.
 
-`mint_cosmetic_glyphs` and `mint_variation_glyphs` mint the cosmetic copies and the glyphs the variation sequences select from a spec alone, with no table, for the tests that build a font of their own (the compile's, read-back's, the cosmetic sets' and the sweep's, and Junior's). The build mints them in the build crate (`engine/build-rs/src/mint.rs`), and engine/test_glyph_chain_exec.py holds these to the crate's records over a kernel build of `mini_spec`.
+`mint_cosmetic_glyphs` and `mint_variation_glyphs` mint the cosmetic copies and the glyphs the variation sequences select from a spec alone, with no table, for the tests of the full font's compile and of Junior's (engine/test_compile_exec.py, engine/test_build_family.py). The build mints them in the build crate (`engine/build-rs/src/mint.rs`), and engine/test_glyph_chain_exec.py holds these to the crate's records over a kernel build of `mini_spec`.
 
-`kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the crate's resolution to `kern.resolve` and run the Python emitters' kern lookup over the crate's records, and for the emission fixtures' writer (`engine/build-rs/tests/fixtures/make_emit_fixtures.py`).
+`kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the crate's resolution to `kern.resolve` (engine/test_glyph_chain_exec.py).
 
-`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as the build crate takes them for a build, for the tests that run the Python emitters over the whole font.
+`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as the build crate takes them for a build, for the tests that compile the whole font.
 
-`emitted_order_tsv` and `emitted_context_tsv` write the shipped settlement order and a configuration's label context over tables held in memory, as the build crate writes them from the tables on disk, for the tests that hold the two to each other (engine/test_python_emitters.py).
+`emission` runs the build crate's glyph chain and emission over tables on disk, and `built_emission` over tables it has the kernel build first, for the tests that compile a font of their own: the substitutions, the joins, the kerning and the glyphs they give (`Emission`) are the ones a build ships for those tables.
+
+`build_binary_held` keeps the build crate's binary built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
 
 `put_head` puts a windows head in place, for the tests that write an output's parts themselves.
 
@@ -21,8 +23,11 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
-from collections.abc import Mapping, Sequence
+import tempfile
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -1395,7 +1400,7 @@ def prospect_spec() -> ResolvedSpec:
 def mint_cosmetic_glyphs(
     spec: ResolvedSpec, cell_glyphs: Mapping[CellId, GlyphRecord]
 ) -> tuple[dict[CellId, GlyphRecord], dict[str, dict[str, str]]]:
-    """Return the cosmetic copies and, for each cosmetic set, the map from cell glyph to copy that its lookup substitutes (`emit_gsub`), as the build crate mints them for the build. A copy (`model.cosmetic_copies`) is its cell's record under the copy's name with the cosmetic record's drawing: the cell has no anchor, so neither has the copy, and `spec_load` holds the drawing to its stance's width and `y_offset`, so the copy keeps the cell's advance. Copies are keyed under the synthetic `minting.RAW_STANCE`, after the cell's own adjustments, then the feature and the copy's name, so no cosmetic record or settled-cell reader takes one for a cell, and a locked cell's copy keeps the `locked` adjustment that gives it the cell's coverage-only cursive registrations (`emit_gpos.cursive_registrations`)."""
+    """Return the cosmetic copies and, for each cosmetic set, the map from cell glyph to copy that its lookup substitutes (`engine/build-rs/src/emit_gsub.rs`), as the build crate mints them for the build. A copy (`model.cosmetic_copies`) is its cell's record under the copy's name with the cosmetic record's drawing: the cell has no anchor, so neither has the copy, and `spec_load` holds the drawing to its stance's width and `y_offset`, so the copy keeps the cell's advance. Copies are keyed under the synthetic `minting.RAW_STANCE`, after the cell's own adjustments, then the feature and the copy's name, so no cosmetic record or settled-cell reader takes one for a cell, and a locked cell's copy keeps the `locked` adjustment that gives it the cell's coverage-only cursive registrations (`cursive_registrations` in engine/build-rs/src/emit_gpos.rs)."""
     names = {cell: record.name for cell, record in cell_glyphs.items()}
     copies: dict[CellId, GlyphRecord] = {}
     substitutions: dict[str, dict[str, str]] = {}
@@ -1452,67 +1457,6 @@ def mint_variation_glyphs(
                 }
             )
     return VariationGlyphs(glyphs, sequences, tuple(report))
-
-
-def emitted_order_tsv(spec: ResolvedSpec, tables_by_config: Any) -> str:
-    """The shipped settlement order over tables held in memory, as the build crate writes it from the tables on disk (`emitted_order_tsv` in engine/build-rs/src/emit_gsub.rs), for the tests that walk an order of their own: every configuration's rules folded and sorted as `emit_gsub.emit_gsub` folds and sorts them, one line a row in the order the settlement lookup ships them, its labels marker-renamed, its provenance column the table rules it folded from as `<configuration>#<rule index>`, under a header naming the configuration `emitted`. `tables_by_config` is what `emit_gsub.emit_gsub` takes, an `emit_gsub.EverySet` among them. engine/test_python_emitters.py holds it to the crate's."""
-    from engine.pipeline import emit_gsub
-
-    rules = emit_gsub._ordered_settle_rules(
-        emit_gsub._fold_rules(tables_by_config, spec), emit_gsub._marker_names(spec)
-    )
-    emit_gsub._assert_fold_sources(rules, tables_by_config)
-
-    def slot(members: tuple[str, ...] | None) -> str:
-        return " ".join(members) if members else "-"
-
-    lines = [
-        "# settlement table, config emitted",
-        "input\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance",
-    ]
-    for rule in rules:
-        sources = "; ".join(f"{config}#{index}" for config, index in rule.sources)
-        lines.append(
-            "\t".join(
-                (
-                    rule.input_glyph,
-                    slot(rule.backtrack),
-                    slot(rule.look1),
-                    slot(rule.look2),
-                    slot(rule.look3),
-                    slot(rule.look4),
-                    rule.outcome,
-                    "joint" if rule.joint else "-",
-                    sources,
-                )
-            )
-        )
-    return "\n".join(lines) + "\n"
-
-
-def emitted_context_tsv(spec: ResolvedSpec, config: str, decision) -> str:
-    """One configuration's label context for the shipped-order walk over a table held in memory, as the build crate writes it (`emitted_context_tsv` in engine/build-rs/src/emit_gsub.rs): a `rename` record for each raw label the configuration's marker renaming changes (`model.raw_rename_map`), a `class` record for each deep class of the table's rows with its raw members, and a `foreign` record for each label the shipped lookup can name that the configuration's stream never carries, every marker rune's bare glyph and marker copies that stand for another subset of its marker features than the configuration sets, with their locked copies. The table `every-set` names a letter's sets in its raw labels, so its renames are those labels' (`emit_gsub.every_set_renames`), and no label is foreign to it. engine/test_python_emitters.py holds it to the crate's."""
-    from engine.pipeline import emit_gsub
-    from engine.pipeline.model import locked_glyph_name, raw_rename_map, relevant_marker_features
-
-    every_set = config == emit_gsub.EVERY_SET
-    features = emit_gsub._config_features(config)
-    renames = emit_gsub.every_set_renames(spec) if every_set else raw_rename_map(spec, features)
-    lines = [f"rename\t{raw}\t{copy}" for raw, copy in sorted(renames.items())]
-    for token, members in sorted(getattr(decision, "deep_classes", {}).items()):
-        lines.append(f"class\t{token}\t{' '.join(members)}")
-    foreign: set[str] = set()
-    for rune_name in spec.runes:
-        relevant = relevant_marker_features(spec, rune_name)
-        if every_set or not relevant:
-            continue
-        own = frozenset(relevant) & features
-        states = {rune_name: frozenset(), **minting.marker_states(rune_name, relevant)}
-        for glyph, state in states.items():
-            if state != own:
-                foreign |= {glyph, locked_glyph_name(glyph)}
-    lines.extend(f"foreign\t{label}" for label in sorted(foreign))
-    return "".join(f"{line}\n" for line in lines)
 
 
 def _is_index(value: object, bound: int) -> bool:
@@ -1599,7 +1543,7 @@ def _resolved_kern(spec: ResolvedSpec, answer: Mapping[str, Any], cells: Sequenc
 
 
 def kern_resolution(spec: ResolvedSpec, chain):
-    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal and the Python emitters' kern lookup (`emit_gpos.kern_plan`) over the crate's records: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
+    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the summary's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
     import dataclasses
 
     from engine.pipeline import every_set, kern, kernel_exec
@@ -1643,7 +1587,7 @@ def _code_point(name: str, glyph_names: dict[str, int]) -> int | None:
 
 
 def midword_glyphs() -> tuple[str, ...]:
-    """The namer dot's mid-word glyphs this checkout's glyph files (`compile_exec.font_data`) give, as the build crate takes them for a build (`midword_glyphs` in engine/build-rs/src/junior.rs), for the tests that run the Python emitters over the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to the crate's."""
+    """The namer dot's mid-word glyphs this checkout's glyph files (`compile_exec.font_data`) give, as the build crate takes them for a build (`midword_glyphs` in engine/build-rs/src/junior.rs), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to the crate's."""
     import yaml
 
     from engine.pipeline import compile_exec
@@ -1659,6 +1603,122 @@ def midword_glyphs() -> tuple[str, ...]:
     names = {f"{key}.".replace(".prop.", ".", 1)[:-1] for key in keys}
     glyph_names = yaml.load(names_path.read_text(), Loader=loader)
     return tuple(sorted(name for name in names if _orthodox_letter_or_digit(_code_point(name, glyph_names))))
+
+
+@dataclass(frozen=True)
+class SettleRule:
+    """One row of the settlement lookup as an emission's plan lists it: the input glyph, the backtrack class if there is one, the lookahead slots that are not empty, nearest first, the outcome, and the table rules folded into the row, each a configuration and a rule's index in its table."""
+
+    input_glyph: str
+    backtrack: frozenset[str] | None
+    lookahead: tuple[frozenset[str], ...]
+    outcome: str
+    sources: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class Emission:
+    """What the build crate gives for one build's tables (`emission`): the glyph chain, the emission's texts by name (`after_tables_exec.EMITTED`), each table's label context for the shipped-order walk, and the row and rule counts it answers; or, for an emission it refuses, the refusal's class and message, with no text."""
+
+    chain: Any
+    texts: Mapping[str, str]
+    contexts: Mapping[str, str]
+    gsub_rule_count: int
+    kern_rules: int
+    refused: tuple[str, str] | None = None
+
+    @property
+    def glyphs(self) -> dict[CellId, GlyphRecord]:
+        """Every glyph the font of these texts holds beside the ones a compile adds, in the order the build compiles them."""
+        groups = ("cells", "bare", "copies", "cosmetic", "variation", "dots")
+        return {cell: record for group in groups for cell, record in self.chain.glyphs[group].items()}
+
+    def features(self, *, kern: bool = True) -> str:
+        """The rune feature text, as `engine/build-rs/src/emit.rs` joins its texts, or that text without the kern lookup."""
+        parts = [self.texts["substitution"], self.texts["cursive"]]
+        return "\n".join([*parts, self.texts["kern"]] if kern and self.texts["kern"] else parts)
+
+    @property
+    def plan(self) -> dict[str, Any]:
+        """The plan read-back checks a font of these texts against, as `engine/build-rs/src/emit.rs` specifies it."""
+        return json.loads(self.texts["plan"])
+
+    def settle_rules(self) -> list[SettleRule]:
+        """The plan's settlement rows, in the order the lookup ships them."""
+        plan = self.plan
+        classes = [frozenset(members) for members in plan["classes"]]
+        return [
+            SettleRule(
+                glyph,
+                None if backtrack is None else classes[backtrack],
+                tuple(classes[slot] for slot in lookahead),
+                outcome,
+                tuple((config, index) for config, index in sources),
+            )
+            for glyph, backtrack, lookahead, outcome, sources in plan["gsub"]["settle_rules"]
+        ]
+
+
+def emission(
+    spec: ResolvedSpec,
+    directory: Path,
+    configs: Sequence[str],
+    *,
+    inputs: str,
+    midword: Collection[str] = (),
+    ships: str | None = None,
+    extras: Mapping[str, Any] | None = None,
+) -> Emission:
+    """Run the build crate's glyph chain and emission (`ams-build glyph-chain`, `engine/build-rs/src/glyph_chain.rs` and `emit.rs`) over `configs`' tables under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, `ships` the table `every-set` when its rules ship in place of the configurations', and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
+    from engine.pipeline import after_tables_exec, build_exec, every_set, glyph_chain_exec, kernel_exec
+
+    request = glyph_chain_exec.request_document(
+        spec,
+        directory,
+        list(configs),
+        inputs,
+        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
+        allow=(),
+        emit={
+            "midword": sorted(midword),
+            "outputs": dict.fromkeys(after_tables_exec.EMITTED),
+            "answered": list(after_tables_exec.EMITTED),
+            "contexts": True,
+            "ships": ships,
+        },
+    )
+    request |= extras or {}
+    build_exec.ensure_built()
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "request.json"
+        path.write_text(json.dumps(request))
+        answer = json.loads(build_exec.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
+    emitted = answer.pop("emission", None)
+    chain = glyph_chain_exec.decode_answer(answer, every_set_given=every_set.TABLE in configs)
+    if "refused" in emitted:
+        error, message = emitted["refused"]
+        return Emission(chain, {}, {}, 0, 0, (error, message))
+    return Emission(
+        chain, emitted["texts"], emitted["contexts"], emitted["gsub_rule_count"], emitted["kern_rules"]
+    )
+
+
+def built_emission(spec: ResolvedSpec, directory: Path, configs: Sequence[str], **options: Any) -> Emission:
+    """`emission` over the tables of `configs`, which the kernel builds into `directory` first."""
+    from engine.pipeline import table_build_exec
+
+    table_build_exec.build_tables(spec, directory, configs=configs)
+    return emission(spec, directory, configs, inputs=table_build_exec.UNNAMED_INPUTS, **options)
+
+
+@contextlib.contextmanager
+def build_binary_held() -> Iterator[None]:
+    """Build the build crate's binary when its sources have moved, wait out any build that holds its relink lock, and hold that lock shared for the length of the block. The preview's kern request (`compile_exec.with_kern`, and `kern_routes.with_live_kern` over it) does not wait for a relink, and another worker of the suite may start one at any moment, so a test that makes the request over the real binary makes it inside this block."""
+    from engine.pipeline import build_exec
+
+    build_exec.ensure_built()
+    with build_exec._RelinkLock(fcntl.LOCK_SH):
+        yield
 
 
 def put_head(directory: Path, head: row_delta.Head) -> None:

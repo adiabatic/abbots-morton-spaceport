@@ -4,7 +4,7 @@
 //!
 //! **The document.** Its keys, in this order:
 //!
-//! - `format`, `stamp` (`tables`, `manual`), `ink_x` (the blank pixels left of a glyph's drawing, `geometry.INK_X_OFFSET`), and `configs`, which other entries name by index: the collection's configurations without the table [`crate::every_set::TOKEN`], which is none, and then each combination of the stylistic sets a text settles under ([`crate::kern_ladder::combinations`]), as `+` joins their names.
+//! - `format`, `stamp` (`tables`, `manual`), `ink_x` (the blank pixels left of a glyph's drawing, [`INK_X_OFFSET`]), and `configs`, which other entries name by index: the collection's configurations without the table [`crate::every_set::TOKEN`], which is none, and then each combination of the stylistic sets a text settles under ([`crate::kern_ladder::combinations`]), as `+` joins their names.
 //! - `runes`: every rune in code-point order with each ligature after its lead ([`crate::kern_pairs::rune_order_key`]), the grid's order, each with its `name`, its `label` in letter-name notation ([`rune_label`]) and its `letters`, then the kern glyphs in the registry's order, each with `glyph` true, its glyph `name`, the character it is typed with as its `label` ([`glyph_label`]), and that character's code point as its `letters`.
 //! - `glyphs`: every minted cell's glyph and the overlay's source cells: `name`, `rune` (an index), `rows` (the bitmap, top row first), `y` (the bottom row's glyph-space y) and `adv` (the compiled advance in pixels).
 //! - `sides`: every side of every rune ([`crate::kern_sides::Side`]): its `facing`, `name`, `rune`, the own-side keys `stance`, `state` and `bitmap` that name it, `mixed`, and its `cells` as glyph indexes.

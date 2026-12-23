@@ -3,11 +3,11 @@
 import itertools
 import json
 import subprocess
-from types import SimpleNamespace
 
 import pytest
 
-from engine.pipeline import fixtures, kernel_exec, labels, spec_load
+from engine.pipeline import kernel_exec, labels, spec_load
+from engine.test_emission import context_of
 
 RUNES = (
     "qsTea",
@@ -72,10 +72,9 @@ def head_of(out_dir, config) -> dict:
         return json.loads(rows.readline().split("\t", 1)[1])
 
 
-def context_of(spec, out_dir, config) -> str:
+def combination_context(spec, out_dir, config) -> str:
     """How the labels of one combination's rows read in the text the font shapes under it."""
-    decision = SimpleNamespace(deep_classes=dict(head_of(out_dir, config)["deep_classes"]))
-    return fixtures.emitted_context_tsv(spec, config, decision)
+    return context_of(spec, config, dict(head_of(out_dir, config)["deep_classes"]))
 
 
 def shipped_rows(out_dir) -> list[list[str]]:
@@ -121,7 +120,7 @@ def test_the_one_table_answers_every_row_of_every_combination(spec, built, tmp_p
     """Under each combination a letter's own sets pick its copy, so the combination's rows are walked with ·Tea read as `qsTea.ss05` under ss05 and with every other copy left out, as the font's marker lookups leave it out of the text."""
     rows = spelled(shipped_rows(built))
     for config in COMBINATIONS:
-        walked = walk(built, tmp_path, config, rows, context_of(spec, built, config))
+        walked = walk(built, tmp_path, config, rows, combination_context(spec, built, config))
         assert walked.returncode == 0, f"{config}: {walked.stderr[:2000]}"
         assert json.loads(walked.stdout)["rows"] > 0
 
@@ -166,7 +165,7 @@ def test_a_table_short_of_the_rules_for_one_copy_is_caught(spec, built, tmp_path
     """Without the rules whose input is ·Tea's copy for ss05, the walk under ss05 disagrees and the one under no set does not."""
     rows = [cells for cells in spelled(shipped_rows(built)) if not cells[0].startswith("qsTea.ss05")]
     for config, agrees in (("default", True), ("ss05", False)):
-        walked = walk(built, tmp_path, config, rows, context_of(spec, built, config))
+        walked = walk(built, tmp_path, config, rows, combination_context(spec, built, config))
         assert (walked.returncode == 0) is agrees, f"{config}: {walked.stderr[:2000]}"
 
 

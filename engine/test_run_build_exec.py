@@ -126,7 +126,7 @@ def test_follow_stops_a_run_past_its_limit_and_kills_one_that_does_not_stop(stan
 
 @pytest.mark.parametrize("why", ["past its limit", "a line that cannot be said"])
 def test_a_stop_while_a_run_is_being_stopped_kills_one_that_does_not_stop(
-    stand_in, monkeypatch, tmp_path, why
+    stand_in, stop_dispositions, monkeypatch, tmp_path, why
 ):
     """The stop lands in the wait a run is given to end in after its SIGTERM, which this one ignores."""
     pid = tmp_path / "pid"
@@ -178,7 +178,7 @@ def test_follow_stops_a_run_whose_lines_cannot_be_said(stand_in, tmp_path):
 
 
 @pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
-def test_follow_passes_a_stop_of_this_process_on(stand_in, tmp_path, name):
+def test_follow_passes_a_stop_of_this_process_on(stand_in, stop_dispositions, tmp_path, name):
     """A stop that reaches this process alone stops the run too, and is a `KeyboardInterrupt` here."""
     pid, stopped = tmp_path / "pid", tmp_path / "stopped"
     stand_in(f"trap 'touch {stopped}; exit 143' TERM\necho $$ >{pid}\nwhile :; do sleep 0.05; done")

@@ -1559,20 +1559,8 @@ def test_a_caught_stop_signal_takes_the_interrupt_path_and_names_itself(signum, 
     assert json.loads(cycle_paths.CYCLE_SUMMARY.read_text())["exit"] == "interrupted"
 
 
-@pytest.fixture
-def _stop_dispositions():
-    """Set the three stop signals to the dispositions a pass started from a terminal inherits, and restore them afterwards. A worker started under `nohup`, or in the background of a shell without job control, inherits SIGHUP or SIGINT ignored, and `stop_signals` leaves an ignored signal alone, so without this fixture the tests below would depend on how the suite was launched."""
-    before = {signum: signal.getsignal(signum) for signum in ac.STOP_SIGNALS}
-    signal.signal(signal.SIGINT, signal.default_int_handler)
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    signal.signal(signal.SIGHUP, signal.SIG_DFL)
-    yield
-    for signum, handler in before.items():
-        signal.signal(signum, signal.SIG_DFL if handler is None else handler)
-
-
 def test_stop_signals_raises_once_leaves_an_ignored_signal_alone_and_restores_the_handlers(
-    _stop_dispositions,
+    stop_dispositions,
 ):
     """The handler raises for the first signal and ignores the rest, because a group signal reaches the driver twice (directly and forwarded by its `uv run` wrapper) and the second must not interrupt the cleanup the first started. A signal ignored on entry stays ignored, as `nohup` leaves SIGHUP, and every replaced handler is restored on exit. The test calls the handler directly, so the test process receives no signal."""
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -2351,7 +2339,7 @@ def test_cycle_summary_payload_marks_auto_skips_proved():
     assert payload["gates"]["js"]["skip"] is None
 
 
-def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path):
+def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path, monkeypatch):
     """The readiness check's strict readers in the sweep binary (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the crate's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
     import dataclasses
 
@@ -2360,6 +2348,8 @@ def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(t
     from engine.test_review_corpus import _golden_inputs
 
     sweep_binary.ensure_built()
+    # The suite's other workers may hold the binary's relink lock for longer than the two seconds readiness waits for it.
+    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
     root = _golden_inputs(tmp_path.resolve())
     corpus = root / "engine" / "out" / "review"
     build.build_table_diff(
@@ -3579,7 +3569,7 @@ def _fake_run_build_root(tmp_path):
     _write_behavior_classes(tmp_path, ["backtrack:1"])
     for rel, text in (
         ("engine/pipeline/compile_exec.py", "compile = 1\n"),
-        ("engine/pipeline/emit_gsub.py", "emit = 1\n"),
+        ("engine/pipeline/kern.py", "kern = 1\n"),
         ("glyph_data/runes/qsX.yaml", "rune: qsX\n"),
         ("engine/schema/rune.json", "{}\n"),
         ("glyph_data/script.yaml", "script: 1\n"),
@@ -3790,12 +3780,10 @@ def test_gates_only_rerun_licenses_only_a_diff_the_tables_stamp_cannot_see():
 
 
 def _write_behavior_classes(root, classes, fmt=None):
-    from engine.pipeline.emit_gsub import BEHAVIOR_CLASSES_FORMAT
-
     build_out = root / "engine" / "out" / "build"
     build_out.mkdir(parents=True, exist_ok=True)
     (build_out / "behavior_classes.json").write_text(
-        json.dumps({"format": fmt or BEHAVIOR_CLASSES_FORMAT, "classes": list(classes)})
+        json.dumps({"format": fmt or ac.BEHAVIOR_CLASSES_FORMAT, "classes": list(classes)})
     )
     for rel in ac.COMPILE_CODE_FILES:
         path = root / rel
@@ -7719,7 +7707,7 @@ def test_main_hands_its_run_id_and_its_counts_file_to_every_child_through_the_en
     assert not seen["counts"].exists()
 
 
-def test_main_runs_the_pass_under_the_stop_handlers(tmp_path, monkeypatch, _stop_dispositions):
+def test_main_runs_the_pass_under_the_stop_handlers(tmp_path, monkeypatch, stop_dispositions):
     """`main` runs `_run_cycle` with SIGTERM and SIGHUP handlers that raise `CycleStopped`, so a signal that reaches only the driver still reaps the children, and it restores the previous handlers when the pass returns."""
     _settled_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(ac, "server_listening", lambda port=ac.REVIEW_PORT: False)

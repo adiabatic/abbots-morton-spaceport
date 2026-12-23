@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.pipeline import fixtures
 from engine.pipeline.model import Bitmap
 from engine.review import build, landing, snapshot, verdict_store
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _copy, _kern_table, _mini_build
 
 SEE = "E65A"
@@ -23,7 +23,7 @@ LONGEST = Bitmap(("#", "#", "#", "#", "#", "#", " ", " ", " "))
 
 def _renamed_half(name: str, bitmap: Bitmap):
     """The mini spec with ·Tea's half stance called `name` and drawn as `bitmap`."""
-    spec = fixtures.mini_spec()
+    spec = kernable_spec()
     tea = spec.runes["qsTea"]
 
     def renamed(records):
@@ -59,8 +59,8 @@ class Corpus:
 def world(tmp_path_factory):
     """The directory the builds and corpora go in, the accepted snapshot, and the build and corpus of the edit as the owner first judges it."""
     root = tmp_path_factory.mktemp("identity")
-    accepted = _mini_build(fixtures.mini_spec(), root / "accepted", "fp-accepted")
-    taken = snapshot.take(accepted, root / "home", spec=fixtures.mini_spec())
+    accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
+    taken = snapshot.take(accepted, root / "home", spec=kernable_spec())
     spec = _renamed_half("demi", LONGER)
     judged = _mini_build(spec, root / "judged", "fp-judged")
     return root, taken, spec, judged, _corpus(root, taken, judged, spec)
@@ -199,7 +199,7 @@ def test_a_unit_drawn_again_under_a_later_configuration_alone_is_another_unit(wo
             font = TTFont(new / "Senior-Regular.otf")
             _shift_drawings(font, ["qsLow.sole.ex-y5.ex-ext-1"])
             font.save(new / "Senior-Regular.otf")
-        units = _corpus(root, taken, new, fixtures.mini_spec()).units.values()
+        units = _corpus(root, taken, new, kernable_spec()).units.values()
         (unit,) = [unit for unit in units if unit["row_key"].startswith("kern qsLow + qsTea")]
         assert unit["render_groups"] == [{"configs": ["default"]}, {"configs": ["ss03"]}]
         ids.append(unit["id"])

@@ -10,7 +10,7 @@ Rows carry two deep slots, `right3` and `right4`. The kernel splits a window by 
 
 A row is joint when either of two conditions holds: the final tiebreak broke a ranking tie between candidates that differ in junction, or the optimistic prospect differs from the follower's settled choice. Both TSV artifacts are diff-stable: a deterministic row order, provenance pointers, and deterministic labels.
 
-The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the fixpoint read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, the windows the table imported from other configurations, which the string replay's narrowing reads, where the crate's exchange expects the emitter to ship each rule (`fold_order`, `buckets`), which `emit_gsub._fold_rules` checks against the order it ships, and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`, the crate's `fold::boundary_cells`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside. Neither digest in this module reads the certificates, the imports, that expectation or the ZWNJ cells: the first three are evidence about the rules, not part of what the rules say, and the ZWNJ cells are a function of the window rows the digests already cover.
+The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the fixpoint read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, the windows the table imported from other configurations, which the string replay's narrowing reads, where the crate's exchange expects the emission to ship each rule (`fold_order`, `buckets`), which the emission checks against the order it ships (`engine/build-rs/src/emit_gsub.rs`), and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`, the crate's `fold::boundary_cells`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside. Neither digest in this module reads the certificates, the imports, that expectation or the ZWNJ cells: the first three are evidence about the rules, not part of what the rules say, and the ZWNJ cells are a function of the window rows the digests already cover.
 
 Each configuration's windows artifact is held in two files and the segment format (`engine/pipeline/row_delta.py`), all written by the build crate's table build (`engine/build-rs/src/table_build.rs`):
 
@@ -111,7 +111,7 @@ class DecisionTable:
     identity_guard_rules: int = 0
     cited_provenance: frozenset[str] = (
         frozenset()
-    )  # YAML pointers of every record the engine fired while tabulating this configuration (Engine.fired); the dead-policy check reads them to decide which records are exercised
+    )  # YAML pointers of every record the engine fired while tabulating this configuration (Engine.fired) and of every record a rule cites; the dead-policy check reads them to decide which records are exercised
     deep_classes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     certificates: tuple[tuple[str, ...], ...] = (
         ()
@@ -121,10 +121,10 @@ class DecisionTable:
     )  # the windows the crate imported from other configurations (crossconfig.rs), in key order: six labels, the outcome, and the configuration each is live in
     fold_order: tuple[str, ...] = (
         ()
-    )  # the build's configurations in the order the crate's exchange (crossconfig.rs) expects `emit_gsub._fold_rules` to visit them; the emitter checks it
+    )  # the build's configurations in the order the crate's exchange (crossconfig.rs) expects the emission (engine/build-rs/src/emit_gsub.rs) to visit them; the emission checks it
     buckets: tuple[int, ...] = (
         ()
-    )  # each rule's place in `emit_gsub._ordered_settle_rules`' sort as the crate's exchange computes it (crossconfig.rs `bucket`), in rule order; the emitter checks each
+    )  # each rule's place in the emission's sort of an input's rows as the crate's exchange computes it (crossconfig.rs `bucket`), in rule order; the emission checks each
     zwnj_before: frozenset[str] | None = (
         None  # the labels of the cells settled immediately before a ZWNJ (the crate's `fold::boundary_cells`); None for a head that lists none
     )
@@ -210,7 +210,7 @@ def join_tsv(config: str, rows: Iterable[JoinRow]) -> str:
 
 
 def read_join_tsv(path: Path) -> JoinTable:
-    """Read a join TSV back: the inverse of `JoinTable.write_tsv`. The kernel's `build-tables` subcommand writes the file, and the build reads it back because deriving the join table again would repeat the fixpoint. Raises OSError when the file is missing and ValueError when it is not a join table in this format."""
+    """Read a join TSV back: the inverse of `JoinTable.write_tsv`. The kernel's `build-tables` subcommand writes the file, and what works on the tables in Python reads it back, because deriving the join table again would repeat the fixpoint. Raises OSError when the file is missing and ValueError when it is not a join table in this format."""
     lines = path.read_text().splitlines()
     if not lines or not lines[0].startswith("# join table, config "):
         raise ValueError(f"{path}: not a join table")
@@ -483,7 +483,7 @@ def windows_digest(decision: DecisionTable) -> str:
 
 
 def table_digest(decision: DecisionTable, joins: JoinTable) -> str:
-    """Return a hash of everything one configuration's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows, the reachable cells, the cited provenance, and the identity-guard count. Two builds that should agree, such as before and after a port or a refactor, are compared with this digest. `windows_digest` is narrower: it leaves out the join rows, the cells, the cited provenance, and the guard count, so it answers only whether the settlement rows changed. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
+    """Return a hash of everything one configuration's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows, the reachable cells, the cited provenance, and the identity-guard count. Two builds that should agree, such as before and after a refactor, are compared with this digest. The crate computes the same digest over what it writes (`artifacts::table_digest`), and the tests hold it to this one. `windows_digest` is narrower: it leaves out the join rows, the cells, the cited provenance, and the guard count, so it answers only whether the settlement rows changed. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
     rows = (
         "\t".join(
             (row.input_glyph, row.left, row.right1, row.right2, row.right3, row.right4, row.outcome)

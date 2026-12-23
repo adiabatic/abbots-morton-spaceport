@@ -265,7 +265,7 @@ fn relation_text(ctx: &Ctx, pairs: &[((Sym, Sym), i64)]) -> String {
     items.join(", ")
 }
 
-/// `emit_gpos.value_lookup_name`.
+/// The name the emission gives the lookup that moves an advance by `value` ([`crate::emit_gpos`]).
 fn value_lookup_name(value: i64) -> String {
     format!(
         "qs_kern_value_{}{}",
@@ -1104,7 +1104,7 @@ pub fn check_variation_glyphs(
 mod tests {
     use super::*;
 
-    /// The value lookups are named as `emit_gpos.value_lookup_name` names them.
+    /// The value lookups are named as the emission names them.
     #[test]
     fn value_lookups_are_named_by_sign_and_size() {
         assert_eq!(value_lookup_name(-150), "qs_kern_value_m150");

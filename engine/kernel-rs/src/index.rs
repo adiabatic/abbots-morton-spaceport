@@ -17,9 +17,10 @@ use crate::error::SettleError;
 use crate::every_set::{self, Copy, Derived};
 use crate::hash::HashMap;
 use crate::model::{
-    BoundaryToken, ResolvedSpec, Rune, ScriptRegistry, Spec, Stance, SurfaceRow, Sym, Table,
+    BoundaryToken, Condition, ResolvedSpec, Rune, ScriptRegistry, Spec, Stance, SurfaceRow, Sym,
+    Table, When,
 };
-use crate::types::{RightToken, Settled, UNJOINED_SUFFIX, Vocab};
+use crate::types::{RightToken, Settled, TokenKind, UNJOINED_SUFFIX, Vocab};
 
 /// One memo-key field's value: a symbol's position, counted from one, in the table this index builds for that field. The rune field's table is the modeled runes in declaration order, then the registry's other families. The stance field's table is every stance name in first-declaration order. The entry and junction fields' tables are every height the spec can put in that field. Each field holds one of a handful of symbols, so two bytes are enough where a [`Sym`] takes four, and `NonZeroU16` keeps zero free so that `Option<Ordinal>` is also two bytes. An ordinal is meaningful only with the index that minted it, and the `*_at_ordinal` methods map it back to the symbol. Each table covers its own field alone, so a stance ordinal does not depend on the rune beside it, and a case can pair a left of one rune with another rune's stance, as a forged case does.
 pub type Ordinal = NonZeroU16;
@@ -476,6 +477,55 @@ impl SpecIndex {
     /// Whether this spec models the rune: `name in spec.runes`, the check that guards every letter-token read.
     pub fn is_modeled(&self, name: Sym) -> bool {
         self.runes.contains_key(&name)
+    }
+
+    /// Whether a record or an entry scope can settle this rune one way after one kind of boundary and another way after another: a left condition that names the edge of the text, the space or the namer dot, itself or under an `except`, or a `word:`, since a namer dot breaks no word. Two kinds of record read the token on the rune's left when it settles: its own, and a `resolve:` that another rune holds against one of its prefers, since a resolve's `when:` reads the first letter of the two whichever holds it (`Engine::apply_resolution`). So where this is false the raw letter settles alike after all three. The ZWNJ is left out, because a raw letter never follows one: its lock output does.
+    pub fn tells_left_boundaries_apart(&self, name: Sym) -> bool {
+        let kinds = [TokenKind::Edge, TokenKind::Space, TokenKind::NamerDot]
+            .map(|kind| self.vocab.kind(kind));
+        fn names(condition: &Condition, kinds: &[Sym; 3]) -> bool {
+            condition
+                .is_token
+                .is_some_and(|token| kinds.contains(&token))
+                || condition.except_.iter().any(|under| names(under, kinds))
+        }
+        let tells = |when: &When| {
+            when.word.is_some() || when.left.as_ref().is_some_and(|left| names(left, &kinds))
+        };
+        let Some(rune) = self.rune(name) else {
+            return false;
+        };
+        let policy = &rune.policy;
+        [
+            &policy.refuse,
+            &policy.prefer,
+            &policy.extend,
+            &policy.contract,
+            &policy.resolve,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|record| tells(&record.when))
+            || rune.stances.iter().any(|(_, stance)| {
+                let surface = &stance.surface;
+                surface
+                    .entries
+                    .iter()
+                    .flat_map(|(_, row)| &row.scope)
+                    .any(|scope| names(scope, &kinds))
+                    || surface
+                        .unlocks
+                        .iter()
+                        .filter_map(|unlock| unlock.when.as_ref())
+                        .any(tells)
+            })
+            || self.runes().iter().any(|(holder, other)| {
+                self.bare(*holder) != self.bare(name)
+                    && other.policy.resolve.iter().any(|record| {
+                        record.against.is_some_and(|(target, _)| target == name)
+                            && tells(&record.when)
+                    })
+            })
     }
 
     /// A rune's ordinal in the rune field of a memo key — a modeled rune's declaration position counted from one, an unmodeled family's position past the modeled runes — or `None` for a name the registry knows no family by.
@@ -1503,6 +1553,82 @@ pub mod fixtures {
 mod tests {
     use super::*;
     use crate::types::{NONE_STATE, UNJOINED_SUFFIX};
+
+    /// Which records and entry scopes tell the boundaries on a letter's left apart: a kind named on the left, itself or under an `except`, or a `word:`, in each kind of record, in an unlock, in an entry's scope and in a resolve another rune holds against the letter, and neither `is: boundary`, nor the ZWNJ, nor anything a right condition names.
+    #[test]
+    fn a_kind_named_on_the_left_or_a_word_tells_left_boundaries_apart() {
+        let is = |kind: &str| fixtures::condition(&[("is_token", &format!("\"{kind}\""))]);
+        let except = |inner: &str| fixtures::condition(&[("except_", &fixtures::seq(&[inner]))]);
+        let conditions = [
+            (is("namer-dot"), true),
+            (is("space"), true),
+            (is("edge"), true),
+            (except(&is("namer-dot")), true),
+            (except(&except(&is("space"))), true),
+            (is("boundary"), false),
+            (is("letter"), false),
+            (is("zwnj"), false),
+            (except(&is("boundary")), false),
+        ];
+        let mut whens = vec![
+            (fixtures::when(&[]), false),
+            (fixtures::when(&[("word", "\"initial\"")]), true),
+            (fixtures::when(&[("right", &is("namer-dot"))]), false),
+        ];
+        for (condition, tells) in &conditions {
+            whens.push((fixtures::when(&[("left", condition)]), *tells));
+        }
+        let tells = |policy: &str, surface: &[(&str, &str)]| {
+            let stance = fixtures::stance("half", &[("surface", &fixtures::surface(surface))]);
+            let stances = fixtures::map(&[("half", &stance)]);
+            let pea = fixtures::rune("qsPea", &[("stances", &stances), ("policy", policy)]);
+            let index = fixtures::index_of(&fixtures::dump(
+                &fixtures::map(&[("qsPea", &pea)]),
+                &fixtures::four_family_registry(),
+            ));
+            index.tells_left_boundaries_apart(fixtures::sym(&index, "qsPea"))
+        };
+        let plain = fixtures::policy(&[]);
+        for (when, wanted) in &whens {
+            for kind in ["refuse", "prefer", "extend", "contract", "resolve"] {
+                let record = fixtures::record(&[("kind", &format!("\"{kind}\"")), ("when", when)]);
+                let policy = fixtures::policy(&[(kind, &fixtures::seq(&[&record]))]);
+                assert_eq!(tells(&policy, &[]), *wanted, "{kind}: {when}");
+            }
+            let unlock = format!(
+                r#"{{"feature":"ss03","entry":null,"exit":"baseline","pairing":null,"when":{when},"why":null,"provenance":null}}"#
+            );
+            let unlocks = fixtures::seq(&[&unlock]);
+            assert_eq!(tells(&plain, &[("unlocks", &unlocks)]), *wanted, "{when}");
+        }
+        for (condition, wanted) in &conditions {
+            let scope = fixtures::seq(&[condition]);
+            let row = fixtures::row("baseline", &[("scope", &scope)]);
+            let rows = fixtures::map(&[("baseline", &row)]);
+            let entries = tells(&plain, &[("entries", &rows)]);
+            assert_eq!(entries, *wanted, "{condition}");
+            assert!(!tells(&plain, &[("exits", &rows)]), "{condition}");
+        }
+        for (when, wanted) in &whens {
+            let resolve = fixtures::record(&[
+                ("kind", "\"resolve\""),
+                ("against", r#"["qsPea",null]"#),
+                ("when", when),
+            ]);
+            let policy = fixtures::policy(&[("resolve", &fixtures::seq(&[&resolve]))]);
+            let index = fixtures::index_of(&fixtures::dump(
+                &fixtures::map(&[
+                    ("qsPea", &fixtures::rune("qsPea", &[])),
+                    ("qsTea", &fixtures::rune("qsTea", &[("policy", &policy)])),
+                    ("qsMay", &fixtures::rune("qsMay", &[])),
+                ]),
+                &fixtures::four_family_registry(),
+            ));
+            let of = |name: &str| index.tells_left_boundaries_apart(fixtures::sym(&index, name));
+            assert_eq!(of("qsPea"), *wanted, "against qsPea: {when}");
+            assert!(!of("qsMay"), "{when}");
+        }
+    }
 
     #[test]
     fn the_journal_drops_a_repeated_read_only_inside_a_recorded_span() {
