@@ -1277,7 +1277,9 @@ mod tests {
     use crate::index::fixtures::{condition, map, names, quote, sym};
     use crate::replay::{Replay, TextSet};
     use crate::stream::{FixpointProduct, TransitionRow};
-    use crate::types::{EDGE, LeftContext, NAMER_DOT, RightToken, SPACE, Settled, TokenKind, ZWNJ};
+    use crate::types::{
+        EDGE, LeftContext, NAMER_DOT, RightToken, SPACE, Settled, TokenKind, ZWNJ, cell_label,
+    };
     use crate::walk::{Walk, spell_text};
 
     fn refusal(letters: &[Letter<'_>]) -> String {
@@ -2388,6 +2390,16 @@ mod tests {
             .decision;
         assert_eq!(decision.passed_over, Some(passed_over));
         assert_eq!(decision.certificates.len(), decision.rules.len());
+        let guards = decision.rules.iter();
+        let guards = guards.filter(|rule| rule.outcome == rule.input_glyph);
+        assert_eq!(decision.identity_guard_rules, guards.count() as i64);
+        let settled: BTreeSet<String> = (decision.transitions.iter())
+            .map(|row| decision.outcome(&row).to_string())
+            .collect();
+        for cell in &decision.cells {
+            let label = cell_label(&every, cell);
+            assert!(settled.contains(&label), "no text settles to {label}");
+        }
         for certificate in &decision.certificates {
             let names = certificate.iter().map(String::as_str);
             assert!(agree(&every, names), "{certificate:?}");
@@ -2419,13 +2431,18 @@ mod tests {
 
     /// ·It, which ends at the x-height too with ss04 on, with two prefers between one ·It and the next that conflict unless `settles` holds: one asks the first ·It of three for the x-height, the other the second ·It for the baseline.
     fn doubled_it(settles: &[String]) -> [Letter<'static>; 2] {
+        doubled_it_before(&family(&["qsIt"]), settles)
+    }
+
+    /// [`doubled_it`], where the first asks only before `right`.
+    fn doubled_it_before(right: &str, settles: &[String]) -> [Letter<'static>; 2] {
         let it = family(&["qsIt"]);
         let cell = |side: &str, height: &str| map(&[(side, &quote(height))]);
         let prefer = |gates: &[(&str, &str)], id: &str, cell: &str| {
             let own = [("id", id), ("mode", "\"absolute\""), ("cell", cell)];
             rule("prefer", gates, &own)
         };
-        let between = [("left", it.as_str()), ("right", it.as_str())];
+        let between = [("left", it.as_str()), ("right", right)];
         let mut own = Letter::new("qsIt", &["baseline", "x-height"], &["baseline"]);
         own.unlocks = vec![unlock("ss04", None, Some("x-height"), None)];
         let mut prefers = vec![
@@ -2440,17 +2457,7 @@ mod tests {
     /// Two records that conflict only where one ·It has ss04 on and the next has it off leave the table without rows for those windows, counted, and nothing a text reads goes missing. The same two in a text's own windows stop the build.
     #[test]
     fn a_conflict_in_windows_no_text_holds_is_passed_over_and_counted() {
-        let it = family(&["qsIt"]);
-        let settles = rule(
-            "prefer",
-            &[("left", &it), ("right", &it), ("feature", "\"ss04\"")],
-            &[
-                ("id", "\"settles\""),
-                ("mode", "\"absolute\""),
-                ("cell", &map(&[("exit", &quote("baseline"))])),
-            ],
-        );
-        assert!(tabled(&doubled_it(&[settles]), 6) > 0);
+        assert!(tabled(&doubled_it(&[settled_with_the_set(&family(&["qsIt"]))]), 6) > 0);
         let every = index_of(&doubled_it(&[]))
             .every_set()
             .expect("the spec derives");
@@ -2458,6 +2465,111 @@ mod tests {
         assert!(error.contains("E-INCOMPARABLE"), "{error}");
         assert!(error.contains("ss04 on"), "{error}");
         assert!(!error.to_lowercase().contains("no text holds"), "{error}");
+    }
+
+    /// The table of the busy letters holds only what a text reaches: its cells, its certificates and its count of guard rules among the rest.
+    #[test]
+    fn the_table_of_the_busy_letters_holds_what_a_text_reaches() {
+        assert_eq!(tabled(&busy_letters(), 3), 0);
+    }
+
+    /// The record that settles the conflict of [`doubled_it_before`] this `right` where ·It has ss04 on.
+    fn settled_with_the_set(right: &str) -> String {
+        let it = family(&["qsIt"]);
+        rule(
+            "prefer",
+            &[("left", &it), ("right", right), ("feature", "\"ss04\"")],
+            &[
+                ("id", "\"settles\""),
+                ("mode", "\"absolute\""),
+                ("cell", &map(&[("exit", &quote("baseline"))])),
+            ],
+        )
+    }
+
+    /// Where a record reads the letter three on, the letters that settle alike there share one window, ·It with ss04 on and with it off among them. Such a window is passed over only where no letter it holds stands with the others in a text: one that a text holds with another of its letters stops the build.
+    #[test]
+    fn a_window_several_letters_share_is_passed_over_only_where_none_of_them_agrees() {
+        let third = condition(&[
+            ("family", &names(&["qsIt"])),
+            ("then", &family(&["qsIt", "qsNo"])),
+        ]);
+        let deep = condition(&[("family", &names(&["qsIt"])), ("then", &third)]);
+        let settled = doubled_it_before(&deep, &[settled_with_the_set(&deep)]);
+        let every = index_of(&settled).every_set().expect("the spec derives");
+        let product = enumerated(&every).expect("no text holds a conflict");
+        let thirds: BTreeSet<&str> = (product.passed_over.iter())
+            .map(|window| product.labels.spelled(window)[4])
+            .collect();
+        for name in ["qsIt", "qsIt@ss04", "qsNo"] {
+            assert!(thirds.contains(name), "{thirds:?}");
+        }
+        assert!(tabled(&settled, 6) > 0);
+        let every = index_of(&doubled_it_before(&deep, &[]))
+            .every_set()
+            .expect("the spec derives");
+        let error = enumerated(&every).expect_err("a text holds the conflict");
+        assert!(error.starts_with("E-INCOMPARABLE"), "{error}");
+        assert!(!error.contains("No text holds"), "{error}");
+    }
+
+    /// ·No reads two ·It in the third and the fourth place after it, and settles alike before any two, so the enumeration keeps one row for them all. Only those with ss04 on both or on neither stand in a text, and the table holds each such pair in a row of its own.
+    #[test]
+    fn a_row_whose_letters_agree_only_in_pairs_is_kept_as_one_row_a_pair() {
+        let nested =
+            |names_: &[&str], then: &str| condition(&[("family", &names(names_)), ("then", then)]);
+        let far = nested(
+            &["qsNo"],
+            &nested(&["qsNo"], &nested(&["qsIt"], &family(&["qsIt"]))),
+        );
+        let mut own = Letter::new("qsNo", &["baseline"], &["baseline"]);
+        own.policy = vec![(
+            "prefer",
+            vec![rule(
+                "prefer",
+                &[("right", &far)],
+                &[
+                    ("id", "\"far\""),
+                    ("mode", "\"absolute\""),
+                    ("cell", &map(&[("exit", "\"none\"")])),
+                ],
+            )],
+        )];
+        let mut it = Letter::new("qsIt", &["baseline"], &["baseline"]);
+        it.unlocks = vec![unlock("ss04", None, Some("x-height"), None)];
+        let letters = [own, it];
+        let every = index_of(&letters).every_set().expect("the spec derives");
+        let product = enumerated(&every).expect("every window settles");
+        let pairs = |rows: Vec<[&str; 6]>, classes: &[(String, Vec<String>)]| {
+            let members = |label: &str| {
+                let class = classes.iter().find(|(token, _)| token == label);
+                class.map_or_else(|| vec![label.to_owned()], |(_, members)| members.clone())
+            };
+            rows.into_iter()
+                .filter(|row| row[..4] == ["qsNo", "#EDGE", "qsNo", "qsNo"])
+                .map(|row| (members(row[4]), members(row[5])))
+                .filter(|(third, _)| third[0].starts_with("qsIt"))
+                .filter(|(_, fourth)| fourth[0].starts_with("qsIt"))
+                .collect::<BTreeSet<_>>()
+        };
+        let alone = |name: &str| (vec![name.to_owned()], vec![name.to_owned()]);
+        let both = vec!["qsIt".to_owned(), "qsIt@ss04".to_owned()];
+        let rows = product.transitions.iter();
+        let rows = rows.map(|row| product.labels.spelled(&row.labels()));
+        assert_eq!(
+            pairs(rows.collect(), &product.deep_classes),
+            BTreeSet::from([(both.clone(), both)])
+        );
+        let decision = fold_product(&every, product)
+            .expect("the table folds")
+            .decision;
+        let rows: Vec<TransitionRow> = decision.transitions.iter().collect();
+        let rows = rows.iter().map(|row| row.key(&decision.labels));
+        assert_eq!(
+            pairs(rows.collect(), &decision.deep_classes),
+            BTreeSet::from([alone("qsIt"), alone("qsIt@ss04")])
+        );
+        assert_eq!(tabled(&letters, 6), 0);
     }
 
     /// ·It with ss04 on joins no ·It after it, and refuses a join from its left before an ·It and a ·No. In a text one ·It then never joins the next under ss04. An ·It with ss04 off beside one with it on does, and leaves an exit the other refuses: no text holds that, so the windows are passed over.

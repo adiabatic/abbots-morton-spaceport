@@ -2654,4 +2654,43 @@ pub(crate) mod tests {
             assert_eq!(chain.unwrap_or(UNREACHED), length, "row {row}");
         }
     }
+
+    /// The letters added to a stream so that no ligature takes its last ones agree on the sets with the ones it holds.
+    #[test]
+    fn the_letters_a_completion_adds_agree_with_the_stream() {
+        use crate::every_set::fixture;
+        let every = fixture::index_of(&fixture::busy_letters())
+            .every_set()
+            .expect("the spec derives");
+        let combinations = LetterCombinations::new(&every);
+        let mut options = WindowOptions::new(&every).expect("the ligatures are supported");
+        let letters: Vec<RightToken> = (every.runes().iter())
+            .filter_map(|(name, _)| every.letter(*name))
+            .collect();
+        let mut added = 0;
+        for first in &letters {
+            for second in &letters {
+                let stream = vec![*first, *second];
+                if combinations.of_all(stream.iter().copied()) == 0 {
+                    continue;
+                }
+                let mut completed = Vec::new();
+                let depth = COMPLETION_DEPTH;
+                completions(
+                    &every,
+                    &mut options,
+                    &combinations,
+                    stream,
+                    depth,
+                    &mut completed,
+                )
+                .expect("the guard answers");
+                for text in completed {
+                    assert_ne!(combinations.of_all(text.iter().copied()), 0, "{text:?}");
+                    added += usize::from(text.len() > 2);
+                }
+            }
+        }
+        assert!(added > 0, "some stream needs letters added");
+    }
 }
