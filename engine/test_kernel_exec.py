@@ -1669,11 +1669,11 @@ class TestTheStructureStamp:
     def test_the_structure_keeps_through_an_edit_the_crate_never_reads_and_moves_with_the_code_that_runs_it(
         self, tmp_path
     ):
-        """An emitter, read-back, run_build.py and the spec loader are none of the structure stamp's code lines, so an edit there moves the stamp only where it changes the dump or what run_build.py's stamp code and `spec_load.capability_features` compute from it (`run_build.memo_structure_stamp`), and these edits change neither. The same edits move the string replay's stamp, so the replay walks every text. An edit to the crate moves the structure stamp."""
+        """The run after the tables, read-back, run_build.py and the spec loader are none of the structure stamp's code lines, so an edit there moves the stamp only where it changes the dump or what run_build.py's stamp code and `spec_load.capability_features` compute from it (`run_build.memo_structure_stamp`), and these edits change neither. The same edits move the string replay's stamp, so the replay walks every text. An edit to the crate moves the structure stamp."""
         main = tmp_path / "engine" / "kernel-rs" / "src" / "main.rs"
         unread = [
             tmp_path / "engine" / "pipeline" / f"{name}.py"
-            for name in ("emit_gsub", "readback_exec", "run_build", "spec_load", "table_build_exec")
+            for name in ("after_tables_exec", "readback_exec", "run_build", "spec_load", "table_build_exec")
         ]
         for path in unread:
             path.parent.mkdir(parents=True, exist_ok=True)

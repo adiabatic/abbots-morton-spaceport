@@ -3579,7 +3579,7 @@ def _fake_run_build_root(tmp_path):
     _write_behavior_classes(tmp_path, ["backtrack:1"])
     for rel, text in (
         ("engine/pipeline/compile_exec.py", "compile = 1\n"),
-        ("engine/pipeline/emit_gsub.py", "emit = 1\n"),
+        ("engine/pipeline/kern.py", "kern = 1\n"),
         ("glyph_data/runes/qsX.yaml", "rune: qsX\n"),
         ("engine/schema/rune.json", "{}\n"),
         ("glyph_data/script.yaml", "script: 1\n"),
@@ -3790,12 +3790,10 @@ def test_gates_only_rerun_licenses_only_a_diff_the_tables_stamp_cannot_see():
 
 
 def _write_behavior_classes(root, classes, fmt=None):
-    from engine.pipeline.emit_gsub import BEHAVIOR_CLASSES_FORMAT
-
     build_out = root / "engine" / "out" / "build"
     build_out.mkdir(parents=True, exist_ok=True)
     (build_out / "behavior_classes.json").write_text(
-        json.dumps({"format": fmt or BEHAVIOR_CLASSES_FORMAT, "classes": list(classes)})
+        json.dumps({"format": fmt or ac.BEHAVIOR_CLASSES_FORMAT, "classes": list(classes)})
     )
     for rel in ac.COMPILE_CODE_FILES:
         path = root / rel

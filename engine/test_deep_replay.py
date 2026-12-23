@@ -486,9 +486,9 @@ def test_the_structure_stamp_hashes_the_crate_the_semantics_the_structure_and_th
     lock.write_text("version = 3\n")
     engine = kernel / "src" / "engine.rs"
     engine.write_text("fn settle() -> u8 {\n    1\n}\n")
-    emitter = tmp_path / "engine" / "pipeline" / "emit_gsub.py"
-    emitter.parent.mkdir(parents=True)
-    emitter.write_text("RULES = 1\n")
+    compiler = tmp_path / "engine" / "pipeline" / "compile_exec.py"
+    compiler.parent.mkdir(parents=True)
+    compiler.write_text("RULES = 1\n")
     inputs: dict = {"tokens": ["simulated-prospect"], "structure": "s1", "capabilities": ["ss03"]}
     monkeypatch.setattr("engine.pipeline.kernel_exec.enumeration_tokens", lambda: list(inputs["tokens"]))
     monkeypatch.setattr("engine.pipeline.spec_load.spec_structure_digest", lambda spec: inputs["structure"])
@@ -497,7 +497,7 @@ def test_the_structure_stamp_hashes_the_crate_the_semantics_the_structure_and_th
     )
     spec = cast(ResolvedSpec, Spec())
     base = ac.deep_replay_structure_stamp(tmp_path, spec)
-    emitter.write_text("RULES = 2\n")
+    compiler.write_text("RULES = 2\n")
     engine.write_text("// settles one window\nfn settle() -> u8 {\n    1\n}\n")
     assert ac.deep_replay_structure_stamp(tmp_path, spec) == base
     for edit in (

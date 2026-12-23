@@ -130,6 +130,8 @@ REVIEW_OUT = ROOT / "engine" / "out" / "review"
 AUTOSAVE = ROOT / "verdicts-autosave.json"
 CYCLE_TIMINGS = ROOT / "engine" / "out" / "cycle-timings.ndjson"
 BEHAVIOR_CLASSES = cycle_paths.BUILD_OUT / "behavior_classes.json"
+# The format the build crate's emission writes that file in (`BEHAVIOR_CLASSES_FORMAT` in engine/build-rs/src/emit_gsub.rs).
+BEHAVIOR_CLASSES_FORMAT = "ams-behavior-classes/1"
 JSTEST_DIR = ROOT / "engine" / "review" / "jstests"
 
 POOL_POLICIES = ("queue", "overlap")
@@ -776,7 +778,6 @@ def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
     import importlib.metadata
 
     from engine.pipeline import fingerprint
-    from engine.pipeline.emit_gsub import BEHAVIOR_CLASSES_FORMAT
 
     try:
         payload = json.loads((root / BEHAVIOR_CLASSES.relative_to(ROOT)).read_text())

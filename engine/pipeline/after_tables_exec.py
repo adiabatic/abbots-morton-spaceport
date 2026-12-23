@@ -18,8 +18,6 @@ from typing import Any
 from engine.pipeline import (
     build_exec,
     compile_exec,
-    emit_gpos,
-    emit_gsub,
     every_set,
     glyph_chain_exec,
     glyph_facts,
@@ -65,12 +63,18 @@ SUMMARY_KEYS = (
     "font",
     "bold_font",
 )
+
+
+class EmitError(Exception):
+    """The emission refuses the build's tables: a font of the rows they fold into would not settle its letters as the tables do, or the rows name a glyph the font does not hold (`engine/build-rs/src/emit_gsub.rs`, `engine/build-rs/src/emit_gpos.rs`)."""
+
+
 # The exception each class of an answer's refusal is raised as, with its message; `kern.KernError` is made from its issues instead.
 REFUSALS: dict[str, type[Exception]] = {
     "GlyphChainError": glyph_chain_exec.GlyphChainError,
     "KernInternalError": kern.KernInternalError,
-    "KernPlanError": emit_gpos.KernPlanError,
-    "EmitError": emit_gsub.EmitError,
+    "KernPlanError": kern.KernPlanError,
+    "EmitError": EmitError,
     "FontCompileError": compile_exec.FontCompileError,
     "FontSourceError": readback.FontSourceError,
     "ReadbackRunError": readback_exec.ReadbackRunError,

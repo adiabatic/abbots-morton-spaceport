@@ -24,12 +24,10 @@ CHECKS: list = []
 def bench(tmp_path, monkeypatch):
     """A stub repo root with a behavior-class sidecar and the compile code files, a tables stamp that counts as current, the deep replay's structure stamp and the tables' imported windows stubbed, since the stub root holds no spec or windows to read them from, `AMS_DEEP_SWEEP_JOBS`, `AMS_DEEP_SWEEP_REPORT_SECONDS` and `AMS_DEEP_SWEEP_MEMO_WINDOWS` unset whatever the developer's shell sets, and every green record and journal line redirected so nothing touches engine/out. The journal lines land in `CHECKS`."""
     monkeypatch.setattr(every_set, "ASKED", False)
-    from engine.pipeline.emit_gsub import BEHAVIOR_CLASSES_FORMAT
-
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
     (build_out / "behavior_classes.json").write_text(
-        json.dumps({"format": BEHAVIOR_CLASSES_FORMAT, "classes": ["namer-dot", "settle:bk0-la2"]})
+        json.dumps({"format": ac.BEHAVIOR_CLASSES_FORMAT, "classes": ["namer-dot", "settle:bk0-la2"]})
     )
     for rel in ac.COMPILE_CODE_FILES:
         path = tmp_path / rel

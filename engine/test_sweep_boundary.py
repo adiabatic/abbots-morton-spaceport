@@ -358,6 +358,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SWEEP_WRITER = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "make_sweep_mini.py"
 FACTS_WRITER = REPO_ROOT / "engine" / "build-rs" / "tests" / "fixtures" / "make_sweep_facts_fixtures.py"
 FACTS_MODULE = REPO_ROOT / "engine" / "build-rs" / "src" / "sweep_facts.rs"
+EMISSION_MODULE = REPO_ROOT / "engine" / "build-rs" / "src" / "emit_gsub.rs"
 KERN_STAGE_MODULE = REPO_ROOT / "engine" / "build-rs" / "src" / "kern_stage.rs"
 UNIT_MODULE = REPO_ROOT / "engine" / "sweep-rs" / "src" / "sweep.rs"
 DRIVER_MODULE = REPO_ROOT / "engine" / "sweep-rs" / "src" / "sweep_run.rs"
@@ -453,11 +454,13 @@ def _rust_constant(path: Path, name: str) -> str:
 
 
 def test_the_constants_the_crates_and_the_python_both_spell_are_equal():
-    """The facts' format, which the facts binary writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations and glyph names the facts restate from `conform`, `labels` and `model`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it."""
+    """The behavior classes' format, which the emission writes and the sweeps' keys read; the facts' format, which the facts binary writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations and glyph names the facts restate from `conform`, `labels` and `model`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it."""
     from engine.pipeline import model, output_sink
     from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES as LABELS
     from engine.tools import sweep_facts_exec, sweep_run_exec
+    from engine.tools.artifact_cycle import BEHAVIOR_CLASSES_FORMAT
 
+    assert json.loads(_rust_constant(EMISSION_MODULE, "BEHAVIOR_CLASSES_FORMAT")) == BEHAVIOR_CLASSES_FORMAT
     assert _rust_constant(FACTS_MODULE, "FACTS_FORMAT") == _rust_constant(UNIT_MODULE, "FACTS_FORMAT")
     assert json.loads(_rust_constant(FACTS_MODULE, "REQUEST_FORMAT")) == sweep_facts_exec.REQUEST_FORMAT
     assert json.loads(_rust_constant(FACTS_MODULE, "ANSWER_FORMAT")) == sweep_facts_exec.ANSWER_FORMAT
