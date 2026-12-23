@@ -19,6 +19,7 @@ from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from engine.pipeline import fixtures
 from engine.pipeline.model import Bitmap, Condition, GlyphRecord, PolicyRecord, When
 from engine.review import build, snapshot
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _copy, _kern_table, _mini_build, _without_tea_extension
 from engine.test_review_identity import _renamed_half
 
@@ -127,7 +128,7 @@ def _table(font: TTFont, tag: str) -> Any:
 def _built(out: Path, inputs: str, spec=None, font: Font = Font()) -> Path:
     """A build of `spec`, the mini alphabet as it is where none is given, whose font holds what `font` says and is written by a second pass through fontTools."""
     built = _mini_build(
-        spec or fixtures.mini_spec(),
+        spec or kernable_spec(),
         out,
         inputs,
         beside=font.glyphs,
@@ -161,7 +162,7 @@ def _finished(font: TTFont) -> None:
 def world(tmp_path_factory):
     root = tmp_path_factory.mktemp("rest")
     accepted = _built(root / "accepted", "fp-accepted")
-    return root, accepted, snapshot.take(accepted, root / "home", spec=fixtures.mini_spec())
+    return root, accepted, snapshot.take(accepted, root / "home", spec=kernable_spec())
 
 
 class Corpus:
@@ -186,7 +187,7 @@ class Corpus:
 def _against(world, new: Path, spec=None) -> Corpus:
     _root, _accepted, taken = world
     out = new.parent / f"out-{new.name}"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=spec or fixtures.mini_spec())
+    manifest = build.build_table_diff(out, taken.directory, new, spec=spec or kernable_spec())
     assert build.check_output_dir(out) == []
     return Corpus(out, manifest)
 
@@ -475,7 +476,7 @@ UNITS = {
     "no kerning": (
         _no_kern,
         "glyph pairs U+00B7+00B7: the first's advance -1 -> unadjusted",
-        "GPOS kern: 175 pairs of glyphs no unit shows: 170 glyphs of 9 Quikscript letters, b.alt, periodcentered.lowered, uni0301 before j, advance -1 -> no kerning; qsPea.ss10, qsTea.ss10 before qsPea.ss10, advance -1 -> no kerning",
+        "GPOS kern: 170 pairs of glyphs no unit shows: 165 glyphs of 9 Quikscript letters, b.alt, periodcentered.lowered, uni0301 before j, advance -1 -> no kerning; qsPea.ss10, qsTea.ss10 before qsPea.ss10, advance -1 -> no kerning",
         "GPOS kern: its contextual rules differ, with no changed row in the kern table",
     ),
     "a mark's attachment": (_mark, "glyph pairs U+00B7+0307: "),
@@ -641,7 +642,7 @@ ACCEPTED = Font()
 
 def _tea(**changes):
     """The mini spec with ·Tea's policy changed."""
-    spec = fixtures.mini_spec()
+    spec = kernable_spec()
     tea = spec.runes["qsTea"]
     policy = dataclasses.replace(tea.policy, **{name: made(tea.policy) for name, made in changes.items()})
     return dataclasses.replace(spec, runes={**spec.runes, "qsTea": dataclasses.replace(tea, policy=policy)})
@@ -649,7 +650,7 @@ def _tea(**changes):
 
 def _without_half_day():
     """The mini spec with ·Day's half stance dropped, whose full stance's glyphs join nothing at the baseline before them."""
-    spec = fixtures.mini_spec()
+    spec = kernable_spec()
     day = spec.runes["qsDay"]
 
     def kept(records):
@@ -668,7 +669,7 @@ def _without_half_day():
 
 def _see_drawn(*rows: str):
     """The mini spec with ·See's one stance drawn as `rows`."""
-    spec = fixtures.mini_spec()
+    spec = kernable_spec()
     see = spec.runes["qsSee"]
     normal = dataclasses.replace(see.stances["normal"], bitmap=Bitmap(rows))
     return dataclasses.replace(
@@ -694,13 +695,13 @@ def _drawn(name: str, *rows: str) -> tuple[GlyphRecord, ...]:
 
 
 ORDINARY = {
-    "a letter's extension taken out": lambda: (_without_tea_extension(fixtures.mini_spec()), ACCEPTED),
+    "a letter's extension taken out": lambda: (_without_tea_extension(kernable_spec()), ACCEPTED),
     "a longer extension": lambda: (
         _tea(extend=lambda policy: tuple(dataclasses.replace(one, by=2) for one in policy.extend)),
         ACCEPTED,
     ),
     "a stance renamed": lambda: (
-        _renamed_half("demi", fixtures.mini_spec().runes["qsTea"].stances["half"].bitmap),
+        _renamed_half("demi", kernable_spec().runes["qsTea"].stances["half"].bitmap),
         ACCEPTED,
     ),
     "a new stance": lambda: (_renamed_half("demi", Bitmap(HALF_TEA)), ACCEPTED),
@@ -727,7 +728,7 @@ ORDINARY = {
     ),
     "a mark's place": lambda: (None, _font(acute_at="100 350")),
     "a rune edit beside a Latin kern": lambda: (
-        _without_tea_extension(fixtures.mini_spec()),
+        _without_tea_extension(kernable_spec()),
         _font(against_f="a b"),
     ),
 }
@@ -754,7 +755,7 @@ def _keys(corpus: Corpus, start: str) -> list[str]:
 
 def test_a_namer_dot_rule_changed_beside_a_changed_row_is_a_unit(world, tmp_path):
     """The dot keeps its height after a digit no longer, in the same edit as a join row that changed."""
-    spec = _without_tea_extension(fixtures.mini_spec())
+    spec = _without_tea_extension(kernable_spec())
     font = _font(midword=tuple(name for name in ACCEPTED.midword if name != "five"))
     corpus = _against(world, _built(tmp_path / "new", "fp-new", spec, font), spec)
     assert _keys(corpus, "join ")
@@ -782,7 +783,7 @@ def test_an_accent_attached_where_a_glyph_was_composed_is_units_and_no_line(tmp_
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=accepted),
         tmp_path / "home",
-        spec=fixtures.mini_spec(),
+        spec=kernable_spec(),
     )
     corpus = _against((tmp_path, None, taken), _built(tmp_path / "new", "fp-new", font=attached))
     assert corpus.one("glyph pairs U+0065+0301: eacute -> e uni0301")
@@ -804,7 +805,7 @@ def test_a_pair_kerned_otherwise_in_the_texts_of_a_changed_dot_rule_is_a_line(tm
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=_font(more=kern.format(by=-50))),
         tmp_path / "home",
-        spec=fixtures.mini_spec(),
+        spec=kernable_spec(),
     )
     midword = tuple(name for name in ACCEPTED.midword if name != "five")
     font = _font(midword=midword, more=kern.format(by=-100))
@@ -817,7 +818,7 @@ def test_a_pair_kerned_otherwise_in_the_texts_of_a_changed_dot_rule_is_a_line(tm
 
 
 def test_a_namer_dot_rule_no_text_of_three_characters_shows_is_a_line_beside_a_changed_row(world, tmp_path):
-    spec = _without_tea_extension(fixtures.mini_spec())
+    spec = _without_tea_extension(kernable_spec())
     font = _font(midword=(*ACCEPTED.midword, "b.alt"))
     corpus = _against(world, _built(tmp_path / "new", "fp-new", spec, font), spec)
     assert _keys(corpus, "join ") and not _keys(corpus, "glyph contexts ")
@@ -879,7 +880,7 @@ def test_a_unit_drawn_otherwise_under_one_of_its_configurations_alone_is_judged_
     taken = snapshot.take(
         _built(tmp_path / "accepted", "fp-accepted", font=accepted),
         tmp_path / "home",
-        spec=fixtures.mini_spec(),
+        spec=kernable_spec(),
     )
     kerned = dataclasses.replace(accepted, against_f="a b")
     alternate = _glyph("b.alt", "#  ", "###", "# #")

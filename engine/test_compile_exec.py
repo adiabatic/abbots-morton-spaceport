@@ -10,7 +10,6 @@ from engine.pipeline import (
     build_exec,
     build_family,
     compile_exec,
-    emit_gpos,
     fixtures,
     geometry,
     glyph_chain_exec,
@@ -46,7 +45,24 @@ def inputs():
         f"    sub qsIt' qsMay by {names[cells[1]]};\n"
         f"    sub {names[cells[1]]} qsMay' by {names[cells[3]]};\n"
         "} t_settle;\n"
-        "feature calt {\n    lookup t_settle;\n} calt;\n" + emit_gpos.emit_gpos(glyphs, spec=spec)
+        "feature calt {\n    lookup t_settle;\n} calt;\n"
+        "feature curs {\n"
+        "    lookup t_y0 {\n"
+        f"        pos cursive {names[cells[1]]} <anchor NULL> <anchor 100 0>;\n"
+        f"        pos cursive {names[cells[3]]} <anchor 50 0> <anchor NULL>;\n"
+        "    } t_y0;\n"
+        "    lookup t_y5 {\n"
+        f"        pos cursive qsMay <anchor NULL> <anchor 300 250>;\n"
+        f"        pos cursive {names[cells[3]]} <anchor NULL> <anchor 300 250>;\n"
+        f"        pos cursive {names[tea_half]} <anchor NULL> <anchor 100 250>;\n"
+        "    } t_y5;\n"
+        "    lookup t_y6 {\n"
+        f"        pos cursive {names[cells[4]]} <anchor 50 300> <anchor NULL>;\n"
+        "    } t_y6;\n"
+        "    lookup t_y8 {\n"
+        f"        pos cursive {names[tea_half]} <anchor 50 400> <anchor NULL>;\n"
+        "    } t_y8;\n"
+        "} curs;\n"
     )
     return glyphs, fea, names
 
@@ -337,13 +353,13 @@ class TestTheFullFont:
         names = {name for name in built.getGlyphOrder() if not _rune_owned(name)}
         assert names == {name for name in junior.getGlyphOrder() if not _rune_owned(name)}
         assert [name for name in sorted(names) if _drawing(built, name) != _drawing(junior, name)] == []
-        assert built["hmtx"]["space"][0] == 7 * emit_gpos.PIXEL
+        assert built["hmtx"]["space"][0] == 7 * fixtures.PIXEL
         for name in ("qsAngleParenLeft", "qsAngleParenRight"):
             (outline, (advance, side)), (junior_outline, (junior_advance, junior_side)) = (
                 _drawing(built, name),
                 _drawing(junior, name),
             )
-            assert (outline, advance, side) == (junior_outline, junior_advance - emit_gpos.PIXEL, junior_side)
+            assert (outline, advance, side) == (junior_outline, junior_advance - fixtures.PIXEL, junior_side)
 
     def test_the_name_table_is_juniors_under_seniors_name(self, full):
         junior, built = _open(full.junior), _open(full.regular)

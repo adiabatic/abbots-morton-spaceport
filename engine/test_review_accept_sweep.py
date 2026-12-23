@@ -22,12 +22,13 @@ from engine.pipeline import fingerprint, fixtures, kernel_io
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
 from engine.review.verdict_store import AUTOSAVE_NAME
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
 from engine.tools import sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SPEC = fixtures.mini_spec()
-EDITED_SPEC = _without_tea_extension(fixtures.mini_spec())
+SPEC = kernable_spec()
+EDITED_SPEC = _without_tea_extension(kernable_spec())
 TEA = "\ue652"
 JUNCTION_TEXT = "\ue653\ue67a\ue652"
 CHANGE = "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5"
@@ -169,7 +170,7 @@ def test_the_finders_fixtures_are_what_their_writer_writes():
     assert sorted(entry.name for entry in directory.iterdir()) == sorted([*written, "letters.json"])
     for name, data in written.items():
         assert (directory / name).read_bytes() == data, f"{name} is not what {path.name} writes"
-    assert (directory / "spec.json").read_bytes() == kernel_io.spec_bytes(SPEC)
+    assert (directory / "spec.json").read_bytes() == kernel_io.spec_bytes(fixtures.mini_spec())
 
 
 def importlib_spec(path: Path):
@@ -341,11 +342,11 @@ import sys
 from pathlib import Path
 from engine.review import accept_sweep
 from engine.test_review_diff_units import _without_tea_extension
-from engine.pipeline import fixtures
+from engine.test_glyph_chain_exec import kernable_spec
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
 signal.signal(signal.SIGHUP, signal.SIG_DFL)
 tables, home, record = (Path(argument) for argument in sys.argv[1:])
-accept_sweep.ensure(store=record, tables=tables, home=home, record_path=record, spec=_without_tea_extension(fixtures.mini_spec()), threads=1)
+accept_sweep.ensure(store=record, tables=tables, home=home, record_path=record, spec=_without_tea_extension(kernable_spec()), threads=1)
 """
 
 

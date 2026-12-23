@@ -17,8 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fixtures, output_sink, spec_load
+from engine.pipeline import output_sink, spec_load
 from engine.review import build, review_corpus, snapshot
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_diff_units import _mini_build, _without_tea_extension
 from engine.tools import memory_budget, sweep_binary
 from engine.tools.peak_rss import ReapedPeaks
@@ -31,9 +32,9 @@ GOLDEN_COMPONENTS = {"font_inputs": "font-inputs", "review_code": "review-code",
 @pytest.fixture(scope="module")
 def builds(build_once):
     def make(directory: Path) -> None:
-        accepted = _mini_build(fixtures.mini_spec(), directory / "accepted", "fp-accepted")
-        _mini_build(_without_tea_extension(fixtures.mini_spec()), directory / "edited", "fp-edited")
-        snapshot.take(accepted, directory / "home", spec=fixtures.mini_spec())
+        accepted = _mini_build(kernable_spec(), directory / "accepted", "fp-accepted")
+        _mini_build(_without_tea_extension(kernable_spec()), directory / "edited", "fp-edited")
+        snapshot.take(accepted, directory / "home", spec=kernable_spec())
 
     root = build_once("review-corpus-mini", make)
     taken = snapshot.current(root / "home")
@@ -125,12 +126,12 @@ def test_the_spec_goes_on_the_first_request_when_it_is_at_hand(builds, tmp_path,
 
     def load(root):
         loaded.append(Path(root))
-        return _without_tea_extension(fixtures.mini_spec())
+        return _without_tea_extension(kernable_spec())
 
     monkeypatch.setattr(review_corpus, "_ask", recording)
     monkeypatch.setattr(review_corpus, "quiet_spec", load)
     held = build.build_table_diff(
-        tmp_path / "held", taken, edited, spec=_without_tea_extension(fixtures.mini_spec())
+        tmp_path / "held", taken, edited, spec=_without_tea_extension(kernable_spec())
     )
     assert asked == [True] and loaded == []
     asked.clear()
@@ -209,12 +210,12 @@ def test_a_refused_input_ends_the_build_with_the_message_that_mends_it(builds, t
     with open(new / "joins-ss07.tsv", "a", encoding="utf-8") as handle:
         handle.write("\n")
     with pytest.raises(SystemExit, match=r"joins-ss07\.tsv.*rebuild it with"):
-        build.build_table_diff(tmp_path / "blank", taken, new, spec=fixtures.mini_spec())
+        build.build_table_diff(tmp_path / "blank", taken, new, spec=kernable_spec())
     assert (tmp_path / "blank").is_dir() and not (tmp_path / "blank" / "manifest.json").exists()
     broken = _copy(taken, tmp_path / "snapshot")
     (broken / "kern.tsv.gz").write_bytes(b"")
     with pytest.raises(SystemExit, match="kern.tsv.gz"):
-        build.build_table_diff(tmp_path / "broken", broken, edited, spec=fixtures.mini_spec())
+        build.build_table_diff(tmp_path / "broken", broken, edited, spec=kernable_spec())
     assert (tmp_path / "broken").is_dir() and not (tmp_path / "broken" / "manifest.json").exists()
 
 

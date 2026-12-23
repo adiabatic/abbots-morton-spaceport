@@ -2,7 +2,7 @@
 
 Every font, plan and glyph-facts sidecar is kept once, gzipped, under `fixtures/readback/store/`, named by its sha256; `cases.json` names each case's files by their hashes. A case's `source` is one of two:
 
-- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (the Python emitters and the build crate's compile, `compile_exec.build_font`), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them, which the crate's own read-back computes (`_intent`) and the store keeps as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the feature compiler writes and glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), one of them with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`). Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the crate computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-rs/tests/intent.rs` and `intent_compile.rs` beside it check.
+- This writer (`make_readback_fixtures.py`), which builds the case through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the build crate's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`: `full`, the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, whose settlement lookup is dispatched and which carries the foreign lookups; `undispatched`, the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself; corruptions of them, each a font (`FONT_CORRUPTIONS`) or a plan (`PLAN_CORRUPTIONS`), with the coverage check's sidecars; corruptions of them read back against the build's intent for them, which the crate's own read-back computes (`_intent`) and the store keeps as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the feature compiler writes and glyph_data/'s Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), one of them with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). The plans are the Python emitters' plans written as the crate's emission writes one (`readback_exec.plan_text`). Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the crate computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-rs/tests/intent.rs` and `intent_compile.rs` beside it check.
 - `captured`: a font and a plan this writer keeps as they are and does not build.
 
 Each case carries a `description`, what it is in plain words, and, unless the crate refuses it, an `expect`, what its report must hold: `pass`; `lines`, each a substring, or a list of substrings in order, of one divergence line; `named`, for a substring, the whole list of the divergence lines that hold it; `divergences`, the whole list; and `checked`, values of the report's `checked`. A case the crate refuses names in `refused` the phrase its refusal holds. The writer writes a built case's description and keeps every case's `expect`; a new case's `expect` is written by hand. The goldens under `golden/readback/` beside `fixtures/` are the crate's own: `<case>.json`, the summary text, and, for a case that asks for the coverage check, `<case>.coverage`, its message as JSON, or `null`; `tests/readback.rs`'s module docs say how they are written again.
@@ -28,21 +28,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT))
 
-from engine.pipeline import (
-    compile_exec,
-    conform,
-    emit_gpos,
-    emit_gsub,
-    fixtures,
-    geometry,
-    glyph_chain_exec,
-    glyph_facts,
-    kern,
-    kernel_exec,
-    minting,
-    readback_exec,
-    spec_load,
-)
+from engine.pipeline import compile_exec, glyph_facts, readback_exec  # noqa: E402
 from engine.tools import gsub_rules  # noqa: E402
 
 FIXTURES = HERE / "readback"
@@ -50,19 +36,16 @@ STORE = FIXTURES / "store"
 CASES = FIXTURES / "cases.json"
 SOURCE = "make_readback_fixtures.py"
 CAPTURED = "captured"
-CONFIGS = ("default", "ss03")
-UNDISPATCHED_ALPHABET = ("qsTea", "qsOy", "qsTea_qsOy")
+
+# Where a settlement row of a plan holds its outcome.
+OUTCOME = 3
+# A built case's plan as the crate emitted it, parsed (`engine/build-rs/src/emit.rs` specifies it).
+Plan = dict[str, Any]
 
 
-class Plan(NamedTuple):
-    """A built case's plan as the Python emitters made it: the GSUB plan, the cursive registrations and the kern plan."""
-
-    gsub: Any
-    cursive: dict
-    kern: Any
-
-    def text(self) -> str:
-        return readback_exec.plan_text(self.gsub, self.cursive, self.kern)
+def plan_bytes(plan: Plan) -> bytes:
+    """The plan written as the crate writes one."""
+    return (json.dumps(plan, separators=(",", ":")) + "\n").encode()
 
 
 def store(data: bytes, kind: str) -> str:
@@ -77,67 +60,29 @@ def store(data: bytes, kind: str) -> str:
 
 def build_full(directory: Path) -> tuple[Plan, dict[str, Any]]:
     """`engine/test_mini_fonts.py`'s `full` fixture, written under `directory`: Regular, Bold and the plan, with the variation sequences, the runes and the build's intent; and Regular compiled again with each of `FOREIGN_FEATURES`' Latin features, as `<name>.otf`."""
-    from engine.test_mini_fonts import _kerned_spec
+    from engine.test_mini_fonts import compiled, kerned_spec
 
-    spec = _kerned_spec(variation=True)
-    tables: dict[str, tuple] = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
-    }
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    variation = fixtures.mint_variation_glyphs(spec, cell_glyphs)
-    dots = glyph_chain_exec.namer_dot_glyphs()
-    glyph_files = compile_exec.font_data()[0]
-    eligible = {
-        name: copy
-        for name, copy in ss10_copies.items()
-        if geometry.isolated_cell(spec, name).entry is None
-        and geometry.isolated_cell(spec, name).exit is None
-    }
-    kern_plan = emit_gpos.kern_plan(kern.resolve(spec, tables, cell_glyphs, eligible), cell_glyphs)
-    curs_glyphs = {**cell_glyphs, **bare, **copies}
-    gsub_plan = emit_gsub.emit_gsub(
-        spec,
-        tables,
-        glyphs={**cell_glyphs, **bare, **variation.glyphs},
-        ss10_copies=ss10_copies,
-        namer_midword=fixtures.midword_glyphs(),
-    )
-    directory.mkdir(parents=True, exist_ok=True)
-    fea = gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=kern_plan)
-    glyphs = {**curs_glyphs, **variation.glyphs, **dots}
-    compile_exec.build_font(
-        glyphs,
-        fea,
-        directory / "font.otf",
-        glyph_files=glyph_files,
-        variation_sequences=variation.sequences,
-        bold_path=directory / "bold.otf",
-    )
+    build = compiled(kerned_spec(variation=True), directory, "font.otf", whole=True)
+    build.bold.rename(directory / "bold.otf")
+    emission = build.emission
+    sequences = emission.chain.variation_sequences
     for name, extra, _description, _refused in FOREIGN_FEATURES:
         # The compile writes the Latin features, a blank line and the Quikscript feature code, so a text written ahead of the rune features, a blank line apart, follows the Latin features where glyph_data/'s own would.
         compile_exec.build_font(
-            {**curs_glyphs, **variation.glyphs, **dots},
-            f"{extra}\n\n{fea}",
+            emission.glyphs,
+            f"{extra}\n\n{emission.features()}",
             directory / f"{name}.otf",
-            glyph_files=glyph_files,
-            variation_sequences=variation.sequences,
+            glyph_files=compile_exec.font_data()[0],
+            variation_sequences=sequences,
         )
     _as_contextual_positioning(directory / f"{CONTEXTUAL_SOURCE}.otf", directory / f"{CONTEXTUAL_CASE}.otf")
-    plan = Plan(gsub_plan, emit_gpos.cursive_registrations(curs_glyphs, spec=spec), kern_plan)
-    intent = _intent(
-        directory / "font.otf",
-        plan,
-        readback_exec.intent_sources(
-            glyphs.values(), {name: rune.codepoint for name, rune in spec.runes.items()}, whole=True
-        ),
-    )
-    return plan, {"variation": variation.sequences, "runes": list(spec.runes), "intent": intent}
+    intent = _intent(build.font, emission.plan, build.sources)
+    return emission.plan, {"variation": sequences, "runes": list(build.spec.runes), "intent": intent}
 
 
 def _intent(font: Path, plan: Plan, sources: readback_exec.IntentSources) -> dict[str, Any]:
     """The build's intent for `font`, in the request's `intent` form, as the crate computes it from `sources` when it reads the font back against `plan`. The cases carry it as it is, so a corruption of the font is held to the intent of the font it corrupts."""
-    intent = readback_exec.verify(font, plan.text().encode(), intent_sources=sources).intent
+    intent = readback_exec.verify(font, plan_bytes(plan), intent_sources=sources).intent
     assert intent is not None
     return intent
 
@@ -181,13 +126,10 @@ def _as_contextual_positioning(source: Path, target: Path) -> None:
 
 def build_undispatched(directory: Path) -> tuple[Plan, Any]:
     """`engine/test_mini_fonts.py`'s `undispatched` fixture, written under `directory`: the font, with its plan and the build's intent."""
-    from engine.test_mini_fonts import _compiled
+    from engine.test_mini_fonts import compiled, undispatched_spec
 
-    directory.mkdir(parents=True, exist_ok=True)
-    spec = spec_load.narrowed(fixtures.mini_spec(), UNDISPATCHED_ALPHABET)
-    font, gsub_plan, cursive, _copies, sources, _minted = _compiled(spec, directory / "font.otf")
-    plan = Plan(gsub_plan, cursive, None)
-    return plan, _intent(font, plan, sources)
+    build = compiled(undispatched_spec(), directory, "font.otf")
+    return build.emission.plan, _intent(build.font, build.emission.plan, build.sources)
 
 
 def _feature(font, table: str, tag: str):
@@ -199,7 +141,7 @@ def _inner(subtable):
 
 
 def _stage(font, plan: Plan, stage: str) -> int:
-    return _feature(font, "GSUB", "calt").Feature.LookupListIndex[plan.gsub.calt_stages.index(stage)]
+    return _feature(font, "GSUB", "calt").Feature.LookupListIndex[plan["gsub"]["calt_stages"].index(stage)]
 
 
 def _write_format3(font, lookup, sequences) -> None:
@@ -243,7 +185,7 @@ def _write_format3(font, lookup, sequences) -> None:
 def _calt_unregistered(font, plan: Plan) -> None:
     """Unregister the settlement stage from calt."""
     calt = _feature(font, "GSUB", "calt").Feature
-    del calt.LookupListIndex[plan.gsub.calt_stages.index("qs_settle")]
+    del calt.LookupListIndex[plan["gsub"]["calt_stages"].index("qs_settle")]
     calt.LookupCount = len(calt.LookupListIndex)
 
 
@@ -275,13 +217,13 @@ def _inked_zwnj(font, _plan: Plan) -> None:
 def _reordered_settle(font, plan: Plan) -> None:
     """Swap two consecutive rules of the first input glyph, in sorted order, whose consecutive rules have different outcomes, the lookup rewritten one format-3 subtable a rule from its decompiled per-glyph sequences, each rule's input narrowed to the one glyph."""
     rules_of = {}
-    for rule in plan.gsub.settle_rules:
-        rules_of.setdefault(rule.input_glyph, []).append(rule)
+    for row in plan["gsub"]["settle_rules"]:
+        rules_of.setdefault(row[0], []).append(row)
     glyph, index = next(
         (glyph, index)
         for glyph in sorted(rules_of)
-        for index, (rule, after) in enumerate(zip(rules_of[glyph], rules_of[glyph][1:]))
-        if rule.outcome != after.outcome
+        for index, (row, after) in enumerate(zip(rules_of[glyph], rules_of[glyph][1:]))
+        if row[OUTCOME] != after[OUTCOME]
     )
     lookup = font["GSUB"].table.LookupList.Lookup[_stage(font, plan, "qs_settle")]
     sequences = {
@@ -325,7 +267,7 @@ def _cursive_moved(font, _plan: Plan) -> None:
 
 def _cmap_copy(font, plan: Plan) -> None:
     """Map a code point of its own to an ss10 copy."""
-    copy = sorted(plan.gsub.ss10_input.values())[0]
+    copy = sorted(plan["gsub"]["ss10_input"].values())[0]
     for table in font["cmap"].tables:
         if table.format in (4, 12):
             table.cmap[0xE6F0] = copy
@@ -347,7 +289,7 @@ def _glyph_swap(font, _plan: Plan) -> None:
 def _settle_on_a_ligature(font, plan: Plan) -> None:
     """Swap calt's settlement and plain formation stages, so the settlement stage names a ligature lookup, which read-back reports as a settlement lookup that does not decompile."""
     calt = _feature(font, "GSUB", "calt").Feature
-    stages = plan.gsub.calt_stages
+    stages = plan["gsub"]["calt_stages"]
     settle, formation = stages.index("qs_settle"), stages.index("qs_formation")
     calt.LookupListIndex[settle], calt.LookupListIndex[formation] = (
         calt.LookupListIndex[formation],
@@ -424,14 +366,16 @@ def _guarded_formation_longer(font, plan: Plan) -> None:
     """Add, to the ligature lookup the first guarded formation row invokes, a ligature whose components are the row's and one more ·Tea, which a shaper, not held to the glyphs the row matched, forms in the row's place before a ·Tea."""
     ot = gsub_rules.ot()
     lookups = font["GSUB"].table.LookupList.Lookup
-    row = next(row for row in plan.gsub.formation_guarded_rows if row.ligature is not None)
+    sequence = next(
+        sequence for sequence, _ahead, ligature in plan["gsub"]["formation_guarded_rows"] if ligature
+    )
     guarded = _inner(lookups[_stage(font, plan, "qs_formation_guarded")].SubTable[0])
     assert guarded.Format == 1
-    rules = guarded.ChainSubRuleSet[guarded.Coverage.glyphs.index(row.sequence[0])].ChainSubRule
+    rules = guarded.ChainSubRuleSet[guarded.Coverage.glyphs.index(sequence[0])].ChainSubRule
     nested = next(rule.SubstLookupRecord[0].LookupListIndex for rule in rules if rule.SubstLookupRecord)
-    held = _inner(lookups[nested].SubTable[0]).ligatures[row.sequence[0]]
+    held = _inner(lookups[nested].SubTable[0]).ligatures[sequence[0]]
     longer = ot.Ligature()
-    longer.Component = [*row.sequence[1:], "qsTea"]
+    longer.Component = [*sequence[1:], "qsTea"]
     longer.CompCount = len(longer.Component) + 1
     longer.LigGlyph = "qsTea_qsOy"
     held.insert(0, longer)
@@ -898,33 +842,31 @@ feature ccmp {
 )
 
 
-def _plan_retargeted(plan: Plan) -> Plan:
+def _plan_retargeted(plan: Plan) -> None:
     """Retarget the plan's first settlement rule to another outcome."""
-    rules = list(plan.gsub.settle_rules)
-    other = next(rule.outcome for rule in rules if rule.outcome != rules[0].outcome)
-    rules[0] = dataclasses.replace(rules[0], outcome=other)
-    return plan._replace(gsub=dataclasses.replace(plan.gsub, settle_rules=tuple(rules)))
+    rows = plan["gsub"]["settle_rules"]
+    rows[0][OUTCOME] = next(row[OUTCOME] for row in rows if row[OUTCOME] != rows[0][OUTCOME])
 
 
-def _plan_displaced(plan: Plan) -> Plan:
+def _plan_displaced(plan: Plan) -> None:
     """Displace every cursive registration of the plan to (-1, -1)."""
-    displaced = {
-        y: {glyph: ((-1, -1), (-1, -1)) for glyph in registrations}
-        for y, registrations in plan.cursive.items()
-    }
-    return plan._replace(cursive=displaced)
+    for _height, registrations in plan["cursive"]:
+        for registration in registrations:
+            registration[1:] = [-1, -1], [-1, -1]
 
 
-def _plan_unlisted_height(plan: Plan) -> Plan:
-    """Register an exit of the first cursive glyph at y 7, a height the emitters write no `curs` lookup for, so the font lacks a registration the plan has."""
-    glyph = min(name for registrations in plan.cursive.values() for name in registrations)
-    return plan._replace(cursive={**plan.cursive, 7: {glyph: (None, (150, 350))}})
+def _plan_unlisted_height(plan: Plan) -> None:
+    """Register an exit of the first cursive glyph at y 7, a height the crate writes no `curs` lookup for, so the font lacks a registration the plan has."""
+    glyph = min(
+        registration[0] for _height, registrations in plan["cursive"] for registration in registrations
+    )
+    plan["cursive"] = sorted([*plan["cursive"], [7, [[glyph, None, [150, 350]]]]])
 
 
-def _plan_unknown_stage(plan: Plan) -> Plan:
+def _plan_unknown_stage(plan: Plan) -> None:
     """Name the settlement stage `qs_settled` among the plan's calt stages, a stage read-back has no check for, which leaves the plan's settlement rules under no stage."""
-    stages = tuple("qs_settled" if name == "qs_settle" else name for name in plan.gsub.calt_stages)
-    return plan._replace(gsub=dataclasses.replace(plan.gsub, calt_stages=stages))
+    stages = plan["gsub"]["calt_stages"]
+    stages[stages.index("qs_settle")] = "qs_settled"
 
 
 PLAN_CORRUPTIONS = (
@@ -947,7 +889,7 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
     fonts: dict[str, str] = {}
     for base, held in (("full", full_dir), ("undispatched", undispatched_dir)):
         fonts[f"{base}/font"] = store((held / "font.otf").read_bytes(), "otf")
-        fonts[f"{base}/plan"] = store(plans[base].text().encode(), "json")
+        fonts[f"{base}/plan"] = store(plan_bytes(plans[base]), "json")
         fonts[f"{base}/intent"] = store((json.dumps(intents[base]) + "\n").encode(), "json")
     fonts["full/bold"] = store((full_dir / "bold.otf").read_bytes(), "otf")
     for name, base, corrupt, _refused in FONT_CORRUPTIONS + INTENT_CORRUPTIONS:
@@ -963,7 +905,9 @@ def built_cases(directory: Path) -> list[dict[str, Any]]:
     for name, base, edit in BYTE_CORRUPTIONS:
         fonts[name] = store(edit((directory / base / "font.otf").read_bytes()), "otf")
     for name, corrupt in PLAN_CORRUPTIONS:
-        fonts[name] = store(corrupt(plans["undispatched"]).text().encode(), "json")
+        plan = copy.deepcopy(plans["undispatched"])
+        corrupt(plan)
+        fonts[name] = store(plan_bytes(plan), "json")
     for name, _extra, _description, _refused in FOREIGN_FEATURES:
         fonts[name] = store((full_dir / f"{name}.otf").read_bytes(), "otf")
     fonts[CONTEXTUAL_CASE] = store((full_dir / f"{CONTEXTUAL_CASE}.otf").read_bytes(), "otf")

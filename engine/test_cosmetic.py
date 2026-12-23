@@ -3,15 +3,13 @@
 import dataclasses
 import textwrap
 import warnings
+from types import SimpleNamespace
 
 import pytest
 
 from engine.pipeline import (
     compile_exec,
-    emit_gpos,
-    emit_gsub,
     fixtures,
-    glyph_chain_exec,
     kern,
     kernel_exec,
     kernel_io,
@@ -21,6 +19,7 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_spec
+from engine.test_glyph_chain_exec import kernable_spec
 
 REGISTRY = textwrap.dedent("""\
     heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
@@ -128,8 +127,8 @@ class TestTheLoader:
 
 
 def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
-    """The mini fixture spec with ss06 registered as a cosmetic set and a `cosmetic:` record on the stance of the first unjoined cell the default table reaches, whose drawing drops one ink pixel."""
-    base = fixtures.mini_spec()
+    """The mini fixture spec (`kernable_spec`) with ss06 registered as a cosmetic set and a `cosmetic:` record on the stance of the first unjoined cell the default table reaches, whose drawing drops one ink pixel."""
+    base = kernable_spec()
     tables: dict[str, tuple] = {"default": kernel_exec.build_tables(base, frozenset())}
     cells = sorted(
         (
@@ -167,34 +166,19 @@ def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     spec, target = _redrawn_spec()
-    tables: dict[str, tuple] = {"default": kernel_exec.build_tables(spec, frozenset())}
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
-    dots = glyph_chain_exec.namer_dot_glyphs()
-    curs_glyphs = {**cell_glyphs, **bare, **copies, **cosmetic}
-    plan = emit_gsub.emit_gsub(
-        spec,
-        tables,
-        glyphs={**cell_glyphs, **bare},
-        ss10_copies=ss10_copies,
-        cosmetic_substitutions=substitutions,
-    )
+    directory = tmp_path_factory.mktemp("senior-cosmetic")
+    emission = fixtures.built_emission(spec, directory / "tables", ["default"])
     font_path = compile_exec.build_font(
-        {**curs_glyphs, **dots},
-        plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec),
-        tmp_path_factory.mktemp("senior-cosmetic") / "SeniorCosmetic.otf",
+        emission.glyphs, emission.features(), directory / "SeniorCosmetic.otf"
     )
-    cursive = emit_gpos.cursive_registrations(curs_glyphs, spec=spec)
-    return dataclasses.make_dataclass(
-        "Built", ["spec", "target", "cell_glyphs", "cosmetic", "plan", "font_path", "cursive"]
-    )(spec, target, cell_glyphs, cosmetic, plan, font_path, cursive)
+    return SimpleNamespace(target=target, emission=emission, font_path=font_path)
 
 
 class TestTheEmittedFont:
     def test_each_unjoined_cell_of_the_stance_has_a_copy_and_nothing_else_does(self, built):
-        (pairs,) = built.plan.cosmetic_lines.values()
-        redrawn = {cell for cell, record in built.cell_glyphs.items() if record.name in pairs}
+        glyphs = built.emission.chain.glyphs
+        (pairs,) = built.emission.plan["gsub"]["cosmetic_lines"].values()
+        redrawn = {cell for cell, record in glyphs["cells"].items() if record.name in pairs}
         assert built.target in redrawn
         for cell in redrawn:
             assert (cell.rune, cell.stance, cell.entry, cell.exit) == (
@@ -205,16 +189,15 @@ class TestTheEmittedFont:
             )
         for source, copy in pairs.items():
             assert copy == model.cosmetic_copy_name(source, "ss06")
-        assert {record.name for record in built.cosmetic.values()} == set(pairs.values())
-        assert all(record.entry is None and record.exit is None for record in built.cosmetic.values())
+        assert {record.name for record in glyphs["cosmetic"].values()} == set(pairs.values())
+        assert all(record.entry is None and record.exit is None for record in glyphs["cosmetic"].values())
 
     def test_read_back_passes_and_checks_the_lookup(self, built):
-        """The compiled font reads back clean through the build crate against the Python emitter's plan, which counts the cosmetic lookup's substitutions and registrations. The crate's cases hold read-back's refusals of a copy that moves the letters after it and of a plan whose lookup the font does not hold (`captured-read_back_refuses_*` in engine/build-rs/tests/fixtures/readback/cases.json)."""
-        plan = readback_exec.plan_text(built.plan, built.cursive, None)
-        report = readback_exec.verify(built.font_path, plan.encode()).report
+        """The compiled font reads back clean through the build crate against the plan it emitted, which counts the cosmetic lookup's substitutions and registrations. The crate's cases hold read-back's refusals of a copy that moves the letters after it and of a plan whose lookup the font does not hold (`captured-read_back_refuses_*` in engine/build-rs/tests/fixtures/readback/cases.json)."""
+        report = readback_exec.verify(built.font_path, built.emission.texts["plan"].encode()).report
         assert report["pass"], report["divergences"]
         assert report["checked"]["cosmetic_substitutions"] == len(
-            next(iter(built.plan.cosmetic_lines.values()))
+            next(iter(built.emission.plan["gsub"]["cosmetic_lines"].values()))
         )
         assert report["checked"]["cosmetic_registrations"] == report["checked"]["cosmetic_substitutions"]
 

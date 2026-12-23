@@ -22,7 +22,8 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import tempfile
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -1659,6 +1660,112 @@ def midword_glyphs() -> tuple[str, ...]:
     names = {f"{key}.".replace(".prop.", ".", 1)[:-1] for key in keys}
     glyph_names = yaml.load(names_path.read_text(), Loader=loader)
     return tuple(sorted(name for name in names if _orthodox_letter_or_digit(_code_point(name, glyph_names))))
+
+
+@dataclass(frozen=True)
+class SettleRule:
+    """One row of the settlement lookup as an emission's plan lists it: the input glyph, the backtrack class if there is one, the lookahead slots that are not empty, nearest first, the outcome, and the table rules folded into the row, each a configuration and a rule's index in its table."""
+
+    input_glyph: str
+    backtrack: frozenset[str] | None
+    lookahead: tuple[frozenset[str], ...]
+    outcome: str
+    sources: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class Emission:
+    """What the build crate gives for one build's tables (`emission`): the glyph chain, the emission's texts by name (`after_tables_exec.EMITTED`), each table's label context for the shipped-order walk, and the row and rule counts it answers; or, for an emission it refuses, the refusal's class and message, with no text."""
+
+    chain: Any
+    texts: Mapping[str, str]
+    contexts: Mapping[str, str]
+    gsub_rule_count: int
+    kern_rules: int
+    refused: tuple[str, str] | None = None
+
+    @property
+    def glyphs(self) -> dict[CellId, GlyphRecord]:
+        """Every glyph the font of these texts holds beside the ones a compile adds, in the order the build compiles them."""
+        groups = ("cells", "bare", "copies", "cosmetic", "variation", "dots")
+        return {cell: record for group in groups for cell, record in self.chain.glyphs[group].items()}
+
+    def features(self, *, kern: bool = True) -> str:
+        """The rune feature text, as `engine/build-rs/src/emit.rs` joins its texts, or that text without the kern lookup."""
+        parts = [self.texts["substitution"], self.texts["cursive"]]
+        return "\n".join([*parts, self.texts["kern"]] if kern and self.texts["kern"] else parts)
+
+    @property
+    def plan(self) -> dict[str, Any]:
+        """The plan read-back checks a font of these texts against, as `engine/build-rs/src/emit.rs` specifies it."""
+        return json.loads(self.texts["plan"])
+
+    def settle_rules(self) -> list[SettleRule]:
+        """The plan's settlement rows, in the order the lookup ships them."""
+        plan = self.plan
+        classes = [frozenset(members) for members in plan["classes"]]
+        return [
+            SettleRule(
+                glyph,
+                None if backtrack is None else classes[backtrack],
+                tuple(classes[slot] for slot in lookahead),
+                outcome,
+                tuple((config, index) for config, index in sources),
+            )
+            for glyph, backtrack, lookahead, outcome, sources in plan["gsub"]["settle_rules"]
+        ]
+
+
+def emission(
+    spec: ResolvedSpec,
+    directory: Path,
+    configs: Sequence[str],
+    *,
+    inputs: str,
+    midword: Collection[str] = (),
+    ships: str | None = None,
+    extras: Mapping[str, Any] | None = None,
+) -> Emission:
+    """Run the build crate's glyph chain and emission (`ams-build glyph-chain`, `engine/build-rs/src/glyph_chain.rs` and `emit.rs`) over `configs`' tables under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, `ships` the table `every-set` when its rules ship in place of the configurations', and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
+    from engine.pipeline import after_tables_exec, build_exec, every_set, glyph_chain_exec, kernel_exec
+
+    request = glyph_chain_exec.request_document(
+        spec,
+        directory,
+        list(configs),
+        inputs,
+        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
+        allow=(),
+        emit={
+            "midword": sorted(midword),
+            "outputs": dict.fromkeys(after_tables_exec.EMITTED),
+            "answered": list(after_tables_exec.EMITTED),
+            "contexts": True,
+            "ships": ships,
+        },
+    )
+    request |= extras or {}
+    build_exec.ensure_built()
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "request.json"
+        path.write_text(json.dumps(request))
+        answer = json.loads(build_exec.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
+    emitted = answer.pop("emission", None)
+    chain = glyph_chain_exec.decode_answer(answer, every_set_given=every_set.TABLE in configs)
+    if "refused" in emitted:
+        error, message = emitted["refused"]
+        return Emission(chain, {}, {}, 0, 0, (error, message))
+    return Emission(
+        chain, emitted["texts"], emitted["contexts"], emitted["gsub_rule_count"], emitted["kern_rules"]
+    )
+
+
+def built_emission(spec: ResolvedSpec, directory: Path, configs: Sequence[str], **options: Any) -> Emission:
+    """`emission` over the tables of `configs`, which the kernel builds into `directory` first."""
+    from engine.pipeline import table_build_exec
+
+    table_build_exec.build_tables(spec, directory, configs=configs)
+    return emission(spec, directory, configs, inputs=table_build_exec.UNNAMED_INPUTS, **options)
 
 
 def put_head(directory: Path, head: row_delta.Head) -> None:

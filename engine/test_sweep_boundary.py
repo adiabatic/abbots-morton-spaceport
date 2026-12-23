@@ -31,13 +31,12 @@ from fontTools.ttLib import TTFont
 from engine.pipeline import (
     compile_exec,
     conform,
-    emit_gpos,
-    emit_gsub,
     fixtures,
     glyph_chain_exec,
     kern,
     kernel_exec,
     minting,
+    table_build_exec,
 )
 from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES
 from engine.pipeline.model import (
@@ -54,6 +53,7 @@ from engine.pipeline.model import (
 CONFIGS = ("default", "ss03")
 # The settlement configurations whose tables the mini font is compiled from: `CONFIGS`, and ss07, which ss06+ss07 settles as.
 TABLE_CONFIGS = (*CONFIGS, "ss07")
+STAMP = "sweep-boundary"
 KERN_RECORDS = {
     "qsPea": (KernRecord(rune="qsPea", right=KernFollower(family=("qsIt", "qsLow", "qsDay")), by=-1),),
     "qsIt": (KernRecord(rune="qsIt", right=KernFollower(family=("qsPea",)), by=-1),),
@@ -104,14 +104,14 @@ def _letters(spec, name: str) -> str:
     return "".join(chr(spec.runes[part].codepoint) for part in rune.sequence or (rune.name,))
 
 
-def _misordered(spec, plan) -> SimpleNamespace:
-    """`plan`'s FEA with one join row copied ahead of its boundary row, the ordering fault only a ZWNJ skip can expose. The join row is the first settlement row of a raw input, in a configuration of `CONFIGS`, whose last lookahead class names a ligature rune without an entry and whose outcome is not that of its boundary row, the row with the same backtrack and earlier slots and the boundary class in that last slot. Its copy, with that ligature alone in the last class, goes just before the boundary row. Read literally the copy changes nothing: its last class and the boundary row's share no glyph, and the row it copies still follows. HarfBuzz skips a ZWNJ the copy's last class does not name, so the copy answers its window with a ZWNJ before the ligature wherever the ligature follows that ZWNJ raw.
+def _misordered(spec, emission) -> SimpleNamespace:
+    """`emission`'s substitution text with one join row copied ahead of its boundary row, the ordering fault only a ZWNJ skip can expose. The join row is the first settlement row of a raw input, in a configuration of `CONFIGS`, whose last lookahead class names a ligature rune without an entry and whose outcome is not that of its boundary row, the row with the same backtrack and earlier slots and the boundary class in that last slot. Its copy, with that ligature alone in the last class, goes just before the boundary row. Read literally the copy changes nothing: its last class and the boundary row's share no glyph, and the row it copies still follows. HarfBuzz skips a ZWNJ the copy's last class does not name, so the copy answers its window with a ZWNJ before the ligature wherever the ligature follows that ZWNJ raw.
 
     Returns the FEA, the configuration, the glyph the input settles to before the ZWNJ (`settled`) and the glyph the copy gives it (`leaked`), the ligature's letters, and texts that end in the row's input, its earlier lookahead letters, a ZWNJ and the ligature, after each rune the backtrack class names and each symbol before that.
     """
     boundary_class = frozenset(BOUNDARY_GLYPH_NAMES - {"periodcentered.lowered"})
     entryless = {name for name in _entryless(spec) if spec.runes[name].sequence}
-    rules = plan.settle_rules
+    rules = emission.settle_rules()
     found = None
     for at, rule in enumerate(rules):
         configs = [config for config, _index in rule.sources if config in CONFIGS]
@@ -137,7 +137,7 @@ def _misordered(spec, plan) -> SimpleNamespace:
     ), "the fixture stopped settling a letter before a rune without an entry otherwise than before a boundary"
     at, boundary, ligature, config = found
     rule = rules[at]
-    head, block = plan.fea_text.split("lookup qs_settle useExtension {\n")
+    head, block = emission.texts["substitution"].split("lookup qs_settle useExtension {\n")
     block, tail = block.split("\n} qs_settle;")
     lines = block.split("\n")
     rows = [index for index, line in enumerate(lines) if line.strip() != "subtable;"]
@@ -225,8 +225,8 @@ def _isolated_without_a_live_exit(rune):
 
 
 def build_mini(directory: Path) -> SimpleNamespace:
-    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the crate for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_fea` appended, again with `_swapping_fea`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`kernel_exec.build_tables`' pairs), the kern assignment the kern stage writes beside the font (`kern_classes`), and the glyph inventory."""
-    base = fixtures.mini_spec()
+    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its tables built by the crate for `TABLE_CONFIGS`, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_fea` appended, again with `_swapping_fea`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the tables by configuration (`table_build_exec.build_tables`' pairs), the kern assignment the kern stage writes beside the font (`kern_classes`), and the glyph inventory."""
+    base = build_mini_spec()
     runes = {
         name: (
             dataclasses.replace(rune, kern=KernBlock(records=KERN_RECORDS[name], inherits=rune.kern.inherits))
@@ -235,50 +235,30 @@ def build_mini(directory: Path) -> SimpleNamespace:
         )
         for name, rune in base.runes.items()
     }
-    runes["qsMay"] = _isolated_without_a_live_exit(runes["qsMay"])
-    registry = dataclasses.replace(
-        base.registry,
-        features={**base.registry.features, "ss06": FeatureInfo(kind="taste", overlay="cosmetic")},
-    )
-    spec = dataclasses.replace(base, runes=runes, registry=registry)
-    tables: dict[str, tuple] = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config))
-        for config in TABLE_CONFIGS
-    }
+    spec = dataclasses.replace(base, runes=runes)
+    built = directory / "tables"
+    tables, _digests = table_build_exec.build_tables(spec, built, inputs=STAMP, configs=TABLE_CONFIGS)
     cell_glyphs = minting.mint_cell_glyphs(spec, tables)
+    plain = fixtures.emission(spec, built, TABLE_CONFIGS, inputs=STAMP)
     spec = _redrawn(spec, cell_glyphs)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cell_glyphs)
-    assert cosmetic and set(substitutions) == {"ss06"}
-    dots = glyph_chain_exec.namer_dot_glyphs()
-    resolution = kern.resolve(spec, tables, cell_glyphs, ss10_copies)
-    plan = emit_gpos.kern_plan(resolution, cell_glyphs)
-    curs_glyphs = {**cell_glyphs, **bare, **copies, **cosmetic}
-    gsub_plan = emit_gsub.emit_gsub(
-        spec,
-        tables,
-        glyphs={**cell_glyphs, **bare},
-        ss10_copies=ss10_copies,
-        cosmetic_substitutions=substitutions,
-    )
-    fea = gsub_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=plan)
-    directory.mkdir(parents=True, exist_ok=True)
-    font = compile_exec.build_font({**curs_glyphs, **dots}, fea, directory / "SeniorSweep.otf")
+    emission = fixtures.emission(spec, built, TABLE_CONFIGS, inputs=STAMP)
+    assert emission.chain.glyphs["cosmetic"] and set(emission.chain.cosmetic_substitutions) == {"ss06"}
+    glyphs, fea = emission.glyphs, emission.features()
+    font = compile_exec.build_font(glyphs, fea, directory / "SeniorSweep.otf")
     order = glyph_order(font)
     doubled = compile_exec.build_font(
-        {**curs_glyphs, **dots}, fea + "\n" + _doubling_fea(order), directory / "SeniorDoubled.otf"
+        glyphs, fea + "\n" + _doubling_fea(order), directory / "SeniorDoubled.otf"
     )
     swapped = compile_exec.build_font(
-        {**curs_glyphs, **dots}, fea + "\n" + _swapping_fea(order), directory / "SeniorSwapped.otf"
+        glyphs, fea + "\n" + _swapping_fea(order), directory / "SeniorSwapped.otf"
     )
-    uncosmetic_plan = emit_gsub.emit_gsub(
-        spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies
-    )
+    # The glyphs of the font with ss06, the cosmetic copies among them, and the substitutions of the spec without it.
     uncosmetic = compile_exec.build_font(
-        {**curs_glyphs, **dots},
-        uncosmetic_plan.fea_text + "\n" + emit_gpos.emit_gpos(curs_glyphs, spec=spec, kern=plan),
+        glyphs,
+        "\n".join([plain.texts["substitution"], emission.texts["cursive"], emission.texts["kern"]]),
         directory / "SeniorUncosmetic.otf",
     )
+    resolution = kern.resolve(spec, tables, cell_glyphs, emission.chain.ss10_copies)
     kern.write_classes(resolution, cell_glyphs, directory)
     return SimpleNamespace(
         spec=spec,
@@ -292,37 +272,44 @@ def build_mini(directory: Path) -> SimpleNamespace:
     )
 
 
+def leaky_spec():
+    """The mini fixture with the ·May that has no entry drawn as its grounded loop first (`policy.order`), so its isolated cell has no live side and the glyph chain takes it, and ·May before the ligature without an entry still draws its unjoined exit otherwise than before a boundary."""
+    base = fixtures.mini_spec()
+    may = base.runes["qsMay"]
+    may = dataclasses.replace(may, policy=dataclasses.replace(may.policy, order=("grounded-loop", "loop")))
+    return dataclasses.replace(base, runes={**base.runes, "qsMay": may})
+
+
 def build_leaky(directory: Path) -> SimpleNamespace:
-    """The mini fixture as `fixtures.mini_spec` gives it, where ·May before the ligature without an entry draws its unjoined exit otherwise than before a boundary, with its tables built by the crate for `CONFIGS` and no kern lookup, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
-    spec = fixtures.mini_spec()
-    tables: dict[str, tuple] = {
-        config: kernel_exec.build_tables(spec, conform.features_for_config(config)) for config in CONFIGS
-    }
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    curs_glyphs = {**cell_glyphs, **bare, **copies}
-    glyphs = {**curs_glyphs, **glyph_chain_exec.namer_dot_glyphs()}
-    plan = emit_gsub.emit_gsub(spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies)
-    gpos_fea = emit_gpos.emit_gpos(curs_glyphs, spec=spec)
-    directory.mkdir(parents=True, exist_ok=True)
-    leak = _misordered(spec, plan)
+    """`leaky_spec`, with its tables built by the crate for `CONFIGS` and no kern lookup, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
+    spec = leaky_spec()
+    built = directory / "tables"
+    tables, _digests = table_build_exec.build_tables(spec, built, inputs=STAMP, configs=CONFIGS)
+    emission = fixtures.emission(spec, built, CONFIGS, inputs=STAMP)
+    assert not emission.texts["kern"]
+    fea, gpos_fea = emission.texts["substitution"], emission.texts["cursive"]
+    leak = _misordered(spec, emission)
     entryless = _entryless(spec)
     variants = {
-        "font": plan.fea_text,
+        "font": fea,
         "misordered": leak.fea,
-        "unlocked": _without_the_lock_on(plan.fea_text, entryless),
+        "unlocked": _without_the_lock_on(fea, entryless),
         "misordered_unlocked": _without_the_lock_on(leak.fea, entryless),
     }
     fonts = {
-        name: compile_exec.build_font(glyphs, fea + "\n" + gpos_fea, directory / f"SeniorLeak-{name}.otf")
-        for name, fea in variants.items()
+        name: compile_exec.build_font(
+            emission.glyphs, text + "\n" + gpos_fea, directory / f"SeniorLeak-{name}.otf"
+        )
+        for name, text in variants.items()
     }
     fonts["misordered_unlocked_whole"] = compile_exec.build_font(
-        glyphs,
+        emission.glyphs,
         _kept_whole(variants["misordered_unlocked"]) + "\n" + gpos_fea,
         directory / "SeniorLeak-misordered_unlocked_whole.otf",
     )
-    return SimpleNamespace(spec=spec, tables=tables, glyphs=cell_glyphs, leak=leak, **fonts)
+    return SimpleNamespace(
+        spec=spec, tables=tables, glyphs=emission.chain.glyphs["cells"], leak=leak, **fonts
+    )
 
 
 def listed_texts(spec) -> list[str]:
@@ -375,7 +362,6 @@ KERN_STAGE_MODULE = REPO_ROOT / "engine" / "build-rs" / "src" / "kern_stage.rs"
 UNIT_MODULE = REPO_ROOT / "engine" / "sweep-rs" / "src" / "sweep.rs"
 DRIVER_MODULE = REPO_ROOT / "engine" / "sweep-rs" / "src" / "sweep_run.rs"
 DRIVER_TESTS = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "sweep_run.rs"
-STAMP = "sweep-boundary"
 # The longest a test that runs the binaries may take, and the most its processes may hold resident between them, before every process it started is killed.
 BOUND_SECONDS = 120.0
 BOUND_BYTES = 1_000_000_000
@@ -498,13 +484,14 @@ def test_the_request_lists_the_configurations_as_the_drivers_tests_read_them():
 
 
 def build_mini_spec():
-    """`build_mini`'s spec without its tables or fonts: the mini fixture with ss06 registered as a cosmetic set, which is all the request's configurations read."""
+    """`build_mini`'s spec without its kern records, tables or fonts: the mini fixture with ·May isolated without a live exit (`_isolated_without_a_live_exit`) and ss06 registered as a cosmetic set, which is all the request's configurations read."""
     base = fixtures.mini_spec()
+    runes = {**base.runes, "qsMay": _isolated_without_a_live_exit(base.runes["qsMay"])}
     registry = dataclasses.replace(
         base.registry,
         features={**base.registry.features, "ss06": FeatureInfo(kind="taste", overlay="cosmetic")},
     )
-    return dataclasses.replace(base, registry=registry)
+    return dataclasses.replace(base, runes=runes, registry=registry)
 
 
 @pytest.mark.usefixtures("one_driver")

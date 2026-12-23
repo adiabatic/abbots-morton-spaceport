@@ -9,18 +9,15 @@ import pytest
 from engine.pipeline import (
     compile_exec,
     conform,
-    emit_gpos,
-    emit_gsub,
     every_set,
     fixtures,
-    glyph_chain_exec,
     kernel_exec,
     kernel_io,
     minting,
     table,
 )
 from engine.pipeline.labels import spec_alphabet
-from engine.test_kern_inventory import write_tables
+from engine.test_kern_inventory import write_head, write_tables
 from engine.test_sweep_boundary import _redrawn, build_mini_spec
 from engine.test_sweep_boundary import one_driver as one_driver
 from engine.tools import sweep_run_exec
@@ -30,7 +27,7 @@ MAX_LENGTH = 3
 
 
 def tables_together(spec, configs, directory: Path) -> dict[str, tuple]:
-    """`configs`' decision and join tables, built in one crate process so that each table takes in the windows the others would answer wrongly in one shipped lookup (`engine/kernel-rs/src/crossconfig.rs`), as a build's are."""
+    """`configs`' decision and join tables, left under `directory` as a build leaves them for the glyph chain and built in one crate process so that each table takes in the windows the others would answer wrongly in one shipped lookup (`engine/kernel-rs/src/crossconfig.rs`), as a build's are."""
     kernel_exec.ensure_built()
     kernel_exec.build_table_files(
         kernel_io.spec_bytes(spec),
@@ -43,7 +40,10 @@ def tables_together(spec, configs, directory: Path) -> dict[str, tuple]:
     built = {}
     for config in configs:
         with kernel_exec.windows_payload(directory, config).open("rt", encoding="utf-8") as handle:
+            head = handle.readline()
+            handle.seek(0)
             _stamp, decision = table.read_windows(handle)
+        write_head(directory, config, head, STAMP)
         built[config] = (decision, table.read_join_tsv(directory / f"joins-{config}.tsv"))
     return built
 
@@ -51,24 +51,11 @@ def tables_together(spec, configs, directory: Path) -> dict[str, tuple]:
 def build(spec, configs, directory: Path) -> SimpleNamespace:
     """A build of the mini alphabet whose one settlement lookup is folded from `configs`' tables, without a kern lookup: the font and the settlement configurations' tables the facts are written over, under `directory`, and the spec with ss06's redrawing (`_redrawn`)."""
     tables = tables_together(spec, configs, directory / "kernel")
-    cells = minting.mint_cell_glyphs(spec, tables)
-    spec = _redrawn(spec, cells)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    cosmetic, substitutions = fixtures.mint_cosmetic_glyphs(spec, cells)
-    glyphs = {**cells, **bare, **copies, **cosmetic}
-    plan = emit_gsub.emit_gsub(
-        spec,
-        tables,
-        glyphs={**cells, **bare},
-        ss10_copies=ss10_copies,
-        cosmetic_substitutions=substitutions,
-    )
-    fea = plan.fea_text + "\n" + emit_gpos.emit_gpos(glyphs, spec=spec)
+    spec = _redrawn(spec, minting.mint_cell_glyphs(spec, tables))
+    emission = fixtures.emission(spec, directory / "kernel", configs, inputs=STAMP)
     out = directory / "build"
     out.mkdir()
-    compile_exec.build_font(
-        {**glyphs, **glyph_chain_exec.namer_dot_glyphs()}, fea, out / sweep_run_exec.FONT_NAME
-    )
+    compile_exec.build_font(emission.glyphs, emission.features(kern=False), out / sweep_run_exec.FONT_NAME)
     write_tables(out, {config: tables[config] for config in conform.SETTLEMENT_CONFIGS}, STAMP)
     return SimpleNamespace(spec=spec, out=out)
 

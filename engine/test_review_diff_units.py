@@ -1,6 +1,6 @@
 """Tests for the units of the table-diff corpus, which the sweep binary builds (`ams-sweep review-corpus`, `engine/sweep-rs/src/review_units.rs`), through `build.build_table_diff`: the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the glyph and kern units, the zero-unit corpus of an empty diff and of a machine with no snapshot, and the table-diff contract predicates over the corpus written. The crate's unit tests hold the parts these units are made of: the merge, the fold, the identity, the substitutions and the ink comparison.
 
-Every corpus here is built from real builds of the pipeline's mini fixture spec (`fixtures.mini_spec`): its tables and windows heads from `table_build_exec.build_tables`, and its font compiled from them as the readback tests compile one, without the kern stage, whose ss10 rule the mini ·May does not meet. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
+Every corpus here is built from real builds of the pipeline's mini fixture spec (`kernable_spec`): its tables and windows heads from `table_build_exec.build_tables`, and its font compiled from what the build crate emits for them (`fixtures.emission`), without the kern lookup. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
 """
 
 import dataclasses
@@ -12,17 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import (
-    compile_exec,
-    emit_gpos,
-    emit_gsub,
-    fixtures,
-    glyph_chain_exec,
-    minting,
-    table_build_exec,
-)
+from engine.pipeline import compile_exec, conform, fixtures, table_build_exec
 from engine.review import build, snapshot, sweep_record, unit_ids
 from engine.review.enrich import LETTERS
+from engine.test_glyph_chain_exec import kernable_spec
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CHANGED = ("default", "ss04", "ss05", "ss07")
@@ -44,19 +37,12 @@ def _mini_build(
 ) -> Path:
     """Build `spec`'s tables and windows heads into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the features `fea` gives for the font's glyph names, and an empty kern table beside it."""
     out.mkdir(parents=True, exist_ok=True)
-    tables, _digests = table_build_exec.build_tables(spec, out, inputs=inputs)
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables)
-    bare, copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    curs = {**cell_glyphs, **bare, **copies}
-    plan = emit_gsub.emit_gsub(
-        spec, tables, glyphs={**cell_glyphs, **bare}, ss10_copies=ss10_copies, namer_midword=midword
-    )
-    glyphs = {**curs, **glyph_chain_exec.namer_dot_glyphs(), **{record.name: record for record in beside}}
+    table_build_exec.build_tables(spec, out, inputs=inputs)
+    emission = fixtures.emission(spec, out, conform.SETTLEMENT_CONFIGS, inputs=inputs, midword=midword)
+    glyphs = {**emission.glyphs, **{record.name: record for record in beside}}
     names = sorted({record.name for record in glyphs.values()})
     compile_exec.build_font(
-        glyphs,
-        plan.fea_text + "\n" + emit_gpos.emit_gpos(curs, spec=spec) + "\n" + fea(names),
-        out / "Senior-Regular.otf",
+        glyphs, emission.features(kern=False) + "\n" + fea(names), out / "Senior-Regular.otf"
     )
     (out / "kern.tsv").write_text("# kern table\n", encoding="utf-8")
     return out
@@ -65,9 +51,9 @@ def _mini_build(
 @pytest.fixture(scope="module")
 def builds(tmp_path_factory):
     root = tmp_path_factory.mktemp("diff-units")
-    accepted = _mini_build(fixtures.mini_spec(), root / "accepted", "fp-accepted")
-    edited = _mini_build(_without_tea_extension(fixtures.mini_spec()), root / "edited", "fp-edited")
-    taken = snapshot.take(accepted, root / "home", spec=fixtures.mini_spec())
+    accepted = _mini_build(kernable_spec(), root / "accepted", "fp-accepted")
+    edited = _mini_build(_without_tea_extension(kernable_spec()), root / "edited", "fp-edited")
+    taken = snapshot.take(accepted, root / "home", spec=kernable_spec())
     return accepted, edited, taken
 
 
@@ -76,7 +62,7 @@ def corpus(builds, tmp_path_factory):
     _accepted, edited, taken = builds
     out = tmp_path_factory.mktemp("diff-corpus")
     manifest = build.build_table_diff(
-        out, taken.directory, edited, spec=_without_tea_extension(fixtures.mini_spec())
+        out, taken.directory, edited, spec=_without_tea_extension(kernable_spec())
     )
     shards = {
         meta["id"]: json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
@@ -147,11 +133,11 @@ def test_units_that_show_the_same_pixels_share_a_cluster(corpus):
 
 
 def test_every_join_row_of_the_edit_finds_a_text_and_twins_merge(corpus):
-    """The rows the bounded search alone cannot reach, a ligature's left cell before another letter, take the prefix that settles the left cell followed by the right letter. Each removed row and its added twin show one text, so the 58 changed rows are 29 units."""
+    """The rows the bounded search alone cannot reach, a ligature's left cell before another letter, take the prefix that settles the left cell followed by the right letter. Each removed row and its added twin show one text, so each pair is one unit."""
     _out, manifest, shards = corpus
     assert all(unit["codepoints"] for unit in shards["joins"])
-    assert manifest["table_rows"]["default"]["joins"] == {"added": 29, "removed": 29}
-    assert manifest["classes"][0]["unit_count"] == 29
+    assert manifest["table_rows"]["default"]["joins"] == {"added": 28, "removed": 28}
+    assert manifest["classes"][0]["unit_count"] == 28
     assert all({"added", "removed"} <= set(unit["kinds"]) for unit in shards["joins"])
 
 
@@ -212,7 +198,7 @@ def test_rows_that_change_with_nothing_visible_are_a_machine_approved_quiet_unit
     lines[index] = "\t".join(fields)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=fixtures.mini_spec())
+    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
     assert build.check_output_dir(out) == []
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["unit_count"], meta["machine_approved_count"]) == ("settlement", 1, 1)
@@ -229,7 +215,7 @@ def test_a_join_row_no_text_holds_is_a_unit_shown_by_its_notation(builds, tmp_pa
     with open(new / "joins-ss04.tsv", "a", encoding="utf-8") as handle:
         handle.write("qsTea.full\tqsMay.loop.en-y9\tx-height\t0\n")
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=fixtures.mini_spec())
+    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
     assert build.check_output_dir(out) == []
     (unit,) = json.loads((out / manifest["classes"][0]["shards"][0]).read_text(encoding="utf-8"))
     assert unit["codepoints"] is None and unit["text_entities"] is None and unit["pair"] is None
@@ -245,7 +231,7 @@ def test_a_join_row_no_text_holds_is_a_unit_shown_by_its_notation(builds, tmp_pa
 def test_an_empty_diff_builds_a_corpus_with_no_units(builds, tmp_path):
     accepted, _edited, taken = builds
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, accepted, spec=fixtures.mini_spec())
+    manifest = build.build_table_diff(out, taken.directory, accepted, spec=kernable_spec())
     assert manifest["totals"] == {"units": 0, "rows": 0, "batches": 0}
     assert manifest["classes"] == [] and manifest["human_unit_ids"] == [] and manifest["table_rows"] == {}
     assert manifest["baseline"] == {
@@ -273,7 +259,7 @@ def test_two_builds_of_the_same_inputs_write_the_same_bytes(corpus, builds, tmp_
     _accepted, edited, taken = builds
     again = tmp_path / "again"
     build.build_table_diff(
-        again, taken.directory, edited, spec=_without_tea_extension(fixtures.mini_spec()), scan_threads=3
+        again, taken.directory, edited, spec=_without_tea_extension(kernable_spec()), scan_threads=3
     )
     first = {path.relative_to(out): path.read_bytes() for path in out.rglob("*") if path.is_file()}
     second = {path.relative_to(again): path.read_bytes() for path in again.rglob("*") if path.is_file()}
@@ -354,7 +340,7 @@ def glyph_corpus(builds, tmp_path_factory):
     new = _copy(accepted, root / "new")
     _edited_font(accepted / "Senior-Regular.otf", new / "Senior-Regular.otf")
     out = root / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=fixtures.mini_spec())
+    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
     (meta,) = manifest["classes"]
     return out, manifest, json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
 
@@ -412,7 +398,7 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     }
     (new / "kern-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
     out = tmp_path / "out"
-    manifest = build.build_table_diff(out, taken.directory, new, spec=fixtures.mini_spec())
+    manifest = build.build_table_diff(out, taken.directory, new, spec=kernable_spec())
     assert build.check_output_dir(out) == []
     assert manifest["font_changes"] == {"glyphs": {}, "kern": {"added": 1}, "unshown": []}
     (meta,) = manifest["classes"]
