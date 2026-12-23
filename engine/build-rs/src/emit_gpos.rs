@@ -1,8 +1,10 @@
-//! GPOS emission, as `engine/pipeline/emit_gpos.py` writes it (its module docstring says why the kern lookup is a chained-context lookup with an adjacent rule and a one-ZWNJ rule for each kerned case): the `curs` feature's cursive lookups, one for each height of [`CURS_HEIGHT_YS`] that has anchors, the registrations read-back checks them against, and the kern lookup's plan and text.
+//! GPOS emission: the `curs` feature's cursive lookups, one for each height of [`CURS_HEIGHT_YS`] that has anchors, the registrations read-back checks them against, and the kern lookup's plan and text.
 //!
-//! **Cursive registrations** (`emit_gpos.cursive_registrations`). Each glyph of the settled cells, the raw glyphs, the copies and the cosmetic copies, in that order, registers at each height of [`CURS_HEIGHT_YS`] where it has an entry (its coverage-only entry when it has no live one) or an exit, each anchor in font units, `((x + 1) × 50, y × 50)`, and a later glyph of one name replaces an earlier one's pair. Then every locked cell, one whose adjustments hold `locked`, registers `(None, None)` at each height where one of its rune's stances declares an entry row, unless it has a pair there already. The `curs` text lists each height's registrations by glyph name and leaves out a height with none. A registry that declares a height [`CURS_HEIGHT_YS`] does not list is refused, and so is a glyph whose entry, coverage-only entry or exit lies at one: the `curs` text would leave the registration out, and the font would never join there.
+//! **Cursive registrations.** Each glyph of the settled cells, the raw glyphs, the copies and the cosmetic copies, in that order, registers at each height of [`CURS_HEIGHT_YS`] where it has an entry (its coverage-only entry when it has no live one) or an exit, each anchor in font units, `((x + 1) × 50, y × 50)`, and a later glyph of one name replaces an earlier one's pair. Then every locked cell, one whose adjustments hold `locked`, registers `(None, None)` at each height where one of its rune's stances declares an entry row, unless it has a pair there already. The `curs` text lists each height's registrations by glyph name and leaves out a height with none. A registry that declares a height [`CURS_HEIGHT_YS`] does not list is refused, and so is a glyph whose entry, coverage-only entry or exit lies at one: the `curs` text would leave the registration out, and the font would never join there.
 //!
-//! **The kern lookup** (`emit_gpos.kern_plan`). The leading sides whose rows (each following side with its value in font units, over the facing pairs whose value is not 0) are the same form one group; the groups come in the order of their leading sides' names, sorted, and each group's rules in the order of their values: for each value, one rule from the group's glyphs to the glyphs of the following sides that take it. A glyph's sides are the kern stage's (`kern.KernResolution.glyph_sides`, [`crate::kern_stage::KernSides`]). A rule would move a join, and the plan is refused with `emit_gpos.KernPlanError`'s message, when a settled cell's glyph it adjusts has an exit anchor or one it reads after the adjusted glyph has an entry anchor, live or coverage-only. A pair's value past a kern value's 16 bits is refused too, naming its sides; the rune schema's bound on `by` keeps a rune file's record far inside it.
+//! **The kern lookup** is one chained-context lookup (GPOS type 8), not a pair lookup, and comes after the cursive lookups in the lookup list. HarfBuzz skips a ZWNJ when it matches GPOS input, so a pair lookup kerns across one; CoreText does not skip it, so the same pair lookup leaves a pair across a ZWNJ unkerned there. A chained-context lookup holds, for each kerned case, a rule for the adjacent pair and a rule with one explicit `uni200C` between the two glyphs, and a shaper applies the first rule of a lookup that matches: HarfBuzz matches the adjacent rule across a ZWNJ and never reaches the second, and CoreText matches the second. So a pair across one ZWNJ kerns once in both, which is the author's ruling that a break at a ZWNJ looks like any other break between the same two shapes. Each rule invokes a single-adjustment value lookup, one for each distinct value, which moves the first glyph's advance by that value. With no pair to kern, the rune feature text has no `kern` feature. The full font's `kern` feature also holds the Latin kern lookups the compile writes ahead of the rune features (engine/build-rs/src/latin_fea.rs), before every `curs` lookup, and read-back tells the two apart by that place (`kern_partition` in engine/build-rs/src/readback_gpos.rs).
+//!
+//! **The kern lookup's rules** are grouped to keep their count down. The leading sides whose rows (each following side with its value in font units, over the facing pairs whose value is not 0) are the same form one group; the groups come in the order of their leading sides' names, sorted, and each group's rules in the order of their values: for each value, one rule from the group's glyphs to the glyphs of the following sides that take it. A glyph's sides are the kern stage's (`kern.KernResolution.glyph_sides`, [`crate::kern_stage::KernSides`]). A rule would move a join, and the plan is refused, when a settled cell's glyph it adjusts has an exit anchor or one it reads after the adjusted glyph has an entry anchor, live or coverage-only. A pair's value past a kern value's 16 bits is refused too, naming its sides; the rune schema's bound on `by` keeps a rune file's record far inside it.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -13,14 +15,14 @@ use ams_kernel::kern_input::GlyphRecord;
 use crate::kern_stage::KernSides;
 use crate::view::{Cell, View};
 
-/// `emit_gpos.PIXEL`, font units a pixel.
+/// Font units a pixel.
 pub const PIXEL: i64 = 50;
-/// `emit_gpos.INK_X_OFFSET`.
+/// The pixels an anchor's x is shifted by, the ink's offset in its glyph.
 pub const INK_X_OFFSET: i64 = 1;
-/// `emit_gpos.CURS_HEIGHT_YS`: the heights, in pixels, of the `curs` lookups, in their order, which are the registry's `heights`. [`cursive_registrations`] refuses a registry with another, and an anchor at another.
+/// The heights, in pixels, of the `curs` lookups, in their order, which are the registry's `heights`. [`cursive_registrations`] refuses a registry with another, and an anchor at another.
 pub const CURS_HEIGHT_YS: [i64; 4] = [0, 5, 6, 8];
 const ZWNJ_GLYPH: &str = "uni200C";
-/// `emit_gpos.KERN_LOOKUP` and `emit_gpos.KERN_FEATURE`.
+/// The kern lookup's name, and the feature it is registered under.
 const KERN_LOOKUP: &str = "qs_kern";
 const KERN_FEATURE: &str = "kern";
 /// The behavior-class tokens the kern lookup adds when it has a rule, its two rule shapes, which the conformance sweep's and the deep sweep's keys hash (`artifact_cycle.deep_sweep_skip_lines`).
@@ -35,7 +37,7 @@ pub type Anchor = Option<(i64, i64)>;
 /// Per height, ascending, every glyph's `(entry, exit)` in name order. Every height of [`CURS_HEIGHT_YS`] is listed, with no glyph where none registers.
 pub type Registrations = BTreeMap<i64, BTreeMap<String, (Anchor, Anchor)>>;
 
-/// One rule pair of the kern lookup (`emit_gpos.KernRule`).
+/// One rule pair of the kern lookup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernRule {
     pub lead_class: String,
@@ -140,7 +142,7 @@ fn anchor_text(anchor: Anchor) -> String {
     )
 }
 
-/// `emit_gpos.emit_curs`: the `curs` feature over the registrations.
+/// The `curs` feature over the registrations.
 pub fn emit_curs(registrations: &Registrations) -> String {
     let mut blocks: Vec<String> = Vec::new();
     for y in CURS_HEIGHT_YS {
@@ -165,7 +167,7 @@ pub fn emit_curs(registrations: &Registrations) -> String {
     format!("feature curs {{\n{}\n}} curs;\n", blocks.join("\n"))
 }
 
-/// `emit_gpos.value_lookup_name`.
+/// The name of the lookup that moves an advance by `value`.
 pub fn value_lookup_name(value: i64) -> String {
     format!(
         "qs_kern_value_{}{}",
@@ -314,7 +316,7 @@ pub fn kern_plan(sides: &KernSides, ends: &HashMap<&str, Ends>) -> Result<Vec<Ke
     Ok(rules)
 }
 
-/// `emit_gpos.emit_kern`: one value lookup per distinct value, the rules' classes, and the `kern` feature with each rule's adjacent and one-ZWNJ rows; empty with no rule.
+/// The kern lookup's text: one value lookup per distinct value, the rules' classes, and the `kern` feature with each rule's adjacent and one-ZWNJ rows; empty with no rule.
 pub fn emit_kern(rules: &[KernRule]) -> String {
     if rules.is_empty() {
         return String::new();
@@ -493,7 +495,7 @@ mod tests {
         );
     }
 
-    /// Over the pipeline's mini fixture, a cell that enters and exits at two heights registers a NULL on its other side at each, a coverage-only entry registers as an entry, and a locked cell and a locked copy register NULL on both sides at every height their rune's stances enter at (`TestEmitGpos`); the text is `emit_gpos.emit_curs`' over the same records.
+    /// Over the pipeline's mini fixture, a cell that enters and exits at two heights registers a NULL on its other side at each, a coverage-only entry registers as an entry, and a locked cell and a locked copy register NULL on both sides at every height their rune's stances enter at.
     #[test]
     fn registrations_cover_cross_heights_coverage_only_entries_and_locked_cells() {
         let text = std::fs::read_to_string(concat!(

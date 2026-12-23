@@ -513,7 +513,7 @@ fn a_table_whose_model_of_the_shipped_order_disagrees_is_refused() {
     assert!(
         message.starts_with("ss05: rule 0 for ")
             && message.ends_with(
-                "; `bucket` in engine/kernel-rs/src/crossconfig.rs and `_settle_sort_key` disagree"
+                "; `bucket` in engine/kernel-rs/src/crossconfig.rs and `sort_key` in engine/build-rs/src/emit_gsub.rs disagree"
             ),
         "{message}"
     );
@@ -528,7 +528,7 @@ fn a_table_whose_model_of_the_shipped_order_disagrees_is_refused() {
     );
     assert_eq!(
         message,
-        "ss07: the crate's exchange expects the fold to visit ['ss03', 'default'] in that order, but the emitter visits ['default', 'ss03', 'ss03+ss05', 'ss04', 'ss05', 'ss07']; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `_fold_rules` disagree"
+        "ss07: the crate's exchange expects the fold to visit ['ss03', 'default'] in that order, but the emission visits ['default', 'ss03', 'ss03+ss05', 'ss04', 'ss05', 'ss07']; `Spellings::rank` in engine/kernel-rs/src/crossconfig.rs and `fold` in engine/build-rs/src/emit_gsub.rs disagree"
     );
 }
 

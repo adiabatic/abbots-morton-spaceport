@@ -134,7 +134,7 @@ class TestTheCompiledMiniFonts:
         assert plan["namer_dot_stage"] is not None and plan["namer_dot_stage"][0] == "periodcentered"
 
     def test_settlement_resolves_through_lookups_between_the_zwnj_lock_and_settlement(self, built):
-        """Every settlement rule, as the nested lookups of the dispatch hold it, takes its outcome from a single-substitution lookup that the emitter defines after the ZWNJ lock and before the settlement's outer lookup. The lookups between those two stages are these, plus the one the feature compiler creates for the ZWNJ lock's inline `by`, directly after the ZWNJ lock. The k-th of them maps each input glyph to the k-th distinct outcome its planned rules name, so there are as many as the most outcomes any input glyph takes."""
+        """Every settlement rule, as the nested lookups of the dispatch hold it, takes its outcome from a single-substitution lookup that the emission defines after the ZWNJ lock and before the settlement's outer lookup. The lookups between those two stages are these, plus the one the feature compiler creates for the ZWNJ lock's inline `by`, directly after the ZWNJ lock. The k-th of them maps each input glyph to the k-th distinct outcome its planned rules name, so there are as many as the most outcomes any input glyph takes."""
         from fontTools.ttLib import TTFont
 
         font = TTFont(str(built.font))

@@ -8,9 +8,9 @@ use crate::view::View;
 
 /// The suffix of a locked copy's name.
 pub const LOCKED_SUFFIX: &str = ".noentry";
-/// `model.MARKER_TAG_SEPARATOR`: what stands between a rune and its sets in a raw label that names them.
+/// What stands between a rune and its sets in a raw label that names them.
 pub const TAG_SEPARATOR: char = '@';
-/// `emit_gsub.EVERY_SET`: the name of the one table that covers every combination of the stylistic sets. It is not a configuration's name.
+/// The name of the one table that covers every combination of the stylistic sets. It is not a configuration's name.
 pub const EVERY_SET: &str = "every-set";
 
 /// Each rune's marker features, `model.ResolvedSpec.marker_features`: the sets its unlocks name, and each set one of its own policy records is gated on that no rune's unlock names, sorted.
@@ -86,7 +86,7 @@ pub fn locked(name: &str) -> String {
     format!("{name}{LOCKED_SUFFIX}")
 }
 
-/// The marker substitutions (`emit_gsub._marker_lookups`): each set's lines and source-to-target pairs, in the order the sets first appear over the runes, and every marker copy with its rune, in the runes' order.
+/// The marker substitutions: each set's lines and source-to-target pairs, in the order the sets first appear over the runes, and every marker copy with its rune, in the runes' order.
 pub struct MarkerLookups {
     pub lines: Vec<(String, Vec<String>)>,
     pub glyphs: Vec<(String, String)>,
@@ -132,7 +132,7 @@ impl<'s> Markers<'s> {
         renames
     }
 
-    /// `emit_gsub.every_set_renames`: for each raw label of the table [`EVERY_SET`] that names a letter's sets, the marker copy it stands for, and for the label's locked form the copy's locked copy, in the spec's order and each rune's in mask order. A label is the rune, [`TAG_SEPARATOR`] and the sets in name order joined by `_`. The bare rune, with no set on, is its own glyph and is not listed.
+    /// The spellings of the one table's labels: for each raw label of the table [`EVERY_SET`] that names a letter's sets, the marker copy it stands for, and for the label's locked form the copy's locked copy, in the spec's order and each rune's in mask order. A label is the rune, [`TAG_SEPARATOR`] and the sets in name order joined by `_`. The bare rune, with no set on, is its own glyph and is not listed.
     pub fn every_set_renames(&self) -> Vec<(String, String)> {
         let mut renames = Vec::new();
         for rune in &self.runes {
@@ -145,7 +145,7 @@ impl<'s> Markers<'s> {
         renames
     }
 
-    /// `emit_gsub._marker_lookups`, as [`MarkerLookups`] holds it.
+    /// Every set's marker substitutions.
     pub fn lookups(&self) -> MarkerLookups {
         let mut lines: Vec<(String, Vec<String>)> = Vec::new();
         let mut pairs: Vec<(String, Vec<(String, String)>)> = Vec::new();

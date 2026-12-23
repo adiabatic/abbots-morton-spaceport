@@ -32,9 +32,7 @@ from engine.pipeline import (
     compile_exec,
     conform,
     fixtures,
-    glyph_chain_exec,
     kern,
-    kernel_exec,
     minting,
     table_build_exec,
 )

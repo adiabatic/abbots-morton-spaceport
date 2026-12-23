@@ -717,7 +717,7 @@ def rune_digests(repo_root: Path) -> dict[str, str]:
 
 
 def table_code_paths(repo_root: Path) -> list[Path]:
-    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`. Everything that can change a table or the font stays, including the kernel crate, the spec loader and its crate, the emitters, the compiler, and the gates that run inside the build. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
+    """Return `pipeline_code_paths` without the gate-side code (`gate_side_paths`): the code half of `tables_value`. Everything that can change a table or the font stays, including the kernel crate, the spec loader and its crate, the emission, the compiler, and the gates that run inside the build. A file leaves only when it is gate-side, and engine/test_build_code_closure.py checks that the build never reaches one."""
     root = Path(repo_root)
     gate_side = gate_side_paths(root)
     return [path for path in pipeline_code_paths(root) if path not in gate_side]

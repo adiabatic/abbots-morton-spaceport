@@ -123,7 +123,7 @@ pub struct DecisionTable {
     pub certificates: Vec<Vec<String>>,
     /// The windows the table imported from other configurations ([`crate::crossconfig`]), in key order, each as its six labels, its outcome, and the token of the configuration it is live in. The windows head carries them.
     pub imports: Vec<[String; 8]>,
-    /// The build's configurations in [`Spellings::rank`] order and each rule's [`crate::crossconfig::bucket`] in rule order: where the exchange expects the emitter to ship the rules, which the windows head carries for `emit_gsub._fold_rules` to check. Both are empty for a fold outside a table build.
+    /// The build's configurations in [`Spellings::rank`] order and each rule's [`crate::crossconfig::bucket`] in rule order: where the exchange expects the emitter to ship the rules, which the windows head carries for the emission to check (`fold` in engine/build-rs/src/emit_gsub.rs). Both are empty for a fold outside a table build.
     pub fold_order: Vec<String>,
     pub buckets: Vec<u8>,
     /// The cells that settle immediately before a ZWNJ and the cells that settle immediately after one, each sorted ([`boundary_cells`]). No join row crosses a boundary, so these are the only record of the pairs a ZWNJ separates, which the kern stage (`engine/pipeline/kern.py`) reads from the windows head as breaks.
@@ -4953,7 +4953,7 @@ mod tests {
         );
     }
 
-    /// A lock output's rows have the ZWNJ as their only left, so its rules are the default block alone and none carries a backtrack. `emit_gsub._assert_no_match_across_zwnj` requires that of every lock output, since a backtrack class there would be tried on the glyph before the ZWNJ.
+    /// A lock output's rows have the ZWNJ as their only left, so its rules are the default block alone and none carries a backtrack. The emission (`assert_invariants` in engine/build-rs/src/emit_gsub.rs) requires that of every lock output, since a backtrack class there would be tried on the glyph before the ZWNJ.
     #[test]
     fn a_lock_output_s_rules_carry_no_backtrack() {
         let bench = Bench::new();
@@ -5707,7 +5707,7 @@ mod tests {
         );
     }
 
-    /// Asserts the fact the shipped order rests on, over one table's rules: when an earlier rule and a later rule of one input both match some window, the emitter's sort (`emit_gsub._ordered_settle_rules`, [`crate::crossconfig::bucket`]) never moves the later one ahead. A backtrack-free rule never precedes a backtrack rule it overlaps, and between two rules of one status every lookahead slot the later one constrains, the earlier one constrains with the same class. So whatever labels count as marker copies, the later rule's bucket is never earlier.
+    /// Asserts the fact the shipped order rests on, over one table's rules: when an earlier rule and a later rule of one input both match some window, the emitter's sort (`shipped_order` in engine/build-rs/src/emit_gsub.rs, [`crate::crossconfig::bucket`]) never moves the later one ahead. A backtrack-free rule never precedes a backtrack rule it overlaps, and between two rules of one status every lookahead slot the later one constrains, the earlier one constrains with the same class. So whatever labels count as marker copies, the later rule's bucket is never earlier.
     fn assert_overlaps_keep_their_order(rules: &[Rule]) -> usize {
         let overlap = |one: &Rule, other: &Rule| {
             one.slots()
@@ -5847,7 +5847,7 @@ mod tests {
         );
     }
 
-    /// The rows of each configuration that the settlement lookup of a font of the configurations' tables alone answers otherwise than the configuration's table: every configuration's rules in canonical labels ([`SharedRules`]), kept at their first occurrence in [`Spellings::rank`] order and table order and stably sorted by [`crate::crossconfig::bucket`], as `emit_gsub._fold_rules` and `_ordered_settle_rules` ship them, then first-matched against every own row of every configuration in canonical labels. A key two configurations ship with two outcomes, which `_fold_rules` refuses, is a miss too.
+    /// The rows of each configuration that the settlement lookup of a font of the configurations' tables alone answers otherwise than the configuration's table: every configuration's rules in canonical labels ([`SharedRules`]), kept at their first occurrence in [`Spellings::rank`] order and table order and stably sorted by [`crate::crossconfig::bucket`], as the emission ships them (`fold` and `shipped_order` in engine/build-rs/src/emit_gsub.rs), then first-matched against every own row of every configuration in canonical labels. A key two configurations ship with two outcomes, which the emission refuses, is a miss too.
     fn shipped_misses(
         spellings: &Spellings,
         configs: &[(LabelRows<'_>, Vec<Rule>)],

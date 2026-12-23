@@ -16,7 +16,6 @@ from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
-from engine.pipeline import fixtures
 from engine.pipeline.model import Bitmap, Condition, GlyphRecord, PolicyRecord, When
 from engine.review import build, snapshot
 from engine.test_glyph_chain_exec import kernable_spec
