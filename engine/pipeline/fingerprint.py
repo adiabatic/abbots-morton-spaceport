@@ -176,7 +176,7 @@ def spec_crate_paths(repo_root: Path) -> list[Path]:
 
 
 def build_crate_paths(repo_root: Path) -> list[Path]:
-    """Return the build crate (`BUILD_CRATE`): its manifest, lock and every source under src/, what `cargo build` makes the `ams-build` binary from beside the kernel crate it links, which `pipeline_code_paths` hashes on its own. Its tests under tests/, their fixtures and expected files among them, build into no binary a build runs. The whole crate is hashed, the modules only `explain` and `probe` run included, so an edit to one of those restamps the tables: that is the price of a list nobody keeps by hand, and each port moves more of the crate into the build."""
+    """Return the build crate (`BUILD_CRATE`): its manifest, lock and every source under src/, what `cargo build` makes the `ams-build` binary from beside the kernel crate it links, which `pipeline_code_paths` hashes on its own. Its tests under tests/, their fixtures and expected files among them, build into no binary a build runs. The whole crate is hashed, the modules only `explain` and `probe` run included, so an edit to one of those restamps the tables: that is the price of a list nobody keeps by hand."""
     build = Path(repo_root) / BUILD_CRATE
     return [build / "Cargo.toml", build / "Cargo.lock"] + sorted((build / "src").rglob("*.rs"))
 

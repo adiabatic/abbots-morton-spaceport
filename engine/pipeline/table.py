@@ -210,7 +210,7 @@ def join_tsv(config: str, rows: Iterable[JoinRow]) -> str:
 
 
 def read_join_tsv(path: Path) -> JoinTable:
-    """Read a join TSV back: the inverse of `JoinTable.write_tsv`. The kernel's `build-tables` subcommand writes the file, and the build reads it back because deriving the join table again would repeat the fixpoint. Raises OSError when the file is missing and ValueError when it is not a join table in this format."""
+    """Read a join TSV back: the inverse of `JoinTable.write_tsv`. The kernel's `build-tables` subcommand writes the file, and what works on the tables in Python reads it back, because deriving the join table again would repeat the fixpoint. Raises OSError when the file is missing and ValueError when it is not a join table in this format."""
     lines = path.read_text().splitlines()
     if not lines or not lines[0].startswith("# join table, config "):
         raise ValueError(f"{path}: not a join table")
@@ -483,7 +483,7 @@ def windows_digest(decision: DecisionTable) -> str:
 
 
 def table_digest(decision: DecisionTable, joins: JoinTable) -> str:
-    """Return a hash of everything one configuration's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows, the reachable cells, the cited provenance, and the identity-guard count. Two builds that should agree, such as before and after a port or a refactor, are compared with this digest. `windows_digest` is narrower: it leaves out the join rows, the cells, the cited provenance, and the guard count, so it answers only whether the settlement rows changed. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
+    """Return a hash of everything one configuration's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows, the reachable cells, the cited provenance, and the identity-guard count. Two builds that should agree, such as before and after a refactor, are compared with this digest. The crate computes the same digest over what it writes (`artifacts::table_digest`), and the tests hold it to this one. `windows_digest` is narrower: it leaves out the join rows, the cells, the cited provenance, and the guard count, so it answers only whether the settlement rows changed. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
     rows = (
         "\t".join(
             (row.input_glyph, row.left, row.right1, row.right2, row.right3, row.right4, row.outcome)

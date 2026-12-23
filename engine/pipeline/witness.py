@@ -1,4 +1,4 @@
-"""What the Python side shares with the witness stage's certificates. The crate writes one certificate a settlement rule (`engine/kernel-rs/src/certificate.rs`) and checks that each rule fires on its own (`engine/kernel-rs/src/witness.rs`, the `witness-rules` subcommand, which the build's witness stage runs). This module spells a certificate's token stream as text (`_token_text`), for the callers that shape certificates through a font, the deep sweep's targeted mode (`engine/tools/deep_sweep.py`) among them, and names the marker a guard rule's certificate starts with (`GUARD_MARKER`)."""
+"""A second statement of how a certificate's token stream is spelled as text. Tests are its users: engine/test_review_snapshot.py holds the text the snapshot writes for each certificate to `_token_text`. The crate writes one certificate a settlement rule (`engine/kernel-rs/src/certificate.rs`) and checks that each rule fires on its own (`engine/kernel-rs/src/witness.rs`, the `witness-rules` subcommand, which the build's witness stage runs). `GUARD_MARKER` is the marker a guard rule's certificate starts with."""
 
 from __future__ import annotations
 

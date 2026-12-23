@@ -2498,7 +2498,7 @@ fn assert_reachable_cells(
 ///
 /// The reduced replay checks the same statement as the whole-table replay, for two reasons. A committed block's rules carry the whole block in `backtrack`, so every member of the block matches the same slots as the representative and its rows first-match the same rule. Replaying one member therefore decides the block. And every rule reachable only from a boundary left (the default block's rules, which carry no backtrack) is replayed against every member of the boundary block, which the reduction keeps whole. So a rule unreachable under the reduction is unreachable over the whole table too. `engine/test_table.py`'s `replay` checks both claims on the mini fixture with its own first-match-wins implementation.
 ///
-/// The fold runs this replay under the reduction (through [`first_match_rows`]), so `build-tables` fails on an unreachable rule as it folds, and a Python caller sees a `KernelRunError`.
+/// The fold runs this replay under the reduction (through [`first_match_rows`]), so `build-tables` fails on an unreachable rule as it folds, and the build with it.
 pub fn assert_outcome_partition(
     rows: &LabelRows<'_>,
     rules: &[Rule],
