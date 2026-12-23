@@ -859,8 +859,8 @@
   },
   "post": {
    "isFixedPitch": 0,
-   "underlinePosition": 0,
-   "underlineThickness": 0
+   "underlinePosition": -50,
+   "underlineThickness": 50
   },
   "cff": {
    "font_name": "FixtureSansJunior-Regular",
@@ -1800,8 +1800,8 @@
   },
   "post": {
    "isFixedPitch": 0,
-   "underlinePosition": 0,
-   "underlineThickness": 0
+   "underlinePosition": -50,
+   "underlineThickness": 50
   },
   "cff": {
    "font_name": "FixtureSansJunior-Bold",
