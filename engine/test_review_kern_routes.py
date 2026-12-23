@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,8 +17,9 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import kern, kern_inventory, kernel_exec, minting, spec_load
+from engine.pipeline import every_set, kern, kern_inventory, kernel_exec, minting, spec_load, table_build_exec
 from engine.review import kern_routes, store_lock
+from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_kern import (
     LIGATURE_BARE,
     LIGATURE_FULL,
@@ -300,6 +302,51 @@ def test_both_routes_answer_on_a_real_server_with_no_store(tmp_path):
         server.wait(timeout=30)
 
 
+class TestTheTableForEveryCombination:
+    """A font with the table `every-set` holds pairs of letters that stand beside each other only with sets on that no settlement configuration combines. The editor resolves the records over them as the build does."""
+
+    @staticmethod
+    def _routes(directory, monkeypatch) -> kern_routes.KernRoutes:
+        """The editor's routes over the tables in `directory` and the toy letters they settle."""
+        routes = kern_routes.KernRoutes(directory, directory, tables_inputs=lambda: "run-1")
+        monkeypatch.setattr(routes, "spec", lambda: (kernable_spec(), ("spec",), None))
+        return routes
+
+    @staticmethod
+    def _members(routes: kern_routes.KernRoutes) -> tuple[set, dict]:
+        """Every pair of member letters the editor resolves, and the live values it answers with."""
+        live = routes.live()
+        if live["error"] is not None:
+            return set(), live
+        assert routes._resolved is not None and routes._resolved[2] is not None
+        return {member for pair in routes._resolved[2].pairs for member in pair.members}, live
+
+    def test_the_editor_resolves_the_pairs_only_a_combination_reaches(self, tmp_path, monkeypatch):
+        """With the table asked for, the editor has every pair it has without it, and ones only a combination reaches; tables without it are refused by name, never read as if it had no pairs, and read once it is there."""
+        table_build_exec.ensure_built()
+        kernel_exec.ensure_built()
+        whole, narrow = tmp_path / "whole", tmp_path / "narrow"
+        monkeypatch.setattr(every_set, "ASKED", False)
+        table_build_exec.build_tables(kernable_spec(), narrow, inputs="run-1")
+        monkeypatch.setattr(every_set, "ASKED", True)
+        table_build_exec.build_tables(kernable_spec(), whole, inputs="run-1")
+        members, live = self._members(self._routes(whole, monkeypatch))
+        assert live["error"] is None
+        waiting = self._routes(narrow, monkeypatch)
+        _none, refused = self._members(waiting)
+        assert (
+            "cannot be read" in refused["error"]["message"] and every_set.TABLE in refused["error"]["message"]
+        )
+        for path in whole.iterdir():
+            if every_set.TABLE in path.name:
+                shutil.copy2(path, narrow / path.name)
+        assert self._members(waiting)[0] == members
+        monkeypatch.setattr(every_set, "ASKED", False)
+        alone, live = self._members(self._routes(whole, monkeypatch))
+        assert live["error"] is None
+        assert alone < members
+
+
 class TestFailures:
     def test_tables_of_more_than_one_build_are_refused_as_an_error_answer(
         self, tmp_path, monkeypatch, no_kernel
@@ -310,7 +357,7 @@ class TestFailures:
 
         stamps = {
             config: "stamp-a" if index else "stamp-b"
-            for index, config in enumerate(conform.SETTLEMENT_CONFIGS)
+            for index, config in enumerate(every_set.tables(conform.SETTLEMENT_CONFIGS))
         }
         monkeypatch.setattr(
             kern_routes.table_module,

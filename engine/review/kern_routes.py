@@ -49,6 +49,7 @@ from engine.pipeline import (
     conform,
     defects,
     emit_gpos,
+    every_set,
     kern,
     kern_inventory,
     minting,
@@ -540,7 +541,7 @@ class KernRoutes:
 
     def _table_paths(self) -> list[Path]:
         paths: list[Path] = []
-        for config in conform.SETTLEMENT_CONFIGS:
+        for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
             # A table build deletes the head file before its kernel writes a join table, and puts a new one in place just before the head that records it.
             paths += [
                 table_module.windows_head_path(self.build_out, config),
@@ -550,7 +551,7 @@ class KernRoutes:
         return paths
 
     def tables(self) -> tuple[dict[str, tuple] | None, str | None, str | None]:
-        """Return every settlement configuration's tables as the kern stage reads them, their stamp, and the reason they cannot be read, reading them again only when one of their files moved."""
+        """Return every table as the build's kern stage reads them, each settlement configuration's and then `every-set` where a build ships it (`every_set.tables`), whose pairs of sides are in part ones only a combination of stylistic sets reaches, their stamp, and the reason they cannot be read, reading them again only when one of their files moved."""
         key = tuple(file_signature(path) for path in self._table_paths())
         if key != self._tables_key:
             self._tables = None
@@ -559,7 +560,7 @@ class KernRoutes:
             try:
                 tables: dict[str, tuple] = {}
                 stamps: dict[str, str] = {}
-                for config in conform.SETTLEMENT_CONFIGS:
+                for config in every_set.tables(conform.SETTLEMENT_CONFIGS):
                     stamps[config], decision = table_module.read_windows_head(
                         self.build_out, config, cells_only=True
                     )
