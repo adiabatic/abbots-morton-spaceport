@@ -30,8 +30,9 @@ LOCK_PATH = MANIFEST.parent / "target" / ".ams-build-relink.lock"
 # How long a build, the first run after it, or a run is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
-# The crate and the repository's crates it links, and what the binary is built from, as paths under the repository root (`crate_build.build`).
-PACKAGES = ("ams-build", "ams-kernel", "ams-spec")
+# The crate, the repository's crates it links, each with its directory, and what the binary is built from, as paths under the repository root (`crate_build.build`).
+PACKAGE = "ams-build"
+LINKED = {"ams-kernel": "engine/kernel-rs", "ams-spec": "engine/spec-rs"}
 SOURCE_FILES = (
     "engine/build-rs/Cargo.toml",
     "engine/build-rs/Cargo.lock",
@@ -136,7 +137,8 @@ def cargo_build(*, capture: bool = True) -> None:
                 manifest=MANIFEST,
                 binary=BINARY,
                 record=crate_build.record_path(BINARY),
-                packages=PACKAGES,
+                package=PACKAGE,
+                linked={name: REPO_ROOT / directory for name, directory in LINKED.items()},
                 sources=sources_digest,
                 paths=_source_paths,
                 first_run=_finish_first_exec_scan,

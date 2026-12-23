@@ -64,7 +64,8 @@ class Checkout:
             manifest=self.manifest,
             binary=self.binary,
             record=crate_build.record_path(self.binary),
-            packages=("outer", "inner"),
+            package="outer",
+            linked={"inner": self.root / "inner"},
             sources=self.sources,
             paths=self.paths,
             first_run=lambda: self.runs.append("first run"),
@@ -135,11 +136,13 @@ def test_a_binary_cargo_leaves_somewhere_else_is_an_error(checkout, monkeypatch)
 
 
 class Cargo:
-    """A stand-in for cargo, run in this process: `clean` removes each package's binary beside the crate's, and `build` writes `compiled()` as the binary, after `during()`."""
+    """A stand-in for cargo, run in this process: `clean` removes each package's binary beside the crate's, and the library of `inner` with that crate, and `build` writes `compiled()` as the binary, after `during()`, and the library when it is missing."""
 
     def __init__(self, checkout: Checkout, monkeypatch) -> None:
         self.checkout = checkout
         self.verbs: list[str] = []
+        self.forgotten: list[list[str]] = []
+        self.library = checkout.binary.parent / "deps" / "libinner-1234.rlib"
         self.returncode = 0
         self.during = lambda: None
         self.compiled = lambda: checkout.main.read_text() + checkout.lib.read_text()
@@ -149,15 +152,21 @@ class Cargo:
         verb = arguments[1]
         self.verbs.append(verb)
         if verb == "clean":
-            for flag, package in zip(arguments, arguments[1:]):
-                if flag == "-p":
-                    self.checkout.binary.with_name(package).unlink(missing_ok=True)
+            packages = [package for flag, package in zip(arguments, arguments[1:]) if flag == "-p"]
+            self.forgotten.append(packages)
+            for package in packages:
+                self.checkout.binary.with_name(package).unlink(missing_ok=True)
+            if "inner" in packages:
+                self.library.unlink(missing_ok=True)
             return subprocess.CompletedProcess(arguments, 0, b"", b"")
         compiled = self.compiled()
         self.during()
         if self.returncode == 0:
             self.checkout.binary.parent.mkdir(parents=True, exist_ok=True)
             self.checkout.binary.write_text(compiled)
+            if not self.library.exists():
+                self.library.parent.mkdir(exist_ok=True)
+                self.library.write_text(self.checkout.lib.read_text())
         return subprocess.CompletedProcess(arguments, self.returncode, b"", b"error")
 
 
@@ -173,6 +182,55 @@ def test_a_current_binary_costs_no_compile_from_nothing(checkout, cargo):
     cargo.verbs.clear()
     checkout.build()
     assert cargo.verbs == ["build"] and checkout.current() and checkout.runs == ["first run"] * 2
+
+
+def test_an_edit_to_the_crate_compiles_no_linked_crate_again(checkout, cargo):
+    """A fault-kit row patches one source of the build crate, whose linked kernel's library alone is tens of megabytes. The linked crate is compiled again for an edit to its own sources, and for a library no build here made of them: one a hand build replaced, or one it added beside the recorded one under other flags."""
+    checkout.build()
+    assert cargo.forgotten == [["outer", "inner"]]
+
+    def forgotten_for(word: str) -> list[str]:
+        cargo.forgotten.clear()
+        checkout.main.write_text(checkout.main_text(word), encoding="utf-8")
+        checkout.build()
+        assert checkout.current() and checkout.binary.read_text() == cargo.compiled()
+        [packages] = cargo.forgotten
+        return packages
+
+    assert forgotten_for("once") == ["outer"]
+    checkout.build()
+    assert forgotten_for("twice") == ["outer"]
+    checkout.lib.write_text(checkout.lib_text("edited"), encoding="utf-8")
+    assert forgotten_for("with the library") == ["outer", "inner"]
+    assert forgotten_for("after it") == ["outer"]
+
+    cargo.library.write_text("compiled by hand")
+    assert forgotten_for("over a replaced library") == ["outer", "inner"]
+    beside = cargo.library.with_name("libinner-5678.rmeta")
+    beside.write_text("compiled by hand")
+    checkout.build()
+    assert forgotten_for("beside another library") == ["outer", "inner"]
+
+
+def test_a_linked_library_compiled_by_hand_from_an_edit_since_put_back_is_built_again(checkout):
+    """Cargo takes the library for current by its time. The build of an edit to the crate, which would link it, compiles it from the sources on disk."""
+    assert checkout.built() == "main lib"
+    checkout.main.write_text(checkout.main_text("edited"), encoding="utf-8")
+    checkout.lib.write_text(checkout.lib_text("edited"), encoding="utf-8")
+    by_hand = ["cargo", "build", "--release", "-p", "inner", "--manifest-path", str(checkout.manifest)]
+    subprocess.run(by_hand, check=True, capture_output=True, timeout=120)
+    checkout.put_back(checkout.lib, checkout.lib_text("lib"))
+    assert checkout.built() == "edited lib"
+
+
+def test_a_linked_library_of_a_build_that_compiled_only_the_crate_stays(checkout):
+    """Cargo itself links the kept library: its file is the one the first build left, and the binary is the one the sources build."""
+    assert checkout.built() == "main lib"
+    [library] = checkout.binary.parent.rglob("libinner-*.rlib")
+    kept = library.stat()
+    checkout.main.write_text(checkout.main_text("edited"), encoding="utf-8")
+    assert checkout.built() == "edited lib"
+    assert (library.stat().st_ino, library.stat().st_mtime_ns) == (kept.st_ino, kept.st_mtime_ns)
 
 
 def test_cargo_replacing_a_current_binary_is_built_again_from_the_sources(checkout, cargo):
@@ -233,7 +291,12 @@ def test_a_linked_crates_own_binary_beside_this_one_survives_the_build(checkout,
     checkout.build()
     assert cargo.verbs == ["clean", "build"]
     assert beside.read_text() == "the linked crate's binary"
-    assert sorted(path.name for path in beside.parent.iterdir()) == [".outer.sources", "inner", "outer"]
+    assert sorted(path.name for path in beside.parent.iterdir()) == [
+        ".outer.sources",
+        "deps",
+        "inner",
+        "outer",
+    ]
 
 
 @pytest.mark.parametrize("module", CRATE_MODULES, ids=lambda module: module.BINARY.name)

@@ -22,7 +22,7 @@ LOCK_PATH = MANIFEST.parent / "target" / ".ams-spec-relink.lock"
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
 # The crate, which links none of the repository's others, and what the binary is built from, as paths under the repository root (`crate_build.build`).
-PACKAGES = ("ams-spec",)
+PACKAGE = "ams-spec"
 SOURCE_FILES = ("engine/spec-rs/Cargo.toml", "engine/spec-rs/Cargo.lock")
 SOURCE_TREES = ("engine/spec-rs/src",)
 
@@ -101,7 +101,8 @@ def cargo_build(*, capture: bool = True) -> None:
                 manifest=MANIFEST,
                 binary=BINARY,
                 record=crate_build.record_path(BINARY),
-                packages=PACKAGES,
+                package=PACKAGE,
+                linked={},
                 sources=sources_digest,
                 paths=_source_paths,
                 first_run=_finish_first_exec_scan,

@@ -25,8 +25,9 @@ LOCK_PATH = MANIFEST.parent / "target" / ".ams-sweep-relink.lock"
 # How long a build, the first run after it, or a `run` call is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
-# The crate and the repository's crates it links, which a build has cargo forget when the binary is not the one the sources build (`crate_build.build`).
-PACKAGES = ("ams-sweep", "ams-kernel")
+# The crate, and the repository's crates it links, each with its directory under the repository root (`crate_build.build`).
+PACKAGE = "ams-sweep"
+LINKED = {"ams-kernel": "engine/kernel-rs"}
 # What the binary is built from, as paths under the repository root, which `sources_digest` hashes beside the HarfBuzz pin `uv.lock` names: the crate's manifest, lock, build script and sources, the kernel crate's manifest and sources, which it links by path, and the glyph-name map its pin grammar embeds (`engine/sweep-rs/src/expect.rs`).
 SOURCE_FILES = (
     "engine/sweep-rs/Cargo.toml",
@@ -152,7 +153,8 @@ def cargo_build(*, capture: bool = True) -> None:
                 manifest=MANIFEST,
                 binary=BINARY,
                 record=stamp_path(),
-                packages=PACKAGES,
+                package=PACKAGE,
+                linked={name: REPO_ROOT / directory for name, directory in LINKED.items()},
                 sources=sources_digest,
                 paths=lambda: crate_build.source_paths(REPO_ROOT, (*SOURCE_FILES, "uv.lock"), SOURCE_TREES),
                 first_run=_finish_first_exec_scan,
