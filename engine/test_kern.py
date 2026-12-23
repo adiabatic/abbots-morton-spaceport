@@ -16,7 +16,6 @@ import pytest
 import yaml
 
 from engine.pipeline import (
-    build_exec,
     compile_exec,
     fixtures,
     geometry,
@@ -1077,9 +1076,9 @@ def kerning_of(
         f"feature kern {{\n    pos space space -10;\n}} kern;\nfeature curs {{\n    pos cursive {first} <anchor NULL> <anchor 0 0>;\n}} curs;\n",
         directory / "bare.otf",
     )
-    build_exec.ensure_built()
     path = directory / "kerned.otf"
-    path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
+    with fixtures.build_binary_held():
+        path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
     font = TTFont(str(path))
     typed = {name: chr(0xE000 + at) for at, name in enumerate(sorted(records))}
     for subtable in font["cmap"].tables:

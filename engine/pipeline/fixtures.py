@@ -14,6 +14,8 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 `emission` runs the build crate's glyph chain and emission over tables on disk, and `built_emission` over tables it has the kernel build first, for the tests that compile a font of their own: the substitutions, the joins, the kerning and the glyphs they give (`Emission`) are the ones a build ships for those tables.
 
+`build_binary_held` keeps the build crate's binary built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
+
 `put_head` puts a windows head in place, for the tests that write an output's parts themselves.
 
 `synthetic_spec` and `prospect_spec` are a different kind of fixture: three and four invented letters with no rendered geometry, each built to isolate one ranking stage that the real records leave unexercised. They live here because the crate has matching fixtures (`ranking_spec` and `prospect_spec` in `engine.rs`) and because several test modules settle them.
@@ -21,9 +23,11 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import tempfile
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -1705,6 +1709,16 @@ def built_emission(spec: ResolvedSpec, directory: Path, configs: Sequence[str], 
 
     table_build_exec.build_tables(spec, directory, configs=configs)
     return emission(spec, directory, configs, inputs=table_build_exec.UNNAMED_INPUTS, **options)
+
+
+@contextlib.contextmanager
+def build_binary_held() -> Iterator[None]:
+    """Build the build crate's binary when its sources have moved, wait out any build that holds its relink lock, and hold that lock shared for the length of the block. The preview's kern request (`compile_exec.with_kern`, and `kern_routes.with_live_kern` over it) does not wait for a relink, and another worker of the suite may start one at any moment, so a test that makes the request over the real binary makes it inside this block."""
+    from engine.pipeline import build_exec
+
+    build_exec.ensure_built()
+    with build_exec._RelinkLock(fcntl.LOCK_SH):
+        yield
 
 
 def put_head(directory: Path, head: row_delta.Head) -> None:

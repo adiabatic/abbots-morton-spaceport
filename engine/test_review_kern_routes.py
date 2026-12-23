@@ -17,7 +17,16 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import every_set, kern, kern_inventory, kernel_exec, minting, spec_load, table_build_exec
+from engine.pipeline import (
+    every_set,
+    fixtures,
+    kern,
+    kern_inventory,
+    kernel_exec,
+    minting,
+    spec_load,
+    table_build_exec,
+)
 from engine.review import kern_routes, store_lock
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_kern import (
@@ -1336,13 +1345,10 @@ def _kern_feature_lookups(font: bytes) -> dict[str, list[int]]:
 
 
 def _live(source: bytes, code: str) -> bytes:
-    """The preview's kern request over `source`, run while this test holds the relink lock shared: the request does not wait for a build that is relinking the binary, and another worker of the suite may start one."""
-    import fcntl
+    """The preview's kern request over `source`, with the real binary (`fixtures.build_binary_held`)."""
+    from engine.pipeline import compile_exec
 
-    from engine.pipeline import build_exec, compile_exec
-
-    build_exec.ensure_built()
-    with build_exec._RelinkLock(fcntl.LOCK_SH):
+    with fixtures.build_binary_held():
         return compile_exec.with_kern(source, code)
 
 
@@ -1502,6 +1508,41 @@ class TestTheLiveKernFont:
             with pytest.raises(build_exec.RelinkingError, match="relinking"):
                 compile_exec.with_kern(b"font", "")
             assert time.monotonic() - start < 2
+
+    def test_a_test_that_holds_the_binary_waits_a_relink_out_and_lets_none_start(self, tmp_path, monkeypatch):
+        """`fixtures.build_binary_held` waits while a build of the binary holds the relink lock, and inside its block a build waiting for the lock gets none and leaves the kern request its shared one."""
+        import fcntl
+        import threading
+
+        from engine.pipeline import build_exec
+
+        monkeypatch.setattr(build_exec, "LOCK_PATH", tmp_path / "relink.lock")
+        monkeypatch.setattr(build_exec, "ensure_built", lambda: None)
+        held, done, relinked = threading.Event(), threading.Event(), threading.Event()
+
+        def hold() -> None:
+            with fixtures.build_binary_held():
+                held.set()
+                done.wait(30)
+
+        def relink() -> None:
+            with build_exec._RelinkLock(fcntl.LOCK_EX):
+                relinked.set()
+
+        holder = threading.Thread(target=hold, daemon=True)
+        builder = threading.Thread(target=relink, daemon=True)
+        with build_exec._RelinkLock(fcntl.LOCK_EX):
+            holder.start()
+            assert not held.wait(0.3)
+        assert held.wait(30)
+        builder.start()
+        assert not relinked.wait(0.3)
+        with build_exec._RelinkLock(fcntl.LOCK_SH | fcntl.LOCK_NB):
+            pass
+        done.set()
+        assert relinked.wait(30)
+        holder.join(30)
+        builder.join(30)
 
     def test_the_kern_request_gives_up_after_its_own_bound(self, tmp_path, monkeypatch):
         """A kern request that does not answer within `compile_exec.KERN_TIMEOUT_S` is killed and refused, so the preview never waits on the build's long bound."""

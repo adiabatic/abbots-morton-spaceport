@@ -362,7 +362,8 @@ class TestTheKernLookup:
         _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
         resolution = kern.resolve(spec, tables, glyphs, ss10_copies)
         preview = tmp_path / "Preview.otf"
-        preview.write_bytes(kern_routes.with_live_kern(kerned.kerned.read_bytes(), resolution, glyphs))
+        with fixtures.build_binary_held():
+            preview.write_bytes(kern_routes.with_live_kern(kerned.kerned.read_bytes(), resolution, glyphs))
         rebuilt = compiled(spec, tmp_path, "Rebuilt.otf").font
         with TTFont(kerned.kerned) as source, TTFont(preview) as live, TTFont(rebuilt) as wanted:
             assert live.getTableData("GPOS") == wanted.getTableData("GPOS") != source.getTableData("GPOS")
