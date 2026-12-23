@@ -99,7 +99,7 @@ pub struct FixpointProduct {
     pub cells: Vec<CellId>,
     pub settled_records: Vec<Settled>,
     pub notes: Vec<Vec<String>>,
-    /// The windows of the table `every-set` whose letters disagree on a set and whose records conflict, each as its six labels, in no order. They have no row: no text holds one, and [`crate::fold::Prepared::held`] refuses a product where a text could. Empty for a configuration.
+    /// The windows of the table `every-set` whose letters disagree on a set and that do not settle, because records conflict there or a letter has no cell to stand in, each as its six labels, in no order. They have no row: no text holds one, and [`crate::fold::Prepared::held`] refuses a product where a text could. Empty for a configuration.
     pub passed_over: Vec<[Label; 6]>,
 }
 

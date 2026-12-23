@@ -209,7 +209,9 @@ fn record(
         Err(error) => match error.kind() {
             SettleErrorKind::Incomparable => FiberRecord::Incomparable,
             SettleErrorKind::Ambiguous => FiberRecord::Ambiguous,
-            SettleErrorKind::UnacceptedExit | SettleErrorKind::Plain => FiberRecord::Unreachable,
+            SettleErrorKind::UnacceptedExit
+            | SettleErrorKind::NoCandidate
+            | SettleErrorKind::Plain => FiberRecord::Unreachable,
         },
     }
 }

@@ -120,12 +120,14 @@ fn raise_text(error: &SettleError) -> String {
     )
 }
 
-/// The raise bucket a settlement error is sorted into, the `settle.SettleError.bucket` a case result carries: [`RAISE_INCOMPARABLE`], [`RAISE_AMBIGUOUS`], or [`RAISE_UNREACHABLE`] for an unaccepted exit and for every plain error. The ligature outgoing check ([`crate::ligature_outgoing`]) sorts the windows it settles in process by the same buckets.
+/// The raise bucket a settlement error is sorted into, the `settle.SettleError.bucket` a case result carries: [`RAISE_INCOMPARABLE`], [`RAISE_AMBIGUOUS`], or [`RAISE_UNREACHABLE`] for an unaccepted exit, a letter with no candidate cell and every plain error. The ligature outgoing check ([`crate::ligature_outgoing`]) sorts the windows it settles in process by the same buckets.
 pub(crate) fn raise_bucket(error: &SettleError) -> &'static str {
     match error.kind() {
         SettleErrorKind::Incomparable => RAISE_INCOMPARABLE,
         SettleErrorKind::Ambiguous => RAISE_AMBIGUOUS,
-        SettleErrorKind::UnacceptedExit | SettleErrorKind::Plain => RAISE_UNREACHABLE,
+        SettleErrorKind::UnacceptedExit | SettleErrorKind::NoCandidate | SettleErrorKind::Plain => {
+            RAISE_UNREACHABLE
+        }
     }
 }
 

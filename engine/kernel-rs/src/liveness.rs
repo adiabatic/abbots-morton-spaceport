@@ -1298,7 +1298,9 @@ fn replay_outcome(
         Ok(cell) => ReplayOutcome::Cell(cell),
         Err(error) => match error.kind() {
             SettleErrorKind::Incomparable | SettleErrorKind::Ambiguous => ReplayOutcome::Raised,
-            SettleErrorKind::UnacceptedExit | SettleErrorKind::Plain => ReplayOutcome::Unreachable,
+            SettleErrorKind::UnacceptedExit
+            | SettleErrorKind::NoCandidate
+            | SettleErrorKind::Plain => ReplayOutcome::Unreachable,
         },
     }
 }

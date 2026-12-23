@@ -89,9 +89,9 @@ impl std::error::Error for IngestError {}
 
 /// The error settlement returns for a window that does not settle.
 ///
-/// [`crate::cases`] and [`crate::fiber`] read the variant through [`SettleError::kind`] and sort it into three outcomes: E-INCOMPARABLE, E-AMBIGUOUS, and unreachable, which covers both E-UNACCEPTED-EXIT and [`SettleError::Plain`]. `cases` writes these as the buckets `E-INCOMPARABLE`, `E-AMBIGUOUS`, and `E-UNREACHABLE`, which `settle.SettleError.bucket` carries on the Python side. [`crate::liveness`] sorts the variants into two outcomes: a raise (E-INCOMPARABLE or E-AMBIGUOUS) and unreachable. Outside the tests, no reader distinguishes E-UNACCEPTED-EXIT from the plain error.
+/// [`crate::cases`] and [`crate::fiber`] read the variant through [`SettleError::kind`] and sort it into three outcomes: E-INCOMPARABLE, E-AMBIGUOUS, and unreachable, which covers E-UNACCEPTED-EXIT, [`SettleError::NoCandidate`] and [`SettleError::Plain`]. `cases` writes these as the buckets `E-INCOMPARABLE`, `E-AMBIGUOUS`, and `E-UNREACHABLE`, which `settle.SettleError.bucket` carries on the Python side. [`crate::liveness`] sorts the variants into two outcomes: a raise (E-INCOMPARABLE or E-AMBIGUOUS) and unreachable. The enumeration alone tells the plain error from the rest: over the table `every-set` it passes over a window no text holds that raises any other ([`crate::fixpoint`]).
 ///
-/// The variants share one type so a caller can catch all four in one arm, as the simulated prospect's fallback in [`crate::engine`] does.
+/// The variants share one type so a caller can catch them all in one arm, as the simulated prospect's fallback in [`crate::engine`] does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettleError {
     /// E-INCOMPARABLE, raised in four ways. Prefer records gathered at the two junction positions, the letter's own and its follower's, match the window and demand different outcomes, whatever their specificity, and no `resolve:` on either record's rune that names the other record in `against:` matches the window (at a doubled letter both records are one rune's, and the resolve that names the follower position's record is that rune's own); the message ends in a paste-ready `resolve:` stub for each pair that has none, and this is the only conflict a resolve settles (`Engine::apply_resolution` in [`crate::engine`]). Extend records, or contract records, of one rune co-match the window with equal or non-nested conditions and different demands ([`crate::specificity::pick_most_specific`]); that path never reads resolves, so the message tells the author to edit the records. An extend record and a contract record that both apply to one side bind it to different drawings (`adjustment_tokens` in [`crate::engine`]), and the message again tells the author to edit the records. Resolve records raise it themselves when two resolves that match for one pair pick differently, when a matching resolve's `pick:` admits no surviving candidate, or when the picks of all that apply leave none in common.
@@ -100,7 +100,9 @@ pub enum SettleError {
     Ambiguous(String),
     /// E-UNACCEPTED-EXIT: the left neighbor committed an exit that this letter has no cell to accept. Where the second letter past this one is what closed the entry, the message names it and the edits that settle the window; otherwise it says the lookahead closure should have prevented the commitment (`Engine::unaccepted_exit_message` in [`crate::engine`]). Raised beneath a simulated prospect's replay, whose fallback discards it unread, it carries no text (`Engine::prospect_uncached` in [`crate::engine`]).
     UnacceptedExit(String),
-    /// Any other window that does not settle, such as a letter with no candidate cells, or a spec defect found during settlement.
+    /// The letter has no candidate cell in this window, though nothing on its left committed an exit to it: the records refuse every one.
+    NoCandidate(String),
+    /// Any other window that does not settle: a spec defect found during settlement.
     Plain(String),
 }
 
@@ -110,16 +112,18 @@ pub enum SettleErrorKind {
     Incomparable,
     Ambiguous,
     UnacceptedExit,
+    NoCandidate,
     Plain,
 }
 
 impl SettleError {
-    /// Which of the four outcomes this is.
+    /// Which of the five outcomes this is.
     pub fn kind(&self) -> SettleErrorKind {
         match self {
             Self::Incomparable(_) => SettleErrorKind::Incomparable,
             Self::Ambiguous(_) => SettleErrorKind::Ambiguous,
             Self::UnacceptedExit(_) => SettleErrorKind::UnacceptedExit,
+            Self::NoCandidate(_) => SettleErrorKind::NoCandidate,
             Self::Plain(_) => SettleErrorKind::Plain,
         }
     }
@@ -130,6 +134,7 @@ impl SettleError {
             Self::Incomparable(message)
             | Self::Ambiguous(message)
             | Self::UnacceptedExit(message)
+            | Self::NoCandidate(message)
             | Self::Plain(message) => message,
         }
     }
@@ -149,17 +154,18 @@ mod tests {
 
     use super::*;
 
-    fn one_of_each() -> [SettleError; 4] {
+    fn one_of_each() -> [SettleError; 5] {
         [
             SettleError::Incomparable("neither dominates".to_owned()),
             SettleError::Ambiguous("two left standing".to_owned()),
             SettleError::UnacceptedExit("nothing to settle into".to_owned()),
+            SettleError::NoCandidate("nowhere to stand".to_owned()),
             SettleError::Plain("will not settle".to_owned()),
         ]
     }
 
     #[test]
-    fn the_four_outcomes_have_four_distinct_kinds() {
+    fn the_five_outcomes_have_five_distinct_kinds() {
         let kinds: Vec<SettleErrorKind> = one_of_each().iter().map(SettleError::kind).collect();
         assert_eq!(
             kinds,
@@ -167,6 +173,7 @@ mod tests {
                 SettleErrorKind::Incomparable,
                 SettleErrorKind::Ambiguous,
                 SettleErrorKind::UnacceptedExit,
+                SettleErrorKind::NoCandidate,
                 SettleErrorKind::Plain,
             ]
         );
@@ -186,7 +193,7 @@ mod tests {
         *tally
             .entry(SettleError::Ambiguous("a different sentence".to_owned()).kind())
             .or_default() += 1;
-        assert_eq!(tally.len(), 4);
+        assert_eq!(tally.len(), 5);
         assert_eq!(tally[&SettleErrorKind::Ambiguous], 2);
         assert_eq!(tally[&SettleErrorKind::UnacceptedExit], 1);
     }

@@ -18,7 +18,7 @@ use crate::deep_slots::{FourthSlotFilter, ThirdSlotFilter, fourth_slot_inputs, t
 use crate::engine::{
     CacheSize, Engine, EngineModes, GroupedSweeps, MemoCeilings, Slots, TraceCeiling,
 };
-use crate::error::SettleError;
+use crate::error::{SettleError, SettleErrorKind};
 use crate::every_set;
 use crate::fiber::DeepFiberDeriver;
 use crate::hash::{HashMap, HashSet};
@@ -1064,9 +1064,9 @@ fn enumerate_from_seeds<'i>(
         );
     }
 
-    // The windows whose letters disagree on a set and whose records conflict: they get no row and lead to no other window.
+    // The windows whose letters disagree on a set and that do not settle: they get no row and lead to no other window.
     let combinations = every_set::LetterCombinations::new(index);
-    let mut passed_over: HashSet<WindowKey> = HashSet::default();
+    let mut passed_over = PassedOver::default();
     while let Some(id) = worklist.pop() {
         if access
             .stop
@@ -1294,35 +1294,28 @@ fn enumerate_from_seeds<'i>(
                                     let trace = match trace {
                                         Ok(trace) => trace,
                                         Err(error) => {
-                                            let fourths =
-                                                members4.clone().unwrap_or_else(|| vec![EDGE]);
-                                            let windows = admitted3.iter().flat_map(|third| {
-                                                fourths.iter().map(|fourth| (*third, *fourth))
-                                            });
-                                            let windows: Vec<(RightToken, RightToken)> =
-                                                windows.collect();
-                                            if !conflicts(&error)
-                                                || windows.iter().any(|(third, fourth)| {
-                                                    combinations.of_all([
-                                                        token, right1, right2, *third, *fourth,
-                                                    ]) != 0
-                                                })
-                                            {
-                                                return Err(error_message(error));
+                                            let mut windows = Vec::new();
+                                            for third in &admitted3 {
+                                                for fourth in members4.as_deref().unwrap_or(&[EDGE])
+                                                {
+                                                    let label = [
+                                                        input_label,
+                                                        left_label,
+                                                        right1_label,
+                                                        right2_label,
+                                                        labels.token(index, *third),
+                                                        match members4 {
+                                                            Some(_) => labels.token(index, *fourth),
+                                                            None => labels.intern(NA_LABEL),
+                                                        },
+                                                    ];
+                                                    windows.push((
+                                                        label,
+                                                        [token, right1, right2, *third, *fourth],
+                                                    ));
+                                                }
                                             }
-                                            for (third, fourth) in windows {
-                                                passed_over.insert([
-                                                    input_label,
-                                                    left_label,
-                                                    right1_label,
-                                                    right2_label,
-                                                    labels.token(index, third),
-                                                    match members4 {
-                                                        Some(_) => labels.token(index, fourth),
-                                                        None => labels.intern(NA_LABEL),
-                                                    },
-                                                ]);
-                                            }
+                                            passed_over.take(&combinations, windows, error)?;
                                             continue;
                                         }
                                     };
@@ -1491,10 +1484,11 @@ fn enumerate_from_seeds<'i>(
                                             right3.unwrap_or(EDGE),
                                             right4.unwrap_or(EDGE),
                                         ];
-                                        if !conflicts(&error) || combinations.of_all(window) != 0 {
-                                            return Err(error_message(error));
-                                        }
-                                        passed_over.insert(window_key);
+                                        passed_over.take(
+                                            &combinations,
+                                            vec![(window_key, window)],
+                                            error,
+                                        )?;
                                         continue;
                                     }
                                 };
@@ -1795,7 +1789,7 @@ fn enumerate_from_seeds<'i>(
         cells,
         settled_records: settled_table,
         notes: notes.into_table(),
-        passed_over: passed_over.into_iter().collect(),
+        passed_over: passed_over.windows.into_iter().collect(),
     };
     if let Some(deriver) = deriver.as_mut() {
         let mut check = DeepPartitionCheck {
@@ -1921,12 +1915,31 @@ fn boundary_left_label(kind: TokenKind) -> &'static str {
     }
 }
 
-/// Whether the settlement refused a window because records conflict in it.
-fn conflicts(error: &SettleError) -> bool {
-    matches!(
-        error,
-        SettleError::Incomparable(_) | SettleError::Ambiguous(_)
-    )
+/// The windows of the table `every-set` that no text holds and that do not settle ([`FixpointProduct::passed_over`]).
+#[derive(Default)]
+struct PassedOver {
+    windows: HashSet<WindowKey>,
+}
+
+impl PassedOver {
+    /// Takes in `windows`, each with its labels and its letters, which are one window or the members of a class row, all of which settle to `error`. It is returned where the letters of any of them agree on the sets, since the build then stops, and where it is a fault of the spec, which no letters excuse ([`SettleError::Plain`]).
+    fn take(
+        &mut self,
+        combinations: &every_set::LetterCombinations,
+        windows: Vec<(WindowKey, [RightToken; 5])>,
+        error: SettleError,
+    ) -> Result<(), String> {
+        if error.kind() == SettleErrorKind::Plain
+            || windows
+                .iter()
+                .any(|(_, letters)| combinations.of_all(*letters) != 0)
+        {
+            return Err(error_message(error));
+        }
+        self.windows
+            .extend(windows.into_iter().map(|(window, _)| window));
+        Ok(())
+    }
 }
 
 /// A settlement error as a one-line message. Every fixpoint error is a plain string, because the subcommand reports any of them by printing it to stderr and exiting with status 1.
@@ -4089,5 +4102,42 @@ mod tests {
             checked[1] > 0,
             "the depth-four chain stopped minting fourth-slot classes"
         );
+    }
+
+    /// A window no text holds is passed over whatever its records do there: conflict, leave an exit nothing accepts, or leave the letter no cell. A fault of the spec stops the build there too, and so does any error where the letters agree on the sets, those of one member of a class row among others.
+    #[test]
+    fn a_window_no_text_holds_is_passed_over_for_all_but_a_fault_of_the_spec() {
+        use crate::every_set::{LetterCombinations, fixture};
+        let index = fixture::index_of(&fixture::busy_letters())
+            .every_set()
+            .expect("the spec derives");
+        let combinations = LetterCombinations::new(&index);
+        let token = |name: &str| {
+            let rune = index.sym_of(name).expect("the spec names the letter");
+            index.letter(rune).expect("and models it")
+        };
+        let mixed = [token("qsIt"), token("qsIt@ss04"), EDGE, EDGE, EDGE];
+        let agreeing = [token("qsIt"), token("qsIt"), EDGE, EDGE, EDGE];
+        let take = |windows: &[[RightToken; 5]], error: SettleError| {
+            let mut passed_over = PassedOver::default();
+            let windows = windows.iter().enumerate();
+            let windows = windows.map(|(at, letters)| ([Label(at as u16); 6], *letters));
+            passed_over
+                .take(&combinations, windows.collect(), error)
+                .map(|()| passed_over.windows.len())
+        };
+        let told = "told".to_owned();
+        for error in [
+            SettleError::Incomparable(told.clone()),
+            SettleError::Ambiguous(told.clone()),
+            SettleError::UnacceptedExit(told.clone()),
+            SettleError::NoCandidate(told.clone()),
+        ] {
+            assert_eq!(take(&[mixed, mixed], error.clone()), Ok(2));
+            assert_eq!(take(&[agreeing], error.clone()), Err(told.clone()));
+            assert_eq!(take(&[mixed, agreeing], error), Err(told.clone()));
+        }
+        let error = SettleError::Plain(told.clone());
+        assert_eq!(take(&[mixed], error), Err(told));
     }
 }

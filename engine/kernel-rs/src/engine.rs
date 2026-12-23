@@ -4773,7 +4773,7 @@ impl<'i> Engine<'i> {
                     self.unaccepted_exit_message(left, committed, rune_name, slots),
                 ));
             }
-            return Err(SettleError::Plain(format!(
+            return Err(SettleError::NoCandidate(format!(
                 "{} has no candidate cells at all in this window",
                 index.resolve(rune_name)
             )));
@@ -11669,7 +11669,7 @@ mod tests {
     }
 
     #[test]
-    fn a_window_with_no_candidates_and_an_unmodeled_input_are_plain_settle_errors() {
+    fn a_window_with_no_candidates_and_an_unmodeled_input_raise_settle_errors() {
         let index = spec_of(&[letter(
             "qsPea",
             &[stance(
@@ -11681,7 +11681,7 @@ mod tests {
         let mut engine = Engine::new(&index, no_features());
         let error = settle_pea(&mut engine, Slots::pair(EDGE, EDGE))
             .expect_err("the only stance requires an entry the run edge cannot give it");
-        assert_eq!(error.kind(), SettleErrorKind::Plain);
+        assert_eq!(error.kind(), SettleErrorKind::NoCandidate);
         assert_eq!(
             error.message(),
             "qsPea has no candidate cells at all in this window"

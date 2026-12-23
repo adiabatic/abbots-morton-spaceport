@@ -2347,6 +2347,39 @@ mod tests {
         assert!(!error.contains("no text holds"), "{error}");
     }
 
+    /// ·It with ss04 on joins no ·It after it, and refuses a join from its left before an ·It and a ·No. In a text one ·It then never joins the next under ss04. An ·It with ss04 off beside one with it on does, and leaves an exit the other refuses: no text holds that, so the windows are passed over.
+    #[test]
+    fn a_join_only_a_mixed_window_leaves_without_a_taker_is_passed_over() {
+        let it = family(&["qsIt"]);
+        let before_no = condition(&[("family", &names(&["qsIt"])), ("then", &family(&["qsNo"]))]);
+        let gate = ("feature", "\"ss04\"");
+        let mut own = Letter::new("qsIt", &["baseline"], &["baseline"]);
+        own.policy = vec![
+            (
+                "refuse",
+                vec![rule(
+                    "refuse",
+                    &[("right", &before_no), gate],
+                    &[("entry", "\"baseline\"")],
+                )],
+            ),
+            (
+                "prefer",
+                vec![rule(
+                    "prefer",
+                    &[("right", &it), gate],
+                    &[
+                        ("id", "\"parts\""),
+                        ("mode", "\"absolute\""),
+                        ("cell", &map(&[("exit", "\"none\"")])),
+                    ],
+                )],
+            ),
+        ];
+        let letters = [own, Letter::new("qsNo", &["baseline"], &[])];
+        assert!(tabled(&letters, 6) > 0);
+    }
+
     /// ·It after a ·Tea that ends at the x-height, which needs ss05, conflicts with the ·Tea after it, and ·It's resolve holds under ss05 alone. Every combination has its table. The table for every set also meets that settled ·Tea before an ·It and a ·Tea with ss05 off, whose letters agree, and the build stops there, since only letters that disagree on a set are passed over. A resolve under every set settles it.
     #[test]
     fn a_conflict_only_the_settled_letter_on_the_left_mixes_stops_the_build() {
