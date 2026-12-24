@@ -1268,7 +1268,8 @@ pub fn Engine.cache_stats(e: Engine) -> Vec<CacheSize> {
     for word in e.fired { fired += word.popcount() }
     let used = e.traces.len() != 0
     let deltas = pool_size("deltas", e.deltas, used)
-    if used && !e.idle_ended { deltas.len -= 1 }
+    // Without the journal every evaluation ends with the empty delta.
+    if used && e.modes.journal && !e.idle_ended { deltas.len -= 1 }
     let notes = pool_size("trace_notes", e.notes, used)
     if used && !e.noteless { notes.len -= 1 }
     [

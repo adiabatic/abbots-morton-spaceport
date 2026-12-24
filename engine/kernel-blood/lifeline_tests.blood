@@ -1,0 +1,28 @@
+// Which lifeline a process takes from its environment, and what the end of one deletes. What a kernel answers under one, and that it ends with its driver, is tested where drivers are (`build-blood/lifeline_tests.blood`, `build-blood/run_whole_tests.blood`).
+namespace ams_kernel
+
+/// The descriptor a process whose variable holds `named` watches.
+priv fn lifeline_under(named: str) -> Option<i32> needs { std.sys.Host } fails { std.Malformed } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set(LIFELINE_VARIABLE, named)?) } { lifeline_given() }
+}
+
+test "a variable that names no open pipe is no lifeline" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-lifeline")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text("${dir.path()}/file", "")?
+        let file = std.os.into_raw(std.sys.Fs.open("${dir.path()}/file", .Read)?)
+        for named in ["", "0", "1", "2", "-1", "x", "/dev/fd/9", "9999", "4294967299", "99999999999999999999", "$file"] { assert lifeline_under(named)?.is_none() }
+        std.sys.Fs.close_quiet(std.os.from_raw(file))
+        provide { std.sys.Env.Empty } { assert DriverLine.given().is_none() }
+    }
+}
+
+test "a build's staged files are those beside its own tables" {
+    let flags = plan_tables(["spec", "out", "--configs=default,ss03+ss05", "--every-set", "--inputs=x"]) ?? Flags.of([])
+    let staged = staged_tables(flags)
+    let expected: Vec<str> = []
+    for token in ["default", "ss03+ss05", EVERY_SET] { for kind in ["settlement", "joins"] { expected.push("out/$kind-$token.tsv.partial") } }
+    assert staged == expected
+    assert staged_tables(plan_tables(["spec", "out", "--configs=ss03", "--inputs=x"]) ?? Flags.of([])).len() == 2
+}

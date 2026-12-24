@@ -179,6 +179,9 @@ priv fn WordMap.grow<V: std.Copy + std.Storable>(mut m: WordMap<V>) {
     }
 }
 
+/// The bytes the table takes.
+pub fn WordMap.bytes<V: std.Copy + std.Storable>(m: WordMap<V>) -> u64 { m.keys.cap() * 8 + m.values.cap() * std.mem.size_of<V>() }
+
 /// Empties the map and keeps its table.
 pub fn WordMap.clear<V: std.Copy + std.Storable>(mut m: WordMap<V>) {
     for i in 0..m.keys.len() { m.keys[i] = 0 }

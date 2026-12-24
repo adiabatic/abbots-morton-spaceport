@@ -12,7 +12,7 @@
 //
 // A stopped run exits with 128 and the signal's number. In the second and the third stage the process also ends that way once the run's grace has passed since the stop, whatever it is still waiting for, so a stop is never waited out; what it leaves is what a kill at that point leaves, but for the files the run asked to have deleted first ([`RunWatch.parting`]). Later stops change nothing.
 //
-// **An end that nothing here sees.** A kill, or a fault of this program's own, ends the process with no step of the run's after it. So a file of an earlier build's that no run may leave beside what it changed is out of the way from the start: [`RunWatch.parting`] gives it another name, which nothing reads, and [`RunWatch.put_back`] gives it its own again right before the run replaces it, so that a file which holds the same bytes stays the file it was. The next run deletes what is still there under the other name.
+// **An end that nothing here sees.** A kill, or a fault of this program's own, ends the process with no step of the run's after it. So a file of an earlier build's that no run may leave beside what it changed is out of the way from the start: [`RunWatch.parting`] gives it another name, which nothing reads, and [`RunWatch.put_back`] gives it its own again right before the run replaces it, so that a file which holds the same bytes stays the file it was. The next run deletes what is still there under the other name. The kernels end with the process, since they hang on its lifeline.
 namespace ams_build
 
 /// How a run ends without its answer.
@@ -75,6 +75,8 @@ pub struct RunWatch {
     pub kept: std.sync.Shared<Mutex<Vec<str>>>,
     /// The descriptors of the caller's that every kernel of the run inherits ([`handed_files`]).
     pub handed: Vec<i32>,
+    /// The read end of the lifeline that every kernel of the run hangs on ([`open_lifeline`]), or -1.
+    pub lifeline: i32,
     priv node: u64,
 }
 
@@ -87,13 +89,13 @@ priv const ASIDE_SUFFIX: str = ".earlier"
 /// How often a parting that another task runs is looked at.
 priv const PARTING_POLL_MS: u64 = 5
 
-pub fn RunWatch.new() -> RunWatch { RunWatch.over([]) }
+pub fn RunWatch.new() -> RunWatch { RunWatch.over([], -1) }
 
-/// A watch over a run whose kernels inherit the descriptors `handed`.
-pub fn RunWatch.over(handed: [i32]) -> RunWatch {
+/// A watch over a run whose kernels inherit the descriptors `handed` and hang on `lifeline`, or on none for -1.
+pub fn RunWatch.over(handed: [i32], lifeline: i32) -> RunWatch {
     let first = WatchNode { stage: .Idle, stop: 0, given_up: false, child: 0, listener: -1, branches: [] }
     let state = WatchState { nodes: [first], grace: FIRST_GRACE_NS, stopped: 0, pids: [], abandoned: false, parting: [], parted: .Nothing, over: false, told: false }
-    RunWatch { shared: std.sync.Shared.new_mutex(state), writing: std.sync.Shared.new_mutex(false), kept: std.sync.Shared.new_mutex([]), handed: handed.to_vec(), node: 0 }
+    RunWatch { shared: std.sync.Shared.new_mutex(state), writing: std.sync.Shared.new_mutex(false), kept: std.sync.Shared.new_mutex([]), handed: handed.to_vec(), lifeline, node: 0 }
 }
 
 pub fn RunWatch.release(move watch: RunWatch) {
@@ -116,7 +118,7 @@ pub fn RunWatch.branch(watch: RunWatch) -> RunWatch {
         state.nodes[watch.node].branches.push(made)
         made
     }
-    RunWatch { shared: watch.shared.share(), writing: watch.writing.share(), kept: watch.kept.share(), handed: watch.handed.clone(), node }
+    RunWatch { shared: watch.shared.share(), writing: watch.writing.share(), kept: watch.kept.share(), handed: watch.handed.clone(), lifeline: watch.lifeline, node }
 }
 
 /// Why nothing more may start under a node, if anything says so.

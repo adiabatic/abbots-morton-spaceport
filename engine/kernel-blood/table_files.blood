@@ -4,6 +4,9 @@ namespace ams_kernel
 /// What a table's name gains while its new text is being written.
 priv const STAGING_SUFFIX: str = ".partial"
 
+/// The file a table's new text is written to before it takes the table's name.
+pub fn staging_path(path: str) -> str { "$path$STAGING_SUFFIX" }
+
 /// Removes a file that may not be there. A directory is refused, though `Fs.remove` takes an empty one, with the error number `io_of` would tell as a lack of permission.
 priv fn remove_if_there(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     try {
@@ -28,7 +31,7 @@ priv fn write_opened(path: str, how: std.sys.OpenHow, bytes: [u8]) needs { std.s
 
 /// Writes a table's text to a path, unless a regular file there holds it already. Where the path is free or a regular file, the text goes to a file beside it that then takes its name, so the path holds the whole of the old text or of the new at every moment. Anything else there, such as a pipe, is written to.
 pub fn write_table(path: str, text: str) needs { std.sys.Fs } fails { RunError } {
-    let staging = "$path$STAGING_SUFFIX"
+    let staging = staging_path(path)
     let bytes = std.bytes.of_str(text)
     let same = holds_exactly(path, bytes) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
     if same {

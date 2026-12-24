@@ -95,6 +95,9 @@ pub fn Grain.len(g: Grain) -> u64 { g.deep.len() }
 @inline
 pub fn Grain.find_base(g: Grain, input: u16, left: u16, right1: u16) -> Option<u32> { g.base_at.get(base_key(input, left, right1)) }
 
+/// The bytes that the label rows and the tables that find rows take.
+pub fn Grain.index_bytes(g: Grain) -> u64 { g.deep.cap() * std.mem.size_of<DeepRow>() + g.starts.cap() * 4 + g.base_at.bytes() }
+
 /// The base a row belongs to.
 pub fn Grain.base_of(g: Grain, row: u32) -> u64 {
     let low: u64 = 0

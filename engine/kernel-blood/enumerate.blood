@@ -132,6 +132,18 @@ priv struct Log {
     met: WordMap<u32>,
     /// The records of lefts that share a label with the first left of their base, which the rows' flags mark.
     other_lefts: Vec<u16>,
+    /// How often an item came to a base some item was at before.
+    revisits: u64,
+}
+
+/// The bytes the rows take, with the bases and runs that find them.
+priv fn Log.bytes(log: Log) -> u64 {
+    let total = log.chains.cap() * std.mem.size_of<Chain>() + log.groups.cap() * std.mem.size_of<Group>() + log.runs.cap() * std.mem.size_of<Run>() + log.group_ids.bytes()
+    for chain in log.chains {
+        total += chain.chunks.cap() * std.mem.size_of<Vec<Row>>()
+        for chunk in chain.chunks { total += chunk.cap() * std.mem.size_of<Row>() }
+    }
+    total
 }
 
 /// What a row's flags say of its left at a base: zero for the record the base was made with, and otherwise the place plus one of its own, two bits up.
@@ -168,6 +180,7 @@ priv fn Log.visit(mut log: Log, input: u16, left: u16, right1: u16, left_settled
         log.group_ids.put(key, id)
         return Stay { group: id, again: false, run: 0 }
     }
+    log.revisits += 1
     let group = log.groups[at.to_u64()]
     if log.met.places() > 4096 { log.met = WordMap.new(0) } else { log.met.clear() }
     let run = group.runs
@@ -293,6 +306,12 @@ pub const STOPPED: str = "stopped, since another table of this build failed"
 
 /// Enumerates one configuration's table. `stands` gives, by a token's code, the combinations of the sets under which a text can hold it, all of them alike outside the every-set table. A set `stop` ends it at its next item, for a run another table has already failed.
 pub fn enumerate_table(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], stop: std.sync.Atomic<bool>) -> Enumeration fails { SettleError } {
+    let untold: Vec<str> = []
+    enumerate_telling(index, features, modes, stands, stop, false, mut untold) { 0 }?
+}
+
+/// [`enumerate_table`], which, when `tells` is set, adds to `lines` what its tables hold once the worklist is empty, just before it frees them, and the process's resident size, which `resident` reads, there, after the memos are freed, and after the rows are sorted.
+pub fn enumerate_telling(index: Index, features: Vec<Sym>, modes: TableModes, stands: [u32], stop: std.sync.Atomic<bool>, tells: bool, mut lines: Vec<str>, resident: () -> u64) -> Enumeration fails { SettleError } {
     let cx = Cx { index }
     let settling = PLAIN_MODES
     settling.simulated = modes.simulated
@@ -334,16 +353,27 @@ pub fn enumerate_table(index: Index, features: Vec<Sym>, modes: TableModes, stan
             for right1 in tokens { settle_item(mut e, cx, mut o, mut live, mut fibers, mut log, mut w, mut passed, tokens, stands, item, right1, by_class, under)? }
         }
     }
+    let config = if index.is_every_set() { EVERY_SET.clone() } else { feature_config_token(index, features) }
+    let seen = CacheSize { name: "seen", len: w.items.len(), capacity: w.ids.capacity() }
     w = Items { ids: WordMap.new(0), items: [], done: [], under: [], stack: [], allowed: ListPool.new() }
     let classes: Vec<DeepClass> = []
     emit_classes(mut e, cx, o, fibers, mut log, mut classes)?
+    if tells {
+        lines.push("[c] $config row_log bytes=${log.bytes()} fragments=${log.runs.len()} revisited_bases=${log.revisits}")
+        lines.push(cache_line(config, seen.name, seen.len, seen.capacity))
+        lines.push(cache_line(config, "labels", log.labels.len(), log.labels.capacity()))
+        lines.push(cache_line(config, "pending_rows", log.pending.len(), log.pending.cap()))
+        for line in e.build_lines(config) { lines.push(line.clone()) }
+        push_resident(mut lines, config, "resident_before_release", resident())
+    }
     log.pending = []
     log.group_ids = WordMap.new(0)
     log.met = WordMap.new(0)
     let fired = e.all_fired()
     e.release()
-    let config = if index.is_every_set() { EVERY_SET.clone() } else { feature_config_token(index, features) }
-    let product = finish(mut e, index, move log, move classes, move fired, move config)?
+    if tells { push_resident(mut lines, config, "resident_after_release", resident()) }
+    let product = finish(mut e, index, move log, move classes, move fired, config.clone())?
+    if tells { push_resident(mut lines, config, "resident_after_sort", resident()) }
     passed.windows.sort()
     for window in passed.windows { if product.passed_over.is_empty() || product.passed_over[product.passed_over.len() - 1] != window { product.passed_over.push(window) } }
     if by_class && passed.unsettled.is_empty() { check_classes(product, mut e, cx, mut o, mut live, mut fibers, tokens)? }
@@ -371,7 +401,7 @@ priv fn new_log(index: Index, tokens: [Token]) -> Log {
     for _ in 0..CODES * 2 { chains.push(Chain { chunks: [], count: 0 }) }
     let none = labels.intern(NA_LABEL)
     Log {
-        labels, token_labels, locked_labels, left_labels, none, chains, groups: [], group_ids: WordMap.new(0), runs: [], pending: [], met: WordMap.new(0), other_lefts: [],
+        labels, token_labels, locked_labels, left_labels, none, chains, groups: [], group_ids: WordMap.new(0), runs: [], pending: [], met: WordMap.new(0), other_lefts: [], revisits: 0,
     }
 }
 

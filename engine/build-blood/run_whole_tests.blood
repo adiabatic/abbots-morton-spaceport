@@ -1,6 +1,6 @@
 // Whole builds through `ams-build run`, each in a process of its own, over the fixture `mini-build` and the two stand-ins for the kernel (`fixtures/table-build/kernel.sh` and `fixtures/table-gates/kernel.sh`): what a build leaves that passes, goes red, is stopped, or dies.
 //
-// Each test is the program of its own runs: the tests' binary runs one test for each process, so a test starts that binary again for itself, with the path of a request in its environment, and [`be_the_run`] at the test's beginning is then the command. A script beside a stand-in holds one stage until another has come to some point, so nothing here waits for a race to fall one way.
+// Each test is the program of its own runs: the tests' binary runs one test for each process, so a test starts that binary again for itself, with the path of a request in its environment, and [`be_the_run`] at the test's beginning is then the command. A script beside a stand-in holds one stage until another has come to some point, so nothing here waits for a race to fall one way. Where a kernel must watch its lifeline, which a stand-in cannot, the stand-in becomes that binary too, and [`be_the_kernel`] is the kernel.
 namespace ams_build
 
 priv const RUN_REQUEST_VARIABLE: str = "AMS_BUILD_TEST_REQUEST"
@@ -11,10 +11,18 @@ priv const WHOLE_HANGS: str = "echo >\"$$here/ready.$$name\"\nexec sleep 60\n"
 /// What the shipped order's walk writes and exits 3 on where it finds something.
 priv const WHOLE_FINDS: str = "echo 'ams-kernel: ss03: 1 first-match-wins replay disagreement(s) over the swept texts' >&2\nexit 3\n"
 priv const EARLIER_TEXT: str = "an earlier build's\n"
+/// The variable that makes the tests' binary a kernel, with what it does, and the variable of the folder it does it in.
+priv const KERNEL_PART_VARIABLE: str = "AMS_BUILD_TEST_KERNEL"
+priv const KERNEL_HERE_VARIABLE: str = "AMS_BUILD_TEST_HERE"
+/// How long a kernel of these tests lives that nothing ends, less than the runner's limit for a test.
+priv const KERNEL_LIVES_NS: u64 = 20_000_000_000
+/// How long a kernel may outlive its run. It ends within milliseconds, but the machine may be busy.
+priv const KERNEL_OUTLIVES_NS: u64 = 10_000_000_000
 priv const WHOLE_PASSED: str = "passed passed passed passed passed passed passed"
 
 /// Runs the command in place of the test, in a process that a test started for it. Where a file `faults` is beside the request, a fault ends the process once it holds something.
 priv fn be_the_run() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+    if std.sys.Env.var(KERNEL_PART_VARIABLE) is .Some(part) { be_the_kernel(part, std.sys.Env.var(KERNEL_HERE_VARIABLE) ?? "") }
     let .Some(request) = std.sys.Env.var(RUN_REQUEST_VARIABLE) else { return }
     std.sys.Process.ignore_sigpipe()
     // The stop signals reach the run only where no thread is there before it, as in the program itself.
@@ -27,6 +35,40 @@ priv fn be_the_run() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, Ker
         }
         ams_sweep.Posix.exit_now(((try run_command([request.clone()])).ok() ?? 2).to_i32())
         std.tasks.Task.join_ok(move faults)
+    }
+}
+
+/// A kernel at work under its lifeline, in place of the test, every thread it may use busy and a table half written: `long` for as long as it is let, and `short` for a moment, after which it exits 0. As `program` it is the kernel's own program, held at a pipe that nothing is written to. It says that it has begun, and one with no lifeline exits at once.
+priv fn be_the_kernel(part: str, here: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } {
+    let .Some(life) = ams_kernel.DriverLine.given() else {
+        ams_sweep.Posix.exit_now(9)
+        assert false
+    }
+    let pid = std.sys.Process.pid()
+    if part == "program" {
+        scope {
+            let limit = fork {
+                std.sys.Clock.sleep(std.time.millis((KERNEL_LIVES_NS / 1_000_000).to_i64()))
+                ams_sweep.Posix.exit_now(1)
+            }
+            let _ = try std.sys.write_text("$here/ready.$pid", "")
+            ams_sweep.Posix.exit_now(ams_kernel.run(["derive-spec", "$here/held.pipe"]).to_i32())
+            std.tasks.Task.cancel(move limit)
+        }
+    }
+    let staged = "$here/tables/settlement-$pid.tsv.partial"
+    let _ = try std.sys.write_text(staged, "half")
+    scope {
+        let watch = fork { life.keep_watch([staged.clone()]) }
+        life.wait_for_watch()
+        let end = std.sys.Clock.now() + (if part == "long" { KERNEL_LIVES_NS } else { 300_000_000 })
+        std.tasks.parallel_for(std.tasks.Tasks.width()) { worker =>
+            if worker == 0 { let _ = try std.sys.write_text("$here/ready.$pid", "") }
+            while std.sys.Clock.now() < end {}
+        }
+        let _ = try std.sys.Fs.remove(staged)
+        ams_sweep.Posix.exit_now(if part == "long" { 1 } else { 0 })
+        std.tasks.Task.cancel(move watch)
     }
 }
 
@@ -158,7 +200,7 @@ priv fn WholeBench.start(bench: WholeBench, request: str, inherited: [i32]) -> i
     for name in names_held(bench.root) { if name == "pids" || name == "started" || name.starts_with("ready.") { std.sys.Fs.remove("${bench.root}/$name")? } }
     bench.write("request.json", request)?
     let script = "exec env -u AMS_CYCLE_RUN -u AMS_OUTPUT_COUNTS \"$RUN_REQUEST_VARIABLE=$$1/request.json\" \"$$2\" \"$$3\" >\"$$1/said\" 2>\"$$1/errors\""
-    let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.root.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? ""], -1, inherited, false)?
+    let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.root.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? ""], -1, inherited, false, -1)?
     close_file(started.stdout)
     close_file(started.stderr)
     started.pid
@@ -499,6 +541,93 @@ priv fn WholeBench.dies(bench: WholeBench, faults: bool) needs { std.sys.Host, a
     }
     if faults { std.sys.Fs.remove("${bench.root}/request.json.faults")? }
     assert bench.run(bench.unchecked())?.red() == "-" && bench.standing() == "new new new new new new new"
+}
+
+/// Shell that runs [`be_the_kernel`] as `part`, with one thread to work with, which its work keeps busy.
+priv fn kernel_part(part: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { ams_sweep.SweepError } { "env BLOOD_THREADS=1 $KERNEL_PART_VARIABLE=$part \"$KERNEL_HERE_VARIABLE=$$here\" '${ams_sweep.own_program()?}' '${std.sys.Env.arg(0) ?? ""}'\n" }
+
+/// How many kernels have said that they have begun.
+priv fn WholeBench.begun(bench: WholeBench) -> u64 needs { std.sys.Fs } {
+    let count: u64 = 0
+    for name in names_held(bench.root) { if name.starts_with("ready.") { count += 1 } }
+    count
+}
+
+/// Kills a run, or has a fault end it, while the kernels of `verbs` do `part`, and holds that every kernel ends then, that the caller's lock comes free and that no half-written table is left. The run itself may be killed over a file of its own.
+priv fn WholeBench.cut_off(bench: WholeBench, verbs: [str], part: str, faults: bool) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    // With the summary of a replay that passed, the next run would have none to make.
+    bench.earlier()?
+    for verb in verbs { bench.hook(verb, "exec ${kernel_part(part)?}")? }
+    if faults { bench.write("request.json.faults", "")? }
+    bench.write("build.lock", "")?
+    let lock = ams_sweep.open_file("${bench.root}/build.lock", std.os.O_RDWR, 0)?
+    ams_sweep.Posix.flock(lock, 6)?
+    let pid = bench.start(bench.request, [lock])?
+    close_file(lock)
+    whole_until { => bench.begun() >= verbs.len() }
+    let next = ams_sweep.open_file("${bench.root}/build.lock", std.os.O_RDWR, 0)?
+    assert (try ams_sweep.Posix.flock(next, 6)).is_err()
+    let ended = std.sys.Clock.now()
+    if faults { bench.write("request.json.faults", "now")? } else { ams_sweep.kill_unit(pid) }
+    assert bench.ended(pid).status != 0
+    whole_until { => (try ams_sweep.Posix.flock(next, 6)).is_ok() }
+    for kernel in bench.kernels() { whole_until { => !process_there(kernel) } }
+    assert std.sys.Clock.now() - ended < KERNEL_OUTLIVES_NS
+    close_file(next)
+    for name in names_held(bench.tables) {
+        assert !name.ends_with(".partial") || !(name.starts_with("settlement-") || name.starts_with("joins-"))
+        // A font's temporary file stays until a run finds it ten seconds old.
+        if is_staged_name(name) { std.sys.Fs.remove("${bench.tables}/$name")? }
+    }
+    for verb in verbs { bench.hook(verb, "")? }
+    if faults { std.sys.Fs.remove("${bench.root}/request.json.faults")? }
+}
+
+test "a kernel ends with its run before the tables are made and while they are, and the next run passes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-whole-cut")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        assert shell_says("mkfifo '${bench.root}/held.pipe'", -1, [], false)?.2 == 0
+        bench.cut_off(["ligature-outgoing"], "program", false)?
+        bench.cut_off(["start"], "long", false)?
+        bench.cut_off(["start"], "long", true)?
+        assert bench.run(bench.request)?.red() == "-" && bench.standing() == "new new new new new new new"
+    }
+}
+
+test "the kernels that check the tables end with their run, one alone and two at once, and the next run passes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-whole-cut-checks")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        bench.cut_off(["witness-rules"], "long", false)?
+        bench.cut_off(["replay-strings", "replay-emitted.default"], "long", false)?
+        // A kill can fall on any file that the run itself writes beside the checks.
+        bench.earlier()?
+        let written: Vec<str> = ["kern.tsv", "kern-inventory.json", "Senior.glyph-facts.json"]
+        for name in EARLIER_FILES[1..] { written.push(name.clone()) }
+        for name in written {
+            bench.write("tables/$name", EARLIER_TEXT)?
+            bench.write("tables/$name.partial", "half")?
+        }
+        assert bench.run(bench.request)?.red() == "-" && bench.standing() == "new new new new new new new"
+    }
+}
+
+test "the kernels of a run that lives work under their lifeline to their ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+        be_the_run()
+        let dir = std.r#test.TempDir.with_prefix("ams-whole-line")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = WholeBench.new(dir.path())?
+        let verbs = ["ligature-outgoing", "start", "replay-strings", "witness-rules", "replay-emitted.default", "replay-emitted.ss03"]
+        for verb in verbs { bench.hook(verb, "${kernel_part("short")?}[ $$? = 0 ] || exit 1\n")? }
+        let end = bench.run(bench.request)?
+        assert end.red() == "-" && end.stages() == WHOLE_PASSED && bench.begun() == verbs.len()
+    }
 }
 
 test "a run that a fault ends leaves no summary of an earlier build's, and the next run is none the worse" {

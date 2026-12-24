@@ -37,7 +37,15 @@ pub fn enumeration_stands(index: Index) -> Vec<u32> {
 
 /// Enumerates a configuration, and stops on a window that does not settle where no text is known to hold it.
 pub fn enumerate_settled(index: Index, features: Vec<Sym>, modes: TableModes, stop: std.sync.Atomic<bool>) -> Enumeration fails { SettleError } {
-    let made = enumerate_table(index, features, modes, enumeration_stands(index), stop)?
+    settled_all(index, enumerate_table(index, features, modes, enumeration_stands(index), stop)?)?
+}
+
+/// [`enumerate_settled`], which adds what [`enumerate_telling`] tells to `lines` when the build is asked for its caches' sizes.
+priv fn enumerate_asked(index: Index, features: Vec<Sym>, plan: TablesPlan, stop: std.sync.Atomic<bool>, mut lines: Vec<str>) -> Enumeration needs { std.sys.Process } fails { SettleError } {
+    settled_all(index, enumerate_telling(index, features, plan.modes, enumeration_stands(index), stop, plan.asked.cache_stats, mut lines) { resident_kb() }?)?
+}
+
+priv fn settled_all(index: Index, move made: Enumeration) -> Enumeration fails { SettleError } {
     if !made.unsettled.is_empty() {
         let product = std.mem.replace(mut made.product, Product.empty())
         fail plain_error(stopped(index, Grain.of(move product), made.unsettled)?)
@@ -45,10 +53,22 @@ pub fn enumerate_settled(index: Index, features: Vec<Sym>, modes: TableModes, st
     made
 }
 
+/// The files the tables of a `build-tables` command line are written to before each takes its table's name.
+pub fn staged_tables(flags: Flags) -> Vec<str> {
+    let tokens: Vec<str> = []
+    for config in config_requests(flags.items("configs")) ?? [] { tokens.push(config.token.clone()) }
+    if flags.has("every-set") { tokens.push(EVERY_SET.clone()) }
+    let out: Vec<str> = []
+    for token in tokens { for kind in ["settlement", "joins"] { out.push(staging_path(path_in(flags.positionals[1], table_name(kind, token)))) } }
+    out
+}
+
+priv fn table_name(kind: str, token: str) -> str { "$kind-$token.tsv" }
+
 /// Writes a folded table's three files.
 priv fn write_folded(index: Index, plan: TablesPlan, token: str, folded: Folded, mut timed: Vec<str>) -> Filed needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { RunError } {
-    write_table(path_in(plan.outdir, "settlement-$token.tsv"), settlement_tsv(token, folded.table))?
-    write_table(path_in(plan.outdir, "joins-$token.tsv"), join_tsv(folded.joins))?
+    write_table(path_in(plan.outdir, table_name("settlement", token)), settlement_tsv(token, folded.table))?
+    write_table(path_in(plan.outdir, table_name("joins", token)), join_tsv(folded.joins))?
     let path = path_in(plan.outdir, "windows-$token.tsv")
     for named in plan.windows { if named.0 == token { path = named.1.clone() } }
     let parts: Vec<PriorPart> = []
@@ -73,11 +93,11 @@ priv struct Standing {
 priv fn of_table(token: str, error: SettleError) -> RunError { failed("$token: ${error.message}") }
 
 /// Enumerates one configuration and folds its own rows.
-priv fn begin(index: Index, config: Configuration, plan: TablesPlan, stop: std.sync.Atomic<bool>) -> Standing needs { std.sys.Clock } fails { RunError } {
+priv fn begin(index: Index, config: Configuration, plan: TablesPlan, stop: std.sync.Atomic<bool>) -> Standing needs { std.sys.Clock, std.sys.Process } fails { RunError } {
     let token = config.token.clone()
     let timed: Vec<str> = []
     let since = std.sys.Clock.now()
-    let made = enumerate_settled(index, config.features, plan.modes, stop) catch { SettleError { kind, message } => fail of_table(token, SettleError { kind, message }) }
+    let made = enumerate_asked(index, config.features, plan, stop, mut timed) catch { SettleError { kind, message } => fail of_table(token, SettleError { kind, message }) }
     let enumerated = std.sys.Clock.now()
     let folding = Folding.of(index, move made) catch { SettleError { kind, message } => fail of_table(token, SettleError { kind, message }) }
     let spent = std.sys.Clock.now() - enumerated
@@ -85,6 +105,7 @@ priv fn begin(index: Index, config: Configuration, plan: TablesPlan, stop: std.s
         timed.push(timing_line("enumerate[$token]", enumerated - since))
         timed.push(fold_timing_line("fold.prefixes[$token]", spent))
     }
+    if plan.asked.cache_stats { timed.push(parked_line(token, folding.grain, folding.chains)) }
     Standing { token, folding: [folding], timed, spent, filed: [] }
 }
 
@@ -100,8 +121,21 @@ priv fn end(mut standing: Standing, index: Index, s: Spellings, at: u64, plan: T
     filed
 }
 
+/// Adds to each configuration's lines what the process holds at the moment when every one of them has its rows and none has taken another's, and to the first one's that moment by the system's clock, in milliseconds since 1970, from which a caller that samples this process tells what it holds from here on.
+priv fn tell_rendezvous(mut standings: Vec<Standing>) needs { std.sys.Clock, std.sys.Process } {
+    let moment = std.time.wall_ns() / 1_000_000
+    let kb = resident_kb()
+    for at in 0..standings.len() {
+        let token = standings[at].token.clone()
+        push_resident(mut standings[at].timed, token, "resident_parked", kb)
+        if at != 0 { continue }
+        standings[at].timed.push("[c] $token rendezvous unix_ms=$moment")
+        if heap_bytes() is .Some(bytes) { standings[at].timed.push("[c] $token parked_heap bytes=$bytes") }
+    }
+}
+
 /// Builds the tables of the configurations, at most `workers` at once: each is enumerated and folded from its own rows, then they exchange windows, then each is finished and written. The failure reported is that of the earliest configuration in the list among those the same step stopped, except that a spec the configuration without sets cannot settle is told by that one.
-priv fn build_configs(index: Index, configs: Vec<Configuration>, plan: TablesPlan, workers: u64) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { RunError } {
+priv fn build_configs(index: Index, configs: Vec<Configuration>, plan: TablesPlan, workers: u64) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
     let list = Worklist.new(configs.len())
     let never = std.sync.Atomic.new(false)
     let begun = std.tasks.run_workers(workers) { _ =>
@@ -120,6 +154,7 @@ priv fn build_configs(index: Index, configs: Vec<Configuration>, plan: TablesPla
             fail error
         },
     }
+    if plan.asked.cache_stats { tell_rendezvous(mut standings) }
     let s = Spellings.new(index, configs)
     let since = std.sys.Clock.now()
     let foldings: Vec<Folding> = []
@@ -153,18 +188,20 @@ priv fn build_configs(index: Index, configs: Vec<Configuration>, plan: TablesPla
 }
 
 /// Builds the table for every set, which takes no windows from another. Its errors are told in the letters' own names. A set `stop` ends it at its next step.
-priv fn build_every_set(derived: Index, features: Vec<Sym>, plan: TablesPlan, stop: std.sync.Atomic<bool>) -> TableAnswer needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { RunError } {
+priv fn build_every_set(derived: Index, features: Vec<Sym>, plan: TablesPlan, stop: std.sync.Atomic<bool>) -> TableAnswer needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { RunError } {
     let timed: Vec<str> = []
     let since = std.sys.Clock.now()
-    let made = enumerate_settled(derived, features, plan.modes, stop) catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
+    let made = enumerate_asked(derived, features, plan, stop, mut timed) catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
     let enumerated = std.sys.Clock.now()
     let product = std.mem.replace(mut made.product, Product.empty())
     let ends: Vec<u64> = [enumerated]
+    let parked: Vec<str> = []
     let folded = try {
         let folding = FoldingAlone.of(derived, move product)?
         ends.push(std.sys.Clock.now())
         let chains = folding.chains(derived)?
         ends.push(std.sys.Clock.now())
+        if plan.asked.cache_stats { parked = folding.parked_lines(EVERY_SET, chains) }
         let done = folding.finish(derived, EVERY_SET, mut made.options, move chains)?
         ends.push(std.sys.Clock.now())
         done
@@ -172,16 +209,18 @@ priv fn build_every_set(derived: Index, features: Vec<Sym>, plan: TablesPlan, st
     if stop.load(.Relaxed) { fail failed(STOPPED) }
     if plan.asked.timings {
         timed.push(timing_line("enumerate[$EVERY_SET]", enumerated - since))
-        let steps = ["prefixes", "held", "partition"]
-        for at in 0..steps.len() { timed.push(fold_timing_line("fold.${steps[at]}[$EVERY_SET]", ends[at + 1] - ends[at])) }
+        timed.push(fold_timing_line("fold.prefixes[$EVERY_SET]", ends[1] - ends[0]))
+        timed.push(fold_timing_line("fold.held[$EVERY_SET]", ends[2] - ends[1]))
     }
+    for line in parked { timed.push(line.clone()) }
+    if plan.asked.timings { timed.push(fold_timing_line("fold.partition[$EVERY_SET]", ends[3] - ends[2])) }
     let filed = write_folded(derived, plan, EVERY_SET, folded, mut timed) catch { RunError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
     if plan.asked.timings { timed.push(timing_line("fold[$EVERY_SET]", std.sys.Clock.now() - enumerated)) }
     TableAnswer { config: EVERY_SET.clone(), filed, timed }
 }
 
 /// Builds the configurations' tables and, when asked, the table for every set beside them on a thread of its own, which is the last of the answers. A failure of the configurations stops it, and is the one reported.
-pub fn build_all(index: Index, configs: Vec<Configuration>, every_set: bool, plan: TablesPlan, workers: u64) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { RunError } {
+pub fn build_all(index: Index, configs: Vec<Configuration>, every_set: bool, plan: TablesPlan, workers: u64) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
     if configs.len() > MAX_CONFIGS { fail failed("--configs= names ${configs.len()} configurations, and the kernel can compare the tables of at most $MAX_CONFIGS") }
     for entry in index.spec.root.runes { if index.resolve(entry.0) == "-" { fail failed("a letter is named -, which a table writes for a slot that its rule does not read") } }
     if !every_set {
@@ -263,7 +302,7 @@ priv fn table_modes(flags: Flags) -> TableModes {
     modes
 }
 
-/// Runs `build-tables`. The flags for sharing memos between configurations are accepted and change nothing: this build enumerates each configuration by itself.
+/// Runs `build-tables`. The flags for sharing memos between configurations are accepted and change nothing: this build enumerates each configuration by itself, and with `--cache-stats` it says that no window came from another's memo.
 pub fn build_tables(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fails { RunError } {
     let spec = flags.positionals[0].clone()
     let clock = Timings.new(flags.has("timings"))

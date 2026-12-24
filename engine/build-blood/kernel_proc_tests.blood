@@ -3,8 +3,13 @@ namespace ams_build
 
 /// Runs a shell script with these descriptors inherited, and answers what it wrote and how it ended.
 priv fn shell_says(script: str, stdin: i32, inherited: [i32], allocator: bool) -> (str, str, i32) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
-    let started = start_kernel("/bin/sh", ["-c", script.clone()], stdin, inherited, allocator) catch { std.os.Errno { code } => fail build_failure("$code") }
+    let started = start_kernel("/bin/sh", ["-c", script.clone()], stdin, inherited, allocator, -1) catch { std.os.Errno { code } => fail build_failure("$code") }
     for fd in inherited { close_file(fd) }
+    kernel_says(started)?
+}
+
+/// What a kernel writes until it ends, and how it ends.
+priv fn kernel_says(started: KernelProcess) -> (str, str, i32) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
     let texts: Vec<str> = []
     for fd in [started.stdout, started.stderr] {
         let source = PipeSource.new(fd, -1)
@@ -38,9 +43,38 @@ test "a kernel gets its streams, the descriptors it is named and no other" {
         close_file(kept.0)
         close_file(kept.1)
         assert shell_says("echo \"$$MallocLargeCache.\"; kill -9 $$$$", -1, [], true)? == (if std.os.linux() { ".\n" } else { "0.\n" }, "", -9)
-        let missing = try start_kernel("/nowhere/kernel", [], -1, [], false)
+        let missing = try start_kernel("/nowhere/kernel", [], -1, [], false, -1)
         let .Err(error) = missing else { assert false }
         assert error.code == std.os.ENOENT
+    }
+}
+
+test "a kernel is told its lifeline, which ends for every kernel once this process lets it go" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let line = open_lifeline()?
+        assert line.read >= OWN_DESCRIPTORS && line.write >= OWN_DESCRIPTORS
+        for fd in [line.read, line.write] { assert ams_sweep.Posix.fcntl(fd, F_GETFD, 0)? & 1 == 1 }
+        // Each of the two would hold the pipe open for the other, and for itself, if it had the write end.
+        let script = "echo \"$$${ams_kernel.LIFELINE_VARIABLE}\"; read line </dev/fd/$$${ams_kernel.LIFELINE_VARIABLE}; echo ended"
+        let started: Vec<KernelProcess> = []
+        for _ in 0..2 { started.push(start_kernel("/bin/sh", ["-c", script.clone()], -1, [line.read], true, line.read)?) }
+        let told: [u8; 64] = [0; 64]
+        for kernel in started {
+            let count = ams_sweep.Posix.read(kernel.stdout, mut told)?.to_u64()
+            assert std.text.from_utf8_lossy(told[0..count]) == "${line.read}\n"
+        }
+        for kernel in started { assert wait_ready(kernel.stdout, false, -1, .Some(deadline_after(30_000_000)))? == .Late }
+        line.close()
+        for kernel in started {
+            assert wait_ready(kernel.stdout, false, -1, .Some(deadline_after(10_000_000_000)))? == .Now
+            let count = ams_sweep.Posix.read(kernel.stdout, mut told)?.to_u64()
+            assert std.text.from_utf8_lossy(told[0..count]) == "ended\n"
+            close_file(kernel.stdout)
+            close_file(kernel.stderr)
+            let _ = try ams_sweep.wait_exit(kernel.pid)
+            let _ = try ams_sweep.reap(kernel.pid)
+        }
+        assert shell_says("echo \"$$${ams_kernel.LIFELINE_VARIABLE}.\"", -1, [], false)?.0 == ".\n"
     }
 }
 

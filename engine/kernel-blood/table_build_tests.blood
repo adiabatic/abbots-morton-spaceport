@@ -25,7 +25,7 @@ priv fn files_of(outdir: str, token: str) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// What a build that fails says.
-priv fn build_refusal(index: Index, tokens: [str], every_set: bool, plan: TablesPlan, workers: u64) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+priv fn build_refusal(index: Index, tokens: [str], every_set: bool, plan: TablesPlan, workers: u64) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let tried = try build_all(index, configs_of(index, tokens), every_set, plan, workers)
     match tried {
         .Ok(done) => { assert false },

@@ -1,0 +1,152 @@
+// What a table build says of its caches when it is asked for their sizes: which lines, in which order, and the counts in them.
+namespace ams_kernel
+
+/// A line without its two first words, the mark and the table's name, and without the fields whose figures are this program's own or the moment's: the room a table has, its bytes, the process's sizes and the clock.
+priv fn stat_said(line: str) -> str {
+    let kept: Vec<str> = []
+    let words = line.split(" ")
+    for at in 2..words.len() {
+        let own = false
+        for field in ["cap=", "bytes=", "kb=", "unix_ms="] { if words[at].starts_with(field) { own = true } }
+        if own { kept.push(words[at][0..words[at].find("=") catch { std.NotFound {} => 0 }].clone()) } else { kept.push(words[at].clone()) }
+    }
+    std.text.join(kept, " ")
+}
+
+/// The figure of a field of the first line that begins so.
+priv fn stat_figure(lines: [str], start: str, field: str) -> u64 {
+    for line in lines {
+        if !line.starts_with(start) { continue }
+        for word in line.split(" ") { if word.starts_with("$field=") { return parse_count(word[field.len() + 1..word.len()]) ?? 0 } }
+    }
+    assert false
+}
+
+/// What a build over the busy spec says beside its tables.
+priv fn stats_told(index: Index, plan: TablesPlan, workers: u64) -> Vec<Vec<str>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { RunError } {
+    let configs: Vec<Configuration> = [Configuration { token: "default", features: [] }, Configuration { token: "ss03", features: [known_sym(index, "ss03")] }]
+    let out: Vec<Vec<str>> = []
+    for answer in build_all(index, configs, true, plan, workers)? { out.push(answer.timed.clone()) }
+    out
+}
+
+priv fn stats_plan(outdir: str, timings: bool, cache_stats: bool) -> TablesPlan {
+    TablesPlan { outdir: outdir.clone(), inputs: "stamp", modes: TABLE_MODES, windows: [], previous: [], asked: Diagnostics { timings, cache_stats } }
+}
+
+/// The lines of one enumeration of the busy spec. The counts are the ones the Rust kernel gives for it with `--no-default-memo-sharing --no-grouped-sweeps`, but for `elimination_lists`, whose lists hold less here, and for the runs and settled records of the table for every set.
+priv fn enumeration_stats(counts: [u64]) -> Vec<str> {
+    let out: Vec<str> = ["row_log bytes fragments=${counts[0]} revisited_bases=0"]
+    let names = ["seen", "labels", "pending_rows", "fired", "deltas", "reads", "candidates_cache", "candidate_lists", "elimination_lists", "prospect_cache", "trace_cache", "trace_settled", "trace_notes", "trace_rankings"]
+    for at in 0..names.len() { out.push("${names[at]} len=${counts[at + 1]} cap") }
+    for line in ["memo_clears prospect=0 candidates=0 trace=0", "elimination_text bytes", "shared_memo_hits count=0", "resident_before_release kb", "resident_after_release kb", "resident_after_sort kb"] { out.push(line.clone()) }
+    out
+}
+
+test "a build asked for its caches' sizes tells each table's, in the order of its steps" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-stats")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let index = index_of_dump(busy_dump())
+        let wanted: Vec<Vec<str>> = [
+            enumeration_stats([1528, 1272, 61, 0, 1, 1, 1, 8728, 31, 2, 4400, 9912, 42, 4, 0]), enumeration_stats([1593, 1337, 63, 0, 2, 1, 1, 8803, 33, 2, 3168, 10_114, 44, 6, 0]),
+            enumeration_stats([4892, 4208, 86, 0, 2, 1, 1, 63_908, 73, 2, 25_584, 74_088, 104, 7, 0]),
+        ]
+        for line in ["parked bytes class_rows=9610 fold_rows=9610 stretches=1252", "resident_parked kb", "rendezvous unix_ms"] { wanted[0].push(line.clone()) }
+        for line in ["parked bytes class_rows=10019 fold_rows=10019 stretches=1317", "resident_parked kb"] { wanted[1].push(line.clone()) }
+        for line in ["parked bytes class_rows=38329 fold_rows=38329 stretches=19007", "passed_over windows=0"] { wanted[2].push(line.clone()) }
+        let before = std.time.wall_ns() / 1_000_000
+        let told = stats_told(index, stats_plan("${dir.path()}/tables", false, true), 2)?
+        let after = std.time.wall_ns() / 1_000_000
+        for place in 0..3 {
+            let token: str = ["default", "ss03", EVERY_SET][place].clone()
+            let said: Vec<str> = []
+            for line in told[place] {
+                assert line.starts_with("[c] $token ")
+                // Only macOS has the tool that counts the heap.
+                if line.starts_with("[c] default parked_heap bytes=") { assert said[said.len() - 1] == "rendezvous unix_ms" } else { said.push(stat_said(line)) }
+            }
+            assert said == wanted[place]
+        }
+        let moment = stat_figure(told[0], "[c] default rendezvous ", "unix_ms").to_i64()
+        assert before <= moment && moment <= after
+        // A class row takes twelve bytes and a label row eight, and the process holds them at the rendezvous.
+        for place in 0..2 {
+            let start = "[c] ${["default", "ss03"][place]}"
+            let bytes = stat_figure(told[place], "$start parked ", "bytes")
+            assert bytes >= stat_figure(told[place], "$start parked ", "class_rows") * 12 + stat_figure(told[place], "$start parked ", "fold_rows") * 8
+            assert stat_figure(told[place], "$start resident_parked ", "kb") * 1024 > bytes
+        }
+    }
+}
+
+test "an enumeration counts the bases it comes back to and its class rows, and reads the resident size three times" {
+    let stop: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    // The counts are the Rust kernel's for the same specs.
+    for (text, revisits, seen, pending) in [(disagreeing_dump(), 98u64, 287u64, 411u64), (two_sided_dump(), 23, 186, 198)] {
+        let index = index_of_dump(text)
+        let lines: Vec<str> = []
+        let _ = enumerate_telling(index, [], TABLE_MODES, enumeration_stands(index), stop, true, mut lines) { 7 }?
+        assert stat_figure(lines, "[c] default row_log ", "revisited_bases") == revisits
+        assert stat_figure(lines, "[c] default seen ", "len") == seen && stat_figure(lines, "[c] default pending_rows ", "len") == pending
+        assert stat_figure(lines, "[c] default row_log ", "bytes") >= CHUNK * 12
+        let sizes: Vec<str> = []
+        for line in lines { if line.contains("resident_") { sizes.push(line.clone()) } }
+        assert sizes == ["[c] default resident_before_release kb=7", "[c] default resident_after_release kb=7", "[c] default resident_after_sort kb=7"]
+    }
+}
+
+test "a table's sizes come before the time of the step they were taken in, and leave its files alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-stats")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let index = index_of_dump(busy_dump())
+        let told = stats_told(index, stats_plan("${dir.path()}/asked", true, true), 2)?
+        for place in 0..3 {
+            let steps: Vec<str> = []
+            for line in told[place] {
+                let word = line.split(" ")[if line.starts_with("[t] ") { 1 } else { 2 }].clone()
+                if line.starts_with("[t] ") || ["row_log", "resident_after_sort", "parked", "resident_parked", "passed_over"].to_vec().contains(word) { steps.push(word.split("[")[0].clone()) }
+            }
+            let wanted: Vec<str> = ["row_log", "resident_after_sort", "enumerate", "fold.prefixes"]
+            for step in if place == 2 { ["fold.held", "parked", "passed_over"] } else { ["parked", "resident_parked", "fold.exchange"] } { wanted.push(step.clone()) }
+            for step in ["fold.partition", "fold.windows", "fold"] { wanted.push(step.clone()) }
+            assert steps == wanted
+        }
+        assert stats_told(index, stats_plan("${dir.path()}/bare", false, false), 2)? == [[], [], []]
+        for token in ["default", "ss03", EVERY_SET] {
+            for name in ["settlement", "joins", "windows"] { assert std.sys.Fs.read_text("${dir.path()}/asked/$name-$token.tsv")? == std.sys.Fs.read_text("${dir.path()}/bare/$name-$token.tsv")? }
+        }
+    }
+}
+
+test "a build counts how often each memo was emptied at its limit, and none passes the room it has there" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-stats")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let plan = stats_plan(dir.path(), false, true)
+        plan.modes.prospect_entries = 7
+        plan.modes.candidate_entries = 7
+        plan.modes.trace_buckets = 128
+        let told = stats_told(mini_index(), plan, 2)?
+        for place in 0..3 {
+            let start = "[c] ${["default", "ss03", EVERY_SET][place]}"
+            for memo in ["prospect", "candidates", "trace"] { assert stat_figure(told[place], "$start memo_clears ", memo) > 0 }
+            for memo in ["prospect_cache", "candidates_cache"] { assert stat_figure(told[place], "$start $memo ", "cap") == 7 }
+            assert stat_figure(told[place], "$start trace_cache ", "cap") == 112
+        }
+    }
+}
+
+test "the heap tool's total is read from its line, and nothing from any other" {
+    assert heap_total("Process 1: 2 zones\n\nAll zones: 1324 nodes malloced - Sizes: 12304KB[2]\n\nAll zones: 1324 nodes (115733792 bytes)\n\n   COUNT\n") == .Some(115_733_792)
+    assert heap_total("heap: no such process\n").is_none() && heap_total("").is_none()
+}
+
+test "a resident size the system does not tell has no line" {
+    let lines: Vec<str> = []
+    push_resident(mut lines, "ss03", "resident_parked", 0)
+    assert lines.is_empty()
+    push_resident(mut lines, "ss03", "resident_parked", 12)
+    assert lines == ["[c] ss03 resident_parked kb=12"]
+}

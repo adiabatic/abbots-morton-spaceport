@@ -26,6 +26,8 @@ pub struct LabelPool {
 pub fn LabelPool.new() -> LabelPool { LabelPool { ids: Map.new(), texts: [] } }
 
 pub fn LabelPool.len(p: LabelPool) -> u64 { p.texts.len() }
+/// How many labels the pool has room for.
+pub fn LabelPool.capacity(p: LabelPool) -> u64 { p.texts.cap() }
 
 /// An id in the two bytes a window's row holds one in. Traps for one that two bytes cannot name or that is [`NO_LABEL`], where the conversion alone would keep the low bytes and so name another label.
 @inline

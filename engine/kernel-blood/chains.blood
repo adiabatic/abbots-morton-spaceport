@@ -22,6 +22,13 @@ pub struct Chains {
 
 pub const NO_CHAINS: Chains = Chains { starts: [], dists: [], parents: [], under: [], later: [] }
 
+/// The bytes the stretches take, those of the later chains among them.
+pub fn Chains.bytes(c: Chains) -> u64 {
+    let total = c.starts.cap() * 4 + c.dists.cap() + c.parents.cap() * 4 + c.under.cap() * 4
+    for layer in c.later { total += layer.bytes() }
+    total
+}
+
 /// The stretch a row lies in.
 pub fn Chains.stretch(c: Chains, row: u32) -> u64 {
     let low: u64 = 0

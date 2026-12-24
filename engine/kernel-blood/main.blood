@@ -1,4 +1,4 @@
-// The kernel's command line: one subcommand a run, each reading a spec dump and answering on standard output or in files. A usage error exits 2, a run that fails exits 1, and a check that ran and found a disagreement exits 3, so a caller can tell a table at fault from a check that did not run by the status alone.
+// The kernel's command line: one subcommand a run, each reading a spec dump and answering on standard output or in files. A usage error exits 2, a run that fails exits 1, and a check that ran and found a disagreement exits 3, so a caller can tell a table at fault from a check that did not run by the status alone. A run whose driver is gone ends with a status of its own, which nobody is there to read (`lifeline.blood`).
 namespace ams_kernel
 
 priv const USAGE: str = "usage: ams-kernel spec-echo <spec>\n       ams-kernel derive-spec <spec>\n       ams-kernel settle-cases <spec> <cases> [--features=a,b] [--candidacy-prospect] [--follower-prefer-slots-off]\n       ams-kernel guard-sweep <spec> [--config=default|ss03+ss05]\n       ams-kernel build-tables <spec> <outdir> --configs=default,ss03 --inputs=<stamp> [--threads=N] [--no-default-memo-sharing] [--no-verdict-sharing] [--scratch-beside-default=N] [--prospect-memo-buckets=N] [--candidates-memo-buckets=N] [--trace-memo-buckets=N] [--no-trace-memo-skip] [--snapshot-cache-blocks=N] [--no-snapshot-filter] [--no-grouped-sweeps | --check-grouped-sweeps] [--previous=<config>=<base>:N,<segment>:N] [--windows=<config>=<path>] [--every-set] [--candidacy-prospect] [--follower-prefer-slots-off] [--deep-classes-off] [--timings] [--cache-stats]\n       ams-kernel replay-strings <spec> <outdir> --configs=default,ss03 --max-length=N [--rules=every-set] [--settlement-sha256=<table>=<hex>…] [--families=qsPea,qsTea] [--answer-groups] [--last=U+E650] [--memo-windows=N] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel replay-emitted <windows> --config=default --table=<settlement.tsv> --order=<order.tsv> --order-rules=N --context=<context.tsv> [--settlement-sha256=<config>=<hex>] [--base-rows=N [--segments=<segment>:N,<segment>:N]] [--timings]\n       ams-kernel witness-rules <spec> <outdir> --configs=default,ss03 --certificates=<config>=<path> [--every-set] [--settlement-sha256=<table>=<hex>…] [--threads=N] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]\n       ams-kernel kern-echo <request>\n       ams-kernel resolve-kern <spec> <request> [--timings]\n       ams-kernel kern-inventory <spec> <request> [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings] [--cache-stats]\n       ams-kernel ligature-outgoing <spec> <request> [--threads=N] [--settle-answers=<path>] [--candidacy-prospect] [--follower-prefer-slots-off] [--timings]"
@@ -383,13 +383,9 @@ priv fn dispatch(command: str, flags: Flags) needs { std.sys.Host, std.tasks.Tas
     }
 }
 
-priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
-    let planned: Option<Flags> = if arguments.is_empty() { .None } else { plan(arguments[0], arguments[1..]) }
-    let .Some(flags) = planned else {
-        std.sys.Stdio.eprintln(USAGE)
-        return 2
-    }
-    let outcome = try dispatch(arguments[0], flags)
+/// Runs a command that is read, and answers its exit status.
+priv fn run_planned(command: str, flags: Flags) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    let outcome = try dispatch(command, flags)
     match outcome {
         .Ok(done) => 0,
         .Err(error) => {
@@ -399,8 +395,40 @@ priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     }
 }
 
+/// Runs the kernel over its arguments, and answers its exit status.
+pub fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    let planned: Option<Flags> = if arguments.is_empty() { .None } else { plan(arguments[0], arguments[1..]) }
+    let .Some(flags) = planned else {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let .Some(life) = DriverLine.given() else { return run_planned(arguments[0], flags) }
+    let staged: Vec<str> = if arguments[0] == "build-tables" { staged_tables(flags) } else { [] }
+    scope {
+        let watch = fork { life.keep_watch(staged) }
+        defer std.tasks.Task.cancel(move watch)
+        life.wait_for_watch()
+        run_planned(arguments[0], flags)
+    }
+}
+
+/// The setting of the C library's allocator that the kernel changes, under its own name.
+priv extern service Allocator {
+    @target(os = "linux")
+    fn mallopt(setting: i32, value: i32) -> i32 = "mallopt"
+}
+
+/// `M_ARENA_MAX` of glibc's `malloc.h`.
+priv const MALLOPT_ARENA_MAX: i32 = -8
+
+/// Has every thread take its memory from one pool. glibc gives threads pools of their own, and what one thread frees in its pool no other takes, which costs a build of the whole alphabet about a gigabyte at eight threads. The threads allocate seldom enough that sharing takes no time that shows.
+priv fn take_one_pool() needs { Allocator } {
+    if std.os.linux() { let _ = Allocator.mallopt(MALLOPT_ARENA_MAX, 1) }
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Allocator } {
+        take_one_pool()
         settle_streams()
         // The usage answers a command line that is not text, as it does no command line.
         run(read_arguments() ?? [])

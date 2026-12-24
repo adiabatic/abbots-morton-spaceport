@@ -2,7 +2,7 @@
 //
 // A process keeps its pid until it is reaped, so a kill is safe on a child that is not reaped and on no other. `run_watch.blood` reaps its children under the lock its kills are made under.
 //
-// Every descriptor this package opens closes in a new program. A kernel gets its three streams, the pipe ends named to it, so that the reader of a pipe meets its end when that one kernel exits, and the files that the caller handed this process to pass on ([`handed_files`]). On macOS the system closes everything else in the kernel by itself, whenever it was opened. Linux makes a pipe that is marked in the same call.
+// Every descriptor this package opens closes in a new program. A kernel gets its three streams, the pipe ends named to it, so that the reader of a pipe meets its end when that one kernel exits, the files that the caller handed this process to pass on ([`handed_files`]), and the read end of the run's lifeline ([`open_lifeline`]). On macOS the system closes everything else in the kernel by itself, whenever it was opened. Linux makes a pipe that is marked in the same call.
 namespace ams_build
 
 /// The C functions that `ams_sweep.Posix` lacks.
@@ -59,6 +59,12 @@ pub fn handed_files() -> Vec<i32> needs { ams_sweep.Posix, KernelPosix, std.sys.
         if (try stat_open(fd)) is .Ok(found) && found.kind == .File { handed.push(fd) }
     }
     handed
+}
+
+/// Makes the lifeline of a run's kernels: a pipe that nothing is written into, whose read end every kernel inherits and whose write end this process alone holds. However this process ends, the write end closes with it, and each kernel that knows of lifelines ends too (`ams_kernel.DriverLine`). Both ends are out of the way of the kernel's pipes.
+pub fn open_lifeline() -> Wake needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+    let ends = open_pipe()?
+    Wake { read: out_of_the_way(ends.0), write: out_of_the_way(ends.1) }
 }
 
 /// What [`wait_ready`] ended on.
@@ -344,34 +350,52 @@ pub struct KernelProcess {
     pub stderr: i32,
 }
 
-/// The words of this process's environment as the addresses C has them at, and a NULL.
+/// Whether the text C has at an address begins with `start`. No byte past the text's end is read.
+priv fn begins_with(place: u64, start: str) -> bool needs { ams_sweep.Posix } {
+    let at = place
+    for byte in std.bytes.of_str(start) {
+        let held: [u64; 1] = [0]
+        let _ = ams_sweep.Posix.read_word(mut held, at, 1)
+        if held[0] != byte.to_u64() { return false }
+        at += 1
+    }
+    true
+}
+
+/// The words of this process's environment that a program it starts gets, as the addresses C has them at: every one but a lifeline that this process was given, since the number means nothing in the new program.
 priv fn environment_words() -> Vec<u64> needs { ams_sweep.Posix } {
+    let lifeline = "${ams_kernel.LIFELINE_VARIABLE}="
     let words: Vec<u64> = []
     let place = ams_sweep.environment()
     loop {
         let held: [u64; 1] = [0]
         if place != 0 { let _ = ams_sweep.Posix.read_word(mut held, place, 8) }
         if held[0] == 0 { return words }
-        words.push(held[0])
+        if !begins_with(held[0], lifeline) { words.push(held[0]) }
         place += 8
     }
 }
 
-/// Starts `program` on pipes that are made already, with the descriptors `inherited` open in it at their own numbers, and with no signal held back. A `stdin` of -1 is an empty input. `allocator` says that it gives the memory it frees back to the system.
-priv fn start_program(program: str, arguments: [str], stdin: i32, stdout: i32, stderr: i32, inherited: [i32], allocator: bool) -> i32 needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+/// Starts `program` on pipes that are made already, with the descriptors `inherited` open in it at their own numbers, and with no signal held back. A `stdin` of -1 is an empty input. `allocator` says that it gives the memory it frees back to the system. `lifeline` is one of the inherited descriptors, which the program is told is its lifeline, or -1.
+priv fn start_program(program: str, arguments: [str], stdin: i32, stdout: i32, stderr: i32, inherited: [i32], allocator: bool, lifeline: i32) -> i32 needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
     provide { std.mem.Arena } {
         // The texts C reads, one after another, each ended by a NUL, and the address of each. The arena keeps them where they are until the call is over.
-        let size = program.len() + KERNEL_ALLOCATOR.len() + 2
+        let own: Vec<str> = []
+        if allocator && !std.os.linux() { own.push(KERNEL_ALLOCATOR.clone()) }
+        if lifeline >= 0 { own.push("${ams_kernel.LIFELINE_VARIABLE}=$lifeline") }
+        let size = program.len() + 1
         for argument in arguments { size += argument.len() + 1 }
+        for word in own { size += word.len() + 1 }
         let texts: [u8] = std.slice.new<u8>(size, 0)
         let base = ams_sweep.Posix.address_of(mut texts, 0, 0)
         let environment = environment_words()
         let places: [u64] = std.slice.new<u64>(arguments.len() + 2, 0)
-        let words: [u64] = std.slice.new<u64>(environment.len() + 2, 0)
+        let words: [u64] = std.slice.new<u64>(own.len() + environment.len() + 1, 0)
         let at: u64 = 0
-        for index in 0..arguments.len() + 2 {
-            let text = std.bytes.of_str(if index == 0 { program } else if index <= arguments.len() { arguments[index - 1] } else { KERNEL_ALLOCATOR })
-            if index <= arguments.len() { places[index] = base + at } else { words[0] = base + at }
+        for index in 0..1 + arguments.len() + own.len() {
+            let text = std.bytes.of_str(if index == 0 { program } else if index <= arguments.len() { arguments[index - 1] } else { own[index - 1 - arguments.len()] })
+            // The variables of this process's own come first, where a lookup finds each before one that this process was given.
+            if index <= arguments.len() { places[index] = base + at } else { words[index - 1 - arguments.len()] = base + at }
             for byte in text {
                 if byte == 0 { fail std.os.Errno { code: std.os.EINVAL } }
                 texts[at] = byte
@@ -379,8 +403,7 @@ priv fn start_program(program: str, arguments: [str], stdin: i32, stdout: i32, s
             }
             at += 1
         }
-        // The allocator's variable comes first, where a lookup finds it before one this process was given.
-        let count: u64 = if allocator && !std.os.linux() { 1 } else { 0 }
+        let count = own.len()
         for word in environment {
             words[count] = word
             count += 1
@@ -414,13 +437,13 @@ priv fn start_program(program: str, arguments: [str], stdin: i32, stdout: i32, s
 }
 
 /// Starts the kernel at `program` with pipes for its standard output and error, as [`start_program`] does. Whoever starts it closes the two descriptors, its own copies of the kernel's ends, and reaps the pid.
-pub fn start_kernel(program: str, arguments: [str], stdin: i32, inherited: [i32], allocator: bool) -> KernelProcess needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+pub fn start_kernel(program: str, arguments: [str], stdin: i32, inherited: [i32], allocator: bool, lifeline: i32) -> KernelProcess needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
     let output: (i32, i32) = (-1, -1)
     let errors: (i32, i32) = (-1, -1)
     let started = try {
         output = open_pipe()?
         errors = open_pipe()?
-        start_program(program, arguments, stdin, output.1, errors.1, inherited, allocator)?
+        start_program(program, arguments, stdin, output.1, errors.1, inherited, allocator, lifeline)?
     }
     close_file(output.1)
     close_file(errors.1)

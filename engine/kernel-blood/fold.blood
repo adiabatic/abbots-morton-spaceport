@@ -209,6 +209,9 @@ pub fn FoldingAlone.of(index: Index, move product: Product) -> FoldingAlone fail
     FoldingAlone { grain, runs, folds }
 }
 
+/// The lines of the rows and their chains for a build that is asked for its caches' sizes ([`parked_line`]), and of how many windows were passed over.
+pub fn FoldingAlone.parked_lines(f: FoldingAlone, config: str, chains: Chains) -> Vec<str> { [parked_line(config, f.grain, chains), "[c] $config passed_over windows=${f.grain.product.passed_over.len()}"] }
+
 /// The chains of the rows. In the table for every set, it first drops the rows that no text reaches.
 pub fn FoldingAlone.chains(mut f: FoldingAlone, index: Index) -> Chains fails { SettleError } { if index.is_every_set() { f.grain.keep_held(index)? } else { Chains.over(f.grain)? } }
 

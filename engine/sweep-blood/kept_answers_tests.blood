@@ -77,7 +77,7 @@ priv fn lay_files(doc: ams_kernel.Json, files: u32, at: str) needs { std.sys.Fs,
         let text = doc.text(doc.value(files, place)).to_owned()
         if text.contains("@AT@") { text = text.replace("@AT@", at) }
         make_directories(parent_path(path) ?? at)?
-        std.sys.Fs.write(path, kept_bytes(text))?
+        std.sys.Fs.write_atomic(path, kept_bytes(text))?
         if text.starts_with("#!") { set_mode(path, 0o755)? }
         std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: 1_767_225_600_000_000_000 } })?
     }

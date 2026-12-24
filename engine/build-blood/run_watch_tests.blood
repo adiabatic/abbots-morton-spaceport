@@ -4,7 +4,7 @@ namespace ams_build
 /// Starts a shell command as a child of the watch.
 priv fn start_watched(watch: RunWatch, script: str, listener: i32) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
     watch.may_start()?
-    let started = start_kernel("/bin/sh", ["-c", script.clone()], -1, [], false) catch { std.os.Errno { code } => fail run_failure("$code") }
+    let started = start_kernel("/bin/sh", ["-c", script.clone()], -1, [], false, -1) catch { std.os.Errno { code } => fail run_failure("$code") }
     close_file(started.stdout)
     close_file(started.stderr)
     watch.child_started(started.pid, listener)
@@ -85,7 +85,7 @@ test "a branch that is given up ends alone" {
         defer other.release()
         other.may_start()?
         let pipe = open_pipe()?
-        let started = start_kernel("/bin/sh", ["-c", "sleep 30"], -1, [], false)?
+        let started = start_kernel("/bin/sh", ["-c", "sleep 30"], -1, [], false, -1)?
         other.end()
         other.child_started(started.pid, pipe.1)
         assert ended_with(other, started.pid)? == -9 && waiting_bytes(pipe.0) == "s"

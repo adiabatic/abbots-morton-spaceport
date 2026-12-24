@@ -92,6 +92,8 @@ pub struct RunGuard {
     pub watch: RunWatch,
     /// Why the signals cannot be held back, where that is so. The command ends by it.
     pub refusal: Option<str>,
+    /// What every kernel of the command hangs on, for as long as this process lives.
+    priv lifeline: Option<Wake>,
     priv stops: Option<ams_sweep.StopSignals>,
     /// Where the listening task waits, which alone takes it.
     priv queue: Mutex<Option<ReadyQueue>>,
@@ -99,7 +101,14 @@ pub struct RunGuard {
 }
 
 pub fn RunGuard.open() -> RunGuard needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Poll } {
-    let guard = RunGuard { watch: RunWatch.over(handed_files()), refusal: .None, stops: .None, queue: Mutex.new(.None), kept: std.sync.Latch.new(1) }
+    // What the caller handed over is asked for before anything is opened here.
+    let handed = handed_files()
+    let line = try open_lifeline()
+    let guard = RunGuard { watch: RunWatch.over(handed, if line is .Ok(made) { made.read } else { -1 }), refusal: .None, lifeline: .None, stops: .None, queue: Mutex.new(.None), kept: std.sync.Latch.new(1) }
+    match line {
+        .Ok(made) => guard.lifeline = .Some(made),
+        .Err(error) => guard.refusal = .Some("the kernels' lifeline: ${ams_sweep.errno_text(error)}"),
+    }
     let held = try ams_sweep.StopSignals.block_heeded()
     match held {
         .Err(error) => guard.refusal = .Some(error.message.clone()),
@@ -143,11 +152,12 @@ pub fn RunGuard.ended(guard: RunGuard, done: Result<(), RunFailure>) -> u8 needs
 }
 
 pub fn RunGuard.close(move guard: RunGuard) needs { ams_sweep.Posix, std.sys.Poll } {
-    let RunGuard { watch, stops, queue, .. } = guard
+    let RunGuard { watch, lifeline, stops, queue, .. } = guard
     watch.release()
     let left = Mutex.into_inner(move queue)
     if move left is .Some(waiting) { waiting.close() }
     if stops is .Some(held) { close_file(held.fd) }
+    if lifeline is .Some(line) { line.close() }
 }
 
 /// The run's lines on standard error, in the format the pipeline's console writes, each given up after `limit` nanoseconds with no reader.

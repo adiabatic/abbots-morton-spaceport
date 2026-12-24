@@ -403,7 +403,8 @@ priv fn start_child(child: KernelChild, watch: RunWatch, bell: i32) -> KernelPro
     for path in child.withdrawn { let _ = remove_if_there(path) catch { PartsError { message, .. } => fail run_failure(message) } }
     let inherited = child.theirs.clone()
     for fd in watch.handed { inherited.push(fd) }
-    let started = start_kernel(child.kernel, child.arguments, child.stdin, inherited, child.allocator) catch {
+    if watch.lifeline >= 0 { inherited.push(watch.lifeline) }
+    let started = start_kernel(child.kernel, child.arguments, child.stdin, inherited, child.allocator, watch.lifeline) catch {
         std.os.Errno { code } => fail (if code == std.os.ENOENT { no_kernel(child.kernel) } else { run_failure("${child.kernel}: ${ams_sweep.errno_text(std.os.Errno { code })}") })
     }
     watch.child_started(started.pid, bell)
