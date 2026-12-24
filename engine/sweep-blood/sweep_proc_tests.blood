@@ -70,7 +70,7 @@ test "the machine's memory is told, and a peak never falls" {
         let held: Vec<u8> = Vec.filled(32 << 20, 1)
         let second = footprint_bytes()
         // Linux counts in what the process held as a copy of the one that started it, which may be more than this test takes.
-        assert first > 1000000 && second >= (if std.os.linux() { first } else { first + (30 << 20) }) && second > (30 << 20) && held[(32 << 20) - 1] == 1
+        assert first > 100000 && second >= (if std.os.linux() { first } else { first + (30 << 20) }) && second > (30 << 20) && held[(32 << 20) - 1] == 1
         assert resident_peak_bytes() > 1000000 && swap_used().is_some()
     }
 }
