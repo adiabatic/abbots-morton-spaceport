@@ -1,6 +1,6 @@
 // The parser of a feature file: it reads the tokens (`fea_tokens`) statement by statement into a tree (`FeaTree`), and goes on after an error at the next place the statement's `recovery` set names, so that each error is told once. The rules and the values in them are read in `fea_rules.blood`.
 //
-// Statements this compiler takes no part of are refused where they stand (`FeaParser.refuse`): the text after them is not read. The body of a `table` block is not looked into, since the font's own data makes those tables and `layout.blood` refuses the block by its tag.
+// Statements this compiler takes no part of are refused where they stand (`FeaParser.refuse`): the text after them is not read. The bodies of `table` blocks are read in `fea_gdef.blood` and `fea_table_blocks.blood`.
 namespace ams_build
 
 /// The parse of a feature file.
@@ -372,11 +372,11 @@ fn FeaParser.include_path(mut p: FeaParser) {
     }
 }
 
-/// Reads a `table` block. The two that would change the layout tables or `vmtx` are refused here, and the others when they are checked or by their tags (`layout.blood`).
+/// Reads a `table` block. `GDEF` is compiled, `vmtx` is refused here, and the others when they are checked or by their tags (`layout.blood`).
 fn FeaParser.table(mut p: FeaParser) {
     let named = p.nth_text(1).to_owned()
     if p.sees_any(1, FEA_TAG_LIKE) && fea_is_tag(named) {
-        if named == "GDEF" || named == "vmtx" {
+        if named == "vmtx" {
             p.refuse("a `table $named` block")
             return
         }

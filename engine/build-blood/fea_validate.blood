@@ -13,7 +13,7 @@ pub const FEA_DFLT_LANGUAGE: u32 = 0x64666C74
 pub const FEA_AALT: u32 = 0x61616C74
 pub const FEA_SIZE: u32 = 0x73697A65
 
-priv struct FeaCheck {
+struct FeaCheck {
     /// The bits of each word's definitions so far, by the word's number.
     defined: Vec<u8>
     /// The language systems declared, each its script and its language in one number.
@@ -44,7 +44,7 @@ pub fn fea_validate(mut tree: FeaTree) {
             FK_VALUE_RECORD_DEF_NODE => c.value_def(mut tree, item),
             FK_FEATURE_NODE => c.feature(mut tree, item),
             FK_LOOKUP_BLOCK_NODE => c.lookup(mut tree, item, .None),
-            FK_TABLE_NODE => fea_check_table(mut tree, item),
+            FK_TABLE_NODE => if fea_tag_of(tree, item) == ot_tag("GDEF") { c.gdef(mut tree, item) } else { fea_check_table(mut tree, item) },
             _ => {},
         }
     }
@@ -272,7 +272,7 @@ priv fn FeaCheck.value(c: FeaCheck, mut tree: FeaTree, node: u32) {
 }
 
 /// Checks an item that may stand for glyphs.
-priv fn FeaCheck.glyphs(c: FeaCheck, mut tree: FeaTree, id: u32) {
+fn FeaCheck.glyphs(c: FeaCheck, mut tree: FeaTree, id: u32) {
     let item = tree.item(id)
     match item.kind {
         FK_GLYPH_NAME => {

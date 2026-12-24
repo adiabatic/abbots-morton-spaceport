@@ -247,6 +247,7 @@ class TestWindowsDigest:
         assert table_module.windows_digest(moved) != table_module.windows_digest(built)
 
 
+@pytest.mark.usefixtures("rust_programs")
 def test_the_deep_classes_stamp_is_included_in_tables_inputs(monkeypatch):
     monkeypatch.setattr(kernel_exec, "DEEP_CLASSES_DEFAULT", True)
     with_classes = run_build.tables_inputs()

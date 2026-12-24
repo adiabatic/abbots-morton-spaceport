@@ -446,6 +446,7 @@ class TestTheInvocationInterface:
             kernel_exec._guard_verdicts(SPEC, tmp_path / "spec.json")
         assert "make kernel-build" in str(raised.value)
 
+    @pytest.mark.skipif(kernel_exec.BLOOD, reason="the module builds the Blood kernel, without cargo")
     def test_a_machine_without_cargo_names_the_remedy(self, monkeypatch, tmp_path):
         def absent(*arguments, **rest):
             raise FileNotFoundError("cargo")
@@ -456,6 +457,7 @@ class TestTheInvocationInterface:
             kernel_exec.cargo_build()
         assert "Rust toolchain" in str(raised.value)
 
+    @pytest.mark.skipif(kernel_exec.BLOOD, reason="the module builds the Blood kernel, without cargo")
     def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(self, monkeypatch, tmp_path):
         """macOS kills a new binary's first run if the file disappears during its scan, so `cargo_build` runs the binary to its exit before another build may replace it, and a first run that ends in anything but the usage exit fails the build."""
         monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
@@ -507,6 +509,7 @@ class TestTheInvocationInterface:
         with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at"):
             kernel_exec._require_prebuilt_binary()
 
+    @pytest.mark.skipif(kernel_exec.BLOOD, reason="the module builds the Blood kernel, without cargo")
     def test_make_kernel_build_takes_the_relink_lock_and_leaves_cargo_on_the_terminal(
         self, monkeypatch, tmp_path
     ):
@@ -1205,6 +1208,7 @@ def test_the_enumeration_tokens_name_every_flag_that_is_on(
     assert kernel_exec.enumeration_tokens() == wanted
 
 
+@pytest.mark.usefixtures("rust_programs")
 def test_the_tables_stamp_appends_exactly_the_enumeration_tokens(monkeypatch):
     """`run_build.tables_inputs` appends exactly the tokens `kernel_exec.enumeration_tokens` returns. `run_build.memo_structure_stamp` and `run_build.locality_lines` read the same function, so a new engine flag reaches every stamp."""
     monkeypatch.setattr(run_build.fingerprint, "tables_value", lambda repo_root: "sources")
@@ -1328,7 +1332,7 @@ class TestTheKernelInvocation:
         table_build_exec.ensure_built()
         first, lines = recorded(SPEC)
         assert first["structure"] == run_build.memo_structure_stamp(SPEC)
-        assert first["code"] == fingerprint.hash_paths(
+        assert first["code"] == fingerprint.hash_code(
             run_build.REPO_ROOT, run_build.table_build_code_paths(run_build.REPO_ROOT)
         )
         assert "rss_gb" in first and ("footprint_gb" in first or sys.platform != "darwin")
@@ -1727,6 +1731,11 @@ class TestTheMemoryDerivedThreadDefault:
         monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
         monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
 
+    @pytest.fixture(autouse=True)
+    def _the_terms_of_the_rust_kernel(self, monkeypatch):
+        """The arithmetic here is over the terms measured on the Rust kernel, whichever kernel the suite runs; `test_the_blood_kernel_books_its_extra_at_every_width` puts the Blood one's term back."""
+        monkeypatch.setattr(kernel_exec, "BLOOD", False)
+
     def test_the_shipped_default_is_a_startable_width(self):
         """The width this machine derives for the settlement set is an integer of at least one on any machine, because `how_many_fit` floors at one."""
         width = kernel_exec.kernel_threads_default(configs=len(conform.SETTLEMENT_CONFIGS))
@@ -1783,6 +1792,30 @@ class TestTheMemoryDerivedThreadDefault:
         assert width(18_500_000_000) < without
         # A build of fewer configurations never makes the table.
         assert bookings(CONFIG_COUNT - 1) == fewer
+
+    def test_the_blood_kernel_books_its_extra_at_every_width(self, monkeypatch):
+        """The Blood kernel's build books `BLOOD_EXTRA_BYTES` over the Rust one's at every width and count from scratch, so a machine too small for both the wave and that term runs a narrower one, and a 48 GiB machine still runs every configuration at once with every delta from scratch."""
+        ways = [{}, {"from_scratch": True}, *({"scratch_beside_default": n} for n in range(CONFIG_COUNT))]
+
+        def bookings() -> list[int]:
+            return [
+                kernel_exec.table_build_booking_bytes(width, configs=CONFIG_COUNT, **way)
+                for width in range(1, CONFIG_COUNT + 1)
+                for way in ways
+            ]
+
+        def width(total: int) -> int:
+            return kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total)
+
+        rust, narrow = bookings(), width(14_000_000_000)
+        monkeypatch.setattr(kernel_exec, "BLOOD", True)
+        assert bookings() == [booked + kernel_exec.BLOOD_EXTRA_BYTES for booked in rust]
+        assert width(14_000_000_000) < narrow
+        assert width(48 * 1024**3) == CONFIG_COUNT
+        assert (
+            kernel_exec.deltas_from_scratch(CONFIG_COUNT, configs=CONFIG_COUNT, total_bytes=48 * 1024**3)
+            == CONFIG_COUNT - 1
+        )
 
     @pytest.mark.parametrize(
         "total, wanted",

@@ -12,7 +12,7 @@ A metered pass's run line also carries a `written` block, from the write meter's
 
 A "pool" line records one finished worker pool: its unit name, width, and the controller's and every worker's peak, under `controller_peak_rss_bytes` and `worker_peak_rss_bytes` whichever line the writer reads, and `worker_reading`, which names the line its worker readings are (`resident` or `footprint`); an older line carries no `worker_reading`. A pytest controller writes one when AMS_POOL_UNIT (`POOL_UNIT_ENV`) is set, which the two gate wrappers and the cycle's pytest spawns do. run_build writes them for the string replay's walks, the conformance sweep and its own process, and the deep replay for its walks. The worker readings of the conformance sweep and run_build's own process are peak footprints; every other reading is a resident peak. `load_pool_records` reads them, and `make job-costs` compares the peaks with the checked-in per-worker constants.
 
-The reporter is `make cycle-timings` (`uv run python -m engine.tools.cycle_timings`). By default it shows recent runs with steps slowest first, a run's header with its power mode when it is not normal (`low power`, `high power`, or `power mode unread` for a null; `power_label`) and its `written=` bytes (and `basis=` when it is not `own`), and a step's row with its window's `written=`, marked `+` when another step overlapped it. `--inner` expands the phase lines. `--by-step` reports count, median, max, and latest seconds per step, host and power mode, beside the largest peak RSS and the median and largest window; its `power` column names the mode, `unread` for a null and `unrecorded` for lines that lack the field, and it and `--critical-path` name above their tables the mode the machine is in now (`current_power_line`). `--writes` groups the metered run lines by host and write class, with each class's ceiling and how many runs went over it (`render_writes`). `--by-outcome` reports, per check, how many times it ran, how it came out, and which test ids it failed on. `--by-commit` lists the settlement lookup's figures from every build that recorded them, by commit (`readback_readings`, `render_by_commit`). `--critical-path` reports, per host, power mode, pool policy and pass shape, which step ended each finished pass and how long its lane ran past the other lane, computed from the step lines (`critical_path`). `--journal` reads another journal, such as journals from two machines concatenated.
+The reporter is `make cycle-timings` (`uv run python -m engine.tools.cycle_timings`). It reads the lines written over the programs it runs under itself, Rust's or Blood's (`of_these_programs`), and says how many runs and checks of the other's it leaves out. By default it shows recent runs with steps slowest first, a run's header with its power mode when it is not normal (`low power`, `high power`, or `power mode unread` for a null; `power_label`) and its `written=` bytes (and `basis=` when it is not `own`), and a step's row with its window's `written=`, marked `+` when another step overlapped it. `--inner` expands the phase lines. `--by-step` reports count, median, max, and latest seconds per step, host and power mode, beside the largest peak RSS and the median and largest window; its `power` column names the mode, `unread` for a null and `unrecorded` for lines that lack the field, and it and `--critical-path` name above their tables the mode the machine is in now (`current_power_line`). `--writes` groups the metered run lines by host and write class, with each class's ceiling and how many runs went over it (`render_writes`). `--by-outcome` reports, per check, how many times it ran, how it came out, and which test ids it failed on. `--by-commit` lists the settlement lookup's figures from every build that recorded them, by commit (`readback_readings`, `render_by_commit`). `--critical-path` reports, per host, power mode, pool policy and pass shape, which step ended each finished pass and how long its lane ran past the other lane, computed from the step lines (`critical_path`). `--journal` reads another journal, such as journals from two machines concatenated.
 
 The file, the module, and the `make cycle-timings` target keep the "cycle-timings" name although the cycle is not the only writer. The journal is per-machine and gitignored, so renaming the file would leave each machine's existing history behind.
 """
@@ -38,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from engine.tools import memory_budget, write_meter
+from engine.tools import memory_budget, programs, write_meter
 from engine.tools.console import INNER_LINE, fmt_bytes, warn
 from engine.tools.peak_rss import format_gb
 
@@ -224,7 +224,9 @@ def current_power_line() -> str:
 
 
 def _append_entry(path: Path, entry: dict) -> str | None:
-    """Append one JSON line under the module-wide lock, and return None on success or the failure's repr when the journal cannot be written. The lock is module-wide because several writers can share the file in one process (a cycle's gate-pool threads, and the module-level `record_pool` and `record_check`), and a per-instance lock would not serialize them against each other. A failure is returned, not raised, because an unwritable journal should never fail a caller; each caller warns once."""
+    """Append one JSON line under the module-wide lock, and return None on success or the failure's repr when the journal cannot be written. The lock is module-wide because several writers can share the file in one process (a cycle's gate-pool threads, and the module-level `record_pool` and `record_check`), and a per-instance lock would not serialize them against each other. A failure is returned, not raised, because an unwritable journal should never fail a caller; each caller warns once. While the Blood programs run, the line names them (`programs.LABEL`), since their peaks and seconds are not the Rust programs'."""
+    if programs.blood():
+        entry = {**entry, programs.LABEL: programs.BLOOD}
     line = json.dumps(entry)
     try:
         with _JOURNAL_LOCK:
@@ -667,7 +669,7 @@ class CycleTimings:
         end = self._read(device=True)
         runs: list[dict] | None
         try:
-            runs = load_runs(self.path)
+            runs = [run for run in load_runs(self.path) if of_these_programs(run)]
         except (OSError, ValueError) as exc:
             warn(
                 f"write meter: the journal could not be read for the previous pass's alphabet and the class's ceiling ({exc!r})"
@@ -811,6 +813,11 @@ def load_checks(path: Path) -> list[dict]:
         if isinstance(entry, dict) and entry.get("kind") == "check":
             records.append(entry)
     return records
+
+
+def of_these_programs(entry: Mapping) -> bool:
+    """Whether the programs this process runs are the ones a journal line was written over: a line written under Blood names it (`_append_entry`), and any other is the Rust programs'."""
+    return (entry.get(programs.LABEL) == programs.BLOOD) is programs.blood()
 
 
 def load_pool_records(path: Path) -> list[dict]:
@@ -1186,7 +1193,7 @@ def readback_readings(path: Path) -> list[dict]:
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or not of_these_programs(entry):
             continue
         name = entry.get("name")
         check_name = entry.get("check")
@@ -1327,10 +1334,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     runs, steps, order = load_journal(args.journal)
     checks = load_checks(args.journal)
-    if not order and not checks:
+    recorded = len(order) + len(checks)
+    runs = {run_id: run for run_id, run in runs.items() if of_these_programs(run)}
+    steps = {run_id: [step for step in lines if of_these_programs(step)] for run_id, lines in steps.items()}
+    order = [run_id for run_id in order if run_id in runs or steps[run_id]]
+    checks = [check for check in checks if of_these_programs(check)]
+    if not recorded:
         print(f"No timing journal at {args.journal} yet — it appears the first time a check runs here.")
         return 0
     print(f"{args.journal} — {len(order)} runs recorded")
+    if others := recorded - len(order) - len(checks):
+        other = programs.RUST if programs.blood() else programs.BLOOD
+        print(
+            f"{others} runs and checks over the {other} programs are left out ({programs.ENV}={other} lists them)"
+        )
     if args.by_step or args.critical_path:
         print(current_power_line())
     if args.by_outcome:

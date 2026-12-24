@@ -29,8 +29,8 @@ from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 
-from engine.tools import memory_budget
-from engine.tools.cycle_timings import JOURNAL, load_journal, load_pool_records
+from engine.tools import memory_budget, programs
+from engine.tools.cycle_timings import JOURNAL, load_journal, load_pool_records, of_these_programs
 from engine.tools.peak_rss import format_gb
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,6 +74,8 @@ KERNEL_MEMO_NAME = "DEFAULT_MEMO_BYTES"
 KERNEL_PARKED_NAME = "PARKED_FOLD_BYTES"
 KERNEL_RENDEZVOUS_NAME = "RENDEZVOUS_FOLD_BYTES"
 KERNEL_EVERY_SET_NAME = "EVERY_SET_BYTES"
+# What the Blood kernel books beyond the others, read only where the Blood programs run (`engine/tools/programs.py`).
+KERNEL_BLOOD_NAME = "BLOOD_EXTRA_BYTES"
 # The switch in CONFORM_SOURCE that has a build make the table `every-set`, which EVERY_SET_BYTES books.
 EVERY_SET_SWITCH = "COMBINED_CONFIGS_SWEPT"
 
@@ -309,7 +311,7 @@ def read_constant_commit_times(root: Path = ROOT) -> dict[str, str]:
 
 
 def watched_constants() -> tuple[tuple[str, str], ...]:
-    """Return the `(source, name)` of every constant this module checks: each `UNITS` constant, then the kernel constants the kernel-build row's width and bound read (`DELTA_SLOT_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `SCRATCH_PEAK_BYTES`, `UNCAPPED_SCRATCH_PEAK_BYTES`, `RENDEZVOUS_FOLD_BYTES` and `EVERY_SET_BYTES`)."""
+    """Return the `(source, name)` of every constant this module checks: each `UNITS` constant, then the kernel constants the kernel-build row's width and bound read (`DELTA_SLOT_BYTES`, `DEFAULT_MEMO_BYTES`, `PARKED_FOLD_BYTES`, `FOLD_PREPARATION_BYTES`, `SCRATCH_PEAK_BYTES`, `UNCAPPED_SCRATCH_PEAK_BYTES`, `RENDEZVOUS_FOLD_BYTES`, `EVERY_SET_BYTES` and `BLOOD_EXTRA_BYTES`)."""
     pairs = [
         (unit.source, unit.constant)
         for unit in UNITS
@@ -325,6 +327,7 @@ def watched_constants() -> tuple[tuple[str, str], ...]:
         (KERNEL_SOURCE, KERNEL_UNCAPPED_NAME),
         (KERNEL_SOURCE, KERNEL_RENDEZVOUS_NAME),
         (KERNEL_SOURCE, KERNEL_EVERY_SET_NAME),
+        (KERNEL_SOURCE, KERNEL_BLOOD_NAME),
     )
 
 
@@ -658,6 +661,15 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
             if _every_set_asked(root / CONFORM_SOURCE)
             else 0
         )
+        extra = _int_constant(root / KERNEL_SOURCE, KERNEL_BLOOD_NAME) if programs.blood() else 0
+        table = (
+            f"; {KERNEL_EVERY_SET_NAME}, {format_gb(beside)} GB for the table every-set, is in each figure"
+            if beside
+            else ""
+        )
+        if extra:
+            table += f"; {KERNEL_BLOOD_NAME}, {format_gb(extra)} GB for the Blood kernel, is in each figure"
+        beside += extra
         memo += beside
         rendezvous = configs * held + beside
         wave = memo + configs * parked + (configs - 1) * delta + preparation
@@ -689,11 +701,6 @@ def _width_clause(unit: Unit, constant_bytes: int, *, total_bytes: int, cores: i
             f"it starts at most {count} of the heaviest deltas from scratch beside default, in whole tiers, booked at {format_gb(started(count))} GB"
             if count
             else "it starts no delta from scratch beside default"
-        )
-        table = (
-            f"; {KERNEL_EVERY_SET_NAME}, {format_gb(beside)} GB for the table every-set, is in each figure"
-            if beside
-            else ""
         )
         return f"the whole table build is watched here and divides nothing; its delta wave runs {runs}, which table_build_exec.table_build_threads then caps at the cores this process may run on; every width is booked at no less than default's own start, {format_gb(lone)} GB ({KERNEL_UNCAPPED_NAME}), and the rendezvous, {format_gb(rendezvous)} GB ({KERNEL_RENDEZVOUS_NAME} for each configuration, its parked product read in place through the exchange and its finish); with {KERNEL_SCRATCH_NAME} less a parked product in place of a delta's slot for each delta started from scratch beside default, and at least one {KERNEL_SCRATCH_NAME} for each of them together with {KERNEL_UNCAPPED_NAME} for default while a delta is left to read its memo, or one more {KERNEL_SCRATCH_NAME} once none is, {start}{table}"
     if unit.name == "replay-walk":
@@ -849,8 +856,11 @@ def render_rows(
 def _report(args: argparse.Namespace, constant_commit_times: Mapping[str, str] | None) -> int:
     """Read the journal, build the rows, print them, and return the exit code. It is separate from `main` so that `main` can catch any exception raised here, such as a renamed constant or a source file that does not parse, and exit 2: an uncaught exception exits 1, which callers read as an overrun."""
     host = None if args.host == "all" else args.host
-    pool_records = load_pool_records(args.journal)
+    pool_records = [record for record in load_pool_records(args.journal) if of_these_programs(record)]
     runs, steps_by_run, _ = load_journal(args.journal)
+    steps_by_run = {
+        run: [step for step in steps if of_these_programs(step)] for run, steps in steps_by_run.items()
+    }
     rows = build_rows(
         pool_records,
         steps_by_run,

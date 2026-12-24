@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from engine.tools import sweep_binary
+from engine.tools import blood_build, sweep_binary
 
 LAND_PROTOCOL = 2
 PROTOCOL_MODULES = (
@@ -39,7 +39,14 @@ STATUS_MODULES = (
     "review/snapshot_exec.py",
     "review/sweep_record.py",
 )
-STATUS_TOOL_MODULES = ("crate_build.py", "harfbuzz_source.py", "sweep_binary.py")
+STATUS_TOOL_MODULES = (
+    "blood_build.py",
+    "blood_harfbuzz.py",
+    "crate_build.py",
+    "harfbuzz_source.py",
+    "programs.py",
+    "sweep_binary.py",
+)
 # The modules the server answers its other routes from, under `review_dir`: the kerning view's routes and the block writer they write through. They take no part in the land, but a server running an older copy of one, or of a module one runs, would answer the app with it until the cycle restarted it, so the digest covers them and the trees they run (`served_paths`).
 SERVED_MODULES = ("kern_routes.py", "kern_writer.py")
 REPORT_NAME = "land-report.json"
@@ -101,6 +108,8 @@ def code_digest(review_dir: Path) -> str:
         except OSError:
             data = b""
         digest.update(f"{name}\t{hashlib.sha256(data).hexdigest()}\n".encode())
+    for line in blood_build.key_lines(review_dir.parent.parent):
+        digest.update(f"{line}\n".encode())
     return digest.hexdigest()
 
 

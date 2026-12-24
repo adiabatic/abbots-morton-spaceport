@@ -38,7 +38,7 @@ from pathlib import Path
 
 from engine.pipeline import build_lock, table
 from engine.review import snapshot_exec
-from engine.tools import cycle_paths, sweep_binary
+from engine.tools import cycle_paths, programs, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BUILD_DIR = REPO_ROOT / "engine" / "out" / "build"
@@ -414,6 +414,12 @@ def main(argv: list[str] | None = None) -> None:
         if args.command == "take":
             from engine.review import settled_build
 
+            blood = programs.refusal(
+                "the take",
+                "a snapshot's digest covers the tables' stamp, which every machine remakes with the Rust programs",
+            )
+            if blood is not None:
+                raise SnapshotError(blood)
             with reading(args.tables):
                 refusal = settled_build.refusal(args.tables)
                 if refusal is not None:

@@ -12,17 +12,19 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from engine.tools import crate_build
+from engine.tools import blood_build, crate_build, programs
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "spec-rs" / "Cargo.toml"
-BINARY = MANIFEST.parent / "target" / "release" / "ams-spec"
-LOCK_PATH = MANIFEST.parent / "target" / ".ams-spec-relink.lock"
+# Whether this module builds and runs the Blood program, settled as it loads with the two paths below, so they, the sources and the build never disagree.
+BLOOD = programs.blood()
+PACKAGE = "ams-spec"
+BINARY = blood_build.binary(PACKAGE, MANIFEST.parent / "target" / "release" / PACKAGE)
+LOCK_PATH = blood_build.relink_lock(PACKAGE, MANIFEST.parent / "target" / f".{PACKAGE}-relink.lock")
 # How long a build, the first run after it, or a load is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
 # The crate, which links none of the repository's others, and what the binary is built from, as paths under the repository root (`crate_build.build`).
-PACKAGE = "ams-spec"
 SOURCE_FILES = ("engine/spec-rs/Cargo.toml", "engine/spec-rs/Cargo.lock")
 SOURCE_TREES = ("engine/spec-rs/src",)
 
@@ -85,11 +87,15 @@ def _finish_first_exec_scan() -> None:
 
 
 def _source_paths() -> list[Path]:
+    if BLOOD:
+        return blood_build.source_paths(REPO_ROOT, PACKAGE)
     return crate_build.source_paths(REPO_ROOT, SOURCE_FILES, SOURCE_TREES)
 
 
 def sources_digest() -> str:
     """The digest of what the binary is built from: the crate's manifest, lock and sources."""
+    if BLOOD:
+        return blood_build.sources_digest(REPO_ROOT, PACKAGE)
     return crate_build.digest(REPO_ROOT, _source_paths())
 
 
@@ -97,7 +103,7 @@ def cargo_build(*, capture: bool = True) -> None:
     """Build the binary in release mode (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs."""
     try:
         with _RelinkLock(fcntl.LOCK_EX):
-            finished = crate_build.build(
+            finished = blood_build.builder(BLOOD)(
                 manifest=MANIFEST,
                 binary=BINARY,
                 record=crate_build.record_path(BINARY),
@@ -109,7 +115,12 @@ def cargo_build(*, capture: bool = True) -> None:
                 capture=capture,
                 timeout=TIMEOUT,
             )
-    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
+    except (
+        blood_build.BloodError,
+        crate_build.SourcesMovedError,
+        crate_build.NoBinaryError,
+        PermissionError,
+    ) as error:
         raise SpecBuildError(f"the spec binary did not build: {error}") from None
     except FileNotFoundError:
         raise SpecBuildError(
@@ -117,14 +128,18 @@ def cargo_build(*, capture: bool = True) -> None:
         ) from None
     except subprocess.TimeoutExpired as error:
         raise SpecBuildError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
+            f"{programs.compiler(BLOOD)} gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
-            raise SpecBuildError(f"the spec binary did not build (cargo exited {finished.returncode})")
+            raise SpecBuildError(
+                f"the spec binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode})"
+            )
         errors = finished.stderr.decode(errors="replace").strip().split("\n")
         tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise SpecBuildError(f"the spec binary did not build (cargo exited {finished.returncode}):\n{tail}")
+        raise SpecBuildError(
+            f"the spec binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode}):\n{tail}"
+        )
 
 
 def ensure_built() -> None:

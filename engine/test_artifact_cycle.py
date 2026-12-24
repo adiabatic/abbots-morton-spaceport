@@ -27,7 +27,7 @@ from engine.pipeline import build_lock
 from engine.review import landing
 from engine.tools import artifact_cycle as ac
 from engine.tools import calibrate_budgets as cb
-from engine.tools import console
+from engine.tools import blood_build, console
 from engine.tools import crate_build, cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
@@ -3654,6 +3654,7 @@ def test_every_run_build_label_is_stamped_the_toolchain_kern_or_gate_side(tmp_pa
     stamped |= {
         line.split("\t", 1)[0] for line in fingerprint.path_lines(root, fingerprint.table_code_paths(root))
     }
+    stamped |= {line.split("\t", 1)[0] for line in blood_build.key_lines(root)}
     labels = [line.split("\t", 1)[0] for line in ac.run_build_skip_lines(root)]
     assert [
         label

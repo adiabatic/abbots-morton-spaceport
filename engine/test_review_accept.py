@@ -358,6 +358,7 @@ def _unsettle(green_build, how: str) -> None:
         lines[f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}"] = "k2"
 
 
+@pytest.mark.usefixtures("rust_programs")
 @pytest.mark.parametrize("how", UNSETTLED)
 def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo, green_build, capsys, how):
     """The tables' stamp is the sources' in each case, over a font that may be another build's."""
@@ -402,6 +403,7 @@ def test_a_retake_checks_the_build_while_no_run_can_write_it(repo, green_build, 
     assert writable == checks | ({"pass_lock": True} if apply else {})
 
 
+@pytest.mark.usefixtures("rust_programs")
 @pytest.mark.parametrize("by_hand", [False, True])
 def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build, monkeypatch, by_hand):
     tables = green_build[0]
@@ -1176,6 +1178,9 @@ binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
 """
 
 
+@pytest.mark.skipif(
+    sweep_binary.BLOOD, reason="the modules name the Blood programs, and a remake runs without them"
+)
 def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_cargo_builds_it(
     monkeypatch, tmp_path
 ):

@@ -34,6 +34,7 @@ fn FeaParser.table_block(mut p: FeaParser, opened: FeaTag) {
 
 /// Whether the entries of this table's blocks are read.
 fn fea_table_known(tag: u32) -> bool {
+    if tag == ot_tag("GDEF") { return true }
     for known in FEA_FOREIGN {
         if ot_tag(known) == tag { return true }
     }
@@ -56,6 +57,7 @@ fn FeaParser.unknown_table(mut p: FeaParser, named: str) {
 
 fn FeaParser.table_entry(mut p: FeaParser, table: str) {
     match table {
+        "GDEF" => p.gdef_entry(),
         "head" => p.head_entry(),
         "hhea" => p.metric_entry(FEA_HHEA_WORDS, false),
         "vhea" => p.metric_entry(FEA_VHEA_WORDS, true),
@@ -268,7 +270,7 @@ fn FeaParser.axis_field(mut p: FeaParser, recovery: FeaSet) -> bool {
 
 // Checking.
 
-/// Checks a `table` block, and says what is wrong in the tree's diagnostics.
+/// Checks a `table` block other than `GDEF`, and says what is wrong in the tree's diagnostics.
 pub fn fea_check_table(mut tree: FeaTree, node: u32) {
     let tag = tree.find(node, FK_TAG)
     let named = tree.text_of(tag).to_owned()

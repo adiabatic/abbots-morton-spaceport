@@ -40,7 +40,7 @@ import yaml
 
 from engine.pipeline import spec_load
 from engine.pipeline.font_sources import font_data_paths, registry_path
-from engine.tools import harfbuzz_source
+from engine.tools import blood_build, harfbuzz_source
 from engine.tools.lock_digest import lock_digest  # re-exported: callers read `fingerprint.lock_digest`
 
 FORMAT = "ams-inputs-fingerprint/2"
@@ -241,7 +241,13 @@ def harfbuzz_pin_line(repo_root: Path) -> str:
 def review_code_lines(repo_root: Path) -> list[str]:
     """Return the sorted lines the `review_code` component hashes: `path_lines` over `review_code_paths`, each code file projected by `code_file_digest` as every component's is, and `harfbuzz_pin_line`."""
     root = Path(repo_root)
-    return sorted([*path_lines(root, review_code_paths(root)), harfbuzz_pin_line(root)])
+    return sorted(
+        [
+            *path_lines(root, review_code_paths(root)),
+            harfbuzz_pin_line(root),
+            *blood_build.key_lines(root),
+        ]
+    )
 
 
 def review_code_value(repo_root: Path) -> str:
@@ -329,6 +335,11 @@ def digest_lines(lines: Iterable[str]) -> str:
 
 def hash_paths(repo_root: Path, paths: list[Path]) -> str:
     return digest_lines(path_lines(repo_root, paths))
+
+
+def hash_code(repo_root: Path, paths: list[Path]) -> str:
+    """`hash_paths` over code that the programs' sources are part of: while the Blood programs run, the lines that name them follow (`blood_build.key_lines`), so the value is never the one the Rust programs give."""
+    return digest_lines([*path_lines(repo_root, paths), *blood_build.key_lines(repo_root)])
 
 
 FONT_VERSION_TABLES = frozenset({"head", "name"})
@@ -728,7 +739,7 @@ def tables_value(repo_root: Path) -> str:
     root = Path(repo_root)
     lines = (
         f"table_data\t{data_value(root)}",
-        f"pipeline_code\t{hash_paths(root, table_code_paths(root))}",
+        f"pipeline_code\t{hash_code(root, table_code_paths(root))}",
     )
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
@@ -738,7 +749,7 @@ def stage_a(repo_root: Path) -> dict:
     root = Path(repo_root)
     values = {
         "data": data_value(root),
-        "pipeline_code": hash_paths(root, pipeline_code_paths(root)),
+        "pipeline_code": hash_code(root, pipeline_code_paths(root)),
     }
     alphabet = spec_load.alphabet_token()
     if alphabet is not None:

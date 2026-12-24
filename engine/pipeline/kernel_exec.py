@@ -58,14 +58,16 @@ from engine.pipeline.model import (
     kern_glyph_cell,
 )
 from engine.pipeline.table import DecisionTable, JoinTable
-from engine.tools import crate_build, memory_budget
+from engine.tools import blood_build, crate_build, memory_budget, programs
 from engine.tools.peak_rss import ReapedPeaks, format_gb, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BINARY = REPO_ROOT / "engine" / "kernel-rs" / "target" / "release" / "ams-kernel"
+# Whether this module builds and runs the Blood program, settled as it loads with the two paths below, so they, the sources and the build never disagree.
+BLOOD = programs.blood()
+PACKAGE = "ams-kernel"
+BINARY = blood_build.binary(PACKAGE, REPO_ROOT / "engine" / "kernel-rs" / "target" / "release" / PACKAGE)
 MANIFEST = REPO_ROOT / "engine" / "kernel-rs" / "Cargo.toml"
 # The crate, which links none of the repository's others, and what the binary is built from, as paths under the repository root (`crate_build.build`).
-PACKAGE = "ams-kernel"
 SOURCE_FILES = ("engine/kernel-rs/Cargo.toml", "engine/kernel-rs/Cargo.lock")
 SOURCE_TREES = ("engine/kernel-rs/src",)
 # What `build_table_files` and `replay_strings` add to the environment of the `build-tables` and `replay-strings` processes they spawn on macOS (`_allocator_environment`), the pipeline's two kernel verbs whose memos grow through doublings into tables of gigabytes. The string replay and each deep replay unit (`engine/tools/deep_replay.py`) run through `replay_strings`. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the fixpoint's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables and a walk's counts are the same either way. Every table-build term below, DELTA_SLOT_BYTES through TABLE_BUILD_PEAK_BYTES, is measured with it set (SCRATCH_PEAK_BYTES's comment has the readings without it), and so are REPLAY_PEAK_BYTES and `deep_replay.DEEP_REPLAY_PEAK_BYTES`.
@@ -92,6 +94,8 @@ REPLAY_PEAK_BYTES = 400_000_000
 
 # What the table `every-set` adds to a build that makes it (`every_set.ASKED`), at any width: its enumeration, its fold and its replay, on a thread of its own in no worker slot, from before the first configuration starts to after the last one is written (`fanout::run_tables` in the crate). It is enumerated over its own derived alphabet with no memo shared, and takes no part in the exchange, so nothing it holds is in another term. The value is the resident peak of the table built alone over the full alphabet, and no build that makes it beside the configurations has a reading: the first one's `[t] kernel_build_tables` line (`rss_gb=`, `footprint_gb=`) less the other terms' share gives the value to set here. It is a part of TABLE_BUILD_PEAK_BYTES, since a build of the whole settlement set asks for the table, and engine/test_memory_budget.py checks that the two agree.
 EVERY_SET_BYTES = 2_300_000_000
+# What a table build by the Blood kernel (`engine/kernel-blood`, which `AMS_PROGRAMS=blood` runs) books beyond the terms above, at any width: they are measured on the Rust kernel, and in a narrow build the Blood one's resident peak passes what they come to. The value is the most by which the higher of a build's resident and footprint peaks passed its booking without this term, over the widths from one to the configuration count, rounded up to the tenth of a GB; `engine/tools/memory_series.py` with `--kernel-threads` takes a reading, and it builds no table `every-set`, so EVERY_SET_BYTES comes off the booking it is held against. The narrowest build sets it: 5.66 GB one wide where the other terms book 4.3 GB, and 6.18 GB two wide where they book 5.7 GB, each the resident line, with footprints of 5.04 GB and 5.09 GB, on an 18-core 48 GiB Mac with `BLOOD_THREADS` unset. From three wide up the peak lies inside the other terms, so the term is slack there, and the 48 GiB machines keep their whole wave with it.
+BLOOD_EXTRA_BYTES = 1_400_000_000
 
 
 def every_set_bytes(configs: int) -> int:
@@ -99,9 +103,14 @@ def every_set_bytes(configs: int) -> int:
     return EVERY_SET_BYTES if every_set.asked(conform.SETTLEMENT_CONFIGS[:configs]) else 0
 
 
+def blood_extra_bytes() -> int:
+    """What a table build books at any width beyond the Rust kernel's terms: `BLOOD_EXTRA_BYTES` while this module runs the Blood kernel, and nothing otherwise."""
+    return BLOOD_EXTRA_BYTES if BLOOD else 0
+
+
 def beside_the_slots_bytes(configs: int) -> int:
-    """What a table build of `configs` configurations books beside its worker slots, at any width: `default`'s memo snapshot, a parked fold product for each configuration, and the table `every-set` when the build makes it (`every_set_bytes`). `table_build_booking_bytes` and the divisions of `kernel_threads_default` and `describe_kernel_threads` all take it from here."""
-    return DEFAULT_MEMO_BYTES + configs * PARKED_FOLD_BYTES + every_set_bytes(configs)
+    """What a table build of `configs` configurations books beside its worker slots, at any width: `default`'s memo snapshot, a parked fold product for each configuration, the table `every-set` when the build makes it (`every_set_bytes`), and what the Blood kernel holds beyond the Rust one when it is the one that runs (`blood_extra_bytes`). `table_build_booking_bytes` and the divisions of `kernel_threads_default` and `describe_kernel_threads` all take it from here."""
+    return DEFAULT_MEMO_BYTES + configs * PARKED_FOLD_BYTES + every_set_bytes(configs) + blood_extra_bytes()
 
 
 def table_build_booking_bytes(
@@ -113,10 +122,10 @@ def table_build_booking_bytes(
 ) -> int:
     """The memory a table build of `configs` configurations at `width` worker slots is booked at, which `kernel_threads_default` fits to the machine and `TABLE_BUILD_PEAK_BYTES` states at the configuration count. Every build books `DEFAULT_MEMO_BYTES` for `default`'s memo snapshot and the caches its readers keep of it, and `PARKED_FOLD_BYTES` for each configuration, whose prepared fold product waits parked and compact from the end of its preparation until every configuration has parked. A build that shares `default`'s memo books `DELTA_SLOT_BYTES` for each delta in flight, at most `configs - 1`, and above that delta count `FOLD_PREPARATION_BYTES` for the slot that runs only `default`'s fold preparation; a slot beyond the configuration count holds nothing. Both slot terms count only what a slot holds beyond its own configuration's parked product. With `scratch_beside_default`, capped as the crate caps it at the delta count and one less than `width`, that many of the deltas enumerate from scratch beside `default` instead (`fanout::run_configs_tables`), and each books `SCRATCH_PEAK_BYTES` less its parked product in place of a delta's slot. A build that shares `default`'s memo starts with `default`'s own enumeration, alone or beside those deltas, and holds its live engine and theirs at their from-scratch peaks together before any delta's slot opens, which the wave's terms do not cover, so its booking is no less than that start. The start books one `SCRATCH_PEAK_BYTES` for each of them and, for `default`, `UNCAPPED_SCRATCH_PEAK_BYTES` while fewer of them start from scratch than there are deltas, since `default` then keeps every window its trace memo settles for the deltas that read it, or one more `SCRATCH_PEAK_BYTES` once every delta starts from scratch, or the build has none, and `default`'s trace memo is held to its ceiling like theirs. With `from_scratch`, for a build in which every configuration enumerates from scratch (a set without `default`, or `default_memo_sharing=False`), each slot up to the configuration count books `SCRATCH_PEAK_BYTES` less its parked product instead, and `scratch_beside_default` adds nothing, because such a build has no `default` to start beside.
 
-    Once every configuration has parked, which is after the last delta has enumerated, the exchange and each configuration's finish read the parked products in place, whatever the width. So every build is booked at no less than that rendezvous, `RENDEZVOUS_FOLD_BYTES` for each configuration, and its booking is the highest of the rendezvous, the start and the wave, each with what the table `every-set` holds beside it in a build that makes it (`every_set_bytes`), or of the rendezvous and the wave for a build in which every configuration enumerates from scratch; the start and the rendezvous keep a narrow width, a stated `AMS_KERNEL_THREADS` among them, from booking below what every width holds.
+    Once every configuration has parked, which is after the last delta has enumerated, the exchange and each configuration's finish read the parked products in place, whatever the width. So every build is booked at no less than that rendezvous, `RENDEZVOUS_FOLD_BYTES` for each configuration, and its booking is the highest of the rendezvous, the start and the wave, each with what the table `every-set` adds beside it in a build that makes it (`every_set_bytes`) and what the Blood kernel adds in every build of its own (`blood_extra_bytes`), or of the rendezvous and the wave for a build in which every configuration enumerates from scratch; the start and the rendezvous keep a narrow width, a stated `AMS_KERNEL_THREADS` among them, from booking below what every width holds.
     """
     fixed = beside_the_slots_bytes(configs)
-    beside = every_set_bytes(configs)
+    beside = every_set_bytes(configs) + blood_extra_bytes()
     rendezvous = configs * RENDEZVOUS_FOLD_BYTES + beside
     if from_scratch:
         return max(fixed + min(width, configs) * (SCRATCH_PEAK_BYTES - PARKED_FOLD_BYTES), rendezvous)
@@ -135,7 +144,7 @@ def table_build_booking_bytes(
 def kernel_threads_default(
     *, configs: int, total_bytes: int | None = None, from_scratch: bool = False
 ) -> int:
-    """The number of table-build worker slots this machine has memory for, for a build of `configs` configurations: the widest width up to `configs` whose `table_build_booking_bytes` fits the machine's memory, less the reserve `memory_budget` states, floored at one. `AMS_KERNEL_THREADS` overrides the arithmetic whenever it is set. Each slot runs one delta configuration, and `default`'s fold preparation takes one of them when the wave starts. So the width is `configs` when the whole wave fits, with `default`'s preparation in a slot of its own; otherwise it is `memory_budget.how_many_fit` over `DELTA_SLOT_BYTES`, with `DEFAULT_MEMO_BYTES`, a `PARKED_FOLD_BYTES` per configuration and what `every-set` books (`beside_the_slots_bytes`) taken off first, capped at the delta count, where the preparation's slot passes to a delta once the preparation ends. `from_scratch` is for a build in which every configuration enumerates from scratch (a set without `default`, which `table_build_exec.table_build_threads` passes it for, or `default_memo_sharing=False`): its divisor is `SCRATCH_PEAK_BYTES` less `PARKED_FOLD_BYTES`, capped at `configs`. A stated `AMS_KERNEL_THREADS` below the configuration count still starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, and still parks every configuration's product, so a width of one does not bound the peak near one delta. That start (`UNCAPPED_SCRATCH_PEAK_BYTES`) and the rendezvous (`RENDEZVOUS_FOLD_BYTES` for each configuration) are the same at every width, so a machine whose memory they do not fit fits no width's booking, and the division still gives that machine the widest width whose wave fits below the configuration count, since a narrower one holds the same start and rendezvous.
+    """The number of table-build worker slots this machine has memory for, for a build of `configs` configurations: the widest width up to `configs` whose `table_build_booking_bytes` fits the machine's memory, less the reserve `memory_budget` states, floored at one. `AMS_KERNEL_THREADS` overrides the arithmetic whenever it is set. Each slot runs one delta configuration, and `default`'s fold preparation takes one of them when the wave starts. So the width is `configs` when the whole wave fits, with `default`'s preparation in a slot of its own; otherwise it is `memory_budget.how_many_fit` over `DELTA_SLOT_BYTES`, with `DEFAULT_MEMO_BYTES`, a `PARKED_FOLD_BYTES` per configuration, what `every-set` books and what the Blood kernel adds (`beside_the_slots_bytes`) taken off first, capped at the delta count, where the preparation's slot passes to a delta once the preparation ends. `from_scratch` is for a build in which every configuration enumerates from scratch (a set without `default`, which `table_build_exec.table_build_threads` passes it for, or `default_memo_sharing=False`): its divisor is `SCRATCH_PEAK_BYTES` less `PARKED_FOLD_BYTES`, capped at `configs`. A stated `AMS_KERNEL_THREADS` below the configuration count still starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, and still parks every configuration's product, so a width of one does not bound the peak near one delta. That start (`UNCAPPED_SCRATCH_PEAK_BYTES`) and the rendezvous (`RENDEZVOUS_FOLD_BYTES` for each configuration) are the same at every width, so a machine whose memory they do not fit fits no width's booking, and the division still gives that machine the widest width whose wave fits below the configuration count, since a narrower one holds the same start and rendezvous.
 
     A stated width is floored at one and not capped here, because the configuration count and the usable cores are not memory facts. `table_build_exec.table_build_threads` and the cycle's `artifact_cycle.kernel_threads_budget` apply those caps, since this module names no configuration. A value that is not a bare count (a typo, a `GB` suffix, an empty variable) raises instead of falling back to the arithmetic. `AMS_TOTAL_MEMORY_BYTES` ignores such a value, because it only reproduces another machine. This variable is what someone sets to keep a build out of swap, and a width they did not ask for defeats that. `total_bytes` is a keyword so a test can compute the width for an invented machine. The alternative, `importlib.reload`, re-runs module scope, resets `_BUILT` and deletes the live `_SPEC_DUMPS` directories under a caller still holding a `spec_path`. `configs` comes from the caller for the same reason, so no width is computed at import.
 
@@ -226,7 +235,7 @@ BUILD_TABLES_GROWTH = 6
 # What one text costs the replay at MEASURED_SYMBOLS: the slowest of five walks over every text at maximum length 5, one configuration each, run at once in one `replay-strings` process at a memo ceiling of 7,340,032 windows on the 18-core M5 Pro 48 GiB MacBook Pro, 71,270,177 texts in 542.3 s (#495). The build's own replay at maximum length 4 costs less a text: 11.3 s for 2,141,490 texts at most, in REPLAY_PEAK_BYTES's wide run with ·He in the alphabet.
 REPLAY_TEXT_SECONDS = 542.3 / 71_270_177
 # On macOS, where cargo copies the binary into target/release instead of hard-linking it, every `cargo build` replaces it there (it removes the file, then copies the new one in) even when nothing recompiled. So a build in one process can make another process's exec miss the file for an instant, and can end the first-exec scan of the file it removes: syspolicyd holds a new file's first run until its scan ends, and a scan that finds the path gone ends in a Gatekeeper termination of every process waiting on it, each an exit of -9 with empty stderr. This lock orders them: a build holds it exclusively for the whole `cargo build` and the new binary's first run (`_finish_first_exec_scan`), so no scan is in flight when the next build starts, and an invocation holds it shared for the spawn only, never for the run. `cargo_build` is how every build in the repository takes it, `make kernel-build` included; a `cargo build` typed by hand takes no lock.
-LOCK_PATH = MANIFEST.parent / "target" / ".ams-kernel-relink.lock"
+LOCK_PATH = blood_build.relink_lock(PACKAGE, MANIFEST.parent / "target" / f".{PACKAGE}-relink.lock")
 # How many lines of a failed build's stderr the exception includes: cargo reports the error in its last few lines, after the full compilation log.
 BUILD_TAIL_LINES = 20
 # On by default: the third join-count term is scored by the follower's simulated transition instead of junction-bearing candidacy. `AMS_SIMULATED_PROSPECT=0` turns it off for a comparison run. It is read at call time, so a test may monkeypatch it; a caller that wants one named mode set regardless passes `SettlementModes`.
@@ -289,11 +298,15 @@ class KernelRunError(RuntimeError):
 
 
 def _source_paths() -> list[Path]:
+    if BLOOD:
+        return blood_build.source_paths(REPO_ROOT, PACKAGE)
     return crate_build.source_paths(REPO_ROOT, SOURCE_FILES, SOURCE_TREES)
 
 
 def sources_digest() -> str:
     """The digest of what the binary is built from: the crate's manifest, lock and sources."""
+    if BLOOD:
+        return blood_build.sources_digest(REPO_ROOT, PACKAGE)
     return crate_build.digest(REPO_ROOT, _source_paths())
 
 
@@ -311,7 +324,7 @@ def cargo_build(*, capture: bool = True) -> None:
     """Build the kernel in release mode (`crate_build.build`), holding the binary relink lock exclusively through the build and the new binary's first run. Checking that the binary exists is not enough, because a stale binary sits at the same path as a fresh one; building makes sure the sources on disk are what runs. A warm build takes a fraction of a second; `ensure_built` runs it once per process. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it."""
     try:
         with _relink_lock(fcntl.LOCK_EX):
-            finished = crate_build.build(
+            finished = blood_build.builder(BLOOD)(
                 manifest=MANIFEST,
                 binary=BINARY,
                 record=crate_build.record_path(BINARY),
@@ -324,7 +337,12 @@ def cargo_build(*, capture: bool = True) -> None:
                 timeout=TIMEOUT,
                 code=code_digest,
             )
-    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
+    except (
+        blood_build.BloodError,
+        crate_build.SourcesMovedError,
+        crate_build.NoBinaryError,
+        PermissionError,
+    ) as error:
         raise KernelBuildError(f"the kernel did not build: {error}") from None
     except FileNotFoundError:
         raise KernelBuildError(
@@ -332,14 +350,18 @@ def cargo_build(*, capture: bool = True) -> None:
         ) from None
     except subprocess.TimeoutExpired as error:
         raise KernelBuildError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
+            f"{programs.compiler(BLOOD)} gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
-            raise KernelBuildError(f"the kernel did not build (cargo exited {finished.returncode})")
+            raise KernelBuildError(
+                f"the kernel did not build ({programs.compiler(BLOOD)} exited {finished.returncode})"
+            )
         errors = finished.stderr.decode(errors="replace").strip().split("\n")
         tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise KernelBuildError(f"the kernel did not build (cargo exited {finished.returncode}):\n{tail}")
+        raise KernelBuildError(
+            f"the kernel did not build ({programs.compiler(BLOOD)} exited {finished.returncode}):\n{tail}"
+        )
 
 
 def _finish_first_exec_scan() -> None:

@@ -10,6 +10,18 @@ make all
 
 `make serve` serves `site/` on `http://localhost:7293/` and reloads the open pages when a font changes.
 
+### Running the Blood programs
+
+The spec loader, the kernel, the sweep binary and the build binary each exist twice: as a Rust crate (`engine/*-rs`), which the tools run by default, and as a Blood package (`engine/*-blood`) that takes the same command line and writes the same files. Set `AMS_PROGRAMS=blood` in front of any command to have it, and everything it starts, build and run the packages:
+
+```bash
+AMS_PROGRAMS=blood uv run python -m engine.pipeline.run_build
+AMS_PROGRAMS=blood make test-engine
+make blood-compare
+```
+
+This needs the Blood version that `engine/package.lock` pins, on the PATH or in `~/.blood/bin`. Before the first build, and after a change to that file, run `blood pkg fetch` in `engine/spec-blood` to download the package it pins. The programs are built into `engine/blood-target/` when their sources change, by `make kernel-build`, `make sweep-build` and the like too. A compile takes few workers unless `BLOOD_JOBS` and `BLOOD_THREADS` say how many; leave `BLOOD_THREADS` unset otherwise, since the programs read it too and run on that many threads. After an edit to `postscript_glyph_names.yaml`, copy its text into `engine/sweep-blood/glyph_names.blood`; until then the build stops with a line that says so. Nothing made with one language counts as current for the other, so the first command after a switch rebuilds the Senior under `engine/out/build/` and runs its gates again, and `make test` refuses the other language's Senior. The accept (`make review-accept ARGS=--apply`), a snapshot taken by hand, the draft release and the fault kit refuse to run with the setting on. `make memory-series`, `make conform-deep` and `make replay-deep` keep a record for each language, and `make cycle-timings` and `make job-costs` read the runs of the one they are run with. `make blood-compare` makes a whole build with each language in `tmp/blood-compare/`, one after the other, each with the time and memory of any whole build, and names every file that differs, without touching the current build. The module docstring of `engine/tools/programs.py` gives the rules.
+
 ## Where the letters live
 
 - Each Quikscript letter and ligature is a rune file under `glyph_data/runes/`, whose grammar is `engine/schema/rune.schema.json`: its ductus, its stances with their bitmaps and join surfaces, its policy records and its kerning.

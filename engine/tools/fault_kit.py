@@ -53,7 +53,7 @@ import yaml
 from engine.pipeline.spec_load import RUNES_ENV
 from engine.review import store_lock
 from engine.review.landing import clone_tree
-from engine.tools import write_meter
+from engine.tools import programs, write_meter
 from engine.tools.artifact_cycle import GLYPH_CHAIN_CRATE_FILES, CycleStopped, stop_signals
 from engine.tools.closure_record import KERNEL_MANIFEST, KERNEL_PREFIX
 from engine.tools.contracts_closure import ImportGraph
@@ -1518,6 +1518,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
     except (ManifestError, OSError) as error:
         print(f"fault kit: {error}", file=sys.stderr)
+        return 2
+    refusal = programs.refusal("the fault kit", "its rows patch the Rust crates")
+    if refusal is not None:
+        print(refusal, file=sys.stderr)
         return 2
     with stop_signals():
         try:

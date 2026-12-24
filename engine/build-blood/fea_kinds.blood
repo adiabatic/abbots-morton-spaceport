@@ -206,6 +206,10 @@ pub const FK_STAT_DESIGN_AXIS_NODE: u16 = 200
 pub const FK_STAT_AXIS_VALUE_NODE: u16 = 201
 pub const FK_STAT_LOCATION_NODE: u16 = 202
 pub const FK_STAT_FLAG_NODE: u16 = 203
+pub const FK_GDEF_CLASS_DEF_NODE: u16 = 204
+pub const FK_GDEF_CLASS_DEF_ENTRY_NODE: u16 = 205
+pub const FK_GDEF_ATTACH_NODE: u16 = 206
+pub const FK_GDEF_LIGATURE_CARET_NODE: u16 = 207
 
 /// The names of the kinds below 128 in messages, by number.
 priv const FEA_TOKEN_NAMES: [str; 126] = [
@@ -338,7 +342,7 @@ priv const FEA_TOKEN_NAMES: [str; 126] = [
 ]
 
 /// The names of the kinds from 128 in messages, by number.
-priv const FEA_NODE_NAMES: [str; 76] = [
+priv const FEA_NODE_NAMES: [str; 80] = [
     "FILE",
     "LigatureKw",
     "GlyphRange",
@@ -415,6 +419,10 @@ priv const FEA_NODE_NAMES: [str; 76] = [
     "StatAxisValueNode",
     "StatAxisValueLocationNode",
     "StatAxisValueFlagNode",
+    "GdefClassDefNode",
+    "GdefClassDefEntryNode",
+    "GdefAttachNode",
+    "GdefLigatureCaretNode",
 ]
 
 /// A kind's name in a message.

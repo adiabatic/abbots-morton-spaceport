@@ -58,7 +58,7 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
-from engine.tools import console
+from engine.tools import blood_build, console, programs
 from engine.tools.cycle_timings import record_pool
 from engine.tools.peak_rss import (
     peak_rss_self_bytes,
@@ -82,6 +82,7 @@ def memo_structure_stamp(spec: ResolvedSpec, root: Path = REPO_ROOT) -> str:
         "semantics\t" + "+".join(kernel_exec.enumeration_tokens()),
         f"structure\t{_classless_structure_digest(spec)}",
         "capabilities\t" + ",".join(spec_load.capability_features(spec)),
+        *blood_build.key_lines(root, kernel_exec.PACKAGE),
     ]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
@@ -175,7 +176,7 @@ def table_build_record(spec: ResolvedSpec, width: int, root: Path = REPO_ROOT) -
     """Return the `TableBuildRecord` of a build of `spec` at `width`. `run_request` takes the record before the run starts, so an edit made while the kernel runs cannot give `structure` or `code` a tree the build did not run."""
     return TableBuildRecord(
         structure=memo_structure_stamp(spec, root),
-        code=fingerprint.hash_paths(root, table_build_code_paths(root)),
+        code=fingerprint.hash_code(root, table_build_code_paths(root)),
         width=width,
         runes=len(spec.runes),
     )
@@ -233,7 +234,7 @@ def table_reuse_lines(
 
 def table_driver_digest(root: Path = REPO_ROOT) -> str:
     """The digest of the build crate's table driver (`table_driver_paths`)."""
-    return fingerprint.hash_paths(root, table_driver_paths(root))
+    return fingerprint.hash_code(root, table_driver_paths(root))
 
 
 @dataclass(frozen=True)
@@ -312,6 +313,7 @@ def locality_lines(spec: ResolvedSpec, root: Path = REPO_ROOT) -> list[str]:
 
     lines = [line for line in fingerprint.data_lines(root) if not line.startswith(RUNE_LABEL_PREFIX)]
     lines += fingerprint.path_lines(root, fingerprint.table_code_paths(root))
+    lines += blood_build.key_lines(root)
     lines.append("semantics\t" + "+".join(kernel_exec.enumeration_tokens()))
     lines.append(f"structure\t{spec_load.spec_structure_digest(spec)}")
     lines.append("capabilities\t" + ",".join(spec_load.capability_features(spec)))
@@ -362,6 +364,8 @@ def tables_inputs() -> str:
     alphabet = spec_load.alphabet_token()
     if alphabet is not None:
         inputs = f"{inputs}+{spec_load.ALPHABET_LABEL}={alphabet}"
+    if programs.blood():
+        inputs = f"{inputs}+{programs.LABEL}={programs.BLOOD}"
     return inputs
 
 

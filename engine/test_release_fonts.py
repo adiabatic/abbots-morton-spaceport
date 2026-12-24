@@ -22,6 +22,9 @@ from engine.tools import artifact_cycle as ac
 from engine.tools import build_fonts, release_fonts
 from engine.tools.release_fonts import Completed, FontFile
 
+# The suite tests what these commands do with the Rust programs, the only ones they run with (`engine/tools/programs.py`).
+pytestmark = pytest.mark.usefixtures("rust_programs")
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VERSION = "16.001"
 # The year the tests run the release in, which the root's metadata names as its `copyright_year`.

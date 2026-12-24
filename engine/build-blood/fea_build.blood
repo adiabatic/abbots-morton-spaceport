@@ -28,9 +28,26 @@ pub fn fea_tables(move c: FeaCompile) -> FeaTables {
     FeaTables { gdef, gsub, gpos, foreign }
 }
 
-/// The glyph classes the attachment lookups and the mark classes show, the mark attachment classes and the mark filtering sets.
+/// The glyph classes of the `GDEF` block, or without one those the attachment lookups and the mark classes show; the mark attachment classes and the mark filtering sets; and the attachment points and the ligature carets of the block.
 priv fn fea_gdef(c: FeaCompile) -> Option<OtGdef> {
     let count = c.lookups.sets.singles.len()
+    let gdef = OtGdef.new()
+    gdef.glyph_classes = if c.definitions.classes.is_empty() { fea_class_def(mut gdef.pool, fea_shown_classes(c, count)) } else { fea_class_def(mut gdef.pool, c.definitions.classes) }
+    c.definitions.put_points(mut gdef)
+    c.definitions.put_carets(mut gdef)
+    let attach_of: Vec<u16> = Vec.filled(count, 0)
+    for i in 0..c.attach_sets.len() {
+        for glyph in c.lookups.sets.of(c.attach_sets[i]) { attach_of[glyph.to_u64()] = ((i + 1) & 0xFFFF).to_u16() }
+    }
+    gdef.mark_attach_classes = fea_class_def(mut gdef.pool, attach_of)
+    for set in c.filter_sets { gdef.mark_sets.push(gdef.pool.add_coverage(c.lookups.sets.of(set))) }
+    gdef.has_mark_sets = !gdef.mark_sets.is_empty()
+    if gdef.glyph_classes == OT_NONE && gdef.attach_coverage == OT_NONE && gdef.caret_coverage == OT_NONE && gdef.mark_attach_classes == OT_NONE && !gdef.has_mark_sets { return .None }
+    .Some(gdef)
+}
+
+/// The class the attachment lookups and the mark classes show each of `count` glyphs to be of, 0 for none.
+priv fn fea_shown_classes(c: FeaCompile, count: u64) -> Vec<u16> {
     let class_of: Vec<u16> = Vec.filled(count, 0)
     for lookup in c.lookups.gpos {
         for subtable in lookup.subtables {
@@ -46,17 +63,7 @@ priv fn fea_gdef(c: FeaCompile) -> Option<OtGdef> {
     for member in c.members {
         for i in member.glyphs.start()..member.glyphs.end() { class_of[c.lists[i].to_u64()] = 3 }
     }
-    let gdef = OtGdef.new()
-    gdef.glyph_classes = fea_class_def(mut gdef.pool, class_of)
-    let attach_of: Vec<u16> = Vec.filled(count, 0)
-    for i in 0..c.attach_sets.len() {
-        for glyph in c.lookups.sets.of(c.attach_sets[i]) { attach_of[glyph.to_u64()] = ((i + 1) & 0xFFFF).to_u16() }
-    }
-    gdef.mark_attach_classes = fea_class_def(mut gdef.pool, attach_of)
-    for set in c.filter_sets { gdef.mark_sets.push(gdef.pool.add_coverage(c.lookups.sets.of(set))) }
-    gdef.has_mark_sets = !gdef.mark_sets.is_empty()
-    if gdef.glyph_classes == OT_NONE && gdef.mark_attach_classes == OT_NONE && !gdef.has_mark_sets { return .None }
-    .Some(gdef)
+    class_of
 }
 
 /// The ClassDef of the class of each glyph, or `OT_NONE` when every class is 0.

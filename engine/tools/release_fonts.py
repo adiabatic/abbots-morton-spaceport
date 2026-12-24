@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from engine.pipeline import build_exec, build_family, compile_exec, fingerprint, spec_exec, spec_load
-from engine.tools import build_fonts
+from engine.tools import build_fonts, programs
 from engine.tools.bump_version import (
     UNRELEASED,
     VERSION_FORM,
@@ -812,6 +812,11 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT, runner: Runn
         parser.error("--delete deletes only rehearsal drafts, so it needs --rehearse")
     if args.delete:
         return delete_rehearsals(args.apply, runner)
+    if args.apply:
+        refusal = programs.refusal("release_fonts", "a release carries the Rust programs' fonts")
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 1
     release = prepare(root, runner, rehearsal=args.rehearse)
     if args.rehearse:
         mode = (

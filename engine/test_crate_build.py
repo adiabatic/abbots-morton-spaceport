@@ -11,6 +11,9 @@ import pytest
 from engine.pipeline import build_exec, fingerprint, kernel_exec, spec_exec
 from engine.tools import crate_build, harfbuzz_source, sweep_binary
 
+# For a test of the modules' crates: while the Blood programs run, the modules build and spawn those, which engine/test_programs.py covers.
+crates_alone = pytest.mark.skipif(kernel_exec.BLOOD, reason="the modules build the Blood packages")
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # A modification time before any build here, as a file put back with its own time has.
 LONG_AGO = 1_600_000_000
@@ -299,6 +302,7 @@ def test_a_linked_crates_own_binary_beside_this_one_survives_the_build(checkout,
     ]
 
 
+@crates_alone
 @pytest.mark.parametrize("module", CRATE_MODULES, ids=lambda module: module.BINARY.name)
 def test_each_crates_module_forgets_what_cargo_holds_unless_the_binary_is_current(
     module, monkeypatch, tmp_path
@@ -334,6 +338,7 @@ def test_each_crates_module_forgets_what_cargo_holds_unless_the_binary_is_curren
     assert verbs == ["clean", "build", "build", "clean", "build"]
 
 
+@crates_alone
 @pytest.mark.parametrize("module", [kernel_exec, build_exec], ids=lambda module: module.BINARY.name)
 def test_an_edit_the_build_keys_leave_out_leaves_the_binary_usable_where_nothing_builds(
     module, monkeypatch, tmp_path
@@ -404,6 +409,7 @@ def test_a_target_that_cannot_be_written_fails_the_build_in_one_line(module, mon
         target.chmod(0o700)
 
 
+@crates_alone
 @pytest.mark.parametrize("module", CRATE_MODULES, ids=lambda module: module.BINARY.name)
 def test_a_crates_digest_reads_every_file_its_binary_is_compiled_from(module):
     """Cargo lists beside each binary the files the compile read (`<binary>.d`), a build script's inputs among them. Every one in the checkout is a file the crate's digest reads; `uv.lock` is in the sweep binary's by the HarfBuzz pin it names."""

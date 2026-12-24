@@ -115,6 +115,8 @@ priv fn kept_compile(request: str) -> (u8, Vec<u8>) needs { std.sys.Host, std.sy
 
 test "each kind of rule, class, flag, mark and language statement compiles to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("rules")? } }
 
+test "each form of a `GDEF` block compiles to the kept fonts, or is refused as the kept answers say" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("gdef")? } }
+
 test "generated feature texts that mix the kinds of rules compile to the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("texts")? } }
 
 test "layout tables past 64 KB split and pack into the kept fonts" { provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } { assert_compiles("large")? } }

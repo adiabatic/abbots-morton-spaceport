@@ -56,7 +56,7 @@ from engine.pipeline import fingerprint  # noqa: E402
 from engine.review import snapshot, snapshot_exec  # noqa: E402
 from engine.review.store_lock import LockBusy, holder  # noqa: E402
 from engine.review.verdict_store import AUTOSAVE_NAME, latest_by_unit, parse_autosave_payload  # noqa: E402
-from engine.tools import harfbuzz_source, store_guards, sweep_binary  # noqa: E402
+from engine.tools import harfbuzz_source, programs, store_guards, sweep_binary  # noqa: E402
 
 if TYPE_CHECKING:
     from engine.review.accept_sweep import Outcome
@@ -786,11 +786,11 @@ def export_tree(revision: str, target: Path, repo_root: Path = ROOT) -> None:
 
 
 def remake_environment(repo_root: Path = ROOT) -> dict[str, str]:
-    """The environment the remake's children run with: this one without the virtual environment `uv run` names for this checkout, so the tree's `uv run` makes its own, with `UV_PYTHON` at the version of the Python this process runs under, so the tree's environment is made with it, `UV_CACHE_DIR` at this checkout's uv cache unless it names one already, and `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET`."""
+    """The environment the remake's children run with: this one without the virtual environment `uv run` names for this checkout, so the tree's `uv run` makes its own, with `UV_PYTHON` at the version of the Python this process runs under, so the tree's environment is made with it, `UV_CACHE_DIR` at this checkout's uv cache unless it names one already, and `CARGO_TARGET_DIR` at `REMAKE_CARGO_TARGET`. `AMS_PROGRAMS` is left out, so a snapshot is remade with the Rust programs, which took it."""
     environment = {
         key: value
         for key, value in os.environ.items()
-        if key not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
+        if key not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", programs.ENV)
     }
     environment["UV_PYTHON"] = platform.python_version()
     environment.setdefault("UV_CACHE_DIR", str(Path(repo_root) / ".uv-cache"))
@@ -1064,6 +1064,14 @@ def main(argv: list[str] | None = None) -> int:
         help="the pointer to write (default: %(default)s)",
     )
     args = parser.parse_args(argv)
+    if args.apply:
+        refusal = programs.refusal(
+            "the accept",
+            "a snapshot's digest covers the tables' stamp, which every machine remakes with the Rust programs",
+        )
+        if refusal is not None:
+            print(f"ERROR: {refusal}. Nothing was written.")
+            return 1
     store = args.autosave.absolute()
     try:
         return run(

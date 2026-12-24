@@ -651,6 +651,7 @@ def test_a_spec_that_does_not_load_is_a_refusal_on_one_line(built, tmp_path, mon
     assert not (tmp_path / "home").exists()
 
 
+@pytest.mark.usefixtures("rust_programs")
 def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its_own_errors(
     built, tmp_path, monkeypatch
 ):

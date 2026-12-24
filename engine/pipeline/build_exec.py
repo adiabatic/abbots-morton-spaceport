@@ -20,18 +20,20 @@ from pathlib import Path
 from typing import IO
 
 from engine.pipeline import kernel_exec
-from engine.tools import crate_build
+from engine.tools import blood_build, crate_build, programs
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "build-rs" / "Cargo.toml"
-BINARY = MANIFEST.parent / "target" / "release" / "ams-build"
-LOCK_PATH = MANIFEST.parent / "target" / ".ams-build-relink.lock"
+# Whether this module builds and runs the Blood program, settled as it loads with the two paths below, so they, the sources and the build never disagree.
+BLOOD = programs.blood()
+PACKAGE = "ams-build"
+BINARY = blood_build.binary(PACKAGE, MANIFEST.parent / "target" / "release" / PACKAGE)
+LOCK_PATH = blood_build.relink_lock(PACKAGE, MANIFEST.parent / "target" / f".{PACKAGE}-relink.lock")
 # How long a build, the first run after it, or a run is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
 # The crate, the repository's crates it links, each with its directory, and what the binary is built from, as paths under the repository root (`crate_build.build`).
-PACKAGE = "ams-build"
 LINKED = {"ams-kernel": "engine/kernel-rs", "ams-spec": "engine/spec-rs"}
 SOURCE_FILES = (
     "engine/build-rs/Cargo.toml",
@@ -101,11 +103,15 @@ def _finish_first_exec_scan() -> None:
 
 
 def _source_paths() -> list[Path]:
+    if BLOOD:
+        return blood_build.source_paths(REPO_ROOT, PACKAGE)
     return crate_build.source_paths(REPO_ROOT, SOURCE_FILES, SOURCE_TREES)
 
 
 def sources_digest() -> str:
     """The digest of what the binary is built from: the manifest, lock and sources of the crate, and the manifests and sources of the kernel and spec crates it links."""
+    if BLOOD:
+        return blood_build.sources_digest(REPO_ROOT, PACKAGE)
     return crate_build.digest(REPO_ROOT, _source_paths())
 
 
@@ -132,11 +138,10 @@ def cargo_build(*, capture: bool = True) -> None:
     try:
         with _RelinkLock(fcntl.LOCK_EX):
             if capture and binary_stale():
-                sys.stderr.write(
-                    f"ams-build: compiling {MANIFEST.parent.relative_to(REPO_ROOT)} in release mode\n"
-                )
+                home = "engine/build-blood" if BLOOD else MANIFEST.parent.relative_to(REPO_ROOT)
+                sys.stderr.write(f"ams-build: compiling {home} in release mode\n")
                 sys.stderr.flush()
-            finished = crate_build.build(
+            finished = blood_build.builder(BLOOD)(
                 manifest=MANIFEST,
                 binary=BINARY,
                 record=crate_build.record_path(BINARY),
@@ -149,7 +154,12 @@ def cargo_build(*, capture: bool = True) -> None:
                 timeout=TIMEOUT,
                 code=code_digest,
             )
-    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
+    except (
+        blood_build.BloodError,
+        crate_build.SourcesMovedError,
+        crate_build.NoBinaryError,
+        PermissionError,
+    ) as error:
         raise CompileError(f"the build binary did not build: {error}") from None
     except FileNotFoundError:
         raise CompileError(
@@ -157,14 +167,18 @@ def cargo_build(*, capture: bool = True) -> None:
         ) from None
     except subprocess.TimeoutExpired as error:
         raise CompileError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
+            f"{programs.compiler(BLOOD)} gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
-            raise CompileError(f"the build binary did not build (cargo exited {finished.returncode})")
+            raise CompileError(
+                f"the build binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode})"
+            )
         errors = finished.stderr.decode(errors="replace").strip().split("\n")
         tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise CompileError(f"the build binary did not build (cargo exited {finished.returncode}):\n{tail}")
+        raise CompileError(
+            f"the build binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode}):\n{tail}"
+        )
 
 
 def ensure_built() -> None:

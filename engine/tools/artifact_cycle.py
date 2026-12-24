@@ -94,7 +94,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from engine.review import landing, shards, store_lock  # noqa: E402
-from engine.tools import console, cycle_paths  # noqa: E402
+from engine.tools import blood_build, console, cycle_paths  # noqa: E402
 from engine.tools import contracts_closure as contracts  # noqa: E402
 from engine.tools.green_record import (  # noqa: E402
     _digest_lines,
@@ -327,11 +327,13 @@ MAKE_TEST_EXEMPT_FILES = (
     "site/print.typ",
 )
 MAKE_TEST_EXEMPT_NAME_GLOBS = (("reference", "*.pdf"), ("reference", "*.png"), ("site", "*.svg"))
-# The files under engine/ the font suite runs to check the `data-expect` pins and the any-of and contextual regression checks, which `make_test_exempt` keeps in the closure: the names of the fonts it checks (engine/tools/suite_fonts.py); the module that runs and decodes the pin checker (engine/tools/pins_exec.py), the leaf that builds and spawns its binary (engine/tools/sweep_binary.py), the build it runs (engine/tools/crate_build.py) and the fetch of the HarfBuzz source the binary compiles (engine/tools/harfbuzz_source.py); and the sweep crate's manifest, lock and build script, beside its sources (`MAKE_TEST_ENGINE_TREES`). The HarfBuzz the lock pins is in the closure through uv.lock, which it holds as a file. The kernel crate the binary links is not in this list: an edit to it reaches the font suite only through the Senior it makes stale, which `make_test_font_lines` keys on. engine/test_artifact_cycle.py holds the Python modules to the root conftest's import closure.
+# The files under engine/ the font suite runs to check the `data-expect` pins and the any-of and contextual regression checks, which `make_test_exempt` keeps in the closure: the names of the fonts it checks (engine/tools/suite_fonts.py); the module that runs and decodes the pin checker (engine/tools/pins_exec.py), the leaf that builds and spawns its binary (engine/tools/sweep_binary.py), the build it runs (engine/tools/crate_build.py), the fetch of the HarfBuzz source the binary compiles (engine/tools/harfbuzz_source.py), and what builds the Blood programs (engine/tools/blood_build.py, engine/tools/blood_harfbuzz.py); and the sweep crate's manifest, lock and build script, beside its sources (`MAKE_TEST_ENGINE_TREES`). The HarfBuzz the lock pins is in the closure through uv.lock, which it holds as a file. The kernel crate the binary links is not in this list: an edit to it reaches the font suite only through the Senior it makes stale, which `make_test_font_lines` keys on. engine/test_artifact_cycle.py holds the Python modules to the root conftest's import closure.
 MAKE_TEST_ENGINE_FILES = (
     "engine/sweep-rs/Cargo.lock",
     "engine/sweep-rs/Cargo.toml",
     "engine/sweep-rs/build.rs",
+    "engine/tools/blood_build.py",
+    "engine/tools/blood_harfbuzz.py",
     "engine/tools/crate_build.py",
     "engine/tools/harfbuzz_source.py",
     "engine/tools/pins_exec.py",
@@ -459,6 +461,7 @@ def make_test_font_lines(root: Path = ROOT) -> list[str]:
     )
     lines += [f"family_code {line}" for line in fingerprint.path_lines(root, code_paths)]
     lines += [f"family_data {line}" for line in fingerprint.data_path_lines(root, data)]
+    lines += blood_build.key_lines(root)
     return lines
 
 
@@ -577,6 +580,7 @@ def run_build_skip_lines(root: Path = ROOT) -> list[str]:
     if modes:
         lines.append(f"{SETTLEMENT_MODES_LABEL}\t{' '.join(modes)}")
     lines += spec_load.alphabet_lines()
+    lines += blood_build.key_lines(root)
     return lines
 
 
@@ -791,6 +795,7 @@ def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
     lines = [f"class:{token}\tpresent" for token in classes]
     lines += fingerprint.path_lines(root, [root / rel for rel in (*COMPILE_CODE_FILES, *SWEEP_CODE_FILES)])
     lines.append(f"uharfbuzz\t{importlib.metadata.version('uharfbuzz')}")
+    lines += blood_build.key_lines(root)
     return lines
 
 
@@ -894,6 +899,7 @@ def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | N
         "semantics\t" + "+".join(kernel_exec.enumeration_tokens()),
         f"structure\t{spec_load.spec_structure_digest(spec)}",
         "capabilities\t" + ",".join(spec_load.capability_features(spec)),
+        *blood_build.key_lines(root, kernel_exec.PACKAGE),
     ]
     return _digest_lines(lines)
 
@@ -913,10 +919,10 @@ def deep_replay_moved(record: dict | None, runes: dict[str, str]) -> list[str]:
 
 def deep_replay_green_path(root: Path | None = None, *, shipped: bool = False) -> Path:
     """Return where a tree keeps the deep replay's record of the settlement configurations' own tables, or with `shipped` its record of the table `every-set`, which a build that ships it has (`every_set.asked`): `cycle_paths.DEEP_REPLAY_GREEN` or `cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN` for the live repo, and the same relative place under any other root, so a status for an invented tree never opens the live record. The root defaults at call time, so a test that re-roots the module re-roots this too."""
+    live = cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN if shipped else cycle_paths.DEEP_REPLAY_GREEN
     if root is None or Path(root).resolve() == ROOT.resolve():
-        return cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN if shipped else cycle_paths.DEEP_REPLAY_GREEN
-    name = "deep-replay-every-set-green.json" if shipped else "deep-replay-green.json"
-    return Path(root) / "engine" / "out" / name
+        return live
+    return Path(root) / "engine" / "out" / live.name
 
 
 def _deep_replay_command(max_length: int) -> str:
@@ -1061,6 +1067,9 @@ def contracts_closure(root: Path) -> tuple[str | None, dict[str, str] | None]:
     if files is None:
         return None, None
     labels = {rel: _closure_digest(root, rel) for rel in files}
+    for line in blood_build.key_lines(root):
+        label, digest = line.split("\t", 1)
+        labels[label] = digest
     return _digest_lines([f"{label}\t{digest}" for label, digest in labels.items()]), labels
 
 

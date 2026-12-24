@@ -16,17 +16,19 @@ import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from engine.tools import crate_build, harfbuzz_source
+from engine.tools import blood_build, crate_build, harfbuzz_source, programs
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "engine" / "sweep-rs" / "Cargo.toml"
-BINARY = MANIFEST.parent / "target" / "release" / "ams-sweep"
-LOCK_PATH = MANIFEST.parent / "target" / ".ams-sweep-relink.lock"
+# Whether this module builds and runs the Blood program, settled as it loads with the two paths below, so they, the sources and the build never disagree.
+BLOOD = programs.blood()
+PACKAGE = "ams-sweep"
+BINARY = blood_build.binary(PACKAGE, MANIFEST.parent / "target" / "release" / PACKAGE)
+LOCK_PATH = blood_build.relink_lock(PACKAGE, MANIFEST.parent / "target" / f".{PACKAGE}-relink.lock")
 # How long a build, the first run after it, or a `run` call is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
 TIMEOUT = 1800
 BUILD_TAIL_LINES = 20
 # The crate, and the repository's crates it links, each with its directory under the repository root (`crate_build.build`).
-PACKAGE = "ams-sweep"
 LINKED = {"ams-kernel": "engine/kernel-rs"}
 # What the binary is built from, as paths under the repository root, which `sources_digest` hashes beside the HarfBuzz pin `uv.lock` names: the crate's manifest, lock, build script and sources, the kernel crate's manifest and sources, which it links by path, and the glyph-name map its pin grammar embeds (`engine/sweep-rs/src/expect.rs`).
 SOURCE_FILES = (
@@ -93,6 +95,8 @@ class _RelinkLock:
 def sources_digest(root: Path | None = None) -> str:
     """The digest of what the binary is built from under `root`, the repository root by default: each path of `SOURCE_FILES` and each file under `SOURCE_TREES` with its content's sha256, a missing one as `-`, and the HarfBuzz pin `uv.lock` names (`harfbuzz_source.locked_pin`), whose version and hash the build script reads."""
     root = REPO_ROOT if root is None else root
+    if BLOOD:
+        return blood_build.sources_digest(root, PACKAGE)
     try:
         pin = harfbuzz_source.locked_pin(root / "uv.lock")
         harfbuzz = f"harfbuzz\t{pin.version}\t{pin.sha256}"
@@ -101,6 +105,13 @@ def sources_digest(root: Path | None = None) -> str:
     return crate_build.digest(
         root, crate_build.source_paths(root, SOURCE_FILES, SOURCE_TREES), extra=(harfbuzz,)
     )
+
+
+def _watched_paths() -> list[Path]:
+    """The files a build watches for an edit while it compiles: the sources and `uv.lock`, which pins the HarfBuzz source."""
+    if BLOOD:
+        return [*blood_build.source_paths(REPO_ROOT, PACKAGE), REPO_ROOT / "uv.lock"]
+    return crate_build.source_paths(REPO_ROOT, (*SOURCE_FILES, "uv.lock"), SOURCE_TREES)
 
 
 def stamp_path() -> Path:
@@ -144,24 +155,30 @@ def cargo_build(*, capture: bool = True) -> None:
     try:
         with _RelinkLock(fcntl.LOCK_EX):
             try:
-                harfbuzz_source.ensure_source(REPO_ROOT)
+                if not BLOOD:
+                    harfbuzz_source.ensure_source(REPO_ROOT)
             except harfbuzz_source.HarfBuzzSourceError as error:
                 raise SweepBuildError(
                     f"the sweep binary's HarfBuzz source is not available: {error}"
                 ) from None
-            finished = crate_build.build(
+            finished = blood_build.builder(BLOOD)(
                 manifest=MANIFEST,
                 binary=BINARY,
                 record=stamp_path(),
                 package=PACKAGE,
                 linked={name: REPO_ROOT / directory for name, directory in LINKED.items()},
                 sources=sources_digest,
-                paths=lambda: crate_build.source_paths(REPO_ROOT, (*SOURCE_FILES, "uv.lock"), SOURCE_TREES),
+                paths=_watched_paths,
                 first_run=_finish_first_exec_scan,
                 capture=capture,
                 timeout=TIMEOUT,
             )
-    except (crate_build.SourcesMovedError, crate_build.NoBinaryError, PermissionError) as error:
+    except (
+        blood_build.BloodError,
+        crate_build.SourcesMovedError,
+        crate_build.NoBinaryError,
+        PermissionError,
+    ) as error:
         raise SweepBuildError(f"the sweep binary did not build: {error}") from None
     except FileNotFoundError:
         raise SweepBuildError(
@@ -169,14 +186,18 @@ def cargo_build(*, capture: bool = True) -> None:
         ) from None
     except subprocess.TimeoutExpired as error:
         raise SweepBuildError(
-            f"cargo gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
+            f"{programs.compiler(BLOOD)} gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}"
         ) from None
     if finished.returncode != 0:
         if not capture:
-            raise SweepBuildError(f"the sweep binary did not build (cargo exited {finished.returncode})")
+            raise SweepBuildError(
+                f"the sweep binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode})"
+            )
         errors = finished.stderr.decode(errors="replace").strip().split("\n")
         tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise SweepBuildError(f"the sweep binary did not build (cargo exited {finished.returncode}):\n{tail}")
+        raise SweepBuildError(
+            f"the sweep binary did not build ({programs.compiler(BLOOD)} exited {finished.returncode}):\n{tail}"
+        )
 
 
 def ensure_built() -> None:

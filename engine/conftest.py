@@ -28,7 +28,7 @@ from types import ModuleType
 
 import pytest
 
-from engine.tools import closure_record, cycle_paths, cycle_timings
+from engine.tools import closure_record, cycle_paths, cycle_timings, programs
 
 LIVE_DELETION_TARGETS = (
     *cycle_paths.BUILD_SUMMARY_FILES.values(),
@@ -507,6 +507,12 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
     ):
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+
+
+@pytest.fixture
+def rust_programs(monkeypatch):
+    """Have this process answer as it does while the Rust programs run (`engine/tools/programs.py`), for a test of what a key, a journal line or a command says then, in a suite run under either setting. The modules that spawn a program keep the binaries they loaded with."""
+    monkeypatch.setattr(programs, "LANGUAGE", programs.RUST)
 
 
 @pytest.fixture

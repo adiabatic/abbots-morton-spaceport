@@ -90,6 +90,8 @@ pub struct FeaCompile {
     pub alternates: FeaAlternates
     /// The tables the text fills other than GDEF, GSUB and GPOS, by their places in `FEA_FOREIGN`.
     pub foreign: Vec<bool>
+    /// What the `GDEF` block defines.
+    pub definitions: FeaDefinitions
     /// The features that hold a `# Automatic Code` comment.
     pub marked: Vec<u32>
     /// The feature in force, or none.
@@ -113,14 +115,14 @@ pub fn fea_compile(mut tree: FeaTree) -> FeaCompile {
     let words = tree.words.len()
     let classes = Vec.with_capacity<OtRun>(words)
     for _ in 0..words { classes.push(OtRun.none()) }
-    let c = FeaCompile { lookups: FeaLookups.new(words, tree.glyphs.count), systems: [], features: [], required: [], lists: [], classes, class_sets: fea_filled(words), members: [], first_member: fea_filled(words), last_member: fea_filled(words), anchor_names: fea_filled(words), value_names: fea_filled(words), named_values: [], attach_sets: [], filter_sets: [], aalt: false, aalt_extension: false, aalt_features: [], alternates: FeaAlternates.new(), foreign: [false, false, false, false, false, false, false], marked: [], active: [], vertical: false, labels: [], places: std.Map.new<str, u64>() }
+    let c = FeaCompile { lookups: FeaLookups.new(words, tree.glyphs.count), systems: [], features: [], required: [], lists: [], classes, class_sets: fea_filled(words), members: [], first_member: fea_filled(words), last_member: fea_filled(words), anchor_names: fea_filled(words), value_names: fea_filled(words), named_values: [], attach_sets: [], filter_sets: [], aalt: false, aalt_extension: false, aalt_features: [], alternates: FeaAlternates.new(), foreign: [false, false, false, false, false, false, false], definitions: FeaDefinitions.new(), marked: [], active: [], vertical: false, labels: [], places: std.Map.new<str, u64>() }
     for item in fea_items(tree, tree.root) {
         match tree.kind(item) {
             FK_LANGUAGE_SYSTEM_NODE => c.language_system(tree, item),
             FK_ANCHOR_DEF_NODE => c.anchor_def(mut tree, item),
             FK_FEATURE_NODE => c.feature(mut tree, item),
             FK_LOOKUP_BLOCK_NODE => c.lookup_block(mut tree, item),
-            FK_TABLE_NODE => c.table(tree, item),
+            FK_TABLE_NODE => if fea_tag_of(tree, item) == ot_tag("GDEF") { c.gdef(mut tree, item) } else { c.table(tree, item) },
             FK_GLYPH_CLASS_DEF_NODE | FK_MARK_CLASS_NODE | FK_VALUE_RECORD_DEF_NODE => c.definition(mut tree, item),
             FK_ANON_BLOCK_NODE => {},
             kind => {
@@ -149,7 +151,7 @@ priv fn FeaCompile.language_system(mut c: FeaCompile, tree: FeaTree, node: u32) 
     if !c.systems.contains(system) { c.systems.push(system) }
 }
 
-/// Notes the tables a `table` block fills. A block without a name record does not fill `name`, and a STAT with names fills it too.
+/// Notes the tables a `table` block other than `GDEF` fills. A block without a name record does not fill `name`, and a STAT with names fills it too.
 priv fn FeaCompile.table(mut c: FeaCompile, tree: FeaTree, node: u32) {
     let tag = tree.text_of(tree.find(node, FK_TAG)).to_owned()
     let named = if tag == "name" { tree.find(node, FK_NAME_RECORD_NODE) != FEA_NOTHING } else { tag == "STAT" && fea_stat_names(tree, node) }
@@ -160,7 +162,7 @@ priv fn FeaCompile.table(mut c: FeaCompile, tree: FeaTree, node: u32) {
 }
 
 /// Appends the glyphs an item stands for, in the order it gives them, and answers how it gives them.
-priv fn FeaCompile.glyphs(c: FeaCompile, mut tree: FeaTree, id: u32, mut out: Vec<u16>) -> u8 {
+fn FeaCompile.glyphs(c: FeaCompile, mut tree: FeaTree, id: u32, mut out: Vec<u16>) -> u8 {
     let item = tree.item(id)
     match item.kind {
         FK_GLYPH_NAME => {

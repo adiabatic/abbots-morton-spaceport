@@ -127,6 +127,7 @@ class TestTheWidthsAlreadyOnRecord:
         from engine.pipeline.conform import SETTLEMENT_CONFIGS
         from engine.pipeline.kernel_exec import (
             TABLE_BUILD_PEAK_BYTES,
+            blood_extra_bytes,
             deltas_from_scratch,
             kernel_threads_default,
             table_build_booking_bytes,
@@ -136,7 +137,7 @@ class TestTheWidthsAlreadyOnRecord:
         count = len(SETTLEMENT_CONFIGS)
         assert kernel_threads_default(configs=count, total_bytes=MACHINE_48_GIB) == count
         assert deltas_from_scratch(count, configs=count, total_bytes=MACHINE_48_GIB) == count - 1
-        assert TABLE_BUILD_PEAK_BYTES == table_build_booking_bytes(
+        assert TABLE_BUILD_PEAK_BYTES + blood_extra_bytes() == table_build_booking_bytes(
             count, configs=count, scratch_beside_default=count - 1
         )
 

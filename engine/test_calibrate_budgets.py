@@ -14,6 +14,9 @@ from engine.tools import engine_gate as rg
 from engine.tools.cycle_timings import parse_inner_timings
 from engine.tools.peak_rss import footprint_token, format_gb, rss_token
 
+# The journal lines here are the Rust programs'; engine/test_programs.py covers the ones that name Blood.
+pytestmark = pytest.mark.usefixtures("rust_programs")
+
 HOST = "this.local"
 OTHER = "other.local"
 CONSTANTS = cb.read_constants()
@@ -516,7 +519,8 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
         f"{cb.KERNEL_DELTA_NAME} = 8_000_000_000\n{cb.KERNEL_MEMO_NAME} = 4_000_000_000\n"
         f"{cb.KERNEL_PARKED_NAME} = 2_000_000_000\n{cb.KERNEL_PREPARATION_NAME} = 3_000_000_000\n"
         f"{cb.KERNEL_SCRATCH_NAME} = 13_000_000_000\n{cb.KERNEL_UNCAPPED_NAME} = 28_000_000_000\n"
-        f"{cb.KERNEL_RENDEZVOUS_NAME} = 10_000_000_000\n{cb.KERNEL_EVERY_SET_NAME} = 5_000_000_000\n",
+        f"{cb.KERNEL_RENDEZVOUS_NAME} = 10_000_000_000\n{cb.KERNEL_EVERY_SET_NAME} = 5_000_000_000\n"
+        f"{cb.KERNEL_BLOOD_NAME} = 1_000_000_000\n",
         encoding="utf-8",
     )
 
