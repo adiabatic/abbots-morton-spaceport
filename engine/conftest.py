@@ -516,6 +516,26 @@ def rust_programs(monkeypatch):
 
 
 @pytest.fixture
+def default_programs(monkeypatch):
+    """Have this process answer as it does while the tree's default programs run, for a test of a command that refuses with the others (`programs.refusal`), in a suite run under either setting. The modules that spawn a program keep the binaries they loaded with."""
+    monkeypatch.setattr(programs, "LANGUAGE", programs.DEFAULT)
+
+
+@pytest.fixture
+def run_crates(monkeypatch, rust_programs) -> Callable[..., None]:
+    """Point the modules given that build and spawn a program at their Rust crates, as they stand once loaded under `AMS_PROGRAMS=rust`, for a test of how they build one, in a suite run under either setting."""
+
+    def point(*modules) -> None:
+        for module in modules:
+            target = module.MANIFEST.parent / "target"
+            monkeypatch.setattr(module, "BLOOD", False)
+            monkeypatch.setattr(module, "BINARY", target / "release" / module.PACKAGE)
+            monkeypatch.setattr(module, "LOCK_PATH", target / f".{module.PACKAGE}-relink.lock")
+
+    return point
+
+
+@pytest.fixture
 def stop_dispositions():
     """Set SIGINT, SIGTERM and SIGHUP to the dispositions a process started from a terminal inherits, and restore the ones they had afterwards. A suite run inside a detached pass is under `nohup` and inherits SIGHUP ignored, and one in the background of a shell without job control inherits SIGINT ignored. The code that catches these signals (`artifact_cycle.stop_signals`, `kernel_exec._stop_signals_interrupt`) leaves an ignored one alone, so a test that stops this process with one of them, or asks what they are set to, takes this fixture."""
     stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)

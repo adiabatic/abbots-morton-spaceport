@@ -6,21 +6,30 @@
 make all
 ```
 
-`make all` publishes the six fonts into `site/` (`engine/tools/build_fonts.py`): Mono and Junior built from the rune files and the other glyph files, and Senior copied from run_build's build under `engine/out/build/`, which it runs first when that build is stale. Dependencies are managed with `uv` and defined in `pyproject.toml`, and `.python-version` pins the Python minor version, which `uv run` installs where it is missing (a test in `engine/test_fingerprint.py` says why every machine runs the same one). The Senior's table build runs in the Rust crate under `engine/kernel-rs/`, so the tree needs a Rust toolchain (`cargo`, from [rustup](https://rustup.rs)) besides `uv`: without it you cannot build Senior, settle a window, or run the engine suite. `make kernel-build` builds the crate in release mode, and the pipeline builds it before it first runs it. On Linux cargo also needs the system's C toolchain to link with (`cc`; Debian's `build-essential`), and the review cycle finds its server with `lsof`. The build, the gates and the cycle run on Linux too, but the write meter and the launchd launcher behind `make fault-kit` and `make memory-series` need macOS, as does `make test-slowly`.
+`make all` publishes the six fonts into `site/` (`engine/tools/build_fonts.py`): Mono and Junior built from the rune files and the other glyph files, and Senior copied from run_build's build under `engine/out/build/`, which it runs first when that build is stale. Dependencies are managed with `uv` and defined in `pyproject.toml`, and `.python-version` pins the Python minor version, which `uv run` installs where it is missing (a test in `engine/test_fingerprint.py` says why every machine runs the same one). The programs that load the rune files, settle the letters, build the fonts and check them are written in [Blood](https://github.com/anomalyco/blood), so the tree needs Blood besides `uv`, of the version that `engine/package.lock` pins, for the `blood` on the PATH or in `~/.blood/bin`: without it you cannot build a font or run either suite, unless you run the Rust programs instead (below), as an Intel Mac must, which Blood does not support. Where another version is the default, `blood toolchain install` adds the pinned one beside it. The first command that needs a program compiles it, after downloading the packages the lock pins where the machine lacks them, and so does the first one after an edit to its sources; `make spec-build`, `make kernel-build`, `make sweep-build` and `make build-build` compile one ahead. Blood links them with the system's Clang, which also compiles HarfBuzz into two of them (on macOS from Xcode's command line tools; on Linux the `clang` package, version 16 or later, with the C++ standard library). On Linux the review cycle finds its server with `lsof`. The build, the gates and the cycle run on Linux too, but the write meter and the launchd launcher behind `make fault-kit` and `make memory-series` need macOS, as does `make test-slowly`.
 
 `make serve` serves `site/` on `http://localhost:7293/` and reloads the open pages when a font changes.
 
-### Running the Blood programs
+### The Blood programs and the Rust ones
 
-The spec loader, the kernel, the sweep binary and the build binary each exist twice: as a Rust crate (`engine/*-rs`), which the tools run by default, and as a Blood package (`engine/*-blood`) that takes the same command line and writes the same files. Set `AMS_PROGRAMS=blood` in front of any command to have it, and everything it starts, build and run the packages:
+The spec loader, the kernel, the sweep binary and the build binary each exist twice: as a Blood package (`engine/*-blood`), which the tools run, and as a Rust crate (`engine/*-rs`) that takes the same command line and writes the same files. The packages are checked against the crates, and where prose names a crate's file for what a program does, the package does the same. Set `AMS_PROGRAMS=rust` in front of any command to have it, and everything it starts, build and run the crates, which needs a Rust toolchain (`cargo`, from [rustup](https://rustup.rs); on Linux also the system's `cc`, Debian's `build-essential`):
 
 ```bash
-AMS_PROGRAMS=blood uv run python -m engine.pipeline.run_build
-AMS_PROGRAMS=blood make test-engine
+AMS_PROGRAMS=rust uv run python -m engine.pipeline.run_build
+AMS_PROGRAMS=rust make test-engine
 make blood-compare
 ```
 
-This needs the Blood version that `engine/package.lock` pins, on the PATH or in `~/.blood/bin`. Before the first build, and after a change to that file, run `blood pkg fetch` in `engine/spec-blood` to download the package it pins. The programs are built into `engine/blood-target/` when their sources change, by `make kernel-build`, `make sweep-build` and the like too. A compile takes few workers unless `BLOOD_JOBS` and `BLOOD_THREADS` say how many; leave `BLOOD_THREADS` unset otherwise, since the programs read it too and run on that many threads. After an edit to `postscript_glyph_names.yaml`, copy its text into `engine/sweep-blood/glyph_names.blood`; until then the build stops with a line that says so. Nothing made with one language counts as current for the other, so the first command after a switch rebuilds the Senior under `engine/out/build/` and runs its gates again, and `make test` refuses the other language's Senior. The accept (`make review-accept ARGS=--apply`), a snapshot taken by hand, the draft release and the fault kit refuse to run with the setting on. `make memory-series`, `make conform-deep` and `make replay-deep` keep a record for each language, and `make cycle-timings` and `make job-costs` read the runs of the one they are run with. `make blood-compare` makes a whole build with each language in `tmp/blood-compare/`, one after the other, each with the time and memory of any whole build, and names every file that differs, without touching the current build. The module docstring of `engine/tools/programs.py` gives the rules.
+Without the setting only these need `cargo`: `make blood-compare`, `make fault-kit`, whose rows patch the crates, the crates' own gates (`make kernel-check`, `make kernel-gate`, `make sweep-check`, `make build-check` and `make spec-check`), and `make review-snapshot-remake`, with the cycle pass that starts with it, for a snapshot accepted at a commit whose own default is Rust.
+
+- **A change to what a program does goes into both.** An edit to a package alone changes the fonts the tools build, and an edit to a crate alone changes only what `AMS_PROGRAMS=rust` runs. Run `make blood-check`, the packages' own gate, which needs no `cargo`, and the edited crate's gate, then `make blood-compare`, which makes a whole build with each language in `tmp/blood-compare/`, one after the other, each with the time and memory of any whole build, and names every file that differs, without touching the current build.
+- **A move to another Blood version** changes `engine/package.lock`, and with it the version and the two hashes in `.github/workflows/blood.yml`, and asks for `make blood-check` and `make blood-compare` too. A remake of an accepted snapshot needs the version pinned at the commit that accepted it, installed beside the current one.
+- **Nothing made with one language counts as current for the other.** The first command after a switch rebuilds the Senior under `engine/out/build/` and runs its gates again, and `make test` refuses the other language's Senior. `make memory-series`, `make conform-deep` and `make replay-deep` keep a record for each language, and `make cycle-timings` and `make job-costs` read the runs of the one they are run with.
+- **What goes out to other machines is made with the default.** The accept (`make review-accept ARGS=--apply`), a snapshot taken by hand, the draft release and its rehearsal refuse under `AMS_PROGRAMS=rust`.
+- **`postscript_glyph_names.yaml` is held twice.** After an edit to it, copy its text into `engine/sweep-blood/glyph_names.blood`; until then the build stops with a line that says so.
+- **A compile takes few workers** unless `BLOOD_JOBS` and `BLOOD_THREADS` say how many. Leave `BLOOD_THREADS` unset otherwise, since the programs read it too and run on that many threads.
+
+The programs are built into `engine/blood-target/`. The module docstring of `engine/tools/programs.py` gives the rules.
 
 ## Where the letters live
 
@@ -48,26 +57,29 @@ Open `site/index.html` (through `make serve`) to test the fonts interactively.
 
 ## Cutting a release
 
+A release is cut from any branch whose commit is on GitHub: the tag names the commit, and the workflow runs from the tag.
+
 The fonts are built here and GitHub publishes them: the Senior's table build needs more memory than a GitHub-hosted runner has, so `.github/workflows/deploy.yml` builds nothing and publishes the fonts a draft release holds.
 
 Until the next version is chosen, what changed for the fonts' users can go under `### Unreleased`, above every other entry in `FONTLOG.md`.
 
 1. Bump the version with `make bump-minor` or `make bump-major`, which renames `### Unreleased` to `### <version>`, or opens an empty `### <version>` section when there is none.
 2. See that the section says what changed for the fonts' users. It becomes the release notes.
-3. Commit, with the commit-time gates (`make artifact-cycle`), and push `master`.
-4. Run `make all`, so that `site/` holds the six fonts of that commit, then `make draft-release`, a dry run that prints its checks and what it would upload. It refuses while `make test` or `make test-engine` has not passed over that commit, and while `### Unreleased` has text under it, which the release notes would leave out. `make draft-release ARGS=--apply` uploads the six fonts and their manifest, `fonts.json`, to a draft release for `release/<version>`, replacing any draft for that tag; `engine/tools/release_fonts.py`'s module docstring lists what it refuses.
+3. Commit, with the commit-time gates (`make artifact-cycle`), and push the branch.
+4. Run `make all`, so that `site/` holds the six fonts of that commit, and `make test` and `make test-engine` where the cycle has not, then `make draft-release`, a dry run that prints its checks and what it would upload. It refuses while `make test` or `make test-engine` has not passed over that commit, and while `### Unreleased` has text under it, which the release notes would leave out. `make draft-release ARGS=--apply` uploads the six fonts and their manifest, `fonts.json`, to a draft release for `release/<version>`, replacing any draft for that tag; `engine/tools/release_fonts.py`'s module docstring lists what it refuses.
 5. Run the two commands it prints, `git tag release/<version> <commit>` and `git push origin release/<version>`. The push runs the workflow, which deploys the site and publishes the release with the `FONTLOG.md` section as its notes.
+6. Merge the branch into the other one that releases are cut from (a release from `riib` into `master`, one from `master` into `riib`) and push it, before any other change there. The checkouts share the tags, and until that branch's `FONTLOG.md` holds the released entry, `make lint`, `make test` and the Lint workflow fail there and `make bump-minor` refuses.
 
 `site/print.pdf`, which `make all` typesets, is not deployed: git ignores it and no page links it.
 
-Running the workflow by hand from the Actions page redeploys the site with the fonts of the latest published release, or of the release its `tag` input names (`release/12.000` or later).
+Running the workflow by hand from the Actions page redeploys the site: the pages of the branch or tag it runs on, with the fonts of the latest published release, or of the release its `tag` input names (`release/12.000` or later). The repository's `github-pages` environment takes a deployment only from `master` and from `release/*` tags, so after a release from another branch, run it on the release's tag (`gh workflow run deploy.yml --ref release/<version>`), which holds the pages that go with the fonts.
 
 ### Rehearsing the release path
 
-A rehearsal runs the workflow's GitHub steps on the tip of `master` without deploying the site, publishing a release or pushing a tag, so it needs no new version.
+A rehearsal runs the workflow's GitHub steps on the tip of the branch you release from without deploying the site, publishing a release or pushing a tag, so it needs no new version.
 
 1. `make draft-release ARGS='--rehearse --apply'` uploads the six fonts and `fonts.json` through the release's own calls to a draft for `rehearsal/<version>-<commit>`, a tag the workflow's push trigger never matches. Bare `ARGS=--rehearse` is its dry run.
-2. Run the command it prints, `gh workflow run deploy.yml --ref master -f rehearse=true -f tag=rehearsal/<version>-<commit>`, and follow the run with `gh run watch`. Once it has passed, re-running its `release` job (`gh run rerun <run-id> --job <job-id>`, with the job's id from `gh run view <run-id> --json jobs`) replaces the zip the first attempt attached, as a rerun after a failed publish does.
+2. Run the command it prints, `gh workflow run deploy.yml --ref <branch> -f rehearse=true -f tag=rehearsal/<version>-<commit>`, and follow the run with `gh run watch`. Once it has passed, re-running its `release` job (`gh run rerun <run-id> --job <job-id>`, with the job's id from `gh run view <run-id> --json jobs`) replaces the zip the first attempt attached, as a rerun after a failed publish does.
 3. `make draft-release ARGS='--rehearse --delete --apply'` deletes the rehearsal drafts, each only once it reads back as a draft whose tag starts with `rehearsal/`. Bare `ARGS='--rehearse --delete'` lists them.
 
 The header of `.github/workflows/deploy.yml` says what a rehearsal run proves and what only a tag push exercises.

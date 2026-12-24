@@ -1,8 +1,8 @@
-"""Build the Blood programs, which the tools run in the Rust programs' place while `AMS_PROGRAMS=blood` is set (`engine/tools/programs.py`), and say what they are built from.
+"""Build the Blood programs, which the tools run unless `AMS_PROGRAMS=rust` puts the Rust ones in their place (`engine/tools/programs.py`), and say what they are built from.
 
-The four modules that build and spawn a program (`engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py`, `engine/tools/sweep_binary.py`) take its binary, its relink lock, its sources and its build from here under that setting, and from their crate otherwise. The binaries, their locks and the records beside them stand in `TARGET`, which git ignores, apart from the packages, whose directories hold sources.
+The four modules that build and spawn a program (`engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py`, `engine/tools/sweep_binary.py`) take its binary, its relink lock, its sources and its build from here while the Blood programs run, and from its crate otherwise. The binaries, their locks and the records beside them stand in `TARGET`, which git ignores, apart from the packages, whose directories hold sources.
 
-`build` leaves the record beside the binary that `crate_build` specifies, and while it matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), on the PATH or in `~/.blood/bin`; it never downloads a compiler. The two programs that shape text compile HarfBuzz too, whose source it puts in place first (`blood_harfbuzz.ensure_package_source`).
+`build` leaves the record beside the binary that `crate_build` specifies, and while it matches compiles nothing and starts no compiler. A compile needs the Blood version that `engine/package.lock` pins (`pinned_version`), installed for the `blood` on the PATH or in `~/.blood/bin`; it never downloads a compiler. It does download the packages that lock pins where this machine lacks them (`_ensure_packages`), as cargo downloads a crate, and the lock's hash decides what it takes. The two programs that shape text compile HarfBuzz too, whose source it puts in place first (`blood_harfbuzz.ensure_package_source`).
 
 The module imports only the standard library and leaves of `engine/tools`, so the root conftest can import the modules that use it.
 """
@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,9 +31,14 @@ LOCK_FILE = WORKSPACE / "package.lock"
 WORKSPACE_FILES = (WORKSPACE / "workspace.blood", LOCK_FILE)
 # How many workers a compile runs, unless the environment states a number: a compile often runs beside other work.
 BUILD_WORKERS = 2
+# How long, in seconds, the download of the pinned packages may take.
+FETCH_TIMEOUT = 600
+# The variable that says which of the installed versions a `blood` runs as.
+TOOLCHAIN_ENV = "BLOOD_TOOLCHAIN"
 WORKER_VARIABLES = ("BLOOD_JOBS", "BLOOD_THREADS")
 # Where Blood's installer puts the command under the home directory, for a process whose PATH lacks it.
 INSTALLED = Path(".blood") / "bin" / "blood"
+INSTALL_PAGE = "https://github.com/anomalyco/blood"
 # What names a file that Blood compiles for `blood test` alone.
 TEST_SUFFIX = "_tests.blood"
 # The glyph-name map that the pin grammar reads, and the package's source that holds its text: a Blood program embeds no file, so the text is there by hand.
@@ -42,7 +48,7 @@ GLYPH_NAMES_SOURCE = WORKSPACE / GLYPH_NAMES_HOME / "glyph_names.blood"
 
 
 class BloodError(RuntimeError):
-    """A Blood program cannot be built here: the compiler is missing or of another version, the HarfBuzz source is not at hand, or the glyph-name map the package holds is not the repository's. The message is one line."""
+    """A Blood program cannot be built here: the compiler is missing or of another version, the packages the lock pins or the HarfBuzz source are not at hand, or the glyph-name map the package holds is not the repository's. The message is one line."""
 
 
 @dataclass(frozen=True)
@@ -168,44 +174,89 @@ def pinned_version(root: Path) -> str:
     return versions.pop()
 
 
-def build_environment(environ: Mapping[str, str]) -> dict[str, str]:
-    """The environment a compile runs in: `environ` with the workers capped at `BUILD_WORKERS` unless it states a number, without another project's store, and with the download of a compiler switched off."""
+def _otherwise() -> str:
+    """The clause this module's errors end with, which says how to go on without Blood."""
+    return f"or {programs.asking_for(programs.RUST)} to run the Rust programs"
+
+
+def build_environment(environ: Mapping[str, str], pinned: str | None = None) -> dict[str, str]:
+    """The environment a compile runs in: `environ` with the workers capped at `BUILD_WORKERS` unless it states a number, without another project's store, with the download of a compiler switched off, and with `pinned`, when it is given, as the version that runs unless `environ` names one, so another project's default toolchain does not stop the build."""
     environment = {key: value for key, value in environ.items() if key != "BLOOD_DB"}
     for name in WORKER_VARIABLES:
         environment.setdefault(name, str(BUILD_WORKERS))
     environment["BLOOD_TOOLCHAIN_AUTO"] = "0"
+    if pinned is not None:
+        environment.setdefault(TOOLCHAIN_ENV, pinned)
     return environment
 
 
 def find_compiler(root: Path, environ: Mapping[str, str] | None = None) -> str:
-    """The `blood` command to build with, checked to be of the version `root`'s lock pins. Raises `BloodError` when there is none, or it is another."""
+    """The `blood` command to build with, checked to be of the version `root`'s lock pins. Raises `BloodError` when there is none, or it is another. A `blood` that has the pinned version installed beside its default one runs the pinned one (`build_environment`)."""
     environ = os.environ if environ is None else environ
     pinned = pinned_version(root)
-    otherwise = f"or unset {programs.ENV} to run the Rust programs"
     command = shutil.which("blood", path=environ.get("PATH", ""))
     if command is None and (home := environ.get("HOME")):
         command = shutil.which(str(Path(home) / INSTALLED))
     if command is None:
-        raise BloodError(f"no blood on PATH or at ~/{INSTALLED}: install Blood {pinned}, {otherwise}")
+        raise BloodError(
+            f"no blood on PATH or at ~/{INSTALLED}: install Blood {pinned} ({INSTALL_PAGE}), {_otherwise()}"
+        )
     try:
-        answered = subprocess.run(
+        ran = subprocess.run(
             [command, "--version"],
             cwd=root / WORKSPACE,
-            env=build_environment(environ),
+            env=build_environment(environ, pinned),
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=60,
-        ).stdout
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise BloodError(f"{command} does not say its version: {error}") from None
-    found = re.match(r"blood (\d\S*)", answered)
+    found = re.match(r"blood (\d\S*)", ran.stdout)
+    if found is not None and found[1] == pinned:
+        return command
+    remedy = f"run `{command} toolchain install {pinned}`"
+    if (stated := environ.get(TOOLCHAIN_ENV, pinned)) != pinned:
+        remedy = f"unset {TOOLCHAIN_ENV}, which names {stated}"
     if found is None:
-        raise BloodError(f"{command} does not say its version, and {LOCK_FILE} pins Blood {pinned}")
-    if found[1] != pinned:
+        said = " ".join(f"{ran.stdout} {ran.stderr}".split()) or f"nothing, and exits {ran.returncode}"
         raise BloodError(
-            f"{command} is Blood {found[1]}, and {LOCK_FILE} pins {pinned}: make {pinned} the default toolchain, {otherwise}"
+            f"{command} does not run as Blood {pinned}, which {LOCK_FILE} pins (it says: {said}): {remedy}, {_otherwise()}"
         )
-    return command
+    raise BloodError(
+        f"{command} is Blood {found[1]}, and {LOCK_FILE} pins {pinned}: {remedy}, {_otherwise()}"
+    )
+
+
+def _ensure_packages(command: str, root: Path) -> None:
+    """Have `command` download the packages `root`'s lock pins when this machine does not hold them, with one line on stderr that says so, and raise `BloodError` when it cannot. `blood pkg fetch --offline` answers whether it holds them, by the lock's hash, in a few milliseconds and without the network. The caller holds the store lock."""
+
+    def fetch(*flags: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [command, "pkg", "fetch", *flags],
+            cwd=root / WORKSPACE,
+            env=build_environment(os.environ, pinned_version(root)),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            timeout=FETCH_TIMEOUT,
+        )
+
+    try:
+        if fetch("--offline").returncode == 0:
+            return
+        print(f"downloading the Blood packages that {LOCK_FILE} pins", file=sys.stderr, flush=True)
+        fetched = fetch()
+        failure = None if fetched.returncode == 0 else " ".join(fetched.stdout.split()) or "it says nothing"
+    except (OSError, subprocess.TimeoutExpired) as error:
+        failure = str(error)
+    if failure is not None:
+        raise BloodError(
+            f"this machine lacks the packages that {LOCK_FILE} pins, and `{command} pkg fetch` did not get them ({failure}): try again with a network connection, {_otherwise()}"
+        )
 
 
 def _check_glyph_names(root: Path) -> None:
@@ -217,7 +268,7 @@ def _check_glyph_names(root: Path) -> None:
         raise BloodError(f"the glyph-name map does not read: {error}") from None
     if f'r#"{text}"#' not in held:
         raise BloodError(
-            f"{GLYPH_NAMES_SOURCE} does not hold the text of {GLYPH_NAMES}: copy the file's text into its GLYPH_NAMES_YAML, or unset {programs.ENV} to run the Rust programs"
+            f"{GLYPH_NAMES_SOURCE} does not hold the text of {GLYPH_NAMES}: copy the file's text into its GLYPH_NAMES_YAML, {_otherwise()}"
         )
 
 
@@ -267,6 +318,7 @@ def build(
         staged = binary.with_name(f".{binary.name}.{os.getpid()}.new")
         arguments = [command, "build", program.entry, "-o", str(staged)]
         with store_lock(REPO_ROOT):
+            _ensure_packages(command, REPO_ROOT)
             if program.harfbuzz:
                 try:
                     blood_harfbuzz.ensure_package_source(REPO_ROOT)
@@ -275,7 +327,7 @@ def build(
             finished = subprocess.run(
                 arguments,
                 cwd=REPO_ROOT / WORKSPACE,
-                env=build_environment(os.environ),
+                env=build_environment(os.environ, pinned_version(REPO_ROOT)),
                 stdout=subprocess.PIPE if capture else None,
                 stderr=subprocess.STDOUT if capture else None,
                 timeout=timeout,

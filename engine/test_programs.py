@@ -1,4 +1,4 @@
-"""Tests for `AMS_PROGRAMS`, which chooses the Rust or the Blood programs (`engine/tools/programs.py`), and for the build of the Blood ones (`engine/tools/blood_build.py`): the values and the refusals, what the keys say with the setting off and on, that no record crosses from one language to the other, and what `make blood-compare` reports. The compiler is a stand-in, so none of it needs `blood`."""
+"""Tests for `AMS_PROGRAMS`, which chooses the Rust or the Blood programs (`engine/tools/programs.py`), and for the build of the Blood ones (`engine/tools/blood_build.py`): the values and the refusals, what the keys say with either language, that no record crosses from one language to the other, and what `make blood-compare` reports. The compiler is a stand-in, so none of it needs `blood`."""
 
 import ast
 import fcntl
@@ -69,8 +69,18 @@ def in_child(code: str, value: str | None) -> subprocess.CompletedProcess:
     )
 
 
+def test_no_variable_means_blood():
+    """The default as a process finds it that nothing told of a language, and every tool's answer to it: the program each module runs, and no refusal."""
+    assert programs.DEFAULT == programs.BLOOD
+    ran = in_child(
+        "from engine.tools import programs, sweep_binary; print(programs.LANGUAGE, sweep_binary.BINARY.parent.name, programs.refusal('x', 'y'))",
+        None,
+    )
+    assert ran.stdout.split() == ["blood", "blood-target", "None"], ran.stderr
+
+
 def test_the_setting_takes_two_values_and_refuses_any_other_in_one_line():
-    assert programs.stated({}) == programs.RUST
+    assert programs.stated({}) == programs.DEFAULT
     assert programs.stated({programs.ENV: "rust"}) == programs.RUST
     assert programs.stated({programs.ENV: "blood"}) == programs.BLOOD
     for value in ("", "Blood", "zig"):
@@ -86,7 +96,7 @@ def test_a_process_with_a_wrong_value_stops_before_it_does_anything():
     assert ran.returncode == 1
     assert ran.stdout == ""
     assert ran.stderr.splitlines() == [
-        "AMS_PROGRAMS='zig' names no set of programs: it takes rust, the default, or blood"
+        "AMS_PROGRAMS='zig' names no set of programs: it takes blood, the default, or rust"
     ]
 
 
@@ -118,7 +128,7 @@ print(json.dumps([[str(m.BINARY.relative_to(m.REPO_ROOT)), str(m.LOCK_PATH.relat
     packages = [
         [f"engine/blood-target/ams-{name}", f"engine/blood-target/.ams-{name}-relink.lock"] for name in names
     ]
-    for value, places in ((None, crates), ("rust", crates), ("blood", packages)):
+    for value, places in ((None, packages), ("rust", crates), ("blood", packages)):
         ran = in_child(code, value)
         assert ran.returncode == 0, ran.stderr
         assert json.loads(ran.stdout) == places
@@ -186,7 +196,7 @@ def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
-def test_with_the_setting_off_no_key_says_anything_of_the_setting(rust, monkeypatch):
+def test_with_the_rust_programs_no_key_says_anything_of_blood(rust, monkeypatch):
     """The keys are the ones the tools give with nothing of Blood in them: the values stand when the Blood packages cannot be read at all."""
     spec_exec.ensure_built()
     assert blood_build.key_lines(REPO_ROOT) == []
@@ -301,6 +311,7 @@ def checkout(tmp_path, monkeypatch, blood) -> Path:
     monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda _root: None)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     install(tmp_path, monkeypatch, PIN)
+    (tmp_path / "fetched").touch()
     for name, module in MODULES.items():
         monkeypatch.setattr(module, "BLOOD", True)
         monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
@@ -310,13 +321,21 @@ def checkout(tmp_path, monkeypatch, blood) -> Path:
 
 
 def install(root: Path, monkeypatch, version: str) -> None:
-    """Put a `blood` that says it is `version` on the PATH: it logs each compile and its workers, and writes a program that exits 2 as the real ones do without arguments. The entry whose package holds `broken` fails."""
+    """Put a `blood` that says it is `version` on the PATH: it logs each compile and its workers, and writes a program that exits 2 as the real ones do without arguments. The entry whose package holds `broken` fails. It holds the pinned packages while a file `fetched` is there, which a fetch makes unless a file `offline` is, and logs every `blood pkg`, and with each command the version that `BLOOD_TOOLCHAIN` asks for."""
     home = root / "bin"
     home.mkdir(exist_ok=True)
     command = home / "blood"
     command.write_text(
         f"""#!/bin/sh
+echo "$1 ${{BLOOD_TOOLCHAIN:-default}}" >> "{root}/toolchains"
 if [ "$1" = --version ]; then echo "blood {version} (#0)"; exit 0; fi
+if [ "$1" = pkg ]; then
+  echo "$*" >> "{root}/fetches"
+  [ -e "{root}/fetched" ] && exit 0
+  [ "$3" = --offline ] && exit 1
+  [ -e "{root}/offline" ] && {{ printf 'pkg: git: fatal: unable to access it:\n  Could not resolve host\n'; exit 1; }}
+  touch "{root}/fetched"; exit 0
+fi
 echo "$2 $BLOOD_JOBS $BLOOD_THREADS" >> "{root}/compiles"
 [ -x "{root}/during" ] && "{root}/during"
 if grep -q broken kernel-blood/main.blood; then echo "error: broken"; exit 3; fi
@@ -508,12 +527,98 @@ def test_a_missing_or_other_compiler_is_one_line(name, checkout, monkeypatch):
     with pytest.raises(RuntimeError) as other:
         module.cargo_build()
     assert "is Blood 0.0.9, and engine/package.lock pins 0.0.7" in str(other.value)
+    (checkout / "bin" / "blood").write_text("#!/bin/sh\necho 'toolchain not installed' >&2\nexit 2\n")
+    with pytest.raises(RuntimeError) as not_installed:
+        module.cargo_build()
+    assert "does not run as Blood 0.0.7, which engine/package.lock pins" in str(not_installed.value)
+    assert "(it says: toolchain not installed)" in str(not_installed.value)
+    for wrong in (other, not_installed):
+        assert f"run `{checkout / 'bin' / 'blood'} toolchain install 0.0.7`" in str(wrong.value)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     with pytest.raises(RuntimeError) as missing:
         module.cargo_build()
     assert "no blood on PATH or at ~/.blood/bin/blood: install Blood 0.0.7" in str(missing.value)
-    assert all("\n" not in str(error.value) for error in (other, missing))
+    for error in (other, not_installed, missing):
+        assert "\n" not in str(error.value)
+        assert "or set AMS_PROGRAMS=rust to run the Rust programs" in str(error.value)
     assert compiles(checkout) == []
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_packages_this_machine_lacks_are_downloaded_once(name, checkout, capsys):
+    """The compiler says whether it holds what the lock pins; only when it does not is it asked to download, with one line that says so, and a build that compiles nothing asks nothing."""
+    module = MODULES[name]
+    (checkout / "fetched").unlink()
+    module.cargo_build()
+    said = capsys.readouterr().err
+    assert said.count("downloading the Blood packages that engine/package.lock pins\n") == 1
+    log = checkout / "fetches"
+    assert log.read_text().splitlines() == ["pkg fetch --offline", "pkg fetch"]
+    module.cargo_build()
+    assert len(log.read_text().splitlines()) == 2
+    (checkout / "engine" / "kernel-blood" / "main.blood").write_text("edited\n", encoding="utf-8")
+    module.cargo_build()
+    assert log.read_text().splitlines()[2:] == ["pkg fetch --offline"]
+    assert "downloading" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_packages_that_cannot_be_downloaded_are_one_line(name, checkout):
+    (checkout / "fetched").unlink()
+    (checkout / "offline").touch()
+    with pytest.raises(RuntimeError) as refused:
+        MODULES[name].cargo_build()
+    message = str(refused.value)
+    assert "\n" not in message
+    assert "lacks the packages that engine/package.lock pins" in message
+    assert "unable to access it: Could not resolve host" in message
+    assert "with a network connection, or set AMS_PROGRAMS=rust to run the Rust programs" in message
+    assert compiles(checkout) == []
+
+
+def test_the_pinned_version_runs_beside_another_default_toolchain(checkout, monkeypatch):
+    """`blood` runs the installed version that `BLOOD_TOOLCHAIN` names, so a project that made another one the default stops no build here, and the version check, the download and the compile all run the pinned one, which the keys name; a version the caller states stands."""
+    monkeypatch.delenv("BLOOD_TOOLCHAIN", raising=False)
+    (checkout / "fetched").unlink()
+    command = checkout / "bin" / "blood"
+    text = command.read_text().replace(f"blood {PIN} (#0)", "blood ${BLOOD_TOOLCHAIN:-0.0.9} (#0)")
+    command.write_text(text)
+    assert blood_build.find_compiler(checkout) == str(command)
+    spec_exec.cargo_build()
+    assert (checkout / "toolchains").read_text().splitlines() == [
+        f"--version {PIN}",
+        f"--version {PIN}",
+        f"pkg {PIN}",
+        f"pkg {PIN}",
+        f"build {PIN}",
+    ]
+    environment = {**os.environ, "BLOOD_TOOLCHAIN": "0.0.8"}
+    with pytest.raises(blood_build.BloodError, match="is Blood 0.0.8") as stated:
+        blood_build.find_compiler(checkout, environment)
+    assert "unset BLOOD_TOOLCHAIN, which names 0.0.8" in str(stated.value)
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_a_download_and_a_compile_hold_the_store_lock(name, checkout, monkeypatch):
+    """Two programs of one checkout that build at once share its store and the machine's package cache, so neither command runs while another process holds the lock."""
+    (checkout / "fetched").unlink()
+    held: list[tuple[str, bool]] = []
+    run = subprocess.run
+
+    def watched(argv, **options):
+        if len(argv) > 1 and argv[1] in ("pkg", "build"):
+            with (checkout / blood_build.TARGET / blood_build.STORE_LOCK_NAME).open("w") as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append((argv[1], True))
+                else:
+                    held.append((argv[1], False))
+        return run(argv, **options)
+
+    monkeypatch.setattr(subprocess, "run", watched)
+    MODULES[name].cargo_build()
+    assert held == [("pkg", True), ("pkg", True), ("build", True)]
 
 
 def test_the_installers_own_directory_is_searched_after_the_path(checkout, monkeypatch):
@@ -536,17 +641,42 @@ def test_a_harfbuzz_source_that_cannot_be_had_is_one_line(name, checkout, monkey
     assert "\n" not in str(refused.value)
 
 
-def test_the_commands_that_leave_this_machine_or_patch_the_crates_refuse(blood, capsys, tmp_path):
+def test_the_commands_whose_result_leaves_this_machine_refuse_the_other_language(
+    rust, monkeypatch, capsys, tmp_path
+):
+    """The default is what every other machine runs, so a snapshot or a release made with the other language is refused before anything is written, with the way back. The release's dry run and its rehearsal's name it among the refusals."""
+    monkeypatch.setattr(accept, "run", lambda **_: pytest.fail("a refused accept ran"))
     assert accept.main(["--apply", "--autosave", str(tmp_path / "store.json")]) == 1
-    assert "the accept refuses: AMS_PROGRAMS=blood is set" in capsys.readouterr().out
-    assert release_fonts.main(["--apply"]) == 1
-    assert "release_fonts refuses: AMS_PROGRAMS=blood is set" in capsys.readouterr().err
-    arguments = ["--rows", "all", "--out", str(tmp_path / "out"), "--log-dir", str(tmp_path / "logs")]
-    assert fault_kit.main(arguments) == 2
-    assert "the fault kit refuses: AMS_PROGRAMS=blood is set" in capsys.readouterr().err
-    with pytest.raises(SystemExit, match="the take refuses: AMS_PROGRAMS=blood is set"):
+    said = capsys.readouterr().out
+    assert said.startswith("ERROR: the accept refuses: AMS_PROGRAMS=rust is set")
+    assert "Nothing was written." in said
+    assert "remakes with the Blood programs; run it with AMS_PROGRAMS unset" in said
+    monkeypatch.setattr(accept, "run", lambda **_: 0)
+    assert accept.main(["--autosave", str(tmp_path / "store.json")]) == 1
+    assert "--apply would refuse: the accept refuses: AMS_PROGRAMS=rust is set" in capsys.readouterr().out
+    for name in ("_check_tree", "_check_fonts", "_check_suites", "_check_copyright_year", "_check_fontlog"):
+        monkeypatch.setattr(release_fonts, name, lambda *_: None)
+    monkeypatch.setattr(release_fonts, "_check_release_and_tag", lambda *_: None)
+
+    def never(argv):
+        pytest.fail(f"a refused release ran {argv}")
+
+    for arguments in ([], ["--apply"], ["--rehearse"], ["--rehearse", "--apply"]):
+        assert release_fonts.main(arguments, runner=never) == 1
+        said = capsys.readouterr().out
+        assert "REFUSE  the upload refuses: AMS_PROGRAMS=rust is set, and a release carries the Blood" in said
+    with pytest.raises(SystemExit, match="the take refuses: AMS_PROGRAMS=rust is set"):
         snapshot.main(["take", "--tables", str(tmp_path / "tables"), "--home", str(tmp_path / "home")])
     assert not (tmp_path / "home").exists()
+
+
+@pytest.mark.parametrize("value", [None, programs.RUST, programs.BLOOD])
+def test_the_fault_kits_builds_run_the_rust_programs(value, monkeypatch):
+    """Its rows patch the crates, so its steps run what the crates build, whatever the kit was started with."""
+    monkeypatch.delenv(programs.ENV, raising=False)
+    if value is not None:
+        monkeypatch.setenv(programs.ENV, value)
+    assert fault_kit.step_env(REPO_ROOT, ["qsPea"])[programs.ENV] == programs.RUST
 
 
 def test_each_language_keeps_its_own_record_of_the_long_runs():
@@ -557,7 +687,7 @@ from engine.tools import artifact_cycle, cycle_paths
 print(json.dumps([path.name for path in (cycle_paths.DEEP_SWEEP_GREEN, cycle_paths.TARGETED_SWEEP_GREEN, cycle_paths.DEEP_REPLAY_GREEN, cycle_paths.DEEP_REPLAY_EVERY_SET_GREEN, artifact_cycle.deep_replay_green_path("/elsewhere"), artifact_cycle.deep_replay_green_path("/elsewhere", shipped=True))]))
 """
     stems = ("deep-sweep", "targeted-sweep", *("deep-replay", "deep-replay-every-set") * 2)
-    for value, ending in ((None, "green.json"), ("rust", "green.json"), ("blood", "green-blood.json")):
+    for value, ending in ((None, "green-blood.json"), ("rust", "green.json"), ("blood", "green-blood.json")):
         ran = in_child(code, value)
         assert ran.returncode == 0, ran.stderr
         assert json.loads(ran.stdout) == [f"{stem}-{ending}" for stem in stems]
@@ -590,8 +720,10 @@ def test_the_memory_series_says_which_kernel_it_measured(language, monkeypatch, 
     assert len(kept) == 1
 
 
-def test_a_snapshot_is_remade_with_the_rust_programs(monkeypatch):
-    monkeypatch.setenv(programs.ENV, programs.BLOOD)
+@pytest.mark.parametrize("value", [programs.RUST, programs.BLOOD])
+def test_a_snapshot_is_remade_with_the_default_of_the_commit_that_took_it(value, monkeypatch):
+    """The tree the remake exports reads its own default, so nothing this checkout runs with reaches it."""
+    monkeypatch.setenv(programs.ENV, value)
     assert programs.ENV not in accept.remake_environment()
 
 

@@ -1,4 +1,4 @@
-"""Build and run `ams-spec` (`engine/spec-rs`), the spec loader every build and tool loads the rune store through (`spec_load.load_spec`), whose `main.rs` lists the subcommands. The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, building through `crate_build.build`, which never takes a source's modification time for its content, and `run` holds it shared for the spawn only. `ensure_built` builds once a process, so a process that loads the spec many times, a test worker or the review server, pays for one warm `cargo build`; several processes that start at once each build in turn under the lock, and none spawns the binary while another replaces it.
+"""Build and run `ams-spec`, the spec loader every build and tool loads the rune store through (`spec_load.load_spec`): the Blood package `engine/spec-blood`, or the Rust crate `engine/spec-rs` (`engine/tools/programs.py` says which). The `main.rs` of the crate lists the subcommands of both. The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through the compile and the new binary's first run, building through `blood_build.build` or `crate_build.build`, neither of which takes a source's modification time for its content, and `run` holds it shared for the spawn only. `ensure_built` builds once a process, so a process that loads the spec many times, a test worker or the review server, pays for one check that the binary is current; several processes that start at once each build in turn under the lock, and none spawns the binary while another replaces it.
 
 The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build loads its spec through it. `spec_load` turns the loader's inputs into the binary's command line and reads its answers.
 """
@@ -33,7 +33,7 @@ _BUILT_LOCK = threading.Lock()
 
 
 class SpecBuildError(RuntimeError):
-    """`cargo` is absent or the spec binary did not build."""
+    """The compiler is absent or the spec binary did not build."""
 
 
 class SpecRunError(RuntimeError):
@@ -100,7 +100,7 @@ def sources_digest() -> str:
 
 
 def cargo_build(*, capture: bool = True) -> None:
-    """Build the binary in release mode (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs."""
+    """Build the binary in release mode, from the package (`blood_build.build`) or from the crate (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, the compiler writes to this process's stdout and stderr as it runs."""
     try:
         with _RelinkLock(fcntl.LOCK_EX):
             finished = blood_build.builder(BLOOD)(
@@ -175,7 +175,7 @@ def run(arguments: Sequence[str], *, stdin: bytes | None = None) -> Answer:
 
 
 def main() -> int:
-    """`make spec-build`: build the binary with cargo's output on the terminal."""
+    """`make spec-build`: build the binary with the compiler's output on the terminal."""
     try:
         cargo_build(capture=False)
     except (SpecBuildError, SpecRunError) as error:

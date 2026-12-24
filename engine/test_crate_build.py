@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,8 +12,13 @@ import pytest
 from engine.pipeline import build_exec, fingerprint, kernel_exec, spec_exec
 from engine.tools import crate_build, harfbuzz_source, sweep_binary
 
-# For a test of the modules' crates: while the Blood programs run, the modules build and spawn those, which engine/test_programs.py covers.
-crates_alone = pytest.mark.skipif(kernel_exec.BLOOD, reason="the modules build the Blood packages")
+# For a test that runs cargo itself, which nothing needs while the Blood programs run.
+real_cargo = pytest.mark.skipif(
+    kernel_exec.BLOOD and shutil.which("cargo") is None,
+    reason="the Blood programs run, and this machine has no cargo",
+)
+# For a test that compiles the repository's four crates whole, which only a run over the Rust programs does.
+crates_compiled = pytest.mark.skipif(kernel_exec.BLOOD, reason="the crates are not compiled for this run")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # A modification time before any build here, as a file put back with its own time has.
@@ -100,6 +106,7 @@ def checkout(tmp_path, monkeypatch) -> Checkout:
     return Checkout(tmp_path / "checkout")
 
 
+@real_cargo
 def test_sources_put_back_with_their_old_times_are_built_again(checkout, monkeypatch, tmp_path):
     """Cargo passes over a source whose content changed and whose time did not move past the last build. A build here makes the binary of the sources on disk whether the edit was to the crate or to one it links, with `CARGO_TARGET_DIR` naming another directory, and when the binary of the other content came from a `cargo build` by hand, which leaves no record. The crate's `target` is there before cargo first runs, as the sweep crate's is with the HarfBuzz source in it."""
     (checkout.manifest.parent / "target" / "harfbuzz").mkdir(parents=True)
@@ -125,6 +132,7 @@ def test_sources_put_back_with_their_old_times_are_built_again(checkout, monkeyp
     assert checkout.built() == "main lib"
 
 
+@real_cargo
 def test_a_binary_cargo_leaves_somewhere_else_is_an_error(checkout, monkeypatch):
     """`CARGO_BUILD_TARGET` puts the binary under the target's own directory, where no caller looks, so the build says so, and no older binary is left to run in its place."""
     assert checkout.built() == "main lib"
@@ -215,6 +223,7 @@ def test_an_edit_to_the_crate_compiles_no_linked_crate_again(checkout, cargo):
     assert forgotten_for("beside another library") == ["outer", "inner"]
 
 
+@real_cargo
 def test_a_linked_library_compiled_by_hand_from_an_edit_since_put_back_is_built_again(checkout):
     """Cargo takes the library for current by its time. The build of an edit to the crate, which would link it, compiles it from the sources on disk."""
     assert checkout.built() == "main lib"
@@ -226,6 +235,7 @@ def test_a_linked_library_compiled_by_hand_from_an_edit_since_put_back_is_built_
     assert checkout.built() == "edited lib"
 
 
+@real_cargo
 def test_a_linked_library_of_a_build_that_compiled_only_the_crate_stays(checkout):
     """Cargo itself links the kept library: its file is the one the first build left, and the binary is the one the sources build."""
     assert checkout.built() == "main lib"
@@ -302,12 +312,12 @@ def test_a_linked_crates_own_binary_beside_this_one_survives_the_build(checkout,
     ]
 
 
-@crates_alone
 @pytest.mark.parametrize("module", CRATE_MODULES, ids=lambda module: module.BINARY.name)
 def test_each_crates_module_forgets_what_cargo_holds_unless_the_binary_is_current(
-    module, monkeypatch, tmp_path
+    module, monkeypatch, tmp_path, run_crates
 ):
     """Each module that builds a crate has cargo compile it again when the binary is not the one its sources build, for a source put back with its old time as for any other edit, and names the crate's own `target`, whatever `CARGO_TARGET_DIR` says."""
+    run_crates(module)
     source = tmp_path / module.MANIFEST.parent.relative_to(module.REPO_ROOT) / "src" / "main.rs"
     source.parent.mkdir(parents=True)
     source.write_text("fn main() {}\n", encoding="utf-8")
@@ -338,12 +348,12 @@ def test_each_crates_module_forgets_what_cargo_holds_unless_the_binary_is_curren
     assert verbs == ["clean", "build", "build", "clean", "build"]
 
 
-@crates_alone
 @pytest.mark.parametrize("module", [kernel_exec, build_exec], ids=lambda module: module.BINARY.name)
 def test_an_edit_the_build_keys_leave_out_leaves_the_binary_usable_where_nothing_builds(
-    module, monkeypatch, tmp_path
+    module, monkeypatch, tmp_path, run_crates
 ):
     """The build key and the tables' stamp leave a Rust source's whole-line comments out, so a pass over an edit to comments alone skips the build and compiles nothing. A caller that builds nothing, the kerning view, goes on running the binary, whose code is the sources'; a build compiles the edit. An edit to code, or a binary no build recorded, is refused."""
+    run_crates(module)
     crate = module.MANIFEST.parent.relative_to(module.REPO_ROOT)
     source = tmp_path / crate / "src" / "walk.rs"
     source.parent.mkdir(parents=True)
@@ -409,7 +419,7 @@ def test_a_target_that_cannot_be_written_fails_the_build_in_one_line(module, mon
         target.chmod(0o700)
 
 
-@crates_alone
+@crates_compiled
 @pytest.mark.parametrize("module", CRATE_MODULES, ids=lambda module: module.BINARY.name)
 def test_a_crates_digest_reads_every_file_its_binary_is_compiled_from(module):
     """Cargo lists beside each binary the files the compile read (`<binary>.d`), a build script's inputs among them. Every one in the checkout is a file the crate's digest reads; `uv.lock` is in the sweep binary's by the HarfBuzz pin it names."""

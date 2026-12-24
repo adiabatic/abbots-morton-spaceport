@@ -1,6 +1,6 @@
 """The gates the artifact cycle never runs, and the changed paths that call for each.
 
-The cycle builds, lands and runs its four gates. The kernel crate's, the sweep crate's, the build crate's and the spec crate's own suites run only by hand (`make kernel-gate`, `make sweep-check`, `make build-check`, `make spec-check`) and in CI, on the paths `.github/workflows/kernel.yml`, `sweep.yml`, `build.yml` and `spec.yml` filter on, which `engine/test_owed_gates.py` holds equal to their `OWED_GATES` entries, each workflow's own file aside. The other gates there run only by hand: the table-diff accept's dry run, the six-font publish, the release upload's dry runs and the nested-lookup kit. A green pass that is not a staging one ends by naming each such gate whose paths the working tree changes (`summary_lines`), so a change is not committed with a gate nobody ran. A pass cannot tell whether the gate already ran over these changes, so it names it every time until they are committed.
+The cycle builds, lands and runs its four gates. The kernel crate's, the sweep crate's, the build crate's, the spec crate's and the Blood packages' own suites run only by hand (`make kernel-gate`, `make sweep-check`, `make build-check`, `make spec-check`, `make blood-check`) and in CI, on the paths `.github/workflows/kernel.yml`, `sweep.yml`, `build.yml`, `spec.yml` and `blood.yml` filter on, which `engine/test_owed_gates.py` holds equal to their `OWED_GATES` entries, each workflow's own file aside. The other gates there run only by hand: the comparison of the Blood programs with the Rust ones, the table-diff accept's dry run, the six-font publish, the release upload's dry runs and the nested-lookup kit. A green pass that is not a staging one ends by naming each such gate whose paths the working tree changes (`summary_lines`), so a change is not committed with a gate nobody ran. A pass cannot tell whether the gate already ran over these changes, so it names it every time until they are committed.
 
 The changed paths are the working tree's changes against `HEAD`, staged or not, and the untracked files `.gitignore` leaves (`changed_paths`): what a commit made now would add. A glob's `**` matches across directories and `*` within one, as a workflow's `paths` filter does.
 """
@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and so does a change to the files outside the crate that it embeds or its tests read: the glyph-name map its pin grammar compiles in, the mini bundle's Senior, the ink comparison's other font, Departure Mono, the letter table of doc/glyph-names.md, which the corpus build's notation is held to, the verdict record samples the verdict store's reader is held to, and the build crate's sweep facts fixtures and goldens, which a unit reads to hold the facts' format to the writer's. The build crate links the kernel crate and the spec loader's crate by path, so a change to either runs its gate as well, and so does a change to Departure Mono, which its compile bundles into Mono and its tests read, and to the review app's kern inventory fixture, which a unit holds to the inventory's shape. The spec crate's tests read the schemas under engine/schema/, so a schema change runs its gate. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record and builds nothing, and the release check writes nothing. The accept's dry run is owed for the Python that runs it, and for the modules of the sweep crate that only the accept runs and no cycle pass runs over the live checkout, whose own gate holds them to small fixtures: its sweep's (accept_sweep.rs, window_diff.rs) and its plan's (accept_apply.rs). The plan reads the store through verdict_store.rs and pyform.rs, which every land runs too, and writes the baseline line of review_status.rs, the readiness check every green pass and the review server's /status run; the section's writes, its lock and its lifeline run in no dry run. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
+# Each gate the cycle does not run, and the paths that call for it. The sweep crate links the kernel crate by path and compiles the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs its gate too, and so does a change to the files outside the crate that it embeds or its tests read: the glyph-name map its pin grammar compiles in, the mini bundle's Senior, the ink comparison's other font, Departure Mono, the letter table of doc/glyph-names.md, which the corpus build's notation is held to, the verdict record samples the verdict store's reader is held to, and the build crate's sweep facts fixtures and goldens, which a unit reads to hold the facts' format to the writer's. The build crate links the kernel crate and the spec loader's crate by path, so a change to either runs its gate as well, and so does a change to Departure Mono, which its compile bundles into Mono and its tests read, and to the review app's kern inventory fixture, which a unit holds to the inventory's shape. The spec crate's tests read the schemas under engine/schema/, so a schema change runs its gate. The Blood packages have one gate for all four, whose tests read the schemas, the spec loader's cases and the glyph-name map beside the packages, and two of whose programs compile the HarfBuzz source uv.lock pins. No other gate runs a release build of the packages beside the crates' own, so `make blood-compare`, a whole build with each language, is owed for a change to what either set is compiled from, the lock that pins the Blood compiler included. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record and builds nothing, and the release check writes nothing. The accept's dry run is owed for the Python that runs it, and for the modules of the sweep crate and of its Blood package that only the accept runs and no cycle pass runs over the live checkout, whose own gates hold them to small fixtures: its sweep's (accept_sweep.rs, window_diff.rs, and in the package changed_windows.blood too) and its plan's (accept_apply.rs). The plan reads the store through verdict_store.rs and pyform.rs, which every land runs too, and writes the baseline line of review_status.rs, the readiness check every green pass and the review server's /status run; the section's writes, its lock and its lifeline run in no dry run. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
 OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("make kernel-gate", ("engine/kernel-rs/**",)),
     (
@@ -44,6 +44,43 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("make spec-check", ("engine/spec-rs/**", "engine/schema/**")),
     (
+        "make blood-check",
+        (
+            "engine/spec-blood/**",
+            "engine/kernel-blood/**",
+            "engine/sweep-blood/**",
+            "engine/build-blood/**",
+            "engine/workspace.blood",
+            "engine/package.lock",
+            "engine/schema/**",
+            "engine/spec-rs/tests/cases/**",
+            "postscript_glyph_names.yaml",
+            "engine/tools/blood_build.py",
+            "engine/tools/blood_check.py",
+            "engine/tools/blood_harfbuzz.py",
+            "engine/tools/harfbuzz_source.py",
+            "uv.lock",
+        ),
+    ),
+    (
+        "make blood-compare",
+        (
+            "engine/spec-blood/**.blood",
+            "engine/kernel-blood/**.blood",
+            "engine/sweep-blood/**.blood",
+            "engine/build-blood/**.blood",
+            "engine/workspace.blood",
+            "engine/package.lock",
+            "engine/spec-rs/src/**",
+            "engine/kernel-rs/src/**",
+            "engine/sweep-rs/src/**",
+            "engine/build-rs/src/**",
+            "engine/sweep-rs/build.rs",
+            "engine/*-rs/Cargo.toml",
+            "engine/*-rs/Cargo.lock",
+        ),
+    ),
+    (
         "make review-accept",
         (
             "engine/review/accept.py",
@@ -52,6 +89,10 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/sweep-rs/src/accept_apply.rs",
             "engine/sweep-rs/src/accept_sweep.rs",
             "engine/sweep-rs/src/window_diff.rs",
+            "engine/sweep-blood/accept_apply.blood",
+            "engine/sweep-blood/accept_sweep.blood",
+            "engine/sweep-blood/changed_windows.blood",
+            "engine/sweep-blood/window_diff.blood",
             "engine/tools/store_guards.py",
         ),
     ),

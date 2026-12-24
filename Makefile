@@ -1,4 +1,4 @@
-.PHONY: all test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings job-costs kernel-build kernel-check kernel-gate kernel-proofs blood-compare sweep-build sweep-check build-build build-check spec-build spec-check conform-deep replay-deep fault-kit memory-series prettier draft-release woff2 clean
+.PHONY: all test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings job-costs kernel-build kernel-check kernel-gate kernel-proofs blood-compare blood-check sweep-build sweep-check build-build build-check spec-build spec-check conform-deep replay-deep fault-kit memory-series prettier draft-release woff2 clean
 
 # Publishes the six shipped fonts into site/ under their shipped file names (engine/tools/build_fonts.py, whose module docstring says what each font reads), then copies Departure Mono beside them and typesets site/print.pdf. Mono and Junior, Regular and Bold, build from the rune files and the glyph files in a few seconds, and Senior is the copy of run_build's build under engine/out/build/, so with that build current the target takes a few seconds. When the build does not cover the inputs on disk, `--build` runs it first (`uv run python -m engine.pipeline.run_build`) and publishes only once it is green; when only runes' `kern:` blocks or the font's non-Quikscript data moved since the last green build, it runs that build's `--kern-only` pass instead, which recompiles the font over the tables on disk in seconds (`build_fonts.kern_only_suffices`). On the M5 Pro MacBook Pro the whole build takes about 2 minutes when its table-reuse record lets it reuse the tables on disk, about 5 minutes when it reuses them but a pipeline code edit makes its string replay walk every text, and about 4 to 6 minutes when it builds the tables, as after a rune edit; `make cycle-timings ARGS='--by-step'` reports what run_build costs on each machine.
 all:
@@ -23,7 +23,7 @@ doc-refs:
 lint:
 	uv run python -m engine.tools.repo_lint
 
-# Runs the font suite through engine/tools/make_test_gate.py, and pyright with it; each skips when nothing it reads has changed since its last green run (the wrapper's module docstring, engine/tools/pyright_gate.py). FORCE=1 runs both regardless, and the `typecheck` target runs pyright alone. The suite's session first publishes the six fonts into site/ through the command `all` runs, without `--build`, and builds the sweep binary the pins are checked in (`make sweep-build`'s build, which needs cargo), and checks them there: the data-expect pins, the any-of and contextual regression checks and the engine-neutral tests. It never starts the Senior's build, so it fails, naming the build command, while the build's Senior is stale.
+# Runs the font suite through engine/tools/make_test_gate.py, and pyright with it; each skips when nothing it reads has changed since its last green run (the wrapper's module docstring, engine/tools/pyright_gate.py). FORCE=1 runs both regardless, and the `typecheck` target runs pyright alone. The suite's session first publishes the six fonts into site/ through the command `all` runs, without `--build`, and builds the sweep binary the pins are checked in (`make sweep-build`'s build), and checks them there: the data-expect pins, the any-of and contextual regression checks and the engine-neutral tests. It never starts the Senior's build, so it fails, naming the build command, while the build's Senior is stale.
 test: lint
 	AMS_RUN_PYRIGHT=$(if $(FORCE),force,1) uv run python -m engine.tools.make_test_gate $(if $(FORCE),--force)
 
@@ -106,7 +106,7 @@ verdict-ready:
 review-accept:
 	uv run python -m engine.review.accept $(ARGS)
 
-# Installs the snapshot engine/review-snapshot.json names on a machine without it, as a cycle pass does by itself before it plans, from a build of the commit that last changed the pointer: `git archive` of that commit into var/cycle/snapshot-remake/, that tree's own table build, glyph chain and snapshot, holding the pass lock; it runs the whole table build, so never beside a gate. ARGS takes --rev and --home; engine/review/accept.py's module docstring gives the rest.
+# Installs the snapshot engine/review-snapshot.json names on a machine without it, as a cycle pass does by itself before it plans, from a build of the commit that last changed the pointer, with the programs that are that commit's default: `git archive` of that commit into var/cycle/snapshot-remake/, that tree's own table build, glyph chain and snapshot, holding the pass lock; it runs the whole table build, so never beside a gate. ARGS takes --rev and --home; engine/review/accept.py's module docstring gives the rest.
 review-snapshot-remake:
 	uv run python -m engine.review.accept remake $(ARGS)
 
@@ -118,31 +118,31 @@ cycle-timings:
 job-costs:
 	uv run python -m engine.tools.calibrate_budgets $(ARGS)
 
-# Builds the Rust kernel (engine/kernel-rs) in release mode, with cargo's output on the terminal. It goes through `kernel_exec.cargo_build` so that it can run beside a suite or pass: `LOCK_PATH`'s comment in engine/pipeline/kernel_exec.py says what a build without the relink lock does to the kernels they start. The pipeline and the engine suite's spec-echo parity test both run the release binary, so there is no debug target.
+# Builds the kernel in release mode, with the compiler's output on the terminal: the Blood package engine/kernel-blood, or under AMS_PROGRAMS=rust the Rust crate engine/kernel-rs (engine/tools/programs.py). It goes through `kernel_exec.cargo_build` so that it can run beside a suite or pass: `LOCK_PATH`'s comment in engine/pipeline/kernel_exec.py says what a build without the relink lock does to the kernels they start. The pipeline and the engine suite's spec-echo parity test both run the release binary, so there is no debug target.
 kernel-build:
 	uv run python -m engine.pipeline.kernel_exec
 
-# The settlement engine's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite.
+# The Rust settlement engine's gate, which needs cargo, as `kernel-gate`, `sweep-check`, `build-check` and `spec-check` do whatever programs the tools run: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite.
 kernel-check:
 	cargo fmt --check --manifest-path engine/kernel-rs/Cargo.toml
 	cargo clippy --all-targets --manifest-path engine/kernel-rs/Cargo.toml -- -D warnings
 	cargo test --manifest-path engine/kernel-rs/Cargo.toml
 
-# Run this around any kernel-semantics change; no cycle gate runs the crate's own test suite. It runs the crate's fmt, clippy, and test gate and nothing else, and takes seconds once the crate is built. The spec-ingest parity check runs in the contracts lane instead: engine/test_kernel_io.py echoes the live dump through `spec-echo`. There is no settlement differential and no fixpoint byte comparison here, because there is no second implementation to compare against. Settlement is checked by the crate's own tests, by gate:conform's HarfBuzz shaping against a per-window re-settle keyed on the raw window, and by the build's witness stage. It takes no settings, so it reads no ARGS.
+# Run this around any change to the crate; no cycle gate runs the crate's own test suite. It runs the crate's fmt, clippy, and test gate and nothing else, and takes seconds once the crate is built. The spec-ingest parity check runs in the contracts lane instead: engine/test_kernel_io.py echoes the live dump through `spec-echo`. There is no settlement differential and no fixpoint byte comparison here, because `make blood-compare` compares the crates with the Blood packages over a whole build. Settlement is checked by the crate's own tests, by gate:conform's HarfBuzz shaping against a per-window re-settle keyed on the raw window, and by the build's witness stage. It takes no settings, so it reads no ARGS.
 kernel-gate: kernel-check
 
-# Builds the sweep binary (engine/sweep-rs) in release mode, with cargo's output on the terminal, after fetching the HarfBuzz source it compiles if that is not unpacked (engine/tools/harfbuzz_source.py). It goes through `sweep_binary.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
+# Builds the sweep binary (engine/sweep-blood, or engine/sweep-rs under AMS_PROGRAMS=rust) in release mode, with the compiler's output on the terminal, after fetching the HarfBuzz source it compiles if that is not unpacked (engine/tools/harfbuzz_source.py). It goes through `sweep_binary.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
 sweep-build:
 	uv run python -m engine.tools.sweep_binary
 
-# The sweep binary's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. The crate's build script compiles HarfBuzz, so the source is fetched first. Run it around any change under engine/sweep-rs, and around a change to the kernel's settled-window walk (engine/kernel-rs/src/walk.rs), which the crate links; no cycle gate runs the crate's own tests.
+# The sweep crate's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite. The crate's build script compiles HarfBuzz, so the source is fetched first. Run it around any change under engine/sweep-rs, and around a change to the kernel's settled-window walk (engine/kernel-rs/src/walk.rs), which the crate links; no cycle gate runs the crate's own tests.
 sweep-check:
 	uv run python -m engine.tools.harfbuzz_source
 	cargo fmt --check --manifest-path engine/sweep-rs/Cargo.toml
 	cargo clippy --all-targets --manifest-path engine/sweep-rs/Cargo.toml -- -D warnings
 	cargo test --manifest-path engine/sweep-rs/Cargo.toml
 
-# Builds the build crate's binary (engine/build-rs) in release mode, with cargo's output on the terminal. It goes through `build_exec.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
+# Builds the binary that makes a build (engine/build-blood, or engine/build-rs under AMS_PROGRAMS=rust) in release mode, with the compiler's output on the terminal. It goes through `build_exec.cargo_build`, which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's.
 build-build:
 	uv run python -m engine.pipeline.build_exec
 
@@ -152,11 +152,11 @@ build-check:
 	cargo clippy --all-targets --manifest-path engine/build-rs/Cargo.toml -- -D warnings
 	cargo test --manifest-path engine/build-rs/Cargo.toml
 
-# Builds the spec loader's binary (engine/spec-rs) in release mode, with cargo's output on the terminal. It goes through `spec_exec.cargo_build` (engine/pipeline/spec_exec.py), which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's. Every build and tool that loads the rune files builds it on the way, so this target is for building it ahead.
+# Builds the spec loader's binary (engine/spec-blood, or engine/spec-rs under AMS_PROGRAMS=rust) in release mode, with the compiler's output on the terminal. It goes through `spec_exec.cargo_build` (engine/pipeline/spec_exec.py), which holds the binary's relink lock as `kernel_exec.cargo_build` holds the kernel's. Every build and tool that loads the rune files builds it on the way, so this target is for building it ahead.
 spec-build:
 	uv run python -m engine.pipeline.spec_exec
 
-# The spec loader's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite, which pins the loader's rules case by case (engine/spec-rs/tests/cases/). Run it around any change under engine/spec-rs; the engine suite's engine/test_spec_load.py checks what crosses from the binary to Python.
+# The spec loader's crate's gate: `cargo fmt --check`, clippy with every warning an error, and the crate's test suite, which pins the loader's rules case by case (engine/spec-rs/tests/cases/). Run it around any change under engine/spec-rs; the engine suite's engine/test_spec_load.py checks what crosses from the binary to Python.
 spec-check:
 	cargo fmt --check --manifest-path engine/spec-rs/Cargo.toml
 	cargo clippy --all-targets --manifest-path engine/spec-rs/Cargo.toml -- -D warnings
@@ -170,6 +170,10 @@ kernel-proofs:
 blood-compare:
 	uv run python -m engine.tools.blood_compare
 
+# The Blood packages' gate (engine/tools/blood_check.py): `blood check` and every test of engine/{spec,kernel,sweep,build}-blood, a release build of the four programs, and `blood lint`, whose warnings it counts by rule and does not fail on: only a lint error fails it. It needs the Blood release that engine/package.lock pins, fetches the package that lock names and the HarfBuzz source, and runs two workers unless BLOOD_JOBS and BLOOD_THREADS state numbers. Run it around any change to the packages; no cycle gate runs their own tests.
+blood-check:
+	uv run python -m engine.tools.blood_check
+
 # The deep form of gate:conform: the font-vs-settle sweep at maximum length 5 or more, run by hand or overnight. ARGS='--max-length 6' goes deeper, ARGS='--status' asks whether it is due, ARGS='--targeted' shapes instead the texts the settle:bk1-la4 rules give (ARGS='--targeted --status' asks whether that is due), and ARGS='--jobs N' states a width, for debugging. engine/tools/deep_sweep.py's module docstring says which texts it shapes, which records it keeps and refreshes, and how it sizes its pool.
 conform-deep:
 	uv run python -m engine.tools.deep_sweep $(ARGS)
@@ -178,11 +182,11 @@ conform-deep:
 replay-deep:
 	uv run python -m engine.tools.deep_replay $(ARGS)
 
-# Runs the fault kit (engine/tools/fault_kit.py) as a one-shot launchd job (engine/tools/job_launch.py), under its meter gate, following its log in tmp/fault-kit.log and exiting with its status; ARGS takes the kit's flags, and ARGS=--help lists them. The job runs the venv's interpreter, which the `uv run` that starts the launcher has synced, rather than `uv run`, so that the kit is the job's own process: the kit refuses unless the write meter's first reading is in the own basis, and under `uv run` the child that `caffeinate` forks to hold the job's sleep assertion would be uv's other child, outside the kit's tree. The kit's module docstring describes the gate.
+# Runs the fault kit (engine/tools/fault_kit.py) as a one-shot launchd job (engine/tools/job_launch.py), under its meter gate, over the Rust programs whatever the environment says, since its rows patch the crates, following its log in tmp/fault-kit.log and exiting with its status; ARGS takes the kit's flags, and ARGS=--help lists them. The job runs the venv's interpreter, which the `uv run` that starts the launcher has synced, rather than `uv run`, so that the kit is the job's own process: the kit refuses unless the write meter's first reading is in the own basis, and under `uv run` the child that `caffeinate` forks to hold the job's sleep assertion would be uv's other child, outside the kit's tree. The kit's module docstring describes the gate.
 fault-kit:
 	uv run python -m engine.tools.job_launch --kind fault-kit --log tmp/fault-kit.log -- .venv/bin/python -m engine.tools.fault_kit $(ARGS)
 
-# Runs the memory series (engine/tools/memory_series.py) as a one-shot launchd job (engine/tools/job_launch.py), following its log in tmp/memory-series.log and exiting with its status; it measures the table build on the whole alphabet once and writes its line in var/keep/memory-series.txt, making the directory when it is missing. ARGS takes the series' flags, and ARGS=--help lists them. The job runs the venv's interpreter rather than `uv run`, as fault-kit's does, so that the series is the job's own process and the write meter reads the line's writes in the own basis. A run reads the meter a minute before and five minutes after its measured build, so the waits alone add six minutes.
+# Runs the memory series (engine/tools/memory_series.py) as a one-shot launchd job (engine/tools/job_launch.py), following its log in tmp/memory-series.log and exiting with its status; it measures the table build on the whole alphabet once and writes its line in var/keep/memory-series-blood.txt, or in var/keep/memory-series.txt under AMS_PROGRAMS=rust, making the directory when it is missing. ARGS takes the series' flags, and ARGS=--help lists them. The job runs the venv's interpreter rather than `uv run`, as fault-kit's does, so that the series is the job's own process and the write meter reads the line's writes in the own basis. A run reads the meter a minute before and five minutes after its measured build, so the waits alone add six minutes.
 memory-series:
 	uv run python -m engine.tools.job_launch --kind memory-series --log tmp/memory-series.log -- .venv/bin/python -m engine.tools.memory_series $(ARGS)
 
@@ -194,7 +198,7 @@ bump-minor:
 bump-major:
 	uv run python -m engine.tools.bump_version major
 
-# Uploads the six fonts in site/ and a manifest of them (fonts.json: the commit, the version, and each font's file name, size and sha256) to a draft GitHub release for the tag release/<version>, the version glyph_data/metadata.yaml gives; pushing that tag then runs .github/workflows/deploy.yml, which checks the fonts against the manifest, deploys the site and publishes the draft (HACKING.md § Cutting a release). Bare `make draft-release` is a dry run that prints every check, every refusal and what ARGS=--apply would do, and writes nothing. It refuses while the working tree is dirty or HEAD is on no branch of origin, while the fonts in site/ are not what `make all` publishes for the tree or carry another version, while FONTLOG.md has no `### <version>` section, and while a published release for the tag or the tag itself is on origin; a draft release for the tag is replaced. It never builds, tags or pushes: it prints the two commands that tag and push. ARGS=--rehearse is the rehearsal form (HACKING.md § Rehearsing the release path), which exercises the workflow's GitHub steps with no public effect: ARGS='--rehearse --apply' uploads the same six fonts and manifest, through the same calls, to a draft for the tag rehearsal/<version>-<commit>, which no push publishes, relaxing and printing the refusals that only protect a release (a published release for the version, the FONTLOG.md section, the version's tags), and prints the `gh workflow run` command that starts the workflow's rehearsal, which deploys nothing and publishes nothing; it never starts the run itself. ARGS='--rehearse --delete --apply' deletes the rehearsal drafts, each only once it reads back as a draft whose tag starts with rehearsal/. Without --apply, each form is a dry run. engine/tools/release_fonts.py's module docstring gives the checks.
+# Uploads the six fonts in site/ and a manifest of them (fonts.json: the commit, the version, and each font's file name, size and sha256) to a draft GitHub release for the tag release/<version>, the version glyph_data/metadata.yaml gives; pushing that tag then runs .github/workflows/deploy.yml, which checks the fonts against the manifest, deploys the site and publishes the draft (HACKING.md § Cutting a release). It refuses under AMS_PROGRAMS=rust. Bare `make draft-release` is a dry run that prints every check, every refusal and what ARGS=--apply would do, and writes nothing. It refuses while the working tree is dirty or HEAD is on no branch of origin, while the fonts in site/ are not what `make all` publishes for the tree or carry another version, while FONTLOG.md has no `### <version>` section, and while a published release for the tag or the tag itself is on origin; a draft release for the tag is replaced. It never builds, tags or pushes: it prints the two commands that tag and push. ARGS=--rehearse is the rehearsal form (HACKING.md § Rehearsing the release path), which exercises the workflow's GitHub steps with no public effect: ARGS='--rehearse --apply' uploads the same six fonts and manifest, through the same calls, to a draft for the tag rehearsal/<version>-<commit>, which no push publishes, relaxing and printing the refusals that only protect a release (a published release for the version, the FONTLOG.md section, the version's tags), and prints the `gh workflow run` command that starts the workflow's rehearsal, which deploys nothing and publishes nothing; it never starts the run itself. ARGS='--rehearse --delete --apply' deletes the rehearsal drafts, each only once it reads back as a draft whose tag starts with rehearsal/. Without --apply, each form is a dry run. engine/tools/release_fonts.py's module docstring gives the checks.
 draft-release:
 	uv run python -m engine.tools.release_fonts $(ARGS)
 
@@ -202,7 +206,7 @@ draft-release:
 woff2: all
 	find site -maxdepth 1 -name '*.otf' -print0 | xargs -0 -n1 -P "$$(uv run python -c 'from engine.tools.memory_budget import usable_cores; print(usable_cores())')" woff2_compress
 
-# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, Junior Regular's feature file, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. In each crate's target/ it deletes the debug profile that `cargo test` and clippy build (the *-check targets), the rustdoc output, the tests' scratch directories, and the kernel's snapshot-remake/ target (`REMAKE_CARGO_TARGET` in engine/review/accept.py), and keeps release/ whole: every caller of a crate's binary runs `cargo build --release` first, and without release/'s intermediates that build would compile the crate from scratch. It keeps the sweep crate's harfbuzz/ too, the pinned source its build compiles. Leaves engine/out/ in place.
+# Deletes what `make all` and `make woff2` publish into site/ (the six fonts, Junior Regular's feature file, the Departure Mono copy, the WOFF2 files and print.pdf), the Python bytecode outside .uv-cache/ and .venv/, pytest's cache, and the .ruff_cache/ that a ruff run outside this project's tooling leaves. In each crate's target/ it deletes the debug profile that `cargo test` and clippy build (the *-check targets), the rustdoc output, the tests' scratch directories, and the kernel's snapshot-remake/ target (`REMAKE_CARGO_TARGET` in engine/review/accept.py), and keeps release/ whole: every caller of a crate's binary runs `cargo build --release` first, and without release/'s intermediates that build would compile the crate from scratch. It keeps the sweep crate's harfbuzz/ too, the pinned source its build compiles, and the Blood programs (engine/blood-target/) with the store their compiler keeps under engine/, without which the next build compiles every package from nothing. Leaves engine/out/ in place.
 clean:
 	find . -type d -name __pycache__ -not -path './.uv-cache/*' -not -path './.venv/*' -exec rm -rf {} +
 	find . -type f \( -name '*.pyc' -o -name '*.pyo' \) -not -path './.uv-cache/*' -not -path './.venv/*' -delete

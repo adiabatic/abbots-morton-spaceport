@@ -1,0 +1,115 @@
+name: Blood package checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+      - riib
+    paths:
+      - 'engine/spec-blood/**'
+      - 'engine/kernel-blood/**'
+      - 'engine/sweep-blood/**'
+      - 'engine/build-blood/**'
+      - 'engine/workspace.blood'
+      - 'engine/package.lock'
+      - 'engine/schema/**'
+      - 'engine/spec-rs/tests/cases/**'
+      - 'postscript_glyph_names.yaml'
+      - 'engine/tools/blood_build.py'
+      - 'engine/tools/blood_check.py'
+      - 'engine/tools/blood_harfbuzz.py'
+      - 'engine/tools/harfbuzz_source.py'
+      - 'uv.lock'
+      - '.github/workflows/blood.yml'
+  pull_request:
+    paths:
+      - 'engine/spec-blood/**'
+      - 'engine/kernel-blood/**'
+      - 'engine/sweep-blood/**'
+      - 'engine/build-blood/**'
+      - 'engine/workspace.blood'
+      - 'engine/package.lock'
+      - 'engine/schema/**'
+      - 'engine/spec-rs/tests/cases/**'
+      - 'postscript_glyph_names.yaml'
+      - 'engine/tools/blood_build.py'
+      - 'engine/tools/blood_check.py'
+      - 'engine/tools/blood_harfbuzz.py'
+      - 'engine/tools/harfbuzz_source.py'
+      - 'uv.lock'
+      - '.github/workflows/blood.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The gate of the four Blood packages (`make blood-check`), on each platform the fleet builds on. The tests read the schemas, the spec loader's cases and the glyph-name map beside the packages, and two of the programs compile the HarfBuzz source that uv.lock pins, so a change to any of those runs it too.
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The SHA-256 of each platform's archive of the release that BLOOD_VERSION names.
+        include:
+          - os: ubuntu-latest
+            archive: linux-x86_64
+            sha256: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+          - os: macos-latest
+            archive: macos-arm64
+            sha256: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      # The release whose archives the matrix holds the hashes of. A move to another release changes engine/package.lock, this line and both hashes together.
+      BLOOD_VERSION: 0.0.22
+      # What the gate caps its workers at by itself, written here because the memory of the runner depends on it: the macOS runner has 7 GB.
+      BLOOD_JOBS: 2
+      BLOOD_THREADS: 2
+      # Four times Blood's own limit of 30 seconds for one test, since a hosted runner is slower than the machines the tests are written on.
+      BLOOD_TEST_TIMEOUT_MS: 120000
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Check that the lock pins the Blood release this workflow installs
+        run: |
+          pinned=$(uv run python -c 'from engine.tools import blood_build; print(blood_build.pinned_version(blood_build.REPO_ROOT))')
+          if [ "$pinned" != "$BLOOD_VERSION" ]; then
+            echo "::error file=.github/workflows/blood.yml::engine/package.lock pins Blood $pinned, and this workflow holds the version and hashes of $BLOOD_VERSION: change BLOOD_VERSION and both SHA-256 values"
+            exit 1
+          fi
+
+      # Blood compiles through Clang 16 or later. This takes the image's default `clang` when it is recent enough, and else the newest `clang-<version>` the image has.
+      - name: Pick the Clang that Blood compiles with
+        run: |
+          for clang in clang $(compgen -c clang- | grep -E '^clang-[0-9]+$' | sort -u -t- -k2,2nr); do
+            major=$("$clang" -dumpversion | cut -d. -f1) || continue
+            if [ "${major:-0}" -ge 16 ]; then
+              echo "$clang is Clang $major"
+              echo "BLOOD_CC=$(command -v "$clang")" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::error::this runner image has no Clang 16 or later"
+          exit 1
+
+      - name: Install Blood
+        env:
+          ARCHIVE: blood-${{ env.BLOOD_VERSION }}-${{ matrix.archive }}.tar.gz
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$ARCHIVE" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$ARCHIVE"
+          echo "$SHA256  $RUNNER_TEMP/$ARCHIVE" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP/blood"
+          "$RUNNER_TEMP/blood/blood" --version
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Run the Blood gate
+        run: make blood-check

@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.tools import owed_gates
+from engine.pipeline import build_exec, kernel_exec, spec_exec
+from engine.tools import blood_build, crate_build, owed_gates, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = {
@@ -12,6 +13,7 @@ WORKFLOWS = {
     "make sweep-check": ".github/workflows/sweep.yml",
     "make build-check": ".github/workflows/build.yml",
     "make spec-check": ".github/workflows/spec.yml",
+    "make blood-check": ".github/workflows/blood.yml",
 }
 
 
@@ -32,10 +34,23 @@ def test_ci_runs_each_owed_gate_on_the_paths_the_cycle_names_it_for(gate, workfl
     ("gate", "globs"), [(gate, globs) for gate, globs in owed_gates.OWED_GATES if gate not in WORKFLOWS]
 )
 def test_a_gate_ci_never_runs_is_owed_for_files_the_tree_holds(gate, globs):
-    """No workflow's filter holds these paths to anything, so each names one file of the tree whole, and a rename or a deletion fails here instead of leaving the gate owed for a path nothing changes."""
+    """No workflow's filter holds these paths to anything. Each names one file of the tree whole, so a rename or a deletion fails here instead of leaving the gate owed for a path nothing changes, but for the comparison's globs, which each match a file, and which the test below holds to what the programs are compiled from."""
     for glob in globs:
+        if gate == "make blood-compare" and "*" in glob:
+            assert any(REPO_ROOT.glob(glob.replace("**.", "**/*."))), f"{gate}: {glob} matches no file"
+            continue
         assert not any(wildcard in glob for wildcard in "*?"), f"{gate}: {glob} is a glob"
         assert (REPO_ROOT / glob).is_file(), f"{gate}: {glob} names no file"
+
+
+def test_the_comparison_is_owed_for_every_source_of_either_languages_programs():
+    """The glyph-name map aside, whose text the sweep package holds in a source of its own that changes with it."""
+    sources = {path for name in blood_build.PROGRAMS for path in blood_build.source_paths(REPO_ROOT, name)}
+    for module in (spec_exec, kernel_exec, sweep_binary, build_exec):
+        sources.update(crate_build.source_paths(REPO_ROOT, module.SOURCE_FILES, module.SOURCE_TREES))
+    paths = sorted(path.relative_to(REPO_ROOT).as_posix() for path in sources)
+    paths.remove(blood_build.GLYPH_NAMES.as_posix())
+    assert dict(owed_gates.owed(paths))["make blood-compare"] == paths
 
 
 def test_a_glob_matches_as_a_workflow_paths_filter_does():
@@ -49,15 +64,34 @@ def test_a_glob_matches_as_a_workflow_paths_filter_does():
 def test_the_owed_gates_follow_the_changed_paths():
     assert owed_gates.owed(["engine/tools/artifact_cycle.py", "README.md"]) == []
     assert owed_gates.owed(["engine/sweep-rs/src/sweep.rs"]) == [
-        ("make sweep-check", ["engine/sweep-rs/src/sweep.rs"])
+        ("make sweep-check", ["engine/sweep-rs/src/sweep.rs"]),
+        ("make blood-compare", ["engine/sweep-rs/src/sweep.rs"]),
     ]
     assert owed_gates.owed(["engine/kernel-rs/src/walk.rs", "uv.lock"]) == [
         ("make kernel-gate", ["engine/kernel-rs/src/walk.rs"]),
         ("make sweep-check", ["engine/kernel-rs/src/walk.rs", "uv.lock"]),
         ("make build-check", ["engine/kernel-rs/src/walk.rs"]),
+        ("make blood-check", ["uv.lock"]),
+        ("make blood-compare", ["engine/kernel-rs/src/walk.rs"]),
     ]
+    assert owed_gates.owed(["engine/kernel-blood/walk.blood"]) == [
+        ("make blood-check", ["engine/kernel-blood/walk.blood"]),
+        ("make blood-compare", ["engine/kernel-blood/walk.blood"]),
+    ]
+    assert owed_gates.owed(["engine/package.lock"]) == [
+        ("make blood-check", ["engine/package.lock"]),
+        ("make blood-compare", ["engine/package.lock"]),
+    ]
+    for source in ("accept_apply", "accept_sweep", "changed_windows", "window_diff"):
+        path = f"engine/sweep-blood/{source}.blood"
+        assert owed_gates.owed([path]) == [
+            ("make blood-check", [path]),
+            ("make blood-compare", [path]),
+            ("make review-accept", [path]),
+        ]
     assert owed_gates.owed(["engine/build-rs/src/main.rs"]) == [
-        ("make build-check", ["engine/build-rs/src/main.rs"])
+        ("make build-check", ["engine/build-rs/src/main.rs"]),
+        ("make blood-compare", ["engine/build-rs/src/main.rs"]),
     ]
     assert owed_gates.owed(["reference/DepartureMono-Regular.otf"]) == [
         ("make sweep-check", ["reference/DepartureMono-Regular.otf"]),
@@ -68,15 +102,19 @@ def test_the_owed_gates_follow_the_changed_paths():
     ]
     assert owed_gates.owed(["engine/sweep-rs/src/window_diff.rs"]) == [
         ("make sweep-check", ["engine/sweep-rs/src/window_diff.rs"]),
+        ("make blood-compare", ["engine/sweep-rs/src/window_diff.rs"]),
         ("make review-accept", ["engine/sweep-rs/src/window_diff.rs"]),
     ]
     assert owed_gates.owed(["engine/sweep-rs/src/accept_apply.rs", "engine/sweep-rs/src/land.rs"]) == [
         ("make sweep-check", ["engine/sweep-rs/src/accept_apply.rs", "engine/sweep-rs/src/land.rs"]),
+        ("make blood-compare", ["engine/sweep-rs/src/accept_apply.rs", "engine/sweep-rs/src/land.rs"]),
         ("make review-accept", ["engine/sweep-rs/src/accept_apply.rs"]),
     ]
     assert owed_gates.owed(["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"]) == [
         ("make build-check", ["engine/spec-rs/src/load.rs"]),
         ("make spec-check", ["engine/spec-rs/src/load.rs", "engine/schema/rune.schema.json"]),
+        ("make blood-check", ["engine/schema/rune.schema.json"]),
+        ("make blood-compare", ["engine/spec-rs/src/load.rs"]),
     ]
     assert owed_gates.owed(
         ["engine/review/accept.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]

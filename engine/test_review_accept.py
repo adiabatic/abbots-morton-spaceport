@@ -358,7 +358,7 @@ def _unsettle(green_build, how: str) -> None:
         lines[f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}"] = "k2"
 
 
-@pytest.mark.usefixtures("rust_programs")
+@pytest.mark.usefixtures("default_programs")
 @pytest.mark.parametrize("how", UNSETTLED)
 def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo, green_build, capsys, how):
     """The tables' stamp is the sources' in each case, over a font that may be another build's."""
@@ -403,7 +403,7 @@ def test_a_retake_checks_the_build_while_no_run_can_write_it(repo, green_build, 
     assert writable == checks | ({"pass_lock": True} if apply else {})
 
 
-@pytest.mark.usefixtures("rust_programs")
+@pytest.mark.usefixtures("default_programs")
 @pytest.mark.parametrize("by_hand", [False, True])
 def test_a_snapshot_is_taken_while_no_run_can_write_the_build(repo, green_build, monkeypatch, by_hand):
     tables = green_build[0]
@@ -1178,16 +1178,14 @@ binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
 """
 
 
-@pytest.mark.skipif(
-    sweep_binary.BLOOD, reason="the modules name the Blood programs, and a remake runs without them"
-)
 def test_the_remake_links_every_crate_s_target_so_each_binary_is_found_where_cargo_builds_it(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, run_crates
 ):
     """The remake's children build with `CARGO_TARGET_DIR` set, so cargo writes every crate's release binary under it, while each module that builds and runs a crate looks for the binary under the crate's own `target`. A tree exported with no target directory gets every crate's `target` linked to that directory before its build runs (`accept.build_in_tree`), so the kernel's, the spec loader's and the build crate's modules, which the remake's build runs, and the sweep crate's, which its snapshot take runs (`ams-sweep snapshot-take`), each find the binary they built. Here a stand-in `cargo` writes each binary where cargo would, each module is pointed at the tree, the sweep crate's HarfBuzz source is taken as fetched, and the tree's build itself is not run. The sweep binary's build records its sources, so a caller that must build nothing finds it current until a source moves (`sweep_binary.require_current`)."""
     from engine.pipeline import build_exec, kernel_exec, spec_exec
     from engine.tools import sweep_binary
 
+    run_crates(kernel_exec, spec_exec, build_exec, sweep_binary)
     tree = tmp_path / "tree"
     for module in (kernel_exec, spec_exec, build_exec, sweep_binary):
         manifest = tree / module.MANIFEST.relative_to(module.REPO_ROOT)

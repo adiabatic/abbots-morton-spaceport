@@ -446,20 +446,22 @@ class TestTheInvocationInterface:
             kernel_exec._guard_verdicts(SPEC, tmp_path / "spec.json")
         assert "make kernel-build" in str(raised.value)
 
-    @pytest.mark.skipif(kernel_exec.BLOOD, reason="the module builds the Blood kernel, without cargo")
-    def test_a_machine_without_cargo_names_the_remedy(self, monkeypatch, tmp_path):
+    def test_a_machine_without_cargo_names_the_remedy(self, monkeypatch, tmp_path, run_crates):
         def absent(*arguments, **rest):
             raise FileNotFoundError("cargo")
 
+        run_crates(kernel_exec)
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "target" / "release" / "ams-kernel")
         monkeypatch.setattr(kernel_exec.subprocess, "run", absent)
         with pytest.raises(kernel_exec.KernelBuildError) as raised:
             kernel_exec.cargo_build()
         assert "Rust toolchain" in str(raised.value)
 
-    @pytest.mark.skipif(kernel_exec.BLOOD, reason="the module builds the Blood kernel, without cargo")
-    def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(self, monkeypatch, tmp_path):
+    def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(
+        self, monkeypatch, tmp_path, run_crates
+    ):
         """macOS kills a new binary's first run if the file disappears during its scan, so `cargo_build` runs the binary to its exit before another build may replace it, and a first run that ends in anything but the usage exit fails the build."""
+        run_crates(kernel_exec)
         monkeypatch.setattr(kernel_exec, "LOCK_PATH", tmp_path / "relink.lock")
         monkeypatch.setattr(kernel_exec, "BINARY", tmp_path / "ams-kernel")
         ran = []
@@ -509,11 +511,11 @@ class TestTheInvocationInterface:
         with pytest.raises(kernel_exec.KernelRunError, match="no kernel binary at"):
             kernel_exec._require_prebuilt_binary()
 
-    @pytest.mark.skipif(kernel_exec.BLOOD, reason="the module builds the Blood kernel, without cargo")
     def test_make_kernel_build_takes_the_relink_lock_and_leaves_cargo_on_the_terminal(
-        self, monkeypatch, tmp_path
+        self, monkeypatch, tmp_path, run_crates
     ):
         """A `make kernel-build` by hand beside a running suite replaces the binary like any other build, so its recipe is this module's build and not cargo's. An author still sees all of cargo's output, not the first run's usage text, and a failed build ends in one line."""
+        run_crates(kernel_exec)
         recipe = subprocess.run(
             ["make", "-n", "kernel-build"],
             cwd=kernel_exec.REPO_ROOT,

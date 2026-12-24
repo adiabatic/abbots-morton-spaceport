@@ -4,6 +4,7 @@ The fonts are built on the author's machine, because the Senior's table build ne
 
 The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.000`, the X.YYY form engine/tools/bump_version.py keeps), and it names the tag and the FONTLOG.md heading. Without `--apply` the command is a dry run: it prints every check, every refusal `--apply` would make and what `--apply` would do, the manifest included, writes nothing, and exits 1 when `--apply` would refuse. Its refusals, each with nothing written:
 
+- the programs it runs are not the tree's default ones (`programs.refusal`), which build the fonts of a release and of its rehearsal;
 - the version is missing or not of the form X.YYY;
 - the working tree is not clean (an untracked file counts, since the build reads the tree), or HEAD is on no branch of origin as last fetched, so the tag would name a commit the remote does not have;
 - the six fonts in site/ are not what `make all` publishes for the tree (`fonts_staleness`): the build's Senior is not current (`build_fonts.senior_staleness`, the check `make all` builds on), site/'s Senior is not its copy, or site/'s Mono and Junior are not the bytes a build of them into a scratch directory writes. The command never builds; `make all` does;
@@ -13,7 +14,7 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 - FONTLOG.md has no `### <version>` section with text in it, read as the workflow's `awk` reads it for the release notes (`changelog_section`), or has text under `### Unreleased` (`bump_version.UNRELEASED`): the fonts may hold those changes, and the notes would leave them out;
 - a published release for the tag exists, the tag is on origin, or a local tag of that name names another commit.
 
-A draft release for the tag may exist, and `--apply` deletes it. `--apply` then creates the draft release for the tag, targeting HEAD's commit, titled with the tag and with the FONTLOG section as its notes, uploads the six OTFs from site/ and `fonts.json` (`MANIFEST_FORMAT`: the commit, the version, and each font's file name, size and sha256), and checks the draft's assets against what it uploaded by name, size and, where GitHub reports it, digest. It never tags or pushes: it prints the two commands that finish the release, `git tag release/<version> <commit>` and `git push origin release/<version>`. Every `git` and `gh` call goes through `run_command`, which the tests replace.
+A draft release for the tag may exist, and `--apply` deletes it. `--apply` then creates the draft release for the tag, targeting HEAD's commit, titled with the tag and with the FONTLOG section as its notes, uploads the six OTFs from site/ and `fonts.json` (`MANIFEST_FORMAT`: the commit, the version, the language of the programs that built the fonts with the compiler version their lock pins, which `verify` does not read and an older release's manifest does not hold, and each font's file name, size and sha256), and checks the draft's assets against what it uploaded by name, size and, where GitHub reports it, digest. It never tags or pushes: it prints the two commands that finish the release, `git tag release/<version> <commit>` and `git push origin release/<version>`. Every `git` and `gh` call goes through `run_command`, which the tests replace.
 
 `--rehearse` is the rehearsal form, which exercises the workflow's GitHub steps with no public effect. It makes the same checks and the same calls, and uploads the same six fonts and manifest, to a draft release for the tag `rehearsal/<version>-<commit>` (`REHEARSAL_PREFIX` and the first `SHORT_COMMIT` hex digits of HEAD), titled and noted as a rehearsal that is safe to delete. The workflow's tag push takes only `release/*` tags, and the draft's tag is never created, so no push can publish it. It relaxes the refusals that exist only to protect a release, printing each one it relaxes as `relaxed`: a suite that has not passed, the copyright year, a published release for the version, what FONTLOG.md holds, and the version's tag on origin or here; it replaces only a draft for its own tag. It keeps every other refusal and adds one: HEAD must be the tip of a branch of origin as last fetched, because the rehearsal run checks out that branch's tip and checks fonts.json's commit against it. In place of the two finishing commands it prints the `gh workflow run` command that starts the workflow's rehearsal on that branch (`rehearsal_run_command`), and it never starts it. `--rehearse --delete` lists the rehearsal drafts, and with `--apply` deletes each one after reading it back by id as a draft whose tag starts with `REHEARSAL_PREFIX` (`rehearsal_problem`), so it never deletes a published release or a release whose tag starts with `release/`.
 
@@ -34,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from engine.pipeline import build_exec, build_family, compile_exec, fingerprint, spec_exec, spec_load
-from engine.tools import build_fonts, programs
+from engine.tools import blood_build, build_fonts, programs
 from engine.tools.bump_version import (
     UNRELEASED,
     VERSION_FORM,
@@ -108,6 +109,7 @@ class Release:
 
     version: str | None = None
     commit: str | None = None
+    built_by: str = ""
     notes: str | None = None
     rehearsal: bool = False
     branch: str | None = None
@@ -258,17 +260,18 @@ def suites_unproven(root: Path = REPO_ROOT) -> dict[str, str]:
     }
 
 
-def manifest_document(commit: str, version: str, fonts: Sequence[FontFile]) -> dict:
+def manifest_document(commit: str, version: str, fonts: Sequence[FontFile], built_by: str) -> dict:
     return {
         "format": MANIFEST_FORMAT,
         "commit": commit,
         "version": version,
+        "programs": built_by,
         "fonts": [{"file": font.name, "size": font.size, "sha256": font.sha256} for font in fonts],
     }
 
 
-def manifest_text(commit: str, version: str, fonts: Sequence[FontFile]) -> str:
-    return json.dumps(manifest_document(commit, version, fonts), indent=2) + "\n"
+def manifest_text(commit: str, version: str, fonts: Sequence[FontFile], built_by: str) -> str:
+    return json.dumps(manifest_document(commit, version, fonts, built_by), indent=2) + "\n"
 
 
 def _first_line(completed: Completed) -> str:
@@ -344,6 +347,7 @@ def _check_fonts(release: Release, root: Path) -> None:
         )
     else:
         release.ok("site/ holds the six fonts `make all` publishes for this tree")
+        release.ok(f"the programs that built them are {release.built_by}")
     site = root / SITE
     present = [site / name for name in release_font_names() if (site / name).is_file()]
     release.fonts = [
@@ -503,7 +507,13 @@ def _check_release_and_tag(release: Release, runner: Runner) -> None:
 def prepare(root: Path = REPO_ROOT, runner: Runner = run_command, rehearsal: bool = False) -> Release:
     """Run every check `--apply` makes, and gather what it would upload and replace; with `rehearsal`, for the rehearsal draft."""
     root = Path(root)
-    release = Release(version=metadata_version(root), rehearsal=rehearsal)
+    built_by = blood_build.language_version(root) if programs.blood() else programs.RUST
+    release = Release(version=metadata_version(root), built_by=built_by, rehearsal=rehearsal)
+    other = programs.refusal(
+        "the upload", f"a release carries the {programs.DEFAULT.capitalize()} programs' fonts"
+    )
+    if other is not None:
+        release.refuse(other)
     if release.version is None or not VERSION_FORM.fullmatch(release.version):
         release.refuse(
             f"glyph_data/metadata.yaml's version is {release.version!r}, not of the form X.YYY that names the tag and the FONTLOG.md heading"
@@ -611,7 +621,8 @@ def apply(release: Release, root: Path = REPO_ROOT, runner: Runner = run_command
     with tempfile.TemporaryDirectory(prefix="release-fonts-") as scratch:
         manifest_path = Path(scratch) / MANIFEST_NAME
         manifest_path.write_text(
-            manifest_text(release.commit, release.version, release.fonts), encoding="utf-8"
+            manifest_text(release.commit, release.version, release.fonts, release.built_by),
+            encoding="utf-8",
         )
         manifest = FontFile(
             MANIFEST_NAME, manifest_path.stat().st_size, fingerprint.file_sha256(manifest_path)
@@ -653,7 +664,10 @@ def plan_lines(release: Release) -> list[str]:
     lines += [f"    {SITE / font.name}" for font in release.fonts]
     lines.append(f"    {MANIFEST_NAME}:")
     lines += [
-        f"      {line}" for line in manifest_text(release.commit, release.version, release.fonts).splitlines()
+        f"      {line}"
+        for line in manifest_text(
+            release.commit, release.version, release.fonts, release.built_by
+        ).splitlines()
     ]
     lines.append("  check the draft's assets against what it uploaded, by name, size and digest")
     return lines
@@ -812,11 +826,6 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT, runner: Runn
         parser.error("--delete deletes only rehearsal drafts, so it needs --rehearse")
     if args.delete:
         return delete_rehearsals(args.apply, runner)
-    if args.apply:
-        refusal = programs.refusal("release_fonts", "a release carries the Rust programs' fonts")
-        if refusal is not None:
-            print(refusal, file=sys.stderr)
-            return 1
     release = prepare(root, runner, rehearsal=args.rehearse)
     if args.rehearse:
         mode = (

@@ -22,7 +22,7 @@ A run:
 
 The meter gate. A run reads the write meter (`engine/tools/write_meter.py`) first, with the device, and refuses unless that reading is in the own basis, where the kit's resource coalition holds only the kit, the processes it started and those it runs under; a coalition shared with a terminal's other processes would put their writes in the figure and their processes in the stop's reach. `make fault-kit` runs the kit as a one-shot launchd job's own process (`engine/tools/job_launch.py`), whose coalition holds nothing else, and each run is its own invocation under the gate. A thread then reads the meter without the device every `WRITE_POLL_S` and takes the coalition's logical writes since the first reading. `WRITE_CAP_BYTES` caps them, and the gate stops the run at `WRITE_WATERMARK_BYTES`, the cap less what `WRITE_RATE_MAX_BYTES_S`, the fastest rate the coalition is taken to write at, writes in one poll, so a stop ends under the cap; the records' `peak_rate_bytes_s` revise that rate. At the watermark the gate sends SIGSTOP to every live member of the coalition but the kit and the processes it runs under, scanning again until a scan finds none left running, records the stop, sends each member it stopped SIGKILL, and raises `WriteCapReached` in the main thread, which unwinds the run as a stop signal does and exits with `WRITE_CAP_STATUS`. It signals the coalition's members rather than a step's session, because a process a step starts in a new session leaves the step's process group but stays in the coalition. A poll that raises stops the run through `WriteCapReached` as well, without that stop, since a gate that no longer polls would leave the run uncapped. The gate stops polling before the kit leaves the root as found, so that cleanup runs unwatched and uninterrupted, then reads the meter with the device for the record. Swap is the VM volume's machine-wide figure, so the record reports it beside the cap and never counts it.
 
-Environment: every control and step runs with only `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG` and `TMPDIR` passed through, plus `UV_CACHE_DIR` at this checkout's `.uv-cache`, `AMS_CYCLE_RUN=fault-kit` (`cycle_timings.CYCLE_RUN_ENV`), which keeps run_build's CLI and `--conform-only` from recording check lines or settling greens and lets the entry points that refuse a small alphabet elsewhere run on one (`spec_load.small_alphabet_refusal`), and the row's alphabet in `spec_load.RUNES_ENV`. The kit never sets the switch in its own process. Git runs without the caller's `GIT_*` variables, so an inherited `GIT_DIR` cannot point it at another repository.
+Environment: every control and step runs with only `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG` and `TMPDIR` passed through, plus `UV_CACHE_DIR` at this checkout's `.uv-cache`, `AMS_CYCLE_RUN=fault-kit` (`cycle_timings.CYCLE_RUN_ENV`), which keeps run_build's CLI and `--conform-only` from recording check lines or settling greens and lets the entry points that refuse a small alphabet elsewhere run on one (`spec_load.small_alphabet_refusal`), the row's alphabet in `spec_load.RUNES_ENV`, and `AMS_PROGRAMS=rust` (`engine/tools/programs.py`), since the crates the rows patch are what those programs are built from, whatever the kit itself is run with. The kit never sets the switch in its own process. Git runs without the caller's `GIT_*` variables, so an inherited `GIT_DIR` cannot point it at another repository.
 
 The kit leaves the root clean, at the commit it found, with `engine/out` restored to the last tree snapshot a row used, even on failure. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`artifact_cycle.stop_signals`): the running step's session is killed, the row is reverted, and the exit status is 128 plus the signal's number. A revert that leaves the tree dirty stops the run with exit 1, after the kit resets the tracked files to the commit it found and removes the untracked files the run made (the tree had none when it started). What a row leaves behind is outside `engine/out` and the tracked files: the kernel crate's and the build crate's release binaries under `engine/kernel-rs/target/` and `engine/build-rs/target/`, which the next use rebuilds by mtime, and whatever `uv run` synced into the root's `.venv`.
 
@@ -618,6 +618,7 @@ def step_env(kit_root: Path, alphabet: Sequence[str]) -> dict[str, str]:
     env["UV_CACHE_DIR"] = str(kit_root / ".uv-cache")
     env[CYCLE_RUN_ENV] = CYCLE_RUN_VALUE
     env[RUNES_ENV] = ",".join(alphabet)
+    env[programs.ENV] = programs.RUST
     return env
 
 
@@ -1518,10 +1519,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
     except (ManifestError, OSError) as error:
         print(f"fault kit: {error}", file=sys.stderr)
-        return 2
-    refusal = programs.refusal("the fault kit", "its rows patch the Rust crates")
-    if refusal is not None:
-        print(refusal, file=sys.stderr)
         return 2
     with stop_signals():
         try:

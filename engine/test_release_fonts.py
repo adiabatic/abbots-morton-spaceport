@@ -22,8 +22,8 @@ from engine.tools import artifact_cycle as ac
 from engine.tools import build_fonts, release_fonts
 from engine.tools.release_fonts import Completed, FontFile
 
-# The suite tests what these commands do with the Rust programs, the only ones they run with (`engine/tools/programs.py`).
-pytestmark = pytest.mark.usefixtures("rust_programs")
+# The suite tests what these commands do with the tree's default programs, the only ones they run with (`engine/tools/programs.py`); engine/test_programs.py tests the refusal.
+pytestmark = pytest.mark.usefixtures("default_programs")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VERSION = "16.001"
@@ -34,6 +34,8 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
 REHEARSAL_TAG = f"rehearsal/{VERSION}-{COMMIT[:12]}"
 REHEARSAL_TITLE = f"Rehearsal of {TAG} at {COMMIT[:12]} (safe to delete)"
+# What the synthetic root, which has no lock, says of the programs.
+BUILT_BY = "blood unpinned"
 RUN_COMMAND = f"gh workflow run deploy.yml --ref master -f rehearse=true -f tag={REHEARSAL_TAG}"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "deploy.yml"
 FONTLOG = f"""# Fontlog
@@ -203,6 +205,7 @@ class TestTheUpload:
         out = capsys.readouterr().out
         assert "REFUSE" not in out
         assert "--apply would:" in out
+        assert f"  ok      the programs that built them are {BUILT_BY}\n" in out
         assert f"create the draft release {TAG}, targeting {COMMIT}" in out
         for name in release_fonts.release_font_names():
             assert f"site/{name}" in out
@@ -251,6 +254,7 @@ class TestTheUpload:
             "format": release_fonts.MANIFEST_FORMAT,
             "commit": COMMIT,
             "version": VERSION,
+            "programs": BUILT_BY,
             "fonts": [{"file": f.name, "size": f.size, "sha256": f.sha256} for f in _site_fonts(root)],
         }
         assert github.notes == release_fonts.changelog_section(FONTLOG, VERSION)
@@ -463,7 +467,7 @@ class TestTheRehearsal:
         ]
         assert create[11:-1] == [str(root / "site" / name) for name in release_fonts.release_font_names()]
         assert github.uploaded[release_fonts.MANIFEST_NAME].decode() == release_fonts.manifest_text(
-            COMMIT, VERSION, _site_fonts(root)
+            COMMIT, VERSION, _site_fonts(root), BUILT_BY
         )
         assert "rehearsal" in github.notes and "safe to delete" in github.notes
         assert release_fonts.REHEARSE_DELETE_COMMAND in github.notes
@@ -720,7 +724,7 @@ class TestTheWorkflowsCheck:
     def downloaded(self, root) -> Path:
         """The six fonts and the manifest `--apply` uploads, as the workflow downloads them."""
         directory = root / "site"
-        text = release_fonts.manifest_text(COMMIT, VERSION, _site_fonts(root))
+        text = release_fonts.manifest_text(COMMIT, VERSION, _site_fonts(root), BUILT_BY)
         (directory / release_fonts.MANIFEST_NAME).write_text(text)
         return directory
 
@@ -743,6 +747,13 @@ class TestTheWorkflowsCheck:
             "Extra.otf is not one of the six fonts",
         ]
         assert any(problem.startswith("AbbotsMortonSpaceportMono-Regular.otf") for problem in problems[2:])
+
+    def test_the_manifest_names_the_programs_and_an_older_one_without_them_checks_out(self, downloaded):
+        path = downloaded / release_fonts.MANIFEST_NAME
+        manifest = json.loads(path.read_text())
+        assert manifest.pop("programs") == BUILT_BY
+        path.write_text(json.dumps(manifest))
+        assert release_fonts.verify_fonts(downloaded, VERSION, COMMIT) == []
 
     def test_a_manifest_that_lists_other_fonts_fails(self, downloaded):
         manifest = json.loads((downloaded / release_fonts.MANIFEST_NAME).read_text())

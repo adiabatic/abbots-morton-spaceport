@@ -1,6 +1,6 @@
-"""Build and run `ams-build` (`engine/build-rs`), the Rust binary of the build crate, which links the kernel crate by path and settles in process. Its `main.rs` lists the subcommands and what each reads and writes.
+"""Build and run `ams-build`, the binary that makes a build, which links the kernel's code and settles in process: the Blood package `engine/build-blood`, or the Rust crate `engine/build-rs` (`engine/tools/programs.py` says which). The `main.rs` of the crate lists the subcommands of both and what each reads and writes.
 
-The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through `cargo build` and the new binary's first run, building through `crate_build.build`, which never takes a source's modification time for its content, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`), or when the binary is not the one its sources build (`StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
+The binary is built and spawned under the discipline `kernel_exec.LOCK_PATH`'s comment describes for the kernel, with a lock of its own: `cargo_build` holds the lock exclusively through the compile and the new binary's first run, building through `blood_build.build` or `crate_build.build`, neither of which takes a source's modification time for its content, and `spawn` holds it shared for the spawn only, or, for a caller that must not wait out a build (the review app's live kern preview), refuses at once while a build holds it (`RelinkingError`), or when the binary is not the one its sources build (`StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the binary's subcommands over the rune files' dump. `engine/pipeline/after_tables_exec.py` runs `after-tables`, and `engine/pipeline/glyph_chain_exec.py` `glyph-chain`, through `spawn`, and each decodes its answer.
 
 The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the binary's after-tables run through it.
 """
@@ -47,7 +47,7 @@ _BUILT = False
 
 
 class CompileError(RuntimeError):
-    """`cargo` is absent or the crate did not build."""
+    """The compiler is absent or the binary did not build."""
 
 
 class RunError(RuntimeError):
@@ -134,7 +134,7 @@ def runs_other_code() -> bool:
 
 
 def cargo_build(*, capture: bool = True) -> None:
-    """Build the binary in release mode (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, cargo writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, cargo's output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
+    """Build the binary in release mode, from the package (`blood_build.build`) or from the crate (`crate_build.build`), holding the relink lock exclusively through the build and the new binary's first run. With `capture` false, the compiler writes to this process's stdout and stderr as it runs, and a failure's exception quotes none of it. With `capture`, its output is held, so a line on stderr says when the binary is out of date (`binary_stale`) and the build may take a while."""
     try:
         with _RelinkLock(fcntl.LOCK_EX):
             if capture and binary_stale():
@@ -425,7 +425,7 @@ def run_command_line(
 
 
 def main() -> None:
-    """`make build-build`: build the binary with cargo's own output on the terminal, and report a failed build in one line instead of a traceback."""
+    """`make build-build`: build the binary with the compiler's own output on the terminal, and report a failed build in one line instead of a traceback."""
     try:
         cargo_build(capture=False)
     except (CompileError, RunError) as error:
