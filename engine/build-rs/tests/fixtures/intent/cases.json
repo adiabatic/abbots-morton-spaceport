@@ -4,7 +4,7 @@
     "glyph_data/store.yaml"
   ],
   "glyph_names": "space: 0x0020\nexclam: 0x0021\ngrave: 0x0060\ndieresis: 0x00A8\nacute: 0x00B4\nperiodcentered: 0x00B7\ncedilla: 0x00B8\nAring: 0x00C5\nagrave: 0x00E0\naacute: 0x00E1\noacute: 0x00F3\nuacute: 0x00FA\ndotlessi: 0x0131\nqsPea: 0xE650\nqsTea: 0xE652\nqsAngleParenLeft: 0xE66E\n",
-  "metadata": "metadata:\n  font_name: Fixture\n  version: 2.010\n  copyright: \u00a9 The Fixture, with glyphs \u00a9 2022 Someone Else\n  copyright_year: 2026\n  license: A License\n  license_url: https://example.org/license\n  designer: A Designer\n  manufacturer: A Manufacturer\n  vendor_url: https://example.org/\n  description: \"A fixture\\u2019s description.\"\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  sample_text: \"\\uE650\\uE652 A\"\n",
+  "metadata": "metadata:\n  font_name: Fixture\n  version: 2.010\n  copyright: \u00a9 The Fixture, with glyphs \u00a9 2022 Someone Else\n  copyright_year: 2026\n  license: A License\n  license_url: https://example.org/license\n  designer: A Designer\n  manufacturer: A Manufacturer\n  vendor_url: https://example.org/\n  description: \"A fixture\\u2019s description.\"\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n  strikeout_thickness: 50\n  underline_position: -100\n  underline_thickness: 50\n  sample_text: \"\\uE650\\uE652 A\"\n",
   "cases": [
     {
       "name": "rules-advances",
@@ -203,7 +203,7 @@
     {
       "name": "rules-later-metadata",
       "description": "a later glyph file's `metadata` is the font's: its `pixel_size`, 40 where the earlier file's is 50, sizes every advance",
-      "store": "metadata:\n  font_name: Fixture\n  version: 2.010\n  units_per_em: 440\n  pixel_size: 40\n  ascender: 440\n  descender: -120\n  cap_height: 320\n  x_height: 240\nglyphs:\n  a: {bitmap: [\"###\"]}\n  b: {advance_width: 3}\n",
+      "store": "metadata:\n  font_name: Fixture\n  version: 2.010\n  units_per_em: 440\n  pixel_size: 40\n  ascender: 440\n  descender: -120\n  cap_height: 320\n  x_height: 240\n  strikeout_position: 160\n  strikeout_thickness: 40\n  underline_position: -80\n  underline_thickness: 40\nglyphs:\n  a: {bitmap: [\"###\"]}\n  b: {advance_width: 3}\n",
       "names": null,
       "glyphs": [
         {

@@ -47,6 +47,10 @@ const METADATA: &str = r#"metadata:
   descender: -150
   cap_height: 400
   x_height: 300
+  strikeout_position: 200
+  strikeout_thickness: 50
+  underline_position: -100
+  underline_thickness: 50
   sample_text: "\uE650\uE652 A"
 "#;
 const LETTERS: &str = r#####"glyphs:
@@ -368,7 +372,7 @@ const WRONG: &[(&str, Wrong, &[&str])] = &[
         &["holds a MarkMarkPos subtable, where the glyph files give attachments of a mark to a base alone"]),
     // The metadata.
     ("metadata", Sources(|c| {
-        for (from, to) in [("Small Fixture", "Large Fixture"), ("2.010", "2.011"), ("ascender: 500", "ascender: 550"), ("descender: -150", "descender: -200"), ("cap_height: 400", "cap_height: 350"), ("x_height: 300", "x_height: 250"), ("2026", "2025"), ("license: A", "license: The"), ("org/license", "org/terms"), ("designer: A", "designer: The"), ("manufacturer: A", "manufacturer: The"), ("vendor_url: https", "vendor_url: http"), ("fixture’s", "fixture's"), (" A\"", " B\"")] {
+        for (from, to) in [("Small Fixture", "Large Fixture"), ("2.010", "2.011"), ("ascender: 500", "ascender: 550"), ("descender: -150", "descender: -200"), ("cap_height: 400", "cap_height: 350"), ("x_height: 300", "x_height: 250"), ("strikeout_position: 200", "strikeout_position: 150"), ("strikeout_thickness: 50", "strikeout_thickness: 100"), ("underline_position: -100", "underline_position: -50"), ("underline_thickness: 50", "underline_thickness: 25"), ("2026", "2025"), ("license: A", "license: The"), ("org/license", "org/terms"), ("designer: A", "designer: The"), ("manufacturer: A", "manufacturer: The"), ("vendor_url: https", "vendor_url: http"), ("fixture’s", "fixture's"), (" A\"", " B\"")] {
             edit(&mut c.metadata, from, to);
         }
     }), &[
@@ -378,6 +382,8 @@ const WRONG: &[(&str, Wrong, &[&str])] = &[
         "tables: Regular's OS/2 sTypoAscender is 550, where", "tables: Regular's OS/2 usWinAscent is 550, where",
         "tables: Regular's OS/2 sTypoDescender is -200, where", "tables: Regular's OS/2 usWinDescent is 200, where",
         "tables: Regular's OS/2 sCapHeight is 350, where", "tables: Regular's OS/2 sxHeight is 250, where",
+        "tables: Regular's OS/2 yStrikeoutPosition is 150, where the build intends 200", "tables: Regular's OS/2 yStrikeoutSize is 100, where the build intends 50",
+        "tables: Regular's post underlinePosition is -50, where the build intends -100", "tables: Regular's post underlineThickness is 25, where the build intends 50",
         "tables: Regular's name 0 for platform 3 is \"© 2025 The Fixture, with glyphs © 2022 Someone Else\", where the build intends \"© 2026 The",
         "tables: Regular's name 1 for platform 1 is \"Large Fixture Sans Senior\", where the build intends \"Small Fixture Sans Senior\"",
         "tables: Regular's name 3 for platform 3 is \"FontBuilder:Large Fixture Sans Senior.Regular\"",
@@ -582,14 +588,14 @@ fn metadata_that_leaves_a_field_out_diverges() {
     let mut right = Checkout::right();
     edit(
         &mut right.metadata,
-        "  cap_height: 400\n  x_height: 300\n",
+        "  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n",
         "",
     );
     let (_, lines) = read_back(&fonts, &right, &root);
     assert_eq!(
         lines,
         [
-            "tables: the metadata gives no cap_height, x_height, which the font's tables are written from"
+            "tables: the metadata gives no cap_height, x_height, strikeout_position, which the font's tables are written from"
         ]
     );
 }

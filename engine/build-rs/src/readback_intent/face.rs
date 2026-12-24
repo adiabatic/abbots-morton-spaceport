@@ -1,10 +1,10 @@
 //! What the build intends the tables beside the glyphs and the layout to say of Senior Regular and Bold, computed from the glyph data's metadata, the intent and the ink ([`face`]), and the checks that hold each font to it ([`check`]).
 //!
 //! - **The tables.** The font holds every table of [`REQUIRED`]; GSUB, GPOS and GDEF are the other checks'.
-//! - **The metrics.** `unitsPerEm` is the metadata's. The ascender and the descender are the metadata's in `hhea` and in `OS/2`'s typographic and Windows metrics (the Windows descent counts downward), every line gap is 0, and the x-height and the cap height are the metadata's. `fontRevision` is the metadata's version, to the nearest 16.16 number.
+//! - **The metrics.** `unitsPerEm` is the metadata's. The ascender and the descender are the metadata's in `hhea` and in `OS/2`'s typographic and Windows metrics (the Windows descent counts downward), every line gap is 0, and the x-height, the cap height, and the position and thickness of the strikeout line and of the underline are the metadata's. `fontRevision` is the metadata's version, to the nearest 16.16 number.
 //! - **What follows from the glyphs.** `head`'s bounds, and the CFF's `FontBBox`, are the bounds of all ink, 0 (and no `FontBBox`) for a font of none. `hhea` holds the widest advance and, over the glyphs with ink, the least left side bearing, the least right side bearing (the advance less the ink's right edge from the bearing) and the greatest extent (the bearing and the ink's width). `xAvgCharWidth` is the mean of the advances that are not 0, a half rounded up. The first and the last code point are the cmap's, each no more than U+FFFF. Bold's ink reaches half a pixel (a half unit rounded down) further right, and nothing else of its glyphs differs.
 //! - **`usMaxContext`.** The most glyphs a lookup of GSUB or GPOS reads to decide one substitution or position, counted over the lookups as read-back decoded them ([`max_context`]).
-//! - **The style.** Weight 400 and width 5 in both fonts, `macStyle` 1 and `fsSelection` bit 5 in Bold, `fsSelection` bit 6 in Regular and bit 7 in both. The font may be embedded without limit (`fsType` 0), is upright, draws an underline a pixel thick with its top two pixels below the baseline and a strikeout line a pixel thick with its top four pixels above it, and is not of fixed pitch, and every reserved bit and word is 0. The character for a missing glyph is 0 and the one that breaks a line U+0020.
+//! - **The style.** Weight 400 and width 5 in both fonts, `macStyle` 1 and `fsSelection` bit 5 in Bold, `fsSelection` bit 6 in Regular and bit 7 in both. The font may be embedded without limit (`fsType` 0), is upright and is not of fixed pitch, and every reserved bit and word is 0. The character for a missing glyph is 0 and the one that breaks a line U+0020.
 //! - **The names.** The family is the metadata's `font_name` and ` Sans Senior`, and the style `Regular` or `Bold`. The name records are the family (1), the style (2), `FontBuilder:<family>.<style>` (3), the family and the style (4), `Version ` and the version to three decimals (5), the family without its spaces, a hyphen and the style (6), and the metadata's copyright (0) with the `copyright_year` after its first `© `, manufacturer (8), designer (9), description (10), vendor URL (11), license (13), license URL (14) and sample text (19), each that the metadata gives; each once for Windows in English (3, 1, 0x409), and once for the Macintosh (1, 0, 0) when Mac Roman holds all its characters. The CFF is named by the names 6, 4 and 1.
 //! - **The outlines' frame.** The CFF's `FontMatrix` scales a font unit to 1/`unitsPerEm` of an em, and is left out at the 1000 units a CFF takes without one. Each charstring gives its glyph the advance `hmtx` gives it.
 //! - **The rest.** `gasp` has one range, of every size, that fits to the grid and does not smooth. The cmap holds a format 4 subtable for Unicode (0, 3) and for Windows (3, 1), a format 12 subtable for each, (0, 4) and (3, 10), when the font maps a code point past U+FFFF, and a format 14 subtable (0, 5) when it has a variation sequence, and no other.
@@ -66,6 +66,10 @@ fn runes_alone() -> Metadata {
         descender: Some(-150),
         cap_height: Some(400),
         x_height: Some(300),
+        strikeout_position: Some(200),
+        strikeout_thickness: Some(50),
+        underline_position: Some(-100),
+        underline_thickness: Some(50),
         ..Metadata::default()
     }
 }
@@ -214,8 +218,6 @@ impl Face {
             ("OS/2", "usWeightClass", 400),
             ("OS/2", "usWidthClass", 5),
             ("OS/2", "fsType", 0),
-            ("OS/2", "yStrikeoutSize", self.pixel),
-            ("OS/2", "yStrikeoutPosition", self.pixel.saturating_mul(4)),
             ("OS/2", "fsSelection", if bold { 0xA0 } else { 0xC0 }),
             ("OS/2", "usFirstCharIndex", self.first),
             ("OS/2", "usLastCharIndex", self.last),
@@ -225,8 +227,6 @@ impl Face {
             ("OS/2", "usMaxContext", max_context),
             ("post", "version", 0x0003_0000),
             ("post", "italicAngle", 0),
-            ("post", "underlinePosition", self.pixel.saturating_mul(-2)),
-            ("post", "underlineThickness", self.pixel),
             ("post", "isFixedPitch", 0),
         ];
         let mut given = |table, name, value: Option<i64>| {
@@ -257,6 +257,10 @@ impl Face {
         );
         given("OS/2", "sxHeight", metadata.x_height);
         given("OS/2", "sCapHeight", metadata.cap_height);
+        given("OS/2", "yStrikeoutPosition", metadata.strikeout_position);
+        given("OS/2", "yStrikeoutSize", metadata.strikeout_thickness);
+        given("post", "underlinePosition", metadata.underline_position);
+        given("post", "underlineThickness", metadata.underline_thickness);
         found
     }
 
@@ -309,6 +313,16 @@ fn missing(metadata: &Metadata) -> Vec<&'static str> {
         ("descender", metadata.descender.is_none()),
         ("cap_height", metadata.cap_height.is_none()),
         ("x_height", metadata.x_height.is_none()),
+        ("strikeout_position", metadata.strikeout_position.is_none()),
+        (
+            "strikeout_thickness",
+            metadata.strikeout_thickness.is_none(),
+        ),
+        ("underline_position", metadata.underline_position.is_none()),
+        (
+            "underline_thickness",
+            metadata.underline_thickness.is_none(),
+        ),
     ]
     .into_iter()
     .filter_map(|(name, missing)| missing.then_some(name))

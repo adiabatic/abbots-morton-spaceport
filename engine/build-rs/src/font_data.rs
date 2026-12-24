@@ -12,7 +12,7 @@
 //!
 //! # What it refuses
 //!
-//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses a document that is a list or a scalar other than null, in the words the build's intent refuses one (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`, [`crate::readback_intent`]), and, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a bitmap row that holds a character other than `#` and a space, a `pixel_size` that is not positive, a `units_per_em` outside the 16 to 16,384 a `head` table may hold, a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
+//! Beside what the YAML reader refuses in each document (a tag, a leading-zero integer and the rest its module docs list), the decoder refuses a document that is a list or a scalar other than null, in the words the build's intent refuses one (`<path>: a document is not a mapping of glyphs, kern_groups, kerning, metadata`, [`crate::readback_intent`]), and, each as an error naming the file and the line: a top-level key no build reads, a key a mapping holds twice, a key that is not a string, a key a record does not define, a value of another type than its key's (a null among them, and a boolean where an integer goes), a bitmap row that holds a character other than `#` and a space, a `pixel_size`, `strikeout_thickness` or `underline_thickness` that is not positive, a `units_per_em` outside the 16 to 16,384 a `head` table may hold, a `version` not of the X.YYY form, and a glyph name that reaches no code point. After the merge it refuses a Latin kern rule that names a Quikscript glyph ([`FontSources::rules_naming_a_rune`]), metadata that lacks a field the compile reads, and a copyright that holds the `© ` the year goes after without a `copyright_year`, or a year without that copyright. PyYAML would read a later duplicate key over an earlier one and type `yes` or `1_000` otherwise; no file in the store writes either.
 //!
 //! # The glyph-name map
 //!
@@ -121,6 +121,12 @@ pub struct Metadata {
     pub descender: i64,
     pub cap_height: i64,
     pub x_height: i64,
+    /// The y of the strikeout line's top.
+    pub strikeout_position: i64,
+    pub strikeout_thickness: i64,
+    /// The y of the underline's top, negative below the baseline.
+    pub underline_position: i64,
+    pub underline_thickness: i64,
     pub copyright: Option<String>,
     /// The year the copyright notice names, which the compile writes after its first `© `.
     pub copyright_year: Option<i64>,
@@ -145,6 +151,10 @@ impl Metadata {
             descender: -150,
             cap_height: 400,
             x_height: 300,
+            strikeout_position: 200,
+            strikeout_thickness: 50,
+            underline_position: -100,
+            underline_thickness: 50,
             copyright: None,
             copyright_year: None,
             license: None,
@@ -459,6 +469,18 @@ fn strings(node: &Node, what: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
+/// A line's thickness, at least one unit.
+fn thickness(node: &Node, what: &str) -> Result<i64, String> {
+    let units = integer(node, what)?;
+    if units <= 0 {
+        return Err(at(
+            node,
+            format!("{what} is {units}, and a line is at least one unit thick"),
+        ));
+    }
+    Ok(units)
+}
+
 fn metadata(node: &Node) -> Result<Metadata, String> {
     let mut found = Metadata {
         font_name: String::new(),
@@ -469,6 +491,10 @@ fn metadata(node: &Node) -> Result<Metadata, String> {
         descender: 0,
         cap_height: 0,
         x_height: 0,
+        strikeout_position: 0,
+        strikeout_thickness: 0,
+        underline_position: 0,
+        underline_thickness: 0,
         copyright: None,
         copyright_year: None,
         license: None,
@@ -488,6 +514,10 @@ fn metadata(node: &Node) -> Result<Metadata, String> {
         "descender",
         "cap_height",
         "x_height",
+        "strikeout_position",
+        "strikeout_thickness",
+        "underline_position",
+        "underline_thickness",
     ];
     for (key, value) in pairs(node, "`metadata`")? {
         let what = format!("`metadata.{key}`");
@@ -541,6 +571,10 @@ fn metadata(node: &Node) -> Result<Metadata, String> {
             "descender" => found.descender = integer(value, &what)?,
             "cap_height" => found.cap_height = integer(value, &what)?,
             "x_height" => found.x_height = integer(value, &what)?,
+            "strikeout_position" => found.strikeout_position = integer(value, &what)?,
+            "strikeout_thickness" => found.strikeout_thickness = thickness(value, &what)?,
+            "underline_position" => found.underline_position = integer(value, &what)?,
+            "underline_thickness" => found.underline_thickness = thickness(value, &what)?,
             "copyright" => found.copyright = Some(string(value, &what)?),
             "copyright_year" => found.copyright_year = Some(integer(value, &what)?),
             "license" => found.license = Some(string(value, &what)?),
@@ -845,7 +879,7 @@ mod tests {
     /// The documents of one file merge in order: records by name across documents, the last document holding `metadata` deciding it, a null or empty `metadata` leaving the file with none, and a document that is empty, null or an empty mapping passed over.
     #[test]
     fn a_file_s_documents_merge_in_order() {
-        let metadata = "metadata:\n  font_name: F\n  version: 2.000\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n";
+        let metadata = "metadata:\n  font_name: F\n  version: 2.000\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n  strikeout_thickness: 50\n  underline_position: -100\n  underline_thickness: 50\n";
         let text = format!(
             "glyphs:\n  a:\n    y_offset: 1\n  b:\n    y_offset: 2\n---\n---\n~\n---\n{{}}\n---\n{metadata}glyphs:\n  a:\n    y_offset: 3\n  c:\n    bottom_mark_x: -1\nkerning:\n  k:\n    right: [a]\n    value: -1\n"
         );
@@ -899,7 +933,7 @@ mod tests {
         let read = |version: &str| {
             parse_glyph_file(
                 &format!(
-                    "metadata:\n  font_name: F\n  version: {version}\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n"
+                    "metadata:\n  font_name: F\n  version: {version}\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n  strikeout_thickness: 50\n  underline_position: -100\n  underline_thickness: 50\n"
                 ),
                 0,
             )
@@ -924,7 +958,7 @@ mod tests {
 
     #[test]
     fn metadata_names_its_copyright_year_exactly_when_the_copyright_holds_the_mark() {
-        let head = "metadata:\n  font_name: F\n  version: 2.000\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n";
+        let head = "metadata:\n  font_name: F\n  version: 2.000\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n  strikeout_thickness: 50\n  underline_position: -100\n  underline_thickness: 50\n";
         let read = |tail: &str| parse_glyph_file(&format!("{head}{tail}"), 0);
         let metadata = read("  copyright: © Someone\n  copyright_year: 2026\n")
             .unwrap()
@@ -947,6 +981,10 @@ mod tests {
             ("pixel_size", "0", None),
             ("pixel_size", "-50", None),
             ("pixel_size", "1", Some(())),
+            ("strikeout_thickness", "0", None),
+            ("strikeout_thickness", "1", Some(())),
+            ("underline_thickness", "-50", None),
+            ("underline_thickness", "1", Some(())),
             ("units_per_em", "15", None),
             ("units_per_em", "16", Some(())),
             ("units_per_em", "16384", Some(())),

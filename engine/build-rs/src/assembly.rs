@@ -900,7 +900,7 @@ mod tests {
     /// A combining mark's ink centers on the origin and its bearing is 0; a composite lays its accent over its base at the base's anchor, moved by the adjustments of the mark whose bitmap the accent aliases.
     #[test]
     fn marks_center_on_the_origin_and_composites_take_their_marks_adjustments() {
-        let text = "metadata:\n  font_name: F\n  version: 17.009\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\nglyphs:\n  acute.prop:\n    y_offset: 7\n    bitmap: &ACUTE\n      - \" #\"\n      - \"# \"\n  uni0301.prop:\n    advance_width: 0\n    is_mark: true\n    y_offset: 7\n    bitmap: *ACUTE\n    base_x_adjust:\n      E: 1\n  E.prop:\n    top_mark_y: 9\n    bitmap:\n      - \"###\"\n      - \"#  \"\n      - \"###\"\n  Eacute.prop:\n    base: E\n    top: acute\n  space.prop:\n    advance_width: 7\n";
+        let text = "metadata:\n  font_name: F\n  version: 17.009\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n  strikeout_thickness: 50\n  underline_position: -100\n  underline_thickness: 50\nglyphs:\n  acute.prop:\n    y_offset: 7\n    bitmap: &ACUTE\n      - \" #\"\n      - \"# \"\n  uni0301.prop:\n    advance_width: 0\n    is_mark: true\n    y_offset: 7\n    bitmap: *ACUTE\n    base_x_adjust:\n      E: 1\n  E.prop:\n    top_mark_y: 9\n    bitmap:\n      - \"###\"\n      - \"#  \"\n      - \"###\"\n  Eacute.prop:\n    base: E\n    top: acute\n  space.prop:\n    advance_width: 7\n";
         let file = parse_glyph_file(text, 0).unwrap();
         let sources = FontSources {
             metadata: file.metadata.unwrap(),
