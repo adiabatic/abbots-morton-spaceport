@@ -2,7 +2,7 @@
 //!
 //! [`Tables::read`] reads a number field as `(table, field, value)` under the names the OpenType specification gives them, so a check states what it expects of a field by its name; a 16.16 number is its 32 bits, a field of flags all its 16, the reserved ones among them, and `hhea`'s four reserved words are one number, `reserved`. Every table is optional: the font may lack one, which the check that expects it reports. A table that is there and does not read is refused, with a message naming it.
 //!
-//! The reader leaves out what no check of read-back states: `head`'s times, `checksumAdjustment`, `lowestRecPPEM`, `fontDirectionHint` and `glyphDataFormat`; `OS/2`'s subscript, superscript and strikeout fields, family class, PANOSE bytes, Unicode ranges, vendor and code page ranges; and `post`'s memory fields.
+//! The reader leaves out what no check of read-back states: `head`'s times, `checksumAdjustment`, `lowestRecPPEM`, `fontDirectionHint` and `glyphDataFormat`; `OS/2`'s subscript and superscript fields, family class, PANOSE bytes, Unicode ranges, vendor and code page ranges; and `post`'s memory fields.
 
 use read_fonts::tables::name::Encoding;
 use read_fonts::{FontData, MinByteRange, ReadError, TableProvider};
@@ -148,6 +148,12 @@ impl Tables {
                 ("OS/2", "usWeightClass", i64::from(os2.us_weight_class())),
                 ("OS/2", "usWidthClass", i64::from(os2.us_width_class())),
                 ("OS/2", "fsType", i64::from(os2.fs_type())),
+                ("OS/2", "yStrikeoutSize", i64::from(os2.y_strikeout_size())),
+                (
+                    "OS/2",
+                    "yStrikeoutPosition",
+                    i64::from(os2.y_strikeout_position()),
+                ),
                 ("OS/2", "fsSelection", word(data(b"OS/2"), 62, "OS/2")?),
                 (
                     "OS/2",

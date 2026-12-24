@@ -12,6 +12,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
   - With ss05 and ss07 on, ·Day joins the letters on both sides of it: `·Owe ~x~ ·Day ~b~ ·Tea`, not `·Owe ~x~ ·Day | ·Tea`.
 - Mono's two stylistic sets have names in apps' font menus: “Classic ampersand” (ss01) and “Centered asterisk” (ss02).
 - All six fonts say where an underline goes, for apps that ask: a pixel thick, two pixels below the baseline.
+- All six fonts say where a strikeout line goes, for apps that ask: a pixel thick, its bottom three pixels above the baseline.
 - The release zip includes the fonts' license, the SIL Open Font License, and Departure Mono's.
 
 ### 17.009
