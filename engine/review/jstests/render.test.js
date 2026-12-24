@@ -145,6 +145,37 @@ test('configFilterOptions glosses each option with one line per named feature', 
   for (const option of byValue.values()) assert.ok(option.title, `${option.value} must be self-explanatory`);
 });
 
+test('configFilterOptions offers the combinations some unit is shown under after the settled configurations', () => {
+  const combined = { ...manifest, combinations: ['ss03+ss04', 'ss03+ss04+ss07'] };
+  const options = configFilterOptions(combined);
+  assert.deepEqual(options.map((option) => option.value), [...manifest.configs, 'ss03+ss04', 'ss03+ss04+ss07']);
+  assert.deepEqual(options.at(-2).title.split('\n'), [
+    `ss03 — ${manifest.feature_descriptions.ss03}`,
+    `ss04 — ${manifest.feature_descriptions.ss04}`,
+  ]);
+});
+
+test('a unit shown under combinations alone is drawn with all of its sets on, badged with a chip a set, and found by either combination', () => {
+  const unit = {
+    ...allUnits[0],
+    configs: ['ss03+ss04', 'ss03+ss04+ss07'],
+    render_groups: [{ configs: ['ss03+ss04'] }, { configs: ['ss03+ss04+ss07'] }],
+    config_gate: [
+      { feature: 'ss03', state: 'on', text: 'only when ss03 is on' },
+      { feature: 'ss04', state: 'on', text: 'and ss04 is on' },
+    ],
+    config_note: 'only when ss03 is on and ss04 is on',
+  };
+  assert.deepEqual(renderGroupsOf(unit).map((group) => group.featureSettings), [
+    '"ss03" 1, "ss04" 1',
+    '"ss03" 1, "ss04" 1, "ss07" 1',
+  ]);
+  assert.deepEqual(configGateChips(unit, manifest.feature_descriptions).map((chip) => chip.text), ['only when ss03 is on', 'and ss04 is on']);
+  const shown = (config) => unitMatchesFilters(unit, { config });
+  assert.ok(shown('ss03+ss04') && shown('ss03+ss04+ss07'));
+  assert.ok(!shown('ss03') && !shown('ss04'));
+});
+
 test('configFilterOptions falls back to the bare set name when a feature has no description', () => {
   const options = configFilterOptions({ configs: ['ss02+ss99'], feature_descriptions: { ss02: 'a gloss' } });
   assert.deepEqual(options, [{ value: 'ss02+ss99', label: 'ss02+ss99', title: 'ss02 — a gloss\nss99' }]);

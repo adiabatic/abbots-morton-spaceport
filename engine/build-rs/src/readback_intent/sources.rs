@@ -10,7 +10,7 @@
 //!
 //! A Latin kern rule is a mapping, of which the intent reads the selectors ([`KernRule`]), each a list of strings but `right_group`, a string, and `value`, an integer it must hold; every other key is passed over.
 //!
-//! The metadata must hold `pixel_size`, an integer, which every rule of the intent reads. The fields the tables beside the glyphs are written from ([`Metadata`]) are read where it gives them, and [`super::face`] reports each it needs and the metadata leaves out: `font_name`, `version` (a float), `units_per_em`, `ascender`, `descender`, `cap_height`, `x_height` and `copyright_year` (integers), and the names (strings).
+//! The metadata must hold `pixel_size`, an integer, which every rule of the intent reads. The fields the tables beside the glyphs are written from ([`Metadata`]) are read where it gives them, and [`super::face`] reports each it needs and the metadata leaves out: `font_name`, `version` (a float), `units_per_em`, `ascender`, `descender`, `cap_height`, `x_height`, `strikeout_position`, `strikeout_thickness`, `underline_position`, `underline_thickness` and `copyright_year` (integers), and the names (strings).
 //!
 //! A document that is a list or a scalar is refused here, and by the compile in the same words ([`crate::font_data`]), so a build whose glyph file holds one stops before it compiles a font.
 //!
@@ -155,6 +155,10 @@ pub struct Metadata {
     pub descender: Option<i64>,
     pub cap_height: Option<i64>,
     pub x_height: Option<i64>,
+    pub strikeout_position: Option<i64>,
+    pub strikeout_thickness: Option<i64>,
+    pub underline_position: Option<i64>,
+    pub underline_thickness: Option<i64>,
     pub copyright: Option<String>,
     pub copyright_year: Option<i64>,
     pub manufacturer: Option<String>,
@@ -596,6 +600,10 @@ fn other_fields(metadata: &Node) -> Result<Metadata, String> {
             "descender" => (Some(&mut found.descender), None),
             "cap_height" => (Some(&mut found.cap_height), None),
             "x_height" => (Some(&mut found.x_height), None),
+            "strikeout_position" => (Some(&mut found.strikeout_position), None),
+            "strikeout_thickness" => (Some(&mut found.strikeout_thickness), None),
+            "underline_position" => (Some(&mut found.underline_position), None),
+            "underline_thickness" => (Some(&mut found.underline_thickness), None),
             "copyright_year" => (Some(&mut found.copyright_year), None),
             "font_name" => (None, Some(&mut found.font_name)),
             "copyright" => (None, Some(&mut found.copyright)),

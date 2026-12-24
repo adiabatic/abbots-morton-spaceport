@@ -2,7 +2,9 @@
 //!
 //! **Request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `home`, the snapshots' home; `tables`, the build directory; `record`, where the sweep's record is (`sweep_record.RECORD_RELATIVE` beside the store); `run`, whether a sweep runs when no record answers for the inputs; `context`, the corpus build's letters of context (`sweep_record.SWEEP_CONTEXT`); and `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes, or null. Every path is written as Python's `str(Path)` writes it.
 //!
-//! **The sweep.** With no current snapshot under the home, or a `current` that names a snapshot that is gone, there is nothing to sweep against, and a `current` that names no snapshot directory is refused ([`crate::snapshot::current`]). The current one must read ([`crate::snapshot::load`]). The key (`sweep_record.key_for`) is its digest, the build's tables' stamp ([`crate::review_corpus::tables_stamp`]), the SHA-256 of the build's `Senior-Regular.otf`, the context and [`METHOD`]; with one of them missing there is nothing to sweep. A record at `record` whose key is this key answers ([`crate::review_corpus::SweepRecord::applicable`]), and so does none when `run` is false. Otherwise the sweep runs: the table diff of every settled configuration against the snapshot ([`crate::table_diff::answer_lines`]); under each changed configuration, its changed letters, the letters the corpus build finds units for, in the order its settlement entries first name them ([`changed_letters`]), each with its spelling and the certificates of its rules in either table, shortest first ([`scan_letters`]); for each configuration with a spelled letter, its window diff, and each spelled letter's witnesses: the texts the diff's witnesses of its rune's cell changes spell ([`crate::spelling::Spelling::witness`]) that the corpus build's input sweep does not make, shortest first ([`beyond_the_sweep`]); then one scan over the two fonts of every such configuration's letters with no extra texts and no join rows, with the glyphs whose outlines differ ([`crate::review_ink::Fonts::unlike`]); the merge of its answers ([`merge_finds`]) and the cell changes no text shows ([`unwitnessed`]); and the record ([`record_document`]), written as `json.dumps(record, indent=1)` writes it and a newline, through `.<name>.partial` renamed into place. A table diff that needs the spec when the request names none answers `unspelled` before anything is said or written, and the caller asks again with the spec.
+//! **The sweep.** With no current snapshot under the home, or a `current` that names a snapshot that is gone, there is nothing to sweep against, and a `current` that names no snapshot directory is refused ([`crate::snapshot::current`]). The current one must read ([`crate::snapshot::load`]). The key (`sweep_record.key_for`) is its digest, the build's tables' stamp ([`crate::review_corpus::tables_stamp`]), the SHA-256 of the build's `Senior-Regular.otf`, the context, [`METHOD`] and `combinations`, whether both sides hold the table for every combination of the stylistic sets; with one of the first three missing there is nothing to sweep. A record at `record` whose key is this key answers ([`crate::review_corpus::SweepRecord::applicable`]), and so does none when `run` is false. Otherwise the sweep runs: the table diff of every settled configuration against the snapshot ([`crate::table_diff::answer_lines`]); under each changed configuration, its changed letters, the letters the corpus build finds units for, in the order its settlement entries first name them ([`changed_letters`]), each with its spelling and the certificates of its rules in either table, shortest first ([`scan_letters`]); for each configuration with a spelled letter, its window diff, and each spelled letter's witnesses: the texts the diff's witnesses of its rune's cell changes spell ([`crate::spelling::Spelling::witness`]) that the corpus build's input sweep does not make, shortest first ([`beyond_the_sweep`]); then one scan over the two fonts of every such configuration's letters with no extra texts and no join rows, with the glyphs whose outlines differ ([`crate::review_ink::Fonts::unlike`]); the merge of its answers ([`merge_finds`], [`merge_combined`]) and the cell changes no text shows ([`unwitnessed`]); and the record ([`record_document`]), written as `json.dumps(record, indent=1)` writes it and a newline, through `.<name>.partial` renamed into place. A table diff that needs the spec when the request names none answers `unspelled` before anything is said or written, and the caller asks again with the spec.
+//!
+//! **Combinations of stylistic sets.** Where the snapshot and the build both hold the table for every combination ([`crate::sweep_targeted::EVERY_SET`]) and the table diff finds a letter's rules changed in it, that table's windows are diffed after the settled configurations' ([`crate::window_diff::diff_combined`]). Where some combination has a witness for a cell change of the table, each one the corpus build scans is scanned as a configuration is, over the letters and texts the corpus build scans under it ([`crate::combined::letters_under`]) and its witnesses, and what a larger one's texts show of a smaller one's own goes to the smaller ([`crate::review_scan`]). The scan gives a combination only the changes that are its own, by the rule the corpus build's units follow ([`crate::combined`]), so a find under a combination is a change of its own that its witnesses show and its own candidates do not, whatever a settled configuration or another combination shows. The sweep does not find every such change: where a smaller set makes the same cell change in another text, with the same settled glyph to the left and the same letters to the right, the change can be missed, since the witnesses are a few of the change's windows and a window does not tell the two texts apart ([`crate::window_diff`]). Such a text shows as a unit where it is within the corpus build's context, or is a changed rule's certificate, and otherwise nothing says that it is there. A cell change of the table that no text at all shows is named as a configuration's is ([`unwitnessed`]). A letter's changed ink is not looked for under a combination, since a redrawn glyph is a unit whatever text shows it. Where the fonts differ and the combinations are not compared, because a side lacks the table or the snapshot's does not say how it names each letter ([`crate::combined::Compared`]), the record's `unchecked` is the line that says so, and null otherwise; the sweep says that line after its last, and says it again each time the record answers.
 //!
 //! **What it says.** Lines go to stderr as they happen, each its own line, and the caller prints them: no snapshot, nothing to sweep, the record that answers with what it found and each cell change no witness shows, and for a sweep that runs, what it diffs, what the diffs found, and what the sweep found and cost, its peaks among them.
 //!
@@ -15,9 +17,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use ams_kernel::hash::HashMap;
+use ams_kernel::hash::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
+use crate::combined::{Combination, Compared, letters_under};
 use crate::pyform::{Json, sha256_hex};
 use crate::reading::{record, string_of};
 use crate::review_corpus::SweepRecord;
@@ -28,6 +31,7 @@ use crate::review_units::{
 };
 use crate::snapshot::{self, Snapshot};
 use crate::spelling::Spelling;
+use crate::sweep_targeted::EVERY_SET;
 use crate::window_diff;
 
 /// The value of every request's `format` key.
@@ -38,11 +42,14 @@ pub const ANSWER_FORMAT: &str = "ams-accept-sweep/1";
 
 /// The record's format, `sweep_record.RECORD_FORMAT`, and the sweep's method, `sweep_record.METHOD`, which a change to what the window diff or its witnesses find, or to which candidates count as showing a change already, bumps.
 pub const RECORD_FORMAT: &str = "ams-review-accept-sweep/2";
-pub const METHOD: &str = "window-diff/2";
+pub const METHOD: &str = "window-diff/3";
 
 const REQUEST_FIELDS: &[&str] = &[
     "format", "home", "tables", "record", "run", "context", "spec",
 ];
+
+/// A record's key: each field's name and value, in the order the record writes them.
+pub type Key<'k> = [(&'k str, Value); 6];
 
 /// One parsed request.
 #[derive(Debug, PartialEq, Eq)]
@@ -213,6 +220,12 @@ pub fn summary(record: &Map<String, Value>) -> String {
     clause
 }
 
+/// The line that says the record's sweep compared no combination of the stylistic sets, or none where it did.
+fn unchecked_line(record: &Map<String, Value>) -> Option<String> {
+    let line = record.get("unchecked")?.as_str()?;
+    Some(format!("accept sweep: {line}"))
+}
+
 /// One line for each cell change the record says no text shows, its configuration, the change and the window that makes it, which the sweep writes after its closing line.
 pub fn unwitnessed_lines(record: &Map<String, Value>) -> Vec<String> {
     unwitnessed_entries(record)
@@ -239,19 +252,24 @@ pub struct ScanLetter {
     pub witnesses: Vec<Text>,
 }
 
-/// One configuration of the scan: its name, the features it turns on, and its letters.
+/// One configuration of the scan: its name, the features it turns on, a combination's groups of letters and the configurations beneath it, and its letters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanConfig {
     pub config: String,
+    pub groups: Vec<Vec<u32>>,
+    pub beneath: Vec<String>,
     pub letters: Vec<ScanLetter>,
 }
 
-/// The sweep's work: each configuration's part of the scan, each one's window diff, and the alphabet.
+/// The sweep's work: each configuration's part of the scan, each one's window diff, the table for every combination's last, the combinations, and the alphabet.
 #[derive(Debug, Default)]
 pub struct Plan {
     pub configs: Vec<ScanConfig>,
     pub diffs: Vec<window_diff::ConfigDiff>,
+    pub combinations: Vec<Combination>,
     pub alphabet: Vec<u32>,
+    /// Why no combination is compared, where the spec was read and none is.
+    pub unchecked: Option<String>,
 }
 
 impl Plan {
@@ -274,14 +292,19 @@ impl Plan {
     }
 }
 
+/// What the sweep reads of the spec: how its labels spell, its letters, and its combinations of the stylistic sets.
+type Read = (Spelling, SpecView, Compared);
+
 /// The spec, read the first time it is needed.
 struct LazySpec<'a> {
     path: Option<&'a str>,
-    loaded: Option<(Spelling, SpecView)>,
+    accepted: &'a Snapshot,
+    tables: &'a Path,
+    loaded: Option<Read>,
 }
 
 impl LazySpec<'_> {
-    fn get(&mut self) -> Result<Option<&(Spelling, SpecView)>, String> {
+    fn get(&mut self) -> Result<Option<&Read>, String> {
         let Some(path) = self.path else {
             return Ok(None);
         };
@@ -289,7 +312,15 @@ impl LazySpec<'_> {
             let text = crate::read_input(path)?;
             let spec =
                 ams_kernel::parse::parse_spec(&text).map_err(|error| format!("{path}: {error}"))?;
-            self.loaded = Some((Spelling::of(&spec), SpecView::of(&spec)));
+            let (spelling, view) = (Spelling::of(&spec), SpecView::of(&spec));
+            let compared = Compared::between(
+                &self.accepted.directory,
+                &self.accepted.configs(),
+                self.tables,
+                spec,
+                &view,
+            )?;
+            self.loaded = Some((spelling, view, compared));
         }
         Ok(self.loaded.as_ref())
     }
@@ -358,6 +389,106 @@ fn beyond_the_sweep(witnesses: Vec<Text>, word: &[u32], context: usize) -> Vec<T
     kept
 }
 
+/// The texts a window diff's witnesses of its cell changes spell, by the rune of the cell change's letter.
+fn witness_texts(
+    spelling: &Spelling,
+    cells: &[window_diff::CellFind],
+) -> Result<HashMap<String, Vec<Text>>, String> {
+    let mut witnesses: HashMap<String, Vec<Text>> = HashMap::default();
+    for cell in cells {
+        for labels in &cell.witnesses {
+            if let Some(text) = spelling.witness(labels)?
+                && !text.is_empty()
+            {
+                let texts = witnesses
+                    .entry(base_label(&cell.input).to_owned())
+                    .or_default();
+                if !texts.contains(&text) {
+                    texts.push(text);
+                }
+            }
+        }
+    }
+    Ok(witnesses)
+}
+
+/// The scan's letters, each spelled one with its rune's witnesses that the corpus build's input sweep does not make.
+fn with_witnesses(
+    letters: Vec<ScanLetter>,
+    mut witnesses: HashMap<String, Vec<Text>>,
+    context: usize,
+) -> Vec<ScanLetter> {
+    letters
+        .into_iter()
+        .map(|letter| match &letter.word {
+            None => letter,
+            Some(word) => {
+                let found = witnesses.remove(&letter.rune).unwrap_or_default();
+                let kept = beyond_the_sweep(found, word, context);
+                ScanLetter {
+                    witnesses: kept,
+                    ..letter
+                }
+            }
+        })
+        .collect()
+}
+
+/// The scan's part under each combination of the stylistic sets whose window diff has a witness.
+fn plan_combined(
+    spelling: &Spelling,
+    view: &SpecView,
+    combinations: &[Combination],
+    diff: &ConfigDiff,
+    found: &window_diff::CombinedDiff,
+    context: usize,
+) -> Result<Vec<ScanConfig>, String> {
+    let mut own: HashMap<&str, HashMap<String, Vec<Text>>> = HashMap::default();
+    for (config, cells) in &found.under {
+        own.insert(config, witness_texts(spelling, cells)?);
+    }
+    if own.values().all(HashMap::is_empty) {
+        return Ok(Vec::new());
+    }
+    let mut asked: HashMap<&str, Vec<crate::combined::Letter>> = HashMap::default();
+    for combination in combinations {
+        asked.insert(
+            combination.config.as_str(),
+            letters_under(view, diff, combination, &combination.changed_rules(diff)?)?,
+        );
+    }
+    let mut configs = Vec::new();
+    for combination in Combination::with_smaller(combinations, |known| {
+        let config = known.config.as_str();
+        !asked[config].is_empty() || own.contains_key(config)
+    }) {
+        let config = combination.config.as_str();
+        let witnesses = own.remove(config).unwrap_or_default();
+        let letters = asked
+            .remove(config)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|letter| ScanLetter {
+                rune: letter.rune,
+                word: letter.word,
+                certificates: letter.certificates,
+                witnesses: Vec::new(),
+            })
+            .collect();
+        configs.push(ScanConfig {
+            config: config.to_owned(),
+            groups: combination.groups.clone(),
+            beneath: combination.beneath.clone(),
+            letters: with_witnesses(
+                letters,
+                witnesses,
+                review_scan::sweep_context(context, combination.groups.len()),
+            ),
+        });
+    }
+    Ok(configs)
+}
+
 /// Plans the sweep: the table diff, each changed configuration's letters, and for each configuration with a spelled letter its window diff and its letters' witnesses. None when the table diff needs the spec and the request names none.
 fn plan(
     request: &Request,
@@ -368,6 +499,7 @@ fn plan(
     let table_request =
         crate::table_diff::request_for(&accepted.directory, &accepted.configs(), &request.tables);
     let mut changed: Vec<(String, Vec<ScanLetter>)> = Vec::new();
+    let mut combined: Option<ConfigDiff> = None;
     let mut unspelled = false;
     let diffed = crate::table_diff::answer_lines(&table_request, spec.path, |line| {
         let value: Value = serde_json::from_slice(line)
@@ -383,10 +515,14 @@ fn plan(
                 if runes.is_empty() {
                     return Ok(true);
                 }
-                let Some((_, view)) = spec.get()? else {
+                let Some((_, view, _)) = spec.get()? else {
                     unspelled = true;
                     return Ok(false);
                 };
+                if diff.config == EVERY_SET {
+                    combined = Some(diff);
+                    return Ok(true);
+                }
                 let letters = scan_letters(view, &runes, &diff)?;
                 if letters.iter().any(|letter| letter.word.is_some()) {
                     changed.push((diff.config.clone(), letters));
@@ -411,12 +547,17 @@ fn plan(
         }
         return Ok(None);
     }
-    if changed.is_empty() {
+    if changed.is_empty() && combined.is_none() {
         return Ok(Some(Plan::default()));
     }
     say(&format!(
-        "accept sweep: diffing the windows rows of {} against the snapshot's, one at a time in this process",
-        plural(changed.len(), "configuration", "configurations")
+        "accept sweep: diffing the windows rows of {}{} against the snapshot's, one at a time in this process",
+        plural(changed.len(), "configuration", "configurations"),
+        if combined.is_some() {
+            " and of the table for every combination of the stylistic sets"
+        } else {
+            ""
+        }
     ));
     let mut diffs = Vec::with_capacity(changed.len());
     for (config, _) in &changed {
@@ -426,45 +567,58 @@ fn plan(
             )?,
         );
     }
-    let Some((spelling, view)) = spec.get()? else {
+    let Some((spelling, view, compared)) = spec.get()? else {
         return Ok(None);
     };
+    let combinations = compared.combinations();
     let mut configs = Vec::with_capacity(changed.len());
     for ((config, letters), diff) in changed.into_iter().zip(&diffs) {
-        let mut witnesses: HashMap<String, Vec<Text>> = HashMap::default();
-        for cell in &diff.cells {
-            for labels in &cell.witnesses {
-                if let Some(text) = spelling.witness(labels)?
-                    && !text.is_empty()
-                {
-                    let texts = witnesses
-                        .entry(base_label(&cell.input).to_owned())
-                        .or_default();
-                    if !texts.contains(&text) {
-                        texts.push(text);
-                    }
-                }
-            }
-        }
-        let letters = letters
-            .into_iter()
-            .map(|letter| match &letter.word {
-                None => letter,
-                Some(word) => {
-                    let found = witnesses.remove(&letter.rune).unwrap_or_default();
-                    let kept = beyond_the_sweep(found, word, request.context);
-                    ScanLetter {
-                        witnesses: kept,
-                        ..letter
-                    }
-                }
+        configs.push(ScanConfig {
+            config,
+            groups: Vec::new(),
+            beneath: Vec::new(),
+            letters: with_witnesses(
+                letters,
+                witness_texts(spelling, &diff.cells)?,
+                request.context,
+            ),
+        });
+    }
+    let combined = combined.filter(|_| compared.unchecked().is_none());
+    if let Some(diff) = &combined {
+        let settled = diffs
+            .iter()
+            .flat_map(|diff| &diff.cells)
+            .map(|cell| {
+                (
+                    base_label(&cell.input).to_owned(),
+                    cell.old.clone(),
+                    cell.new.clone(),
+                )
             })
             .collect();
-        configs.push(ScanConfig { config, letters });
+        let found = window_diff::diff_combined(
+            &accepted.windows(),
+            &request.tables,
+            combinations,
+            &settled,
+        )
+        .map_err(|error| format!("the window diff cannot read a windows output: {error}"))?;
+        configs.extend(plan_combined(
+            spelling,
+            view,
+            combinations,
+            diff,
+            &found,
+            request.context,
+        )?);
+        diffs.push(found.table);
     }
     Ok(Some(Plan {
         configs,
         diffs,
+        combinations: combinations.to_vec(),
+        unchecked: compared.unchecked().map(str::to_owned),
         alphabet: view.alphabet()?,
     }))
 }
@@ -526,6 +680,33 @@ fn run_scan(
             (
                 "features".into(),
                 Json::strs(&crate::review_ink::features_for(&config.config)),
+            ),
+            (
+                "groups".into(),
+                Json::List(
+                    config
+                        .groups
+                        .iter()
+                        .map(|group| {
+                            Json::List(
+                                group
+                                    .iter()
+                                    .map(|point| Json::Int(i64::from(*point)))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "beneath".into(),
+                Json::List(
+                    config
+                        .beneath
+                        .iter()
+                        .map(|config| Json::strs(&crate::review_ink::features_for(config)))
+                        .collect(),
+                ),
             ),
             ("letters".into(), Json::List(letters)),
             ("extra_texts".into(), Json::List(Vec::new())),
@@ -626,16 +807,47 @@ pub fn merge_finds(answers: &[ConfigAnswer]) -> Vec<(String, Vec<SweepFind>)> {
     merged
 }
 
-/// Each cell change a window diff found that the scan shows nowhere under its configuration, as its configuration, its change and its cheapest window.
+/// What the combinations' witnesses show that their own candidates do not, as the module docstring's **Combinations of stylistic sets** paragraph says: each combination in answer order with its changes in [`merge_finds`]' order.
+pub fn merge_combined(combined: &[ConfigAnswer]) -> Vec<(String, Vec<SweepFind>)> {
+    combined
+        .iter()
+        .map(|answer| {
+            let shown: HashSet<(&str, &str, &str)> = answer
+                .substitutions
+                .iter()
+                .map(|cell| (cell.rune.as_str(), cell.old.as_str(), cell.new.as_str()))
+                .collect();
+            let mut entries: Vec<SweepFind> = answer
+                .witness_cells
+                .iter()
+                .filter(|cell| {
+                    !shown.contains(&(cell.rune.as_str(), cell.old.as_str(), cell.new.as_str()))
+                })
+                .map(|cell| SweepFind {
+                    text: cell.text.clone(),
+                    change: format!("settlement {}: {} -> {}", cell.rune, cell.old, cell.new),
+                })
+                .collect();
+            entries.sort_by(|left, right| {
+                text_order(&left.text, &right.text).then_with(|| left.change.cmp(&right.change))
+            });
+            (answer.config.clone(), entries)
+        })
+        .collect()
+}
+
+/// Each cell change a window diff found that the scan shows nowhere under its configuration, as its configuration, its change and its cheapest window. One of the table for every combination is shown by any answer, and is named under the first of `combinations` that picks its window's letters, or under the table where none does.
 pub fn unwitnessed(
     diffs: &[window_diff::ConfigDiff],
     answers: &[ConfigAnswer],
+    combinations: &[Combination],
 ) -> Vec<(String, String, String)> {
     let mut missing = Vec::new();
     for found in diffs {
+        let every = found.config == EVERY_SET;
         let shown: Vec<(&str, &str, &str)> = answers
             .iter()
-            .filter(|answer| answer.config == found.config)
+            .filter(|answer| every || answer.config == found.config)
             .flat_map(|answer| {
                 answer
                     .substitutions
@@ -652,8 +864,14 @@ pub fn unwitnessed(
         for cell in &found.cells {
             let rune = base_label(&cell.input);
             if !shown.contains(&(rune, cell.old.as_str(), cell.new.as_str())) {
+                let under = combinations.iter().filter(|_| every).find(|combination| {
+                    cell.example
+                        .iter()
+                        .enumerate()
+                        .all(|(at, label)| at == 1 || combination.picks(label))
+                });
                 missing.push((
-                    found.config.clone(),
+                    under.map_or(&found.config, |under| &under.config).clone(),
                     format!("settlement {rune}: {} -> {}", cell.old, cell.new),
                     cell.example.join(" "),
                 ));
@@ -699,11 +917,12 @@ fn bytes_json(bytes: u64) -> Json {
 
 /// The record for `key`, as a document: its format, its key, when it ran, its cost, every settled configuration's texts found (an empty list where none was), each change with its configuration and text, and each cell change no text shows with its window.
 pub fn record_document(
-    key: &[(&str, Value); 5],
+    key: &Key<'_>,
     ran_at: &str,
     cost: &Cost,
     finds: &[(String, Vec<SweepFind>)],
     missing: &[(String, String, String)],
+    unchecked: Option<&str>,
 ) -> Json {
     let mut listed: Vec<&str> = SETTLED_CONFIGS.to_vec();
     for (config, _) in finds {
@@ -723,6 +942,7 @@ pub fn record_document(
                 let json = match value {
                     Value::String(text) => Json::str(text),
                     Value::Number(number) => Json::Int(number.as_i64().unwrap_or(0)),
+                    Value::Bool(held) => Json::Bool(*held),
                     _ => Json::Null,
                 };
                 ((*name).to_owned(), json)
@@ -790,6 +1010,7 @@ pub fn record_document(
                     .collect(),
             ),
         ),
+        ("unchecked".into(), unchecked.map_or(Json::Null, Json::str)),
     ])
 }
 
@@ -863,12 +1084,14 @@ pub fn ensure(
         ));
         return Ok(nothing);
     };
-    let key: [(&str, Value); 5] = [
+    let holds = crate::table_diff::hold_combined(&accepted.configs(), &request.tables);
+    let key: Key<'_> = [
         ("snapshot", Value::String(accepted.digest().to_owned())),
         ("tables", Value::String(stamp)),
         ("font", Value::String(font_sha)),
         ("ordinary_context", Value::from(request.context)),
         ("method", Value::String(METHOD.to_owned())),
+        ("combinations", Value::Bool(holds == [true, true])),
     ];
     let path = request.record.to_string_lossy().into_owned();
     let found = SweepRecord::applicable(Some(&path), Some(key.clone()))?;
@@ -880,7 +1103,10 @@ pub fn ensure(
                 py_str(record.get("ran_at")),
                 summary(record)
             ));
-            for line in unwitnessed_lines(record) {
+            for line in unwitnessed_lines(record)
+                .into_iter()
+                .chain(unchecked_line(record))
+            {
                 say(&line);
             }
         }
@@ -892,6 +1118,8 @@ pub fn ensure(
     let started = Instant::now();
     let mut spec = LazySpec {
         path: request.spec.as_deref(),
+        accepted: &accepted,
+        tables: &request.tables,
         loaded: None,
     };
     let Some(work) = plan(request, &accepted, &mut spec, say)? else {
@@ -930,8 +1158,14 @@ pub fn ensure(
             "accept sweep: no letter's rules changed since the accepted snapshot, so there is nothing to sweep",
         );
     }
-    let merged = merge_finds(&answers);
-    let missing = unwitnessed(&work.diffs, &answers);
+    let combined = answers
+        .iter()
+        .position(|answer| !SETTLED_CONFIGS.contains(&answer.config.as_str()))
+        .unwrap_or(answers.len());
+    let (settled, combined) = answers.split_at(combined);
+    let mut merged = merge_finds(settled);
+    merged.extend(merge_combined(combined));
+    let missing = unwitnessed(&work.diffs, &answers, &work.combinations);
     let seconds = started.elapsed().as_secs_f64();
     let cost = Cost {
         configs: work.diffs.len(),
@@ -945,7 +1179,19 @@ pub fn ensure(
         seconds,
         peak_scan_bytes,
     };
-    let document = record_document(&key, &snapshot::utc_now(), &cost, &merged, &missing);
+    let same_font = std::fs::read(accepted.directory.join(snapshot::FONT_NAME))
+        .is_ok_and(|bytes| Some(sha256_hex(&bytes).as_str()) == key[2].1.as_str());
+    let unchecked = crate::combined::unchecked(holds)
+        .or(work.unchecked)
+        .filter(|_| !same_font);
+    let document = record_document(
+        &key,
+        &snapshot::utc_now(),
+        &cost,
+        &merged,
+        &missing,
+        unchecked.as_deref(),
+    );
     write_record(&request.record, &document)?;
     let Value::Object(record) =
         serde_json::from_str::<Value>(&document.compact()).expect("a written record reads back")
@@ -972,7 +1218,10 @@ pub fn ensure(
             String::new()
         },
     ));
-    for line in unwitnessed_lines(&record) {
+    for line in unwitnessed_lines(&record)
+        .into_iter()
+        .chain(unchecked_line(&record))
+    {
         say(&line);
     }
     Ok(Answer::Answered {
@@ -1211,6 +1460,7 @@ mod tests {
                 seconds: 0.0,
             }],
             &answers,
+            &[],
         );
         assert_eq!(
             unwitnessed_found,
@@ -1219,6 +1469,85 @@ mod tests {
                 "settlement qsOy: qsOy.a -> qsOy.b".to_owned(),
                 "qsOy qsPea.half".to_owned()
             )]
+        );
+    }
+
+    /// Under each combination a find is a cell change its witnesses show and its own candidates do not, whatever another combination's or a settled configuration's texts show, since each answer holds only what nothing beneath its combination shows in the same place of the same text; a letter's ink is not looked for. A cell change of the table for every combination that no answer shows is named under the first combination that picks its window, and under the table when none does.
+    #[test]
+    fn a_combinations_find_is_one_its_own_candidates_lack() {
+        let combined = [
+            answer(
+                "ss03+ss04",
+                vec![cell("qsIt", "qsIt.a", "qsIt.b")],
+                vec![quiet("qsAh", None)],
+                vec![
+                    witness_cell("qsIt", "qsIt.a", "qsIt.b", "aaaaI"),
+                    witness_cell("qsIt", "qsIt.g", "qsIt.h", "aaaaI"),
+                ],
+                &[("qsAh", "aaaaA")],
+            ),
+            answer(
+                "ss03+ss04+ss05",
+                vec![cell("qsIt", "qsIt.e", "qsIt.f")],
+                vec![],
+                vec![
+                    witness_cell("qsIt", "qsIt.e", "qsIt.f", "aaI"),
+                    witness_cell("qsIt", "qsIt.g", "qsIt.h", "aaI"),
+                ],
+                &[],
+            ),
+        ];
+        let merged = merge_combined(&combined);
+        let change = "settlement qsIt: qsIt.g -> qsIt.h".to_owned();
+        assert_eq!(
+            finds(&merged, "ss03+ss04"),
+            [("aaaaI".to_owned(), change.clone())]
+        );
+        assert_eq!(
+            finds(&merged, "ss03+ss04+ss05"),
+            [("aaI".to_owned(), change)]
+        );
+        let missing = |new: &str, example: &[&str]| window_diff::CellFind {
+            input: "qsIt@ss04".into(),
+            old: "qsIt.e".into(),
+            new: new.into(),
+            windows: 1,
+            example: example.iter().map(|label| (*label).to_owned()).collect(),
+            witnesses: vec![],
+        };
+        let table = window_diff::ConfigDiff {
+            config: EVERY_SET.into(),
+            groups: 1,
+            differing: 1,
+            one_sided: 0,
+            windows: 3,
+            cells: vec![
+                missing("qsIt.f", &["qsIt@ss04", "#EDGE"]),
+                missing("qsIt.x", &["qsIt@ss04", "#EDGE", "qsTea@ss05"]),
+                missing(
+                    "qsIt.y",
+                    &["qsIt@ss04", "#EDGE", "qsTea@ss03", "qsTea@ss05"],
+                ),
+            ],
+            seconds: 0.0,
+        };
+        let (_, combinations) = crate::combined::tests::mini();
+        let named: Vec<(String, String)> = unwitnessed(&[table], &combined, &combinations)
+            .into_iter()
+            .map(|(config, change, _)| (config, change))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (
+                    "ss04+ss05".to_owned(),
+                    "settlement qsIt: qsIt.e -> qsIt.x".to_owned()
+                ),
+                (
+                    EVERY_SET.to_owned(),
+                    "settlement qsIt: qsIt.e -> qsIt.y".to_owned()
+                ),
+            ]
         );
     }
 
@@ -1239,12 +1568,13 @@ mod tests {
     /// The record is written as `json.dumps(record, indent=1)` writes it: every settled configuration listed, texts as colon-separated code points, the times to a tenth.
     #[test]
     fn the_record_is_written_as_json_dumps_writes_it() {
-        let key: [(&str, Value); 5] = [
+        let key: Key<'_> = [
             ("snapshot", Value::from("s")),
             ("tables", Value::from("t")),
             ("font", Value::from("f")),
             ("ordinary_context", Value::from(2u64)),
             ("method", Value::from(METHOD)),
+            ("combinations", Value::from(false)),
         ];
         let cost = Cost {
             configs: 1,
@@ -1277,9 +1607,16 @@ mod tests {
             "qsIt #EDGE".to_owned(),
         )];
         let mut written = String::new();
-        record_document(&key, "2026-12-13T05:00:00Z", &cost, &finds, &missing)
-            .indented(&mut written, 0);
-        let expected = "{\n \"format\": \"ams-review-accept-sweep/2\",\n \"key\": {\n  \"snapshot\": \"s\",\n  \"tables\": \"t\",\n  \"font\": \"f\",\n  \"ordinary_context\": 2,\n  \"method\": \"window-diff/2\"\n },\n \"ran_at\": \"2026-12-13T05:00:00Z\",\n \"cost\": {\n  \"configs\": 1,\n  \"windows\": 3,\n  \"diff_seconds\": 12.3,\n  \"peak_diff_bytes\": 5,\n  \"letters\": 1,\n  \"witnesses\": 2,\n  \"texts\": 9,\n  \"threads_asked\": 4,\n  \"seconds\": 0.0,\n  \"peak_scan_bytes\": 6\n },\n \"configs\": {\n  \"default\": [],\n  \"ss03\": [\n   \"E652:0061\"\n  ],\n  \"ss04\": [],\n  \"ss05\": [],\n  \"ss03+ss05\": [],\n  \"ss07\": []\n },\n \"changes\": [\n  {\n   \"config\": \"ss03\",\n   \"change\": \"quiet qsTea\",\n   \"text\": \"E652:0061\"\n  },\n  {\n   \"config\": \"ss03\",\n   \"change\": \"settlement qsTea: a -> b\",\n   \"text\": \"E652:0061\"\n  }\n ],\n \"unwitnessed\": [\n  {\n   \"config\": \"ss03\",\n   \"change\": \"settlement qsIt: c -> d\",\n   \"window\": \"qsIt #EDGE\"\n  }\n ]\n}";
+        record_document(
+            &key,
+            "2026-12-13T05:00:00Z",
+            &cost,
+            &finds,
+            &missing,
+            Some("NOT CHECKED: why"),
+        )
+        .indented(&mut written, 0);
+        let expected = "{\n \"format\": \"ams-review-accept-sweep/2\",\n \"key\": {\n  \"snapshot\": \"s\",\n  \"tables\": \"t\",\n  \"font\": \"f\",\n  \"ordinary_context\": 2,\n  \"method\": \"window-diff/3\",\n  \"combinations\": false\n },\n \"ran_at\": \"2026-12-13T05:00:00Z\",\n \"cost\": {\n  \"configs\": 1,\n  \"windows\": 3,\n  \"diff_seconds\": 12.3,\n  \"peak_diff_bytes\": 5,\n  \"letters\": 1,\n  \"witnesses\": 2,\n  \"texts\": 9,\n  \"threads_asked\": 4,\n  \"seconds\": 0.0,\n  \"peak_scan_bytes\": 6\n },\n \"configs\": {\n  \"default\": [],\n  \"ss03\": [\n   \"E652:0061\"\n  ],\n  \"ss04\": [],\n  \"ss05\": [],\n  \"ss03+ss05\": [],\n  \"ss07\": []\n },\n \"changes\": [\n  {\n   \"config\": \"ss03\",\n   \"change\": \"quiet qsTea\",\n   \"text\": \"E652:0061\"\n  },\n  {\n   \"config\": \"ss03\",\n   \"change\": \"settlement qsTea: a -> b\",\n   \"text\": \"E652:0061\"\n  }\n ],\n \"unwitnessed\": [\n  {\n   \"config\": \"ss03\",\n   \"change\": \"settlement qsIt: c -> d\",\n   \"window\": \"qsIt #EDGE\"\n  }\n ],\n \"unchecked\": \"NOT CHECKED: why\"\n}";
         assert_eq!(written, expected);
         let Value::Object(record) = serde_json::from_str::<Value>(&written).expect("JSON") else {
             panic!("an object")
@@ -1291,6 +1628,10 @@ mod tests {
         assert_eq!(
             unwitnessed_lines(&record),
             vec!["accept sweep: no text shows settlement qsIt: c -> d under ss03, which the window qsIt #EDGE makes".to_owned()]
+        );
+        assert_eq!(
+            unchecked_line(&record).as_deref(),
+            Some("accept sweep: NOT CHECKED: why")
         );
         assert_eq!(encode(&text("\u{e652}a\u{1f600}")), "E652:0061:1F600");
         assert_eq!(thousands(907_476), "907,476");

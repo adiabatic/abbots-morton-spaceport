@@ -513,6 +513,7 @@ LINES = {
     "the line height": (_field("hhea", "ascent", 50), "hhea ascender: "),
     "the typographic height": (_field("OS/2", "sTypoAscender", 50), "OS/2 sTypoAscender: "),
     "the underline": (_field("post", "underlinePosition"), "post underlinePosition: "),
+    "the strikeout line": (_field("OS/2", "yStrikeoutPosition"), "OS/2 yStrikeoutPosition: "),
     "the header's flags": (_field("head", "flags", 4), "head flags: "),
     "the family name": (_named(1, "Another"), "name 1, the family name: "),
     "a version string that is no version": (_named(5, "nonsense"), "name 5, the version: "),

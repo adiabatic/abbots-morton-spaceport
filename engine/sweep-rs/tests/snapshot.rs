@@ -558,7 +558,12 @@ fn a_snapshot_python_took_loads() {
         &["snapshot-load", directory.to_str().expect("a path")],
         "",
     ));
-    assert_eq!(loaded["record"], json(&golden("snapshot.json")));
+    let taken = json(
+        &std::fs::read_to_string(directory.join("snapshot.json"))
+            .expect("the record it was taken with"),
+    );
+    assert_eq!(taken["format"], "ams-review-snapshot/6");
+    assert_eq!(loaded["record"], taken);
     let root = scratch("python-install");
     let staged = root.join("staged");
     copy_tree(&directory, &staged);
@@ -571,17 +576,16 @@ fn a_snapshot_python_took_loads() {
         ],
         "",
     ));
-    assert_eq!(installed["record"], json(&golden("snapshot.json")));
+    assert_eq!(installed["record"], taken);
     assert!(!staged.exists());
     let accepted = installed["directory"].as_str().expect("a directory");
     let swept = answer(&run(
         &["accept-sweep", "-", "--threads=1"],
         &sweep_request(&root, &home, true, Some(spec())),
     ));
-    assert_eq!(
-        untimed(swept["record"].clone()),
-        json(&golden("accept-sweep.json"))
-    );
+    let mut expected = json(&golden("accept-sweep.json"));
+    expected["key"]["snapshot"] = taken["digest"].clone();
+    assert_eq!(untimed(swept["record"].clone()), expected);
     assert!(Path::new(accepted).join("windows").is_dir());
 }
 

@@ -30,5 +30,17 @@ metadata:
   # 6 pixels, the top of flat lowercase letters such as x and e. Matches Departure Mono.
   x_height: 300
 
+  # The top of the strikeout line, 4 pixels above the baseline, so a line a pixel thick fills the fourth of the six rows of pixels under the x-height.
+  strikeout_position: 200
+
+  # 1 pixel.
+  strikeout_thickness: 50
+
+  # The top of the underline, 2 pixels below the baseline, so a line a pixel thick fills the third row of pixels below the baseline, level with the feet of the Deep letters. Its bottom is then at the descender, which Windows clips below.
+  underline_position: -100
+
+  # 1 pixel.
+  underline_thickness: 50
+
   # Name ID 19, the text font managers show in previews.
   sample_text: "\uE657\uE65A \uE65B \uE657 \uE661\uE673 \uE652 \uE653 \uE670" # reads "this is the way to do it"

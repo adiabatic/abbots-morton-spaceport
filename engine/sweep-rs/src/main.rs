@@ -25,6 +25,7 @@ mod atomic;
 mod check_inventory;
 mod check_pins;
 mod check_texts;
+mod combined;
 mod expect;
 mod gzip;
 mod hb;

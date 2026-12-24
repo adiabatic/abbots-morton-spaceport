@@ -12,6 +12,12 @@
 //!
 //! **The cells**, in (input, old, new) order of their labels' bytes: each changed window's witness is the cheapest prefix to its (left, input) state, then the input and its right slots up to the first that is the edge, `#NA` or `*`, with its cost in code points ([`Tokens::letters`]); the windows are ranked by (cost, witness labels, window labels), the first [`WITNESS_WINDOWS`] distinct witnesses kept, and the cheapest window, or the least window where none has a witness, is the cell's example.
 //!
+//! **The table for every combination** ([`diff_combined`]). The table [`crate::sweep_targeted::EVERY_SET`] is streamed and compared as a configuration's is. A window of the table names each letter with the sets it is under, and one path through its graph may name a letter with a set on and another with it off, which no text does. So each combination that picks every label of some changed window has a graph search of its own ([`Witnesses::solve_under`]): only over the tokens it picks, a state being a cell, a token and which of the combination's groups of letters the path's inputs are in, and only a path that together with its window has a letter of each group makes a witness. A window that no such path reaches needs a text without a letter of some group, which is a smaller combination's or a settled configuration's, or no text makes it. So a cell change that no combination has a witness for is one no text shows, and the diff leaves it out. Every cell change is looked for under every combination, those of a settled configuration's diff among them, since a combination's own text for one is a find where the settled configuration's is another text ([`crate::combined`]). The table's diff lists only the cell changes no settled configuration's has.
+//!
+//! A combination's witnesses for a cell change are the cheapest [`WITNESS_WINDOWS`] of the windows it alone changes, and beside them the cheapest [`WITNESS_WINDOWS`] of the rest. A window is one the combination alone changes when, for no configuration beneath it, the same window with each letter named as that configuration names it makes the same cell change ([`Compared::alone`]). That reads the window by itself, at one left cell, so it is a choice of what to shape and not an answer: a smaller set can settle the letters before the window differently, and which of the texts is the combination's own is told by shaping them. So this diff can miss a change that is the combination's own: where a smaller set makes the same cell change in another text, after the same settled left glyph and before the same letters to the right, the window looks like the smaller set's, and the text that is the combination's own is shaped only when it is among the cheapest [`WITNESS_WINDOWS`] of the rest. [`crate::accept_sweep`] says what that leaves to the corpus.
+//!
+//! **Two tables that name a letter differently.** A letter that gains or loses a set between the snapshot and the build has other names in the two tables (`qsTea@ss03` against `qsTea@ss03_ss04`), and a window that names it is in one table alone. Where some combination has such a letter ([`Combination::named_alike`]), the table is streamed and compared once for each combination: each side's rows that name a letter otherwise than that side names it under the combination are left out, the names left become the letter's rune, the deep classes keep the members the combination picks, and the two streams are then compared as a configuration's are ([`Projection`]). The graph search asks as above for a letter of each group. The names a cell change is written with are the build's, and its witnesses are the cheapest windows alone, up to the same count, with no choice by what the configurations beneath change, since each combination's stream is let go before the next. So such an edit costs one reading of the table for each combination.
+//!
 //! **What this refuses.** A head line whose `deep_classes` is not a list of `[id, [members]]` string pairs or holds a key twice, a changed group's row that is not seven fields, and what [`crate::windows`] refuses. The writers write none of these.
 
 use std::cmp::Reverse;
@@ -21,6 +27,8 @@ use std::time::Instant;
 
 use ams_kernel::hash::{HashMap, HashSet};
 
+use crate::combined::Combination;
+use crate::sweep_targeted::EVERY_SET;
 use crate::windows;
 
 /// How many changed windows of one cell change, cheapest witness first, the diff makes a witness for.
@@ -66,14 +74,17 @@ pub struct ConfigDiff {
     pub seconds: f64,
 }
 
+/// Each deep class's members, by its name.
+type Classes = HashMap<Vec<u8>, HashSet<Vec<u8>>>;
+
 /// Class membership and code-point counts over both outputs' deep classes.
 pub struct Tokens {
-    classes: HashMap<Vec<u8>, HashSet<Vec<u8>>>,
+    classes: Classes,
     letters: HashMap<Vec<u8>, u64>,
 }
 
 impl Tokens {
-    pub fn new(classes: HashMap<Vec<u8>, HashSet<Vec<u8>>>) -> Self {
+    pub fn new(classes: Classes) -> Self {
         Self {
             classes,
             letters: HashMap::default(),
@@ -133,7 +144,10 @@ impl Tokens {
         } else if is_boundary(label) {
             1
         } else {
-            let base = label.split(|byte| *byte == b'.').next().unwrap_or(label);
+            let base = label
+                .split(|byte| b".@".contains(byte))
+                .next()
+                .unwrap_or(label);
             base.iter().filter(|byte| **byte == b'_').count() as u64 + 1
         };
         self.letters.insert(label.to_vec(), count);
@@ -334,6 +348,91 @@ impl Witnesses {
         self.starts = starts;
     }
 
+    /// The edges in the order of their source states, each once, for [`Witnesses::solve_under`]; the graph lets them go.
+    fn sorted_edges(&mut self) -> Vec<u64> {
+        let mut edges = std::mem::take(&mut self.edges);
+        edges.sort_unstable();
+        edges.dedup();
+        edges
+    }
+
+    /// Whether a combination picks each label, by its id.
+    fn picked(&self, combination: &Combination) -> Vec<bool> {
+        self.labels
+            .iter()
+            .map(|label| combination.picks(&String::from_utf8_lossy(label)))
+            .collect()
+    }
+
+    /// Finds the cheapest path to every state under one combination of the stylistic sets, over the tokens `picked` says it picks and `edges` in [`Witnesses::sorted_edges`]' order, as the module docstring's **The table for every combination** paragraph says.
+    fn solve_under<'g>(
+        &'g self,
+        edges: &[u64],
+        tokens: &mut Tokens,
+        combination: &Combination,
+        picked: Vec<bool>,
+    ) -> Under<'g> {
+        let reads: Vec<u32> = self
+            .labels
+            .iter()
+            .map(|label| combination.reads(&String::from_utf8_lossy(label)))
+            .collect();
+        let weights: Vec<u64> = self
+            .labels
+            .iter()
+            .map(|label| tokens.letters(label))
+            .collect();
+        let part = |packed: u64, at: u32| ((packed >> (at * ID_BITS)) & ID_MASK) as u32;
+        let source = |packed: u64| (packed >> (2 * ID_BITS)) as u32;
+        let mut best: HashMap<(u32, u32), u64> = HashMap::default();
+        let mut parent: HashMap<(u32, u32), ((u32, u32), u32)> = HashMap::default();
+        let mut queue: BinaryHeap<Reverse<(u64, (u32, u32))>> = BinaryHeap::new();
+        for group in edges.chunk_by(|left, right| source(*left) == source(*right)) {
+            let left = self.labels[part(group[0], 3) as usize].as_slice();
+            let cost = u64::from(left != EDGE);
+            if (left == EDGE || is_boundary(left)) && picked[part(group[0], 2) as usize] {
+                let state = (source(group[0]), 0);
+                best.insert(state, cost);
+                queue.push(Reverse((cost, state)));
+            }
+        }
+        while let Some(Reverse((cost, state))) = queue.pop() {
+            if cost > best[&state] {
+                continue;
+            }
+            let from = edges.partition_point(|packed| source(*packed) < state.0);
+            for packed in edges[from..]
+                .iter()
+                .take_while(|packed| source(**packed) == state.0)
+            {
+                let (input, right1) = (part(*packed, 2), part(*packed, 1));
+                if !picked[right1 as usize] {
+                    continue;
+                }
+                let target = (
+                    Self::state(part(*packed, 0), right1),
+                    state.1 | reads[input as usize],
+                );
+                let reached = cost + weights[input as usize];
+                if best.get(&target).is_none_or(|known| reached < *known) {
+                    best.insert(target, reached);
+                    parent.insert(target, (state, input));
+                    queue.push(Reverse((reached, target)));
+                }
+            }
+        }
+        Under {
+            witnesses: self,
+            every: combination.every(),
+            picked,
+            reads,
+            weights,
+            best,
+            parent,
+            goals: HashMap::default(),
+        }
+    }
+
     /// The cheapest prefix after which `input` follows a position settled to `left`, with its code points: none after the edge, the boundary itself after one, else the inputs of the path to (left, input); none where no path reaches it (`Witnesses.prefix`).
     fn prefix(&self, left: &[u8], input: &[u8]) -> Option<(u64, Vec<Vec<u8>>)> {
         if left == EDGE {
@@ -359,11 +458,125 @@ impl Witnesses {
     }
 }
 
+/// A state of the search under a combination: a cell and a token, and the groups read.
+type UnderState = (u32, u32);
+
+/// The cheapest paths through a witness graph under one combination ([`Witnesses::solve_under`]): to each state and groups read, its cost, and the state before it with the input between. `goals` keeps the cheapest path found for each cell and token that reads what a window lacks.
+struct Under<'g> {
+    witnesses: &'g Witnesses,
+    every: u32,
+    picked: Vec<bool>,
+    reads: Vec<u32>,
+    weights: Vec<u64>,
+    best: HashMap<UnderState, u64>,
+    parent: HashMap<UnderState, (UnderState, u32)>,
+    goals: HashMap<UnderState, Option<(u64, UnderState)>>,
+}
+
+impl Under<'_> {
+    fn label(&self, id: u32) -> &[u8] {
+        &self.witnesses.labels[id as usize]
+    }
+
+    /// Whether the combination picks every label of a window after its left cell.
+    fn picks(picked: &[bool], window: &Ids) -> bool {
+        window
+            .iter()
+            .enumerate()
+            .all(|(at, id)| at == 1 || picked[*id as usize])
+    }
+
+    /// A window's own inputs: its input, then its right slots up to the first that is the edge, `#NA` or `*`.
+    fn own(&self, window: &Ids) -> impl Iterator<Item = u32> {
+        let [input, _, rights @ ..] = *window;
+        std::iter::once(input).chain(
+            rights
+                .into_iter()
+                .take_while(|id| ![EDGE, NA, ANY].contains(&self.label(*id))),
+        )
+    }
+
+    /// The cost of the cheapest witness of a window the combination picks that has a letter of each of the combination's groups, and the state its path ends in, or none for a window at the edge or after a boundary.
+    fn cost(&mut self, window: &Ids) -> Option<(u64, Option<UnderState>)> {
+        let (mut own, mut read) = (0, 0);
+        for id in self.own(window) {
+            own += self.weights[id as usize];
+            read |= self.reads[id as usize];
+        }
+        let needed = self.every & !read;
+        let left = self.label(window[1]);
+        if left == EDGE || is_boundary(left) {
+            return (needed == 0).then_some((own + u64::from(left != EDGE), None));
+        }
+        let goal = Witnesses::state(window[1], window[0]);
+        let (every, best) = (self.every, &self.best);
+        let (cost, state) = (*self.goals.entry((goal, needed)).or_insert_with(|| {
+            (0..=every)
+                .filter(|held| held & needed == needed)
+                .filter_map(|held| Some((*best.get(&(goal, held))?, (goal, held))))
+                .min()
+        }))?;
+        Some((cost + own, Some(state)))
+    }
+
+    /// The labels of the witness [`Under::cost`] gives the cost of.
+    fn witness(&self, window: &Ids, state: Option<UnderState>) -> Result<Vec<String>, String> {
+        let mut inputs: Vec<u32> = Vec::new();
+        match state {
+            None => {
+                if self.label(window[1]) != EDGE {
+                    inputs.push(window[1]);
+                }
+            }
+            Some(mut state) => {
+                while let Some((previous, input)) = self.parent.get(&state) {
+                    inputs.push(*input);
+                    state = *previous;
+                }
+                let start = state.0 >> ID_BITS;
+                if is_boundary(self.label(start)) {
+                    inputs.push(start);
+                }
+                inputs.reverse();
+            }
+        }
+        inputs
+            .into_iter()
+            .chain(self.own(window))
+            .map(|id| utf8(self.label(id)))
+            .collect()
+    }
+}
+
+/// The cheapest distinct witnesses offered, at most `most`, each with its cost and window, by (cost, labels).
+struct Cheapest {
+    most: usize,
+    held: Vec<(u64, Vec<String>, Ids)>,
+}
+
+impl Cheapest {
+    /// Whether a witness of this cost can be among them.
+    fn takes(&self, cost: u64) -> bool {
+        self.held.len() < self.most || self.held.last().is_some_and(|(most, _, _)| cost <= *most)
+    }
+
+    fn offer(&mut self, cost: u64, labels: Vec<String>, window: Ids) {
+        if self.held.iter().any(|(_, known, _)| *known == labels) {
+            return;
+        }
+        let at = self
+            .held
+            .partition_point(|(known, other, _)| (known, other) < (&cost, &labels));
+        self.held.insert(at, (cost, labels, window));
+        self.held.truncate(self.most);
+    }
+}
+
 /// The cheapest witness of one changed window, its labels, with the code points it spells at least, or none when no path reaches its left cell.
 fn witness(
     witnesses: &Witnesses,
     tokens: &mut Tokens,
-    window: &[Vec<u8>; 6],
+    window: &Window,
 ) -> Option<(u64, Vec<Vec<u8>>)> {
     let [input, left, rights @ ..] = window;
     let (mut cost, mut labels) = witnesses.prefix(left, input)?;
@@ -380,7 +593,7 @@ fn witness(
 }
 
 /// The deep classes a head line defines, by id, read as the line streams.
-fn class_map(line: &[u8]) -> Result<HashMap<Vec<u8>, HashSet<Vec<u8>>>, String> {
+fn class_map(line: &[u8]) -> Result<Classes, String> {
     let payload = &line[windows::WINDOWS_MARKER.len()..];
     let mut reader = serde_json::Deserializer::from_slice(payload);
     let classes = serde::Deserializer::deserialize_map(&mut reader, classes::LineVisitor)
@@ -444,18 +657,33 @@ struct Groups {
     rows: windows::Rows,
     line: Vec<u8>,
     held: bool,
+    under: Option<Projection>,
 }
 
 impl Groups {
-    fn new(rows: windows::Rows) -> Self {
+    fn new(rows: windows::Rows, under: Option<Projection>) -> Self {
         Self {
             rows,
             line: Vec::new(),
             held: false,
+            under,
         }
     }
 
+    /// The next group, or under a combination the next one it leaves a row of.
     fn next(&mut self) -> Result<Option<Group>, String> {
+        while let Some(group) = self.read()? {
+            let Some(under) = &mut self.under else {
+                return Ok(Some(group));
+            };
+            if let Some(projected) = under.group(&group)? {
+                return Ok(Some(projected));
+            }
+        }
+        Ok(None)
+    }
+
+    fn read(&mut self) -> Result<Option<Group>, String> {
         if !self.held && !self.rows.next_into(&mut self.line)? {
             return Ok(None);
         }
@@ -491,6 +719,113 @@ impl Groups {
     }
 }
 
+/// One side's table read under one combination, as the module docstring's **Two tables that name a letter differently** paragraph says: each label with its letter named by its rune alone, or none for a label the combination does not pick, and each deep class's name over the members it picks.
+struct Projection {
+    side: usize,
+    combination: Combination,
+    names: HashMap<Vec<u8>, Option<Vec<u8>>>,
+    last: Vec<u8>,
+}
+
+impl Projection {
+    /// Both sides' projections onto a combination and the deep classes their rows then name, from each side's own. Two classes with the same members left take one name, so that rows that say the same read the same.
+    fn both(combination: &Combination, classes: [Classes; 2]) -> ([Self; 2], Classes) {
+        let mut sides = [0, 1].map(|side| Self {
+            side,
+            combination: combination.clone(),
+            names: HashMap::default(),
+            last: Vec::new(),
+        });
+        let mut known: std::collections::BTreeMap<Vec<Vec<u8>>, Vec<u8>> =
+            std::collections::BTreeMap::new();
+        for (side, classes) in sides.iter_mut().zip(classes) {
+            for (id, members) in classes {
+                let mut left: Vec<Vec<u8>> = members
+                    .iter()
+                    .filter_map(|member| side.label(member).cloned())
+                    .collect();
+                left.sort_unstable();
+                let name = (!left.is_empty()).then(|| {
+                    let next = known.len();
+                    known
+                        .entry(left)
+                        .or_insert_with(|| {
+                            let mut name = CLASS_PREFIX.to_vec();
+                            name.extend_from_slice(next.to_string().as_bytes());
+                            name
+                        })
+                        .clone()
+                });
+                side.names.insert(id, name);
+            }
+        }
+        let classes = known
+            .into_iter()
+            .map(|(members, name)| (name, members.into_iter().collect()))
+            .collect();
+        (sides, classes)
+    }
+
+    fn label(&mut self, label: &[u8]) -> Option<&Vec<u8>> {
+        if !self.names.contains_key(label) {
+            let projected = self
+                .combination
+                .projected(self.side, &String::from_utf8_lossy(label))
+                .map(String::into_bytes);
+            self.names.insert(label.to_vec(), projected);
+        }
+        self.names[label].as_ref()
+    }
+
+    /// A group under the combination, its left cell and its outcomes as they are, or none where the combination leaves none of its rows. The groups left are in key order, since a name's sets come after `@`, which sorts above the `.` and the tab that follow a bare letter and below every letter and `_`; groups in another order are refused, because the walk of the two streams would miss a pair.
+    fn group(&mut self, group: &Group) -> Result<Option<Group>, String> {
+        let mut prefix = Vec::with_capacity(group.prefix.len());
+        for (at, field) in group
+            .prefix
+            .split(|byte| *byte == b'\t')
+            .take(4)
+            .enumerate()
+        {
+            if at == 1 {
+                prefix.extend_from_slice(field);
+            } else {
+                let Some(label) = self.label(field) else {
+                    return Ok(None);
+                };
+                prefix.extend_from_slice(label);
+            }
+            prefix.push(b'\t');
+        }
+        let mut remainders = Vec::with_capacity(group.remainders.len());
+        for ((right3, right4), outcome) in slots(&group.remainders)? {
+            let Some(right3) = self.label(right3).cloned() else {
+                continue;
+            };
+            let Some(right4) = self.label(right4) else {
+                continue;
+            };
+            remainders.extend_from_slice(&right3);
+            remainders.push(b'\t');
+            remainders.extend_from_slice(right4);
+            remainders.push(b'\t');
+            remainders.extend_from_slice(outcome);
+            remainders.push(b'\n');
+        }
+        if remainders.is_empty() {
+            return Ok(None);
+        }
+        if prefix <= self.last {
+            return Err(format!(
+                "the rows under {} are out of order at {:?}",
+                self.combination.config,
+                String::from_utf8_lossy(&prefix)
+            ));
+        }
+        self.last.clone_from(&prefix);
+        Ok(Some(Group { prefix, remainders }))
+    }
+}
+
 /// How many groups one batch a side's thread hands over holds, and how many batches it holds ready.
 const GROUP_BATCH: usize = 4096;
 const BATCHES_AHEAD: usize = 4;
@@ -503,11 +838,12 @@ struct GroupStream {
 }
 
 impl GroupStream {
-    fn spawn(output: windows::Output) -> Self {
+    /// `under`, where it is given, projects each group onto its combination.
+    fn spawn(output: windows::Output, under: Option<Projection>) -> Self {
         let (send, batches) = std::sync::mpsc::sync_channel(BATCHES_AHEAD);
         std::thread::spawn(move || {
             let mut groups = match output.rows() {
-                Ok(rows) => Groups::new(rows),
+                Ok(rows) => Groups::new(rows, under),
                 Err(error) => {
                     let _ = send.send(Err(error));
                     return;
@@ -636,20 +972,402 @@ fn take_new(
 }
 
 /// A changed window ranked by its witness: the witness's cost, its labels and the window's labels.
-type Ranked<'w> = (u64, Vec<String>, &'w [Vec<u8>; 6]);
+type Ranked<'w> = (u64, Vec<String>, &'w Window);
+
+/// A changed window's labels: its input, its left and its four right slots.
+type Window = [Vec<u8>; 6];
+
+/// A changed window as its labels' ids, in [`Window`]'s order.
+type Ids = [u32; 6];
+
+/// A cell change's key: the ids of its input's label and its old and new cells'.
+type CellKey = (u32, u32, u32);
+
+/// The witnesses of one cell change's windows, the cheapest distinct [`WITNESS_WINDOWS`], given what makes one window's, and the cell change's example, as the module docstring's **The cells** paragraph says.
+fn ranked(
+    windows: &[Window],
+    mut witness: impl FnMut(&Window) -> Option<(u64, Vec<Vec<u8>>)>,
+) -> Result<(Vec<Vec<String>>, &Window), String> {
+    let mut ranked: Vec<Ranked<'_>> = Vec::new();
+    for window in windows {
+        if let Some((cost, spelled)) = witness(window) {
+            let spelled = spelled
+                .iter()
+                .map(|label| utf8(label))
+                .collect::<Result<Vec<String>, String>>()?;
+            ranked.push((cost, spelled, window));
+        }
+    }
+    ranked.sort();
+    let mut chosen: Vec<Vec<String>> = Vec::new();
+    for (_, spelled, _) in &ranked {
+        if chosen.len() == WITNESS_WINDOWS {
+            break;
+        }
+        if !chosen.contains(spelled) {
+            chosen.push(spelled.clone());
+        }
+    }
+    let example = match ranked.first() {
+        Some((_, _, window)) => *window,
+        None => windows.iter().min().expect("a cell change has a window"),
+    };
+    Ok((chosen, example))
+}
+
+/// Two windows outputs compared: their classes, the build's witness graph, each changed window by its cell change, and the groups counted as [`ConfigDiff`] counts them.
+struct Compared {
+    tokens: Tokens,
+    witnesses: Witnesses,
+    changed: HashMap<CellKey, Vec<Ids>>,
+    groups: usize,
+    differing: usize,
+    one_sided: usize,
+}
+
+impl Compared {
+    fn label(&self, id: u32) -> &[u8] {
+        self.witnesses.labels[id as usize].as_slice()
+    }
+
+    /// The cell changes, in (input, old, new) order of their labels' bytes.
+    fn keys(&self) -> Vec<CellKey> {
+        let mut keys: Vec<CellKey> = self.changed.keys().copied().collect();
+        keys.sort_by(|left, right| {
+            (self.label(left.0), self.label(left.1), self.label(left.2)).cmp(&(
+                self.label(right.0),
+                self.label(right.1),
+                self.label(right.2),
+            ))
+        });
+        keys
+    }
+
+    /// A cell change's windows as labels.
+    fn windows(&self, key: CellKey) -> Vec<Window> {
+        self.changed[&key]
+            .iter()
+            .map(|window| window.map(|id| self.label(id).to_vec()))
+            .collect()
+    }
+
+    fn find(
+        &self,
+        key: CellKey,
+        windows: usize,
+        example: &Window,
+        witnesses: Vec<Vec<String>>,
+    ) -> Result<CellFind, String> {
+        Ok(CellFind {
+            input: utf8(self.label(key.0))?,
+            old: utf8(self.label(key.1))?,
+            new: utf8(self.label(key.2))?,
+            windows,
+            example: example
+                .iter()
+                .map(|label| utf8(label))
+                .collect::<Result<_, _>>()?,
+            witnesses,
+        })
+    }
+}
 
 /// Diffs one configuration's windows output in `old_dir`, a snapshot's `windows` directory, against the one in `new_dir`, a build directory, and makes the witnesses of each cell change, as the module docstring says.
 pub fn diff_config(old_dir: &Path, new_dir: &Path, config: &str) -> Result<ConfigDiff, String> {
     let started = Instant::now();
+    let mut compared = compare_outputs(old_dir, new_dir, config, None)?;
+    compared.witnesses.solve(&mut compared.tokens);
+    let keys = compared.keys();
+    let mut cells = Vec::with_capacity(keys.len());
+    let mut total = 0;
+    for key in keys {
+        let windows = compared.windows(key);
+        total += windows.len();
+        let Compared {
+            witnesses, tokens, ..
+        } = &mut compared;
+        let (chosen, example) = ranked(&windows, |window| witness(witnesses, tokens, window))?;
+        cells.push(compared.find(key, windows.len(), example, chosen)?);
+    }
+    Ok(ConfigDiff {
+        config: config.to_owned(),
+        groups: compared.groups,
+        differing: compared.differing,
+        one_sided: compared.one_sided,
+        windows: total,
+        cells,
+        seconds: started.elapsed().as_secs_f64(),
+    })
+}
+
+/// What [`diff_combined`] found: the table's diff, its cells those no settled configuration's diff has and some combination has a witness for, each with that combination's window and no witness, and under each combination, in the combinations' order, every cell change of the table the combination has a witness for, with its witnesses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CombinedDiff {
+    pub table: ConfigDiff,
+    pub under: Vec<(String, Vec<CellFind>)>,
+}
+
+impl Compared {
+    /// For each configuration beneath a combination, the id of each label as the configuration names its letter, or none for a name neither output holds.
+    fn renamed(&self, combination: &Combination) -> Vec<Vec<Option<u32>>> {
+        combination
+            .beneath
+            .iter()
+            .map(|config| {
+                self.witnesses
+                    .labels
+                    .iter()
+                    .map(|label| {
+                        let name = combination.renamed(&String::from_utf8_lossy(label), config);
+                        self.witnesses.ids.get(name.as_bytes()).copied()
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Whether a changed window's text settles otherwise under every configuration beneath the combination, as far as the window alone tells: no configuration's own window at the same left cell, its letters under the configuration's names, makes the same cell change. A name the configuration's rows do not single out stands under `*`. The changed windows are in order.
+    fn alone(&self, key: CellKey, window: &Ids, renamed: &[Vec<Option<u32>>]) -> bool {
+        let any = self.witnesses.ids.get(ANY).copied();
+        !renamed.iter().any(|names| {
+            let name = |id: u32| names[id as usize];
+            let (Some(input), Some(right1), Some(right2)) =
+                (name(window[0]), name(window[2]), name(window[3]))
+            else {
+                return false;
+            };
+            let Some(changed) = self.changed.get(&(input, key.1, key.2)) else {
+                return false;
+            };
+            let deep = |id: u32| {
+                let own = name(id);
+                [own, any.filter(|any| own != Some(*any))]
+                    .into_iter()
+                    .flatten()
+            };
+            deep(window[4]).any(|right3| {
+                deep(window[5]).any(|right4| {
+                    changed
+                        .binary_search(&[input, window[1], right1, right2, right3, right4])
+                        .is_ok()
+                })
+            })
+        })
+    }
+}
+
+impl Compared {
+    /// The cell changes a combination has a witness for, each with its witnesses, as the module docstring's **The table for every combination** paragraph says, or as the one after it says where the rows are `projected` onto the combination.
+    fn under(
+        &mut self,
+        keys: &[CellKey],
+        edges: &[u64],
+        combination: &Combination,
+        projected: bool,
+    ) -> Result<Vec<CellFind>, String> {
+        let picked = if projected {
+            vec![true; self.witnesses.labels.len()]
+        } else {
+            self.witnesses.picked(combination)
+        };
+        if !self
+            .changed
+            .values()
+            .flatten()
+            .any(|window| Under::picks(&picked, window))
+        {
+            return Ok(Vec::new());
+        }
+        let renamed = if projected {
+            Vec::new()
+        } else {
+            self.renamed(combination)
+        };
+        let mut tokens = std::mem::replace(&mut self.tokens, Tokens::new(HashMap::default()));
+        let mut paths = self
+            .witnesses
+            .solve_under(edges, &mut tokens, combination, picked);
+        let named = |label: String| {
+            if projected {
+                combination.renamed(&label, &combination.config)
+            } else {
+                label
+            }
+        };
+        let mut cells = Vec::new();
+        for key in keys {
+            let mut alone = Cheapest {
+                most: if projected { 0 } else { WITNESS_WINDOWS },
+                held: Vec::new(),
+            };
+            let mut rest = Cheapest {
+                most: 2 * WITNESS_WINDOWS - alone.most,
+                held: Vec::new(),
+            };
+            let mut windows = 0;
+            for window in &self.changed[key] {
+                if !Under::picks(&paths.picked, window) {
+                    continue;
+                }
+                windows += 1;
+                let Some((cost, state)) = paths.cost(window) else {
+                    continue;
+                };
+                if !alone.takes(cost) && !rest.takes(cost) {
+                    continue;
+                }
+                let kept = if alone.takes(cost) && self.alone(*key, window, &renamed) {
+                    &mut alone
+                } else if rest.takes(cost) {
+                    &mut rest
+                } else {
+                    continue;
+                };
+                kept.offer(cost, paths.witness(window, state)?, *window);
+            }
+            let chosen: Vec<_> = alone.held.into_iter().chain(rest.held).collect();
+            let Some((_, _, example)) = chosen.iter().min() else {
+                continue;
+            };
+            let example = example.map(|id| self.label(id).to_vec());
+            let mut witnesses: Vec<Vec<String>> = Vec::with_capacity(chosen.len());
+            for (_, labels, _) in chosen {
+                if !witnesses.contains(&labels) {
+                    witnesses.push(labels);
+                }
+            }
+            let found = self.find(*key, windows, &example, Vec::new())?;
+            cells.push(CellFind {
+                input: named(found.input),
+                example: found
+                    .example
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, label)| if at == 1 { label } else { named(label) })
+                    .collect(),
+                witnesses: witnesses
+                    .into_iter()
+                    .map(|labels| labels.into_iter().map(named).collect())
+                    .collect(),
+                ..found
+            });
+        }
+        drop(paths);
+        self.tokens = tokens;
+        Ok(cells)
+    }
+
+    /// How many windows make a cell change, given by its labels.
+    fn windows_of(&self, cell: &CellFind) -> usize {
+        let id = |label: &str| self.witnesses.ids.get(label.as_bytes()).copied();
+        let (Some(input), Some(old), Some(new)) = (id(&cell.input), id(&cell.old), id(&cell.new))
+        else {
+            return 0;
+        };
+        self.changed.get(&(input, old, new)).map_or(0, Vec::len)
+    }
+}
+
+/// Diffs the table for every combination of the stylistic sets as [`diff_config`] diffs a configuration's, as the module docstring's two paragraphs on it say. `settled` holds each settled configuration's cell changes, a letter named by its rune ([`crate::review_units::base_label`]) with its old and new cells.
+pub fn diff_combined(
+    old_dir: &Path,
+    new_dir: &Path,
+    combinations: &[Combination],
+    settled: &HashSet<(String, String, String)>,
+) -> Result<CombinedDiff, String> {
+    let started = Instant::now();
+    let mut table = ConfigDiff {
+        config: EVERY_SET.to_owned(),
+        groups: 0,
+        differing: 0,
+        one_sided: 0,
+        windows: 0,
+        cells: Vec::new(),
+        seconds: 0.0,
+    };
+    let mut under: Vec<(String, Vec<CellFind>)> = Vec::new();
+    let alike = combinations.iter().all(Combination::named_alike);
+    let shared: Vec<Option<&Combination>> = if alike {
+        vec![None]
+    } else {
+        combinations.iter().map(Some).collect()
+    };
+    for projected in shared {
+        let mut compared = compare_outputs(old_dir, new_dir, EVERY_SET, projected)?;
+        for windows in compared.changed.values_mut() {
+            windows.sort_unstable();
+        }
+        let keys = compared.keys();
+        let edges = if keys.is_empty() {
+            Vec::new()
+        } else {
+            compared.witnesses.sorted_edges()
+        };
+        for combination in combinations {
+            if projected.is_some_and(|known| known.config != combination.config) {
+                continue;
+            }
+            let cells = compared.under(&keys, &edges, combination, projected.is_some())?;
+            for cell in &cells {
+                let known = table.cells.iter().any(|known| {
+                    (&known.input, &known.old, &known.new) == (&cell.input, &cell.old, &cell.new)
+                });
+                let rune = crate::review_units::base_label(&cell.input).to_owned();
+                if !known && !settled.contains(&(rune, cell.old.clone(), cell.new.clone())) {
+                    table.cells.push(CellFind {
+                        windows: if projected.is_some() {
+                            cell.windows
+                        } else {
+                            compared.windows_of(cell)
+                        },
+                        witnesses: Vec::new(),
+                        ..cell.clone()
+                    });
+                }
+            }
+            if !cells.is_empty() {
+                under.push((combination.config.clone(), cells));
+            }
+        }
+        table.groups += compared.groups;
+        table.differing += compared.differing;
+        table.one_sided += compared.one_sided;
+        table.windows += compared.changed.values().map(Vec::len).sum::<usize>();
+    }
+    table.cells.sort_by(|left, right| {
+        (&left.input, &left.old, &left.new).cmp(&(&right.input, &right.old, &right.new))
+    });
+    table.seconds = started.elapsed().as_secs_f64();
+    Ok(CombinedDiff { table, under })
+}
+
+/// Walks two windows outputs together, as the module docstring's **The diff** paragraph says, under `under` each side's rows projected onto that combination first.
+fn compare_outputs(
+    old_dir: &Path,
+    new_dir: &Path,
+    config: &str,
+    under: Option<&Combination>,
+) -> Result<Compared, String> {
     let old = windows::Output::open(old_dir, config)?;
     let new = windows::Output::open(new_dir, config)?;
     let mut classes = class_map(&old.head_line()?)?;
-    classes.extend(class_map(&new.head_line()?)?);
-    let mut tokens = Tokens::new(classes);
-    let mut old_groups = GroupStream::spawn(old);
-    let mut new_groups = GroupStream::spawn(new);
+    let built = class_map(&new.head_line()?)?;
+    let (sides, classes) = match under {
+        None => {
+            classes.extend(built);
+            ([None, None], classes)
+        }
+        Some(combination) => {
+            let (sides, classes) = Projection::both(combination, [classes, built]);
+            (sides.map(Some), classes)
+        }
+    };
+    let tokens = Tokens::new(classes);
+    let [old_side, new_side] = sides;
+    let mut old_groups = GroupStream::spawn(old, old_side);
+    let mut new_groups = GroupStream::spawn(new, new_side);
     let mut witnesses = Witnesses::default();
-    let mut changed: HashMap<(u32, u32, u32), Vec<[u32; 6]>> = HashMap::default();
+    let mut changed: HashMap<CellKey, Vec<[u32; 6]>> = HashMap::default();
     let (mut groups, mut differing, mut one_sided) = (0usize, 0usize, 0usize);
     let mut edge: Option<EdgeSet> = None;
     let mut old_group = old_groups.next()?;
@@ -702,70 +1420,13 @@ pub fn diff_config(old_dir: &Path, new_dir: &Path, config: &str) -> Result<Confi
     if let Some(done) = edge.take() {
         witnesses.add(&done.left, &done.input, &done.right1, &done.outcomes)?;
     }
-    witnesses.solve(&mut tokens);
-    let labels = witnesses.labels.clone();
-    let label = |id: u32| labels[id as usize].as_slice();
-    let mut keys: Vec<&(u32, u32, u32)> = changed.keys().collect();
-    keys.sort_by(|left, right| {
-        (label(left.0), label(left.1), label(left.2)).cmp(&(
-            label(right.0),
-            label(right.1),
-            label(right.2),
-        ))
-    });
-    let mut cells = Vec::with_capacity(keys.len());
-    let mut total = 0;
-    for key in keys {
-        let ids = &changed[key];
-        total += ids.len();
-        let windows: Vec<[Vec<u8>; 6]> = ids
-            .iter()
-            .map(|window| window.map(|id| label(id).to_vec()))
-            .collect();
-        let mut ranked: Vec<Ranked<'_>> = Vec::new();
-        for window in &windows {
-            if let Some((cost, spelled)) = witness(&witnesses, &mut tokens, window) {
-                let spelled = spelled
-                    .iter()
-                    .map(|label| utf8(label))
-                    .collect::<Result<Vec<String>, String>>()?;
-                ranked.push((cost, spelled, window));
-            }
-        }
-        ranked.sort();
-        let mut chosen: Vec<Vec<String>> = Vec::new();
-        for (_, spelled, _) in &ranked {
-            if chosen.len() == WITNESS_WINDOWS {
-                break;
-            }
-            if !chosen.contains(spelled) {
-                chosen.push(spelled.clone());
-            }
-        }
-        let example = match ranked.first() {
-            Some((_, _, window)) => *window,
-            None => windows.iter().min().expect("a cell change has a window"),
-        };
-        cells.push(CellFind {
-            input: utf8(label(key.0))?,
-            old: utf8(label(key.1))?,
-            new: utf8(label(key.2))?,
-            windows: ids.len(),
-            example: example
-                .iter()
-                .map(|label| utf8(label))
-                .collect::<Result<_, _>>()?,
-            witnesses: chosen,
-        });
-    }
-    Ok(ConfigDiff {
-        config: config.to_owned(),
+    Ok(Compared {
+        tokens,
+        witnesses,
+        changed,
         groups,
         differing,
         one_sided,
-        windows: total,
-        cells,
-        seconds: started.elapsed().as_secs_f64(),
     })
 }
 
@@ -843,6 +1504,110 @@ mod tests {
             error.contains("windows-ss07.tsv.gz.1.1.delta is missing"),
             "{error}"
         );
+    }
+
+    /// Under a combination a witness is a path over the names it picks alone, and it has a letter of each of the combination's groups: the cheapest path to ·May before ·Tea with ss03 on has no ·It, so the witness takes the longer one through ·It with ss04 on, and never the one of the same length through ·It with ss04 off; a window that has both letters of its own takes the cheapest path; and a window naming ·Tea with another set's name is no window of the combination.
+    #[test]
+    fn a_combinations_witness_reads_all_of_its_sets() {
+        let (_, combinations) = crate::combined::tests::mini();
+        let combination = &combinations[0];
+        assert_eq!(combination.config, "ss03+ss04");
+        let mut graph = Witnesses::default();
+        let label = |text: &str| text.as_bytes().to_vec();
+        for (left, input, right1, outcome) in [
+            ("#EDGE", "qsPea", "qsTea@ss03", "qsPea.a"),
+            ("#EDGE", "qsOy", "qsIt", "qsOy.b"),
+            ("qsOy.b", "qsIt", "qsTea@ss03", "qsPea.a"),
+            ("#EDGE", "qsOy", "qsIt@ss04", "qsOy.a"),
+            ("qsOy.a", "qsIt@ss04", "qsPea", "qsIt.a"),
+            ("qsIt.a", "qsPea", "qsTea@ss03", "qsPea.a"),
+        ] {
+            graph
+                .add(
+                    left.as_bytes(),
+                    input.as_bytes(),
+                    right1.as_bytes(),
+                    &[label(outcome)],
+                )
+                .expect("few labels");
+        }
+        for name in ["qsMay", "qsTea@ss05", "*"] {
+            graph.id(name.as_bytes()).expect("few labels");
+        }
+        let edges = graph.sorted_edges();
+        let mut tokens = tokens(&[]);
+        let picked = graph.picked(combination);
+        let mut under = graph.solve_under(&edges, &mut tokens, combination, picked);
+        let mut spelled = |input: &str, right1: &str| {
+            let window = [input, "qsPea.a", right1, "#EDGE", "*", "*"]
+                .map(|text| graph.ids[text.as_bytes()]);
+            if !Under::picks(&under.picked, &window) {
+                return None;
+            }
+            let (cost, state) = under.cost(&window)?;
+            let labels = under.witness(&window, state).expect("UTF-8 labels");
+            Some((cost, labels.join(" ")))
+        };
+        assert_eq!(
+            spelled("qsTea@ss03", "qsMay"),
+            Some((5, "qsOy qsIt@ss04 qsPea qsTea@ss03 qsMay".to_owned()))
+        );
+        assert_eq!(
+            spelled("qsTea@ss03", "qsIt@ss04"),
+            Some((3, "qsPea qsTea@ss03 qsIt@ss04".to_owned()))
+        );
+        assert_eq!(spelled("qsTea@ss05", "qsIt@ss04"), None);
+        assert_eq!(spelled("qsTea@ss03", "qsIt"), None);
+    }
+
+    /// Nine windows of one cell change are changed with ss04 alone too, and a tenth, a letter longer than each of them, only with ss03 on beside it: the tenth is a witness beside the cheapest four of the nine, where the cheapest of the ten together would leave it out.
+    #[test]
+    fn a_window_the_combination_alone_changes_is_a_witness_beside_cheaper_ones() {
+        let (_, combinations) = crate::combined::tests::mini();
+        let combination = &combinations[0];
+        assert_eq!(combination.config, "ss03+ss04");
+        let mut witnesses = Witnesses::default();
+        witnesses
+            .add(b"#EDGE", b"qsPea", b"qsIt@ss04", &[b"qsPea.a".to_vec()])
+            .expect("few labels");
+        let mut id = |text: &str| witnesses.id(text.as_bytes()).expect("few labels");
+        let key = (id("qsIt@ss04"), id("qsIt.old"), id("qsIt.new"));
+        let mut window = |tea: &str, right2: &str, right3: &str| {
+            ["qsIt@ss04", "qsPea.a", tea, right2, right3, "*"].map(&mut id)
+        };
+        let shared = [
+            "qsPea", "qsDay", "qsSee", "qsMay", "qsLow", "qsOy", "qsUtter", "qsAh", "qsEt",
+        ];
+        let mut changed: Vec<Ids> = Vec::new();
+        for right2 in shared {
+            changed.push(window("qsTea@ss03", right2, "#EDGE"));
+            changed.push(window("qsTea", right2, "#EDGE"));
+        }
+        changed.push(window("qsTea@ss03", "qsVie", "qsVie"));
+        changed.sort_unstable();
+        let mut compared = Compared {
+            tokens: tokens(&[]),
+            witnesses,
+            changed: HashMap::from_iter([(key, changed)]),
+            groups: 0,
+            differing: 0,
+            one_sided: 0,
+        };
+        let edges = compared.witnesses.sorted_edges();
+        let cells = compared
+            .under(&[key], &edges, combination, false)
+            .expect("labels that read");
+        let [cell] = &cells[..] else {
+            panic!("{cells:?}")
+        };
+        assert_eq!(cell.windows, 10, "the ones the combination picks");
+        let spelled: Vec<String> = cell
+            .witnesses
+            .iter()
+            .map(|labels| labels.join(" "))
+            .collect();
+        assert_eq!(spelled.len(), 1 + WITNESS_WINDOWS, "{spelled:?}");
+        assert_eq!(spelled[0], "qsPea qsIt@ss04 qsTea@ss03 qsVie qsVie");
     }
 
     fn rows(text: &str) -> Vec<u8> {

@@ -15,4 +15,8 @@ metadata:
   descender: -150
   cap_height: 400
   x_height: 300
+  strikeout_position: 200
+  strikeout_thickness: 50
+  underline_position: -100
+  underline_thickness: 50
   sample_text: "\uE650\uE652 A"

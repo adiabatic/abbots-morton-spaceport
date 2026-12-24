@@ -47,6 +47,10 @@ const METADATA: &str = r#"metadata:
   descender: -150
   cap_height: 400
   x_height: 300
+  strikeout_position: 200
+  strikeout_thickness: 50
+  underline_position: -100
+  underline_thickness: 50
   sample_text: "\uE650\uE652 A"
 "#;
 const LETTERS: &str = r#####"glyphs:
@@ -368,7 +372,7 @@ const WRONG: &[(&str, Wrong, &[&str])] = &[
         &["holds a MarkMarkPos subtable, where the glyph files give attachments of a mark to a base alone"]),
     // The metadata.
     ("metadata", Sources(|c| {
-        for (from, to) in [("Small Fixture", "Large Fixture"), ("2.010", "2.011"), ("ascender: 500", "ascender: 550"), ("descender: -150", "descender: -200"), ("cap_height: 400", "cap_height: 350"), ("x_height: 300", "x_height: 250"), ("2026", "2025"), ("license: A", "license: The"), ("org/license", "org/terms"), ("designer: A", "designer: The"), ("manufacturer: A", "manufacturer: The"), ("vendor_url: https", "vendor_url: http"), ("fixture’s", "fixture's"), (" A\"", " B\"")] {
+        for (from, to) in [("Small Fixture", "Large Fixture"), ("2.010", "2.011"), ("ascender: 500", "ascender: 550"), ("descender: -150", "descender: -200"), ("cap_height: 400", "cap_height: 350"), ("x_height: 300", "x_height: 250"), ("strikeout_position: 200", "strikeout_position: 150"), ("strikeout_thickness: 50", "strikeout_thickness: 100"), ("underline_position: -100", "underline_position: -50"), ("underline_thickness: 50", "underline_thickness: 25"), ("2026", "2025"), ("license: A", "license: The"), ("org/license", "org/terms"), ("designer: A", "designer: The"), ("manufacturer: A", "manufacturer: The"), ("vendor_url: https", "vendor_url: http"), ("fixture’s", "fixture's"), (" A\"", " B\"")] {
             edit(&mut c.metadata, from, to);
         }
     }), &[
@@ -378,6 +382,8 @@ const WRONG: &[(&str, Wrong, &[&str])] = &[
         "tables: Regular's OS/2 sTypoAscender is 550, where", "tables: Regular's OS/2 usWinAscent is 550, where",
         "tables: Regular's OS/2 sTypoDescender is -200, where", "tables: Regular's OS/2 usWinDescent is 200, where",
         "tables: Regular's OS/2 sCapHeight is 350, where", "tables: Regular's OS/2 sxHeight is 250, where",
+        "tables: Regular's OS/2 yStrikeoutPosition is 150, where the build intends 200", "tables: Regular's OS/2 yStrikeoutSize is 100, where the build intends 50",
+        "tables: Regular's post underlinePosition is -50, where the build intends -100", "tables: Regular's post underlineThickness is 25, where the build intends 50",
         "tables: Regular's name 0 for platform 3 is \"© 2025 The Fixture, with glyphs © 2022 Someone Else\", where the build intends \"© 2026 The",
         "tables: Regular's name 1 for platform 1 is \"Large Fixture Sans Senior\", where the build intends \"Small Fixture Sans Senior\"",
         "tables: Regular's name 3 for platform 3 is \"FontBuilder:Large Fixture Sans Senior.Regular\"",
@@ -395,8 +401,8 @@ const WRONG: &[(&str, Wrong, &[&str])] = &[
         &["head majorVersion is 2, where the build intends 1", "head minorVersion is 1, where the build intends 0", "head magicNumber is 15605, where the build intends 1594834165", "head flags is 32769, where the build intends 3", "head unitsPerEm is 551, where", "head xMin is -1, where the build intends -75", "head yMin is -2, where the build intends -150", "head xMax is 1, where the build intends 250", "head yMax is 2, where the build intends 350", "Regular's head macStyle is 128, where the build intends 0"]),
     ("hhea", Bytes(|regular, _| for (at, value) in [(4, 0), (6, 0), (8, 90), (10, 0), (12, 7), (14, 8), (16, 9), (18, 0), (20, 1), (22, 3), (30, 1), (32, 1)] { put(regular, b"hhea", at, value) }),
         &["hhea ascender is 0, where the build intends 500", "hhea descender is 0, where", "hhea lineGap is 90, where the build intends 0", "hhea advanceWidthMax is 0, where the build intends 350", "hhea minLeftSideBearing is 7, where the build intends 0", "hhea minRightSideBearing is 8, where", "hhea xMaxExtent is 9, where the build intends 250", "hhea caretSlopeRise is 0, where the build intends 1", "hhea caretSlopeRun is 1, where", "hhea caretOffset is 3, where", "hhea reserved is 1, where the build intends 0", "hhea metricDataFormat is 1, where"]),
-    ("os2", Bytes(|regular, _| for (at, value) in [(0, 3), (2, 1), (4, 700), (6, 3), (8, 2), (62, 0x8020), (64, 9), (66, 9), (68, 1), (70, 1), (72, 1), (74, 1), (76, 0), (86, 1), (88, 1), (90, 1), (92, 1), (94, 0)] { put(regular, b"OS/2", at, value) }),
-        &["OS/2 version is 3, where the build intends 4", "OS/2 xAvgCharWidth is 1, where", "OS/2 usWeightClass is 700, where the build intends 400", "OS/2 usWidthClass is 3, where the build intends 5", "OS/2 fsType is 2, where the build intends 0", "OS/2 fsSelection is 32800, where the build intends 192", "OS/2 usFirstCharIndex is 9, where the build intends 32", "OS/2 usLastCharIndex is 9, where the build intends 65535", "OS/2 sTypoAscender is 1, where", "OS/2 sTypoDescender is 1, where", "OS/2 sTypoLineGap is 1, where the build intends 0", "OS/2 usWinAscent is 1, where", "OS/2 usWinDescent is 0, where the build intends 150", "OS/2 sxHeight is 1, where", "OS/2 sCapHeight is 1, where", "OS/2 usDefaultChar is 1, where the build intends 0", "OS/2 usBreakChar is 1, where the build intends 32", "OS/2 usMaxContext is 0, where the build intends 2"]),
+    ("os2", Bytes(|regular, _| for (at, value) in [(0, 3), (2, 1), (4, 700), (6, 3), (8, 2), (26, 0), (28, 150), (62, 0x8020), (64, 9), (66, 9), (68, 1), (70, 1), (72, 1), (74, 1), (76, 0), (86, 1), (88, 1), (90, 1), (92, 1), (94, 0)] { put(regular, b"OS/2", at, value) }),
+        &["OS/2 version is 3, where the build intends 4", "OS/2 xAvgCharWidth is 1, where", "OS/2 usWeightClass is 700, where the build intends 400", "OS/2 usWidthClass is 3, where the build intends 5", "OS/2 fsType is 2, where the build intends 0", "OS/2 yStrikeoutSize is 0, where the build intends 50", "OS/2 yStrikeoutPosition is 150, where the build intends 200", "OS/2 fsSelection is 32800, where the build intends 192", "OS/2 usFirstCharIndex is 9, where the build intends 32", "OS/2 usLastCharIndex is 9, where the build intends 65535", "OS/2 sTypoAscender is 1, where", "OS/2 sTypoDescender is 1, where", "OS/2 sTypoLineGap is 1, where the build intends 0", "OS/2 usWinAscent is 1, where", "OS/2 usWinDescent is 0, where the build intends 150", "OS/2 sxHeight is 1, where", "OS/2 sCapHeight is 1, where", "OS/2 usDefaultChar is 1, where the build intends 0", "OS/2 usBreakChar is 1, where the build intends 32", "OS/2 usMaxContext is 0, where the build intends 2"]),
     ("post", Bytes(|regular, _| for (at, value) in [(0, 2), (4, 12), (8, 5), (10, 6), (14, 1)] { put(regular, b"post", at, value) }),
         &["post version is 131072, where the build intends 196608", "post italicAngle is 786432, where the build intends 0", "post underlinePosition is 5, where the build intends -100", "post underlineThickness is 6, where the build intends 50", "post isFixedPitch is 1, where the build intends 0"]),
     ("gasp", Bytes(|regular, _| put(regular, b"gasp", 6, 2)),
@@ -582,14 +588,14 @@ fn metadata_that_leaves_a_field_out_diverges() {
     let mut right = Checkout::right();
     edit(
         &mut right.metadata,
-        "  cap_height: 400\n  x_height: 300\n",
+        "  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n",
         "",
     );
     let (_, lines) = read_back(&fonts, &right, &root);
     assert_eq!(
         lines,
         [
-            "tables: the metadata gives no cap_height, x_height, which the font's tables are written from"
+            "tables: the metadata gives no cap_height, x_height, strikeout_position, which the font's tables are written from"
         ]
     );
 }

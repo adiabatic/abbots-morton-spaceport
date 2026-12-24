@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(pointer_bytes(&taken)).unwrap(),
             format!(
-                "{{\n  \"format\": \"ams-review-snapshot-pointer/1\",\n  \"snapshot_format\": \"ams-review-snapshot/6\",\n  \"digest\": \"{}\",\n  \"taken_at\": \"2026-12-13T04:37:05Z\",\n  \"python\": null\n}}\n",
+                "{{\n  \"format\": \"ams-review-snapshot-pointer/1\",\n  \"snapshot_format\": \"ams-review-snapshot/7\",\n  \"digest\": \"{}\",\n  \"taken_at\": \"2026-12-13T04:37:05Z\",\n  \"python\": null\n}}\n",
                 "4".repeat(64)
             )
         );

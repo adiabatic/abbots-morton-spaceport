@@ -160,6 +160,15 @@ impl Features {
         }
         Ok(Self { list })
     }
+
+    /// How many features the list turns on.
+    #[cfg(test)]
+    pub fn on(&self) -> usize {
+        self.list
+            .iter()
+            .filter(|feature| feature.value == 1)
+            .count()
+    }
 }
 
 /// HarfBuzz over one font file, with one reused buffer.

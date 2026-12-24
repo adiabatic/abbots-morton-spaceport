@@ -487,6 +487,8 @@ fn each_font_reads_through_read_fonts_as_fonttools_reads_the_fonttools_build() {
                 ("xAvgCharWidth", i64::from(os2.x_avg_char_width())),
                 ("usWeightClass", i64::from(os2.us_weight_class())),
                 ("fsType", i64::from(os2.fs_type())),
+                ("yStrikeoutSize", i64::from(os2.y_strikeout_size())),
+                ("yStrikeoutPosition", i64::from(os2.y_strikeout_position())),
                 ("ulUnicodeRange1", i64::from(os2.ul_unicode_range_1())),
                 ("ulUnicodeRange2", i64::from(os2.ul_unicode_range_2())),
                 ("ulUnicodeRange3", i64::from(os2.ul_unicode_range_3())),

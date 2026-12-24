@@ -24,7 +24,9 @@ const DEFAULT_CONFIG_GLOSS = 'no stylistic set on — the shipping default';
 
 export function configFilterOptions(manifest) {
   const descriptions = manifest?.feature_descriptions ?? {};
-  const configs = Array.isArray(manifest?.configs) ? manifest.configs : [];
+  const listed = (configs) => (Array.isArray(configs) ? configs : []);
+  // The combinations of sets some unit is shown under come after the settled configurations.
+  const configs = [...listed(manifest?.configs), ...listed(manifest?.combinations)];
   const options = [];
   for (const config of configs) {
     if (config === DEFAULT_CONFIG) {

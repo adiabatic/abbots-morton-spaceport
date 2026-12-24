@@ -5,6 +5,7 @@ The accept, `uv run python -m engine.review.accept [--apply] [--retake]` (`make 
 - the corpus under engine/out/review has no manifest that reads;
 - `make verdict-ready`'s blocking checks fail (`store_guards.readiness_refusal`), among them the snapshot row and the freshness of the corpus against the sources;
 - the corpus does not show engine/out/build: its after font is not Senior-Regular.otf byte for byte, or its `tables` component is not the stamp of that build's windows heads (`snapshot.tables_stamp`);
+- engine/out/build lacks the table for every combination of the stylistic sets, which every build makes (`snapshot.lacks_every_set`), so its snapshot would leave what only a combination changes unchecked at every later review; `--retake` refuses it too;
 - a pass holds the artifact cycle's pass lock (taken without waiting and held to the end, `store_guards.pass_lock`);
 - the corpus on disk once the sweep is done does not show engine/out/build as it is then, asked again as above, since a build can run while the sweep does;
 - the accept sweep's record for the current inputs holds changes the corpus was not built with (`accept_sweep.refusal`), which the next `make artifact-cycle` adds to the corpus;
@@ -420,7 +421,7 @@ def accept_apply(
     *,
     spec=None,
     repo_root: Path = snapshot.REPO_ROOT,
-    configs: Sequence[str] = snapshot.SETTLED_CONFIGS,
+    configs: Sequence[str] | None = None,
     say: Callable[[str], None] = print,
     now: str | None = None,
     store: Path,
@@ -432,7 +433,7 @@ def accept_apply(
     swept: Outcome | None,
     checked: Mapping[str, str | None] | None = None,
 ) -> Written:
-    """Run the accept's section in the sweep binary (`ams-sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it, and `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
+    """Run the accept's section in the sweep binary (`ams-sweep accept-apply`, `accept_request`'s arguments) with a lifeline, saying its lines through `say` as they come, and return the whole accept once everything is written (`Written` in state `all`, its `digest` the snapshot's, its message empty when the binary answered). The take reads `spec`'s dump, this checkout's store when None, as `snapshot_exec.write_spec` writes it, and covers `configs`, `snapshot.taken_configs` when None; `now`, for the tests, fixes the time the empty store is stamped. Raises `Refused` with the binary's refusal, nothing written, and `PartlyWritten` with its message when a step after the take's install failed. A binary that does not build, or fails its first run, raises `Refused`, nothing having run. One that ends without its answer, by a stop before the take's install (exit 3), a crash or SIGKILL, is judged by what is on disk against what was there before it (`accept_written`): nothing written raises `Refused`, everything written returns that judgment, and part of it raises `PartlyWritten` naming what is written. A Ctrl-C to this process, which reaches the binary beside it, is waited out as `snapshot_exec.run` waits for a binary that finishes after its commit, and `Interrupted` is raised with the state on disk."""
     places = dict(store=store, home=home, pointer=pointer)
     with tempfile.TemporaryDirectory(prefix="accept-apply-spec-") as scratch:
         try:
@@ -441,7 +442,7 @@ def accept_apply(
             raise Refused(str(refusal)) from None
         take = {
             "spec": str(spec_path),
-            "configs": list(configs),
+            "configs": list(snapshot.taken_configs(tables) if configs is None else configs),
             "source": snapshot._relative(Path(tables), Path(repo_root)),
             "python": platform.python_version(),
         }
@@ -574,6 +575,8 @@ def run(
         named = snapshot.read_current(home)
     except snapshot.SnapshotError as error:
         refusals.append(str(error))
+    if (lacking := snapshot.lacks_every_set(tables)) is not None:
+        refusals.append(lacking)
     swept: Outcome | None = None
     if not apply:
         unbuilt = None
@@ -873,10 +876,10 @@ def remake(
         except snapshot.SnapshotError as error:
             raise Refused(f"{error}; take a snapshot with {RETAKE_REMEDY}") from None
         digest = str(pointer["digest"])
-        if pointer.get("snapshot_format") != snapshot.SNAPSHOT_FORMAT:
+        if pointer.get("snapshot_format") not in snapshot.READABLE_FORMATS:
             raise Refused(
                 f"{revision}'s pointer names an {pointer.get('snapshot_format')!r} snapshot, and this checkout reads only "
-                f"{snapshot.SNAPSHOT_FORMAT}; take one with {RETAKE_REMEDY}"
+                f"{' and '.join(snapshot.READABLE_FORMATS)}; take one with {RETAKE_REMEDY}"
             )
         try:
             named = snapshot.read_current(home)

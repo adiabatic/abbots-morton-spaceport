@@ -14,7 +14,7 @@
 //! - `snapshot` ([`snapshot_check`]): the tracked pointer reads and names a snapshot in this checkout's format, a snapshot is current under the snapshot home and reads ([`crate::snapshot::load`]), and its digest is the pointer's. A missing, gone or other snapshot names `make review-snapshot-remake`, which remakes it from the commit that last changed the pointer; a pointer that does not read or names another format names a retake; and a `current` that names nothing, pointing it at a snapshot directory or deleting it.
 //! - `verdict_store` ([`verdict_store_check`]): the store reads ([`crate::verdict_store::read_store`]) and is stamped for the served corpus, whose land carries it; no store warns, with no remedy. A store the crate refuses fails the row, which says what the review server makes of it, by how far a read of it gets ([`crate::verdict_store::Refused`], whose wording the accept's and the land's refusals share), and never advises moving aside or replacing a file that holds verdicts without saying it holds them: one holding a record the server refuses, which the server serves nothing from, names the record to mend; one whose head is not a verdict store's, which the server takes for no store and writes over at its next save, may be replaced or moved aside; one the server reads as a verdict store but out of the writers' shape (a key held twice, a `cleared` entry out of shape) may be serving its verdicts, and changing any verdict in the app rewrites it in the writers' shape; and text this crate cannot parse at all, which the server may read or may take for no store, gets both remedies, each with its condition.
 //! - `blanks` ([`blanks_check`]): how many human units hold no verdict but a skip, `count` null when no store is stamped for the corpus or the human units do not read. It never fails.
-//! - `diff` ([`diff_check`]): the corpus's unaccepted changes: every unit (`count`), the human units (`human`), of which `blank` hold no verdict but a skip and `rejected` a reject or neither, the machine-approved units (`machine`), the units of the classes that take no verdict (`none`), and what they are since (`since`, [`baseline_since`]). It never fails; once every human unit holds a verdict and none is rejected, it warns with the accept as its remedy.
+//! - `diff` ([`diff_check`]): the corpus's unaccepted changes: every unit (`count`), the human units (`human`), of which `blank` hold no verdict but a skip and `rejected` a reject or neither, the machine-approved units (`machine`), the units of the classes that take no verdict (`none`), and what they are since (`since`, [`baseline_since`]), with how many differences between the fonts no unit shows (`unshown`) and whether the corpus says that the combinations of the stylistic sets were not checked (`unchecked`, a line of its `font_changes.unshown` that opens with [`crate::combined::NOT_CHECKED`]). It never fails; once every human unit holds a verdict and none is rejected, it warns with the accept as its remedy, and while the combinations were not checked it warns with what mends that, which is the accept or the build.
 //!
 //! **Nothing malformed reads as ready.** On input no writer writes, a blocking row fails: the corpus row on a manifest that is not in the form a corpus build writes, the gates row on a cycle summary that is not in the form `artifact_cycle.cycle_summary_payload` writes ([`summary_shape`]), and the store row on a store [`crate::verdict_store`] does not read. The other rows answer rather than stop: a manifest or cycle summary that is not UTF-8 JSON or holds `NaN` or `Infinity` does not read, a class whose `shards` is not a list of strings reads as a manifest of the wrong shape, a boolean `unit_count` counts no unit, and a pointer that is not UTF-8 or not JSON fails the snapshot row, saying why.
 
@@ -765,15 +765,13 @@ fn snapshot_check(pointer_path: &Path, home: &Path) -> Json {
         .and_then(Json::as_str)
         .expect("a pointer that reads names a digest");
     let short = &digest[..12];
-    if pointer.get("snapshot_format").and_then(Json::as_str)
-        != Some(crate::snapshot::SNAPSHOT_FORMAT)
-    {
+    if !crate::snapshot::reads_format(pointer.get("snapshot_format").and_then(Json::as_str)) {
         return row(
             "fail",
             format!(
                 "The pointer names an {} snapshot, and this checkout reads only {}.",
                 py_repr(pointer.get("snapshot_format")),
-                crate::snapshot::SNAPSHOT_FORMAT
+                crate::snapshot::READABLE_FORMATS.join(" and ")
             ),
             Some(RETAKE_REMEDY),
             vec![],
@@ -1050,9 +1048,18 @@ fn diff_check(
         thousands(machine),
         thousands(none)
     );
-    let unshown = get(get(Some(manifest), "font_changes"), "unshown")
+    let lines = get(get(Some(manifest), "font_changes"), "unshown")
         .and_then(Json::as_list)
-        .map_or(0, <[Json]>::len);
+        .unwrap_or_default();
+    let unchecked = lines
+        .iter()
+        .map(|line| line.py_str())
+        .find(|line| line.starts_with(crate::combined::NOT_CHECKED));
+    let unshown = lines.len() - usize::from(unchecked.is_some());
+    let detail = match &unchecked {
+        None => detail,
+        Some(line) => format!("{detail} {line}."),
+    };
     let detail = if unshown == 0 {
         detail
     } else {
@@ -1065,11 +1072,23 @@ fn diff_check(
             }
         )
     };
-    let due = total > 0 && blank == 0 && rejected == 0;
+    let settled = blank == 0 && rejected == 0;
+    let due = total > 0 && settled;
+    let remedy = match unchecked.as_deref().map(crate::combined::remedy) {
+        None => due.then(|| ACCEPT_REMEDY.to_owned()),
+        Some(Some(ACCEPT_REMEDY)) if !settled => {
+            Some(format!("settle every verdict, then {ACCEPT_REMEDY}"))
+        }
+        Some(remedy) => Some(remedy.unwrap_or(ACCEPT_REMEDY).to_owned()),
+    };
     row(
-        if due { "warn" } else { "ok" },
+        if due || unchecked.is_some() {
+            "warn"
+        } else {
+            "ok"
+        },
         detail,
-        due.then_some(ACCEPT_REMEDY),
+        remedy.as_deref(),
         vec![
             ("count".into(), Json::Int(total)),
             ("human".into(), Json::int(human.len())),
@@ -1078,6 +1097,8 @@ fn diff_check(
             ("machine".into(), Json::Int(machine)),
             ("none".into(), Json::Int(none)),
             ("since".into(), Json::Str(since)),
+            ("unshown".into(), Json::int(unshown)),
+            ("unchecked".into(), Json::Bool(unchecked.is_some())),
         ],
     )
 }

@@ -49,6 +49,7 @@
   "ss03+ss05",
   "ss07"
  ],
+ "combinations": [],
  "feature_descriptions": {
   "ss03": "let letters join to a full-size \u00b7Tea at the x-height",
   "ss04": "allow \u00b7It to join at the baseline on both sides",

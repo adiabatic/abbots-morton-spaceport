@@ -200,7 +200,7 @@ def is_junction_token(token) -> bool:
 
 
 def check_manifest(manifest: dict) -> list[str]:
-    """The manifest's half of the contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `CLASS_IDS` and taking no verdict exactly when it is one of `NO_VERDICT_CLASS_IDS`. The build checks its fragments against the manifest it is about to write in the binary (`review_check.rs`); this half runs over a corpus on disk (`check_output_dir`)."""
+    """The manifest's half of the contract check: its stamps, the triage index, the inputs fingerprint (`fingerprint.TABLE_DIFF_COMPONENTS`, with `snapshot` null exactly when no snapshot is present), the configurations (every settled one, the universe the badges are resolved against), the combinations of stylistic sets some unit is shown under (`combinations`, each two or more sets joined by `+`, none a settled configuration), which join that universe for a unit shown under one, the totals and the machine-approval record, the fonts, the snapshot it was built against (`baseline`, which says when none is present, in which case the corpus holds no units), the redrawn glyphs and moved kern pairs (`font_changes`), and each class's record, in section order, every class one of `CLASS_IDS` and taking no verdict exactly when it is one of `NO_VERDICT_CLASS_IDS`. The build checks its fragments against the manifest it is about to write in the binary (`review_check.rs`); this half runs over a corpus on disk (`check_output_dir`)."""
     errors: list[str] = []
 
     def need(condition: object, message: str) -> None:
@@ -235,6 +235,16 @@ def check_manifest(manifest: dict) -> list[str]:
     need(
         manifest.get("configs") == list(snapshot.SETTLED_CONFIGS),
         f"configs must be every settled configuration ({', '.join(snapshot.SETTLED_CONFIGS)})",
+    )
+    combinations = manifest.get("combinations")
+    need(
+        isinstance(combinations, list)
+        and all(
+            isinstance(config, str) and "+" in config and config not in snapshot.SETTLED_CONFIGS
+            for config in combinations
+        )
+        and len(combinations) == len(set(combinations)),
+        "combinations must list, each once, combinations of stylistic sets that no settled configuration is",
     )
     need(isinstance(manifest.get("batch_size"), int), "batch_size must be an integer")
     alphabet = manifest.get("alphabet")
