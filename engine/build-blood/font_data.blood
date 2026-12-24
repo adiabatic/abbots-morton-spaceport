@@ -94,6 +94,12 @@ pub struct Metadata {
     pub descender: i64,
     pub cap_height: i64,
     pub x_height: i64,
+    /// The y of the strikeout line's top.
+    pub strikeout_position: i64,
+    pub strikeout_thickness: i64,
+    /// The y of the underline's top, negative below the baseline.
+    pub underline_position: i64,
+    pub underline_thickness: i64,
     pub copyright: Option<str> = .None,
     /// The year the copyright notice names, which the compile writes after its first `© `.
     pub copyright_year: Option<i64> = .None,
@@ -107,7 +113,7 @@ pub struct Metadata {
 }
 
 /// The metadata of a compile of runes alone.
-pub fn Metadata.senior_default() -> Metadata { Metadata { font_name: "AbbotsMortonSpaceportSenior", version: 1.0, units_per_em: 550, pixel_size: 50, ascender: 550, descender: -150, cap_height: 400, x_height: 300 } }
+pub fn Metadata.senior_default() -> Metadata { Metadata { font_name: "AbbotsMortonSpaceportSenior", version: 1.0, units_per_em: 550, pixel_size: 50, ascender: 550, descender: -150, cap_height: 400, x_height: 300, strikeout_position: 200, strikeout_thickness: 50, underline_position: -100, underline_thickness: 50 } }
 
 /// The non-Quikscript part of the font: its metadata, its glyph records under the names the files key them by (`<name>.prop` for a proportional record), and the Latin kern rules, each in the files' order.
 pub struct FontSources { pub metadata: Metadata, pub glyphs: Map<str, GlyphDef>, pub kerning: Map<str, KernRule> }
@@ -361,7 +367,7 @@ priv fn font_data_strings(doc: ams_spec.Composed, id: u32, what: str) -> Vec<str
 }
 
 /// The metadata fields a file must give, in the order they are asked for.
-priv const FONT_DATA_REQUIRED: [str; 8] = ["font_name", "version", "units_per_em", "pixel_size", "ascender", "descender", "cap_height", "x_height"]
+priv const FONT_DATA_REQUIRED: [str; 12] = ["font_name", "version", "units_per_em", "pixel_size", "ascender", "descender", "cap_height", "x_height", "strikeout_position", "strikeout_thickness", "underline_position", "underline_thickness"]
 
 priv fn font_data_version(doc: ams_spec.Composed, id: u32, what: str) -> f64 fails { BuildError } {
     let node = doc.node(id)
@@ -371,8 +377,15 @@ priv fn font_data_version(doc: ams_spec.Composed, id: u32, what: str) -> f64 fai
     node.float
 }
 
+/// A line's thickness, at least one unit.
+priv fn font_data_thickness(doc: ams_spec.Composed, id: u32, what: str) -> i64 fails { BuildError } {
+    let units = font_data_integer(doc, id, what)?
+    if units <= 0 { fail font_data_at(doc, id, "$what is $units, and a line is at least one unit thick") }
+    units
+}
+
 priv fn font_data_metadata(doc: ams_spec.Composed, id: u32) -> Metadata fails { BuildError } {
-    let found = Metadata { font_name: "", version: 0.0, units_per_em: 0, pixel_size: 0, ascender: 0, descender: 0, cap_height: 0, x_height: 0 }
+    let found = Metadata { font_name: "", version: 0.0, units_per_em: 0, pixel_size: 0, ascender: 0, descender: 0, cap_height: 0, x_height: 0, strikeout_position: 0, strikeout_thickness: 0, underline_position: 0, underline_thickness: 0 }
     let given: Vec<str> = []
     for entry in font_data_pairs(doc, id, "`metadata`")? {
         let key = doc.text(doc.node(entry.key))
@@ -394,6 +407,10 @@ priv fn font_data_metadata(doc: ams_spec.Composed, id: u32) -> Metadata fails { 
             "descender" => { found.descender = font_data_integer(doc, value, what)? },
             "cap_height" => { found.cap_height = font_data_integer(doc, value, what)? },
             "x_height" => { found.x_height = font_data_integer(doc, value, what)? },
+            "strikeout_position" => { found.strikeout_position = font_data_integer(doc, value, what)? },
+            "strikeout_thickness" => { found.strikeout_thickness = font_data_thickness(doc, value, what)? },
+            "underline_position" => { found.underline_position = font_data_integer(doc, value, what)? },
+            "underline_thickness" => { found.underline_thickness = font_data_thickness(doc, value, what)? },
             "copyright" => { found.copyright = .Some(font_data_string(doc, value, what)?) },
             "copyright_year" => { found.copyright_year = .Some(font_data_integer(doc, value, what)?) },
             "license" => { found.license = .Some(font_data_string(doc, value, what)?) },

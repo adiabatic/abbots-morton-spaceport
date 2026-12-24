@@ -1,4 +1,4 @@
-// How the tokens of a certificate and the labels of a window diff's witness spell out as text over a spec. A boundary's label is its boundary token's code point; any other token names a rune, which is its own code point or, for a ligature, those of its sequence.
+// How the tokens of a certificate and the labels of a window diff's witness spell out as text over a spec. A boundary's label is its boundary token's code point; any other token names a rune, which is its own code point or, for a ligature, those of its sequence. The table for every combination of the stylistic sets names a letter with its sets after a `@`, and such a name spells what the letter does.
 namespace ams_sweep
 
 /// The label the tables give each boundary token of the registry.
@@ -48,6 +48,9 @@ priv fn code_point(value: i64) -> u32 fails { SweepError } {
     value.to_u32()
 }
 
+/// A certificate's token less the sets after its rune's name.
+priv fn bare_token(token: str) -> view str from { token } { token[0..std.bytes.find_byte(token, 0, token.len(), '@')] }
+
 /// The code points that a certificate's tokens spell.
 pub fn Spelling.spell(s: Spelling, tokens: [str]) -> Vec<u32> fails { SweepError } {
     s.check_boundaries()?
@@ -57,7 +60,7 @@ pub fn Spelling.spell(s: Spelling, tokens: [str]) -> Vec<u32> fails { SweepError
             out.push(code_point(value)?)
             continue
         }
-        let .Some(rune) = s.runes.lookup(token) else { fail sweep_failure("${ams_kernel.debug_str(token)} names no rune") }
+        let .Some(rune) = s.runes.lookup(bare_token(token)) else { fail sweep_failure("${ams_kernel.debug_str(token)} names no rune") }
         if s.sequences[rune].is_empty() {
             let .Some(point) = s.points[rune] else { fail sweep_failure("ligature rune $token names $token, which carries no code point") }
             out.push(code_point(point)?)
@@ -71,7 +74,7 @@ pub fn Spelling.spell(s: Spelling, tokens: [str]) -> Vec<u32> fails { SweepError
     out
 }
 
-/// The text that a window diff's witness spells, where a label other than a boundary's is its rune's name and what follows its first dot. None where a label spells nothing.
+/// The text that a window diff's witness spells, where a label other than a boundary's starts with its rune's name. None where a label spells nothing.
 pub fn Spelling.witness(s: Spelling, labels: [str]) -> Option<Vec<u32>> fails { SweepError } {
     s.check_boundaries()?
     let values: Vec<i64> = []
@@ -80,8 +83,7 @@ pub fn Spelling.witness(s: Spelling, labels: [str]) -> Option<Vec<u32>> fails { 
             values.push(value)
             continue
         }
-        let end = std.bytes.find_byte(label, 0, label.len(), '.')
-        let .Some(rune) = s.runes.lookup(label[0..end]) else { return .None }
+        let .Some(rune) = s.runes.lookup(base_label(label)) else { return .None }
         if s.sequences[rune].is_empty() {
             let .Some(point) = s.points[rune] else { return .None }
             values.push(point)

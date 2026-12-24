@@ -1,14 +1,14 @@
 // The request of the review corpus's candidate scan, which `review_scan.blood` runs. The corpus builder and the accept's sweep each write one as JSON and read it back with [`parse_scan_request`], so that what they hand the scan is checked in one place.
 //
-// A request is one object with exactly these keys. `format` is [`SCAN_REQUEST_FORMAT`]. `glyphs` is the two fonts' glyph orders, before and after, which name a glyph id. `unlike` is every glyph both orders name whose drawing differs between the fonts; every other name draws alike, though its advance or anchors may have moved. `alphabet` is the spec's code points, in the order the bounded pair search tries them. `context` is how many symbols of context the input sweep puts around a changed letter. `configs` is one object for each configuration, with exactly `config`, its name; `features`, the ones it turns on; `letters`, its changed letters; `extra_texts`; and `joins`, its changed join rows.
+// A request is one object with exactly these keys. `format` is [`SCAN_REQUEST_FORMAT`]. `glyphs` is the two fonts' glyph orders, before and after, which name a glyph id. `unlike` is every glyph both orders name whose drawing differs between the fonts; every other name draws alike, though its advance or anchors may have moved. `alphabet` is the spec's code points, in the order the bounded pair search tries them. `context` is how many symbols of context the input sweep puts around a changed letter. `configs` is one object for each configuration, with exactly `config`, its name; `features`, the ones it turns on; `groups` and `beneath`, both empty for a settled configuration, and for a combination of the stylistic sets the code points of each of its groups of letters and the features of each configuration beneath it (`combined.blood`); `letters`, its changed letters; `extra_texts`; and `joins`, its changed join rows.
 //
 // A letter has `rune`; `word`, its spelling or null; `certificates`, its rules' texts in either table; and `witnesses`, which only the accept's sweep gives. A join row has `left` and `right`, its cells; `old` and `new`, whether each table holds it; `left_word` and `right_word`, its cells' spellings or null; and `inventory`, the kerning inventory's shortest text whose run holds the pair in the new font, or null.
 //
-// The reader refuses a missing or unknown field, a value of the wrong kind, an empty name or text, and anything given twice in its list; an `unlike` glyph that either order lacks; a join row that neither table holds; and an inventory text for a row the new table does not hold.
+// The reader refuses a missing or unknown field, a value of the wrong kind, an empty name or text, and anything given twice in its list; an empty group, and more groups or configurations beneath than a word has bits for; an `unlike` glyph that either order lacks; a join row that neither table holds; and an inventory text for a row the new table does not hold.
 namespace ams_sweep
 
 /// The value of every request's `format` key.
-pub const SCAN_REQUEST_FORMAT: str = "ams-review-scan-request/2"
+pub const SCAN_REQUEST_FORMAT: str = "ams-review-scan-request/3"
 
 /// One request. A name is a symbol of `symbols` and a text an id in `texts`, where 0, the empty text, stands for none.
 pub struct ScanRequest {
@@ -26,6 +26,8 @@ pub struct ScanRequest {
 pub struct ScanConfig {
     pub config: ams_kernel.Sym,
     pub features: Vec<ams_kernel.Sym>,
+    pub groups: Vec<Vec<u32>>,
+    pub beneath: Vec<Vec<ams_kernel.Sym>>,
     pub letters: Vec<ScanLetter>,
     pub extra_texts: Vec<u32>,
     pub joins: Vec<ScanJoin>,
@@ -158,6 +160,62 @@ priv fn ScanReader.code_point(r: ScanReader, doc: ams_kernel.Json, node: u32) ->
     point.to_u32()
 }
 
+/// Reads a list of code points.
+priv fn ScanReader.code_points(mut r: ScanReader, doc: ams_kernel.Json, node: u32) -> Vec<u32> fails { ams_kernel.IngestError } {
+    let count = r.parser.sequence(doc, node)?
+    let out: Vec<u32> = Vec.with_capacity(count)
+    r.parser.enter()
+    for at in 0..count {
+        r.parser.step_index(at)
+        out.push(r.code_point(doc, doc.item(node, at))?)
+    }
+    r.parser.leave()
+    out
+}
+
+/// The most groups a configuration names, which are bits of a `u32`.
+priv const MOST_GROUPS: u64 = 32
+
+/// The most configurations beneath one, each a bit beside the configuration's own.
+priv const MOST_BENEATH: u64 = 31
+
+priv fn ScanReader.groups(mut r: ScanReader, doc: ams_kernel.Json, node: u32) -> Vec<Vec<u32>> fails { ams_kernel.IngestError } {
+    let count = r.parser.sequence(doc, node)?
+    let out: Vec<Vec<u32>> = []
+    let empty = count > MOST_GROUPS
+    r.parser.enter()
+    for at in 0..count {
+        r.parser.step_index(at)
+        out.push(r.code_points(doc, doc.item(node, at))?)
+        empty = empty || out[at].is_empty()
+    }
+    r.parser.leave()
+    if empty { fail r.parser.error(doc, "expected at most $MOST_GROUPS groups of code points, none empty") }
+    out
+}
+
+/// Reads the features of each configuration beneath one.
+priv fn ScanReader.beneath(mut r: ScanReader, doc: ams_kernel.Json, node: u32) -> Vec<Vec<ams_kernel.Sym>> fails { ams_kernel.IngestError } {
+    let count = r.parser.sequence(doc, node)?
+    let out: Vec<Vec<ams_kernel.Sym>> = []
+    let repeated: Option<u64> = .None
+    r.parser.enter()
+    for at in 0..count {
+        r.parser.step_index(at)
+        let features = r.names(doc, doc.item(node, at))?
+        if repeated.is_none() && out.contains(features) { repeated = .Some(at) }
+        out.push(features)
+    }
+    r.parser.leave()
+    if repeated is .Some(at) {
+        let names: Vec<str> = []
+        for name in out[at] { names.push(r.parser.symbols.resolve(name).to_owned()) }
+        fail r.repeated(doc, at, "the features ${std.text.join(names, "+")}")
+    }
+    if count > MOST_BENEATH { fail r.parser.error(doc, "expected at most $MOST_BENEATH lists of features") }
+    out
+}
+
 /// Who says which fields a record of a request has.
 priv const SCAN_WRITER: str = "its writer writes"
 
@@ -191,12 +249,14 @@ priv fn ScanReader.join(mut r: ScanReader, doc: ams_kernel.Json, node: u32) -> S
 priv fn join_text(doc: ams_kernel.Json, row: u32) -> str { "the join row ${doc.text(doc.field(row, "left") ?? 0)} + ${doc.text(doc.field(row, "right") ?? 0)}" }
 
 priv fn ScanReader.config(mut r: ScanReader, doc: ams_kernel.Json, node: u32) -> ScanConfig fails { ams_kernel.IngestError } {
-    let fields = r.parser.open_as(doc, node, "configuration", ["config", "features", "letters", "extra_texts", "joins"], SCAN_WRITER)?
+    let fields = r.parser.open_as(doc, node, "configuration", ["config", "features", "groups", "beneath", "letters", "extra_texts", "joins"], SCAN_WRITER)?
     let features = r.names(doc, r.parser.take(doc, mut fields, "features"))?
     if first_repeated_name(features) is .Some(at) {
         let name = r.parser.symbols.resolve(features[at]).to_owned()
         fail r.repeated(doc, at, "the feature $name")
     }
+    let groups = r.groups(doc, r.parser.take(doc, mut fields, "groups"))?
+    let beneath = r.beneath(doc, r.parser.take(doc, mut fields, "beneath"))?
     let list = r.parser.take(doc, mut fields, "letters")
     let letters: Vec<ScanLetter> = []
     let count = r.parser.sequence(doc, list)?
@@ -232,7 +292,7 @@ priv fn ScanReader.config(mut r: ScanReader, doc: ams_kernel.Json, node: u32) ->
     }
     let config = r.name(doc, r.parser.take(doc, mut fields, "config"))?
     r.parser.leave()
-    ScanConfig { config, features, letters, extra_texts, joins }
+    ScanConfig { config, features, groups, beneath, letters, extra_texts, joins }
 }
 
 priv fn ScanReader.request(mut r: ScanReader, doc: ams_kernel.Json) -> ScanRequest fails { ams_kernel.IngestError } {

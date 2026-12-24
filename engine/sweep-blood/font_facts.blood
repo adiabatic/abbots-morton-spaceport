@@ -222,7 +222,8 @@ priv fn font_fields(tag: str) -> Option<Vec<FontField>> {
         ]),
         "OS/2" => .Some([
             field("version", 0, 2, .Plain), field("xAvgCharWidth", 2, 2, .Derived), field("usWeightClass", 4, 2, .Plain), field("usWidthClass", 6, 2, .Plain),
-            field("fsType", 8, 2, .Plain), field("subscript, superscript and strikeout", 10, 20, .Plain), field("sFamilyClass", 30, 2, .Plain), field("panose", 32, 10, .Plain),
+            field("fsType", 8, 2, .Plain), field("subscript and superscript", 10, 16, .Plain), field("yStrikeoutSize", 26, 2, .Signed),
+            field("yStrikeoutPosition", 28, 2, .Signed), field("sFamilyClass", 30, 2, .Plain), field("panose", 32, 10, .Plain),
             field("ulUnicodeRange", 42, 16, .Plain), field("achVendID", 58, 4, .Plain), field("fsSelection", 62, 2, .Plain), field("usFirstCharIndex", 64, 2, .Derived),
             field("usLastCharIndex", 66, 2, .Derived), field("sTypoAscender", 68, 2, .Signed), field("sTypoDescender", 70, 2, .Signed), field("sTypoLineGap", 72, 2, .Signed),
             field("usWinAscent", 74, 2, .Plain), field("usWinDescent", 76, 2, .Plain), field("ulCodePageRange", 78, 8, .Plain), field("sxHeight", 86, 2, .Signed),

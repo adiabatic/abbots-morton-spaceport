@@ -1,6 +1,6 @@
 // The accept's sweep with its record: `ams-sweep accept-sweep <request> [--threads=N] [--lifeline=<path>]`. The corpus build shows a change by shaping candidate texts, and the sweep looks for changes that no candidate shows: it diffs the windows of every configuration whose rules changed, makes a witness text for each cell change, and scans those beside the corpus build's own candidates. `engine/review/accept_sweep.py` writes the request and prints what this says on standard error, and `engine/review/sweep_record.py` reads the record.
 //
-// A record that is there answers when its key is the key of these inputs: the current snapshot, the build's tables and font, the context and the method. Otherwise, where the request asks for it, the sweep runs: the table diff names the changed letters of each configuration, the window diffs run one after another, then the scan on at most the threads asked for, and the record is written and renamed into place. A table diff that needs the spec, when the request names none, answers `unspelled` before anything is said or written, and the caller asks again with one.
+// A record that is there answers when its key is the key of these inputs: the current snapshot, the build's tables and font, the context and the method. Otherwise, where the request asks for it, the sweep runs: the table diff names the changed letters of each configuration, the window diffs run one after another, then the scan on at most the threads asked for, and the record is written and renamed into place. Where the snapshot and the build both hold the table for every combination of the stylistic sets and it changed, its windows are diffed last, and each combination that they have a witness for is scanned as a configuration is, for the changes that are its own: what no configuration beneath it shows at the same place of the same text. Where the fonts differ and the combinations are not compared, the record's `unchecked` is the line that says so, and the sweep says it too, again each time the record answers. A table diff that needs the spec, when the request names none, answers `unspelled` before anything is said or written, and the caller asks again with one.
 //
 // The answer is one line of JSON: `{"format", "state": "unspelled"}`, or `{"format", "state": "answered", "swept", "record"}` with whether this run swept and the record that answers for the inputs, or null.
 namespace ams_sweep
@@ -9,7 +9,7 @@ priv const SWEEP_REQUEST_FORMAT: str = "ams-accept-sweep-request/1"
 priv const SWEEP_ANSWER_FORMAT: str = "ams-accept-sweep/1"
 
 /// The sweep's method, `sweep_record.METHOD`. A change to what the window diff or its witnesses find, or to which candidates count as showing a change, gives it another name, so that no older record answers.
-pub const SWEEP_METHOD: str = "window-diff/2"
+pub const SWEEP_METHOD: str = "window-diff/3"
 
 priv const SWEEP_FIELDS: [str; 7] = ["format", "home", "tables", "record", "run", "context", "spec"]
 
@@ -107,6 +107,18 @@ priv fn unshown_cell_lines(doc: ams_kernel.Json, record: u32) -> Vec<str> {
     lines
 }
 
+/// The line that says that the record's sweep compared no combination of the stylistic sets, or None where it did.
+priv fn unchecked_said(doc: ams_kernel.Json, record: u32) -> Option<str> {
+    let .Some(line) = field_in(doc, record, "unchecked") else { return .None }
+    if doc.kind(line) == .String { .Some("accept sweep: ${doc.text(line)}") } else { .None }
+}
+
+/// Says what a record names that no text shows, and what its sweep did not check.
+priv fn say_the_rest(doc: ams_kernel.Json, record: u32) needs { std.sys.Host, Posix } {
+    for line in unshown_cell_lines(doc, record) { say_line(line) }
+    if unchecked_said(doc, record) is .Some(line) { say_line(line) }
+}
+
 /// A changed letter of a configuration, as the scan reads it.
 priv struct SweepLetter {
     rune: str,
@@ -119,14 +131,27 @@ priv struct SweepLetter {
 
 priv struct SweptConfig {
     config: str,
+    /// Of a combination of the stylistic sets, the code points of each of its groups of letters, and the configurations beneath it.
+    groups: Vec<Vec<u32>>,
+    beneath: Vec<str>,
     letters: Vec<SweepLetter>,
+}
+
+/// What the table diff names: the changed letters of each configuration, and the diff of the table for every combination of the stylistic sets where it changed any.
+priv struct ChangedTables {
+    configs: Vec<SweptConfig>,
+    combined: Option<TableChange>,
 }
 
 /// What a sweep has to do.
 priv struct SweepPlan {
     configs: Vec<SweptConfig>,
+    /// Each configuration's window diff, and last that of the table for every combination.
     diffs: Vec<WindowDiff>,
+    combinations: Vec<Combination>,
     alphabet: Vec<u32>,
+    /// Why no combination is compared, where the spec was read and none is.
+    unchecked: Option<str>,
 }
 
 /// How many letters have a spelling, one counted for each configuration.
@@ -147,12 +172,16 @@ priv fn witness_count(plan: SweepPlan) -> u64 {
 priv struct SweepSpec {
     spelling: Spelling,
     view_of_runes: SpecView,
+    compared: ComparedSets,
 }
 
-priv fn read_sweep_spec(path: str) -> SweepSpec needs { std.sys.Host } fails { SweepError } {
+priv fn read_sweep_spec(path: str, accepted: Snapshot, tables: str) -> SweepSpec needs { std.sys.Host } fails { SweepError } {
     let text = read_text_input(path)?
     let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
-    SweepSpec { spelling: Spelling.of(spec), view_of_runes: SpecView.of(spec) }
+    let spelling = Spelling.of(spec)
+    let view_of_runes = SpecView.of(spec)
+    let compared = ComparedSets.between(accepted.directory, accepted.configs(), tables, ams_kernel.Index.new(move spec), view_of_runes)?
+    SweepSpec { spelling, view_of_runes, compared }
 }
 
 /// The letters that a configuration's settlement entries change, in the order they first name them. An entry whose provenance alone changed is passed over.
@@ -200,10 +229,10 @@ priv fn beyond_the_sweep(witnesses: Vec<Vec<u32>>, word: [u32], context: u64) ->
     kept
 }
 
-/// The changed letters of every configuration that the table diff between the snapshot and the build changes, or None when the diff needs the spec and there is none. `spec` is read when it is first needed.
-priv fn changed_configs(ask: SweepAsk, accepted: Snapshot, mut spec: Option<SweepSpec>) -> Option<Vec<SweptConfig>> needs { std.sys.Host } fails { SweepError } {
-    let diff = TableDiff.new(accepted.directory, accepted.configs(), ask.tables, SETTLED_CONFIGS, ask.spec)
-    let configs: Vec<SweptConfig> = []
+/// What the table diff between the snapshot and the build changes, or None when the diff needs the spec and there is none. `spec` is read when it is first needed.
+priv fn changed_configs(ask: SweepAsk, accepted: Snapshot, mut spec: Option<SweepSpec>) -> Option<ChangedTables> needs { std.sys.Host } fails { SweepError } {
+    let diff = TableDiff.new(accepted.directory, accepted.configs(), ask.tables, diffed_configs(accepted.configs(), ask.tables), ask.spec)
+    let out = ChangedTables { configs: [], combined: .None }
     while diff.next()? is .Some(change) {
         if change.state == .Unspelled { return .None }
         if change.state != .Changed { continue }
@@ -211,26 +240,30 @@ priv fn changed_configs(ask: SweepAsk, accepted: Snapshot, mut spec: Option<Swee
         if runes.is_empty() { continue }
         if spec.is_none() {
             let .Some(path) = ask.spec else { return .None }
-            spec = .Some(read_sweep_spec(path)?)
+            spec = .Some(read_sweep_spec(path, accepted, ask.tables)?)
+        }
+        if change.config == ams_kernel.EVERY_SET {
+            out.combined = .Some(change)
+            continue
         }
         let .Some(held) = spec else { return .None }
         let letters = sweep_letters(held.view_of_runes, runes, change)?
         let spelled = false
         for letter in letters { spelled = spelled || !letter.word.is_empty() }
-        if spelled { configs.push(SweptConfig { config: change.config.clone(), letters: move letters }) }
+        if spelled { out.configs.push(SweptConfig { config: change.config.clone(), groups: [], beneath: [], letters: move letters }) }
     }
-    .Some(move configs)
+    .Some(move out)
 }
 
 /// Gives a configuration's letters the witnesses of its cell changes.
-priv fn add_witnesses(mut config: SweptConfig, diff: WindowDiff, spelling: Spelling, context: u64) fails { SweepError } {
+priv fn add_witnesses(mut config: SweptConfig, cells: [WindowCell], spelling: Spelling, context: u64) fails { SweepError } {
     let places: Map<str, u64> = Map.new()
     let found: Vec<Vec<Vec<u32>>> = []
     for letter in config.letters {
         places.insert(letter.rune.clone(), found.len())
         found.push([])
     }
-    for cell in diff.cells {
+    for cell in cells {
         let place = places.lookup(base_label(cell.input))
         for labels in cell.witnesses {
             let .Some(text) = spelling.witness(labels)? else { continue }
@@ -244,22 +277,63 @@ priv fn add_witnesses(mut config: SweptConfig, diff: WindowDiff, spelling: Spell
     }
 }
 
+/// The scan's part under each combination of the stylistic sets, or nothing where the window diff has no witness for any of them.
+priv fn combined_configs(held: SweepSpec, change: TableChange, found: CombinedDiff, context: u64) -> Vec<SweptConfig> fails { SweepError } {
+    let combinations = held.compared.combinations.view_of()
+    // The place of each combination's cells in the window diff.
+    let places: Map<str, u64> = Map.new()
+    let witnessed = false
+    for at in 0..found.under.len() {
+        places.insert(found.under[at].config.clone(), at)
+        for cell in found.under[at].cells { for labels in cell.witnesses { if held.spelling.witness(labels)? is .Some(text) { witnessed = witnessed || !text.is_empty() } } }
+    }
+    let out: Vec<SweptConfig> = []
+    if !witnessed { return out }
+    let rules = held.compared.changed_rules(change)?
+    let letters: Vec<Vec<SweepLetter>> = []
+    let wanted: Vec<bool> = []
+    for at in 0..combinations.len() {
+        let asked: Vec<SweepLetter> = []
+        for letter in letters_under(held.view_of_runes, change, combinations[at], rules[at])? { asked.push(SweepLetter { rune: letter.rune.clone(), word: letter.word.clone(), certificates: letter.certificates.clone(), witnesses: [] }) }
+        wanted.push(!asked.is_empty() || places.contains(combinations[at].config))
+        letters.push(move asked)
+    }
+    for at in with_smaller(combinations, wanted) {
+        let combination: view Combination = combinations[at]
+        let config = SweptConfig { config: combination.config.clone(), groups: combination.groups.clone(), beneath: combination.beneath.clone(), letters: std.mem.take(mut letters[at]) }
+        if places.lookup(combination.config) is .Some(place) { add_witnesses(mut config, found.under[place].cells, held.spelling, sweep_context(context, combination.groups.len()))? }
+        out.push(move config)
+    }
+    out
+}
+
 /// Plans the sweep, which runs the table diff and the window diffs. None when the table diff needs the spec and the request names none.
 priv fn plan_the_sweep(ask: SweepAsk, accepted: Snapshot) -> Option<SweepPlan> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError } {
     let spec: Option<SweepSpec> = .None
     let changed = changed_configs(ask, accepted, mut spec) catch { SweepError { message } => fail sweep_failure(remedied(message, .Some(accepted.directory.clone()), ask.tables)) }
-    let .Some(configs) = move changed else {
+    let .Some(tables) = move changed else {
         if ask.spec.is_some() { fail sweep_failure("the table diff left a configuration unspelled with the spec in hand") }
         return .None
     }
-    let plan = SweepPlan { configs: move configs, diffs: [], alphabet: [] }
-    if plan.configs.is_empty() { return .Some(move plan) }
-    say_line("accept sweep: diffing the windows rows of ${plural(plan.configs.len(), "configuration", "configurations")} against the snapshot's, one at a time in this process")
+    let ChangedTables { configs, combined } = tables
+    let plan = SweepPlan { configs: move configs, diffs: [], combinations: [], alphabet: [], unchecked: .None }
+    if plan.configs.is_empty() && combined.is_none() { return .Some(move plan) }
+    say_line("accept sweep: diffing the windows rows of ${plural(plan.configs.len(), "configuration", "configurations")}${if combined.is_some() { " and of the table for every combination of the stylistic sets" } else { "" }} against the snapshot's, one at a time in this process")
     for config in plan.configs {
         plan.diffs.push(diff_windows(accepted.windows(), ask.tables, config.config) catch { SweepError { message } => fail sweep_failure("the window diff cannot read a windows output: $message") })
     }
     let .Some(held) = spec else { return .None }
-    for at in 0..plan.configs.len() { add_witnesses(mut plan.configs[at], plan.diffs[at], held.spelling, ask.context)? }
+    for at in 0..plan.configs.len() { add_witnesses(mut plan.configs[at], plan.diffs[at].cells, held.spelling, ask.context)? }
+    if held.compared.unchecked.is_none() {
+        if combined is .Some(change) {
+            let found = diff_combined(accepted.windows(), ask.tables, held.compared.combinations, plan.diffs) catch { SweepError { message } => fail sweep_failure("the window diff cannot read a windows output: $message") }
+            for config in combined_configs(held, change, found, ask.context)? { plan.configs.push(config.clone()) }
+            let CombinedDiff { table, .. } = found
+            plan.diffs.push(move table)
+        }
+    }
+    plan.combinations = held.compared.combinations.clone()
+    plan.unchecked = held.compared.unchecked.clone()
     plan.alphabet = held.view_of_runes.alphabet()?
     .Some(move plan)
 }
@@ -303,6 +377,18 @@ priv fn sweep_scan_request(plan: SweepPlan, fonts: InkFonts, context: u64) -> Sc
         pen.text(config.config)
         pen.key("features")
         pen.texts(features_for(config.config))
+        pen.key("groups")
+        pen.begin_list()
+        for group in config.groups {
+            pen.begin_list()
+            for point in group { pen.count(point.to_u64()) }
+            pen.end_list()
+        }
+        pen.end_list()
+        pen.key("beneath")
+        pen.begin_list()
+        for smaller in config.beneath { pen.texts(features_for(smaller)) }
+        pen.end_list()
         pen.key("letters")
         pen.begin_list()
         for letter in config.letters {
@@ -310,7 +396,7 @@ priv fn sweep_scan_request(plan: SweepPlan, fonts: InkFonts, context: u64) -> Sc
             pen.key("rune")
             pen.text(letter.rune)
             pen.key("word")
-            write_scan_text(mut pen, config.config, letter.word)?
+            write_scan_word(mut pen, config.config, letter.word)?
             pen.key("certificates")
             push_sweep_texts(mut pen, config.config, letter.certificates)?
             pen.key("witnesses")
@@ -356,7 +442,7 @@ priv struct SweepFinds {
     finds: Vec<SweepFind>,
 }
 
-/// What every settled configuration's scan found, nothing for one that was not scanned.
+/// What every settled configuration's scan found, nothing for one that was not scanned, and then what each combination's did.
 priv fn all_finds(answers: [ConfigAnswer]) -> Vec<SweepFinds> {
     let found: Vec<SweepFinds> = []
     for config in SETTLED_CONFIGS {
@@ -364,7 +450,15 @@ priv fn all_finds(answers: [ConfigAnswer]) -> Vec<SweepFinds> {
         for answer in answers { if answer.config == config { finds = sweep_finds(answer) } }
         found.push(SweepFinds { config: config.clone(), finds: move finds })
     }
+    for answer in answers { if !is_one_of(answer.config, SETTLED_CONFIGS) { found.push(SweepFinds { config: answer.config.clone(), finds: combined_finds(answer) }) } }
     found
+}
+
+/// What a combination's witnesses show that its own candidates do not, in the order of [`sweep_finds`]. A letter's changed ink is not looked for, since a redrawn glyph is a unit whatever text shows it.
+priv fn combined_finds(answer: ConfigAnswer) -> Vec<SweepFind> {
+    let finds: Vec<SweepFind> = []
+    for find in sweep_finds(answer) { if !find.change.starts_with("quiet ") { finds.push(find.clone()) } }
+    finds
 }
 
 /// The row key of a cell change.
@@ -411,21 +505,42 @@ priv struct UnshownCell {
     window: str,
 }
 
-priv fn unshown_changes(diffs: [WindowDiff], answers: [ConfigAnswer]) -> Vec<UnshownCell> {
+/// The cell changes that no text of the scan shows under their configuration. One of the table for every combination is shown by any text, and is listed under the first combination that picks its window's letters, or under the table where none does.
+priv fn unshown_changes(diffs: [WindowDiff], answers: [ConfigAnswer], combinations: [Combination]) -> Vec<UnshownCell> {
     let missing: Vec<UnshownCell> = []
     for diff in diffs {
+        let every = diff.config == ams_kernel.EVERY_SET
         let shown: Set<str> = Set.new()
         for answer in answers {
-            if answer.config != diff.config { continue }
+            if !every && answer.config != diff.config { continue }
             for cell in answer.substitutions { let _ = shown.insert(cell_change_name(cell.rune, cell.old, cell.new)) }
             for cell in answer.witness_cells { let _ = shown.insert(cell_change_name(cell.rune, cell.old, cell.new)) }
         }
         for cell in diff.cells {
             let change = cell_change_name(base_label(cell.input).to_owned(), cell.old, cell.new)
-            if !shown.contains(change) { missing.push(UnshownCell { config: diff.config.clone(), change: move change, window: std.text.join(cell.example, " ") }) }
+            if shown.contains(change) { continue }
+            let config = diff.config.clone()
+            for combination in combinations {
+                if !every || config != diff.config { break }
+                if picks_window(combination, cell.example) { config = combination.config.clone() }
+            }
+            missing.push(UnshownCell { config: move config, change: move change, window: std.text.join(cell.example, " ") })
         }
     }
     missing
+}
+
+/// Whether a combination picks every letter of a window, which has the settled cell on its left second.
+priv fn picks_window(combination: Combination, window: [str]) -> bool {
+    for at in 0..window.len() { if at != 1 && !combination.picks(window[at]) { return false } }
+    true
+}
+
+/// Why the combinations of the stylistic sets were not checked, if they were not: a side with no table for them, or what the plan found. Two builds of one font differ under no combination, so there is nothing to say of them.
+priv fn unchecked_between(holds: [bool; 2], planned: Option<str>, accepted_font: Option<Vec<u8>>, digest: str) -> Option<str> {
+    if accepted_font is .Some(bytes) { if ams_kernel.sha256_hex(bytes) == digest { return .None } }
+    let missing = combinations_unchecked(holds)
+    if missing.is_some() { missing } else { planned.clone() }
 }
 
 /// What a sweep cost, for the person who reads the record. Each peak is the whole process's so far, and 0 where the part before it did not run.
@@ -446,8 +561,8 @@ priv struct SweepCost {
 /// A text as its code points in hexadecimal with colons between them, as a unit's `codepoints` has them.
 priv fn colon_points(text: [u32]) -> str { spelled_points(text).replace(" ", ":") }
 
-/// The record's text. `found` is what every settled configuration's scan found.
-priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [SweepFinds], missing: [UnshownCell]) -> str {
+/// The record's text. `found` is what every settled configuration's scan found, and then each combination's.
+priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [SweepFinds], missing: [UnshownCell], unchecked: Option<str>) -> str {
     let pen = JsonPen.new(INDENTED)
     pen.begin_map()
     pen.key("format")
@@ -462,6 +577,8 @@ priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [S
     pen.count(key.context)
     pen.key("method")
     pen.text(key.method)
+    pen.key("combinations")
+    pen.bool(key.combinations)
     pen.end_map()
     pen.key("ran_at")
     pen.text(ran_at)
@@ -526,6 +643,8 @@ priv fn sweep_record_text(key: SweepKey, ran_at: str, cost: SweepCost, found: [S
         pen.end_map()
     }
     pen.end_list()
+    pen.key("unchecked")
+    pen.opt_text(unchecked)
     pen.end_map()
     pen.out.push("\n")
     pen.take()
@@ -595,14 +714,15 @@ priv fn ensure_sweep(ask: SweepAsk, threads: u64, life: Lifeline) -> SweepAnswer
         say_line("accept sweep: ${ask.tables} holds no font or no tables of one stamp, so there is nothing to sweep")
         return .Answered { record: .None, swept: false }
     }
-    let key = SweepKey { snapshot: accepted.digest(), tables: move stamp, font: font ?? "", context: ask.context, method: SWEEP_METHOD.clone() }
+    let holds = hold_combined(accepted.configs(), ask.tables)
+    let key = SweepKey { snapshot: accepted.digest(), tables: move stamp, font: font ?? "", context: ask.context, method: SWEEP_METHOD.clone(), combinations: holds == [true, true] }
     let found = SweepRecord.applicable(.Some(ask.record.clone()), .Some(key.clone()))?
     if found.is_some() || !ask.run {
         let .Some(held) = move found else { return .Answered { record: .None, swept: false } }
         let SweepRecord { doc, .. } = held
         if ask.run {
             say_line("accept sweep: ${ask.record} holds the sweep of these inputs, run at ${said_field(doc, doc.root, "ran_at")}; it found ${sweep_summary(doc, doc.root)}")
-            for line in unshown_cell_lines(doc, doc.root) { say_line(line) }
+            say_the_rest(doc, doc.root)
         }
         return .Answered { record: .Some(move doc), swept: false }
     }
@@ -627,9 +747,11 @@ priv fn ensure_sweep(ask: SweepAsk, threads: u64, life: Lifeline) -> SweepAnswer
         cost.threads_asked = threads
     }
     for answer in answers { cost.texts += answer.texts }
-    let missing = unshown_changes(plan.diffs, answers)
+    let missing = unshown_changes(plan.diffs, answers, plan.combinations)
     cost.seconds = seconds_from(started)
-    let text = sweep_record_text(key, utc_now(), cost, all_finds(answers), missing)
+    let accepted_font: Option<Vec<u8>> = (try read_file_whole(accepted.font())).ok()
+    let unchecked = unchecked_between(holds, plan.unchecked, accepted_font, key.font)
+    let text = sweep_record_text(key, utc_now(), cost, all_finds(answers), missing, unchecked)
     if path_name(ask.record).is_none() { fail sweep_failure("${ask.record} names no file") }
     replace_bytes_committed(life, ask.record, staging_path(ask.record, ".", ".partial"), false, text)?
     let record = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure(message) }
@@ -639,7 +761,7 @@ priv fn ensure_sweep(ask: SweepAsk, threads: u64, life: Lifeline) -> SweepAnswer
         if cost.peak_scan_bytes > 0 { peaks.push(" and at ${gigabytes_said(cost.peak_scan_bytes)} GB by the end of its scan, which asked for $threads threads") }
     }
     say_line("accept sweep: found ${sweep_summary(record, record.root)} in ${whole_seconds(cost.seconds)}s$peaks; recorded in ${ask.record}")
-    for line in unshown_cell_lines(record, record.root) { say_line(line) }
+    say_the_rest(record, record.root)
     .Answered { record: .Some(move record), swept: true }
 }
 

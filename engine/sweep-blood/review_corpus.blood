@@ -243,11 +243,13 @@ priv fn certificate_text(mut book: ReviewBook, path: str, line: str) -> u32 fail
     book.texts.intern(points)
 }
 
-/// The stamp of a build's tables: the `inputs` that every settled configuration's windows head records. There is none where a head is missing or not of the head file it stands beside, as after a table build that was stopped, where two heads differ, and where the stamp is that of sources without a name. A head that does not read is refused.
+/// The stamp of a build's tables: the `inputs` that every settled configuration's windows head records, and the head of the table for every combination of the stylistic sets where there is one. There is none where a settled configuration's head is missing or not of the head file it stands beside, as after a table build that was stopped, where two heads differ, and where the stamp is that of sources without a name. A head that does not read is refused.
 pub fn tables_stamp(build: str) -> Option<str> needs { std.sys.Fs } fails { SweepError } {
     let found: Option<str> = .None
     let differ = false
-    for config in SETTLED_CONFIGS {
+    let tables: Vec<str> = SETTLED_CONFIGS.to_vec()
+    if leads_somewhere(path_in(build, windows_head_name(ams_kernel.EVERY_SET))) { tables.push(ams_kernel.EVERY_SET.clone()) }
+    for config in tables {
         let path = path_in(build, windows_head_name(config))
         if !leads_somewhere(path) { return .None }
         let head = read_windows_head(path)?
@@ -265,6 +267,8 @@ pub fn tables_stamp(build: str) -> Option<str> needs { std.sys.Fs } fails { Swee
 /// What the build found beside the units' own book.
 pub struct CorpusFinds {
     pub units: Vec<ReviewUnit>,
+    /// The combinations of the stylistic sets with no table of their own, none where they are not compared.
+    pub combinations: Vec<str>,
     /// How many glyphs differ, by what differs, and how many kern values moved, by how.
     pub glyphs: Map<str, u64>,
     pub kern: Map<str, u64>,
@@ -277,21 +281,35 @@ pub struct CorpusFinds {
     pub scan_ms: u64,
 }
 
-pub fn CorpusFinds.new() -> CorpusFinds { CorpusFinds { units: [], glyphs: Map.new(), kern: Map.new(), unshown: [], sets: [], texts: 0, scan_ms: 0 } }
+pub fn CorpusFinds.new() -> CorpusFinds { CorpusFinds { units: [], combinations: [], glyphs: Map.new(), kern: Map.new(), unshown: [], sets: [], texts: 0, scan_ms: 0 } }
 
 priv fn count_kind(mut counts: Map<str, u64>, kind: str) { counts.insert(kind.clone(), (counts.lookup(kind) ?? 0) + 1) }
 
 /// The next configuration's diff, where a refusal says what mends it.
 priv fn next_change(mut diff: TableDiff, snapshot: Snapshot, build: str) -> Option<TableChange> needs { std.sys.Host } fails { SweepError } { diff.next() catch { SweepError { message } => fail sweep_failure(remedied(message, .Some(snapshot.directory.clone()), build)) } }
 
-/// Adds the diff of every changed configuration to the finder, with the texts that the accept's sweep found under it.
-priv fn add_changes(request: CorpusRequest, snapshot: Snapshot, sweep: Option<SweepRecord>, spec: SpecView, mut finder: UnitFinder, mut book: ReviewBook, inventory: [KernText]) needs { std.sys.Host } fails { SweepError } {
-    let diff = TableDiff.new(snapshot.directory, snapshot.configs(), request.new, SETTLED_CONFIGS, request.spec)
+/// The texts that the accept's sweep found under a configuration.
+priv fn swept_texts(sweep: Option<SweepRecord>, mut book: ReviewBook, config: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if sweep is .Some(record) { for text in record.found_under(config) { out.push(book.texts.intern(record.text(text))) } }
+    out
+}
+
+/// Adds the diff of every changed configuration to the finder, with the texts that the accept's sweep found under it. The diff of the table for every combination of the stylistic sets comes last and is added where they are compared.
+priv fn add_changes(request: CorpusRequest, snapshot: Snapshot, sweep: Option<SweepRecord>, spec: SpecView, compared: ComparedSets, mut finder: UnitFinder, mut book: ReviewBook, inventory: [KernText]) needs { std.sys.Host } fails { SweepError } {
+    let diff = TableDiff.new(snapshot.directory, snapshot.configs(), request.new, diffed_configs(snapshot.configs(), request.new), request.spec)
     while next_change(mut diff, snapshot, request.new)? is .Some(change) {
         if change.state != .Changed { continue }
-        let extra: Vec<u32> = []
-        if sweep is .Some(record) { for text in record.found_under(change.config) { extra.push(book.texts.intern(record.text(text))) } }
-        finder.add(mut book, spec, inventory, change, extra)?
+        if change.config != ams_kernel.EVERY_SET {
+            let extra = swept_texts(sweep, mut book, change.config)
+            finder.add(mut book, spec, inventory, change, extra)?
+            continue
+        }
+        finder.rows.add_outcomes(mut book, change)
+        if compared.unchecked.is_some() { continue }
+        let extras: Vec<Vec<u32>> = []
+        for combination in compared.combinations { extras.push(swept_texts(sweep, mut book, combination.config)) }
+        finder.add_combined(mut book, spec, compared, change, extras)?
     }
 }
 
@@ -310,12 +328,16 @@ priv fn kern_rows(mut book: ReviewBook, path: str, snapshot: Snapshot, build: st
 /// Finds the units of a snapshot against a build, or answers none where a configuration changed and the request names no spec.
 priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<SweepRecord>, workers: u64) -> Option<(CorpusFinds, UnitWriter)> needs { std.sys.Host, std.tasks.Tasks, Harfbuzz } fails { SweepError } {
     let spec: Option<SpecView> = .None
+    let compared = ComparedSets.of([])
     if request.spec is .Some(path) {
         let text = read_text_input(path)?
         let parsed = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
-        spec = .Some(SpecView.of(parsed))
+        let view = SpecView.of(parsed)
+        compared = ComparedSets.between(snapshot.directory, snapshot.configs(), request.new, ams_kernel.Index.new(move parsed), view)?
+        spec = .Some(move view)
     } else {
-        let diff = TableDiff.new(snapshot.directory, snapshot.configs(), request.new, SETTLED_CONFIGS, .None)
+        compared.unchecked = combinations_unchecked(hold_combined(snapshot.configs(), request.new))
+        let diff = TableDiff.new(snapshot.directory, snapshot.configs(), request.new, diffed_configs(snapshot.configs(), request.new), .None)
         while next_change(mut diff, snapshot, request.new)? is .Some(change) { if change.state == .Unspelled || change.state == .Changed { return .None } }
     }
     let inventory_path = path_in(request.new, "kern-inventory.json")
@@ -331,9 +353,10 @@ priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<Swe
     let inventory = KernInventory.load(mut book, inventory_path)?
     let inventory_texts: Vec<KernText> = if inventory is .Some(held) { held.texts.clone() } else { [] }
     let found = CorpusFinds.new()
+    for combination in compared.combinations { found.combinations.push(combination.config.clone()) }
     let finder = UnitFinder.new()
     if spec is .Some(view) {
-        add_changes(request, snapshot, sweep, view, mut finder, mut book, inventory_texts)?
+        add_changes(request, snapshot, sweep, view, compared, mut finder, mut book, inventory_texts)?
         if !finder.is_empty() {
             let started = std.sys.Clock.now()
             finder.scan(mut book, view, fonts, request.context, workers)?
@@ -359,7 +382,9 @@ priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<Swe
         certificates.append_copy(finder.rows.outcomes)
         let set_ids: Vec<u32> = []
         for set in sets { set_ids.push(book.id(set)) }
-        let search = GlyphSearch.new(mut book, fonts, changes, set_ids, move certificates)?
+        let combinations: Vec<u32> = []
+        for config in found.combinations { combinations.push(book.id(config)) }
+        let search = GlyphSearch.new(mut book, fonts, changes, set_ids, combinations, move certificates)?
         let units = search.units(mut book, mut fonts, changes, inventory_texts)?
         already.renamed = book.without_renames(mut units)
         extra = units
@@ -382,13 +407,19 @@ priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<Swe
     let units: Vec<ReviewUnit> = if finder.is_empty() { [] } else { finder.fold(mut book, mut fonts)? }
     units.append_copy(extra)
     found.units = book.merge(units)
+    already.rows = finder.combined_rows()
+    let every = book.id(ams_kernel.EVERY_SET)
     for counts in finder.rows.counts {
         found.texts += counts.texts
+        // A row of the table for every combination counts where some combination reads it.
+        if counts.config == every { continue }
         for bucket in 0..5 { already.rows = already.rows || counts.settlement[bucket] > 0 || counts.joins[bucket] > 0 }
     }
     if move rest is .Some(held) {
         note_shown_glyphs(mut already, held.book.glyphs, book, mut fonts, found.units)?
-        found.unshown = held.lines(fonts, already, SETTLED_CONFIGS)?
+        if compared.unchecked is .Some(line) { found.unshown.push(line.clone()) }
+        if finder.unseen(book, found.units) is .Some(line) { found.unshown.push(line) }
+        for line in held.lines(fonts, already, SETTLED_CONFIGS)? { found.unshown.push(line.clone()) }
         for set in sets {
             let id = book.id(set)
             let used = false
@@ -396,7 +427,9 @@ priv fn find_units(request: CorpusRequest, snapshot: Snapshot, sweep: Option<Swe
             if used { found.sets.push((set.clone(), held.label(set).clone())) }
         }
     }
-    .Some((found, UnitWriter.new(move book, finder.into_rows(), move fonts, SETTLED_CONFIGS)))
+    let writer = UnitWriter.new(move book, finder.into_rows(), move fonts, SETTLED_CONFIGS)
+    writer.combinations = found.combinations.clone()
+    .Some((found, move writer))
 }
 
 /// Notes the glyphs that each unit shows: each one its members name, and under each of its configurations those of its text's runs together, with, for a set that settles nothing, the ones the text has without the set and the ones of its code points.
@@ -415,13 +448,19 @@ priv fn note_shown_glyphs(mut already: AlreadyShown, glyphs: GlyphRanks, book: R
         for config in book.lists.get(unit.configs) {
             let held: Vec<u32> = []
             note_runs(mut held, glyphs, mut fonts, text, book.name(config).to_owned(), kerning)?
-            if !holds_id(book.lists.get(book.settled), config) {
+            if !settles_every_part(book.name(config).to_owned()) {
                 note_runs(mut held, glyphs, mut fonts, text, "default", kerning)?
                 for side in 0..2 { for point in text { if mapped_glyph(characters[side].points, point) is .Some(name) { held.push(glyphs.of_symbol[name.id]) } } }
             }
             already.note(move held)
         }
     }
+}
+
+/// Whether every set that a configuration turns on is one that the build settles, as in a settled configuration and in a combination of them.
+priv fn settles_every_part(config: str) -> bool {
+    for part in config.split("+") { if !is_one_of(part, SETTLED_CONFIGS) { return false } }
+    true
 }
 
 priv fn note_runs(mut held: Vec<u32>, glyphs: GlyphRanks, mut fonts: InkFonts, text: [u32], config: str, kerning: bool) needs { Harfbuzz } fails { SweepError } {
@@ -439,7 +478,7 @@ priv fn build_corpus(request: CorpusRequest, life: Lifeline, workers: u64) -> Js
     let tables = tables_stamp(request.new) catch { SweepError { message } => fail sweep_failure(remedied(message, request.snapshot, request.new)) }
     let key: Option<SweepKey> = .None
     if snapshot is .Some(held) && tables is .Some(stamp) {
-        if !held.digest().is_empty() && !stamp.is_empty() { key = .Some(SweepKey { snapshot: held.digest(), tables: stamp.clone(), font: after_digest.clone(), context: request.context, method: request.accept_method.clone() }) }
+        if !held.digest().is_empty() && !stamp.is_empty() { key = .Some(SweepKey { snapshot: held.digest(), tables: stamp.clone(), font: after_digest.clone(), context: request.context, method: request.accept_method.clone(), combinations: hold_combined(held.configs(), request.new) == [true, true] }) }
     }
     let sweep = SweepRecord.applicable(request.sweep_record, key)?
     let inputs = CorpusInputs { before_font, before_digest, after_digest, tables, sweep, snapshot, workers }

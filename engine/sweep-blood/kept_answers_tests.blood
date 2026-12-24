@@ -204,3 +204,5 @@ test "each landing leaves the corpus and the store as they are kept" { provide {
 test "pins, texts, names and an inventory are checked as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("checks")? } }
 
 test "a corpus over glyphs of the shipped font, whose rules, marks and sets change, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-rules")? } }
+
+test "a change that only two stylistic sets on together show is swept, reviewed and accepted as it is kept, and a snapshot without their table says so" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("combinations")? } }

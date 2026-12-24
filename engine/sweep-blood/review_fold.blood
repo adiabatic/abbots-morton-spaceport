@@ -1,6 +1,8 @@
 // The review units of the changed table rows. Each changed configuration's diff is added ([`UnitFinder.add`]), which queues its part of the candidate scan: its changed letters with their spelling and the texts of their rules' certificates, the texts of the accept's sweep, and its changed join rows with their cells' spellings and the kerning inventory's shortest text that holds the pair. The scan ([`UnitFinder.scan`]) finds the cell changes the texts show and a text for each join row, and the fold ([`UnitFinder.fold`]) makes one unit of a change and the configurations that one text shows it under.
 //
-// The units come in this order: the cell changes by rune, old cell and new cell; the letters that no text settles differently; the letters whose rules credit other records alone; then the join rows by their cells and values, each with a unit of no text for the configurations no text was found for.
+// The diff of the table for every combination of the stylistic sets comes last ([`UnitFinder.add_combined`]) and queues a part for each combination that no table of its own settles, except one that it changes nothing for and no larger one either. The scan answers only what is a combination's own: a change that a text shows under it where no configuration beneath it shows the same at the same place. A unit is of every combination that shows the change at a place where it is some combination's own. The combinations make cell and join units alone, apart from those of the settled configurations, whose units are the same with that table and without it. What the table changed and no unit shows, [`UnitFinder.unseen`] says.
+//
+// The units come in this order: the cell changes by rune, old cell and new cell, the settled configurations' before the combinations'; the letters that no text settles differently; the letters whose rules credit other records alone; then the join rows by their cells and values, each with a unit of no text for the settled configurations no text was found for.
 namespace ams_sweep
 
 /// How many of a change's shortest texts the fold tries.
@@ -80,6 +82,8 @@ pub struct KernText {
 /// One configuration whose diff waits for the scan's answer.
 priv struct QueuedConfig {
     config: u32,
+    /// The table whose counts take the texts shaped for it.
+    counted: u32,
     letters: Vec<u32>,
     credited: Vec<u32>,
     /// The shortest new certificate of each credited letter, or [`NO_FOUND_TEXT`].
@@ -113,6 +117,12 @@ priv struct JoinFind {
     source: JoinSource,
 }
 
+/// A combination of the stylistic sets that no table of its own settles, and the configurations beneath it.
+priv struct CombinedConfig {
+    config: u32,
+    beneath: Vec<u32>,
+}
+
 /// The visible changes of the diffs added so far.
 pub struct UnitFinder {
     pub rows: ChangedRows,
@@ -123,6 +133,12 @@ pub struct UnitFinder {
     priv cell_finds: Vec<Vec<CellFind>>,
     priv cell_lefts: Vec<Vec<(u32, u32)>>,
     priv cell_at: Map<CellChange, u32>,
+    /// The same for the changes that are a combination's own, which are places of their own.
+    priv combined_cell_at: Map<CellChange, u32>,
+    /// The combinations in the order a unit lists them, the fewest sets first.
+    priv combinations: Vec<CombinedConfig>,
+    /// Each letter with a changed rule in the table for every combination that some combination reads and that is more than a change of credit, with its old and new cells where both sides hold the row, or 0 and 0.
+    priv combined_changes: Set<(u32, u32, u32)>,
     /// Each letter that no text of a configuration settles differently.
     priv quiet: Vec<(u32, QuietFind)>,
     /// Each letter whose rules credit other records alone under a configuration, with that and its text or 0.
@@ -137,7 +153,7 @@ priv const SCAN_FORM: JsonForm = JsonForm { ascii: false, lines: false, indent: 
 pub fn UnitFinder.new() -> UnitFinder {
     let requests = JsonPen.new(SCAN_FORM)
     requests.begin_list()
-    UnitFinder { rows: ChangedRows.new(), queued: [], requests, cell_finds: [], cell_lefts: [], cell_at: Map.new(), quiet: [], credited: [], join_at: Map.new(), join_finds: [] }
+    UnitFinder { rows: ChangedRows.new(), queued: [], requests, cell_finds: [], cell_lefts: [], cell_at: Map.new(), combined_cell_at: Map.new(), combinations: [], combined_changes: Set.new(), quiet: [], credited: [], join_at: Map.new(), join_finds: [] }
 }
 
 /// Whether the diff of any configuration was added.
@@ -201,44 +217,138 @@ pub fn UnitFinder.add(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, i
     }
     certificates.sort_unstable()
     certificates.dedup()
-    f.requests.begin_map()
-    f.requests.key("config")
-    f.requests.text(config)
-    f.requests.key("features")
-    f.requests.texts(features_for(config))
-    f.requests.key("letters")
-    f.requests.begin_list()
+    f.begin_config(config, [], [])
     let next: u64 = 0
     for at in 0..diff.letters.len() {
         let rune = book.name(diff.letters[at]).to_owned()
-        f.requests.begin_map()
-        f.requests.key("rune")
-        f.requests.text(rune)
-        f.requests.key("word")
-        write_scan_word(mut f.requests, config, spec.spelled(rune)?)?
-        f.requests.key("certificates")
+        write_scan_letter(mut f.requests, config, rune, spec.spelled(rune)?)?
         let texts: Vec<u32> = []
         while next < certificates.len() && certificates[next] >> 32 == at {
             texts.push((certificates[next] & 0xFFFF_FFFF).to_u32())
             next += 1
         }
         f.write_texts(book, config, move texts)?
-        f.requests.key("witnesses")
-        f.requests.begin_list()
-        f.requests.end_list()
-        f.requests.end_map()
+        write_no_witnesses(mut f.requests)
     }
     f.requests.end_list()
     f.requests.key("extra_texts")
-    let found: Vec<u32> = []
-    for text in extra { found.push(text) }
-    f.write_texts(book, config, move found)?
+    f.write_texts(book, config, extra.to_vec())?
+    let joins: Vec<u32> = Vec.with_capacity(diff.joins.len())
+    for join in diff.joins { joins.push(f.join_place(mut book, join)) }
+    f.write_joins(book, spec, config, diff.joins, inventory_pairs(book, inventory, diff), [])?
+    f.requests.end_map()
+    f.queued.push(QueuedConfig { config: diff.config, counted: diff.config, letters: diff.letters.clone(), credited: diff.credited.clone(), shortest: move shortest, joins: move joins })
+}
+
+/// Takes the diff of the table for every combination, after every settled configuration's, and queues each combination's part of the candidate scan. `extras` is the texts of the accept's sweep, by combination.
+pub fn UnitFinder.add_combined(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, compared: ComparedSets, change: TableChange, extras: [Vec<u32>]) fails { SweepError } {
+    let combinations = compared.combinations.view_of()
+    let rules = compared.changed_rules(change)?
+    // A row that many combinations read is noted once.
+    let noted: Vec<bool> = Vec.filled(change.settlement.len(), false)
+    for list in rules { for at in list { noted[at] = true } }
+    for at in 0..noted.len() {
+        if !noted[at] { continue }
+        let entry: view SettlementEntry = change.settlement[at]
+        let cells: (u32, u32) = (0, 0)
+        if entry.old is .Some(old) { if entry.new is .Some(new) { cells = (book.id(old.outcome), book.id(new.outcome)) } }
+        let _ = f.combined_changes.insert((book.id(base_label(entry.key.input)), cells.0, cells.1))
+    }
+    // A join row that a settled configuration's diff has too is looked for among the candidates alone.
+    let joins: Vec<JoinChange> = []
+    let known: Vec<bool> = []
+    let unsettled = false
+    for entry in change.joins {
+        let join = book.join_change(entry)
+        known.push(f.join_at.contains(join))
+        unsettled = unsettled || !known[known.len() - 1]
+        joins.push(join)
+    }
+    let letters: Vec<Vec<CombinedLetter>> = []
+    let wanted: Vec<bool> = []
+    for at in 0..combinations.len() {
+        letters.push(letters_under(spec, change, combinations[at], rules[at])?)
+        wanted.push(unsettled || !letters[at].is_empty() || !extras[at].is_empty())
+    }
+    let asked = with_smaller(combinations, wanted)
+    let runes: Set<str> = Set.new()
+    for at in asked { for letter in letters[at] { let _ = runes.insert(letter.rune.clone()) } }
+    f.rows.add_combined(mut book, change, combinations, asked, runes.len())?
+    let places: Vec<u32> = Vec.with_capacity(joins.len())
+    for join in joins { places.push(f.join_place(mut book, join)) }
+    let table = book.id(change.config)
+    for at in asked {
+        let combination: view Combination = combinations[at]
+        f.begin_config(combination.config, combination.groups, combination.beneath)
+        for letter in letters[at] {
+            write_scan_letter(mut f.requests, combination.config, letter.rune, letter.word)?
+            f.requests.begin_list()
+            for text in letter.certificates { write_scan_text(mut f.requests, combination.config, text)? }
+            f.requests.end_list()
+            write_no_witnesses(mut f.requests)
+        }
+        f.requests.end_list()
+        f.requests.key("extra_texts")
+        f.write_texts(book, combination.config, extras[at].clone())?
+        f.write_joins(book, spec, combination.config, joins, Map.new(), known)?
+        f.requests.end_map()
+        f.queued.push(QueuedConfig { config: book.id(combination.config), counted: table, letters: [], credited: [], shortest: [], joins: places.clone() })
+    }
+    for combination in combinations {
+        let beneath: Vec<u32> = []
+        for config in combination.beneath { beneath.push(book.id(config)) }
+        f.combinations.push(CombinedConfig { config: book.id(combination.config), beneath: move beneath })
+    }
+}
+
+/// Starts a configuration of the scan's request, up to the list of its letters.
+priv fn UnitFinder.begin_config(mut f: UnitFinder, config: str, groups: [Vec<u32>], beneath: [str]) {
+    f.requests.begin_map()
+    f.requests.key("config")
+    f.requests.text(config)
+    f.requests.key("features")
+    f.requests.texts(features_for(config))
+    f.requests.key("groups")
+    f.requests.begin_list()
+    for group in groups {
+        f.requests.begin_list()
+        for point in group { f.requests.count(point.to_u64()) }
+        f.requests.end_list()
+    }
+    f.requests.end_list()
+    f.requests.key("beneath")
+    f.requests.begin_list()
+    for smaller in beneath { f.requests.texts(features_for(smaller)) }
+    f.requests.end_list()
+    f.requests.key("letters")
+    f.requests.begin_list()
+}
+
+/// Starts a letter of the scan's request, up to the list of its certificates.
+priv fn write_scan_letter(mut pen: JsonPen, config: str, rune: str, word: [u32]) fails { SweepError } {
+    pen.begin_map()
+    pen.key("rune")
+    pen.text(rune)
+    pen.key("word")
+    write_scan_word(mut pen, config, word)?
+    pen.key("certificates")
+}
+
+/// Ends a letter of the scan's request, which has no witnesses here.
+priv fn write_no_witnesses(mut pen: JsonPen) {
+    pen.key("witnesses")
+    pen.begin_list()
+    pen.end_list()
+    pen.end_map()
+}
+
+/// Writes a configuration's join rows, each with the text of the kerning inventory in `held` that holds it. The cells of a row that `known` marks are not spelled, so no text is made for it.
+priv fn UnitFinder.write_joins(mut f: UnitFinder, book: ReviewBook, spec: SpecView, config: str, joins: [JoinChange], held: Map<(u32, u32), u32>, known: [bool]) fails { SweepError } {
     f.requests.key("joins")
     f.requests.begin_list()
-    let held = inventory_pairs(book, inventory, diff)
-    let joins: Vec<u32> = Vec.with_capacity(diff.joins.len())
-    for join in diff.joins {
-        joins.push(f.join_place(mut book, join))
+    for at in 0..joins.len() {
+        let join = joins[at]
+        let spelled = known.is_empty() || !known[at]
         f.requests.begin_map()
         for (key, cell) in [("left", join.left), ("right", join.right)] {
             f.requests.key(key)
@@ -250,7 +360,7 @@ pub fn UnitFinder.add(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, i
         f.requests.bool(join.new.junction != 0)
         for (key, cell) in [("left_word", join.left), ("right_word", join.right)] {
             f.requests.key(key)
-            write_scan_word(mut f.requests, config, spec.spelled(book.name(cell).to_owned())?)?
+            if spelled { write_scan_word(mut f.requests, config, spec.spelled(book.name(cell).to_owned())?)? } else { f.requests.null() }
         }
         f.requests.key("inventory")
         let text = held.lookup((join.left, join.right)) ?? NO_FOUND_TEXT
@@ -258,8 +368,6 @@ pub fn UnitFinder.add(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, i
         f.requests.end_map()
     }
     f.requests.end_list()
-    f.requests.end_map()
-    f.queued.push(QueuedConfig { config: diff.config, letters: diff.letters.clone(), credited: diff.credited.clone(), shortest: move shortest, joins: move joins })
 }
 
 /// Writes texts as a list of the scan's request, each once, the shortest first.
@@ -288,20 +396,29 @@ priv fn UnitFinder.join_place(mut f: UnitFinder, mut book: ReviewBook, join: Joi
 
 /// Scans every configuration added, on at most `workers` threads, and takes in the answers.
 pub fn UnitFinder.scan(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, fonts: InkFonts, context: u64, workers: u64) needs { Harfbuzz, std.tasks.Tasks } fails { SweepError } {
+    if f.queued.is_empty() { return }
     let request = f.scan_request(spec, fonts, context)?
     let answers = scan_answers(move request, fonts.path(0).to_owned(), fonts.path(1).to_owned(), std.num.max(workers, 1))?
+    f.take_answers(mut book, spec, answers)?
+}
+
+/// Takes in the scan's answers, one for each configuration added.
+pub fn UnitFinder.take_answers(mut f: UnitFinder, mut book: ReviewBook, spec: SpecView, answers: [ConfigAnswer]) fails { SweepError } {
     let queued = std.mem.take(mut f.queued)
     for at in 0..queued.len() {
         let answer: view ConfigAnswer = answers[at]
         let item: view QueuedConfig = queued[at]
         if answer.config != book.name(item.config) || answer.joins.len() != item.joins.len() { fail sweep_failure("the candidate scan answered ${answer.config} for ${book.name(item.config)}") }
-        f.take_cells(mut book, item.config, answer)
-        f.take_letters(mut book, spec, item, answer)?
+        f.take_cells(mut book, item, answer)
+        if item.config == item.counted { f.take_letters(mut book, spec, item, answer)? }
+        let combined = item.config != item.counted
         for row in 0..item.joins.len() {
             let found: view JoinAnswer = answer.joins[row]
+            // A mixed window can give a row that no text shows, so a combination without one says nothing.
+            if combined && found.text.is_none() { continue }
             f.join_finds[item.joins[row]].push(JoinFind { config: item.config, text: book.optional_text(found.text), source: found.source })
         }
-        f.rows.counts[at].texts += answer.texts
+        for counts in 0..f.rows.counts.len() { if f.rows.counts[counts].config == item.counted { f.rows.counts[counts].texts += answer.texts } }
     }
 }
 
@@ -340,13 +457,14 @@ priv fn UnitFinder.scan_request(mut f: UnitFinder, spec: SpecView, fonts: InkFon
 /// The id of a text the scan found, or 0 for none.
 priv fn ReviewBook.optional_text(mut b: ReviewBook, text: Option<Vec<u32>>) -> u32 { if text is .Some(points) { b.texts.intern(points) } else { 0 } }
 
-priv fn UnitFinder.take_cells(mut f: UnitFinder, mut book: ReviewBook, config: u32, answer: ConfigAnswer) {
+priv fn UnitFinder.take_cells(mut f: UnitFinder, mut book: ReviewBook, item: QueuedConfig, answer: ConfigAnswer) {
+    let combined = item.config != item.counted
     for cell in answer.substitutions {
         let change = CellChange { rune: book.id(cell.rune), old: book.id(cell.old), new: book.id(cell.new) }
-        let known = f.cell_at.lookup(change)
+        let known = if combined { f.combined_cell_at.lookup(change) } else { f.cell_at.lookup(change) }
         let at = known ?? book.cells.len().to_u32()
         if known.is_none() {
-            f.cell_at.insert(change, at)
+            if combined { f.combined_cell_at.insert(change, at) } else { f.cell_at.insert(change, at) }
             book.cells.push(change)
             f.cell_finds.push([])
             f.cell_lefts.push([])
@@ -354,7 +472,7 @@ priv fn UnitFinder.take_cells(mut f: UnitFinder, mut book: ReviewBook, config: u
         for (before, after) in cell.lefts { f.cell_lefts[at].push((book.id(before), book.id(after))) }
         let texts: Vec<u32> = Vec.with_capacity(cell.texts.len())
         for text in cell.texts { texts.push(book.texts.intern(text)) }
-        f.cell_finds[at].push(CellFind { config, texts: move texts })
+        f.cell_finds[at].push(CellFind { config: item.config, texts: move texts })
     }
 }
 
@@ -374,14 +492,49 @@ priv fn UnitFinder.take_letters(mut f: UnitFinder, mut book: ReviewBook, spec: S
     }
 }
 
-/// Every glyph that a cell change or a join row names, on either side.
+/// Whether the table for every combination changed in a rule that some combination reads, in more than its credits and the names it has for its letters.
+pub fn UnitFinder.combined_rows(f: UnitFinder) -> bool { !f.combined_changes.is_empty() }
+
+/// The line that names the letters whose changed rules in the table for every combination no unit shows, or none where the units show them all. A rule that both sides hold is shown by a unit of its cell change, and a rule that one side holds by any unit that names the letter.
+pub fn UnitFinder.unseen(f: UnitFinder, book: ReviewBook, units: [ReviewUnit]) -> Option<str> {
+    let letters: Set<str> = Set.new()
+    let cells: Set<(u32, u32)> = Set.new()
+    for unit in units {
+        for at in 0..unit.part_count() {
+            match book.part(unit, at).subject {
+                .Cell { at: cell } => {
+                    let change = book.cells[cell]
+                    let _ = cells.insert((change.old, change.new))
+                    for name in [change.old, change.new] { let _ = letters.insert(base_label(book.name(name)).to_owned()) }
+                }
+                .Join { at: join } => { for name in [book.joins[join].left, book.joins[join].right] { let _ = letters.insert(base_label(book.name(name)).to_owned()) } }
+                .Letter { rune } => { let _ = letters.insert(book.name(rune).to_owned()) }
+                _ => {}
+            }
+        }
+    }
+    let unseen: Vec<str> = []
+    for (rune, old, new) in f.combined_changes.items_view() {
+        let name = book.name(rune).to_owned()
+        if if old == 0 { letters.contains(name) } else { cells.contains((old, new)) } { continue }
+        unseen.push(name)
+    }
+    if unseen.is_empty() { return .None }
+    unseen.sort()
+    unseen.dedup()
+    .Some("the rules for two or more stylistic sets on together changed for ${std.text.join(unseen, ", ")}, and no text of this corpus shows it; `make review-accept` looks for a longer text that does")
+}
+
+/// Every glyph that a cell change or a join row names, on either side. A join row of the table for every combination that no text shows makes no unit, so its glyphs are not among them.
 pub fn UnitFinder.named(f: UnitFinder, book: ReviewBook) -> Set<u32> {
     let out: Set<u32> = Set.new()
     for cell in book.cells {
         let _ = out.insert(cell.old)
         let _ = out.insert(cell.new)
     }
-    for join in book.joins {
+    for at in 0..book.joins.len() {
+        if f.join_finds[at].is_empty() { continue }
+        let join = book.joins[at]
         let _ = out.insert(join.left)
         let _ = out.insert(join.right)
     }
@@ -451,9 +604,12 @@ pub fn same_glyphs(before: [InkGlyph], after: [InkGlyph]) -> bool {
 
 /// The first substitution of a text that shows a cell change.
 pub fn ReviewBook.shown_cell(b: ReviewBook, cell: CellChange, length: u64, before: [InkGlyph], after: [InkGlyph], start: u32) -> Option<ShownSubstitution> {
-    for found in shown_substitutions(length, before, after, start) { if found.old == cell.old && found.new == cell.new && base_label(b.name(found.ruled)) == b.name(cell.rune) { return .Some(found) } }
+    for found in shown_substitutions(length, before, after, start) { if b.is_shown_by(cell, found) { return .Some(found) } }
     .None
 }
+
+/// Whether a substitution is a cell change.
+priv fn ReviewBook.is_shown_by(b: ReviewBook, cell: CellChange, found: ShownSubstitution) -> bool { found.old == cell.old && found.new == cell.new && base_label(b.name(found.ruled)) == b.name(cell.rune) }
 
 /// Whether a run holds a pair of neighbors.
 priv fn run_holds_pair(run: [InkGlyph], left: u32, right: u32) -> bool {
@@ -483,8 +639,8 @@ priv struct Folded {
     configs: Vec<u32>,
 }
 
-/// Folds one change's texts across configurations. Until every configuration is covered, it takes, of the first [`FOLD_CANDIDATES`] texts that the rest found, the one that shows the change under the most of them, the first on a tie. A configuration whose own texts do not have the text is asked whether the text's runs show the change.
-priv fn ReviewBook.cover(b: ReviewBook, mut fonts: InkFonts, subject: Subject, finds: [CellFind]) -> Vec<Folded> needs { Harfbuzz } fails { SweepError } {
+/// Folds one change's texts across configurations. With `combinations`, the finds are theirs, and a text shows the change under one where it is that combination's own. Until every configuration is covered, it takes, of the first [`FOLD_CANDIDATES`] texts that the rest found, the one that shows the change under the most of them, the first on a tie. A configuration whose own texts do not have the text is asked whether the text's runs show the change.
+priv fn ReviewBook.cover(b: ReviewBook, mut fonts: InkFonts, subject: Subject, finds: [CellFind], combinations: [CombinedConfig]) -> Vec<Folded> needs { Harfbuzz } fails { SweepError } {
     let out: Vec<Folded> = []
     let done: Vec<bool> = Vec.filled(finds.len(), false)
     let left = finds.len()
@@ -496,7 +652,7 @@ priv fn ReviewBook.cover(b: ReviewBook, mut fonts: InkFonts, subject: Subject, f
         let best_places: Vec<u64> = []
         for text in candidates[0..std.num.min(candidates.len(), FOLD_CANDIDATES)] {
             let places: Vec<u64> = []
-            for at in 0..finds.len() { if !done[at] && (finds[at].texts.contains(text) || b.shows(mut fonts, subject, text, finds[at].config)?) { places.push(at) } }
+            for at in 0..finds.len() { if !done[at] && (finds[at].texts.contains(text) || b.shown_there(mut fonts, subject, text, finds[at].config, combinations)?) { places.push(at) } }
             if places.len() > best_places.len() {
                 best.text = text
                 best_places = move places
@@ -511,6 +667,85 @@ priv fn ReviewBook.cover(b: ReviewBook, mut fonts: InkFonts, subject: Subject, f
         out.push(move best)
     }
     out
+}
+
+/// Whether a text shows a change under a configuration, or, with `combinations`, as that combination's own.
+priv fn ReviewBook.shown_there(b: ReviewBook, mut fonts: InkFonts, subject: Subject, text: u32, config: u32, combinations: [CombinedConfig]) -> bool needs { Harfbuzz } fails { SweepError } { if combinations.is_empty() { b.shows(mut fonts, subject, text, config)? } else { !b.own_places(mut fonts, combinations, subject, text, config)?.is_empty() } }
+
+/// The places of a text where a configuration shows a cell change or a join row, ascending: each the code point of the changed cluster, or of the pair's left glyph in every run that has to hold the pair.
+priv fn ReviewBook.places(b: ReviewBook, mut fonts: InkFonts, subject: Subject, text: u32, config: u32) -> Vec<u32> needs { Harfbuzz } fails { SweepError } {
+    let points = b.texts.get(text)
+    let pair = fonts.runs(points, b.name(config).to_owned(), false)?
+    let before = fonts.run(pair, 0)
+    let after = fonts.run(pair, 1)
+    let out: Vec<u32> = []
+    match subject {
+        .Cell { at } => { for found in shown_substitutions(points.len(), before, after, 0) { if b.is_shown_by(b.cells[at], found) { out.push(found.position) } } }
+        .Join { at } => {
+            let join = b.joins[at]
+            out = pair_places(if join.new.junction == 0 { before } else { after }, join.left, join.right)
+            if join.old.junction != 0 && join.new.junction != 0 {
+                let other = pair_places(before, join.left, join.right)
+                out.retain() { place => other.contains(place) }
+            }
+        }
+        _ => {}
+    }
+    out.sort_unstable()
+    out.dedup()
+    out
+}
+
+/// Where a run has a pair of neighbors, each the code point of its left glyph's cluster.
+priv fn pair_places(run: [InkGlyph], left: u32, right: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for at in 1..run.len() { if run[at - 1].name.id == left && run[at].name.id == right { out.push(run[at - 1].cluster) } }
+    out
+}
+
+/// The places where a text shows a change under a combination and no configuration beneath it does.
+priv fn ReviewBook.own_places(b: ReviewBook, mut fonts: InkFonts, combinations: [CombinedConfig], subject: Subject, text: u32, config: u32) -> Vec<u32> needs { Harfbuzz } fails { SweepError } {
+    let own = b.places(mut fonts, subject, text, config)?
+    for combination in combinations {
+        if combination.config != config { continue }
+        for smaller in combination.beneath {
+            if own.is_empty() { break }
+            let shown = b.places(mut fonts, subject, text, smaller)?
+            own.retain() { place => !shown.contains(place) }
+        }
+    }
+    own
+}
+
+/// A text of a change that is a combination's own: the configurations its unit is of, and the first place where it is some combination's own.
+priv struct CombinedFold {
+    text: u32,
+    configs: Vec<u32>,
+    place: u32,
+}
+
+/// Folds one change's texts across the combinations that found them. Each text's unit is of every combination that shows the change where it is a covered combination's own.
+priv fn UnitFinder.fold_combined(f: UnitFinder, book: ReviewBook, mut fonts: InkFonts, subject: Subject, finds: [CellFind]) -> Vec<CombinedFold> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<CombinedFold> = []
+    for found in book.cover(mut fonts, subject, finds, f.combinations)? {
+        let own: Vec<u32> = []
+        for config in found.configs { own.append_copy(book.own_places(mut fonts, f.combinations, subject, found.text, config)?) }
+        if own.is_empty() { fail sweep_failure("a combination's text does not show its change") }
+        own.sort_unstable()
+        let configs: Vec<u32> = []
+        for combination in f.combinations {
+            let shown = share_a_place(book.places(mut fonts, subject, found.text, combination.config)?, own)
+            if shown { configs.push(combination.config) }
+        }
+        out.push(CombinedFold { text: found.text, configs: move configs, place: own[0] })
+    }
+    out
+}
+
+/// Whether two lists have a member in common.
+priv fn share_a_place(left: [u32], right: [u32]) -> bool {
+    for one in left { if holds_id(right, one) { return true } }
+    false
 }
 
 /// The list of some configurations in the order a unit lists them: the settled ones in theirs, then any other by name.
@@ -551,10 +786,13 @@ priv fn UnitFinder.fold_cells(mut f: UnitFinder, mut book: ReviewBook, mut fonts
         }
         book.lefts.push(book.lists.intern(pairs))
     }
+    let is_combined: Vec<u8> = Vec.filled(book.cells.len(), 0)
+    for at in f.combined_cell_at.values() { is_combined[at] = 1 }
     order.sort_by() { left, right =>
         let one = book.cells[left]
         let other = book.cells[right]
-        let order = book.compare_names(one.rune, other.rune)
+        let order = is_combined[left].cmp(is_combined[right])
+        if order == .Equal { order = book.compare_names(one.rune, other.rune) }
         if order == .Equal { order = book.compare_names(one.old, other.old) }
         if order == .Equal { book.compare_names(one.new, other.new) } else { order }
     }
@@ -562,7 +800,16 @@ priv fn UnitFinder.fold_cells(mut f: UnitFinder, mut book: ReviewBook, mut fonts
     for at in order {
         let cell = book.cells[at]
         let runes: [u32; 2] = [book.id(base_label(book.name(cell.old).to_owned())), book.id(base_label(book.name(cell.new).to_owned()))]
-        for found in book.cover(mut fonts, .Cell { at }, f.cell_finds[at])? {
+        if is_combined[at] == 1 {
+            for found in f.fold_combined(book, mut fonts, .Cell { at }, f.cell_finds[at])? {
+                let kinds = f.rows.kinds(mut book, runes, found.configs)
+                let unit = book.unit(.Settlement, .Cell { at }, book.lists.intern(found.configs), found.text, kinds, "the shortest candidate text that shows it")
+                for config in found.configs { if unit.left == 0 { unit.left = book.left_of(mut fonts, cell, found, config, start)? } }
+                out.push(unit)
+            }
+            continue
+        }
+        for found in book.cover(mut fonts, .Cell { at }, f.cell_finds[at], [])? {
             let configs = book.ordered_configs(found.configs)
             let first = book.lists.get(configs)[0]
             let points = book.texts.get(found.text)
@@ -576,6 +823,14 @@ priv fn UnitFinder.fold_cells(mut f: UnitFinder, mut book: ReviewBook, mut fonts
             out.push(unit)
         }
     }
+}
+
+/// The glyph before a cell change where a combination's text has it, or 0 where a configuration does not show it there.
+priv fn ReviewBook.left_of(b: ReviewBook, mut fonts: InkFonts, cell: CellChange, found: CombinedFold, config: u32, start: u32) -> u32 needs { Harfbuzz } fails { SweepError } {
+    let points = b.texts.get(found.text)
+    let pair = fonts.runs(points, b.name(config).to_owned(), false)?
+    for shown in shown_substitutions(points.len(), fonts.run(pair, 0), fonts.run(pair, 1), start) { if shown.position == found.place && b.is_shown_by(cell, shown) { return shown.left_after } }
+    0
 }
 
 /// Gives up the finder for the rows it kept.
@@ -642,6 +897,12 @@ priv fn UnitFinder.fold_credited(mut f: UnitFinder, mut book: ReviewBook, mut ou
     }
 }
 
+/// Whether a configuration is a combination of the stylistic sets with no table of its own.
+priv fn UnitFinder.is_combination(f: UnitFinder, config: u32) -> bool {
+    for combination in f.combinations { if combination.config == config { return true } }
+    false
+}
+
 /// Where a join row's text came from, as the corpus says it.
 priv fn join_source_text(source: JoinSource) -> str {
     match source {
@@ -656,6 +917,7 @@ priv fn UnitFinder.fold_joins(mut f: UnitFinder, mut book: ReviewBook, mut fonts
     // Each row with the `repr` of its old and new values.
     let order: Vec<(u32, str, str)> = []
     for at in 0..book.joins.len() {
+        if f.join_finds[at].is_empty() { continue }
         let old = Py.new()
         let new = Py.new()
         book.push_join_value(mut old, book.joins[at].old)
@@ -673,14 +935,25 @@ priv fn UnitFinder.fold_joins(mut f: UnitFinder, mut book: ReviewBook, mut fonts
     for (at, _, _) in order {
         let finds: Vec<CellFind> = []
         let missing: Vec<u32> = []
-        for find in f.join_finds[at] { if find.text == 0 { missing.push(find.config) } else { finds.push(CellFind { config: find.config, texts: [find.text] }) } }
+        let combined: Vec<CellFind> = []
+        for find in f.join_finds[at] {
+            if find.text == 0 {
+                missing.push(find.config)
+            } else if f.is_combination(find.config) {
+                combined.push(CellFind { config: find.config, texts: [find.text] })
+            } else {
+                finds.push(CellFind { config: find.config, texts: [find.text] })
+            }
+        }
         let kinds = book.name_list([book.joins[at].bucket()])
-        for found in book.cover(mut fonts, .Join { at }, finds)? {
+        let folded: Vec<(u32, u32)> = []
+        for found in book.cover(mut fonts, .Join { at }, finds, [])? { folded.push((found.text, book.ordered_configs(found.configs))) }
+        for found in f.fold_combined(book, mut fonts, .Join { at }, combined)? { folded.push((found.text, book.lists.intern(found.configs))) }
+        for (text, configs) in folded {
             // The last configuration that found the text says where from.
             let source: JoinSource = .Candidate
-            for find in f.join_finds[at] { if find.text == found.text { source = find.source } }
-            let configs = book.ordered_configs(found.configs)
-            out.push(book.unit(.Join, .Join { at }, configs, found.text, kinds, join_source_text(source)))
+            for find in f.join_finds[at] { if find.text == text { source = find.source } }
+            out.push(book.unit(.Join, .Join { at }, configs, text, kinds, join_source_text(source)))
         }
         if missing.is_empty() { continue }
         let configs = book.ordered_configs(missing)

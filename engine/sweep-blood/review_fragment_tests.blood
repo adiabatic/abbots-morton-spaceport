@@ -19,6 +19,18 @@ test "a badge names the smallest conjunction that selects the configurations" {
     assert badge_words(["default", "ss03"]) == "gate: only when ss04 is off and ss05 is off and ss07 is off"
 }
 
+test "a badge over the combinations names every set it needs" {
+    let sets: [str; 4] = ["ss03", "ss04", "ss05", "ss07"]
+    let universe: Vec<str> = []
+    for on in 0u64..16 {
+        let tags: Vec<str> = []
+        for at in 0..4 { if on >> at & 1 == 1 { tags.push(sets[at].clone()) } }
+        universe.push(if tags.is_empty() { "default" } else { std.text.join(tags, "+") })
+    }
+    assert config_badge(["ss03+ss04+ss05+ss07"], universe).note == .Some("only when ss03 is on and ss04 is on and ss05 is on and ss07 is on")
+    assert config_badge(["ss03+ss07", "ss03+ss04+ss07", "ss03+ss05+ss07", "ss03+ss04+ss05+ss07"], universe).note == .Some("only when ss03 is on and ss07 is on")
+}
+
 test "a badge lists the configurations that no small conjunction selects" {
     assert badge_words(["ss04", "ss07"]) == "only under: ss04, ss07"
     assert badge_words(["ss10"]) == "only under: ss10"
@@ -94,4 +106,18 @@ test "an identity with no text holds its glyphs' facts" {
 
 test "subsets come in the order of `itertools.combinations`" {
     assert subsets(4, 2) == [0b0011, 0b0101, 0b1001, 0b0110, 0b1010, 0b1100] && subsets(3, 0) == [0] && subsets(2, 3).is_empty()
+}
+
+test "only a unit under a combination has its badge over the combinations" {
+    provide { std.sys.Host, Harfbuzz } {
+        let w = test_writer()?
+        w.combinations = ["ss03+ss04", "ss04+ss05", "ss03+ss04+ss05"]
+        let whole = SETTLED_CONFIGS.to_vec()
+        for name in w.combinations { whole.push(name.clone()) }
+        let both: [str; 2] = ["ss04", "ss03+ss04"]
+        assert w.badge_over(both) == config_badge(both, whole) && w.badge_over(both) != config_badge(both, SETTLED_CONFIGS)
+        assert w.badge_over(["ss04"]) == config_badge(["ss04"], SETTLED_CONFIGS) && w.badge_over(["ss04"]) != config_badge(["ss04"], whole)
+        let UnitWriter { fonts, .. } = move w
+        fonts.close()
+    }
 }

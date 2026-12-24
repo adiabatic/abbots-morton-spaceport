@@ -8,7 +8,7 @@ priv fn font_data_refused(text: str) -> str {
 }
 
 /// A file that holds the metadata every font needs, with lines after it.
-priv fn font_data_metadata_text(version: str, tail: str) -> str { "metadata:\n  font_name: F\n  version: $version\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n$tail" }
+priv fn font_data_metadata_text(version: str, tail: str) -> str { "metadata:\n  font_name: F\n  version: $version\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n  strikeout_position: 200\n  strikeout_thickness: 50\n  underline_position: -100\n  underline_thickness: 50\n$tail" }
 
 test "a glyph name resolves to the code point it stands for" {
     let names = parse_glyph_names("space: 0x0020\nqsPea: 0xE650\nubreve: 0x16D\n")?
@@ -91,7 +91,29 @@ test "metadata names its copyright year exactly when the copyright holds the mar
     assert font_data_refused(font_data_metadata_text("2.000", "  copyright: Someone\n  copyright_year: 2026\n")).contains("for no `© `")
 }
 
+/// The message metadata of every needed field is refused with when one line of it is another, or nothing.
+priv fn font_data_line_refused(line: str, other: str) -> str {
+    let whole = font_data_metadata_text("2.000", "")
+    assert whole.contains(line)
+    font_data_refused(whole.replace(line, other))
+}
+
+test "a line is at least one unit thick, and lies above or below the baseline" {
+    assert font_data_line_refused("strikeout_thickness: 50", "strikeout_thickness: 0") == "11: `metadata.strikeout_thickness` is 0, and a line is at least one unit thick"
+    assert font_data_line_refused("underline_thickness: 50", "underline_thickness: -50") == "13: `metadata.underline_thickness` is -50, and a line is at least one unit thick"
+    for (line, other) in [("strikeout_thickness: 50", "strikeout_thickness: 1"), ("underline_thickness: 50", "underline_thickness: 1"), ("strikeout_position: 200", "strikeout_position: -1"), ("underline_position: -100", "underline_position: 0")] { assert font_data_line_refused(line, other) == "" }
+    assert font_data_line_refused("strikeout_position: 200", "strikeout_position: 1.5") == "10: `metadata.strikeout_position` is a float, not an integer"
+    assert font_data_line_refused("underline_position: -100", "underline_position: low") == "12: `metadata.underline_position` is a string, not an integer"
+}
+
+test "the strikeout and the underline are read into their own fields" {
+    let file = parse_glyph_file(font_data_metadata_text("2.000", "").replace("strikeout_thickness: 50", "strikeout_thickness: 45"), 0)?
+    let .Some(metadata) = file.metadata else { assert false }
+    assert metadata.strikeout_position == 200 && metadata.strikeout_thickness == 45 && metadata.underline_position == -100 && metadata.underline_thickness == 50
+}
+
 test "metadata lacks no field and holds none out of range" {
+    for field in ["strikeout_position: 200", "strikeout_thickness: 50", "underline_position: -100", "underline_thickness: 50"] { assert font_data_line_refused("  $field\n", "") == "2: `metadata` has no `${field[0..field.find(":") ?? 0]}`" }
     assert font_data_refused("metadata:\n  font_name: F\n") == "2: `metadata` has no `version`"
     assert font_data_refused("metadata:\n  units_per_em: 15\n") == "2: `metadata.units_per_em` is 15, and a font has 16 to 16,384 units per em"
     assert font_data_refused("metadata:\n  pixel_size: 0\n") == "2: `metadata.pixel_size` is 0, and a pixel is at least one unit wide"

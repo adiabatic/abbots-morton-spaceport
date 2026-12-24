@@ -23,11 +23,13 @@ pub struct UnitWriter {
     pub fonts: InkFonts,
     /// The configurations of the corpus.
     pub universe: Vec<str>,
+    /// The combinations of the stylistic sets that a unit can be under beside those.
+    pub combinations: Vec<str>,
     /// The badge of each list of configurations seen.
     priv badges: Map<u32, ConfigBadge>,
 }
 
-pub fn UnitWriter.new(move book: ReviewBook, move rows: ChangedRows, move fonts: InkFonts, universe: [str]) -> UnitWriter { UnitWriter { book, rows, fonts, universe: universe.to_vec(), badges: Map.new() } }
+pub fn UnitWriter.new(move book: ReviewBook, move rows: ChangedRows, move fonts: InkFonts, universe: [str]) -> UnitWriter { UnitWriter { book, rows, fonts, universe: universe.to_vec(), combinations: [], badges: Map.new() } }
 
 /// Whether two runs draw the same glyphs at the same places.
 priv fn same_drawing(left: [InkGlyph], right: [InkGlyph]) -> bool {
@@ -468,12 +470,19 @@ priv fn UnitWriter.add_pair(w: UnitWriter, mut doc: JsonDoc, length: u64, runs: 
     doc.end_map()
 }
 
+/// The badge of a unit under some configurations: over the combinations of the stylistic sets too where one of them is a combination, and otherwise the badge it would have without them.
+pub fn UnitWriter.badge_over(w: UnitWriter, configs: [str]) -> ConfigBadge {
+    let universe = w.universe.clone()
+    for config in configs { if universe.len() == w.universe.len() && is_one_of(config, w.combinations) { for name in w.combinations { universe.push(name.clone()) } } }
+    config_badge(configs, universe)
+}
+
 /// Puts a unit's fragment in `doc`, in place of what it holds.
 pub fn UnitWriter.write(mut w: UnitWriter, unit: ReviewUnit, mut doc: JsonDoc) needs { Harfbuzz } fails { SweepError } {
     doc.clear()
     let configs = w.book.names_of(unit.configs)
     let kerning = w.book.is_kerned(unit)
-    if !w.badges.contains(unit.configs) { w.badges.insert(unit.configs, config_badge(configs, w.universe)) }
+    if !w.badges.contains(unit.configs) { w.badges.insert(unit.configs, w.badge_over(configs)) }
     let runs: Vec<RunPair> = []
     let shown = UnitLook { ink_identical: false, picture_identical: false, cluster: .None, pictures: [], groups: [configs.clone()], pair: .None, positions: [] }
     if unit.text != 0 {

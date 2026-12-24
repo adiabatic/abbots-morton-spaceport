@@ -4,7 +4,7 @@
 //
 // - `OS/2` is version 4 with `fsSelection` bit 7 (`USE_TYPO_METRICS`) set, the owner's choice: the typographic, `hhea` and Windows metrics are equal in every font, so line spacing does not depend on the bit. Bold keeps weight 400 and width 5. The range bits are those of the blocks that hold a code point the cmap maps, and bit 57 for one past U+FFFF.
 // - `name` has one Windows record for each name and one Macintosh record for each name Mac Roman can encode. A name Mac Roman cannot encode has its Windows record alone, and the font has no `ltag` table.
-// - `post` gives an underline a pixel thick whose top is two pixels below the baseline, so the line fills the third row of pixels below the baseline, level with the feet of the Deep letters, and its bottom is at the font's descender, which Windows clips below.
+// - `OS/2` takes the strikeout line and `post` the underline from the metadata, each the y of the line's top and its thickness.
 // - `cmap` has format 4 at (0, 3) and (3, 1), format 12 at (0, 4) and (3, 10) when a code point is past U+FFFF, and format 14 at (0, 5) when there is a variation sequence, each selector's sequences non-default. Records that hold the same subtable share it.
 // - `gasp` has one range to 65535 ppem that grid-fits and does not smooth.
 namespace ams_build
@@ -339,9 +339,8 @@ priv fn tables_post(variant: Variant, metadata: Metadata) -> FontTable fails { B
     let out = std.bytes.Bytes.new()
     out.push_u32_be(0x00030000)
     out.push_u32_be(0)
-    // A pixel too large to double is too large for the field, and is told as Rust's saturating product.
-    tables_push_signed(mut out, if metadata.pixel_size > std.i64.MAX / 2 { std.i64.MIN } else { metadata.pixel_size * -2 }, "the underline's position")?
-    tables_push_signed(mut out, metadata.pixel_size, "the underline's thickness")?
+    tables_push_signed(mut out, metadata.underline_position, "the underline's position")?
+    tables_push_signed(mut out, metadata.underline_thickness, "the underline's thickness")?
     out.push_u32_be(if variant == .Mono { 1 } else { 0 })
     for _ in 0..4 { out.push_u32_be(0) }
     tables_finished_table("post", move out)
@@ -399,9 +398,12 @@ priv fn tables_os2(bold: bool, font: Assembled, max_context: u16) -> FontTable f
     tables_push_signed(mut out, tables_average_width(font.glyphs), "the average width")?
     tables_push_field(mut out, 400)
     tables_push_field(mut out, 5)
-    // The embedding type, the subscript, superscript and strikeout fields, and the family class; then the PANOSE bytes.
-    for _ in 0..12 { tables_push_field(mut out, 0) }
-    for _ in 0..5 { tables_push_field(mut out, 0) }
+    // The embedding type, and the subscript and superscript fields.
+    for _ in 0..9 { tables_push_field(mut out, 0) }
+    tables_push_signed(mut out, metadata.strikeout_thickness, "the strikeout's thickness")?
+    tables_push_signed(mut out, metadata.strikeout_position, "the strikeout's position")?
+    // The family class and the PANOSE bytes.
+    for _ in 0..6 { tables_push_field(mut out, 0) }
     for word in tables_unicode_ranges(font.cmap) { out.push_u32_be(word) }
     out.push_str("????")
     tables_push_field(mut out, if bold { 0x20 | 0x80 } else { 0x40 | 0x80 })

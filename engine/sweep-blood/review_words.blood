@@ -333,6 +333,7 @@ priv fn row_lines(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit, runes: [u3
     for rune in runes {
         let .Some(at) = rows.span(config, rune) else { continue }
         for place in rows.spans[at].from..rows.spans[at].end {
+            if !rows.belongs(b, place, config) { continue }
             // Taken out and put back, so that what the test keeps of a slot stays.
             if std.mem.take(mut cell) is .Some(wanted) {
                 let fits = wanted.takes(b, rows.rows[place])
@@ -358,7 +359,7 @@ priv fn ReviewBook.push_changed_rows(b: ReviewBook, rows: ChangedRows, mut out: 
     // The distinct lines, how many each is, and the configurations with them.
     let listed: Vec<(str, u64, str)> = []
     for config in b.lists.get(unit.configs) {
-        let any = unit.kind == .Join
+        let any = unit.kind == .Join && !holds_id(rows.unasked, config)
         for rune in runes { any = any || rows.span(config, rune).is_some() }
         if !any { continue }
         let (lines, count) = row_lines(b, rows, unit, runes, config, mut cell)
@@ -482,6 +483,7 @@ pub fn ReviewBook.provenance(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit)
             for rune in b.runes_of(part) {
                 let .Some(span) = rows.span(config, rune) else { continue }
                 for place in rows.spans[span].from..rows.spans[span].end {
+                    if !rows.belongs(b, place, config) { continue }
                     for value in [rows.rows[place].old, rows.rows[place].new] {
                         if value.outcome == 0 { continue }
                         if wanted is .Some(cell) { if value.outcome != cell.old && value.outcome != cell.new { continue } }

@@ -1,0 +1,204 @@
+// The units of the table for every combination of the stylistic sets: what the scan is asked under each combination, and which units its answers make.
+namespace ams_sweep
+
+priv const TEST_IT: u32 = 0xE670
+priv const TEST_TEA: u32 = 0xE652
+
+/// Keeps two runs as those of a text under a configuration, each glyph as `name@cluster`.
+priv fn put_runs(mut fonts: InkFonts, mut book: ReviewBook, text: [u32], config: str, before: str, after: str) needs { Harfbuzz } fails { SweepError } {
+    let key: Vec<u32> = [ink_setting(mut fonts, config, false)?]
+    push_points(mut key, text)
+    let at = fonts.shaped.intern(key).to_u64()
+    if at == fonts.pairs.len() { fonts.pairs.push(.None) }
+    let start = fonts.glyphs.len()
+    fonts.glyphs.append_copy(test_run(mut book, before))
+    let middle = fonts.glyphs.len()
+    fonts.glyphs.append_copy(test_run(mut book, after))
+    fonts.pairs[at] = .Some(RunPair { start, middle, end: fonts.glyphs.len() })
+}
+
+/// The change of the table for every combination: a rule of ·It with ss04 that names ·Tea with any set, one of ·Tea with ss03 that the new build alone has, one that credits another record, a join that ss03 has too and one of its own.
+priv fn combined_change() -> TableChange {
+    let change = every_set_change([combined_entry(.Changed, "qsIt@ss04", "qsTea@ss03 qsTea@ss05 qsTea@ss03_ss05", "qsIt.a", "qsIt.b"), combined_entry(.Added, "qsTea@ss03", "qsIt@ss04", "-", "qsTea.x"), combined_entry(.ProvenanceOnly, "qsIt@ss04", "-", "qsIt.a", "qsIt.a")])
+    change.joins = [known_join(), JoinEntry { bucket: .Added, left: "qsTea.x", right: "qsIt.b", old: .None, new: .Some(JoinValue { junction: "baseline", extension: 0 }) }]
+    change.new = [RuleCertificate { input: "qsIt@ss04", outcome: "qsIt.b", text: .Some([TEST_TEA, TEST_IT]) }]
+    change
+}
+
+priv fn known_join() -> JoinEntry { JoinEntry { bucket: .Removed, left: "qsTea.x", right: "qsTea.x", old: .Some(JoinValue { junction: "x-height", extension: 0 }), new: .None } }
+
+/// A finder that was given a join of ss03 and then the change of the table for every combination.
+priv fn combined_finder(mut book: ReviewBook) -> (UnitFinder, SpecView) fails { SweepError } {
+    let (view_of_runes, combinations) = mini_combinations()?
+    let finder = UnitFinder.new()
+    let own = TableChange { config: "ss03", state: .Changed, settlement: [], joins: [known_join()], old: [], new: [] }
+    finder.add(mut book, view_of_runes, [], own, [])?
+    let swept: u32 = book.texts.intern([TEST_IT, TEST_IT])
+    finder.add_combined(mut book, view_of_runes, ComparedSets.of(move combinations), combined_change(), [[swept], [], []])?
+    (move finder, view_of_runes)
+}
+
+test "each combination asks the scan for its letters, and for the joins that no settled configuration has" {
+    let book = ReviewBook.new()
+    let (finder, _) = combined_finder(mut book)?
+    finder.requests.end_list()
+    let asked = ams_kernel.parse_json(finder.requests.out)?
+    let word = "\u{e670}"
+    let rows = "[{\"left\":\"qsTea.x\",\"right\":\"qsTea.x\",\"old\":true,\"new\":false,\"left_word\":null,\"right_word\":null,\"inventory\":null},{\"left\":\"qsTea.x\",\"right\":\"qsIt.b\",\"old\":false,\"new\":true,\"left_word\":\"\u{e652}\",\"right_word\":\"$word\",\"inventory\":null}]"
+    let letters = "[{\"rune\":\"qsIt\",\"word\":\"$word\",\"certificates\":[\"\u{e652}$word\"],\"witnesses\":[]},{\"rune\":\"qsTea\",\"word\":\"\u{e652}\",\"certificates\":[],\"witnesses\":[]}]"
+    let expected: Vec<(str, str)> = [
+        ("config", "\"ss03+ss04\""), ("features", "[\"ss03\",\"ss04\"]"), ("groups", "[[58962],[58992]]"), ("beneath", "[[],[\"ss03\"],[\"ss04\"]]"), ("letters", letters), ("extra_texts", "[\"$word$word\"]"), ("joins", rows),
+    ]
+    assert asked.len(asked.root) == 4
+    for (key, value) in expected {
+        let held: str = ""
+        push_json_value(mut held, asked, field_of(asked, asked.item(asked.root, 1), key))
+        assert held.replace(" ", "") == value
+    }
+    // Under ss04 and ss05 the rule of ·Tea with ss03 is no rule of the letters.
+    assert asked.len(field_of(asked, asked.item(asked.root, 2), "letters")) == 1
+}
+
+test "a combination's unit is under every combination that shows the change where it is some combination's own" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let fonts = open_ink_fonts(ink_font(["qsIt 100 0-50"], []), ink_font(["qsIt 100 0-50"], []))?
+        let book = ReviewBook.over(fonts.names)
+        let (finder, view_of_runes) = combined_finder(mut book)?
+        let text: [u32; 3] = [TEST_IT, TEST_TEA, TEST_IT]
+        let same = "qsIt.a@0 qsTea.x@1 qsIt.a@2"
+        // With ss04 the first ·It changes, and the last one only where ss03 is on too.
+        for (config, after) in [("default", same.clone()), ("ss03", same.clone()), ("ss05", same.clone()), ("ss03+ss05", same.clone()), ("ss04", "qsIt.b@0 qsTea.x@1 qsIt.a@2"), ("ss04+ss05", "qsIt.b@0 qsTea.x@1 qsIt.a@2"), ("ss03+ss04", "qsIt.b@0 qsTea.x@1 qsIt.b@2"), ("ss03+ss04+ss05", "qsIt.b@0 qsTea.x@1 qsIt.b@2")] { put_runs(mut fonts, mut book, text, config, same, after)? }
+        let answers: Vec<ConfigAnswer> = []
+        for config in ["ss03", "ss03+ss04", "ss04+ss05", "ss03+ss04+ss05"] {
+            let answer = sweep_answer(config, [], [], [], [])
+            if config != "ss03" { answer.quiet.push(QuietAnswer { rune: "qsTea", unattributed: .None, quiet_certificate: .None, quiet: .None, certificate: .None }) }
+            answer.joins = [JoinAnswer { text: .None, source: .Search }]
+            if config != "ss03" { answer.joins.push(JoinAnswer { text: if config == "ss03+ss04" { .Some(text.to_vec()) } else { .None }, source: .Candidate }) }
+            if config == "ss03+ss04" { answer.substitutions = [CellAnswer { rune: "qsIt", old: "qsIt.a", new: "qsIt.b", length: 3, texts: [text.to_vec()], lefts: [("qsTea.x", "qsTea.x")] }] }
+            answers.push(move answer)
+        }
+        finder.take_answers(mut book, view_of_runes, answers)?
+        let named = finder.named(book)
+        let units = finder.fold(mut book, mut fonts)?
+        let said: Vec<str> = []
+        for unit in units { said.push("${book.label(unit)} | ${book.joined(unit.configs, ",")} | ${unit.text != 0} | ${book.joined(unit.kinds, ",")}") }
+        assert std.text.join(said, "\n") == std.text.join([
+            "settlement qsIt: qsIt.a -> qsIt.b | ss03+ss04,ss03+ss04+ss05 | true | changed",
+            "join qsTea.x + qsIt.b: none -> baseline+0 | ss03+ss04,ss03+ss04+ss05 | true | added",
+            "join qsTea.x + qsTea.x: x-height+0 -> none | ss03 | false | removed",
+        ], "\n")
+        assert book.name(units[0].left) == "qsTea.x" && named.contains(book.id("qsIt.b"))
+        // The rows that each of the unit's configurations has are the ones that it reads.
+        let explained = book.explain(finder.rows, units[0])
+        assert explained.contains("\n  ss03+ss04, ss03+ss04+ss05:\n") && !explained.contains("qsTea@ss03:")
+        assert finder.combined_rows() && finder.unseen(book, units).is_none()
+        // The rule of ·Tea needs a unit that names the letter, and that of ·It one of its change.
+        assert finder.unseen(book, [units[2]]) == .Some("the rules for two or more stylistic sets on together changed for qsIt, and no text of this corpus shows it; `make review-accept` looks for a longer text that does")
+        assert (finder.unseen(book, []) ?? "").contains(" changed for qsIt, qsTea, and ")
+        let counts: view ConfigCounts = finder.rows.counts[1]
+        assert book.name(counts.config) == ams_kernel.EVERY_SET && counts.texts == 30 && counts.letters == 2
+        assert combinations_shown(mut book, units, ["ss03+ss04", "ss04+ss05", "ss03+ss04+ss05"]) == ["ss03+ss04", "ss03+ss04+ss05"]
+        // A combination that the scan was not asked about has no rows: the join's unit lists the other one alone, and counts it alone.
+        assert book.explain(finder.rows, units[1]).contains("\n  changed rows:\n  ss03+ss04, ss03+ss04+ss05:\n")
+        finder.rows.unasked = [book.id("ss03+ss04+ss05")]
+        assert book.explain(finder.rows, units[1]).contains("\n  changed rows:\n  ss03+ss04:\n")
+        let writer = UnitWriter.new(move book, move finder.rows, move fonts, SETTLED_CONFIGS)
+        let shard = ClassShard.new()
+        shard.count_rows(mut writer, units[1])
+        assert shard.rows == 1
+    }
+}
+
+test "a glyph that only a combination settles to is shown by the shortest certificate that holds it there" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let data = ink_font(["qsIt 100 0-50", "qsIt.b 100 0-50"], [])
+        let fonts = open_ink_fonts(data, data)?
+        defer fonts.close()
+        let book = ReviewBook.over(fonts.names)
+        // Its own code point does not give the glyph.
+        for config in SETTLED_CONFIGS { put_runs(mut fonts, mut book, [0xE002], config, "qsIt@0", "qsIt@0")? }
+        let long: [u32; 2] = [TEST_TEA, TEST_IT]
+        for (config, one, two) in [("ss03+ss04", "qsIt@0", "qsIt.b@0 qsIt@1"), ("ss04+ss05", "qsIt@0", "qsIt@0"), ("ss03+ss04+ss05", "qsIt@0", "qsIt.b@0")] {
+            put_runs(mut fonts, mut book, [TEST_IT], config, one, one)?
+            put_runs(mut fonts, mut book, long, config, one, two)?
+        }
+        let combinations: Vec<u32> = [book.id("ss03+ss04"), book.id("ss04+ss05"), book.id("ss03+ss04+ss05")]
+        let every = book.id(ams_kernel.EVERY_SET)
+        let certificates: Vec<OutcomeText> = []
+        for text in [long.to_vec(), [TEST_IT].to_vec()] { certificates.push(OutcomeText { outcome: book.id("qsIt.b"), text: book.texts.intern(text), config: every, is_new: true }) }
+        let changes: [GlyphChange; 1] = [GlyphChange { name: "qsIt.b", old: "o", new: "n", differs: ["outline"] }]
+        let search = GlyphSearch.new(mut book, fonts, changes, [], combinations, move certificates)?
+        let units = search.units(mut book, mut fonts, changes, [])?
+        assert units.len() == 1 && book.texts.get(units[0].text) == long
+        assert book.joined(units[0].configs, ",") == "ss03+ss04,ss03+ss04+ss05" && book.name(units[0].found_by) == "the shortest certificate of the table for every combination that settles to it"
+    }
+}
+
+test "a change that two combinations show in different texts is one unit where the first one's text shows it under both" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let fonts = open_ink_fonts(ink_font(["qsIt 100 0-50"], []), ink_font(["qsIt 100 0-50"], []))?
+        defer fonts.close()
+        let book = ReviewBook.over(fonts.names)
+        let (finder, view_of_runes) = combined_finder(mut book)?
+        let first: [u32; 2] = [TEST_TEA, TEST_IT]
+        let second: [u32; 3] = [TEST_TEA, TEST_TEA, TEST_IT]
+        for config in ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss03+ss04", "ss04+ss05", "ss03+ss04+ss05"] {
+            let shows = config.contains("ss04+") || config.ends_with("+ss04")
+            put_runs(mut fonts, mut book, first, config, "qsTea.x@0 qsIt.a@1", if shows { "qsTea.x@0 qsIt.b@1" } else { "qsTea.x@0 qsIt.a@1" })?
+            put_runs(mut fonts, mut book, second, config, "qsTea.x@0 qsTea.x@1 qsIt.a@2", if shows { "qsTea.x@0 qsTea.x@1 qsIt.b@2" } else { "qsTea.x@0 qsTea.x@1 qsIt.a@2" })?
+        }
+        let answers: Vec<ConfigAnswer> = []
+        for config in ["ss03", "ss03+ss04", "ss04+ss05", "ss03+ss04+ss05"] {
+            let answer = sweep_answer(config, [], [], [], [])
+            answer.joins = [JoinAnswer { text: .None, source: .Search }]
+            if config != "ss03" {
+                answer.quiet.push(QuietAnswer { rune: "qsTea", unattributed: .None, quiet_certificate: .None, quiet: .None, certificate: .None })
+                answer.joins.push(JoinAnswer { text: .None, source: .Search })
+            }
+            let shown: Vec<u32> = []
+            if config == "ss03+ss04" { shown = first.to_vec() }
+            if config == "ss04+ss05" { shown = second.to_vec() }
+            if !shown.is_empty() { answer.substitutions = [CellAnswer { rune: "qsIt", old: "qsIt.a", new: "qsIt.b", length: shown.len(), texts: [shown.clone()], lefts: [("qsTea.x", "qsTea.x")] }] }
+            answers.push(move answer)
+        }
+        finder.take_answers(mut book, view_of_runes, answers)?
+        let units = finder.fold(mut book, mut fonts)?
+        let said: Vec<str> = []
+        for unit in units { if unit.kind != .Join { said.push("${book.joined(unit.configs, ",")} | ${book.texts.get(unit.text).len()}") } }
+        assert std.text.join(said, "\n") == "ss03+ss04,ss04+ss05,ss03+ss04+ss05 | 2"
+    }
+}
+
+/// By asked combination, how many rows it has, and how many rows with different slots.
+priv fn rows_of(rows: ChangedRows, mut book: ReviewBook, combinations: [Combination], asked: [u64]) -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = []
+    for at in asked {
+        let config = book.id(combinations[at].config)
+        let held: u64 = 0
+        let labels: u32 = 0
+        for name in ["qsIt", "qsTea"] {
+            let rune = book.id(name)
+            if rows.span(config, rune) is .Some(span) {
+                labels += rows.spans[span].labels
+                for place in rows.spans[span].from..rows.spans[span].end { if rows.belongs(book, place, config) { held += 1 } }
+            }
+        }
+        out.push((held, labels))
+    }
+    out
+}
+
+test "a combination has the rows whose letters it picks, and one that the scan is not asked about has none" {
+    let (_, combinations) = mini_combinations()?
+    let book = ReviewBook.new()
+    let rows = ChangedRows.new()
+    // The first two rows read alike and the third does not; ·Tea's rule is for ss03 without ss05.
+    let change = every_set_change([combined_entry(.Removed, "qsIt@ss04", "-", "qsIt.a", "-"), combined_entry(.Added, "qsIt@ss04", "-", "-", "qsIt.b"), combined_entry(.Changed, "qsIt@ss04", "qsTea@ss05", "qsIt.a", "qsIt.b"), combined_entry(.Added, "qsTea@ss03", "-", "-", "qsTea.x")])
+    rows.add_combined(mut book, change, combinations, [0, 1, 2], 2)?
+    // The combinations are ss03 and ss04, ss04 and ss05, and all three.
+    assert rows_of(rows, mut book, combinations, [0, 1, 2]) == [(3, 2), (3, 2), (2, 1)] && rows.unasked.is_empty()
+    let some = ChangedRows.new()
+    some.add_combined(mut book, change, combinations, [1], 1)?
+    assert rows_of(some, mut book, combinations, [0, 1, 2]) == [(0, 0), (3, 2), (0, 0)]
+    assert some.unasked == [book.id("ss03+ss04"), book.id("ss03+ss04+ss05")]
+}

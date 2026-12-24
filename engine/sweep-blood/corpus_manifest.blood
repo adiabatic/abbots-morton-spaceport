@@ -132,20 +132,22 @@ priv struct ClassRow {
 }
 
 /// The fragments of one class.
-priv struct ClassShard {
+pub struct ClassShard {
     notes: Vec<UnitNote>,
     /// The fragments' text, each as it stands in the shard, and where each ends.
     text: std.bytes.Bytes,
     ends: Vec<u64>,
     seen: Set<ClassRow>,
-    rows: u64,
+    pub rows: u64,
     /// How many units take a verdict, and the batches they are in.
     human: u64,
     batches: Vec<u64>,
 }
 
+pub fn ClassShard.new() -> ClassShard { ClassShard { notes: [], text: std.bytes.Bytes.new(), ends: [], seen: Set.new(), rows: 0, human: 0, batches: [] } }
+
 /// Counts the rows that a unit stands for and that none before it does: each changed row by configuration, each glyph that differs, each other change of the font and each kern pair.
-priv fn ClassShard.count_rows(mut shard: ClassShard, mut writer: UnitWriter, unit: ReviewUnit) {
+pub fn ClassShard.count_rows(mut shard: ClassShard, mut writer: UnitWriter, unit: ReviewUnit) {
     for at in 0..unit.part_count() {
         let part = writer.book.part(unit, at)
         match part.subject {
@@ -160,7 +162,7 @@ priv fn ClassShard.count_rows(mut shard: ClassShard, mut writer: UnitWriter, uni
             }
             .Join { at: place } => {
                 let join = writer.book.joins[place]
-                for config in writer.book.lists.get(part.configs) { shard.count_row(ClassRow { kind: 1, config, one: join.left, other: join.right }) }
+                for config in writer.book.lists.get(part.configs) { if !holds_id(writer.rows.unasked, config) { shard.count_row(ClassRow { kind: 1, config, one: join.left, other: join.right }) } }
             }
             .Glyph { at: place } => shard.count_row(ClassRow { kind: 2, config: 0, one: writer.book.glyphs[place].name, other: 0 }),
             .Shown { at: place } => {
@@ -177,7 +179,7 @@ priv fn ClassShard.count_row(mut shard: ClassShard, row: ClassRow) { if shard.se
 /// Writes each unit's fragment into its class's shard.
 priv fn fill_shards(mut writer: UnitWriter, units: [ReviewUnit], classes: [DiffClass], glosses: JsonDoc) -> Vec<ClassShard> needs { Harfbuzz } fails { SweepError } {
     let shards: Vec<ClassShard> = []
-    for _ in classes { shards.push(ClassShard { notes: [], text: std.bytes.Bytes.new(), ends: [], seen: Set.new(), rows: 0, human: 0, batches: [] }) }
+    for _ in classes { shards.push(ClassShard.new()) }
     let ids: Set<str> = Set.new()
     let doc = JsonDoc.new()
     let pen = JsonPen.at_level(INDENTED, 1)
@@ -295,7 +297,9 @@ priv fn stamped_inputs(request: CorpusRequest, inputs: CorpusInputs) -> Vec<str>
     let out: Vec<str> = [request.after_font.clone(), path_in(request.new, "kern.tsv"), path_in(request.new, "kern-inventory.json")]
     if inputs.sweep is .Some(record) { if record.count() > 0 { out.push(record.path.clone()) } }
     if inputs.snapshot is .Some(held) { out.push(path_in(held.directory, RECORD_NAME)) }
-    for config in SETTLED_CONFIGS {
+    let tables: Vec<str> = SETTLED_CONFIGS.to_vec()
+    tables.push(ams_kernel.EVERY_SET.clone())
+    for config in tables {
         out.push(path_in(request.new, "settlement-$config.tsv"))
         out.push(path_in(request.new, "joins-$config.tsv"))
         out.push(path_in(request.new, windows_head_name(config)))
@@ -413,15 +417,31 @@ priv fn add_sources(mut doc: JsonDoc, request: CorpusRequest, inputs: CorpusInpu
 /// How many batches some units make, the last one perhaps short. No sum is taken that a large batch size would carry past a u64.
 priv fn batch_count(units: u64, size: u64) -> u64 { units / size + (if units % size == 0 { 0 } else { 1 }) }
 
+/// The combinations of the stylistic sets that some unit is under.
+priv fn combinations_shown(mut book: ReviewBook, units: [ReviewUnit], combinations: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for config in combinations {
+        let id = book.id(config)
+        let used = false
+        for unit in units { used = used || holds_id(book.lists.get(unit.configs), id) }
+        if used { out.push(config.clone()) }
+    }
+    out
+}
+
 /// Writes a corpus and answers the build's answer. `writer` is none for a build with no snapshot, which has no units.
 pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs, found: CorpusFinds, move writer: Option<UnitWriter>) -> JsonDoc needs { std.sys.Host, Harfbuzz, Posix } fails { SweepError } {
     let classes = diff_classes()
     let glosses = feature_glosses(found.sets)
     let table_rows: Vec<(str, ConfigCounts)> = []
+    let combinations: Vec<str> = []
     let shards: Vec<ClassShard> = []
     if move writer is .Some(held) {
         shards = fill_shards(mut held, found.units, classes, glosses)?
-        for config in SETTLED_CONFIGS { for counts in held.rows.counts { if held.book.name(counts.config) == config { table_rows.push((config.clone(), counts)) } } }
+        combinations = combinations_shown(mut held.book, found.units, found.combinations)
+        let tables: Vec<str> = SETTLED_CONFIGS.to_vec()
+        tables.push(ams_kernel.EVERY_SET.clone())
+        for config in tables { for counts in held.rows.counts { if held.book.name(counts.config) == config { table_rows.push((config.clone(), counts)) } } }
     }
     // The classes with a unit to judge come first.
     let present: Vec<u64> = []
@@ -451,6 +471,7 @@ pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs
     doc.put_count("total", LETTERS.len())
     doc.end_map()
     doc.put_texts("configs", SETTLED_CONFIGS)
+    doc.put_texts("combinations", combinations)
     doc.key("feature_descriptions")
     let _ = doc.add_value(glosses, 0)
     doc.put_count("batch_size", request.batch_size)

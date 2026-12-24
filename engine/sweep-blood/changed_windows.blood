@@ -1,0 +1,127 @@
+// The changed windows of a walk over two windows outputs (`window_diff.blood`). A full table can have tens of millions of them, in each of ten readings, so they are kept in pieces of one size that a later reading fills again: one array would be there twice each time it grew, and the system's allocator holds a large array for a while after it is freed.
+namespace ams_sweep
+
+/// A changed window by the graph's labels, 16 bits each: its input, its old and new cells and its left cell in one word, and its four right slots in the other. Two windows compare as their cell changes and then their slots do.
+@derive(Copy)
+pub struct ChangedWindow {
+    cells: u64,
+    rights: u64,
+}
+
+pub fn ChangedWindow.of(slots: [u32; 6], old: u32, new: u32) -> ChangedWindow {
+    ChangedWindow { cells: slots[0].to_u64() << 48 | old.to_u64() << 32 | new.to_u64() << 16 | slots[1].to_u64(), rights: slots[2].to_u64() << 48 | slots[3].to_u64() << 32 | slots[4].to_u64() << 16 | slots[5].to_u64() }
+}
+
+/// The input, the left or one of the four right slots, in this order.
+@inline
+pub fn ChangedWindow.slot(w: ChangedWindow, at: u64) -> u32 {
+    if at == 0 { return (w.cells >> 48).to_u32() }
+    if at == 1 { return (w.cells & 0xFFFF).to_u32() }
+    (w.rights >> (5 - at) * 16 & 0xFFFF).to_u32()
+}
+
+pub fn ChangedWindow.slots(w: ChangedWindow) -> [u32; 6] { [w.slot(0), w.slot(1), w.slot(2), w.slot(3), w.slot(4), w.slot(5)] }
+
+pub fn ChangedWindow.old(w: ChangedWindow) -> u32 { (w.cells >> 32 & 0xFFFF).to_u32() }
+
+pub fn ChangedWindow.new(w: ChangedWindow) -> u32 { (w.cells >> 16 & 0xFFFF).to_u32() }
+
+/// The input and the old and new cells.
+@inline
+pub fn ChangedWindow.change(w: ChangedWindow) -> u64 { w.cells >> 16 }
+
+@inline
+pub fn ChangedWindow.compare(w: ChangedWindow, other: ChangedWindow) -> Ordering { if w.cells != other.cells { w.cells.cmp(other.cells) } else { w.rights.cmp(other.rights) } }
+
+@inline
+pub fn ChangedWindow.is_before(w: ChangedWindow, other: ChangedWindow) -> bool { w.cells < other.cells || w.cells == other.cells && w.rights < other.rights }
+
+/// How many windows a piece holds, as a power of two.
+priv const PIECE_BITS: u64 = 18
+
+priv const PIECE_WINDOWS: u64 = 1 << PIECE_BITS
+
+/// Changed windows by place, every piece full but the last that has any.
+pub struct ChangedWindows {
+    pieces: Vec<Vec<ChangedWindow>>,
+    count: u64,
+}
+
+pub fn ChangedWindows.new() -> ChangedWindows { ChangedWindows { pieces: [], count: 0 } }
+
+@inline
+pub fn ChangedWindows.len(w: ChangedWindows) -> u64 { w.count }
+
+@inline
+pub fn ChangedWindows.at(w: ChangedWindows, place: u64) -> ChangedWindow { w.pieces[place >> PIECE_BITS][place & (PIECE_WINDOWS - 1)] }
+
+pub fn ChangedWindows.push(mut w: ChangedWindows, window: ChangedWindow) {
+    let piece = w.count >> PIECE_BITS
+    if piece == w.pieces.len() { w.pieces.push(Vec.with_capacity(PIECE_WINDOWS)) }
+    w.pieces[piece].push(window)
+    w.count += 1
+}
+
+/// Leaves no window, and keeps the pieces to be filled again.
+pub fn ChangedWindows.clear(mut w: ChangedWindows) {
+    for piece in mut w.pieces { piece.clear() }
+    w.count = 0
+}
+
+@inline
+priv fn ChangedWindows.set(mut w: ChangedWindows, place: u64, window: ChangedWindow) { w.pieces[place >> PIECE_BITS][place & (PIECE_WINDOWS - 1)] = window }
+
+/// Exchanges two windows where the second is before the first.
+priv fn ChangedWindows.put_in_order(mut w: ChangedWindows, first: u64, second: u64) {
+    let one = w.at(first)
+    let other = w.at(second)
+    if !other.is_before(one) { return }
+    w.set(first, other)
+    w.set(second, one)
+}
+
+/// Sorts the windows where they are.
+pub fn ChangedWindows.sort(mut w: ChangedWindows) { w.sort_range(0, w.count) }
+
+/// How few windows are sorted by insertion.
+priv const FEW_WINDOWS: u64 = 16
+
+/// Sorts the windows from `low` to before `high`: the smaller side of each split by a call, so that the calls are never deep, and the larger by another turn.
+priv fn ChangedWindows.sort_range(mut w: ChangedWindows, from: u64, to: u64) {
+    let low = from
+    let high = to
+    while high - low > FEW_WINDOWS {
+        // With the first, middle and last in order, neither side of the split is empty.
+        let middle = low + (high - low) / 2
+        w.put_in_order(low, middle)
+        w.put_in_order(middle, high - 1)
+        w.put_in_order(low, middle)
+        let pivot = w.at(middle)
+        let left = low
+        let right = high
+        while true {
+            while w.at(left).is_before(pivot) { left += 1 }
+            right -= 1
+            while pivot.is_before(w.at(right)) { right -= 1 }
+            if left >= right { break }
+            w.put_in_order(left, right)
+            left += 1
+        }
+        if left - low < high - left {
+            w.sort_range(low, left)
+            low = left
+        } else {
+            w.sort_range(left, high)
+            high = left
+        }
+    }
+    for at in low + 1..std.num.max(high, low + 1) {
+        let window = w.at(at)
+        let place = at
+        while place > low && window.is_before(w.at(place - 1)) {
+            w.set(place, w.at(place - 1))
+            place -= 1
+        }
+        w.set(place, window)
+    }
+}

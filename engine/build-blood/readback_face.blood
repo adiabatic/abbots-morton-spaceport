@@ -34,7 +34,7 @@ pub struct ReadFace {
 }
 
 /// The metadata of a font of runes alone.
-pub fn runes_alone_metadata() -> SourceMetadata { SourceMetadata { font_name: .Some("AbbotsMortonSpaceportSenior"), version: .Some(1.0), units_per_em: .Some(550), ascender: .Some(550), descender: .Some(-150), cap_height: .Some(400), x_height: .Some(300) } }
+pub fn runes_alone_metadata() -> SourceMetadata { SourceMetadata { font_name: .Some("AbbotsMortonSpaceportSenior"), version: .Some(1.0), units_per_em: .Some(550), ascender: .Some(550), descender: .Some(-150), cap_height: .Some(400), x_height: .Some(300), strikeout_position: .Some(200), strikeout_thickness: .Some(50), underline_position: .Some(-100), underline_thickness: .Some(50) } }
 
 /// Computes what the tables say from the intent and the ink of the glyphs it lists.
 pub fn intended_face(held: SeniorGlyphs, intent: ReadIntent, drawings: [ReadDrawing], move metadata: SourceMetadata) -> ReadFace {
@@ -93,7 +93,7 @@ priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<Otf
     let grown = if bold { half_down(face.pixel) } else { 0 }
     let bounds = face.bounds ?? InkBounds { left: 0, bottom: 0, right: 0 - grown, top: 0 }
     let bearings = face.bearings ?? FaceBearings { left: 0, right: grown, extent: 0 - grown }
-    let known: [(str, str, i64); 36] = [
+    let known: [(str, str, i64); 34] = [
         ("head", "majorVersion", 1),
         ("head", "minorVersion", 0),
         ("head", "magicNumber", 0x5F0F3CF5),
@@ -127,8 +127,6 @@ priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<Otf
         ("OS/2", "usMaxContext", max_context),
         ("post", "version", 0x30000),
         ("post", "italicAngle", 0),
-        ("post", "underlinePosition", face.pixel.saturating_mul(-2)),
-        ("post", "underlineThickness", face.pixel),
         ("post", "isFixedPitch", 0),
     ]
     let out: Vec<OtfField> = []
@@ -144,6 +142,10 @@ priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<Otf
     if m.descender is .Some(depth) { push_given(mut out, "OS/2", "usWinDescent", .Some(depth.wrapping_mul(-1))) }
     push_given(mut out, "OS/2", "sxHeight", m.x_height)
     push_given(mut out, "OS/2", "sCapHeight", m.cap_height)
+    push_given(mut out, "OS/2", "yStrikeoutPosition", m.strikeout_position)
+    push_given(mut out, "OS/2", "yStrikeoutSize", m.strikeout_thickness)
+    push_given(mut out, "post", "underlinePosition", m.underline_position)
+    push_given(mut out, "post", "underlineThickness", m.underline_thickness)
     out
 }
 
@@ -206,6 +208,10 @@ priv fn missing_fields(m: SourceMetadata) -> Vec<str> {
     if m.descender.is_none() { out.push("descender") }
     if m.cap_height.is_none() { out.push("cap_height") }
     if m.x_height.is_none() { out.push("x_height") }
+    if m.strikeout_position.is_none() { out.push("strikeout_position") }
+    if m.strikeout_thickness.is_none() { out.push("strikeout_thickness") }
+    if m.underline_position.is_none() { out.push("underline_position") }
+    if m.underline_thickness.is_none() { out.push("underline_thickness") }
     out
 }
 

@@ -14,7 +14,7 @@ A case is one gzipped JSON object:
 
 Every run is told to count what it copies in `counts.tsv` of its folder, which the program writes to only where a case has the file.
 
-The checked-in answers are those of the Rust program `ams-sweep` built from commit cd0ca145 (`engine/sweep-rs/`). To move an answer on purpose, run this with a new build of the Blood program and read every line `--show` prints against the change.
+The checked-in answers are those of the Rust program `ams-sweep` built from commit 0ce1e4de (`engine/sweep-rs/`). To move an answer on purpose, run this with a new build of the Blood program and read every line `--show` prints against the change.
 """
 
 import gzip

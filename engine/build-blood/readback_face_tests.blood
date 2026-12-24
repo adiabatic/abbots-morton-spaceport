@@ -1,4 +1,4 @@
-// The tests of how the messages about a font's tables write numbers. Each expected text is what Rust's `{:?}` writes.
+// The tests of how the messages about a font's tables write numbers, where each expected text is what Rust's `{:?}` writes, and of the metadata of a font of runes alone.
 namespace ams_build
 
 test "a number under a ten-thousandth or from ten quadrillion up has an exponent" {
@@ -9,4 +9,13 @@ test "a number under a ten-thousandth or from ten quadrillion up has an exponent
 test "a matrix scales to the em within 16 binary places" {
     // 0.5 and 1.0 as 16.16 numbers.
     assert scales_to(0x8000, 500, 1000) && scales_to(0x1_0000, 1000, 1000) && !scales_to(0x1_0004, 1000, 1000) && !scales_to(0xFFFC, 1000, 1000) && scales_to(0x1_0001, 1000, 1000)
+}
+
+test "a font of runes alone is read back against the metadata its compile writes" {
+    let written = Metadata.senior_default()
+    let intended = runes_alone_metadata()
+    assert missing_fields(intended).is_empty()
+    assert intended.font_name == .Some(written.font_name.clone()) && intended.version == .Some(written.version) && intended.units_per_em == .Some(written.units_per_em)
+    assert intended.ascender == .Some(written.ascender) && intended.descender == .Some(written.descender) && intended.cap_height == .Some(written.cap_height) && intended.x_height == .Some(written.x_height)
+    assert intended.strikeout_position == .Some(written.strikeout_position) && intended.strikeout_thickness == .Some(written.strikeout_thickness) && intended.underline_position == .Some(written.underline_position) && intended.underline_thickness == .Some(written.underline_thickness)
 }

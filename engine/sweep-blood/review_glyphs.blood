@@ -1,6 +1,6 @@
 // The review units of the glyphs whose facts differ between the fonts or that one font alone has, and of the facing pairs whose kern value moved.
 //
-// A glyph unit's text is the first of these whose run holds the glyph: one of its eight shortest certificates, in the font and the configuration of the table that settles to it; a code point that either font's character map gives it, alone, or twice where its advance or bearing changed, so that the text shows where the next one lands; one of the kerning inventory's eight shortest texts with it. The unit is under every settled configuration whose run holds it. Failing those, under each set that settles nothing: its rune's letters alone, then after a ZWNJ, then the shortest certificates of the glyph it is a copy of, which is its name less the set's suffix. Failing those too, it has no text.
+// A glyph unit's text is the first of these whose run holds the glyph: one of its eight shortest certificates, in the font and the configuration of the table that settles to it; a code point that either font's character map gives it, alone, or twice where its advance or bearing changed, so that the text shows where the next one lands; one of the kerning inventory's eight shortest texts with it. The unit is under every settled configuration whose run holds it. Failing those, under each set that settles nothing: its rune's letters alone, then after a ZWNJ, then the shortest certificates of the glyph it is a copy of, which is its name less the set's suffix. Failing those too, it is under every combination of the stylistic sets whose run holds it of one of the eight shortest certificates that settle to it in either build's table for every combination. Failing that, it has no text.
 //
 // A kern unit's text is the kerning inventory's witness of its pair, where the inventory's pairs are the new table's rows side for side, and else the letters of its two runes.
 namespace ams_sweep
@@ -157,6 +157,9 @@ pub struct GlyphSearch {
     priv codes: Map<u32, Vec<u32>>,
     /// The sets that settle nothing.
     priv sets: Vec<u32>,
+    /// The combinations of the stylistic sets, and the certificates of the tables for every one of them, in no order.
+    priv combinations: Vec<u32>,
+    priv combined: Vec<OutcomeText>,
 }
 
 /// A text for a glyph and how it was found.
@@ -182,14 +185,15 @@ priv fn ReviewBook.config_place(b: ReviewBook, config: u32) -> u64 {
 }
 
 /// Gathers what the units of some glyphs need of the certificates and the character maps.
-pub fn GlyphSearch.new(mut book: ReviewBook, fonts: InkFonts, changes: [GlyphChange], sets: [u32], move certificates: Vec<OutcomeText>) -> GlyphSearch fails { SweepError } {
+pub fn GlyphSearch.new(mut book: ReviewBook, fonts: InkFonts, changes: [GlyphChange], sets: [u32], combinations: [u32], move certificates: Vec<OutcomeText>) -> GlyphSearch fails { SweepError } {
     let wanted: Set<u32> = Set.new()
     for change in changes {
         let _ = wanted.insert(book.id(change.name))
         for set in sets { if copy_source(change.name, book.name(set).to_owned()) is .Some(source) { let _ = wanted.insert(book.id(source)) } }
     }
-    let s = GlyphSearch { certificates: [], ranges: Map.new(), codes: Map.new(), sets: sets.to_vec() }
-    for certificate in certificates { if wanted.contains(certificate.outcome) { s.certificates.push(certificate) } }
+    let s = GlyphSearch { certificates: [], ranges: Map.new(), codes: Map.new(), sets: sets.to_vec(), combinations: combinations.to_vec(), combined: [] }
+    let every = book.id(ams_kernel.EVERY_SET)
+    for certificate in certificates { if wanted.contains(certificate.outcome) { if certificate.config == every { s.combined.push(certificate) } else { s.certificates.push(certificate) } } }
     s.certificates.sort_by() { left, right => book.compare_certificates(left, right) }
     let from: u64 = 0
     for at in 0..s.certificates.len() {
@@ -260,6 +264,18 @@ priv fn GlyphSearch.set_text(s: GlyphSearch, mut book: ReviewBook, mut fonts: In
     .None
 }
 
+/// The first of the shortest certificates of the tables for every combination that settle to a glyph whose run under some combination holds it, and the combinations whose run does.
+priv fn GlyphSearch.combined_text(s: GlyphSearch, book: ReviewBook, mut fonts: InkFonts, glyph: u32) -> Option<(u32, Vec<u32>)> needs { Harfbuzz } fails { SweepError } {
+    let texts: Vec<u32> = []
+    for certificate in s.combined { if certificate.outcome == glyph { texts.push(certificate.text) } }
+    sort_texts(book, mut texts)
+    for text in texts[0..std.num.min(texts.len(), GLYPH_TRIES)] {
+        let configs = book.glyph_configs(mut fonts, book.texts.get(text), glyph, s.combinations)?
+        if !configs.is_empty() { return .Some((text, configs)) }
+    }
+    .None
+}
+
 /// Adds a glyph's change to the book.
 pub fn ReviewBook.add_glyph(mut b: ReviewBook, change: GlyphChange) -> Subject {
     let old = if change.old.is_empty() { 0 } else { b.id(change.old) }
@@ -283,6 +299,8 @@ pub fn GlyphSearch.units(s: GlyphSearch, mut book: ReviewBook, mut fonts: InkFon
             out.push(book.unit(.Glyph, subject, list, found.text, kinds, found.found_by))
         } else if s.set_text(mut book, mut fonts, glyph)? is .Some((set, found)) {
             out.push(book.unit(.Glyph, subject, book.lists.intern([set]), found.text, kinds, found.found_by))
+        } else if s.combined_text(book, mut fonts, glyph)? is .Some((text, configs)) {
+            out.push(book.unit(.Glyph, subject, book.lists.intern(configs), text, kinds, "the shortest certificate of the table for every combination that settles to it"))
         } else {
             out.push(book.unit(.Glyph, subject, book.settled, 0, kinds, "no text: no certificate, code point, kerning-inventory text or set holds it"))
         }

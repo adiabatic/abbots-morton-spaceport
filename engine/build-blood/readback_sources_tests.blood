@@ -42,7 +42,7 @@ test "only a number sign is ink and adjacent pixels are one run" {
 
 test "mark fields, kern rules and metadata read as they are given" {
     let files = files_of([
-        ("a.yaml", "metadata: {pixel_size: 50, font_name: F, version: 1.5, copyright_year: 2026, sample_text: S, other: [1]}\nglyphs:\n  a: {top_mark_x: 1, bottom_mark_x: -1, kerning: [k, l]}\n  m: {base_x_adjust: {a: 2}, mark_base_x_adjust: {a: 0.5, b: 1}, mark_base_y_adjust: {a: -0.5}}\nkerning:\n  k: {left: [a], right: [b], value: 1, note: x}\n  l: {right_group: sc, value: 2}\n"),
+        ("a.yaml", "metadata: {pixel_size: 50, font_name: F, version: 1.5, copyright_year: 2026, strikeout_position: 1, strikeout_thickness: 2, underline_position: -3, underline_thickness: 4, sample_text: S, other: [1]}\nglyphs:\n  a: {top_mark_x: 1, bottom_mark_x: -1, kerning: [k, l]}\n  m: {base_x_adjust: {a: 2}, mark_base_x_adjust: {a: 0.5, b: 1}, mark_base_y_adjust: {a: -0.5}}\nkerning:\n  k: {left: [a], right: [b], value: 1, note: x}\n  l: {right_group: sc, value: 2}\n"),
         ("b.yaml", "kerning:\n  k: {left_family: [a], except_left: [b], right_family: [c], except_right: [d], value: -3}\n---\nkerning:\n"),
     ])?
     let base = record_of(files, "a")
@@ -55,6 +55,7 @@ test "mark fields, kern rules and metadata read as they are given" {
     assert rules[1].name == "l" && rules[1].right_group == .Some("sc") && rules[1].value == 2
     let metadata = files.metadata
     assert metadata.font_name == .Some("F") && metadata.version == .Some(1.5) && metadata.copyright_year == .Some(2026) && metadata.sample_text == .Some("S") && metadata.ascender == .None
+    assert metadata.strikeout_position == .Some(1) && metadata.strikeout_thickness == .Some(2) && metadata.underline_position == .Some(-3) && metadata.underline_thickness == .Some(4)
 }
 
 test "files and their documents merge in order" {
@@ -118,6 +119,7 @@ test "what no glyph file writes is refused with its line" {
         ("kerning:\n  k: {left: [a]}\n", ":2: kern rule \"k\" has no `value`"),
         ("kerning:\n  k: {left: a, value: 1}\n", ":2: kern rule \"k\"'s `left` is a string, not a list"),
         ("metadata: {pixel_size: 50, version: 2}\n", ":1: `metadata.version` is an integer, not a float"),
+        ("metadata: {pixel_size: 50, underline_thickness: thin}\n", ":1: `metadata.underline_thickness` is a string, not an integer"),
         ("metadata: {pixel_size: 50, ascender: 1.5}\n", ":1: `metadata.ascender` is a float, not an integer"),
         ("glyphs:\n  a: {advance_width: [6]}\n", ":2: glyph \"a\"'s `advance_width` is a list, not an integer"),
         ("glyphs:\n  a: {advance_width: ~}\n", ":2: glyph \"a\"'s `advance_width` is null, not an integer"),

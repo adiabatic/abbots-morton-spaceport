@@ -55,15 +55,17 @@ priv fn record_refusal(at: str, text: str) -> str needs { std.sys.Host } fails {
     if read is .Err(error) { error.message.replace(at, "AT") } else { "" }
 }
 
-test "a snapshot's record is read in the one format there is" {
+test "a snapshot's record is read in either format that is read" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        std.sys.write_text("$at/snapshot.json", r#"{"format": "ams-review-snapshot/6", "digest": "d", "taken_at": "t", "configs": ["default"]}"#)?
-        let record = read_snapshot_record(at)?
-        assert record.digest() == "d" && record.taken_at() == .Some("t") && record.configs() == ["default"]
-        let mend = "snapshot, and this reader reads only ams-review-snapshot/6; take a new one with `uv run python -m engine.review.snapshot take`"
+        for format in ["ams-review-snapshot/6", "ams-review-snapshot/7"] {
+            std.sys.write_text("$at/snapshot.json", r#"{"format": "FORMAT", "digest": "d", "taken_at": "t", "configs": ["default"]}"#.replace("FORMAT", format))?
+            let record = read_snapshot_record(at)?
+            assert record.digest() == "d" && record.taken_at() == .Some("t") && record.configs() == ["default"]
+        }
+        let mend = "snapshot, and this reader reads only ams-review-snapshot/6 and ams-review-snapshot/7; take a new one with `uv run python -m engine.review.snapshot take`"
         assert record_refusal(at, "[]")? == "AT is a None $mend" && record_refusal(at, r#"{"format": "it's"}"#)? == "AT is a \"it's\" $mend" && record_refusal(at, r#"{"format": [1, 2]}"#)? == "AT is a [1,2] $mend"
         for (field, refusal) in [("\"digest\": 1", "records no digest"), ("\"digest\": \"d\", \"taken_at\": 1", "records a taken_at that is not a time"), ("\"configs\": 1", "lists no configurations"), ("\"configs\": [1]", "lists a configuration that is not a name")] {
             let text = "{\"format\": \"ams-review-snapshot/6\", $field"
@@ -95,6 +97,13 @@ test "the tables have a stamp only where every head is whole and records one sta
         write_head(at, "ss03", "one")?
         std.sys.Fs.remove("$at/windows-ss03.head.json.gz")?
         assert tables_stamp(at)?.is_none()
+        for config in SETTLED_CONFIGS { write_head(at, config, "one")? }
+        write_head(at, ams_kernel.EVERY_SET, "one")?
+        assert tables_stamp(at)? == .Some("one")
+        write_head(at, ams_kernel.EVERY_SET, "two")?
+        assert tables_stamp(at)?.is_none()
+        std.sys.Fs.remove("$at/windows-every-set.tsv.gz.head")?
+        assert tables_stamp(at)? == .Some("one")
         for config in SETTLED_CONFIGS { write_head(at, config, UNNAMED_INPUTS)? }
         assert tables_stamp(at)?.is_none()
         std.sys.write_text("$at/windows-default.tsv.gz.head", "{}")?
@@ -160,5 +169,27 @@ test "without a spec there is no corpus where only a join table changed" {
         let snapshot = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{\"configs\":[${std.text.join(configs, ",")}]}")? }
         let found = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
         assert (if found is .Err(error) { error.message.clone() } else if found is .Ok(none) { if none.is_none() { "no spec" } else { "a corpus" } } else { "" }) == "no spec"
+    }
+}
+
+test "a unit shows its glyphs without its set only where the set settles nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz } {
+        let font = ink_font(["qsTea 100 0-50", "qsTea.plain 100 0-50", "qsTea.own 100 0-50"], [])
+        let fonts = open_ink_fonts(font, font)?
+        let ranks = GlyphRanks.of(fonts)
+        let book = ReviewBook.over(fonts.names)
+        // The code point of `qsTea` in the font.
+        let text: [u32; 1] = [0xE001]
+        for (config, shown) in [("ss02", "qsTea qsTea.own qsTea.plain"), ("ss04", "qsTea.own"), ("ss03+ss04", "qsTea.own")] {
+            put_runs(mut fonts, mut book, text, "default", "qsTea.plain@0", "qsTea.plain@0")?
+            put_runs(mut fonts, mut book, text, config, "qsTea.own@0", "qsTea.own@0")?
+            let unit = test_unit(mut book, .Quiet, .Letter { rune: book.id("qsTea") }, [config.clone()], text, "quiet")
+            let already = AlreadyShown.new()
+            note_shown_glyphs(mut already, ranks, book, mut fonts, [unit])?
+            // The first list of the pool is the empty one.
+            let groups: Vec<str> = []
+            for at in 1..already.groups.len() { groups.push(ranks.joined(already.groups.get(at.to_u32()), " ")) }
+            assert std.text.join(groups, "; ") == shown
+        }
     }
 }

@@ -121,3 +121,9 @@ test "a boundary token with no label leaves the spec without a spelling" {
     let s = small_spelling("tab")?
     assert spelled(s, ["qsPea"]) == "the boundary token tab has no label" && witnessed(s, []) == "the boundary token tab has no label" && spelled(s, []) == "nothing"
 }
+
+test "a letter named with its sets spells as the letter" {
+    let s = small_spelling("space")?
+    assert spelled(s, ["qsPea@ss03_ss05", "space", "qsTea@ss04"]) == "58960 32 58962" && spelled(s, ["qsNothing@ss03"]) == "\"qsNothing@ss03\" names no rune"
+    assert witnessed(s, ["qsPea@ss03.half", "qsTea"]) == "58960 58962" && witnessed(s, ["qsNothing@ss03"]) == "nothing"
+}

@@ -17,8 +17,8 @@ pub fn text_order(left: [u32], right: [u32]) -> Ordering {
     if order == .Equal { left.cmp(right) } else { order }
 }
 
-/// The rune part of a glyph's name or a label: what comes before its first dot.
-pub fn base_label(name: str) -> view str from { name } { name[0..std.bytes.find_byte(name, 0, name.len(), '.')] }
+/// The rune part of a glyph's name or a label: what comes before its first dot, or before the sets that the table for every combination names a letter with ([`ams_kernel.COPY_SEPARATOR`]).
+pub fn base_label(name: str) -> view str from { name } { name[0..std.bytes.find_byte(name, 0, std.bytes.find_byte(name, 0, name.len(), '.'), '@')] }
 
 /// A unit's kind, in the order in which units of one place are told apart.
 @derive(Copy, Eq)

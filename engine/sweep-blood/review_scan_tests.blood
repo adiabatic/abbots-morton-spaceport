@@ -4,12 +4,14 @@ namespace ams_sweep
 /// The stand-in alphabet's first symbol, `a`.
 priv const STAND_FIRST: u32 = 0x61
 
-/// The two fonts over `symbols` symbols from `a`: each symbol is its own glyph, 100 units wide, and the after font draws `b` after `a` as `g1.after`, makes one glyph `g2_g3` of `c` and `d`, and sets `e` 120 wide. A text in `refused` fails to shape.
-priv layer ScanShaping.Stand(symbols: u32, move refused: Vec<Vec<u32>>): ScanShaping {
+/// The two fonts over `symbols` symbols from `a`: each symbol is its own glyph, 100 units wide, and the after font draws `b` after `a` as `g1.after`, makes one glyph `g2_g3` of `c` and `d`, and sets `e` 120 wide. With `by_sets` and fewer than two features on, it draws only the text's second symbol so. A text in `refused` fails to shape.
+priv layer ScanShaping.Stand(symbols: u32, move refused: Vec<Vec<u32>>, by_sets: bool): ScanShaping {
     fn open_pair(before: str, after: str) -> FontPair { FontPair { shapers: [] } }
     fn shape_side(mut fonts: FontPair, side: u64, text: [u32], features: [Feature], mut out: Vec<Glyph>) fails { SweepError } {
         for other in refused { if compare_texts(other, text) == .Equal { fail sweep_failure("the stand-in refuses it") } }
         out.clear()
+        let on: u64 = 0
+        for feature in features { if feature.value == 1 { on += 1 } }
         let at: u64 = 0
         while at < text.len() {
             let symbol = text[at] - STAND_FIRST
@@ -17,7 +19,7 @@ priv layer ScanShaping.Stand(symbols: u32, move refused: Vec<Vec<u32>>): ScanSha
             let width: i32 = 100
             let step: u64 = 1
             if side == 1 {
-                if symbol == 1 && at > 0 && text[at - 1] == STAND_FIRST {
+                if symbol == 1 && at > 0 && text[at - 1] == STAND_FIRST && (!by_sets || on > 1 || at == 1) {
                     id = symbols
                 } else if symbol == 2 && at + 1 < text.len() && text[at + 1] == STAND_FIRST + 3 {
                     id = symbols + 1
@@ -96,12 +98,17 @@ priv fn row_json(row: str) -> str {
     out
 }
 
-/// A configuration's JSON. One not named `default` turns on the feature of its name.
-priv fn config_json(name: str, letters: [str], extra_texts: str, joins: [str]) -> str {
+/// A configuration's JSON. One not named `default` turns on the features of its name.
+priv fn config_json(name: str, letters: [str], extra_texts: str, joins: [str]) -> str { combination_json(name, "", letters, extra_texts, joins) }
+
+/// The JSON of a configuration with the ones between spaces in `beneath` beneath it.
+priv fn combination_json(name: str, beneath: str, letters: [str], extra_texts: str, joins: [str]) -> str {
+    let below: Vec<str> = []
+    for config in split_words(beneath) { below.push(scan_json_strings(sets_named(config))) }
     let rows: Vec<str> = []
     for join in joins { rows.push(row_json(join)) }
-    let features: str = if name == "default" { "" } else { name.clone() }
-    let out: str = "{\"config\":\"$name\",\"features\":${scan_json_strings(split_words(features))},\"letters\":[${joined(letters)}],\"extra_texts\":${scan_json_strings(split_words(extra_texts))},\"joins\":[${joined(rows)}]"
+    let features: str = if name == "default" { "" } else { name.replace("+", " ") }
+    let out: str = "{\"config\":\"$name\",\"features\":${scan_json_strings(split_words(features))},\"groups\":[],\"beneath\":[${joined(below)}],\"letters\":[${joined(letters)}],\"extra_texts\":${scan_json_strings(split_words(extra_texts))},\"joins\":[${joined(rows)}]"
     out.push("}")
     out
 }
@@ -123,13 +130,15 @@ priv fn stand_request(symbols: u32, context: u64, configs: [str]) -> str {
 }
 
 /// The answers to a request over the stand-in fonts that refuse the texts between spaces in `refused`.
-priv fn stand_answers(request: str, workers: u64, chunk: u64, refused: str) -> Vec<ConfigAnswer> needs { std.tasks.Tasks, Harfbuzz } fails { SweepError } {
+priv fn stand_answers(request: str, workers: u64, chunk: u64, refused: str) -> Vec<ConfigAnswer> needs { std.tasks.Tasks, Harfbuzz } fails { SweepError } { stand_answers_with(request, workers, chunk, refused, false)? }
+
+priv fn stand_answers_with(request: str, workers: u64, chunk: u64, refused: str, by_sets: bool) -> Vec<ConfigAnswer> needs { std.tasks.Tasks, Harfbuzz } fails { SweepError } {
     let parsed = parse_scan_request(request)?
     let symbols = parsed.alphabet.len().to_u32()
     let texts: Vec<Vec<u32>> = []
     for text in split_words(refused) { texts.push(points_in(text)) }
     let scan = CandidateScan.new(move parsed)?
-    provide { ScanShaping.Stand(symbols, move texts) } { run_chunked(scan, ("", ""), workers, chunk)? }
+    provide { ScanShaping.Stand(symbols, move texts, by_sets) } { run_chunked(scan, ("", ""), workers, chunk)? }
 }
 
 /// What a request fails with over the stand-in fonts, or `no failure`.
@@ -364,10 +373,70 @@ test "the sweep makes every text within its context" {
     assert sweep_size(47, std.u64.MAX) == .None
 }
 
+/// The texts that a sweep of a spelling over three symbols makes with at most three around it and a code point of each group. With `plainly` they are chosen from those of the plain sweep.
+priv fn grouped_sweep_texts(spelling: [u32], groups: [Vec<u32>], plainly: bool) -> Vec<str> {
+    let words = text_words([7, 8, 10, 11, 12])
+    let made: Vec<u64> = []
+    if plainly { SweepContexts.new(words, [10, 11, 12], 3).push_sweep(mut words, spelling, mut made) } else { push_grouped_sweep(mut words, [10, 11, 12], 3, groups, spelling, mut made) }
+    words.arrange(mut made)
+    let out: Vec<str> = []
+    for word in made {
+        let text = words.text(word)
+        let held: u32 = 0
+        for point in text { held = held | groups_of(groups, point) }
+        if held.popcount().to_u64() == groups.len() { out.push(spelled_points(text)) } else { assert plainly }
+    }
+    out
+}
+
+test "a grouped sweep makes the plain sweep's texts that hold every group" {
+    // The spelling holds a group, a symbol around it is in two, or four groups want more symbols than there are places.
+    let cases: Vec<(Vec<u32>, Vec<Vec<u32>>, bool)> = [([7, 8], [[10], [11]], true), ([10], [[10], [11]], true), ([7], [[10, 11], [11, 12]], true), ([10, 11], [[10], [11]], true), ([7], [[10], [11], [12], [13]], false)]
+    for (spelling, groups, any) in cases {
+        let made = grouped_sweep_texts(spelling, groups, false)
+        assert made == grouped_sweep_texts(spelling, groups, true) && made.is_empty() != any
+    }
+    assert [sweep_context(2, 0), sweep_context(2, 1), sweep_context(2, 2), sweep_context(2, 3)] == [2u64, 2, 3, 4]
+}
+
 test "a sweep too large to index is refused only for a configuration that sweeps" {
     provide { std.tasks.PoolTasks, Harfbuzz } {
         assert stand_failure(stand_request(6, 40, [config_json("default", [letter_json("g1", "b", "", "")], "", [])]), 1, SCAN_CHUNK, "") == "default: the sweep of 40 symbols of context over 6 symbols is too large to index"
         assert stand_failure(stand_request(6, 40, [config_json("default", [letter_json("g1", "-", "ab", "")], "", [])]), 1, SCAN_CHUNK, "") == "no failure"
+    }
+}
+
+/// The answers under two sets of a listed text and a searched row, with the configurations `beneath` beneath.
+priv fn two_sets_said(beneath: str, workers: u64, chunk: u64) -> Vec<str> needs { std.tasks.Tasks, Harfbuzz } fails { SweepError } {
+    let first = combination_json("ss03+ss04", beneath, [letter_json("g1", "-", "", "ab abab")], "ab abab", ["g0 g1.after new - - -"])
+    let second = combination_json("ss04+ss03", beneath, [], "", ["g0 g1.after new a b -"])
+    let answers = stand_answers_with(stand_request(6, 0, [first, second]), workers, chunk, "", true)?
+    let out = answer_lines(answers[0])
+    out.append_cloned(answer_lines(answers[1]))
+    out
+}
+
+// With fewer sets on, `ab` changes `b` too, and so does `abab` its first one, so only the second `b` of `abab` is the combination's own, and the bounded search passes `ab` over for `aab`.
+test "a combination's find is what nothing beneath it shows in the same place" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        for shape in [(1u64, SCAN_CHUNK), (2, 1)] {
+            assert two_sets_said("", shape.0, shape.1)? == ["ss03+ss04: 4", "cell g1 g1 g1.after 2: ab (g0 g0)", "join ab candidate", "witness cell g1 g1 g1.after ab", "ss04+ss03: 1", "join ab search"]
+            assert two_sets_said("ss03 default", shape.0, shape.1)? == ["ss03+ss04: 4", "cell g1 g1 g1.after 4: abab (g0 g0)", "join abab candidate", "witness cell g1 g1 g1.after abab", "ss04+ss03: 2", "join aab search"]
+        }
+    }
+}
+
+// The larger combination lists the texts, and the second `b` of `abab` changes under two of its sets as under all three.
+test "a larger combination's texts give a smaller one its own" {
+    provide { std.tasks.PoolTasks, Harfbuzz } {
+        let rows = ["g0 g1.after new - - -"]
+        let smaller = combination_json("ss03+ss04", "default ss03 ss04", [], "", rows)
+        let larger = combination_json("ss03+ss04+ss07", "default ss03 ss04 ss03+ss04", [letter_json("g1", "-", "", "abab")], "ab abab", rows)
+        for shape in [(1u64, 1u64), (2, 1), (1, SCAN_CHUNK)] {
+            let answers = stand_answers_with(stand_request(6, 0, [smaller.clone(), larger.clone()]), shape.0, shape.1, "", true)?
+            assert answer_lines(answers[0]) == ["ss03+ss04: 0", "cell g1 g1 g1.after 4: abab (g0 g0)", "join abab candidate", "witness cell g1 g1 g1.after abab"]
+            assert answer_lines(answers[1]) == ["ss03+ss04+ss07: 3", "quiet g1 - - - -", "join - candidate"]
+        }
     }
 }
 
@@ -420,7 +489,7 @@ test "a glyph is refused for a y advance, a lower cluster or an id past the orde
     assert glyph_fault(glyph, 2, 3) == .Some("glyph id 3 is outside the font's glyph order")
 }
 
-priv const WHOLE_REQUEST: str = "{\"format\":\"ams-review-scan-request/2\",\"glyphs\":[[\"a\",\"b\"],[\"a\",\"c\"]],\"unlike\":[\"a\"],\"alphabet\":[97,98],\"context\":2,\"configs\":[{\"config\":\"default\",\"features\":[\"ss03\"],\"letters\":[{\"rune\":\"qsPea\",\"word\":\"a\",\"certificates\":[\"ab\",\"b\"],\"witnesses\":[\"bab\"]}],\"extra_texts\":[\"ba\",\"a\"],\"joins\":[{\"left\":\"a\",\"right\":\"b\",\"old\":true,\"new\":true,\"left_word\":\"a\",\"right_word\":null,\"inventory\":\"ab\"}]}]}"
+priv const WHOLE_REQUEST: str = "{\"format\":\"ams-review-scan-request/3\",\"glyphs\":[[\"a\",\"b\"],[\"a\",\"c\"]],\"unlike\":[\"a\"],\"alphabet\":[97,98],\"context\":2,\"configs\":[{\"config\":\"default\",\"features\":[\"ss03\"],\"groups\":[[97],[98,99]],\"beneath\":[[],[\"ss04\"]],\"letters\":[{\"rune\":\"qsPea\",\"word\":\"a\",\"certificates\":[\"ab\",\"b\"],\"witnesses\":[\"bab\"]}],\"extra_texts\":[\"ba\",\"a\"],\"joins\":[{\"left\":\"a\",\"right\":\"b\",\"old\":true,\"new\":true,\"left_word\":\"a\",\"right_word\":null,\"inventory\":\"ab\"}]}]}"
 
 test "a whole request reads as what it says" {
     let request = parse_scan_request(WHOLE_REQUEST)?
@@ -430,6 +499,7 @@ test "a whole request reads as what it says" {
     assert request.context == 2
     let config: view ScanConfig = request.configs[0]
     assert request.symbols.resolve(config.features[0]) == "ss03"
+    assert config.groups == [[97], [98, 99]] && config.beneath.len() == 2 && config.beneath[0].is_empty() && request.symbols.resolve(config.beneath[1][0]) == "ss04"
     let letter: view ScanLetter = config.letters[0]
     assert request.symbols.resolve(letter.rune) == "qsPea"
     assert plain_text(request.texts.get(letter.word)) == "a"
@@ -455,8 +525,8 @@ priv fn request_fault(old: str, new: str) -> str {
 
 test "a malformed request is refused where it is malformed" {
     let cases: Vec<(str, str, str)> = [
-        ("request/2", "request/0", "not an ams-review-scan-request/2 request: format marker is \"ams-review-scan-request/0\""),
-        ("\"format\":\"ams-review-scan-request/2\",", "", "not an ams-review-scan-request/2 request: format marker is absent"),
+        ("request/3", "request/0", "not an ams-review-scan-request/3 request: format marker is \"ams-review-scan-request/0\""),
+        ("\"format\":\"ams-review-scan-request/3\",", "", "not an ams-review-scan-request/3 request: format marker is absent"),
         ("\"context\":2,", "\"context\":2,\"extra\":1,", "a review-scan request carries exactly the fields its writer writes: missing [], unknown [\"extra\"]"),
         ("\"context\":2,", "", "a review-scan request carries exactly the fields its writer writes: missing [\"context\"], unknown []"),
         (",[\"a\",\"c\"]", "", "at glyphs: expected the two fonts' glyph orders, before and after"),
@@ -466,6 +536,8 @@ test "a malformed request is refused where it is malformed" {
         ("[97,98]", "[55296]", "at alphabet.0: expected a code point"),
         ("\"context\":2", "\"context\":-1", "at context: expected a count"),
         ("[\"ss03\"]", "[\"\"]", "at configs.0.features.0: expected a name"),
+        ("[[97],[98,99]]", "[[97],[]]", "at configs.0.groups: expected at most 32 groups of code points, none empty"),
+        ("[[],[\"ss04\"]]", "[[\"ss04\"],[],[\"ss04\"]]", "at configs.0.beneath.2: the features ss04 is listed twice"),
         ("\"word\":\"a\"", "\"word\":\"\"", "at configs.0.letters.0.word: expected a text"),
         ("[\"ab\",\"b\"]", "[\"b\",\"b\"]", "at configs.0.letters.0.certificates.1: the certificate 0062 is listed twice"),
         ("[\"ab\",\"b\"]", "[\"\"]", "at configs.0.letters.0.certificates.0: expected a text"),

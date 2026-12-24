@@ -22,7 +22,7 @@ priv struct FieldPlace {
     since: u64,
 }
 
-priv const FIELD_PLACES: [FieldPlace; 46] = [
+priv const FIELD_PLACES: [FieldPlace; 48] = [
     FieldPlace { table: "head", name: "majorVersion", at: 0, form: .U16, since: 0 },
     FieldPlace { table: "head", name: "minorVersion", at: 2, form: .U16, since: 0 },
     FieldPlace { table: "head", name: "fontRevision", at: 4, form: .I32, since: 0 },
@@ -51,6 +51,8 @@ priv const FIELD_PLACES: [FieldPlace; 46] = [
     FieldPlace { table: "OS/2", name: "usWeightClass", at: 4, form: .U16, since: 0 },
     FieldPlace { table: "OS/2", name: "usWidthClass", at: 6, form: .U16, since: 0 },
     FieldPlace { table: "OS/2", name: "fsType", at: 8, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "yStrikeoutSize", at: 26, form: .I16, since: 0 },
+    FieldPlace { table: "OS/2", name: "yStrikeoutPosition", at: 28, form: .I16, since: 0 },
     FieldPlace { table: "OS/2", name: "fsSelection", at: 62, form: .U16, since: 0 },
     FieldPlace { table: "OS/2", name: "usFirstCharIndex", at: 64, form: .U16, since: 0 },
     FieldPlace { table: "OS/2", name: "usLastCharIndex", at: 66, form: .U16, since: 0 },

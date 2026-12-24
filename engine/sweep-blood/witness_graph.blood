@@ -130,7 +130,9 @@ pub fn TokenClasses.letters(c: TokenClasses, label: [u8]) -> u64 {
         return least ?? 1
     }
     if is_plain_boundary(label) { return 1 }
-    std.bytes.count_byte(label[0..std.bytes.find_byte(label, 0, label.len(), '.')], '_') + 1
+    // A letter's name ends at its first dot, or at the sets that the table for every combination names it with.
+    let end = std.bytes.find_byte(label, 0, std.bytes.find_byte(label, 0, label.len(), '.'), '@')
+    std.bytes.count_byte(label[0..end], '_') + 1
 }
 
 /// How many labels an output may have, so that four of them pack into 64 bits.
@@ -193,9 +195,12 @@ priv fn WitnessGraph.state(mut g: WitnessGraph, cell_and_token: u32) -> u32 {
     state
 }
 
+/// Counts the code points that each label spells.
+pub fn WitnessGraph.count_letters(mut g: WitnessGraph, classes: TokenClasses) { for id in 0..g.labels.len() { g.letters.push(classes.letters(g.labels.label(id.to_u32()))) } }
+
 /// Finds the cheapest path to every state, and lets the edges go. States of equal cost are settled in the order of their cell's and then their token's number, and a path that is no cheaper replaces none.
 pub fn WitnessGraph.solve(mut g: WitnessGraph, classes: TokenClasses) {
-    for id in 0..g.labels.len() { g.letters.push(classes.letters(g.labels.label(id.to_u32()))) }
+    g.count_letters(classes)
     let edges = std.mem.take(mut g.edges)
     std.slice.sort_u64(mut edges)
     edges.dedup()

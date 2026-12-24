@@ -122,9 +122,16 @@ test "a command takes its positional arguments and at most one lifeline" {
 
 test "a record in another format is refused by the name of its format" {
     let doc = record_json("{\"format\":\"ams-review-snapshot/5\"}")
-    let mend = "and this reader reads only ams-review-snapshot/6; take a new one with `uv run python -m engine.review.snapshot take`"
+    let mend = "and this reader reads only ams-review-snapshot/6 and ams-review-snapshot/7; take a new one with `uv run python -m engine.review.snapshot take`"
     assert wrong_format("home/abc", doc, doc.field(doc.root, "format")) == "home/abc is a 'ams-review-snapshot/5' snapshot, $mend"
     assert wrong_format("home/abc", doc, .None) == "home/abc is a None snapshot, $mend"
+}
+
+test "a table's rows are every line but the comments, the column line and the blank ones" {
+    let table = "# a comment\ninput\tbacktrack\nqsIt\t-\tqsIt.a\n \t\n\nqsTea@ss03\t-\nqsOy"
+    let rows: Vec<str> = []
+    for (start, end) in table_rows(table) { rows.push(table[start..end].clone()) }
+    assert rows == ["qsIt\t-\tqsIt.a\n", "qsTea@ss03\t-\n", "qsOy"]
 }
 
 /// Writes a build with one configuration, ·Ah's rule and the ligature's, whose tables were built from `stamp`.

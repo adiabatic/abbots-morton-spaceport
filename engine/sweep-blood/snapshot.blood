@@ -7,8 +7,11 @@
 // The home's `current` file names the current snapshot. A take writes into a staging directory `.taking-<suffix>` under the home, beside a lock file that it holds locked until it ends, so that a later take can tell what a killed one left. An install checks everything first. Then, where no stop can cut it short, it renames the directory, points `current` at it, and deletes every other snapshot but the one that was current. Where `current` named no snapshot that is there, it deletes none, since nothing says what the lost name kept.
 namespace ams_sweep
 
-/// The format of a snapshot's record.
-pub const SNAPSHOT_FORMAT: str = "ams-review-snapshot/6"
+/// The format of the record that a take writes. A snapshot in it may list the table for every combination of the stylistic sets ([`ams_kernel.EVERY_SET`]) among its configurations.
+pub const SNAPSHOT_FORMAT: str = "ams-review-snapshot/7"
+
+/// The formats of the records that are read. A snapshot in the first holds the settled configurations alone, so the review says of it that the combinations are not checked.
+pub const READABLE_FORMATS: [str; 2] = ["ams-review-snapshot/6", SNAPSHOT_FORMAT]
 
 /// The formats of a take's request, and of the three commands' answers.
 pub const TAKE_REQUEST_FORMAT: str = "ams-snapshot-take-request/1"
@@ -266,7 +269,7 @@ priv fn checked_output(directory: str, config: str) -> WindowsHead needs { std.s
     head
 }
 
-/// Reads the record of the snapshot in a directory without checking it against the directory's files. It must be in `SNAPSHOT_FORMAT`, its digest a string, its time a string or null, and its configurations a list of names or null.
+/// Reads the record of the snapshot in a directory without checking it against the directory's files. It must be in one of [`READABLE_FORMATS`], its digest a string, its time a string or null, and its configurations a list of names or null.
 pub fn read_snapshot_record(directory: str) -> Snapshot needs { std.sys.Fs } fails { SweepError } {
     let path = path_in(directory, RECORD_NAME)
     let text = std.sys.Fs.read_text(path) catch {
@@ -275,7 +278,7 @@ pub fn read_snapshot_record(directory: str) -> Snapshot needs { std.sys.Fs } fai
     }
     let record = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail sweep_failure("$path does not read: $message") }
     let format: Option<u32> = if record.kind(record.root) == .Object { record.field(record.root, "format") } else { .None }
-    let known = if format is .Some(node) { is_the_text(record, node, SNAPSHOT_FORMAT) } else { false }
+    let known = if format is .Some(node) { record.kind(node) == .String && is_one_of(record.text(node).to_owned(), READABLE_FORMATS) } else { false }
     if !known { fail sweep_failure(wrong_format(directory, record, format)) }
     let _ = configs_of(record) catch { SweepError { message } => fail sweep_failure("$path $message") }
     let snapshot = Snapshot { directory: directory.clone(), record: move record }
@@ -286,14 +289,14 @@ pub fn read_snapshot_record(directory: str) -> Snapshot needs { std.sys.Fs } fai
     snapshot
 }
 
-/// The refusal of a record in another format, or in none.
+/// The refusal of a record in a format that is not read, or in none.
 priv fn wrong_format(directory: str, record: ams_kernel.Json, format: Option<u32>) -> str {
     let found = "None"
     if format is .Some(node) {
         let kind = record.kind(node)
         if kind == .String { found = repr(record.text(node)) } else if kind != .Null { found = json_value_text(record, node) }
     }
-    "$directory is a $found snapshot, and this reader reads only $SNAPSHOT_FORMAT; take a new one with `uv run python -m engine.review.snapshot take`"
+    "$directory is a $found snapshot, and this reader reads only ${std.text.join(READABLE_FORMATS.to_vec(), " and ")}; take a new one with `uv run python -m engine.review.snapshot take`"
 }
 
 /// Reads the snapshot in a directory and checks it: every file its record names is there with the content the record says, every configuration has its files and a windows output with the record's stamps, the font and the kern table are there, and the digest is the record's own.
@@ -524,6 +527,31 @@ pub fn parse_take_request(text: str) -> TakeRequest fails { SweepError } {
 priv fn rule_input(line: str) -> Option<view str> from { line } {
     if line.starts_with("#") || line.starts_with("input\t") || trim_text(line).is_empty() { return .None }
     .Some(line[0..std.bytes.find_byte(line, 0, line.len(), '\t')])
+}
+
+/// The text of the settlement table that a snapshot holds of a configuration.
+pub fn snapshot_table(directory: str, config: str) -> str needs { std.sys.Fs } fails { SweepError } {
+    let path = path_in(directory, settlement_name(config))
+    whole_lines(path, unpacked(path)?)?
+}
+
+/// A settlement table's text, which holds no carriage return.
+priv fn whole_lines(path: str, move bytes: Vec<u8>) -> str fails { SweepError } {
+    let text = utf8_text(path, move bytes)?
+    if std.bytes.find_byte(text, 0, text.len(), '\r') < text.len() { fail sweep_failure("$path: a line holds a carriage return") }
+    text
+}
+
+/// Where each row of a settlement table's text starts and ends, its line end included, in rule order: every line but the comments, the column line and the blank ones.
+pub fn table_rows(table: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    while start < table.len() {
+        let end = std.num.min(std.bytes.find_byte(table, start, table.len(), '\n') + 1, table.len())
+        if rule_input(table[start..end]).is_some() { out.push((start, end)) }
+        start = end
+    }
+    out
 }
 
 /// How many rules a settlement table's text holds, and whether they are the head's, input for input.
@@ -770,8 +798,7 @@ priv fn stage_tables(tables: str, staging: str, spelling: Spelling, config: str)
         SweepError { message } => fail sweep_failure("$tables's $config windows head does not read ($message); $REBUILD"),
     }
     let settlement = path_in(tables, "settlement-$config.tsv")
-    let table = utf8_text(settlement, read_whole(settlement)?)?
-    if std.bytes.find_byte(table, 0, table.len(), '\r') < table.len() { fail sweep_failure("$settlement: a line holds a carriage return") }
+    let table = whole_lines(settlement, read_whole(settlement)?)?
     let (held, same) = compare_rules(table, rules)
     if !same { fail sweep_failure("$tables's $config settlement table holds $held rules and its windows head ${rules.len()}, not the same rules; $REBUILD") }
     let certificates = certificates_text(spelling, config, rules)?

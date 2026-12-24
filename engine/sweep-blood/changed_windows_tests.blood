@@ -1,0 +1,37 @@
+namespace ams_sweep
+
+/// Windows whose first word is one of `kinds` and whose second is drawn from a small range, so that some are there twice.
+priv fn drawn_windows(mut windows: ChangedWindows, count: u64, kinds: u64, seed: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let state = seed
+    for _ in 0..count {
+        state = (state * 48_271) % 2_147_483_647
+        let pair = (state % kinds, state >> 7 & 0xFFFF)
+        windows.push(ChangedWindow { cells: pair.0, rights: pair.1 })
+        out.push(pair)
+    }
+    out
+}
+
+priv fn holds_in_order(windows: ChangedWindows, move pairs: Vec<(u64, u64)>) -> bool {
+    pairs.sort_unstable()
+    if windows.len() != pairs.len() { return false }
+    for at in 0..pairs.len() { if (windows.at(at).cells, windows.at(at).rights) != pairs[at] { return false } }
+    true
+}
+
+test "windows are sorted across their pieces, and a filled one can be filled again" {
+    let windows = ChangedWindows.new()
+    for (count, kinds) in [(PIECE_WINDOWS + 5000, 7u64), (0, 1), (1, 1), (2, 2), (17, 3), (3000, 1), (PIECE_WINDOWS, 100_000)] {
+        windows.clear()
+        let pairs = drawn_windows(mut windows, count, kinds, count + 11)
+        windows.sort()
+        assert holds_in_order(windows, move pairs)
+        // Sorted ones stay so.
+        let first: Vec<(u64, u64)> = []
+        for at in 0..windows.len() { first.push((windows.at(at).cells, windows.at(at).rights)) }
+        windows.sort()
+        assert holds_in_order(windows, move first)
+    }
+    assert windows.pieces.len() == 2
+}

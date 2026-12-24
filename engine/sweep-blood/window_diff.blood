@@ -7,6 +7,8 @@
 // The build's rows make a graph of states (`witness_graph.blood`), and the cheapest path to a changed window, its input and its right slots make a witness, a text that should show the change. A witness can still miss its window, since a path matches only the token after each position, so a cell change has up to `WITNESS_WINDOWS` of them, the cheapest first.
 //
 // Labels take numbers in the order they are met, and these decide between paths of equal cost: at the end of each run of groups with one input, left and right1, the left, the input, the right1 and the outcomes; at a group that differs, its four prefix fields, and then for each changed window its old and new cell and its right3 and right4.
+//
+// The table for every combination of the stylistic sets is walked and compared the same way, and its witnesses are searched for otherwise (`window_combined.blood`).
 namespace ams_sweep
 
 /// How many changed windows of one cell change have a witness at most.
@@ -83,12 +85,12 @@ priv fn GroupSide.close(move side: GroupSide) needs { std.sys.Fs } {
     std.sync.Channel.release(move spare)
 }
 
-/// Reads an output's groups into the side's channel until they end, fail, or the channel is closed.
-priv fn GroupSide.read(side: GroupSide) needs { std.sys.Fs, std.tasks.Tasks } {
+/// Reads an output's groups, or what a combination leaves of them, into the side's channel until they end, fail, or the channel is closed.
+priv fn GroupSide.read(side: GroupSide, projected: Option<ProjectedSide>) needs { std.sys.Fs, std.tasks.Tasks } {
     let handed = try side.output.recv()
     match move handed {
         .Ok(output) => {
-            let read = try output.with_rows() { rows, pieces => try send_groups(mut rows, pieces, side) }
+            let read = try output.with_rows() { rows, pieces => try send_groups(mut rows, pieces, side, projected) }
             let _ = side.batches.send(GroupBatch { bytes: [], ends: [], fault: if read is .Err(error) { error.message.clone() } else { "" } })
         },
         .Err(_) => {},
@@ -98,8 +100,9 @@ priv fn GroupSide.read(side: GroupSide) needs { std.sys.Fs, std.tasks.Tasks } {
 priv fn GroupSide.empty_batch(side: GroupSide) -> GroupBatch { GroupBatch { bytes: spare_buffer(side.spare, GROUP_BATCH + 65_536), ends: [], fault: "" } }
 
 /// Sends the groups of the rows, and those before a failure, before it fails.
-priv fn send_groups(mut rows: WindowsRows, pieces: BasePieces, side: GroupSide) needs { std.sys.Fs } fails { SweepError } {
+priv fn send_groups(mut rows: WindowsRows, pieces: BasePieces, side: GroupSide, projected: Option<ProjectedSide>) needs { std.sys.Fs } fails { SweepError } {
     let batch = side.empty_batch()
+    let projection = Projection.new()
     // The group that is open, and the end of its prefix.
     let start: u64 = 0
     let prefix: u64 = 0
@@ -115,14 +118,29 @@ priv fn send_groups(mut rows: WindowsRows, pieces: BasePieces, side: GroupSide) 
             batch.bytes.push_bytes(row[prefix - start..])
             continue
         }
-        if prefix > start { batch.ends.push((prefix.to_u32(), batch.bytes.len().to_u32())) }
+        if prefix > start { batch.end_group(mut projection, projected, start, prefix)? }
         if batch.bytes.len() >= GROUP_BATCH { if side.batches.send(std.mem.replace(mut batch, side.empty_batch())).is_err() { return } }
         start = batch.bytes.len()
         prefix = start + prefix_length(row)
         batch.bytes.push_bytes(row)
     }
-    if prefix > start { batch.ends.push((prefix.to_u32(), batch.bytes.len().to_u32())) }
+    if prefix > start { batch.end_group(mut projection, projected, start, prefix)? }
     if !batch.ends.is_empty() { let _ = side.batches.send(move batch) }
+}
+
+/// Ends the group that is open in a batch. Where the side is read under a combination, the group's rows are replaced with what the combination leaves of them.
+@inline
+priv fn GroupBatch.end_group(mut batch: GroupBatch, mut projection: Projection, projected: Option<ProjectedSide>, start: u64, prefix: u64) fails { SweepError } {
+    let end = prefix
+    if projected is .Some(side) {
+        let left = projection.read(side, batch.bytes.view_range(start, prefix), batch.bytes.view_range(prefix, batch.bytes.len()))?
+        batch.bytes.truncate(start)
+        if !left { return }
+        batch.bytes.push_bytes(projection.prefix)
+        end = batch.bytes.len()
+        batch.bytes.push_bytes(projection.rests)
+    }
+    batch.ends.push((end.to_u32(), batch.bytes.len().to_u32()))
 }
 
 /// How long the first four fields of a row are with the tabs after them. A row that has been merged has more.
@@ -237,6 +255,9 @@ priv struct GroupRow {
     outcome: u32,
 }
 
+@cold
+priv fn not_seven_fields(rest: [u8]) -> SweepError { sweep_failure("a windows row is not seven fields: ${ams_kernel.debug_str(std.text.from_utf8_lossy(rest))}") }
+
 /// Reads a group's rows.
 priv fn window_group_rows(rests: [u8], mut names: LabelTable) -> Vec<GroupRow> fails { SweepError } {
     let out: Vec<GroupRow> = []
@@ -245,7 +266,7 @@ priv fn window_group_rows(rests: [u8], mut names: LabelTable) -> Vec<GroupRow> f
         let end = std.bytes.find_byte(rests, start, rests.len(), '\n')
         let first = std.bytes.find_byte(rests, start, end, '\t')
         let second = if first < end { std.bytes.find_byte(rests, first + 1, end, '\t') } else { end }
-        if second == end || std.bytes.find_byte(rests, second + 1, end, '\t') < end { fail sweep_failure("a windows row is not seven fields: ${ams_kernel.debug_str(std.text.from_utf8_lossy(rests[start..end + 1]))}") }
+        if second == end || std.bytes.find_byte(rests, second + 1, end, '\t') < end { fail not_seven_fields(rests[start..end + 1]) }
         out.push(GroupRow { right3: names.id(rests[start..first]), right4: names.id(rests[first + 1..second]), outcome: names.id(rests[second + 1..end]) })
         start = end + 1
     }
@@ -322,19 +343,11 @@ priv fn compare_group(mut c: TokenClasses, old: [GroupRow], new: [GroupRow]) -> 
     out
 }
 
-/// A changed window: its input, left and four right slots, and its old and new cells, by the graph's labels.
-@derive(Copy)
-priv struct ChangedWindow {
-    slots: [u32; 6],
-    old: u32,
-    new: u32,
-}
-
 /// What the walk over both outputs gathers.
-priv struct WindowWalk {
+pub struct WindowWalk {
     graph: WitnessGraph,
     classes: TokenClasses,
-    changed: Vec<ChangedWindow>,
+    changed: ChangedWindows,
     groups: u64,
     differing: u64,
     one_sided: u64,
@@ -382,7 +395,7 @@ priv fn WindowWalk.compare(mut walk: WindowWalk, prefix: [u8], old: [u8], new: [
         let after = walk.graph.id(walk.classes.names.label(change.after))?
         slots[4] = walk.graph.id(walk.classes.names.label(change.right3))?
         slots[5] = walk.graph.id(walk.classes.names.label(change.right4))?
-        walk.changed.push(ChangedWindow { slots, old: before, new: after })
+        walk.changed.push(ChangedWindow.of(slots, before, after))
     }
 }
 
@@ -418,20 +431,20 @@ priv fn WindowWalk.cells(mut walk: WindowWalk) -> Vec<WindowCell> fails { SweepE
     let ranks = walk.graph.labels.ranks()
     let order: Vec<u32> = Vec.with_capacity(walk.changed.len())
     for at in 0..walk.changed.len() { order.push(at.to_u32()) }
-    order.sort_by() { a, b => compare_labels(ranks, change_key(walk.changed[a]), change_key(walk.changed[b])) }
+    order.sort_by() { a, b => compare_labels(ranks, change_key(walk.changed.at(a.to_u64())), change_key(walk.changed.at(b.to_u64()))) }
     let out: Vec<WindowCell> = []
     let first: u64 = 0
     while first < order.len() {
-        let key = change_key(walk.changed[order[first]])
+        let key = change_key(walk.changed.at(order[first].to_u64()))
         let last = first + 1
-        while last < order.len() && change_key(walk.changed[order[last]]) == key { last += 1 }
+        while last < order.len() && change_key(walk.changed.at(order[last].to_u64())) == key { last += 1 }
         out.push(walk.cell(ranks, key, order[first..last])?)
         first = last
     }
     out
 }
 
-priv fn change_key(window: ChangedWindow) -> [u32; 3] { [window.slots[0], window.old, window.new] }
+priv fn change_key(window: ChangedWindow) -> [u32; 3] { [window.slot(0), window.old(), window.new()] }
 
 /// Makes one cell change of the windows that make it, which are places among the changed ones, in the order they were met.
 priv fn WindowWalk.cell(walk: WindowWalk, ranks: [u32], key: [u32; 3], windows: [u32]) -> WindowCell fails { SweepError } {
@@ -443,7 +456,7 @@ priv fn WindowWalk.cell(walk: WindowWalk, ranks: [u32], key: [u32; 3], windows: 
     let ranked: Vec<RankedWitness> = []
     let path: Vec<u32> = []
     for window in windows {
-        let slots = walk.changed[window].slots
+        let slots = walk.changed.at(window.to_u64()).slots()
         let .Some(before) = walk.graph.prefix(slots[1], slots[0], mut path) else { continue }
         let start = spelled.len()
         spelled.append_copy(path)
@@ -461,12 +474,12 @@ priv fn WindowWalk.cell(walk: WindowWalk, ranks: [u32], key: [u32; 3], windows: 
         let by_cost = a.cost.cmp(b.cost)
         if by_cost != .Equal { by_cost } else {
             let by_text = compare_labels(ranks, spelled[a.start..a.end], spelled[b.start..b.end])
-            if by_text != .Equal { by_text } else { compare_labels(ranks, walk.changed[a.window].slots, walk.changed[b.window].slots) }
+            if by_text != .Equal { by_text } else { compare_labels(ranks, walk.changed.at(a.window.to_u64()).slots(), walk.changed.at(b.window.to_u64()).slots()) }
         }
     }
     let example = windows[0]
     if ranked.is_empty() {
-        for window in windows { if compare_labels(ranks, walk.changed[window].slots, walk.changed[example].slots) == .Less { example = window } }
+        for window in windows { if compare_labels(ranks, walk.changed.at(window.to_u64()).slots(), walk.changed.at(example.to_u64()).slots()) == .Less { example = window } }
     } else {
         example = ranked[0].window
     }
@@ -480,7 +493,7 @@ priv fn WindowWalk.cell(walk: WindowWalk, ranks: [u32], key: [u32; 3], windows: 
     let input = text_of_label(labels, key[0])?
     let old = text_of_label(labels, key[1])?
     let new = text_of_label(labels, key[2])?
-    let find = WindowCell { input: move input, old: move old, new: move new, windows: windows.len(), example: texts_of_labels(labels, walk.changed[example].slots)?, witnesses: [] }
+    let find = WindowCell { input: move input, old: move old, new: move new, windows: windows.len(), example: texts_of_labels(labels, walk.changed.at(example.to_u64()).slots())?, witnesses: [] }
     for witness in chosen { find.witnesses.push(texts_of_labels(labels, spelled[witness.start..witness.end])?) }
     find
 }
@@ -539,17 +552,30 @@ priv fn read_classes(mut r: JsonStream, s: str, mut found: Vec<(str, Vec<str>)>)
     r.close_list(s)?
 }
 
-/// The deep classes that either output defines. Where both define one, the build's members take the place of the snapshot's.
-priv fn classes_of(old: WindowsOutput, new: WindowsOutput) -> TokenClasses fails { SweepError } {
+/// The deep classes that either output defines, and each side's reading of its rows where they are projected onto a combination, the snapshot's first. Where both outputs define one class, the build's members take the place of the snapshot's.
+priv fn classes_of(old: WindowsOutput, new: WindowsOutput, under: Option<Combination>) -> (Vec<ProjectedSide>, TokenClasses) fails { SweepError } {
     let classes = TokenClasses.new()
     classes.read(old)?
+    if under is .Some(combination) {
+        let built = TokenClasses.new()
+        built.read(new)?
+        return project_sides(combination, [move classes, move built])
+    }
     classes.read(new)?
-    move classes
+    ([], move classes)
 }
 
 /// Diffs a configuration's windows output in a snapshot's `windows` directory against the one in a build directory, and makes the witnesses of each cell change.
 pub fn diff_windows(old_directory: str, new_directory: str, config: str) -> WindowDiff needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { SweepError } {
     let started = std.sys.Clock.now()
+    let walk = walk_outputs(old_directory, new_directory, config, .None, ChangedWindows.new())?
+    walk.graph.solve(walk.classes)
+    let cells = walk.cells()?
+    WindowDiff { config: config.clone(), groups: walk.groups, differing: walk.differing, one_sided: walk.one_sided, windows: walk.changed.len(), cells: move cells, seconds: (std.sys.Clock.now() - started).to_f64() / 1e9 }
+}
+
+/// Walks the windows outputs in two directories together, each side's rows projected onto the combination `under` where there is one, and gathers the changed windows in `changed`, which holds none.
+priv fn walk_outputs(old_directory: str, new_directory: str, config: str, under: Option<Combination>, move changed: ChangedWindows) -> WindowWalk needs { std.sys.Fs, std.tasks.Tasks } fails { SweepError } {
     let old = WindowsOutput.open(old_directory, config)?
     let opened = try WindowsOutput.open(new_directory, config)
     let new = match move opened {
@@ -559,21 +585,23 @@ pub fn diff_windows(old_directory: str, new_directory: str, config: str) -> Wind
             fail move error
         },
     }
-    let read = try classes_of(old, new)
+    let read = try classes_of(old, new, under)
     let old_side = GroupSide.of(move old)
     let new_side = GroupSide.of(move new)
-    let classes = match move read {
-        .Ok(classes) => classes,
+    let (sides, classes) = match move read {
+        .Ok(made) => made,
         .Err(error) => {
             old_side.close()
             new_side.close()
             fail move error
         },
     }
-    let walk = WindowWalk { graph: WitnessGraph.new(), classes: move classes, changed: [], groups: 0, differing: 0, one_sided: 0 }
+    let new_rows = (try sides.pop()).ok()
+    let old_rows = (try sides.pop()).ok()
+    let walk = WindowWalk { graph: WitnessGraph.new(), classes: move classes, changed: move changed, groups: 0, differing: 0, one_sided: 0 }
     let walked = scope {
-        let old_reader = fork { old_side.read() }
-        let new_reader = fork { new_side.read() }
+        let old_reader = fork { old_side.read(old_rows) }
+        let new_reader = fork { new_side.read(new_rows) }
         let walked = try walk.run(old_side, new_side)
         std.sync.Channel.close(old_side.batches)
         std.sync.Channel.close(new_side.batches)
@@ -584,7 +612,5 @@ pub fn diff_windows(old_directory: str, new_directory: str, config: str) -> Wind
     old_side.close()
     new_side.close()
     walked?
-    walk.graph.solve(walk.classes)
-    let cells = walk.cells()?
-    WindowDiff { config: config.clone(), groups: walk.groups, differing: walk.differing, one_sided: walk.one_sided, windows: walk.changed.len(), cells: move cells, seconds: (std.sys.Clock.now() - started).to_f64() / 1e9 }
+    walk
 }

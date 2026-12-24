@@ -1,8 +1,11 @@
-// A unit's configuration badge: how the review app says under which configurations a unit's change shows. A unit under every configuration of the corpus has none. Otherwise the badge is the smallest conjunction of feature constraints that selects exactly its configurations, such as `only when ss03 is on and ss05 is off`, or, where at most three constraints do not pin them, the list of them.
+// A unit's configuration badge: how the review app says under which configurations a unit's change shows. A unit under every configuration of the corpus has none. Otherwise the badge is the smallest conjunction of feature constraints that selects exactly its configurations, such as `only when ss03 is on and ss05 is off`, or, where at most three constraints do not pin them, or four in a corpus with combinations of the stylistic sets, the list of them.
 namespace ams_sweep
 
-/// The most constraints a badge's gate holds.
+/// The most constraints a badge's gate holds over the settled configurations.
 priv const GATE_CONSTRAINTS: u64 = 3
+
+/// The most over configurations with a combination of the stylistic sets among them, the largest of which has every set on.
+priv const COMBINED_CONSTRAINTS: u64 = 4
 
 /// One constraint of a gate.
 @derive(Eq)
@@ -59,8 +62,10 @@ pub fn config_badge(configs: [str], universe: [str]) -> ConfigBadge {
         if config != "default" { for tag in config.split("+") { for at in 0..tags.len() { if tags[at] == tag { mask = mask | 1 << at } } } }
         features.push(mask)
     }
+    let most = GATE_CONSTRAINTS
+    for config in universe { if !is_one_of(config, SETTLED_CONFIGS) { most = COMBINED_CONSTRAINTS } }
     if pinned {
-        for size in 1..=std.num.min(GATE_CONSTRAINTS, tags.len()) {
+        for size in 1..=std.num.min(most, tags.len()) {
             let named = subsets(tags.len(), size)
             for off_count in 0..=size {
                 let states = subsets(size, size - off_count)

@@ -69,7 +69,7 @@ test "a label spells the letters of its components, and a class the fewest of it
     let classes = TokenClasses.new()
     classes.define("#Cab", ["qsDay_qsUtter.full", "qsA_qsB_qsC"])
     classes.define("#Cnone", [])
-    let cases: Vec<(str, u64)> = [("#EDGE", 0), ("#NA", 0), ("*", 0), ("space", 1), ("uni200C", 1), ("qsTea.half.en-y5", 1), ("qsDay_qsUtter.full.ex-y5", 2), ("qsA_qsB_qsC", 3), ("#Cab", 2), ("#Cnone", 1), ("#Cundefined", 1)]
+    let cases: Vec<(str, u64)> = [("#EDGE", 0), ("#NA", 0), ("*", 0), ("space", 1), ("uni200C", 1), ("qsTea.half.en-y5", 1), ("qsDay_qsUtter.full.ex-y5", 2), ("qsA_qsB_qsC", 3), ("qsTea@ss03_ss05", 1), ("qsTea@ss03_ss05.half", 1), ("qsDay_qsUtter@ss03_ss05", 2), ("#Cab", 2), ("#Cnone", 1), ("#Cundefined", 1)]
     for case in cases { assert classes.letters(std.bytes.of_str(case.0)) == case.1 }
 }
 

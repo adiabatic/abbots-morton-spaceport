@@ -114,3 +114,17 @@ test "unit counts at the ends of 64 bits wrap" {
     assert exempt_units(json_of(r#"[{"no_verdict": true, "unit_count": 7}]"#)?) == 0
     assert machine_units(std.i64.MIN, 1, 0) == std.i64.MAX && machine_units(3, 1, 1) == 1 && machine_units(3, 4, 1) == 0
 }
+
+test "a corpus that did not check the combinations says so, with what mends it after the verdicts that are owed" {
+    let list = json_of(r#"["the gasp table is gone", "NOT CHECKED: a reason; mend it with `m`", "NOT CHECKED: another"]"#)?
+    let line = unchecked_in(list, 0)
+    assert line == .Some("NOT CHECKED: a reason; mend it with `m`") && unchecked_in(json_of(r#"["a line that is NOT CHECKED: x"]"#)?, 0).is_none()
+    let (differences, _) = unshown_in(list, 0)
+    let (others, none) = unshown_in(json_of(r#"["one", "two"]"#)?, 0)
+    assert differences == 2 && others == 2 && none.is_none()
+    assert diff_level(line, false) == "warn" && diff_level(.None, true) == "warn" && diff_level(.None, false) == "ok"
+    assert diff_remedy(line, true, true) == .Some("m") && diff_remedy(line, false, false) == .Some("m")
+    let accept: Option<str> = .Some("NOT CHECKED: a reason; mend it with `$ACCEPT_REMEDY`")
+    assert diff_remedy(accept, false, true) == .Some(ACCEPT_REMEDY.clone()) && diff_remedy(accept, false, false) == .Some("settle every verdict, then $ACCEPT_REMEDY")
+    assert diff_remedy(.None, true, true) == .Some(ACCEPT_REMEDY.clone()) && diff_remedy(.None, false, true).is_none()
+}

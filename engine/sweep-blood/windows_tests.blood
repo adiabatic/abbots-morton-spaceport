@@ -6,26 +6,29 @@ priv fn listed_part(directory: str, name: str, rows: u64) -> str needs { std.sys
     "{\"name\":\"$name\",\"size\":${bytes.len()},\"sha256\":\"${ams_kernel.sha256_hex(bytes)}\",\"rows\":$rows,\"rows_bytes\":1}"
 }
 
-/// Writes the head of a windows output `default` whose other files are there, its base and, where it has one, its segment holding this many rows.
-priv fn write_windows_head(directory: str, base_rows: u64, segment_rows: Option<u64>) needs { std.sys.Fs, Posix } fails { SweepError } {
+/// Writes the head of a configuration's windows output whose other files are there, its base and, where it has one, its segment holding this many rows.
+priv fn write_windows_head(directory: str, config: str, base_rows: u64, segment_rows: Option<u64>) needs { std.sys.Fs, Posix } fails { SweepError } {
 
-    let head_file = read_whole("$directory/windows-default.head.json.gz")?
-    let segments = if segment_rows is .Some(rows) { listed_part(directory, "windows-default.tsv.gz.1.1.delta", rows)? } else { "" }
-    let stamps = "{\"inputs\":\"fp\",\"table_digest\":\"td\",\"head_file\":{\"name\":\"windows-default.head.json.gz\",\"size\":${head_file.len()},\"sha256\":\"${ams_kernel.sha256_hex(head_file)}\"}}"
-    let base = listed_part(directory, "windows-default.tsv.gz.1.base", base_rows)?
-    let head = "{\"format\":\"$HEAD_FORMAT\",\"output\":\"windows-default.tsv.gz\",\"generation\":1,\"content\":1,\"stamps\":$stamps,\"base\":$base,\"segments\":[$segments],\"merge\":\"key\"}\n"
-    write_file("$directory/windows-default.tsv.gz.head", std.bytes.of_str(head))?
+    let head_file = read_whole("$directory/windows-$config.head.json.gz")?
+    let segments = if segment_rows is .Some(rows) { listed_part(directory, "windows-$config.tsv.gz.1.1.delta", rows)? } else { "" }
+    let stamps = "{\"inputs\":\"fp\",\"table_digest\":\"td\",\"head_file\":{\"name\":\"windows-$config.head.json.gz\",\"size\":${head_file.len()},\"sha256\":\"${ams_kernel.sha256_hex(head_file)}\"}}"
+    let base = listed_part(directory, "windows-$config.tsv.gz.1.base", base_rows)?
+    let head = "{\"format\":\"$HEAD_FORMAT\",\"output\":\"windows-$config.tsv.gz\",\"generation\":1,\"content\":1,\"stamps\":$stamps,\"base\":$base,\"segments\":[$segments],\"merge\":\"key\"}\n"
+    write_file("$directory/windows-$config.tsv.gz.head", std.bytes.of_str(head))?
 }
 
-/// Writes a windows output `default` with these base rows and, unless it is empty, a segment of these lines, `|` standing for a tab.
-priv fn write_windows(directory: str, head_line: str, base: str, segment: str) needs { std.sys.Fs, Posix } fails { SweepError } {
-    write_file("$directory/windows-default.head.json.gz", pack(std.bytes.of_str("$WINDOWS_MARKER$head_line")))?
-    write_file("$directory/windows-default.tsv.gz.1.base", pack(std.bytes.of_str("$WINDOWS_MARKER$head_line$COLUMN_LINE${base.replace("|", "\t")}")))?
+/// Writes the windows output `default` with these base rows and, unless it is empty, a segment of these lines, `|` standing for a tab.
+priv fn write_windows(directory: str, head_line: str, base: str, segment: str) needs { std.sys.Fs, Posix } fails { SweepError } { write_config_windows(directory, "default", head_line, base, segment)? }
+
+/// Writes a configuration's windows output so.
+priv fn write_config_windows(directory: str, config: str, head_line: str, base: str, segment: str) needs { std.sys.Fs, Posix } fails { SweepError } {
+    write_file("$directory/windows-$config.head.json.gz", pack(std.bytes.of_str("$WINDOWS_MARKER$head_line")))?
+    write_file("$directory/windows-$config.tsv.gz.1.base", pack(std.bytes.of_str("$WINDOWS_MARKER$head_line$COLUMN_LINE${base.replace("|", "\t")}")))?
     let rows = std.bytes.count_byte(base, '\n')
-    if segment.is_empty() { return write_windows_head(directory, rows, .None)? }
-    let header = "{\"format\": \"$SEGMENT_FORMAT\", \"output\": \"windows-default.tsv.gz\", \"generation\": 1, \"segment\": 1, \"merge\": \"key\"}\n"
-    write_file("$directory/windows-default.tsv.gz.1.1.delta", pack(std.bytes.of_str("$header${segment.replace("|", "\t")}")))?
-    write_windows_head(directory, rows, .Some(std.bytes.count_byte(segment, '\n')))?
+    if segment.is_empty() { return write_windows_head(directory, config, rows, .None)? }
+    let header = "{\"format\": \"$SEGMENT_FORMAT\", \"output\": \"windows-$config.tsv.gz\", \"generation\": 1, \"segment\": 1, \"merge\": \"key\"}\n"
+    write_file("$directory/windows-$config.tsv.gz.1.1.delta", pack(std.bytes.of_str("$header${segment.replace("|", "\t")}")))?
+    write_windows_head(directory, config, rows, .Some(std.bytes.count_byte(segment, '\n')))?
 }
 
 priv fn gather_rows(mut rows: WindowsRows, pieces: BasePieces) -> str needs { std.sys.Fs } fails { SweepError } {
@@ -69,10 +72,10 @@ test "rows out of order, too many or too few, and a short row are refused" {
         let short = try live_rows(at)
         assert short is .Err(error) && error.message == "$label: the base: row 1 is not a window row: \"a\\tb\\tc\\td\\te\\n\""
         write_windows(at, PLAIN_LINE, "a|b|c|d|e|f|1\nb|b|c|d|e|f|2\n", "")?
-        write_windows_head(at, 1, .None)?
+        write_windows_head(at, "default", 1, .None)?
         let many = try live_rows(at)
         assert many is .Err(error) && error.message == "$label: the base holds more than the 1 rows its head lists"
-        write_windows_head(at, 3, .None)?
+        write_windows_head(at, "default", 3, .None)?
         let few = try live_rows(at)
         assert few is .Err(error) && error.message == "$label: the base ends after 2 rows where its head lists 3"
     }

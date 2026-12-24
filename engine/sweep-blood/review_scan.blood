@@ -1,8 +1,10 @@
 // The review corpus's candidate scan. For each configuration of a table diff it shapes every candidate text in the before font and in the after font, and keeps of the two runs the cell changes they show, the changed letters' quiet records, and what the search for the changed join rows starts from. The corpus builder folds the answer into review units. The accept's sweep runs the same scan with witnesses and without join rows. `review_scan_request.blood` says what a request holds.
 //
-// **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and every text that holds a letter's spelling with at most `context` alphabet symbols around it. They are taken in order of length and then of code points, and "first" and "least" below mean in that order. A text is shaped with the configuration's features on and `kern` off.
+// **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and every text that holds a letter's spelling with at most `context` alphabet symbols around it, one more for each group of letters past the first, and a letter of each group. They are taken in order of length and then of code points, and "first" and "least" below mean in that order. A text is shaped with the configuration's features on and `kern` off.
 //
 // **What a candidate shows.** Where the two runs' glyph names differ, each position that starts a cluster in both runs is a cell change when its two glyphs differ or cover different spans. The change is the rune, the old glyph and the new one, the rune being the base label of the after glyph, or of the before glyph where that one covers more. A change keeps its shortest candidates and every pair of glyphs, before and after, it is seen after, `#EDGE` at a run's start. Where the names are equal, the runs draw alike when their placements are equal and no glyph is an `unlike` one. A text that draws alike is quiet: a letter keeps the first quiet text among its certificates and the first that holds its spelling. Of the texts that do not draw alike with equal names, a letter keeps the first that holds its spelling, its unattributed text. A glyph that is the left cell of a join row the run's table holds gives a prefix, the text up to the end of its cluster, and each cell keeps its least on each side. A join row keeps the first candidate whose runs hold its pair as neighbors, in the run of each table that holds the row.
+//
+// **Combinations.** Under a configuration with others beneath it, a cell change or a join row counts only where it is the configuration's own (`combined.blood`): the text is shaped under each configuration beneath, in the request's order, and what one of them shows at the same place is not the combination's. It goes to the smaller combination that shows it, where that one is in the request and nothing beneath it shows the change there, and what a settled configuration shows is dropped. A row is shown where its left glyph's cluster starts and its right glyph is next, in the run of the one table that holds the row, or at one place in both runs for a row that both hold. This goes for the candidates, the witnesses and the join search alike. A combination keeps no quiet text, and its prefixes are its own runs', whatever a smaller one shows. A smaller combination takes a larger one's texts for a cell change where they are shorter than its own, both where they are as long, a row's text where its own search found none, and a witness where it is less.
 //
 // **Witnesses** are shaped after every candidate. A witness gives a cell change its first witness, and a letter that lists it its first witness that does not draw alike with equal names. Nothing else is kept of one.
 //
@@ -154,6 +156,16 @@ priv fn holds_word(text: [u32], word: [u32]) -> bool {
     false
 }
 
+/// How many symbols the input sweep puts around a letter under a configuration of `groups` groups of letters: one more for each group past the first, since a text of the configuration's own spends a symbol on each.
+pub fn sweep_context(context: u64, groups: u64) -> u64 { context.saturating_add(if groups > 1 { groups - 1 } else { 0 }) }
+
+/// Which of the groups a code point is in, a bit a group.
+priv fn groups_of(groups: [Vec<u32>], point: u32) -> u32 {
+    let bits: u32 = 0
+    for at in 0..groups.len() { if groups[at].contains(point) { bits = bits | 1u32 << at.to_u32() } }
+    bits
+}
+
 /// How many texts the input sweep makes of one spelling, a text that two placements spell alike counted twice, or None where they are more than a `u32` counts.
 priv fn sweep_size(symbols: u64, context: u64) -> Option<u64> {
     let size: u64 = 0
@@ -235,10 +247,75 @@ pub fn SweepContexts.push_sweep(s: SweepContexts, mut w: TextWords, spelling: [u
     }
 }
 
+/// The texts of a combination's input sweep in the making: those that hold a spelling, some symbols around it, and a letter of each group. The symbols are chosen one after another, and a choice that leaves fewer places than there are groups to fill is not followed, so the work is in proportion to the texts.
+priv struct GroupedSweep {
+    /// The alphabet's symbols, each with its groups.
+    symbols: Vec<(u32, u32)>,
+    spelling: Vec<u32>,
+    /// Whether no symbol is in two groups. Where one is, any number of groups may take one place.
+    apart: bool,
+    around: Vec<u32>,
+    text: Vec<u32>,
+}
+
+priv fn GroupedSweep.choose(mut s: GroupedSweep, mut w: TextWords, places: u64, wanted: u32, mut out: Vec<u64>) {
+    let needed = if s.apart { wanted.popcount().to_u64() } else if wanted != 0 { 1 } else { 0 }
+    if needed > places { return }
+    if places == 0 {
+        for before in 0..s.around.len() + 1 {
+            s.text.clear()
+            push_points(mut s.text, s.around[0..before])
+            push_points(mut s.text, s.spelling)
+            push_points(mut s.text, s.around[before..])
+            out.push(w.word(s.text))
+        }
+        return
+    }
+    let kept = s.around.len()
+    for at in 0..s.symbols.len() {
+        let (symbol, held) = s.symbols[at]
+        s.around.push(symbol)
+        s.choose(mut w, places - 1, wanted & ~held, mut out)
+        s.around.truncate(kept)
+    }
+}
+
+/// Appends every text that holds a spelling with at most `context` symbols of the alphabet around it and a code point of each group, in no order.
+priv fn push_grouped_sweep(mut w: TextWords, alphabet: [u32], context: u64, groups: [Vec<u32>], spelling: [u32], mut out: Vec<u64>) {
+    let s = GroupedSweep { symbols: [], spelling: spelling.to_vec(), apart: true, around: [], text: [] }
+    for symbol in alphabet { s.symbols.push((symbol, groups_of(groups, symbol))) }
+    for group in groups { for point in group { s.apart = s.apart && groups_of(groups, point).popcount() == 1 } }
+    let wanted = ((1u64 << groups.len()) - 1).to_u32()
+    for point in spelling { wanted = wanted & ~groups_of(groups, point) }
+    for total in 0..context + 1 {
+        if total > 0 && alphabet.is_empty() { return }
+        s.choose(mut w, total, wanted, mut out)
+    }
+}
+
+/// One configuration beneath a combination, prepared.
+priv struct ScanBeneath {
+    features: Vec<Feature>,
+    /// Its place in the request where it is a combination there, and `NO_INDEX` for any other.
+    config: u32,
+    /// The place among the scan's gifts of what the combination gives it.
+    gift: u32,
+    /// What it takes a change from when it shows the change: bit 0 for the combination itself, and bit `at + 1` for the one at `at` in the combination's list.
+    takes: u32,
+}
+
+/// What one combination's texts show that is a smaller one's own, by the two's places in the request.
+@derive(Copy, Eq)
+priv struct ScanGift {
+    from: u32,
+    to: u32,
+}
+
 /// One configuration, prepared.
 priv struct ScanPlan {
     name: str,
     features: Vec<Feature>,
+    beneath: Vec<ScanBeneath>,
     /// The candidates and the witnesses, each once and in order.
     candidates: Vec<u64>,
     witnesses: Vec<u64>,
@@ -267,6 +344,8 @@ pub struct CandidateScan {
     priv alike: Vec<bool>,
     priv edge: u32,
     priv plans: Vec<ScanPlan>,
+    /// In the order of the giving combinations, and for each in that of the taking ones.
+    priv gifts: Vec<ScanGift>,
 }
 
 /// Prepares a request. A feature HarfBuzz cannot read is refused, and so are more candidates than a `u32` counts.
@@ -278,10 +357,11 @@ pub fn CandidateScan.new(move request: ScanRequest) -> CandidateScan needs { Har
     let sweep = SweepContexts { alphabet: [], context: 0, runs: [] }
     let size = sweep_size(request.alphabet.len(), request.context)
     let sweeps = false
-    for config in request.configs { for letter in config.letters { sweeps = sweeps || letter.word != 0 } }
+    for config in request.configs { if config.groups.is_empty() { for letter in config.letters { sweeps = sweeps || letter.word != 0 } } }
     if sweeps && size.is_some() { sweep = SweepContexts.new(words, request.alphabet, request.context) }
     let plans: Vec<ScanPlan> = []
     for config in request.configs { plans.push(plan_config(request, config, mut words, sweep, size.is_some())?) }
+    let gifts = number_gifts(mut plans)
     let bases: Vec<u32> = [0]
     let at: u64 = 1
     while at <= request.symbols.len() {
@@ -292,14 +372,56 @@ pub fn CandidateScan.new(move request: ScanRequest) -> CandidateScan needs { Har
     }
     let alike: Vec<bool> = Vec.filled(bases.len(), true)
     for glyph in request.unlike { alike[glyph.id] = false }
-    CandidateScan { request, words, bases, alike, edge, plans }
+    CandidateScan { request, words, bases, alike, edge, plans, gifts }
+}
+
+/// Lists what each combination gives to each one beneath it.
+priv fn number_gifts(mut plans: Vec<ScanPlan>) -> Vec<ScanGift> {
+    let gifts: Vec<ScanGift> = []
+    for from in 0..plans.len() {
+        for to in 0..plans.len() {
+            for beneath in mut plans[from].beneath {
+                if beneath.config.to_u64() != to { continue }
+                beneath.gift = gifts.len().to_u32()
+                gifts.push(ScanGift { from: from.to_u32(), to: to.to_u32() })
+            }
+        }
+    }
+    gifts
+}
+
+priv fn holds_name(names: [ams_kernel.Sym], name: ams_kernel.Sym) -> bool {
+    for other in names { if other == name { return true } }
+    false
+}
+
+/// Whether some features are some of others and not all.
+priv fn are_fewer(some: [ams_kernel.Sym], all: [ams_kernel.Sym]) -> bool {
+    for name in some { if !holds_name(all, name) { return false } }
+    some.len() < all.len()
+}
+
+priv fn plan_beneath(request: ScanRequest, config: ScanConfig) -> Vec<ScanBeneath> needs { Harfbuzz } fails { SweepError } {
+    let out: Vec<ScanBeneath> = []
+    for on in config.beneath {
+        let beneath = ScanBeneath { features: scan_features(request, config, on)?, config: NO_INDEX, gift: NO_INDEX, takes: 1 }
+        for at in 0..config.beneath.len() { if are_fewer(on, config.beneath[at]) { beneath.takes = beneath.takes | 2u32 << at.to_u32() } }
+        for at in 0..request.configs.len() { if beneath.config == NO_INDEX && !request.configs[at].beneath.is_empty() && request.configs[at].features == on { beneath.config = at.to_u32() } }
+        out.push(beneath)
+    }
+    out
+}
+
+priv fn scan_features(request: ScanRequest, config: ScanConfig, on: [ams_kernel.Sym]) -> Vec<Feature> needs { Harfbuzz } fails { SweepError } {
+    let names: Vec<str> = []
+    for feature in on { names.push(request.symbols.resolve(feature).to_owned()) }
+    features_of(names, ["kern"]) catch { SweepError { message } => fail sweep_failure("${request.symbols.resolve(config.config)}: $message") }
 }
 
 priv fn plan_config(request: ScanRequest, config: ScanConfig, mut words: TextWords, sweep: SweepContexts, fits: bool) -> ScanPlan needs { Harfbuzz } fails { SweepError } {
     let name = request.symbols.resolve(config.config).to_owned()
-    let on: Vec<str> = []
-    for feature in config.features { on.push(request.symbols.resolve(feature).to_owned()) }
-    let features = features_of(on, ["kern"]) catch { SweepError { message } => fail sweep_failure("$name: $message") }
+    let beneath = plan_beneath(request, config)?
+    let features = scan_features(request, config, config.features)?
     let candidates: Vec<u64> = []
     for text in config.extra_texts { candidates.push(words.word(request.texts.get(text))) }
     let witnesses: Vec<u64> = []
@@ -307,6 +429,10 @@ priv fn plan_config(request: ScanRequest, config: ScanConfig, mut words: TextWor
         for text in letter.certificates { candidates.push(words.word(request.texts.get(text))) }
         for text in letter.witnesses { witnesses.push(words.word(request.texts.get(text))) }
         if letter.word == 0 { continue }
+        if !config.groups.is_empty() {
+            push_grouped_sweep(mut words, request.alphabet, sweep_context(request.context, config.groups.len()), config.groups, request.texts.get(letter.word), mut candidates)
+            continue
+        }
         if !fits { fail sweep_failure("$name: the sweep of ${request.context} symbols of context over ${request.alphabet.len()} symbols is too large to index") }
         sweep.push_sweep(mut words, request.texts.get(letter.word), mut candidates)
     }
@@ -332,7 +458,7 @@ priv fn plan_config(request: ScanRequest, config: ScanConfig, mut words: TextWor
     }
     owners.sort()
     witness_owners.sort()
-    let plan = ScanPlan { name, features, candidates, witnesses, owners, witness_owners, certificates, slots: [], slot_count: 0, rows: ams_kernel.WordMap.new(0) }
+    let plan = ScanPlan { name, features, beneath, candidates, witnesses, owners, witness_owners, certificates, slots: [], slot_count: 0, rows: ams_kernel.WordMap.new(0) }
     if config.joins.is_empty() { return plan }
     for side in 0..2 {
         let slots: Vec<u32> = Vec.filled(request.symbols.len() + 1, 0)
@@ -419,12 +545,17 @@ priv fn ScanBench.new(move fonts: FontPair) -> ScanBench { ScanBench { fonts, te
 
 /// Shapes the bench's text in both fonts.
 priv fn ScanBench.shape(mut b: ScanBench, scan: CandidateScan, plan: ScanPlan) needs { ScanShaping } fails { SweepError } {
-    shape_run(mut b.fonts, scan, plan, 0, b.text, mut b.before)?
-    shape_run(mut b.fonts, scan, plan, 1, b.text, mut b.after)?
+    b.shape_under(scan, plan, plan.features)?
 }
 
-priv fn shape_run(mut fonts: FontPair, scan: CandidateScan, plan: ScanPlan, side: u64, text: [u32], mut run: ScanRun) needs { ScanShaping } fails { SweepError } {
-    ScanShaping.shape_side(mut fonts, side, text, plan.features, mut run.glyphs) catch { SweepError { message } => fail shaping_failure(plan, side, text, message) }
+/// Shapes the bench's text in both fonts with the configuration's features, or with those of one beneath it.
+priv fn ScanBench.shape_under(mut b: ScanBench, scan: CandidateScan, plan: ScanPlan, features: [Feature]) needs { ScanShaping } fails { SweepError } {
+    shape_run(mut b.fonts, scan, plan, features, 0, b.text, mut b.before)?
+    shape_run(mut b.fonts, scan, plan, features, 1, b.text, mut b.after)?
+}
+
+priv fn shape_run(mut fonts: FontPair, scan: CandidateScan, plan: ScanPlan, features: [Feature], side: u64, text: [u32], mut run: ScanRun) needs { ScanShaping } fails { SweepError } {
+    ScanShaping.shape_side(mut fonts, side, text, features, mut run.glyphs) catch { SweepError { message } => fail shaping_failure(plan, side, text, message) }
     run.names.clear()
     let order: [ams_kernel.Sym] = scan.request.glyphs[side]
     let last: u32 = 0
@@ -467,9 +598,10 @@ pub fn CellKey.old(c: CellKey) -> u32 { (c.word >> 33).to_u32() }
 
 pub fn CellKey.new(c: CellKey) -> u32 { ((c.word >> 1) & 0xFFFF_FFFF).to_u32() }
 
-/// One substitution of a text's two runs: the change, and the glyphs it is seen after.
+/// One substitution of a text's two runs: its place in the text, the change, and the glyphs it is seen after.
 @derive(Copy, Eq)
 priv struct Substitution {
+    place: u32,
     cell: CellKey,
     left_before: u32,
     left_after: u32,
@@ -493,6 +625,7 @@ priv fn find_substitutions(scan: CandidateScan, before: ScanRun, after: ScanRun,
             if old != new || old_end != new_end {
                 let of_new = new_end >= old_end || scan.bases[old] == scan.bases[new]
                 out.push(Substitution {
+                    place: old_place,
                     cell: CellKey.of(old, new, of_new),
                     left_before: if old_at == 0 { scan.edge } else { before.names[old_at - 1] },
                     left_after: if new_at == 0 { scan.edge } else { after.names[new_at - 1] },
@@ -671,16 +804,21 @@ priv fn chunk_items(counts: [u64], chunk: u64) -> Vec<ScanItem> {
 }
 
 /// Shapes a run of candidates and keeps what they show.
-priv fn scan_candidates(scan: CandidateScan, item: ScanItem, mut b: ScanBench, mut f: ScanFinds) needs { ScanShaping } fails { SweepError } {
+priv fn scan_candidates(scan: CandidateScan, item: ScanItem, mut b: ScanBench, mut f: ScanFinds, mut gifts: Vec<ScanFinds>) needs { ScanShaping } fails { SweepError } {
     let plan: view ScanPlan = scan.plans[item.config]
     let config: view ScanConfig = scan.request.configs[item.config]
     let changes: Vec<Substitution> = []
     let owner = first_owner(plan.owners, item.start)
     let in_before: Vec<u32> = []
+    let shown = ShownChanges { cells: [], rows: [], beneath: [] }
     for at in item.start..item.end {
         let index = at.to_u32()
         scan.words.read(plan.candidates[at], mut b.text)
         b.shape(scan, plan)?
+        if !plan.beneath.is_empty() {
+            scan_combined(scan, plan, config, mut b, index, mut shown, mut f, mut gifts)?
+            continue
+        }
         let owned = owner
         while owner < plan.owners.len() && plan.owners[owner] >> 32 == at { owner += 1 }
         if !same_names(b.before, b.after) {
@@ -699,6 +837,124 @@ priv fn scan_candidates(scan: CandidateScan, item: ScanItem, mut b: ScanBench, m
         in_before.clear()
         scan_rows(plan, config, 0, b.text, b.before, index, mut in_before, mut f)
         scan_rows(plan, config, 1, b.text, b.after, index, mut in_before, mut f)
+    }
+}
+
+/// A cell change that a combination's text shows, its place among the changes of the text, and the configurations it can still be the own change of, in the bits of [`ScanBeneath.takes`].
+@derive(Copy)
+priv struct ShownCell {
+    found: Substitution,
+    order: u32,
+    bits: u32,
+}
+
+/// A join row that a combination's text shows, where it shows it, and the same bits.
+@derive(Copy)
+priv struct ShownRow {
+    place: u32,
+    row: u32,
+    bits: u32,
+}
+
+/// What a combination's text shows.
+priv struct ShownChanges {
+    cells: Vec<ShownCell>,
+    rows: Vec<ShownRow>,
+    /// What the text shows under a configuration beneath.
+    beneath: Vec<Substitution>,
+}
+
+/// Whether a run has a pair of glyphs as neighbors, the left one's cluster at a place.
+priv fn ScanRun.holds_at(run: ScanRun, join: ScanJoin, place: u32) -> bool {
+    for at in 1..run.names.len() { if run.names[at - 1] == join.left.id && run.names[at] == join.right.id && run.glyphs[at - 1].cluster == place { return true } }
+    false
+}
+
+/// Whether a text's two runs show a join row at a place: the before run where the old table holds the row, and the after run where the new one does.
+priv fn shows_row(join: ScanJoin, before: ScanRun, after: ScanRun, place: u32) -> bool { (!join.old || before.holds_at(join, place)) && (!join.new || after.holds_at(join, place)) }
+
+/// Keeps what a candidate of a combination, which is on the bench and shaped, shows of the combination's own, and gives what is a smaller one's.
+priv fn scan_combined(scan: CandidateScan, plan: ScanPlan, config: ScanConfig, mut b: ScanBench, index: u32, mut shown: ShownChanges, mut f: ScanFinds, mut gifts: Vec<ScanFinds>) needs { ScanShaping } fails { SweepError } {
+    shown.take_cells(scan, b)
+    shown.rows.clear()
+    if !config.joins.is_empty() {
+        for side in 0..2 {
+            let run: view ScanRun = if side == 0 { b.before } else { b.after }
+            for at in 0..run.names.len() {
+                let slot = plan.slots[side][run.names[at]]
+                if slot == 0 { continue }
+                offer_prefix(mut f.prefixes[slot - 1], b.text[0..run.cluster_end(at, b.text.len())])
+                if at + 1 == run.names.len() { continue }
+                let .Some(row) = plan.rows.get(pair_key(run.names[at], run.names[at + 1])) else { continue }
+                // A row that both tables hold is taken from the before run.
+                let join = config.joins[row]
+                let place = run.glyphs[at].cluster
+                if (side == 1) == join.old || !shows_row(join, b.before, b.after, place) { continue }
+                shown.rows.push(ShownRow { place, row, bits: 0 })
+            }
+        }
+    }
+    shown.leave_own(scan, plan, config, mut b)?
+    let length = b.text.len()
+    for cell in shown.cells {
+        if cell.bits & 1 != 0 { f.offer(cell.found, index, cell.order, length) }
+        for at in 0..plan.beneath.len() { if cell.bits >> at.to_u32() & 2 != 0 { gifts[plan.beneath[at].gift].offer(cell.found, index, cell.order, length) } }
+    }
+    for row in shown.rows {
+        if row.bits & 1 != 0 { f.seen[row.row] = std.num.min(f.seen[row.row], index) }
+        for at in 0..plan.beneath.len() {
+            if row.bits >> at.to_u32() & 2 == 0 { continue }
+            let gift = plan.beneath[at].gift
+            gifts[gift].seen[row.row] = std.num.min(gifts[gift].seen[row.row], index)
+        }
+    }
+}
+
+/// Takes the cell changes that the bench's runs show.
+priv fn ShownChanges.take_cells(mut shown: ShownChanges, scan: CandidateScan, b: ScanBench) {
+    shown.cells.clear()
+    if same_names(b.before, b.after) { return }
+    find_substitutions(scan, b.before, b.after, b.text.len(), mut shown.beneath)
+    for order in 0..shown.beneath.len() { shown.cells.push(ShownCell { found: shown.beneath[order], order: order.to_u32(), bits: 0 }) }
+}
+
+/// Leaves of what the bench's text shows what is the combination's own or that of a combination beneath it, with the bits of those it is the own change of. The runs on the bench are then those of the last configuration shaped.
+priv fn ShownChanges.leave_own(mut shown: ShownChanges, scan: CandidateScan, plan: ScanPlan, config: ScanConfig, mut b: ScanBench) needs { ScanShaping } fails { SweepError } {
+    if shown.cells.is_empty() && shown.rows.is_empty() { return }
+    let takers: u32 = 1
+    for at in 0..plan.beneath.len() { if plan.beneath[at].gift != NO_INDEX { takers = takers | 2u32 << at.to_u32() } }
+    for cell in mut shown.cells { cell.bits = takers }
+    for row in mut shown.rows { row.bits = takers }
+    for at in 0..plan.beneath.len() {
+        let own: u32 = 2u32 << at.to_u32()
+        let takes = plan.beneath[at].takes
+        let asked = false
+        for cell in shown.cells { asked = asked || cell.bits & (own | takes) != 0 }
+        for row in shown.rows { asked = asked || row.bits & (own | takes) != 0 }
+        if !asked { continue }
+        b.shape_under(scan, plan, plan.beneath[at].features)?
+        shown.beneath.clear()
+        if !shown.cells.is_empty() && !same_names(b.before, b.after) { find_substitutions(scan, b.before, b.after, b.text.len(), mut shown.beneath) }
+        let kept: u64 = 0
+        for place in 0..shown.cells.len() {
+            let cell = shown.cells[place]
+            let too = false
+            for other in shown.beneath { too = too || other.place == cell.found.place && other.cell == cell.found.cell }
+            cell.bits = cell.bits & ~(if too { takes } else { own })
+            if cell.bits == 0 { continue }
+            shown.cells[kept] = cell
+            kept += 1
+        }
+        shown.cells.truncate(kept)
+        kept = 0
+        for place in 0..shown.rows.len() {
+            let row = shown.rows[place]
+            row.bits = row.bits & ~(if shows_row(config.joins[row.row], b.before, b.after, row.place) { takes } else { own })
+            if row.bits == 0 { continue }
+            shown.rows[kept] = row
+            kept += 1
+        }
+        shown.rows.truncate(kept)
     }
 }
 
@@ -723,16 +979,24 @@ priv fn scan_rows(plan: ScanPlan, config: ScanConfig, side: u64, text: [u32], ru
 }
 
 /// Shapes a run of witnesses and keeps what they show. Of the finds' lists only `cells` and `quiet` are used.
-priv fn scan_witnesses(scan: CandidateScan, item: ScanItem, mut b: ScanBench, mut f: ScanFinds) needs { ScanShaping } fails { SweepError } {
+priv fn scan_witnesses(scan: CandidateScan, item: ScanItem, mut b: ScanBench, mut f: ScanFinds, mut gifts: Vec<ScanFinds>) needs { ScanShaping } fails { SweepError } {
     let plan: view ScanPlan = scan.plans[item.config]
     let changes: Vec<Substitution> = []
+    let shown = ShownChanges { cells: [], rows: [], beneath: [] }
     let owner = first_owner(plan.witness_owners, item.start)
     for at in item.start..item.end {
         scan.words.read(plan.witnesses[at], mut b.text)
         b.shape(scan, plan)?
         let owned = owner
         while owner < plan.witness_owners.len() && plan.witness_owners[owner] >> 32 == at { owner += 1 }
-        if !same_names(b.before, b.after) {
+        if !same_names(b.before, b.after) && !plan.beneath.is_empty() {
+            shown.take_cells(scan, b)
+            shown.leave_own(scan, plan, scan.request.configs[item.config], mut b)?
+            for cell in shown.cells {
+                if cell.bits & 1 != 0 { let _ = f.cell(cell.found.cell, at.to_u32(), cell.order, 0) }
+                for place in 0..plan.beneath.len() { if cell.bits >> place.to_u32() & 2 != 0 { let _ = gifts[plan.beneath[place].gift].cell(cell.found.cell, at.to_u32(), cell.order, 0) } }
+            }
+        } else if !same_names(b.before, b.after) {
             find_substitutions(scan, b.before, b.after, b.text.len(), mut changes)
             for order in 0..changes.len() { let _ = f.cell(changes[order].cell, at.to_u32(), order.to_u32(), 0) }
         } else if !draws_alike(scan, b.before, b.after) {
@@ -747,25 +1011,35 @@ priv fn scan_witnesses(scan: CandidateScan, item: ScanItem, mut b: ScanBench, mu
 /// What one worker made of a list: its finds by configuration, and the item that stopped it, if one did.
 priv struct ScanMade {
     finds: Vec<Option<ScanFinds>>,
+    /// By gift.
+    gifts: Vec<ScanFinds>,
     failure: Option<(u64, SweepError)>,
 }
 
-/// Runs one list of texts, the candidates' or the witnesses', on up to `workers` threads, and answers each configuration's finds.
-priv fn scan_texts(scan: CandidateScan, from: (str, str), workers: u64, chunk: u64, witnesses: bool) -> Vec<ScanFinds> needs { ScanShaping, std.tasks.Tasks } fails { SweepError } {
+/// Each configuration's finds, and each gift's.
+priv struct TextsFound {
+    finds: Vec<ScanFinds>,
+    gifts: Vec<ScanFinds>,
+}
+
+/// Runs one list of texts, the candidates' or the witnesses', on up to `workers` threads.
+priv fn scan_texts(scan: CandidateScan, from: (str, str), workers: u64, chunk: u64, witnesses: bool) -> TextsFound needs { ScanShaping, std.tasks.Tasks } fails { SweepError } {
     let counts: Vec<u64> = []
     for plan in scan.plans { counts.push(if witnesses { plan.witnesses.len() } else { plan.candidates.len() }) }
     let items = chunk_items(counts, chunk)
     let list = ams_kernel.Worklist.new(items.len())
     let made = std.tasks.run_workers(ams_kernel.worker_count(workers, items.len())) { _ => scan_worker(scan, from, items, list, witnesses) }
     let failure: Option<(u64, SweepError)> = .None
-    let out: Vec<ScanFinds> = []
-    for config in 0..scan.plans.len() { out.push(scan.empty_finds(config, witnesses)) }
+    let out = TextsFound { finds: [], gifts: scan.empty_gifts() }
+    for config in 0..scan.plans.len() { out.finds.push(scan.empty_finds(config, witnesses)) }
     for worker in move made {
         if worker.failure is .Some(stopped) { failure = earlier_failure(move failure, stopped) }
-        for config in 0..worker.finds.len() { if worker.finds[config] is .Some(found) { out[config].absorb(found) } }
+        for config in 0..worker.finds.len() { if worker.finds[config] is .Some(found) { out.finds[config].absorb(found) } }
+        for gift in 0..worker.gifts.len() { out.gifts[gift].absorb(worker.gifts[gift]) }
     }
     if move failure is .Some(stopped) { fail SweepError { message: stopped.1.message.clone() } }
-    for found in mut out { found.settle() }
+    for found in mut out.finds { found.settle() }
+    for found in mut out.gifts { found.settle() }
     out
 }
 
@@ -779,17 +1053,25 @@ priv fn CandidateScan.empty_finds(scan: CandidateScan, config: u64, witnesses: b
     if witnesses { ScanFinds.new(letters, 0, 0) } else { ScanFinds.new(letters, scan.request.configs[config].joins.len(), scan.plans[config].slot_count) }
 }
 
+/// Finds for each gift, of which only the cell changes and the rows are used.
+priv fn CandidateScan.empty_gifts(scan: CandidateScan) -> Vec<ScanFinds> {
+    let out: Vec<ScanFinds> = []
+    for gift in scan.gifts { out.push(ScanFinds.new(0, scan.request.configs[gift.from].joins.len(), 0)) }
+    out
+}
+
 priv fn scan_worker(scan: CandidateScan, from: (str, str), items: [ScanItem], list: ams_kernel.Worklist, witnesses: bool) -> ScanMade needs { ScanShaping } {
-    let made = ScanMade { finds: [], failure: .None }
+    let made = ScanMade { finds: [], gifts: [], failure: .None }
     let .Some(first) = list.claim() else { return made }
     let at = first
     let ran = try {
         let b = ScanBench.new(ScanShaping.open_pair(from.0, from.1)?)
         for _ in 0..scan.plans.len() { made.finds.push(.None) }
+        made.gifts = scan.empty_gifts()
         loop {
             let item = items[at]
             let found = made.finds.take(item.config) catch { std.NotFound {} => .None } ?? scan.empty_finds(item.config, witnesses)
-            let scanned = try { if witnesses { scan_witnesses(scan, item, mut b, mut found)? } else { scan_candidates(scan, item, mut b, mut found)? } }
+            let scanned = try { if witnesses { scan_witnesses(scan, item, mut b, mut found, mut made.gifts)? } else { scan_candidates(scan, item, mut b, mut found, mut made.gifts)? } }
             made.finds[item.config] = .Some(found)
             if scanned is .Err(error) {
                 ScanShaping.close_pair(move b.fonts)
@@ -865,13 +1147,25 @@ priv fn group_rows(request: ScanRequest) -> RowGroups {
     out
 }
 
+/// Where the glyphs of a text's two runs are among those kept: the before run's from `start`, and the after run's from `middle`.
+@derive(Copy)
+priv struct RunSpan {
+    start: u32,
+    middle: u32,
+    end: u32,
+}
+
 /// The texts one group's search has shaped, and the glyphs of each one's two runs.
 priv struct ShapedTexts {
     texts: Vec<u64>,
     text_at: ams_kernel.WordMap<u32>,
     names: Vec<u32>,
-    /// By text, where its before run's glyphs end in `names` and where its after run's do.
-    ends: Vec<(u32, u32)>,
+    /// Under a combination, each glyph's cluster.
+    clusters: Vec<u32>,
+    /// By text, its runs.
+    runs: Vec<RunSpan>,
+    /// Under a combination, by text and then by configuration beneath, its runs there, which are empty until a row needs them.
+    beneath: Vec<RunSpan>,
     /// By place in the bounded search, one more than the place of its text here, or 0 for one not tried yet.
     bounded: Vec<u32>,
 }
@@ -880,7 +1174,9 @@ priv fn ShapedTexts.clear(mut s: ShapedTexts) {
     s.texts.clear()
     s.text_at.clear()
     s.names.clear()
-    s.ends.clear()
+    s.clusters.clear()
+    s.runs.clear()
+    s.beneath.clear()
     s.bounded.clear()
 }
 
@@ -892,11 +1188,37 @@ priv fn holds_pair(names: [u32], left: u32, right: u32) -> bool {
 
 /// Whether the runs of a text hold a row's pair, each run where its table holds the row.
 priv fn ShapedTexts.hold_row(s: ShapedTexts, at: u64, row: ScanJoin) -> bool {
-    let start = if at == 0 { 0 } else { s.ends[at - 1].1.to_u64() }
-    let middle = s.ends[at].0.to_u64()
-    if row.old && !holds_pair(s.names[start..middle], row.left.id, row.right.id) { return false }
-    !row.new || holds_pair(s.names[middle..s.ends[at].1.to_u64()], row.left.id, row.right.id)
+    let run = s.runs[at]
+    if row.old && !holds_pair(s.names[run.start..run.middle], row.left.id, row.right.id) { return false }
+    !row.new || holds_pair(s.names[run.middle..run.end], row.left.id, row.right.id)
 }
+
+/// Keeps the glyphs of a bench's two runs.
+priv fn ShapedTexts.keep(mut s: ShapedTexts, b: ScanBench, with_clusters: bool) -> RunSpan {
+    let start = s.names.len().to_u32()
+    s.names.append_copy(b.before.names)
+    let middle = s.names.len().to_u32()
+    s.names.append_copy(b.after.names)
+    if with_clusters {
+        for glyph in b.before.glyphs { s.clusters.push(glyph.cluster) }
+        for glyph in b.after.glyphs { s.clusters.push(glyph.cluster) }
+    }
+    RunSpan { start, middle, end: s.names.len().to_u32() }
+}
+
+/// The places where two kept runs show a row, as [`shows_row`] says.
+priv fn ShapedTexts.places(s: ShapedTexts, run: RunSpan, row: ScanJoin) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let first = if row.old { (run.start, run.middle) } else { (run.middle, run.end) }
+    s.pair_places(first, row, mut out)
+    if !row.old || !row.new { return out }
+    let after: Vec<u32> = []
+    s.pair_places((run.middle, run.end), row, mut after)
+    out.retain() { place => after.contains(place) }
+    out
+}
+
+priv fn ShapedTexts.pair_places(s: ShapedTexts, run: (u32, u32), row: ScanJoin, mut out: Vec<u32>) { for at in run.0 + 1..run.1 { if s.names[at - 1] == row.left.id && s.names[at] == row.right.id { out.push(s.clusters[at - 1]) } } }
 
 /// One worker of the join search.
 priv struct JoinSearch {
@@ -917,11 +1239,30 @@ priv fn JoinSearch.shape(mut j: JoinSearch, scan: CandidateScan, plan: ScanPlan)
     let at = j.shaped.texts.len()
     j.shaped.text_at.put(word, at.to_u32())
     j.shaped.texts.push(word)
-    j.shaped.names.append_copy(j.bench.before.names)
-    let middle = j.shaped.names.len().to_u32()
-    j.shaped.names.append_copy(j.bench.after.names)
-    j.shaped.ends.push((middle, j.shaped.names.len().to_u32()))
+    let run = j.shaped.keep(j.bench, !plan.beneath.is_empty())
+    j.shaped.runs.push(run)
+    for _ in plan.beneath { j.shaped.beneath.push(RunSpan { start: 0, middle: 0, end: 0 }) }
     at
+}
+
+/// Whether the text at a place holds a row, and under a combination holds it in a place where no configuration beneath shows it.
+priv fn JoinSearch.holds(mut j: JoinSearch, scan: CandidateScan, plan: ScanPlan, at: u64, row: ScanJoin) -> bool needs { ScanShaping } fails { SweepError } {
+    if plan.beneath.is_empty() { return j.shaped.hold_row(at, row) }
+    let own = j.shaped.places(j.shaped.runs[at], row)
+    for level in 0..plan.beneath.len() {
+        if own.is_empty() { return false }
+        let slot = at * plan.beneath.len() + level
+        // A text has a glyph, so its runs are not empty.
+        if j.shaped.beneath[slot].end == 0 {
+            j.words.read(j.shaped.texts[at], mut j.bench.text)
+            j.bench.shape_under(scan, plan, plan.beneath[level].features)?
+            let run = j.shaped.keep(j.bench, true)
+            j.shaped.beneath[slot] = run
+        }
+        let shown = j.shaped.places(j.shaped.beneath[slot], row)
+        own.retain() { place => !shown.contains(place) }
+    }
+    !own.is_empty()
 }
 
 /// Searches one group of rows, in order.
@@ -969,7 +1310,7 @@ priv fn JoinSearch.search_row(mut j: JoinSearch, scan: CandidateScan, config: u3
             j.shaped.bounded.push(at.to_u32())
         }
         let at = j.shaped.bounded[place].to_u64()
-        if j.shaped.hold_row(at, join) {
+        if j.holds(scan, plan, at, join)? {
             j.words.read(j.shaped.texts[at], mut out.text)
             out.source = .Search
             break
@@ -983,7 +1324,7 @@ priv fn JoinSearch.search_row(mut j: JoinSearch, scan: CandidateScan, config: u3
 priv fn JoinSearch.try_text(mut j: JoinSearch, scan: CandidateScan, plan: ScanPlan, join: ScanJoin, source: JoinSource, mut out: RowFound) -> bool needs { ScanShaping } fails { SweepError } {
     if !out.text.is_empty() && compare_texts(j.bench.text, out.text) != .Less { return true }
     let at = j.shape(scan, plan)?
-    if !j.shaped.hold_row(at, join) { return false }
+    if !j.holds(scan, plan, at, join)? { return false }
     out.text.clear()
     out.text.append_copy(j.bench.text)
     out.source = source
@@ -1025,7 +1366,7 @@ priv fn search_worker(scan: CandidateScan, from: (str, str), groups: RowGroups, 
     let .Some(first) = list.claim() else { return made }
     let at = first
     let ran = try {
-        let j = JoinSearch { bench: ScanBench.new(ScanShaping.open_pair(from.0, from.1)?), words: scan.words.fresh(), shaped: ShapedTexts { texts: [], text_at: ams_kernel.WordMap.new(0), names: [], ends: [], bounded: [] }, packed: [], long: [] }
+        let j = JoinSearch { bench: ScanBench.new(ScanShaping.open_pair(from.0, from.1)?), words: scan.words.fresh(), shaped: ShapedTexts { texts: [], text_at: ams_kernel.WordMap.new(0), names: [], clusters: [], runs: [], beneath: [], bounded: [] }, packed: [], long: [] }
         for _ in 0..scan.plans.len() {
             j.packed.push([])
             j.long.push([])
@@ -1161,23 +1502,12 @@ priv fn config_answer(scan: CandidateScan, at: u64, finds: ScanFinds, witnessed:
     let plan: view ScanPlan = scan.plans[at]
     let config: view ScanConfig = scan.request.configs[at]
     let out = ConfigAnswer { config: plan.name.clone(), texts: plan.candidates.len() + plan.witnesses.len() + shaped, substitutions: [], quiet: [], joins, witness_cells: [], witness_quiet: [] }
-    let lefts: Vec<Vec<(str, str)>> = []
-    for _ in 0..finds.cells.len() { lefts.push([]) }
-    for left in finds.lefts {
-        let pair = finds.pairs[left & 0xFFFF_FFFF]
-        lefts[left >> 32].push((scan_name(scan, (pair >> 32).to_u32()), scan_name(scan, (pair & 0xFFFF_FFFF).to_u32())))
-    }
     let substituted: Vec<bool> = Vec.filled(scan.bases.len(), false)
-    for place in finds.in_order() {
-        let found: view CellFinds = finds.cells[place]
+    for found in finds.cells {
         substituted[scan.bases[found.cell.old()]] = true
         substituted[scan.bases[found.cell.new()]] = true
-        let seen = std.mem.take(mut lefts[place])
-        seen.sort_by() { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
-        let texts: Vec<Vec<u32>> = Vec.with_capacity(found.texts.len())
-        for index in found.texts { texts.push(scan.words.text(plan.candidates[index])) }
-        out.substitutions.push(CellAnswer { rune: cell_rune(scan, found.cell), old: scan_name(scan, found.cell.old()), new: scan_name(scan, found.cell.new()), length: found.length, texts, lefts: seen })
     }
+    out.substitutions = cell_answers(scan, plan, finds)
     for letter in 0..config.letters.len() {
         let rune = config.letters[letter].rune.id
         if witnessed.quiet[letter] != NO_INDEX { out.witness_quiet.push(WitnessQuietAnswer { rune: scan_name(scan, rune), text: scan.words.text(plan.witnesses[witnessed.quiet[letter]]) }) }
@@ -1190,11 +1520,81 @@ priv fn config_answer(scan: CandidateScan, at: u64, finds: ScanFinds, witnessed:
             certificate: if plan.certificates[letter] == 0 { .None } else { .Some(owned_points(scan.request.texts.get(plan.certificates[letter]))) },
         })
     }
-    for place in witnessed.in_order() {
-        let found: view CellFinds = witnessed.cells[place]
-        out.witness_cells.push(WitnessCellAnswer { rune: cell_rune(scan, found.cell), old: scan_name(scan, found.cell.old()), new: scan_name(scan, found.cell.new()), text: scan.words.text(plan.witnesses[found.first]) })
+    out.witness_cells = witness_answers(scan, plan, witnessed)
+    out
+}
+
+priv fn compare_lefts(a: (str, str), b: (str, str)) -> Ordering { if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+
+/// The cell changes that candidates of a configuration show, as an answer lists them.
+priv fn cell_answers(scan: CandidateScan, plan: ScanPlan, finds: ScanFinds) -> Vec<CellAnswer> {
+    let out: Vec<CellAnswer> = []
+    let lefts: Vec<Vec<(str, str)>> = []
+    for _ in 0..finds.cells.len() { lefts.push([]) }
+    for left in finds.lefts {
+        let pair = finds.pairs[left & 0xFFFF_FFFF]
+        lefts[left >> 32].push((scan_name(scan, (pair >> 32).to_u32()), scan_name(scan, (pair & 0xFFFF_FFFF).to_u32())))
+    }
+    for place in finds.in_order() {
+        let found: view CellFinds = finds.cells[place]
+        let seen = std.mem.take(mut lefts[place])
+        seen.sort_by() { a, b => compare_lefts(a, b) }
+        let texts: Vec<Vec<u32>> = Vec.with_capacity(found.texts.len())
+        for index in found.texts { texts.push(scan.words.text(plan.candidates[index])) }
+        out.push(CellAnswer { rune: cell_rune(scan, found.cell), old: scan_name(scan, found.cell.old()), new: scan_name(scan, found.cell.new()), length: found.length, texts, lefts: seen })
     }
     out
+}
+
+/// The cell changes that a configuration's witnesses show, as an answer lists them.
+priv fn witness_answers(scan: CandidateScan, plan: ScanPlan, finds: ScanFinds) -> Vec<WitnessCellAnswer> {
+    let out: Vec<WitnessCellAnswer> = []
+    for place in finds.in_order() {
+        let found: view CellFinds = finds.cells[place]
+        out.push(WitnessCellAnswer { rune: cell_rune(scan, found.cell), old: scan_name(scan, found.cell.old()), new: scan_name(scan, found.cell.new()), text: scan.words.text(plan.witnesses[found.first]) })
+    }
+    out
+}
+
+/// Adds to a smaller combination's answer what a larger one's candidates showed of its own. A cell change takes the larger one's texts where they are shorter, and both where they are as long. A join row takes the text only where its own search found none.
+priv fn ConfigAnswer.receive(mut answer: ConfigAnswer, scan: CandidateScan, gift: ScanGift, given: ScanFinds) {
+    let from: view ScanPlan = scan.plans[gift.from]
+    for found in cell_answers(scan, from, given) {
+        let place: Option<u64> = answer.substitutions.find_index() { known => known.rune == found.rune && known.old == found.old && known.new == found.new }
+        let .Some(at) = place else {
+            answer.substitutions.push(found.clone())
+            continue
+        }
+        if found.length < answer.substitutions[at].length {
+            answer.substitutions[at].length = found.length
+            answer.substitutions[at].texts = found.texts.clone()
+        } else if found.length == answer.substitutions[at].length {
+            for text in found.texts { answer.substitutions[at].texts.push(text.clone()) }
+            answer.substitutions[at].texts.sort_by() { a, b => compare_texts(a, b) }
+            answer.substitutions[at].texts.dedup()
+        }
+        for left in found.lefts { answer.substitutions[at].lefts.push(left.clone()) }
+        answer.substitutions[at].lefts.sort_by() { a, b => compare_lefts(a, b) }
+        answer.substitutions[at].lefts.dedup()
+    }
+    for row in 0..given.seen.len() {
+        if given.seen[row] == NO_INDEX { continue }
+        let join = scan.request.configs[gift.from].joins[row]
+        let .Some(own) = scan.plans[gift.to].rows.get(pair_key(join.left.id, join.right.id)) else { continue }
+        if answer.joins[own].text.is_none() { answer.joins[own] = JoinAnswer { text: scan.found_text(from.candidates, given.seen[row]), source: .Candidate } }
+    }
+}
+
+/// Adds the cell changes of a larger combination's witnesses that are this one's own, each with the lesser of the two texts.
+priv fn ConfigAnswer.receive_witnesses(mut answer: ConfigAnswer, scan: CandidateScan, gift: ScanGift, given: ScanFinds) {
+    for found in witness_answers(scan, scan.plans[gift.from], given) {
+        let place: Option<u64> = answer.witness_cells.find_index() { known => known.rune == found.rune && known.old == found.old && known.new == found.new }
+        if place is .Some(at) {
+            if compare_texts(found.text, answer.witness_cells[at].text) == .Less { answer.witness_cells[at] = found.clone() }
+        } else {
+            answer.witness_cells.push(found.clone())
+        }
+    }
 }
 
 priv fn owned_points(text: [u32]) -> Vec<u32> {
@@ -1205,11 +1605,13 @@ priv fn owned_points(text: [u32]) -> Vec<u32> {
 
 /// Runs a prepared scan over the fonts [`ScanShaping`] opens at `from`, with each item of texts `chunk` long.
 priv fn run_chunked(scan: CandidateScan, from: (str, str), workers: u64, chunk: u64) -> Vec<ConfigAnswer> needs { ScanShaping, std.tasks.Tasks } fails { SweepError } {
-    let finds = scan_texts(scan, from, workers, chunk, false)?
+    let found = scan_texts(scan, from, workers, chunk, false)?
     let witnessed = scan_texts(scan, from, workers, chunk, true)?
-    let searched = search_joins(scan, from, workers, finds)?
+    let searched = search_joins(scan, from, workers, found.finds)?
     let out: Vec<ConfigAnswer> = []
-    for config in 0..scan.plans.len() { out.push(config_answer(scan, config, finds[config], witnessed[config], std.mem.take(mut searched.rows[config]), searched.shaped[config])) }
+    for config in 0..scan.plans.len() { out.push(config_answer(scan, config, found.finds[config], witnessed.finds[config], std.mem.take(mut searched.rows[config]), searched.shaped[config])) }
+    for at in 0..scan.gifts.len() { out[scan.gifts[at].to].receive(scan, scan.gifts[at], found.gifts[at]) }
+    for at in 0..scan.gifts.len() { out[scan.gifts[at].to].receive_witnesses(scan, scan.gifts[at], witnessed.gifts[at]) }
     out
 }
 

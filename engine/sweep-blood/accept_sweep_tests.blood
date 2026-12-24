@@ -61,7 +61,7 @@ test "a cell change that no text of its configuration shows is listed with its w
     }
     let other = sweep_answer("ss03", ["qsOy qsOy.a qsOy.b"], [], [], [])
     let same = sweep_answer("default", ["qsIt qsIt.a qsIt.b"], [], ["qsTea qsTea.a qsTea.b T"], [])
-    let missing = unshown_changes([move diff], [move other, move same])
+    let missing = unshown_changes([move diff], [move other, move same], [])
     assert missing.len() == 1
     assert missing[0].change == "settlement qsOy: qsOy.a -> qsOy.b" && missing[0].window == "qsOy #EDGE"
 }
@@ -80,11 +80,11 @@ test "a text with a lone surrogate is refused before the scan's request is made"
 }
 
 test "the record lists every settled configuration, with a text once and its times to a tenth" {
-    let key = SweepKey { snapshot: "s", tables: "t", font: "f", context: 2, method: SWEEP_METHOD.clone() }
+    let key = SweepKey { snapshot: "s", tables: "t", font: "f", context: 2, method: SWEEP_METHOD.clone(), combinations: false }
     let cost = SweepCost { configs: 1, windows: 3, diff_seconds: 12.34, peak_diff_bytes: 5, letters: 1, witnesses: 2, texts: 9, threads_asked: 4, seconds: 0.04, peak_scan_bytes: 6 }
     let found: Vec<SweepFinds> = [SweepFinds { config: "default", finds: [] }, SweepFinds { config: "ss03", finds: [SweepFind { text: [0xE652, 0x61], change: "quiet qsTea" }, SweepFind { text: [0xE652, 0x61], change: "settlement qsTea: a -> b" }] }]
     let missing = [UnshownCell { config: "ss03", change: "settlement qsIt: c -> d", window: "qsIt #EDGE" }]
-    let text = sweep_record_text(key, "2026-12-13T05:00:00Z", cost, found, missing)
+    let text = sweep_record_text(key, "2026-12-13T05:00:00Z", cost, found, missing, .Some("NOT CHECKED: why"))
     assert text == """
         {
          "format": "ams-review-accept-sweep/2",
@@ -93,7 +93,8 @@ test "the record lists every settled configuration, with a text once and its tim
           "tables": "t",
           "font": "f",
           "ordinary_context": 2,
-          "method": "window-diff/2"
+          "method": "window-diff/3",
+          "combinations": false
          },
          "ran_at": "2026-12-13T05:00:00Z",
          "cost": {
@@ -132,19 +133,57 @@ test "the record lists every settled configuration, with a text once and its tim
            "change": "settlement qsIt: c -> d",
            "window": "qsIt #EDGE"
           }
-         ]
+         ],
+         "unchecked": "NOT CHECKED: why"
         }
 
         """
     let record = ams_kernel.parse_json(text)?
     assert sweep_summary(record, record.root) == "2 changes the corpus build's candidates do not show, under ss03, and 1 cell change no witness shows"
     assert unshown_cell_lines(record, record.root) == ["accept sweep: no text shows settlement qsIt: c -> d under ss03, which the window qsIt #EDGE makes"]
+    assert unchecked_said(record, record.root) == .Some("accept sweep: NOT CHECKED: why")
 }
 
 test "every settled configuration has its finds, none where it was not scanned" {
     let found = all_finds([sweep_answer("ss04", [], [], ["qsIt a b AA"], [])])
     assert found.len() == SETTLED_CONFIGS.len()
     for held in found { assert held.finds.len() == if held.config == "ss04" { 1 } else { 0 } }
+}
+
+test "a combination's finds are the cell changes that its own candidates lack" {
+    let smaller = sweep_answer("ss03+ss04", ["qsIt qsIt.a qsIt.b"], ["qsAh"], ["qsIt qsIt.a qsIt.b aaaaI", "qsIt qsIt.g qsIt.h aaaaI"], ["qsAh aaaaA"])
+    let larger = sweep_answer("ss03+ss04+ss05", ["qsIt qsIt.e qsIt.f"], [], ["qsIt qsIt.e qsIt.f aaI", "qsIt qsIt.g qsIt.h aaI"], [])
+    let found = all_finds([move smaller, move larger])
+    assert found.len() == SETTLED_CONFIGS.len() + 2
+    for (held, wanted) in [(6u64, ("ss03+ss04", "aaaaI")), (7, ("ss03+ss04+ss05", "aaI"))] {
+        assert found[held].config == wanted.0 && found[held].finds.len() == 1
+        assert found[held].finds[0].text == points_in(wanted.1) && found[held].finds[0].change == "settlement qsIt: qsIt.g -> qsIt.h"
+    }
+}
+
+test "a change of the table for every combination is listed under the first combination that picks its window" {
+    let table = WindowDiff { config: ams_kernel.EVERY_SET.clone(), groups: 1, differing: 1, one_sided: 0, windows: 3, cells: [], seconds: 0.0 }
+    for (new, window) in [("qsIt.f", "qsIt@ss04 #EDGE"), ("qsIt.x", "qsIt@ss04 qsTea.x@ss02 qsTea@ss05"), ("qsIt.y", "qsIt@ss04 #EDGE qsTea@ss03 qsTea@ss05")] { table.cells.push(WindowCell { input: "qsIt@ss04", old: "qsIt.e", new: new.clone(), windows: 1, example: window.split(" "), witnesses: [] }) }
+    let (_, combinations) = mini_combinations()?
+    let shown = sweep_answer("ss03+ss04+ss05", ["qsIt qsIt.e qsIt.f"], [], [], [])
+    let missing = unshown_changes([move table], [move shown], combinations)
+    assert missing.len() == 2
+    assert missing[0].config == "ss04+ss05" && missing[0].change == "settlement qsIt: qsIt.e -> qsIt.x"
+    assert missing[1].config == ams_kernel.EVERY_SET && missing[1].change == "settlement qsIt: qsIt.e -> qsIt.y"
+}
+
+test "a combination with a witness is scanned though no rule of its own changed, and none is without a witness" {
+    let (view_of_runes, combinations) = mini_combinations()?
+    let held = SweepSpec { spelling: small_spelling("space")?, view_of_runes, compared: ComparedSets.of(move combinations) }
+    let change = TableChange { config: ams_kernel.EVERY_SET.clone(), state: .Changed, settlement: [], joins: [], old: [], new: [] }
+    for (label, wanted) in [("qsTea@ss05", "ss04+ss05"), ("qsNone", "")] {
+        let cell = WindowCell { input: "qsTea@ss05", old: "qsTea.x", new: "qsTea.y", windows: 1, example: [], witnesses: [[label.clone()]] }
+        let table = WindowDiff { config: ams_kernel.EVERY_SET.clone(), groups: 1, differing: 1, one_sided: 0, windows: 1, cells: [], seconds: 0.0 }
+        let found = CombinedDiff { table, under: [CombinationCells { config: "ss04+ss05", cells: [cell] }] }
+        let scanned: Vec<str> = []
+        for config in combined_configs(held, change, found, 1)? { scanned.push(config.config.clone()) }
+        assert std.text.join(scanned, " ") == wanted
+    }
 }
 
 test "the scan's letters are the ones whose settlement changes, with the certificates of both tables" {
@@ -170,4 +209,14 @@ test "a number of threads is digits, and at least one" {
         assert (if plan is .Some(command) { command.threads } else { 0 }) == wanted
     }
     assert plan_sweep_command([]).is_none() && plan_sweep_command(["a", "b"]).is_none()
+}
+
+test "a sweep of the accepted font says nothing of combinations that were not checked, and any other says why" {
+    let font: Option<Vec<u8>> = .Some([1, 2, 3])
+    let same = ams_kernel.sha256_hex([1, 2, 3])
+    let planned: Option<str> = .Some("NOT CHECKED: planned")
+    assert unchecked_between([false, true], .None, font, same).is_none() && unchecked_between([true, true], planned, font, same).is_none()
+    assert unchecked_between([false, true], planned, font, "other") == combinations_unchecked([false, true])
+    assert unchecked_between([true, true], planned, font, "other") == planned && unchecked_between([true, true], planned, .None, same) == planned
+    assert unchecked_between([true, true], .None, font, "other").is_none()
 }

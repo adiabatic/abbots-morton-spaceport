@@ -107,6 +107,10 @@ pub struct SourceMetadata {
     pub descender: Option<i64> = .None,
     pub cap_height: Option<i64> = .None,
     pub x_height: Option<i64> = .None,
+    pub strikeout_position: Option<i64> = .None,
+    pub strikeout_thickness: Option<i64> = .None,
+    pub underline_position: Option<i64> = .None,
+    pub underline_thickness: Option<i64> = .None,
     pub copyright: Option<str> = .None,
     pub copyright_year: Option<i64> = .None,
     pub manufacturer: Option<str> = .None,
@@ -472,6 +476,10 @@ priv fn source_metadata(doc: ams_spec.Composed, id: u32) -> (i64, SourceMetadata
         } else if key == "descender" { out.descender = .Some(node_integer(doc, pair.value, what)?)
         } else if key == "cap_height" { out.cap_height = .Some(node_integer(doc, pair.value, what)?)
         } else if key == "x_height" { out.x_height = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "strikeout_position" { out.strikeout_position = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "strikeout_thickness" { out.strikeout_thickness = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "underline_position" { out.underline_position = .Some(node_integer(doc, pair.value, what)?)
+        } else if key == "underline_thickness" { out.underline_thickness = .Some(node_integer(doc, pair.value, what)?)
         } else if key == "copyright_year" { out.copyright_year = .Some(node_integer(doc, pair.value, what)?)
         } else if key == "font_name" { out.font_name = .Some(node_text(doc, pair.value, what)?)
         } else if key == "copyright" { out.copyright = .Some(node_text(doc, pair.value, what)?)
