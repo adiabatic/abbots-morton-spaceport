@@ -69,13 +69,13 @@ priv fn push_cell(mut out: str, cell: CellNames) {
 /// Appends a rule: its input, its slots as arrays or `null`, its outcome, its provenance and its joint flag.
 priv fn push_rule_json(mut out: str, labels: LabelPool, rule: Rule) {
     out.push("[")
-    push_json_str(mut out, labels.text(rule.input))
+    push_json_str(mut out, labels.rule_text(rule.input))
     for slot in rule.slots {
         out.push(",")
-        if slot.constrained { push_json_strs(mut out, labels.spelled(slot.members)) } else { out.push("null") }
+        if slot.constrained { push_json_strs(mut out, labels.rule_spelled(slot.members)) } else { out.push("null") }
     }
     out.push(",")
-    push_json_str(mut out, labels.text(rule.outcome))
+    push_json_str(mut out, labels.rule_text(rule.outcome))
     out.push(",")
     push_json_strs(mut out, rule.provenance)
     out.push(if rule.joint { ",true]" } else { ",false]" })

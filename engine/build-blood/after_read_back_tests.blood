@@ -1,0 +1,29 @@
+// The tests of what `after-tables` writes and says of a read-back.
+namespace ams_build
+
+test "a red report's message counts every divergence and names the intent's other statement where one is the intent's" {
+    assert divergence_message(3, false, "/out/readback_summary.json") == "3 read-back divergence(s) between the compiled font and the plan; see /out/readback_summary.json"
+    assert divergence_message(1, true, "s.json") == "1 read-back divergence(s) between the compiled font and the plan; see s.json\n$INTENT_NOTE"
+}
+
+test "the tokens are the commit and the figures" {
+    let figures: Vec<(str, i64)> = [("settle_format2", 3), ("settle_rules", 40)]
+    assert readback_tokens(figures, .Some("95521363")) == "commit=95521363 settle_format2=3 settle_rules=40"
+    assert readback_tokens(figures, .None) == "settle_format2=3 settle_rules=40"
+    assert readback_tokens([], .None) == ""
+}
+
+test "the summary of a refusal does not pass and names it" {
+    assert failure_summary("/out/Senior-Regular.otf", "it is \"cut\" short") == "{\n  \"pass\": false,\n  \"font\": \"/out/Senior-Regular.otf\",\n  \"refused\": \"it is \\\"cut\\\" short\",\n  \"checked\": {},\n  \"divergences\": [],\n  \"divergence_count\": 0\n}\n"
+}
+
+test "a sidecar that read-back refuses ends it before the fonts are read" {
+    provide { std.sys.Host } {
+        let subject = AfterSubject { font: "nowhere/r.otf", bold: "nowhere/b.otf", plan: "{}", variations: [], runes: [] }
+        let refused = try after_read_back(move subject, "{\"glyphs\": 3}", .Refused("intent.advances[0]"))
+        assert refused is .Err(error) && error.message == "the glyph-facts sidecar's glyphs are neither a mapping nor a list of names"
+        let other = AfterSubject { font: "nowhere/r.otf", bold: "nowhere/b.otf", plan: "{}", variations: [], runes: [] }
+        let late = try after_read_back(move other, "{\"glyphs\": {}}", .Refused("intent.advances[0]"))
+        assert late is .Err(error) && error.message == "intent.advances[0]"
+    }
+}

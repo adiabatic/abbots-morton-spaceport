@@ -70,18 +70,18 @@ priv const SETTLED_ONLY: u32 = 0
 priv const WHOLE: u32 = 1
 priv const EXPLAINED: u32 = 2
 
-/// A prefer that narrows a window: the record, whether it applies at the follower's position, and two sets of the window's candidates by position: the ones it leaves standing, and the ones it speaks for.
+/// A prefer that narrows a window: the record, whether it applies at the follower's position, and two sets of the window's candidates by position ([`MAX_CELLS`]): the ones it leaves standing, and the ones it speaks for.
 @derive(Copy)
 priv struct Applied {
     record: u32,
     follower: bool,
-    favored: u64,
-    supports: u64,
+    favored: Mask,
+    supports: Mask,
 }
 
 pub struct Engine {
     /// The features that are on, by their codes in the index.
-    pub features: Mask,
+    pub features: SetMask,
     pub feature_names: Vec<Sym>,
     pub modes: Modes,
     /// How often a simulated prospect fell back to the estimate because the follower did not settle.
@@ -98,6 +98,10 @@ pub struct Engine {
     priv captures: Vec<Capture>,
     priv reading: Reads,
     priv deltas: ListPool<u32>,
+    /// Whether an evaluation that fired nothing has ended since the last release, without which the cache stats leave the empty delta out.
+    priv idle_ended: bool,
+    /// Whether a trace without notes has been made since the notes were last given up, without which the cache stats leave the empty list out.
+    priv noteless: bool,
     priv read_sets: ListPool<u64>,
     priv effects: Vec<u64>,
     priv effect_ids: WordMap<u32>,
@@ -117,14 +121,14 @@ pub struct Engine {
 }
 
 pub fn Engine.new(index: Index, features: Vec<Sym>, modes: Modes) -> Engine {
-    let set = NO_BITS
+    let set = NO_SETS
     for name in features {
         let code = index.names.feature(name)
         if code != 0 { set.add(code) }
     }
     Engine {
         features: set, feature_names: features.clone(), modes, fallbacks: 0, prospect_clears: 0, candidate_clears: 0, trace_evictions: 0, quiet: false,
-        fired: std.Vec.filled(index.forms.pointers.len() / 64 + 1, 0), log: [], captures: [], reading: NO_READS, deltas: ListPool.new(),
+        fired: std.Vec.filled(index.forms.pointers.len() / 64 + 1, 0), log: [], captures: [], reading: NO_READS, deltas: ListPool.new(), idle_ended: false, noteless: false,
         read_sets: ListPool.new(), effects: [0], effect_ids: WordMap.new(0), cells: WordMap.new(Cells { list: 0, eliminated: 0, effects: 0 }),
         lists: ListPool.new(), eliminations: ListPool.new(), prospects: WordMap.new(0), traces: TraceTable.new(modes.trace_buckets),
         settled: ListPool.new(), notes: ListPool.new(), ranks: WordMap.new(0), ranking: Ranking { ranked: [], eliminated: 0, runner_up: NO_CANDIDATE },
@@ -163,6 +167,7 @@ pub fn Engine.release(mut e: Engine) {
     e.lists = ListPool.new()
     e.eliminations = ListPool.new()
     e.deltas = ListPool.new()
+    e.idle_ended = false
     e.read_sets = ListPool.new()
     e.effects = [0]
     e.effect_ids = WordMap.new(0)
@@ -237,7 +242,10 @@ priv fn Engine.abort(mut e: Engine) {
 
 /// The delta of the log from a position on: each pointer once, in the order first seen.
 priv fn Engine.close_delta(mut e: Engine, from: u64) -> u32 {
-    if e.log.len() == from { return 0 }
+    if e.log.len() == from {
+        e.idle_ended = true
+        return 0
+    }
     let first = e.log[from]
     if (first & DELTA) != 0 {
         let alone = true
@@ -320,7 +328,7 @@ pub fn Engine.left(mut e: Engine, cx: Cx, id: u32, left: Left, entry: u32) -> bo
     let code = left.code()
     if form.reads_any && code > LETTER_BASE { e.reading.join(form.reads) }
     if form.flaw != 0 && form.flawed.has(code) { fail flaw_error(index, form.flaw) }
-    if !form.codes.has(code) || !form.stances.has(left.stance()) { return false }
+    if !form.codes.has(code) || !(form.stances == 0 || index.forms.names_stance(form.stances, left.stance())) { return false }
     if form.joined != ANY_STATE && form.joined.to_u32() != entry { return false }
     if form.stroke != 0 && e.exit_stroke(cx, left) != form.stroke { return false }
     if form.chained != 0 { fail flaw_error(index, form.chained) }
@@ -420,15 +428,15 @@ priv fn Engine.eliminate(e: Engine, mut gone: Vec<Elimination>, stage: Eliminati
         if pointer != 0 { gone.push(Elimination { stage: .Refuse, rune: 0, stance: 0, heights: 0, right: 0, declared: false, pointer, record: 0 }) }
         return
     }
-    let heights = ((cell.entry() << 4) | cell.junction()).to_u8()
-    gone.push(Elimination { stage, rune: cell.rune().to_u8(), stance: cell.stance().to_u8(), heights, right: right.code().to_u8(), declared, pointer, record })
+    let heights = ((cell.entry() << 8) | cell.junction()).to_u16()
+    gone.push(Elimination { stage, rune: cell.rune().to_u8(), stance: cell.stance().to_u16(), heights, right: right.code().to_u8(), declared, pointer, record })
 }
 
 /// Tests one exit of a stance toward the next letter, whose declared row is `row` or None for an unlock's.
-priv fn Engine.offer(mut e: Engine, cx: Cx, form: RuneForm, stance: StanceForm, cell: Candidate, row: Option<RowForm>, allowed: u16, left: Left, pair: Slots, mut out: Vec<Candidate>, mut gone: Vec<Elimination>) fails { SettleError } {
+priv fn Engine.offer(mut e: Engine, cx: Cx, form: RuneForm, stance: StanceForm, cell: Candidate, row: Option<RowForm>, allowed: u32, left: Left, pair: Slots, mut out: Vec<Candidate>, mut gone: Vec<Elimination>) fails { SettleError } {
     let height = cell.junction()
     let next = pair.at(0)
-    if ((allowed >> height.to_u16()) & 1) == 0 {
+    if ((allowed >> height) & 1) == 0 {
         e.eliminate(mut gone, .Pairings, cell, next, false, 0, 0)
         return
     }
@@ -471,8 +479,8 @@ priv fn Engine.enumerate(mut e: Engine, cx: Cx, left: Left, rune: Token, pair: S
     for at in form.stances_from.to_u64()..form.stances_to.to_u64() {
         let stance = index.forms.stances[at]
         let position = at - form.stances_from.to_u64()
-        let base = rune.code().to_u64() | (stance.ordinal.to_u64() << 7) | (position << 22) | (stance.order.to_u64() << 30)
-        let bare = Candidate { bits: base | (entry.to_u64() << 14) | (NO_EXIT_INDEX.to_u64() << 38) }
+        let base = Candidate.of(cell_bits(rune.code(), stance.ordinal.to_u32(), entry, 0), position, stance.order.to_u64(), 0)
+        let bare = base.leaving(0, NO_EXIT_INDEX.to_u64())
         if entry != 0 && e.entry_available(cx, stance, entry, left, pair)? == 0 {
             e.eliminate(mut gone, .EntryBinding, bare, next, false, 0, 0)
             continue
@@ -481,27 +489,27 @@ priv fn Engine.enumerate(mut e: Engine, cx: Cx, left: Left, rune: Token, pair: S
             e.eliminate(mut gone, .Require, bare, next, false, 0, 0)
             continue
         }
-        let allowed = index.forms.allowed[at * 16 + entry.to_u64()]
-        let one: u16 = 1
+        let allowed = index.forms.allowed[at * HEIGHT_CODES + entry.to_u64()]
+        let one: u32 = 1
         for u in stance.unlocks_from..stance.unlocks_to {
             let unlock = index.forms.unlocks[u.to_u64()]
             if !unlock.paired || !e.features.has(unlock.feature.to_u32()) { continue }
             if e.when(cx, unlock.when, left, entry, 0, pair)? == NO { continue }
             e.fire(unlock.pointer)
-            if unlock.pair_entry.to_u32() == entry && unlock.pair_exit < 16 { allowed |= one << unlock.pair_exit.to_u16() }
+            if unlock.pair_entry.to_u32() == entry && unlock.pair_exit < HEIGHT_CODES.to_u8() { allowed |= one << unlock.pair_exit.to_u32() }
         }
         if next.is_letter() {
             let offset: u64 = 0
             for r in stance.exits_from..stance.exits_to {
                 let row = index.forms.rows[r.to_u64()]
-                let cell = Candidate { bits: base | (entry.to_u64() << 14) | (row.height.to_u64() << 18) | (offset << 38) }
+                let cell = base.leaving(row.height.to_u64(), offset)
                 e.offer(cx, form, stance, cell, .Some(row), allowed, left, pair, mut out, mut gone)?
                 offset += 1
             }
             for u in stance.unlocks_from..stance.unlocks_to {
                 let unlock = index.forms.unlocks[u.to_u64()]
                 if !unlock.extra || !e.features.has(unlock.feature.to_u32()) { continue }
-                let cell = Candidate { bits: base | (entry.to_u64() << 14) | (unlock.exit.to_u64() << 18) | (offset << 38) }
+                let cell = base.leaving(unlock.exit.to_u64(), offset)
                 e.offer(cx, form, stance, cell, .None, allowed, left, pair, mut out, mut gone)?
                 offset += 1
             }
@@ -522,7 +530,7 @@ priv fn Engine.enumerate(mut e: Engine, cx: Cx, left: Left, rune: Token, pair: S
 
 /// A modeled rune's cells after a left and before two raw slots, enumerated once for each such window. Whether a neighbor has any cell to accept a junction with is one of the tests, so an enumeration asks for others.
 pub fn Engine.cells(mut e: Engine, cx: Cx, left: Left, rune: Token, right1: Token, right2: Token) -> Cells fails { SettleError } {
-    let key = (left.bits & LEFT_KEY).to_u64() | (rune.code().to_u64() << 18) | (right1.code().to_u64() << 25) | (right2.code().to_u64() << 32)
+    let key = (left.bits & LEFT_KEY).to_u64() | (rune.code().to_u64() << 22) | (right1.code().to_u64() << 29) | (right2.code().to_u64() << 36)
     if e.cells.get(key) is .Some(found) {
         e.replay(found.effects)
         return found
@@ -557,13 +565,13 @@ priv fn Engine.prospect(mut e: Engine, cx: Cx, cell: Candidate, slots: Slots, ke
     if !follower.is_letter() || !slots.at(1).is_letter() { return 0 }
     let left = cell.as_left()
     let shifted = slots.shifted()
-    let key = (cell.bits & CELL_KEY) | (slots.packed() << 22)
+    let key = (cell.bits & CELL_KEY) | (slots.packed() << CELL_BITS)
     if e.modes.simulated {
         if e.modes.trace_memo {
             if e.traced(left, follower, shifted) is .Some(trace) { return e.joins(trace) }
         }
     } else {
-        key = (cell.bits & CELL_KEY) | ((slots.packed() & 0x3FFF) << 22)
+        key = (cell.bits & CELL_KEY) | ((slots.packed() & 0x3FFF) << CELL_BITS)
     }
     if e.prospects.get(key) is .Some(found) {
         e.replay(found >> 1)
@@ -654,29 +662,30 @@ pub fn Engine.follower_favor(mut e: Engine, cx: Cx, record: RecordForm, cell: Ca
 }
 
 /// Whether some open candidate is favored by all of some records.
-priv fn share_a_cell(applied: Vec<Applied>, among: Vec<u32>, open: u64) -> bool {
+priv fn share_a_cell(applied: Vec<Applied>, among: Vec<u32>, open: Mask) -> bool {
     let common = open
-    for at in among { common &= applied[at.to_u64()].favored }
-    common != 0
+    for at in among { common = common.both(applied[at.to_u64()].favored) }
+    !common.is_empty()
 }
 
 /// The records among some that keep them from agreeing on an open candidate: each that leaves out a cell the others that favor it cannot do without.
-priv fn clashing(applied: Vec<Applied>, among: Vec<u32>, open: u64) -> Vec<u32> {
+priv fn clashing(applied: Vec<Applied>, among: Vec<u32>, open: Mask) -> Vec<u32> {
     let out: Vec<u32> = []
     if share_a_cell(applied, among, open) { return out }
     for position in among {
         let own = applied[position.to_u64()].favored
         let clashes = false
-        let rest = open & ~own
-        while rest != 0 && !clashes {
-            let bit = rest & (~rest).wrapping_add(1)
-            rest ^= bit
-            let common = open & own
+        let rest = open.without(own)
+        for cell in 0..MAX_CELLS.to_u32() {
+            if rest.is_empty() || clashes { break }
+            if !rest.has(cell) { continue }
+            rest = rest.without(Mask.one(cell))
+            let common = open.both(own)
             for other in among {
                 let favored = applied[other.to_u64()].favored
-                if (favored & bit) != 0 { common &= favored }
+                if favored.has(cell) { common = common.both(favored) }
             }
-            if common == 0 { clashes = true }
+            if common.is_empty() { clashes = true }
         }
         if clashes { out.push(position) }
     }
@@ -730,7 +739,7 @@ priv struct Window {
 /// Narrows the survivors by the absolute prefers or by the yielding ones: those of the settling rune, and those of the follower read from its own position. Within one letter a narrower record decides over a broader one it disagrees with, two that neither nest nor agree are ambiguous, and across the two letters only a `resolve:` record decides.
 priv fn Engine.apply_prefers(mut e: Engine, cx: Cx, absolute: bool, rune: Token, left: Left, slots: Slots, mut survivors: Vec<Candidate>, mut notes: Vec<Note>) fails { SettleError } {
     if survivors.len() <= 1 { return }
-    assert survivors.len() <= 64
+    assert survivors.len() <= MAX_CELLS
     let index = cx.index
     let applied: Vec<Applied> = []
     let follower = slots.at(0)
@@ -744,25 +753,27 @@ priv fn Engine.apply_prefers(mut e: Engine, cx: Cx, absolute: bool, rune: Token,
         for id in form.prefer..form.extend {
             let record: view RecordForm = index.forms.records[id.to_u64()]
             if record.absolute != absolute { continue }
-            let favored: u64 = 0
-            let supports: u64 = 0
+            let favored = NO_BITS
+            let supports = NO_BITS
             let kept_by_silence = record.cell.present && (record.stance != 0 || record.over.present)
-            let bit: u64 = 1
             for at in 0..survivors.len() {
                 let cell = survivors[at]
                 let says = if at_follower { e.follower_favor(cx, record, cell, slots)? } else { e.own_favor(cx, record, cell, left, slots)? }
-                if says == FAVORS { supports |= bit }
-                if says == FAVORS || (says == ABSTAINS && kept_by_silence) { favored |= bit }
-                bit = bit << 1
+                if says == FAVORS { supports.add(at.to_u32()) }
+                if says == FAVORS || (says == ABSTAINS && kept_by_silence) { favored.add(at.to_u32()) }
             }
-            if supports != 0 && favored.popcount() < survivors.len() {
+            if !supports.is_empty() && favored.count() < survivors.len() {
                 applied.push(Applied { record: id, follower: at_follower, favored, supports })
             }
         }
     }
     if applied.is_empty() { return }
-    let all: u64 = if survivors.len() == 64 { std.u64.MAX } else { let one: u64 = 1; (one << survivors.len()) - 1 }
-    let open = all
+    // A record that applies is weighed by what its condition matches, which no one knows of a class that nothing defines.
+    for held in applied {
+        if !index.forms.records[held.record.to_u64()].unclassed { continue }
+        match_set(index, index.record(held.record).when, index.forms.records[held.record.to_u64()].place.rune)?
+    }
+    let open = Mask.first(survivors.len())
     let counted: Vec<u32> = []
     let in_force: Vec<u32> = [0]
     if applied.len() > 1 {
@@ -770,17 +781,17 @@ priv fn Engine.apply_prefers(mut e: Engine, cx: Cx, absolute: bool, rune: Token,
         in_force = e.weigh(cx, applied, window, mut open, mut counted, mut notes)?
     }
     let narrowing: Vec<u32> = []
-    for at in in_force { if (open & ~applied[at.to_u64()].favored) != 0 { narrowing.push(at) } }
+    for at in in_force { if !open.without(applied[at.to_u64()].favored).is_empty() { narrowing.push(at) } }
     for at in narrowing {
         let held = applied[at.to_u64()]
-        open &= held.favored
+        open = open.both(held.favored)
         counted.push(held.record)
         notes.push(gathered_note(index, rune, held, .PreferApplied, .PreferAppliedByFollower))
     }
     for record in counted { e.fire(index.forms.records[record.to_u64()].pointer) }
     let kept: u64 = 0
     for at in 0..survivors.len() {
-        if ((open >> at) & 1) == 1 {
+        if open.has(at.to_u32()) {
             survivors[kept] = survivors[at]
             kept += 1
         }
@@ -793,23 +804,23 @@ priv fn add_once(mut to: Vec<u32>, from: Vec<u32>) {
 }
 
 /// Finds which of several prefers are in force, applying the resolves of the pairs that conflict across the two letters. `open` loses the candidates the resolves rule out, and `counted` gains the records that had a say.
-priv fn Engine.weigh(mut e: Engine, cx: Cx, applied: Vec<Applied>, window: Window, mut open: u64, mut counted: Vec<u32>, mut notes: Vec<Note>) -> Vec<u32> fails { SettleError } {
+priv fn Engine.weigh(mut e: Engine, cx: Cx, applied: Vec<Applied>, window: Window, mut open: Mask, mut counted: Vec<u32>, mut notes: Vec<Note>) -> Vec<u32> fails { SettleError } {
     let index = cx.index
     let count = applied.len()
     let beaten: Vec<u64> = []
-    // For each record, the narrower records of its own letter, as bits.
+    // For each record, the narrower records of its own letter, as bits in this many words.
     let narrower: Vec<u64> = []
+    let words = (count + 63) / 64
     let one: u64 = 1
     for at in 0..count {
         let times: u64 = 0
-        let within: u64 = 0
+        for _ in 0..words { narrower.push(0) }
         for other in 0..count {
             if other == at || !e.outranks(cx, applied[other].record, applied[at].record)? { continue }
             times += 1
-            if applied[other].follower == applied[at].follower { within |= one << other }
+            if applied[other].follower == applied[at].follower { narrower[at * words + other / 64] |= one << (other % 64) }
         }
         beaten.push(times)
-        narrower.push(within)
     }
     // Every record comes after the ones narrower than it, because whatever outranks those outranks it too.
     let ordered: Vec<u32> = []
@@ -822,9 +833,9 @@ priv fn Engine.weigh(mut e: Engine, cx: Cx, applied: Vec<Applied>, window: Windo
         let kept_out: Vec<Vec<u32>> = []
         for position in ordered {
             let at = position.to_u64()
-            if overridden[at] || (applied[at].supports & open) == 0 { continue }
+            if overridden[at] || applied[at].supports.both(open).is_empty() { continue }
             let keepers: Vec<u32> = []
-            for other in in_force { if ((narrower[at] >> other.to_u64()) & 1) == 1 { keepers.push(other) } }
+            for other in in_force { if ((narrower[at * words + (other / 64).to_u64()] >> (other % 64).to_u64()) & 1) == 1 { keepers.push(other) } }
             if !keepers.is_empty() {
                 keepers.push(position)
                 if !share_a_cell(applied, keepers, open) {
@@ -908,22 +919,22 @@ priv fn Engine.weigh(mut e: Engine, cx: Cx, applied: Vec<Applied>, window: Windo
         }
         for at in 0..window.survivors.len() {
             for i in newly..resolves.len() {
-                if !index.forms.records[resolves[i].to_u64()].pick.picks(window.survivors[at]) { open &= ~(one << at) }
+                if !index.forms.records[resolves[i].to_u64()].pick.picks(window.survivors[at]) { open = open.without(Mask.one(at.to_u32())) }
             }
         }
-        if open == 0 { fail conflicting_resolves(index, resolves, window) }
+        if open.is_empty() { fail conflicting_resolves(index, resolves, window) }
     }
 }
 
 /// The pairs of a record of the settling rune and one of the follower's, among some records; with `disagreeing`, only the ones that share no open cell.
-priv fn across(applied: Vec<Applied>, among: Vec<u32>, disagreeing: bool, open: u64) -> Vec<(u32, u32)> {
+priv fn across(applied: Vec<Applied>, among: Vec<u32>, disagreeing: bool, open: Mask) -> Vec<(u32, u32)> {
     let sorted = among.clone()
     sorted.sort()
     let out: Vec<(u32, u32)> = []
     for own in sorted {
         for theirs in sorted {
             if applied[own.to_u64()].follower || !applied[theirs.to_u64()].follower { continue }
-            if disagreeing && (applied[own.to_u64()].favored & applied[theirs.to_u64()].favored & open) != 0 { continue }
+            if disagreeing && !applied[own.to_u64()].favored.both(applied[theirs.to_u64()].favored).both(open).is_empty() { continue }
             out.push((own, theirs))
         }
     }
@@ -937,7 +948,7 @@ priv fn Engine.resolution(mut e: Engine, cx: Cx, own: Applied, theirs: Applied, 
     let own_rune = index.forms.records[own.record.to_u64()].place.rune + LETTER_BASE + 1
     let their_rune = index.forms.records[theirs.record.to_u64()].place.rune + LETTER_BASE + 1
     // A boundary's record can join too in a case line, at a height nothing reads: a condition only asks whether the side is live.
-    let committed: u32 = if window.left.junction() != 0 { window.left.junction() } else if window.left.record_joins() { 15 } else { 0 }
+    let committed: u32 = if window.left.junction() != 0 { window.left.junction() } else if window.left.record_joins() { NO_HEIGHT } else { 0 }
     for turn in 0..2 {
         let holder = if turn == 0 { own_rune } else { their_rune }
         let other = if turn == 0 { theirs.record } else { own.record }
@@ -1172,10 +1183,11 @@ priv fn Engine.commit(mut e: Engine, cx: Cx, form: RuneForm, winner: Candidate, 
 
 // The settlement of a window.
 
+/// A window as the trace memo names it: the left's code, junction and stance in twenty-one bits, the letter in seven, the slots in twenty-eight and the pixels in eight. A left with more pixels than that holds traps, since two windows under one key would settle alike.
 @inline
 priv fn trace_key(left: Left, token: Token, slots: Slots) -> u64 {
     assert left.extension >= -128 && left.extension < 128
-    (left.bits & LEFT_KEY).to_u64() | (token.code().to_u64() << 18) | (slots.packed() << 25) | ((left.extension & 0xFF).to_u64() << 53)
+    (left.bits & LEFT_KEY).to_u64() | (token.code().to_u64() << 21) | (slots.packed() << TRACE_SLOTS) | ((left.extension & 0xFF).to_u64() << 56)
 }
 
 /// A window's trace from the memo, with its effects replayed.
@@ -1242,6 +1254,7 @@ pub fn Engine.release_memos(mut e: Engine) {
     e.release()
     e.settled = ListPool.new()
     e.notes = ListPool.new()
+    e.noteless = false
 }
 
 /// A pool's size as the cache stats give it: none for one nothing has been put in since the last release, and otherwise every list it holds, the empty one among them.
@@ -1254,8 +1267,12 @@ pub fn Engine.cache_stats(e: Engine) -> Vec<CacheSize> {
     let fired: u64 = 0
     for word in e.fired { fired += word.popcount() }
     let used = e.traces.len() != 0
+    let deltas = pool_size("deltas", e.deltas, used)
+    if used && !e.idle_ended { deltas.len -= 1 }
+    let notes = pool_size("trace_notes", e.notes, used)
+    if used && !e.noteless { notes.len -= 1 }
     [
-        CacheSize { name: "fired", len: fired, capacity: e.fired.len() * 64 }, pool_size("deltas", e.deltas, used),
+        CacheSize { name: "fired", len: fired, capacity: e.fired.len() * 64 }, deltas,
         pool_size("reads", e.read_sets, used), CacheSize { name: "closure_cache", len: 0, capacity: 0 },
         CacheSize { name: "candidates_cache", len: e.cells.len(), capacity: e.cells.capacity() },
         pool_size("candidate_lists", e.lists, used),
@@ -1263,7 +1280,7 @@ pub fn Engine.cache_stats(e: Engine) -> Vec<CacheSize> {
         CacheSize { name: "prospect_cache", len: e.prospects.len(), capacity: e.prospects.capacity() }, CacheSize { name: "exit_sources_cache", len: 0, capacity: 0 },
         CacheSize { name: "pairing_sets", len: 0, capacity: 0 }, CacheSize { name: "trace_cache", len: e.traces.len(), capacity: e.traces.capacity() },
         CacheSize { name: "trace_settled", len: e.settled.len() - 1, capacity: e.settled.capacity() },
-        pool_size("trace_notes", e.notes, used), CacheSize { name: "trace_rankings", len: 0, capacity: 0 },
+        notes, CacheSize { name: "trace_rankings", len: 0, capacity: 0 },
     ]
 }
 
@@ -1333,12 +1350,11 @@ priv fn Engine.settle(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Sl
         for gone in e.eliminations.get(found.eliminated) { if gone.pointer != 0 { note_once(mut notes, Note.of(.Pointer, gone.pointer)) } }
     }
     // Each survivor's prospect, by its place in the list.
-    let worth: u64 = 0
-    let one: u64 = 1
+    let worth = NO_BITS
     let count = survivors.len()
-    assert count <= 64
+    assert count <= MAX_CELLS
     for at in 0..count {
-        if e.prospect(cx, survivors[at], slots, true)? != 0 { worth |= one << at }
+        if e.prospect(cx, survivors[at], slots, true)? != 0 { worth.add(at.to_u32()) }
     }
     let committed: u32 = if left.junction() != 0 { 1 } else { 0 }
     let stage: DecidedStage = .OnlyCandidate
@@ -1425,17 +1441,18 @@ priv fn Engine.settle(mut e: Engine, cx: Cx, left: Left, token: Token, slots: Sl
     }
     let settled = e.settled.intern(cell)
     let noted = if kept == SETTLED_ONLY { 0 } else { e.notes.intern(notes) }
+    if kept != SETTLED_ONLY && noted == 0 { e.noteless = true }
     Trace.new(settled, noted, prospect, joint, stage, 0)
 }
 
 /// What the junction past a survivor is worth, from the bits by its place in the list.
-priv fn worth_of(list: [Candidate], cell: Candidate, worth: u64) -> u32 {
-    for at in 0..list.len() { if list[at] == cell { return ((worth >> at) & 1).to_u32() } }
+priv fn worth_of(list: [Candidate], cell: Candidate, worth: Mask) -> u32 {
+    for at in 0..list.len() { if list[at] == cell { return if worth.has(at.to_u32()) { 1 } else { 0 } } }
     assert false
 }
 
 /// The junctions a survivor adds to the one its left committed, which is the same for all of them.
-priv fn joins_of(list: [Candidate], cell: Candidate, worth: u64) -> u32 { worth_of(list, cell, worth) + (if cell.junction() != 0 { 1 } else { 0 }) }
+priv fn joins_of(list: [Candidate], cell: Candidate, worth: Mask) -> u32 { worth_of(list, cell, worth) + (if cell.junction() != 0 { 1 } else { 0 }) }
 
 /// The last tiebreak: a cell that joins before one that does not, the lower junction first, then the exit declared first.
 priv fn tiebreak_order(index: Index, a: Candidate, b: Candidate) -> std.Ordering {
@@ -1452,3 +1469,21 @@ priv fn ranked_order(a: Ranked, b: Ranked) -> std.Ordering {
     if a.candidate.order() != b.candidate.order() { return a.candidate.order().cmp(b.candidate.order()) }
     a.candidate.exit_index().cmp(b.candidate.exit_index())
 }
+
+test "the memo keys of windows that differ in one part differ, at the last code, height, stance name and pixel of each" {
+    let last = Settled { head: settled_head(cell_bits(127, MAX_STANCES.to_u32(), 1, MAX_HEIGHTS.to_u32()), MAX_HEIGHTS.to_u32(), 127), adjustments: [] }
+    let first = Settled { head: settled_head(cell_bits(127, MAX_STANCES.to_u32(), 1, MAX_HEIGHTS.to_u32()), MAX_HEIGHTS.to_u32(), -128), adjustments: [] }
+    let whole = Token { bits: 127 }
+    let keys: Vec<u64> = [0]
+    for left in [Left.of(last), Left.of(first), Left.boundary(.Edge)] {
+        for token in [whole, UNKNOWN] {
+            for slots in [Slots.new(whole, whole, whole, whole), Slots.new(EDGE, EDGE, EDGE, EDGE)] { keys.push(trace_key(left, token, slots)) }
+        }
+    }
+    for height in [0u32, 1, 14, 15, 16, 29] { keys.push(trace_key(left_at(MAX_STANCES.to_u32(), height), whole, Slots.new(whole, whole, whole, whole))) }
+    for stance in [1u32, 127, 128, 255, 256, 510] { keys.push(trace_key(left_at(stance, MAX_HEIGHTS.to_u32()), whole, Slots.new(whole, whole, whole, whole))) }
+    for a in 0..keys.len() { for b in 0..a { assert keys[a] != keys[b] } }
+}
+
+/// The left of the last letter in a stance, joining at a height, with the most pixels a memo key holds.
+priv fn left_at(stance: u32, height: u32) -> Left { Left.of(Settled { head: settled_head(cell_bits(127, stance, 1, height), height, 127), adjustments: [] }) }

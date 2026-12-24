@@ -1,0 +1,7 @@
+namespace ams_sweep
+
+test "the last batch may be short, and a batch may be larger than any count of units" {
+    let found: Vec<u64> = []
+    for (units, size) in [(0u64, 300u64), (300, 300), (301, 300), (5, 1), (5, std.u64.MAX), (0, std.u64.MAX)] { found.push(batch_count(units, size)) }
+    assert found == [0, 1, 2, 5, 1, 0]
+}

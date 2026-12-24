@@ -117,6 +117,13 @@ priv fn dispatch(command: str, rest: [str]) -> Option<u8> needs { std.sys.Host, 
     .Some(0)
 }
 
+/// The arguments, or None when one of them is not Unicode.
+priv fn unicode_arguments(raw: [std.bytes.Bytes]) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for argument in raw { out.push(argument.to_str() catch { std.Malformed { .. } => { return .None } }) }
+    .Some(out)
+}
+
 priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix } {
     let outcome: Result<Option<u8>, SweepError> = if arguments.is_empty() { .Ok(.None) } else { try dispatch(arguments[0], arguments[1..]) }
     match outcome {
@@ -137,6 +144,7 @@ pub fn main() -> u8 {
         // A write to a pipe that nothing reads fails with a message of its own, in place of ending the process.
         std.sys.Process.ignore_sigpipe()
         open_missing_streams()
-        run(std.os.args())
+        // An argument that is not Unicode is a usage mistake whatever the others are.
+        run(unicode_arguments(std.os.args_bytes()) ?? [])
     }
 }

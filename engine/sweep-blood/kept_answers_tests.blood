@@ -1,0 +1,206 @@
+// Runs of the whole program against answers kept in `fixtures/kept/`. A file there holds the inputs of a few runs and, for each run, its status, what it printed and every file it wrote or deleted. `fixtures/make_kept_answers.py` says what the cases are and writes their answers again.
+namespace ams_sweep
+
+/// Where a file of this package is, by its path from the package's folder. A test runs in the folder of whichever package of the workspace asked for it, or in the workspace's own.
+priv fn sweep_package_file(path: str) -> str needs { std.sys.Fs } {
+    for place in [path.clone(), "../sweep-blood/$path", "sweep-blood/$path"] { if (std.sys.Fs.exists(place) catch { std.sys.IoError { .. } => false }) { return place.clone() } }
+    path.clone()
+}
+
+/// The bytes of a kept string, whose characters stand for one byte each.
+priv fn kept_bytes(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len())
+    for point in text.chars() { out.push(point.to_u8()) }
+    out
+}
+
+/// The kept string of some bytes, with `at`, the folder of the run, written as `@AT@`, and without the lines that tell a time.
+priv fn kept_text(bytes: [u8], at: str) -> str {
+    let out: str = ""
+    out.reserve(bytes.len())
+    for byte in bytes { out.push_scalar(byte.to_u32()) }
+    let kept = out.replace(at, "@AT@")
+    if !kept.contains("[t] ") { return kept }
+    let untimed: Vec<str> = []
+    for line in kept.split("\n") { if !line.starts_with("[t] ") { untimed.push(line.clone()) } }
+    std.text.join(untimed, "\n")
+}
+
+/// Leaves a value out of a JSON text that a run measures or takes from the clock: a 0 stands in its place.
+priv fn without_key(text: str, key: str) -> str {
+    let name = "\"$key\":"
+    let out: str = ""
+    let from: u64 = 0
+    loop {
+        let found = text.find_from(name, from) catch { std.NotFound {} => { break } }
+        let end = found + name.len()
+        while end < text.len() && text.byte(end) == ' ' { end += 1 }
+        out.push(text[from..end])
+        out.push("0")
+        let last: u8 = if end < text.len() && text.byte(end) == '{' { '}' } else if end < text.len() && text.byte(end) == '"' { '"' } else { ',' }
+        if last != ',' { end += 1 }
+        while end < text.len() && text.byte(end) != last && (last != ',' || text.byte(end) != '}' && text.byte(end) != '\n') { end += 1 }
+        from = if last == ',' { end } else { std.num.min(end + 1, text.len()) }
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// A run's text as it is kept.
+priv fn as_kept(bytes: [u8], at: str, masks: [str]) -> str {
+    let text = kept_text(bytes, at)
+    for key in masks { text = without_key(text, key) }
+    text
+}
+
+/// Every file under a folder, by its path from there, with its bytes.
+priv fn files_under(at: str) -> Map<str, Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Map<str, Vec<u8>> = Map.new()
+    let folders: Vec<str> = [""]
+    while !folders.is_empty() {
+        let folder = folders.pop() ?? ""
+        for entry in std.sys.Fs.list("$at/$folder")? {
+            let path = "$folder${entry.name}"
+            if std.sys.Fs.lstat("$at/$path")?.kind == .Dir { folders.push("$path/") } else {
+                let bytes = std.sys.Fs.read("$at/$path")?
+                out.insert(path, bytes)
+            }
+        }
+    }
+    out
+}
+
+/// Writes the kept files of a mapping under a folder, all with one time. A script can be run.
+priv fn lay_files(doc: ams_kernel.Json, files: u32, at: str) needs { std.sys.Fs, Posix } fails { std.sys.IoError, std.os.Errno } {
+    for place in 0..doc.len(files) {
+        let path = "$at/${doc.key(files, place)}"
+        let text = doc.text(doc.value(files, place)).to_owned()
+        if text.contains("@AT@") { text = text.replace("@AT@", at) }
+        make_directories(parent_path(path) ?? at)?
+        std.sys.Fs.write(path, kept_bytes(text))?
+        if text.starts_with("#!") { set_mode(path, 0o755)? }
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: 1_767_225_600_000_000_000 } })?
+    }
+}
+
+/// The part of a text around a byte.
+priv fn part_at(text: str, at: u64) -> str {
+    let start = text.floor_char_boundary(std.num.min(if at > 60 { at - 60 } else { 0 }, text.len()))
+    text[start..text.floor_char_boundary(std.num.min(at + 100, text.len()))].clone()
+}
+
+/// Fails, showing the place where a text leaves the one that is kept, unless they are equal.
+priv fn assert_kept(label: str, got: str, want: str) needs { std.test.Asserts } {
+    if got == want { return }
+    let at: u64 = 0
+    while at < got.len() && at < want.len() && got.byte(at) == want.byte(at) { at += 1 }
+    std.test.assert_eq("$label, at byte $at", part_at(got, at), part_at(want, at))
+}
+
+/// Names, sorted, as one text.
+priv fn sorted_names(move names: Vec<str>) -> str {
+    names.sort()
+    std.text.join(names, "\n")
+}
+
+/// Checks what a run left in its folder: every file it wrote is a kept one, with the same bytes, and the files it deleted are the kept ones. A file whose bytes are those of an input is kept as that input's path.
+priv fn assert_left(label: str, doc: ams_kernel.Json, run: u32, at: str, masks: [str], before: Map<str, Vec<u8>>, after: Map<str, Vec<u8>>) needs { std.test.Asserts } {
+    let wrote = field_of(doc, run, "wrote")
+    let copied = field_of(doc, run, "copied")
+    let expected: Vec<str> = []
+    for place in 0..doc.len(wrote) { expected.push(doc.key(wrote, place).to_owned()) }
+    for place in 0..doc.len(copied) { expected.push(doc.key(copied, place).to_owned()) }
+    let written: Vec<str> = []
+    for path in after.keys_view() {
+        if before.get_view(path) is .Some(old) && after.get_view(path) is .Some(new) && old == new { continue }
+        written.push(path.clone())
+    }
+    let gone: Vec<str> = []
+    for path in before.keys_view() { if !after.contains(path) { gone.push(path.clone()) } }
+    assert_kept("$label: the files written", sorted_names(move written), sorted_names(move expected))
+    assert_kept("$label: the files deleted", sorted_names(move gone), sorted_names(kept_list(doc, field_of(doc, run, "gone"))))
+    for place in 0..doc.len(wrote) {
+        let path = doc.key(wrote, place).to_owned()
+        if after.get_view(path) is .Some(bytes) { assert_kept("$label: $path", as_kept(bytes.view_of(), at, masks), doc.text(doc.value(wrote, place)).to_owned()) }
+    }
+    for place in 0..doc.len(copied) {
+        let path = doc.key(copied, place).to_owned()
+        let source = doc.text(doc.value(copied, place)).to_owned()
+        if after.get_view(path) is .Some(bytes) && before.get_view(source) is .Some(input) && bytes != input { std.test.fail_msg("$label: $path is not a copy of $source") }
+    }
+}
+
+/// The texts of a list.
+priv fn kept_list(doc: ams_kernel.Json, list: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for place in 0..doc.len(list) { out.push(doc.text(doc.item(list, place)).to_owned()) }
+    out
+}
+
+/// Runs every kept run of a case and compares its status, what it prints and what it leaves in its folder.
+priv fn assert_answers(name: str) needs { std.sys.Host, std.tasks.Tasks, Harfbuzz, Posix, std.test.Asserts } fails { SweepError, std.sys.IoError, std.os.Errno, std.Malformed, ams_kernel.JsonError } {
+    let packed = std.sys.Fs.read(sweep_package_file("fixtures/kept/$name.json.gz"))?
+    let doc = ams_kernel.parse_json(std.text.from_utf8(gunzip(packed)?)?)?
+    let runs = field_of(doc, doc.root, "runs")
+    let scratch = std.r#test.TempDir.with_prefix("ams-sweep-kept")?
+    defer scratch.close()?
+    let masks = kept_list(doc, field_of(doc, doc.root, "masks"))
+    let at = ""
+    for place in 0..doc.len(runs) {
+        let run = doc.item(runs, place)
+        let label = "$name, ${doc.text(field_of(doc, run, "name"))}"
+        // A run that goes on from the one before it finds the files that one left.
+        if doc.kind(field_of(doc, run, "goes_on")) != .True {
+            at = "${scratch.path()}/$place"
+            std.sys.Fs.make_dir_all(at)?
+            lay_files(doc, field_of(doc, doc.root, "files"), at)?
+        }
+        lay_files(doc, field_of(doc, run, "files"), at)?
+        let before = files_under(at)?
+        let arguments: Vec<str> = []
+        for argument in kept_list(doc, field_of(doc, run, "arguments")) { arguments.push(argument.replace("@AT@", at)) }
+        let input = kept_bytes(doc.text(field_of(doc, run, "input")).to_owned().replace("@AT@", at))
+        let (status, printed, told) = provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(std.sys.Env.snapshot().set(CORPUS_COUNTS_ENV, "$at/counts.tsv")?) } { captured_run(arguments, input) }
+        assert_kept("$label: the status", "$status", doc.text(field_of(doc, run, "status")).to_owned())
+        if doc.kind(field_of(doc, run, "told")) == .String { assert_kept("$label: standard error", as_kept(told, at, masks), doc.text(field_of(doc, run, "told")).to_owned()) }
+        assert_kept("$label: the answer", as_kept(printed, at, masks), doc.text(field_of(doc, run, "printed")).to_owned())
+        assert_left(label, doc, run, at, masks, before, files_under(at)?)
+    }
+}
+
+/// Runs the program with some standard input. Answers its status, its answer and its messages.
+priv fn captured_run(arguments: [str], input: [u8]) -> (u8, Vec<u8>, Vec<u8>) needs { std.sys.Host, std.sys.Stdio.CaptureControl, std.tasks.Tasks, Harfbuzz, Posix } {
+    std.sys.Stdio.Capture.feed(input)
+    let status = run(arguments)
+    (status, std.sys.Stdio.Capture.stdout_bytes(), std.sys.Stdio.Capture.stderr_bytes())
+}
+
+test "shape answers as it is kept, with and without the kerning" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("shape")? } }
+
+test "a corpus over fonts without tables is as it is kept, with a snapshot, over itself and without one" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-fonts")? } }
+
+test "a corpus over two builds of a few letters is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-letters")? } }
+
+test "a corpus over two builds with a ligature is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-ligature")? } }
+
+test "a corpus over builds that differ only in a join table shows the joins, and needs a spec to" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-joins")? } }
+
+test "a corpus over random tables is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-tables-a")? } }
+
+test "a corpus over random tables, in small batches, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-tables-b")? } }
+
+test "each fault in a font or its facts is found as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("sweep-units")? } }
+
+test "a leak past a ZWNJ is found as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("sweep-leak")? } }
+
+test "whole sweeps and their plans are as they are kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("sweep-runs")? } }
+
+test "a snapshot is taken, swept against, accepted and installed as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("snapshots")? } }
+
+test "each state of a review is told as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("status")? } }
+
+test "each landing leaves the corpus and the store as they are kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("land")? } }
+
+test "pins, texts, names and an inventory are checked as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("checks")? } }
+
+test "a corpus over glyphs of the shipped font, whose rules, marks and sets change, is as it is kept" { provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } { assert_answers("corpus-rules")? } }

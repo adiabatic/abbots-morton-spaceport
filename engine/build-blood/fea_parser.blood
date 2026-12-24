@@ -1,0 +1,680 @@
+// The parser of a feature file: it reads the tokens (`fea_tokens`) statement by statement into a tree (`FeaTree`), and goes on after an error at the next place the statement's `recovery` set names, so that each error is told once. The rules and the values in them are read in `fea_rules.blood`.
+//
+// Statements this compiler takes no part of are refused where they stand (`FeaParser.refuse`): the text after them is not read. The body of a `table` block is not looked into, since the font's own data makes those tables and `layout.blood` refuses the block by its tag.
+namespace ams_build
+
+/// The parse of a feature file.
+pub struct FeaParsed {
+    pub tree: FeaTree
+    /// The statement this compiler does not take, as a diagnostic, when the reading ended at one.
+    pub refused: Option<FeaDiagnostic>
+}
+
+struct FeaParser {
+    tree: FeaTree
+    tokens: Vec<FeaToken>
+    /// The indices of the tokens that are no blank, comment or backslash.
+    solid: Vec<u32>
+    /// The place in `solid` of the token to read next.
+    at: u64
+    /// Whether the blanks before that token are in the tree already.
+    spaced: bool
+    refused: Option<FeaDiagnostic>
+    /// How many diagnostics there were when the reading ended at a refused statement.
+    told: u64
+}
+
+/// A tag and the range of its text.
+@derive(Copy)
+struct FeaTag {
+    tag: u32
+    start: u64
+    end: u64
+}
+
+/// Parses a feature file against a font's glyphs. The diagnostics are the tree's.
+pub fn fea_parse(move text: str, move glyphs: FeaGlyphs) -> FeaParsed {
+    let tokens = fea_tokens(text)
+    let solid = Vec.with_capacity<u32>(tokens.len() / 2 + 8)
+    for i in 0..tokens.len() {
+        if !fea_trivia(tokens[i].kind) { solid.push(i.to_u32()) }
+    }
+    let p = FeaParser { tree: FeaTree.new(move text, move glyphs), tokens, solid, at: 0, spaced: false, refused: .None, told: 0 }
+    for n in 0..FEA_AHEAD { p.check_token(n) }
+    p.root()
+    let FeaParser { tree, refused, told, .. } = p
+    if refused is .Some(_) { tree.diagnostics.truncate(told) }
+    tree.root = tree.waiting[0]
+    let own: Vec<u32> = []
+    if refused is .None { fea_includes(mut tree, tree.root, mut own) }
+    let all = std.mem.replace(mut tree.diagnostics, [])
+    tree.diagnostics = fea_distinct(all)
+    // fea-rs reads a file that includes itself a second time before it finds the cycle, and reports each such statement in both readings but the first in the outer one.
+    for id in own { tree.item_error(id, "cyclical include statement") }
+    for i in 1..own.len() { tree.item_error(own[i], "cyclical include statement") }
+    FeaParsed { tree, refused }
+}
+
+/// The name the feature text is compiled under, which an `include` can name.
+priv const FEA_FILE: str = "features.fea"
+
+/// Reports each `include` in a node, since a feature text is one file, and puts those that name the file itself in `own`.
+priv fn fea_includes(mut tree: FeaTree, node: u32, mut own: Vec<u32>) {
+    if tree.kind(node) == FK_INCLUDE_NODE {
+        let path = tree.find(node, FK_PATH)
+        if path == FEA_NOTHING { return }
+        if tree.text_of(path) == FEA_FILE {
+            own.push(node)
+            return
+        }
+        let message = "Failed to load source at '${tree.text_of(path)}': 'the feature text is one file, and an `include` names another'"
+        tree.item_error(path, message)
+        return
+    }
+    let at = tree.item(node).at.to_u64()
+    for i in at..at + tree.item(node).len.to_u64() {
+        let child = tree.links[i]
+        if tree.item(child).node { fea_includes(mut tree, child, mut own) }
+    }
+}
+
+/// The diagnostics without those that repeat an earlier one.
+priv fn fea_distinct(all: Vec<FeaDiagnostic>) -> Vec<FeaDiagnostic> {
+    let kept: Vec<FeaDiagnostic> = []
+    for i in 0..all.len() {
+        let known = false
+        for j in 0..kept.len() {
+            if kept[j].start == all[i].start && kept[j].end == all[i].end && kept[j].error == all[i].error && kept[j].message == all[i].message { known = true }
+        }
+        if !known { kept.push(FeaDiagnostic { start: all[i].start, end: all[i].end, error: all[i].error, message: all[i].message.clone() }) }
+    }
+    kept
+}
+
+// Reading tokens.
+
+fn FeaParser.nth(p: FeaParser, n: u64) -> FeaToken { p.tokens[p.solid[p.at + n].to_u64()] }
+
+fn FeaParser.sees(p: FeaParser, n: u64, kind: u16) -> bool { p.nth(n).kind == kind }
+
+fn FeaParser.sees_any(p: FeaParser, n: u64, set: FeaSet) -> bool { set.has(p.nth(n).kind) }
+
+fn FeaParser.at_end(p: FeaParser) -> bool { p.sees(0, FK_EOF) }
+
+/// The text of a token.
+fn FeaParser.nth_text(p: FeaParser, n: u64) -> view str from { p } {
+    let token = p.nth(n)
+    p.tree.text[token.start.to_u64()..token.end.to_u64()]
+}
+
+/// Reports a token that ends too early, as the parser first sees it.
+fn FeaParser.check_token(mut p: FeaParser, n: u64) {
+    let index = p.solid[p.at + n].to_u64()
+    let token = p.tokens[index]
+    if token.kind == FK_STRING_UNTERMINATED {
+        p.tree.report(token.start.to_u64(), token.start.to_u64() + 1, true, "Unterminated string (missing trailing '\"')")
+        p.tokens[index].kind = FK_STRING
+    } else if token.kind == FK_HEX_EMPTY {
+        p.tree.report(token.start.to_u64(), token.end.to_u64(), true, "Missing digits after hexidecimal prefix.")
+        p.tokens[index].kind = FK_HEX
+    }
+}
+
+/// Puts the blanks before the next token into the tree.
+fn FeaParser.trivia(mut p: FeaParser) {
+    if p.spaced { return }
+    p.spaced = true
+    let from: u64 = if p.at == 0 { 0 } else { p.solid[p.at - 1].to_u64() + 1 }
+    for i in from..p.solid[p.at].to_u64() {
+        let token = p.tokens[i]
+        p.tree.token(token.kind, (token.end - token.start).to_u64())
+    }
+}
+
+/// Reads the next token as one of `kind`.
+fn FeaParser.take_as(mut p: FeaParser, kind: u16) {
+    p.trivia()
+    let token = p.nth(0)
+    p.tree.token(kind, (token.end - token.start).to_u64())
+    p.step()
+}
+
+/// Moves on to the next token.
+fn FeaParser.step(mut p: FeaParser) {
+    if p.at + FEA_AHEAD == p.solid.len() { return }
+    p.at += 1
+    p.spaced = false
+    p.check_token(FEA_AHEAD - 1)
+}
+
+fn FeaParser.take(mut p: FeaParser) {
+    let kind = p.nth(0).kind
+    p.take_as(kind)
+}
+
+fn FeaParser.eat(mut p: FeaParser, kind: u16) -> bool {
+    if !p.sees(0, kind) { return false }
+    p.take_as(kind)
+    true
+}
+
+fn FeaParser.eat_any(mut p: FeaParser, set: FeaSet) -> bool {
+    if !p.sees_any(0, set) { return false }
+    p.take()
+    true
+}
+
+/// Reads the next token as one of kind `kind` when it is of `set`.
+fn FeaParser.eat_as(mut p: FeaParser, set: FeaSet, kind: u16) -> bool {
+    if !p.sees_any(0, set) { return false }
+    p.take_as(kind)
+    true
+}
+
+fn FeaParser.eat_until(mut p: FeaParser, set: FeaSet) {
+    while !p.at_end() && !p.sees_any(0, set) { p.take() }
+}
+
+// Reporting.
+
+/// An error about the next token.
+fn FeaParser.error(mut p: FeaParser, message: str) {
+    let token = p.nth(0)
+    p.tree.report(token.start.to_u64(), token.end.to_u64(), true, message)
+}
+
+fn FeaParser.warn(mut p: FeaParser, message: str) {
+    let token = p.nth(0)
+    p.tree.report(token.start.to_u64(), token.end.to_u64(), false, message)
+}
+
+fn FeaParser.error_and_take(mut p: FeaParser, message: str) {
+    p.error(message)
+    p.take()
+}
+
+/// An error about the next token, which is read over unless it is of `recovery`.
+fn FeaParser.error_recover(mut p: FeaParser, message: str, recovery: FeaSet) {
+    p.error(message)
+    if !p.sees_any(0, recovery) { p.take() }
+}
+
+/// Where the blanks before the next token start.
+fn FeaParser.before(p: FeaParser) -> u64 {
+    if p.spaced { return p.nth(0).start.to_u64() }
+    if p.at == 0 { return 0 }
+    p.tokens[p.solid[p.at - 1].to_u64()].end.to_u64()
+}
+
+/// The next token's kind in a message.
+fn FeaParser.found(p: FeaParser) -> str { fea_kind_name(p.nth(0).kind) }
+
+fn FeaParser.expect(mut p: FeaParser, kind: u16) -> bool {
+    if p.eat(kind) { return true }
+    let message = "Expected ${fea_kind_name(kind)}, found ${p.found()}"
+    p.error(message)
+    false
+}
+
+fn FeaParser.expect_semi(mut p: FeaParser) -> bool {
+    if p.eat(FK_SEMI) { return true }
+    let at = p.before()
+    p.tree.report(at, at + 1, true, "Expected ';'")
+    false
+}
+
+fn FeaParser.expect_any(mut p: FeaParser, set: FeaSet, recovery: FeaSet) -> bool {
+    if p.eat_any(set) { return true }
+    let message = "Expected ${set.names()} found ${p.found()}"
+    p.error_recover(message, recovery)
+    false
+}
+
+fn FeaParser.expect_kind(mut p: FeaParser, kind: u16, recovery: FeaSet) -> bool { p.expect_any(fea_one(kind), recovery) }
+
+fn FeaParser.expect_as(mut p: FeaParser, set: FeaSet, kind: u16, recovery: FeaSet) -> bool {
+    if p.eat_as(set, kind) { return true }
+    let message = "Expected ${fea_kind_name(kind)} found ${p.found()}"
+    p.error_recover(message, recovery)
+    false
+}
+
+/// Refuses the statement the next token is in, and ends the reading there.
+fn FeaParser.refuse(mut p: FeaParser, what: str) {
+    if p.refused is .None {
+        let token = p.nth(0)
+        p.told = p.tree.diagnostics.len()
+        p.refused = .Some(FeaDiagnostic { start: token.start.to_u64(), end: token.end.to_u64(), error: true, message: "the feature compiler does not take $what" })
+    }
+    p.at = p.solid.len() - FEA_AHEAD
+    p.spaced = true
+}
+
+/// Whether a text is a tag: one to four printable ASCII characters.
+pub fn fea_is_tag(text: str) -> bool {
+    if text.len() == 0 || text.len() > 4 { return false }
+    for i in 0..text.len() {
+        if text.byte(i) < ' ' || text.byte(i) > '~' { return false }
+    }
+    true
+}
+
+fn FeaParser.eat_tag(mut p: FeaParser) -> Option<FeaTag> {
+    if !p.sees_any(0, FEA_TAG_LIKE) || !fea_is_tag(p.nth_text(0)) { return .None }
+    let token = p.nth(0)
+    let tag = ot_tag(p.nth_text(0))
+    p.take_as(FK_TAG)
+    .Some(FeaTag { tag, start: token.start.to_u64(), end: token.end.to_u64() })
+}
+
+fn FeaParser.expect_tag(mut p: FeaParser, recovery: FeaSet) -> Option<FeaTag> {
+    if !p.sees_any(0, FEA_TAG_LIKE) {
+        let message = "expected tag, found ${p.found()}"
+        p.error_recover(message, recovery)
+        return .None
+    }
+    let tag = p.eat_tag()
+    if tag is .None { p.error_and_take("invalid tag") }
+    tag
+}
+
+/// Opens a node at the next token.
+fn FeaParser.open(mut p: FeaParser, kind: u16) {
+    p.trivia()
+    p.tree.start_node(kind)
+}
+
+fn FeaParser.close(mut p: FeaParser) { p.tree.finish_node() }
+
+// The top level.
+
+fn FeaParser.root(mut p: FeaParser) {
+    p.tree.start_node(FK_SOURCE_FILE)
+    while !p.at_end() { p.top_level() }
+    p.trivia()
+    p.close()
+}
+
+fn FeaParser.top_level(mut p: FeaParser) {
+    p.trivia()
+    match p.nth(0).kind {
+        FK_EOF => {},
+        FK_INCLUDE_KW => p.include(),
+        FK_TABLE_KW => p.table(),
+        FK_LOOKUP_KW => p.lookup(FEA_TOP_LEVEL),
+        FK_LANGUAGESYSTEM_KW => p.language_system(),
+        FK_FEATURE_KW => p.feature(),
+        FK_MARK_CLASS_KW => p.mark_class(),
+        FK_ANCHOR_DEF_KW => p.anchor_def(),
+        FK_ANON_KW => p.anonymous(),
+        FK_NAMED_GLYPH_CLASS => p.class_def(FEA_TOP_LEVEL),
+        FK_CONDITION_SET_KW => p.refuse("a `conditionset` block"),
+        FK_VARIATION_KW => p.refuse("a `variation` block"),
+        FK_VALUE_RECORD_DEF_KW => p.value_record_def(FEA_TOP_LEVEL),
+        _ => {
+            let message = "Unexpected token '${p.nth_text(0)}', expected global keyword."
+            p.error_and_take(message)
+            p.to_top_level()
+        },
+    }
+}
+
+fn FeaParser.to_top_level(mut p: FeaParser) {
+    p.eat_until(FEA_TOP_LEVEL)
+    p.trivia()
+}
+
+fn FeaParser.language_system(mut p: FeaParser) {
+    p.open(FK_LANGUAGE_SYSTEM_NODE)
+    p.take()
+    let whole = p.expect_tag(FEA_SEMI).is_some()
+    if whole { whole = p.expect_tag(FEA_SEMI).is_some() }
+    if whole { p.expect_semi() } else { p.to_top_level() }
+    p.close()
+}
+
+fn FeaParser.include(mut p: FeaParser) {
+    p.open(FK_INCLUDE_NODE)
+    p.take()
+    p.include_path()
+    p.close()
+}
+
+fn FeaParser.include_path(mut p: FeaParser) {
+    if !p.expect(FK_L_PAREN) { p.to_top_level() }
+    if !p.sees(0, FK_PATH) {
+        p.error("Include statement missing path")
+        p.to_top_level()
+        return
+    }
+    // The path is the text without the blanks around it, unless it is nothing else.
+    let path = p.nth_text(0).to_owned()
+    let first: u64 = 0
+    while first < path.len() && fea_space(path.byte(first)) { first += 1 }
+    let last = path.len()
+    while last > first && fea_space(path.byte(last - 1)) { last -= 1 }
+    if first == path.len() {
+        first = 0
+        last = path.len()
+    }
+    p.trivia()
+    if first > 0 { p.tree.token(FK_WHITESPACE, first) }
+    p.tree.token(FK_PATH, last - first)
+    if last < path.len() { p.tree.token(FK_WHITESPACE, path.len() - last) }
+    p.step()
+    if !p.expect(FK_R_PAREN) {
+        p.to_top_level()
+        return
+    }
+    if !p.eat(FK_SEMI) {
+        let at = p.before()
+        p.tree.report(at, at + 1, false, "include statement is missing ';'")
+    }
+}
+
+/// Reads a `table` block. The two that would change the layout tables or `vmtx` are refused here, and the others when they are checked or by their tags (`layout.blood`).
+fn FeaParser.table(mut p: FeaParser) {
+    let named = p.nth_text(1).to_owned()
+    if p.sees_any(1, FEA_TAG_LIKE) && fea_is_tag(named) {
+        if named == "GDEF" || named == "vmtx" {
+            p.refuse("a `table $named` block")
+            return
+        }
+    }
+    p.open(FK_TABLE_NODE)
+    p.take()
+    let tag = p.eat_tag()
+    if tag is .Some(opened) {
+        if fea_table_known(opened.tag) { p.table_block(opened) } else { p.unknown_table(named) }
+    } else {
+        p.error("expected tag")
+        p.eat_until(FEA_TOP_LEVEL)
+    }
+    p.close()
+}
+
+/// Reports a block that closes under another tag than it opens under.
+fn FeaParser.same_tag(mut p: FeaParser, opened: FeaTag, closed: FeaTag) {
+    if opened.tag != closed.tag { p.tree.report(closed.start, closed.end, true, "expected tag '${ot_tag_text(opened.tag)}'") }
+}
+
+/// A lookup block or a reference to a lookup.
+fn FeaParser.lookup(mut p: FeaParser, recovery: FeaSet) {
+    if p.sees(2, FK_L_BRACE) || (p.sees(2, FK_USE_EXTENSION_KW) && p.sees(3, FK_L_BRACE)) {
+        p.lookup_block(recovery.or(FEA_STATEMENT))
+        return
+    }
+    if p.sees(2, FK_SEMI) {
+        p.open(FK_LOOKUP_REF_NODE)
+        p.take()
+        p.eat_as(FEA_IDENT_LIKE, FK_IDENT)
+        p.expect_semi()
+        p.close()
+        return
+    }
+    p.take()
+    if p.eat(FK_IDENT) {
+        let at = p.before()
+        p.tree.report(at, at + 1, true, "Expected ';' or '{'")
+        if !p.sees_any(0, recovery) { p.take() }
+    } else {
+        let _ = p.expect_kind(FK_IDENT, recovery)
+    }
+}
+
+fn FeaParser.script(mut p: FeaParser, recovery: FeaSet) {
+    p.open(FK_SCRIPT_NODE)
+    p.take()
+    p.expect_tag(recovery.or(FEA_SEMI))
+    p.expect_semi()
+    p.close()
+}
+
+fn FeaParser.language(mut p: FeaParser, recovery: FeaSet) {
+    p.open(FK_LANGUAGE_NODE)
+    p.take()
+    let end = recovery.add(FK_SEMI).add(FK_EXCLUDE_DFLT_KW).add(FK_INCLUDE_DFLT_KW).add(FK_REQUIRED_KW)
+    p.expect_tag(end)
+    while p.sees_any(0, FEA_TAG_LIKE) { p.expect_tag(end) }
+    p.eat(FK_EXCLUDE_DFLT_KW)
+    p.eat(FK_INCLUDE_DFLT_KW)
+    p.eat(FK_REQUIRED_KW)
+    p.expect_semi()
+    p.close()
+}
+
+fn FeaParser.mark_class(mut p: FeaParser) {
+    p.open(FK_MARK_CLASS_NODE)
+    p.take()
+    let named = p.eat(FK_NAMED_GLYPH_CLASS)
+    if !named { named = if p.sees(0, FK_L_SQUARE) { p.class_list(fea_one(FK_L_ANGLE)) } else { p.eat_as(FEA_IDENT_LIKE, FK_GLYPH_NAME) } }
+    if !named { p.error("Expected glyph name or class") }
+    p.anchor(FEA_SEMI.add(FK_NAMED_GLYPH_CLASS))
+    p.expect_kind(FK_NAMED_GLYPH_CLASS, FEA_SEMI)
+    p.expect_semi()
+    p.close()
+}
+
+fn FeaParser.anchor_def(mut p: FeaParser) {
+    p.open(FK_ANCHOR_DEF_NODE)
+    p.take()
+    p.open(FK_ANCHOR_NODE)
+    p.metrics(FEA_TOP_LEVEL.or(FEA_IDENT_LIKE).add(FK_CONTOURPOINT_KW).add(FK_SEMI), 2)
+    if p.sees(0, FK_CONTOURPOINT_KW) { p.refuse("a contour point") }
+    p.close()
+    p.expect_as(FEA_IDENT_LIKE, FK_IDENT, FEA_TOP_SEMI)
+    p.expect_semi()
+    p.close()
+}
+
+fn FeaParser.value_record_def(mut p: FeaParser, recovery: FeaSet) {
+    p.open(FK_VALUE_RECORD_DEF_NODE)
+    p.take()
+    p.expect_value_record(recovery)
+    p.expect_as(FEA_IDENT_LIKE, FK_IDENT, recovery)
+    p.expect_semi()
+    p.close()
+}
+
+/// An anonymous block, whose text up to its own closing label means nothing here.
+fn FeaParser.anonymous(mut p: FeaParser) {
+    p.open(FK_ANON_BLOCK_NODE)
+    p.take()
+    let label = p.nth(0)
+    let name = p.nth_text(0).to_owned()
+    let labeled = p.expect_any(FEA_IDENT_LIKE, fea_one(FK_L_BRACE))
+    let opened = p.expect(FK_L_BRACE)
+    let inside = labeled && opened
+    while inside {
+        if p.sees(0, FK_R_BRACE) && p.nth_text(1) == name && p.sees(2, FK_SEMI) {
+            for _ in 0..3 { p.take() }
+            inside = false
+        } else {
+            if p.sees(1, FK_EOF) {
+                p.tree.report(label.start.to_u64(), label.end.to_u64(), true, "unterminated anonymous block")
+                inside = false
+            }
+            p.take()
+        }
+    }
+    p.close()
+}
+
+// Feature and lookup blocks.
+
+fn FeaParser.feature(mut p: FeaParser) {
+    p.open(FK_FEATURE_NODE)
+    p.take()
+    let opened = p.expect_tag(fea_set([FK_USE_EXTENSION_KW, FK_L_BRACE]))
+    p.eat(FK_USE_EXTENSION_KW)
+    p.expect(FK_L_BRACE)
+    while !p.at_end() && !p.sees(0, FK_R_BRACE) {
+        if !p.statement(FEA_FEATURE_STATEMENT, false) { break }
+    }
+    if !p.expect_kind(FK_R_BRACE, FEA_TOP_SEMI) {
+        if opened is .Some(tag) { p.tree.report(tag.start, tag.end, true, "Feature block is unclosed") }
+    }
+    let closed = p.expect_tag(FEA_TOP_LEVEL)
+    if opened is .Some(opening) {
+        if closed is .Some(closing) { p.same_tag(opening, closing) }
+    }
+    p.expect_semi()
+    p.close()
+}
+
+fn FeaParser.lookup_block(mut p: FeaParser, recovery: FeaSet) {
+    p.open(FK_LOOKUP_BLOCK_NODE)
+    p.take()
+    let label = p.nth(0)
+    p.expect_as(FEA_IDENT_LIKE, FK_LABEL, recovery.add(FK_USE_EXTENSION_KW).add(FK_L_BRACE))
+    p.eat(FK_USE_EXTENSION_KW)
+    p.expect(FK_L_BRACE)
+    while !p.at_end() && !p.sees(0, FK_R_BRACE) {
+        if !p.statement(recovery, true) {
+            if label.kind == FK_IDENT { p.tree.report(label.start.to_u64(), label.end.to_u64(), true, "Table is unclosed") }
+            break
+        }
+    }
+    p.expect_kind(FK_R_BRACE, recovery.or(FEA_IDENT_LIKE).or(FEA_SEMI))
+    p.expect_as(FEA_IDENT_LIKE, FK_LABEL, recovery.or(FEA_SEMI))
+    p.expect_semi()
+    p.close()
+}
+
+/// Reads a statement of a feature block or a lookup block, and answers whether anything was read.
+fn FeaParser.statement(mut p: FeaParser, recovery: FeaSet, in_lookup: bool) -> bool {
+    let start = p.nth(0).start
+    match p.nth(0).kind {
+        FK_POS_KW | FK_SUB_KW | FK_RSUB_KW | FK_IGNORE_KW | FK_ENUM_KW => p.rule(recovery),
+        FK_NAMED_GLYPH_CLASS => p.class_def(FEA_TOP_LEVEL.or(recovery)),
+        FK_MARK_CLASS_KW => p.mark_class(),
+        FK_SUBTABLE_KW => {
+            p.open(FK_SUBTABLE_NODE)
+            p.take()
+            p.expect_kind(FK_SEMI, recovery)
+            p.close()
+        },
+        FK_LOOKUP_KW => {
+            if in_lookup {
+                p.error_and_take("lookups cannot be nested.")
+                p.eat_until(recovery)
+            } else {
+                p.lookup(recovery)
+            }
+        },
+        FK_INCLUDE_KW => p.include(),
+        FK_LOOKUPFLAG_KW => p.lookupflag(recovery),
+        FK_SCRIPT_KW => p.script(recovery),
+        FK_LANGUAGE_KW => p.language(recovery),
+        FK_PARAMETERS_KW => p.refuse("a `parameters` statement"),
+        FK_SIZEMENUNAME_KW => p.refuse("a `sizemenuname` statement"),
+        FK_CV_PARAMETERS_KW => {
+            if in_lookup {
+                p.error_and_take("'cvParameters' invalid in lookup block")
+                p.eat_until(recovery)
+            } else {
+                p.cv_parameters(recovery)
+            }
+        },
+        FK_FEATURE_NAMES_KW => p.feature_names(recovery),
+        FK_VALUE_RECORD_DEF_KW => p.value_record_def(recovery),
+        FK_SEMI => {
+            p.warn("';' should only follow a statement")
+            p.take()
+        },
+        _ => {
+            if p.sees(0, FK_FEATURE_KW) && p.sees_any(1, FEA_TAG_LIKE) && p.sees(2, FK_SEMI) {
+                p.open(FK_AALT_FEATURE_NODE)
+                p.take()
+                p.expect_tag(FEA_NONE)
+                p.expect_kind(FK_SEMI, recovery)
+                p.close()
+            } else {
+                let block = if in_lookup { "lookup" } else { "feature" }
+                let message = "'${p.nth_text(0)}' Not valid in a $block block"
+                p.error(message)
+                p.eat_until(FEA_TOP_LEVEL.or(FEA_STATEMENT).add(FK_R_BRACE))
+            }
+        },
+    }
+    p.nth(0).start != start || p.refused is .Some(_)
+}
+
+/// A name: up to three numbers and a string.
+fn FeaParser.name_spec(mut p: FeaParser, recovery: FeaSet) {
+    p.open(FK_NAME_SPEC_NODE)
+    if p.eat_any(FEA_NUMBERS) && p.eat_any(FEA_NUMBERS) && !p.eat_any(FEA_NUMBERS) { p.error_recover("name record must contain 1 or 3 numbers", recovery) }
+    p.expect_kind(FK_STRING, recovery.or(FEA_SEMI))
+    p.close()
+}
+
+/// A `name` statement of a block of names.
+fn FeaParser.name_entry(mut p: FeaParser, recovery: FeaSet) {
+    if p.expect(FK_NAME_KW) {
+        p.name_spec(recovery)
+    } else {
+        p.eat_until(recovery)
+    }
+    let _ = p.expect_semi()
+}
+
+fn FeaParser.feature_names(mut p: FeaParser, recovery: FeaSet) {
+    let name_recovery = recovery.add(FK_NAME_KW).add(FK_R_BRACE).add(FK_SEMI)
+    p.open(FK_FEATURE_NAMES_KW)
+    p.take()
+    p.expect_kind(FK_L_BRACE, name_recovery)
+    while !p.at_end() && !p.sees_any(0, recovery.add(FK_R_BRACE)) { p.name_entry(name_recovery) }
+    p.expect_kind(FK_R_BRACE, name_recovery)
+    p.expect_semi()
+    p.close()
+}
+
+fn FeaParser.cv_parameters(mut p: FeaParser, recovery: FeaSet) {
+    let named = fea_set([FK_FEAT_UI_LABEL_NAME_ID_KW, FK_FEAT_UI_TOOLTIP_TEXT_NAME_ID_KW, FK_SAMPLE_TEXT_NAME_ID_KW, FK_PARAM_UI_LABEL_NAME_ID_KW])
+    let entry_recovery = recovery.or(named).add(FK_R_BRACE).add(FK_CHARACTER_KW).add(FK_SEMI)
+    p.open(FK_CV_PARAMETERS_KW)
+    p.take()
+    p.expect_kind(FK_L_BRACE, entry_recovery)
+    while !p.at_end() && !p.sees_any(0, recovery.add(FK_R_BRACE)) {
+        if p.sees(0, FK_CHARACTER_KW) {
+            p.open(FK_CHARACTER_KW)
+            p.take()
+            p.expect_any(fea_set([FK_NUMBER, FK_HEX]), entry_recovery)
+            p.expect_semi()
+            p.close()
+        } else if p.sees_any(0, named) {
+            p.open(FK_CV_PARAMS_NAME_NODE)
+            p.take()
+            p.expect_kind(FK_L_BRACE, entry_recovery.add(FK_NAME_KW))
+            while !p.at_end() && !p.sees_any(0, entry_recovery) { p.name_entry(entry_recovery.add(FK_NAME_KW)) }
+            p.expect_kind(FK_R_BRACE, entry_recovery)
+            p.expect_semi()
+            p.close()
+        } else {
+            p.error_and_take("token not valid in cvParameters block")
+            p.eat_until(entry_recovery)
+            p.eat(FK_SEMI)
+        }
+    }
+    p.expect_kind(FK_R_BRACE, entry_recovery)
+    p.expect_semi()
+    p.close()
+}
+
+fn FeaParser.lookupflag(mut p: FeaParser, recovery: FeaSet) {
+    p.open(FK_LOOKUP_FLAG_NODE)
+    p.take()
+    let more = !p.eat(FK_NUMBER)
+    while more {
+        match p.nth(0).kind {
+            FK_RIGHT_TO_LEFT_KW | FK_IGNORE_BASE_GLYPHS_KW | FK_IGNORE_MARKS_KW | FK_IGNORE_LIGATURES_KW => p.take(),
+            FK_MARK_ATTACHMENT_TYPE_KW | FK_USE_MARK_FILTERING_SET_KW => {
+                p.take()
+                if !p.eat_class(recovery) { p.error("lookupflag '{}' must be followed by a glyph class.") }
+            },
+            _ => more = false,
+        }
+    }
+    p.expect_semi()
+    p.close()
+}

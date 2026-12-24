@@ -346,6 +346,35 @@ test "the character maps name each code point's glyph" {
     }
 }
 
+/// A font with other bytes for one of its tables.
+priv fn with_table(font: [u8], tag: str, bytes: [u8]) -> Vec<u8> {
+    let tables: Vec<(str, Vec<u8>)> = []
+    for name in ["CFF ", "cmap", "head", "hhea", "hmtx", "maxp"] {
+        let record: u64 = 12
+        while be32(font, record) != tag_number(name) { record += 16 }
+        let start = be32(font, record + 8)
+        let held: Vec<u8> = []
+        held.push_bytes(if name == tag { bytes } else { font[start..start + be32(font, record + 12)] })
+        tables.push((name.clone(), move held))
+    }
+    font_bytes(tables)
+}
+
+test "variation sequences come by base and selector, and the later of two counts" {
+    provide { std.sys.Host, Harfbuzz } {
+        // A format 14 map of two selectors before the map of the code points: U+E002 with VS1 names the first glyph and then the second, and with VS2 it keeps its own, as U+E001 does.
+        let map = hex_bytes("0000 0002 0000 0005 00000014 0003 000A 0000004A 000E 00000036 00000002 00FE00 00000000 00000020 00FE01 0000002E 00000000 00000002 00E002 0001 00E002 0002 00000001 00E001 01")
+        map.push_bytes(hex_bytes("000C 0000 0000001C 00000000 00000001 0000E001 0000E002 00000001"))
+        let font = ink_font(["qsA 100 0-100", "qsB 100 0-100"], [])
+        let f = open_ink_fonts(with_table(font, "cmap", map), font)?
+        defer f.close()
+        let said: Vec<str> = []
+        for one in f.characters(0)?.sequences { said.push("${one.base} ${one.selector} ${if one.name is .Some(name) { f.name(name).to_owned() } else { "-" }}") }
+        assert said == ["57345 65025 -", "57346 65024 qsB", "57346 65025 -"]
+        assert f.characters(1)?.sequences.is_empty()
+    }
+}
+
 test "fonts that cannot be compared are refused with their path" {
     provide { std.sys.Host, Harfbuzz } {
         let missing = try InkFonts.open("no-such-font.otf", "no-such-font.otf")

@@ -1,0 +1,718 @@
+// The defect gates: what is wrong with the tables and the settled cells' glyphs, found before a font is compiled from them.
+//
+// A finding has a code, a signature and a message. The reviewed allow-list blesses a finding by its signature. A finding that is not blessed is an error, or a flag that is only reported. A signature names how large its fault is wherever an edit to a drawing can make the same fault larger or smaller, so that a bless covers the size that was reviewed and no other.
+//
+// The gates run in this order.
+//
+// - `E-DANGLE`: a side that a cell declines, whose row has ink that reaches toward the missing neighbor ([`reaching_ink`]).
+// - `E-ANCHOR`: an anchor off its convention, which is the leftmost ink of its row for an entry and one past the rightmost for an exit. An exit's ink is read at the record's `exit_ink_y` where it has one. The entries that are not selectable are checked on their stances' own drawings.
+// - `E-ADJUSTMENT`: a glyph that does not draw what the adjustments in its name say. The cell is drawn without its moving tokens, each token is applied to that drawing's pixels, and the result must be the glyph. No signature blesses it.
+// - The join rows, in table order, each of them once: `E-UNREALIZED` for a join whose strokes do not meet, `E-EXTENSION-BAND` for an extension that no extend record of the two letters allows, and `E-CONTACT` for two glyphs that touch or overlap where they should not. A row that only the table for every set has ends its messages with a text that holds the row ([`row_holders`]).
+// - `E-CONTACT` again for the kerned breaks that no join row has, and for the cosmetic copies at every kerned break, both in the order of the cells' reprs.
+// - The records no settlement fired, which are listed and are no defect. A record that needs a letter the spec does not have is listed apart from the others.
+namespace ams_build
+
+pub struct Defect {
+    pub code: str,
+    pub signature: str,
+    pub message: str,
+}
+
+pub struct DefectReport {
+    pub errors: Vec<Defect>,
+    pub flags: Vec<Defect>,
+    pub blessed: Vec<Defect>,
+    pub waiting_on_absent_family: Vec<str>,
+    pub unused_records: Vec<str>,
+    /// The allow-list's signatures that no finding has, sorted.
+    pub unmatched_allows: Vec<str>,
+    pub notes: Vec<str>,
+}
+
+/// A kerned break: its two cells as positions in [`GateInputs`]' `kern_cells`, and its value.
+@derive(Copy, Eq)
+pub struct MemberValue {
+    pub left: u64,
+    pub right: u64,
+    pub by: i64,
+}
+
+/// What the gates read beside the spec. Every cell and record holds names of the pool that [`run_gates`] is given.
+pub struct GateInputs {
+    pub index: view ams_kernel.Index,
+    /// The name of each table's configuration.
+    pub configs: [str],
+    /// The provenance that any table cites.
+    pub cited: view Set<str>,
+    pub joins: [ams_kernel.JoinTable],
+    /// The settled cells' glyphs.
+    pub glyphs: [ChainGlyph],
+    pub allow: view Set<str>,
+    /// The cells that the kern stage counts through, each of them once.
+    pub kern_cells: [ams_kernel.KernCell],
+    pub member_values: [MemberValue],
+    /// The glyphs of the kern stage's cells that are not settled. A settled cell's glyph goes before one of these.
+    pub extra_records: [ChainGlyph],
+    /// Each cosmetic copy's glyph, with the settled cell it redraws.
+    pub cosmetic: [ChainGlyph],
+}
+
+/// A glyph as the gates overlay it.
+priv struct Placed {
+    name: ams_kernel.Sym,
+    ink: Ink,
+    /// Where a break places the next glyph: the record's advance, or the drawing's width with the space after it that a compiled Senior letter has.
+    advance: i64,
+    entry: Option<(i64, i64)>,
+    exit: Option<(i64, i64)>,
+}
+
+priv fn drawing_width(pool: ams_kernel.Interner, record: ams_kernel.GlyphRecord) -> i64 {
+    let width: i64 = 0
+    for row in record.bitmap {
+        let columns: i64 = 0
+        for _ in pool.resolve(row).chars() { columns += 1 }
+        width = std.num.max(width, columns)
+    }
+    width
+}
+
+priv fn placed_of(pool: ams_kernel.Interner, record: ams_kernel.GlyphRecord) -> Placed {
+    Placed { name: record.name, ink: ink_of(pool, record), advance: record.advance_width ?? drawing_width(pool, record) + 1, entry: record.entry, exit: record.exit }
+}
+
+/// Runs every gate. The pool takes the names of the drawings that the adjustments are held to.
+pub fn run_gates(inputs: GateInputs, mut pool: ams_kernel.Interner) -> DefectReport fails { BuildError } {
+    let out = DefectReport { errors: [], flags: [], blessed: [], waiting_on_absent_family: [], unused_records: [], unmatched_allows: [], notes: [] }
+    let placed: Vec<Placed> = []
+    for glyph in inputs.glyphs { placed.push(placed_of(pool, glyph.record)) }
+    out.check_dangle(inputs, pool, placed)?
+    out.check_anchors(inputs, pool, placed)
+    out.check_coverage_only(inputs)?
+    out.check_adjustments(inputs, mut pool, placed)
+    out.check_joins(inputs, mut pool, mut placed)?
+    out.check_dead_policy(inputs)
+    let configs: u64 = 0
+    for config in inputs.configs { if config != ams_kernel.EVERY_SET { configs += 1 } }
+    let one = if configs < inputs.configs.len() { " and the table for every combination of the stylistic sets" } else { "" }
+    out.notes.push("gates ran over ${inputs.glyphs.len()} glyphs and $configs configurations$one; ${out.errors.len()} errors, ${out.flags.len()} flags, ${out.blessed.len()} blessed")
+    let matched: Set<str> = Set.new()
+    for defect in out.blessed { matched.insert(defect.signature.clone()) }
+    for signature in inputs.allow.items_view() { if !matched.contains(signature) { out.unmatched_allows.push(signature.clone()) } }
+    out.unmatched_allows.sort()
+    if !out.unmatched_allows.is_empty() { out.notes.push("${out.unmatched_allows.len()} of ${inputs.allow.len()} allow-list signatures match no finding") }
+    out
+}
+
+priv fn DefectReport.find(mut out: DefectReport, g: GateInputs, code: str, signature: str, message: str, error: bool) {
+    let blessed = g.allow.contains(signature)
+    let defect = Defect { code: code.clone(), signature: signature.clone(), message: message.clone() }
+    if blessed { out.blessed.push(defect) } else if error { out.errors.push(defect) } else { out.flags.push(defect) }
+}
+
+priv fn signed(value: i64) -> str { if value < 0 { "$value" } else { "+$value" } }
+
+priv fn DefectReport.check_dangle(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, placed: Vec<Placed>) fails { BuildError } {
+    for at in 0..g.glyphs.len() {
+        for check in g.glyphs[at].record.safety_checks {
+            let y = drawn_y(g.index, pool, check.1)?
+            let side: ams_kernel.Side = if pool.resolve(check.0) == "exit" { .Exit } else { .Entry }
+            let reach = reaching_ink(placed[at].ink, side, y)
+            if reach == 0 { continue }
+            let apart = reach_apart(placed[at].ink, side, y)
+            let (word, height) = (pool.resolve(check.0), pool.resolve(check.1))
+            out.find(g, 
+                "E-DANGLE", "dangle:${pool.resolve(placed[at].name)}:$word:$height:reach$reach${if apart == 0 { "" } else { ":apart$apart" }}",
+                "${repr_cell(pool, g.glyphs[at].cell)}: declined $word at $height has reaching ink and no unjoined binding", true,
+            )
+        }
+    }
+}
+
+/// How far an anchor is from its place, as a signature says it, and that place, as a message does.
+priv fn anchor_words(x: i64, place: Option<i64>) -> (str, str) { if place is .Some(held) { ("off${signed(x.wrapping_sub(held))}", "$held") } else { ("no-ink", "absent") } }
+
+priv fn DefectReport.check_anchors(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, placed: Vec<Placed>) {
+    for at in 0..g.glyphs.len() {
+        let record: view ams_kernel.GlyphRecord = g.glyphs[at].record
+        for side in ["entry", "exit"] {
+            let .Some(anchor) = (if side == "entry" { record.entry } else { record.exit }) else { continue }
+            if has_text(pool_texts(pool, record.convention_exempt), side) { continue }
+            let y = if side == "entry" { anchor.1 } else { record.exit_ink_y ?? anchor.1 }
+            let row = placed[at].ink.row(y)
+            let place: Option<i64> = if row.is_empty() { .None } else if side == "entry" { .Some(row[0]) } else { .Some(row[row.len() - 1] + 1) }
+            if place == .Some(anchor.0) { continue }
+            let words = anchor_words(anchor.0, place)
+            out.find(g, 
+                "E-ANCHOR", "anchor:${pool.resolve(record.name)}:$side:${words.0}",
+                "${repr_cell(pool, g.glyphs[at].cell)}: $side anchor x=${anchor.0} but ${if side == "entry" { "leftmost ink" } else { "rightmost ink + 1" }} at y=$y is ${words.1}", true,
+            )
+        }
+    }
+}
+
+priv fn DefectReport.check_coverage_only(mut out: DefectReport, g: GateInputs) fails { BuildError } {
+    let texts: view ams_kernel.Interner = g.index.spec.symbols
+    for rune in g.index.spec.root.runes {
+        for held in rune.1.stances {
+            let stance: view ams_kernel.Stance = held.1
+            let owner = "${texts.resolve(rune.0)}.${texts.resolve(stance.name)}"
+            for entry in stance.surface.entries {
+                if entry.1.selectable || entry.1.x_off_convention { continue }
+                let height = texts.resolve(entry.0)
+                let what = "$owner entry $height (selectable: false)"
+                let .Some(y) = height_y(g.index, entry.0) else { fail build_failure("$what names a height the registry does not declare") }
+                let place: Option<i64> = if ink_span(texts, stance.bitmap.rows, stance.bitmap.y_offset, y) is .Some(span) { .Some(span.0) } else { .None }
+                if place == .Some(entry.1.x) { continue }
+                let words = anchor_words(entry.1.x, place)
+                out.find(g, "E-ANCHOR", "anchor:$owner.en-$height:coverage-only:${words.0}", "$what anchor x=${entry.1.x} but leftmost ink at y=$y is ${words.1}", true)
+            }
+        }
+    }
+}
+
+/// What a glyph draws and where it joins. The ink is every pixel, sorted.
+@derive(Eq)
+priv struct HeldDrawing {
+    ink: Vec<(i64, i64)>,
+    width: i64,
+    entry: Option<(i64, i64)>,
+    exit: Option<(i64, i64)>,
+    entry_curs_only: Option<(i64, i64)>,
+}
+
+priv fn drawn_of(pool: ams_kernel.Interner, record: ams_kernel.GlyphRecord) -> HeldDrawing {
+    HeldDrawing { ink: ink_of(pool, record).pixels(0), width: drawing_width(pool, record), entry: record.entry, exit: record.exit, entry_curs_only: record.entry_curs_only }
+}
+
+priv fn shifted(point: Option<(i64, i64)>, by: i64) -> Option<(i64, i64)> { if point is .Some(at) { .Some((at.0.wrapping_add(by), at.1)) } else { .None } }
+
+/// The drawing with one `ext`, `con` or `trim` token drawn as `by` pixels, or None where the token's side has no anchor or its row too little ink. An entry extension moves everything but its own anchor right.
+priv fn HeldDrawing.with(plain: HeldDrawing, token: AdjustmentToken, by: i64) -> Option<HeldDrawing> {
+    // A count past what a column is held in reads as a negative one.
+    if by < 0 { return .None }
+    let entry = token.side == .Entry
+    let gains = token.form == .Extend
+    let shift = if gains && entry { by } else { 0 }
+    let out = HeldDrawing { ink: [], width: plain.width + shift, entry: shifted(plain.entry, shift), exit: shifted(plain.exit, shift), entry_curs_only: shifted(plain.entry_curs_only, shift) }
+    let .Some(anchor) = (if entry { out.entry } else { out.exit }) else { return .None }
+    let row: Vec<i64> = []
+    for pixel in plain.ink { if pixel.1 == anchor.1 { row.push(pixel.0 + shift) } }
+    let outward: i64 = if entry { -1 } else { 1 }
+    if gains {
+        if row.is_empty() { return .None }
+        let edge = if entry { row[0] } else { row[row.len() - 1] }
+        for pixel in plain.ink { out.ink.push((pixel.0 + shift, pixel.1)) }
+        for step in 1..by + 1 { out.ink.push((edge + outward * step, anchor.1)) }
+        out.ink.sort()
+        if !entry { out.width = std.num.max(out.width, edge + by + 1) }
+    } else {
+        let count = by.to_u64()
+        if row.len() < count { return .None }
+        let at: u64 = 0
+        for pixel in plain.ink {
+            if pixel.1 == anchor.1 {
+                at += 1
+                if (if entry { at <= count } else { at + count > row.len() }) { continue }
+            }
+            out.ink.push(pixel)
+        }
+    }
+    if token.form != .Trim {
+        let moved: Option<(i64, i64)> = .Some((anchor.0.wrapping_add((if gains { outward } else { -outward }) * by), anchor.1))
+        if entry { out.entry = moved } else { out.exit = moved }
+    }
+    .Some(out)
+}
+
+/// The drawing with each token, the one at `at` as `count` pixels in place of its own number.
+priv fn HeldDrawing.with_all(bare: HeldDrawing, tokens: Vec<(str, AdjustmentToken)>, at: u64, count: i64) -> Option<HeldDrawing> {
+    let out = bare.clone()
+    for i in 0..tokens.len() {
+        let .Some(next) = out.with(tokens[i].1, if i == at { count } else { tokens[i].1.by.to_i64() }) else { return .None }
+        out = next
+    }
+    .Some(out)
+}
+
+/// What is wrong with a glyph under its cell's adjustments: the tokens at fault, joined with `+`, and what a message says after the glyph's name. None for a glyph that draws what its name says. Fails where the tokens cannot be applied.
+///
+/// A glyph that draws none of its tokens has lost them all. Otherwise one token is at fault if drawing it as another count of pixels gives the glyph and doing so with any other token does not. Failing that, all of them are.
+priv fn GateInputs.fault_of(g: GateInputs, mut pool: ams_kernel.Interner, glyph: ChainGlyph) -> Option<(str, str)> fails { BuildError } {
+    let held = cell_of(glyph.cell.rune, glyph.cell.stance, glyph.cell.entry, glyph.cell.exit)
+    let tokens: Vec<(str, AdjustmentToken)> = []
+    for name in glyph.cell.adjustments {
+        let token = pool.resolve(name).to_owned()
+        let read = parse_adjustment(token)?
+        if read.is_first() { held.adjustments.push(name) } else { tokens.push((token, read)) }
+    }
+    if tokens.is_empty() { return .None }
+    let plan = resolve_cell(g.index, pool, held)?
+    let plain_name = chain_label(g.index, pool, held)?
+    let name = pool.intern(plain_name)
+    let plain = realize(g.index, mut pool, held, plan, name)?
+    let bare = drawn_of(pool, plain)
+    let drawn = drawn_of(pool, glyph.record)
+    let wanted = bare.clone()
+    for token in tokens {
+        let .Some(next) = wanted.with(token.1, token.1.by.to_i64()) else { fail build_failure("'${token.0}' finds no anchor on its side or too little ink on the anchor's row") }
+        wanted = next
+    }
+    if drawn == wanted { return .None }
+    let all: Vec<str> = []
+    let quoted: Vec<str> = []
+    for token in tokens {
+        all.push(token.0.clone())
+        quoted.push("'${token.0}'")
+    }
+    let listed = std.text.join(quoted, " and ")
+    if drawn == bare { return .Some((std.text.join(all, "+"), "draws the same as $plain_name, so $listed ${if all.len() == 1 { "is" } else { "are" }} lost")) }
+    let found: Option<(u64, i64)> = .None
+    let several = false
+    for at in 0..tokens.len() {
+        for count in 0..drawn.width + 1 {
+            if bare.with_all(tokens, at, count) != .Some(drawn.clone()) { continue }
+            if found is .Some(first) { if first.0 != at { several = true } } else { found = .Some((at, count)) }
+        }
+    }
+    if found is .Some(first) {
+        if !several {
+            let token = tokens[first.0].0.clone()
+            if first.1 == 1 { return .Some((token, "draws '$token' as 1 pixel")) }
+            if first.1 > 1 { return .Some((token, "draws '$token' as ${first.1} pixels")) }
+            let without = cell_of(held.rune, held.stance, held.entry, held.exit)
+            for name in glyph.cell.adjustments { if pool.resolve(name) != token { without.adjustments.push(name) } }
+            return .Some((token, "draws the same as ${chain_label(g.index, pool, without)?}, so '$token' is lost"))
+        }
+    }
+    .Some((std.text.join(all, "+"), "is not $plain_name with $listed and nothing else changed"))
+}
+
+priv fn DefectReport.check_adjustments(mut out: DefectReport, g: GateInputs, mut pool: ams_kernel.Interner, placed: Vec<Placed>) {
+    for at in 0..g.glyphs.len() {
+        let glyph: view ChainGlyph = g.glyphs[at]
+        if glyph.cell.adjustments.is_empty() { continue }
+        let found = g.fault_of(mut pool, glyph) catch { BuildError { message } => .Some((std.text.join(pool_texts(pool, glyph.cell.adjustments), "+"), "cannot be held to its name: $message")) }
+        let .Some(fault) = found else { continue }
+        let name = pool.resolve(placed[at].name)
+        out.errors.push(Defect { code: "E-ADJUSTMENT", signature: "adjustment:$name:${fault.0}", message: "$name: ${fault.1}" })
+    }
+}
+
+/// A cell's label with its heights by name.
+priv fn named_label(pool: ams_kernel.Interner, cell: ams_kernel.KernCell) -> str {
+    let out = "${pool.resolve(cell.rune)}.${pool.resolve(cell.stance)}"
+    if cell.entry is .Some(height) { out.push(".en-${pool.resolve(height)}") }
+    if cell.exit is .Some(height) { out.push(".ex-${pool.resolve(height)}") }
+    for token in cell.adjustments { out.push(".${pool.resolve(token)}") }
+    out
+}
+
+/// A join row that only the table for every set has, with the two runes' names and the positions of the errors and the flags found over it.
+priv struct Combined {
+    row: JoinRow,
+    runes: (str, str),
+    errors: (u64, u64),
+    flags: (u64, u64),
+}
+
+/// Ends the message of each finding over these rows with a text that holds the row, or with the word that none was found. The rows between the same two letters are looked for together.
+priv fn DefectReport.say_where(mut out: DefectReport, g: GateInputs, combined: Vec<Combined>) fails { BuildError } {
+    let tabled: Vec<str> = []
+    for table in g.joins { if table.config != ams_kernel.EVERY_SET { tabled.push(table.config.clone()) } }
+    let order: Vec<((str, str), u64)> = []
+    for at in 0..combined.len() { order.push((combined[at].runes.clone(), at)) }
+    order.sort()
+    let from: u64 = 0
+    while from < order.len() {
+        let to = from
+        let rows: Vec<JoinRow> = []
+        while to < order.len() && order[to].0 == order[from].0 {
+            rows.push(combined[order[to].1].row.clone())
+            to += 1
+        }
+        let texts = row_holders(g.index, tabled, order[from].0.0, order[from].0.1, rows)?
+        for at in from..to {
+            let found: view Combined = combined[order[at].1]
+            let place = if texts[at - from] is .Some(text) { "in $text" } else { "in a window no text holds, as far as texts with up to one letter before these two and one after show" }
+            for error in found.errors.0..found.errors.1 { out.errors[error].message.push(" ($place)") }
+            for flag in found.flags.0..found.flags.1 { out.flags[flag].message.push(" ($place)") }
+        }
+        from = to
+    }
+}
+
+/// The kerned breaks between cells that `picked` admits, in the order of their cells' reprs.
+priv fn ordered_breaks(ranks: Vec<u64>, kern: Map<(u64, u64), i64>, picked: |(u64, u64)| -> bool) -> Vec<MemberValue> {
+    let order: Vec<(u64, u64, u64, u64)> = []
+    for pair in kern.keys_view() { if picked(pair) { order.push((ranks[pair.0], ranks[pair.1], pair.0, pair.1)) } }
+    order.sort()
+    let out: Vec<MemberValue> = []
+    for one in order { out.push(MemberValue { left: one.2, right: one.3, by: kern.get_cloned((one.2, one.3)) ?? 0 }) }
+    out
+}
+
+/// Each kern cell's place in the order of the reprs, one place for equal ones.
+priv fn repr_ranks(pool: ams_kernel.Interner, cells: [ams_kernel.KernCell]) -> Vec<u64> {
+    let shown: Vec<(str, u64)> = []
+    for at in 0..cells.len() { shown.push((repr_cell(pool, cells[at]), at)) }
+    shown.sort()
+    let out: Vec<u64> = []
+    for _ in cells { out.push(0) }
+    for at in 1..shown.len() { out[shown[at].1] = out[shown[at - 1].1] + (if shown[at].0 == shown[at - 1].0 { 0 } else { 1 }) }
+    out
+}
+
+/// Checks the join rows, then the kerned breaks. The extra records and the cosmetic copies are added to the settled glyphs' placed ones.
+priv fn DefectReport.check_joins(mut out: DefectReport, g: GateInputs, mut pool: ams_kernel.Interner, mut placed: Vec<Placed>) fails { BuildError } {
+    let named: Map<str, u64> = Map.new()
+    for at in 0..g.glyphs.len() {
+        let glyph: view ChainGlyph = g.glyphs[at]
+        named.insert(pool.resolve(glyph.record.name).to_owned(), at)
+        named.insert(named_label(pool, glyph.cell), at)
+        let label = chain_label(g.index, pool, glyph.cell) catch { BuildError { .. } => continue }
+        named.insert(label, at)
+    }
+    let position: Map<ams_kernel.KernCell, u64> = Map.new()
+    for at in 0..g.kern_cells.len() { if !position.contains(g.kern_cells[at]) { position.insert(g.kern_cells[at].clone(), at) } }
+    let kern: Map<(u64, u64), i64> = Map.new()
+    for held in g.member_values { kern.insert((held.left, held.right), held.by) }
+    let spot: Vec<Option<u64>> = []
+    for glyph in g.glyphs { spot.push(position.get_cloned(glyph.cell)) }
+    let seen: Set<(u64, u64, ams_kernel.Sym, i64)> = Set.new()
+    let checked: Set<(u64, u64)> = Set.new()
+    let combined: Vec<Combined> = []
+    for table in g.joins {
+        let every_set = table.config == ams_kernel.EVERY_SET
+        for row in table.rows {
+            let .Some(left) = named.get_cloned_str(row.left) else { continue }
+            let .Some(right) = named.get_cloned_str(row.right) else { continue }
+            let height = pool.intern(row.junction)
+            if !seen.insert((left, right, height, row.extension)) { continue }
+            let errors = out.errors.len()
+            let flags = out.flags.len()
+            let joins = row.junction != "break"
+            let value: i64 = 0
+            if joins {
+                out.check_gap(g, pool, placed, left, right, height)
+                out.check_band(g, pool, left, right, height, row.extension)?
+            } else {
+                checked.insert((left, right))
+                if spot[left] is .Some(from) { if spot[right] is .Some(to) { value = kern.get_cloned((from, to)) ?? 0 } }
+            }
+            out.check_contact(g, pool, placed[left], placed[right], joins, value)
+            if every_set && (out.errors.len() != errors || out.flags.len() != flags) {
+                let (one, two) = (g.glyphs[left].cell.clone(), g.glyphs[right].cell.clone())
+                combined.push(Combined {
+                    row: JoinRow { left: chain_label(g.index, pool, one)?, right: chain_label(g.index, pool, two)?, junction: if joins { .Some(row.junction.clone()) } else { .None }, extension: row.extension },
+                    runes: (pool.resolve(one.rune).to_owned(), pool.resolve(two.rune).to_owned()), errors: (errors, out.errors.len()), flags: (flags, out.flags.len()),
+                })
+            }
+        }
+    }
+    out.say_where(g, combined)?
+    if kern.is_empty() { return () }
+    let settled = g.glyphs.len()
+    let records: Map<ams_kernel.KernCell, u64> = Map.new()
+    for glyph in g.extra_records {
+        records.insert(glyph.cell.clone(), placed.len())
+        placed.push(placed_of(pool, glyph.record))
+    }
+    for at in 0..settled { records.insert(g.glyphs[at].cell.clone(), at) }
+    let copies: Map<ams_kernel.KernCell, u64> = Map.new()
+    for glyph in g.cosmetic {
+        copies.insert(glyph.cell.clone(), placed.len())
+        placed.push(placed_of(pool, glyph.record))
+    }
+    let drawn: Vec<Option<u64>> = []
+    let redrawn: Vec<Option<u64>> = []
+    for cell in g.kern_cells {
+        drawn.push(records.get_cloned(cell))
+        redrawn.push(copies.get_cloned(cell))
+    }
+    let ranks = repr_ranks(pool, g.kern_cells)
+    let pending = ordered_breaks(ranks, kern, |pair| {
+        let .Some(left) = drawn[pair.0] else { return false }
+        let .Some(right) = drawn[pair.1] else { return false }
+        !(left < settled && right < settled && checked.contains((left, right)))
+    })
+    for held in pending { out.check_break(g, pool, placed, drawn[held.left], drawn[held.right], held.by) }
+    let cosmetic = ordered_breaks(ranks, kern, |pair| redrawn[pair.0].is_some() || redrawn[pair.1].is_some())
+    for held in cosmetic {
+        out.check_break(g, pool, placed, redrawn[held.left], drawn[held.right], held.by)
+        out.check_break(g, pool, placed, drawn[held.left], redrawn[held.right], held.by)
+        out.check_break(g, pool, placed, redrawn[held.left], redrawn[held.right], held.by)
+    }
+}
+
+/// Checks a kerned break between two glyphs, if there are both.
+priv fn DefectReport.check_break(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, placed: Vec<Placed>, left: Option<u64>, right: Option<u64>, by: i64) {
+    let .Some(from) = left else { return () }
+    let .Some(to) = right else { return () }
+    out.check_contact(g, pool, placed[from], placed[to], false, by)
+}
+
+priv fn DefectReport.check_gap(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, placed: Vec<Placed>, left: u64, right: u64, height: ams_kernel.Sym) {
+    let glyphs = g.glyphs
+    let (one, two) = (glyphs[left].record.clone(), glyphs[right].record.clone())
+    let signature = "unrealized:${pool.resolve(one.name)}:${pool.resolve(two.name)}:${pool.resolve(height)}"
+    let y = drawn_y(g.index, pool, height) catch { BuildError { message } => {
+        out.unread_gap(g, pool, placed, left, right, signature, message)
+        return ()
+    } }
+    let gap = junction_gap(pool, one, two, y) catch { BuildError { message } => {
+        out.unread_gap(g, pool, placed, left, right, signature, message)
+        return ()
+    } }
+    if gap == 0 { return () }
+    out.find(g, "E-UNREALIZED", "$signature:gap${signed(gap)}", "${repr_cell(pool, glyphs[left].cell)} -> ${repr_cell(pool, glyphs[right].cell)} at ${pool.resolve(height)}: gap $gap, want 0", true)
+}
+
+/// Reports a join whose gap cannot be read, with the smallest gap of any row where there is one.
+priv fn DefectReport.unread_gap(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, placed: Vec<Placed>, left: u64, right: u64, signature: str, why: str) {
+    let glyphs = g.glyphs
+    let nearest = nearest_gap(glyphs[left].record, glyphs[right].record, placed[left].ink, placed[right].ink)
+    let size = if nearest is .Some(gap) { ":gap${signed(gap)}" } else { "" }
+    out.find(g, "E-UNREALIZED", "$signature:unread$size", "${repr_cell(pool, glyphs[left].cell)} -> ${repr_cell(pool, glyphs[right].cell)}: $why", true)
+}
+
+priv fn DefectReport.check_band(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, left: u64, right: u64, height: ams_kernel.Sym, extension: i64) fails { BuildError } {
+    if extension <= 0 { return () }
+    let (one, two) = (g.glyphs[left].cell.clone(), g.glyphs[right].cell.clone())
+    let bands: Vec<(i64, i64)> = []
+    for side in [ams_kernel.Side.Exit, ams_kernel.Side.Entry] {
+        let name = if side == .Exit { one.rune } else { two.rune }
+        let .Some(rune) = g.index.rune(name) else { continue }
+        for record in rune.policy.extend {
+            if (if side == .Exit { record.exit } else { record.entry }) != .Some(height) { continue }
+            if record.ok is .Some(band) {
+                bands.push(band)
+            } else {
+                let .Some(by) = record.by else { fail build_failure("an extend record of ${pool.resolve(name)} has neither an ok band nor a by") }
+                bands.push((by, by))
+            }
+        }
+    }
+    let within = false
+    let short = true
+    for band in bands {
+        if band.0 <= extension && extension <= band.1 { within = true }
+        if extension >= band.0 { short = false }
+    }
+    if within { return () }
+    let shown = (repr_cell(pool, one), repr_cell(pool, two))
+    bands.sort()
+    let why = if bands.is_empty() { "junction carries extension $extension but neither rune declares an extend at that side and height" } else { "extension $extension outside every authored band ${repr_pairs(bands)}" }
+    out.find(g, "E-EXTENSION-BAND", "band:${shown.0}:${shown.1}:${pool.resolve(height)}:$extension", "${shown.0} -> ${shown.1}: $why", short)
+}
+
+/// Overlays two glyphs, the right one's entry on the left one's exit where they join, and otherwise at the left one's advance and `kern`.
+priv fn DefectReport.check_contact(mut out: DefectReport, g: GateInputs, pool: ams_kernel.Interner, left: Placed, right: Placed, joins: bool, kern: i64) {
+    let shift = left.advance.wrapping_add(kern)
+    let junction: i64 = 0
+    if joins {
+        let .Some(exit) = left.exit else { return () }
+        let .Some(entry) = right.entry else { return () }
+        shift = exit.0.wrapping_sub(entry.0)
+        junction = exit.1
+    }
+    let overlap: Vec<(i64, i64)> = []
+    let touching: Vec<i64> = []
+    for up in 0..left.ink.height() {
+        let y = left.ink.y_of(up)
+        let other = right.ink.row(y)
+        if other.is_empty() { continue }
+        let at: u64 = 0
+        let touches = false
+        for x in left.ink.row(y) {
+            while at < other.len() && other[at].wrapping_add(shift) < x { at += 1 }
+            if at < other.len() && other[at].wrapping_add(shift) == x { overlap.push((x, y)) }
+            let after = if at < other.len() && other[at].wrapping_add(shift) == x { at + 1 } else { at }
+            if after < other.len() && other[after].wrapping_add(shift) == x + 1 { touches = true }
+        }
+        if touches && y != junction { touching.push(y) }
+    }
+    let names = "${pool.resolve(left.name)}:${pool.resolve(right.name)}"
+    let pair = "${pool.resolve(left.name)} + ${pool.resolve(right.name)}"
+    if !overlap.is_empty() {
+        overlap.sort()
+        out.find(g, "E-CONTACT", "contact:$names:overlap:px${overlap.len()}${if !joins && kern != 0 { ":kern${signed(kern)}" } else { "" }}", "$pair: ink overlap at ${repr_pairs(overlap[..std.num.min(overlap.len(), 4)])}", true)
+    }
+    if joins {
+        touching.sort()
+        for y in touching { out.find(g, "E-CONTACT", "contact:$names:y$y", "$pair: off-anchor ink contact at y=$y (junction is y=$junction)", true) }
+    } else if kern != 0 {
+        out.check_kerned_ink(g, left.ink, right.ink, shift, kern, names, pair)
+    }
+}
+
+/// Rows as a message lists them: ascending, each once.
+priv fn rows_told(rows: Vec<i64>) -> str {
+    let sorted = rows.clone()
+    sorted.sort()
+    let out: Vec<str> = []
+    for at in 0..sorted.len() { if at == 0 || sorted[at] != sorted[at - 1] { out.push("${sorted[at]}") } }
+    "[${std.text.join(out, ", ")}]"
+}
+
+/// What a kern does to the ink that two unjoined glyphs do not share: it makes them touch along pixel edges, or carries the right one's ink past the left one's on a row where it was not past without the kern.
+priv fn DefectReport.check_kerned_ink(mut out: DefectReport, g: GateInputs, left: Ink, right: Ink, shift: i64, kern: i64, names: str, pair: str) {
+    let edges: i64 = 0
+    let touching: Vec<i64> = []
+    let past: i64 = 0
+    let passed: Vec<i64> = []
+    for up in 0..left.height() {
+        let y = left.y_of(up)
+        let row = left.row(y)
+        let last: Option<i64> = .None
+        for x in row {
+            if right.holds(x.wrapping_sub(shift), y) { continue }
+            last = .Some(x)
+            for beside in [(x + 1, y), (x - 1, y), (x, y.wrapping_add(1)), (x, y.wrapping_sub(1))] {
+                if !right.holds(beside.0.wrapping_sub(shift), beside.1) || left.holds(beside.0, beside.1) { continue }
+                edges += 1
+                touching.push(y)
+                touching.push(beside.1)
+            }
+        }
+        let .Some(end) = last else { continue }
+        let other = right.row(y)
+        let first: Option<i64> = .None
+        for x in other {
+            let start = x.wrapping_add(shift)
+            if start < (first ?? end) && !left.holds(start, y) { first = .Some(start) }
+        }
+        let .Some(start) = first else { continue }
+        if first_moved(other, shift).wrapping_sub(kern) >= row[row.len() - 1] {
+            past = past.wrapping_add(end.wrapping_sub(start))
+            passed.push(y)
+        }
+    }
+    let by = signed(kern)
+    if edges > 0 { out.find(g, "E-CONTACT", "contact:$names:touch:edges$edges:kern$by", "$pair: a kern of $by makes the ink touch at rows ${rows_told(touching)}, pixel edges shared: $edges", true) }
+    if past > 0 { out.find(g, "E-CONTACT", "contact:$names:past:px$past:kern$by", "$pair: a kern of $by carries the right glyph's ink past the left's at rows ${rows_told(passed)}, pixels past: $past", true) }
+}
+
+priv fn GateInputs.source_of(g: GateInputs, provenance: ams_kernel.Provenance) -> str { "${g.index.resolve(provenance.file)}:${g.index.resolve(provenance.path)}" }
+
+/// The members of the first class or group of this name, or None.
+priv fn members_of(groups: Vec<(ams_kernel.Sym, Vec<ams_kernel.Sym>)>, name: ams_kernel.Sym) -> Option<Vec<ams_kernel.Sym>> {
+    for group in groups { if group.0 == name { return .Some(group.1.clone()) } }
+    .None
+}
+
+/// The families a condition requires: those it names, and the members of each class it names, a class of the registry's or else a group of the rune's own.
+priv fn GateInputs.required_families(g: GateInputs, rune: ams_kernel.Rune, condition: ams_kernel.Condition) -> Vec<ams_kernel.Sym> {
+    let out = condition.family.clone()
+    for class in condition.klass {
+        let shared = members_of(g.index.spec.root.registry.predicate_classes, class)
+        let members = if shared.is_some() { shared } else { members_of(rune.policy.groups, class) }
+        for member in members ?? [] { out.push(member) }
+    }
+    out
+}
+
+/// Whether the spec has none of some families.
+priv fn GateInputs.has_none(g: GateInputs, families: [ams_kernel.Sym]) -> bool {
+    for family in families { if g.index.rune(family).is_some() { return false } }
+    true
+}
+
+/// A record's label with the families it waits for.
+priv fn GateInputs.waiting(g: GateInputs, label: str, families: [ams_kernel.Sym]) -> str {
+    let names: Vec<str> = []
+    for family in families { if g.index.rune(family).is_none() { names.push(g.index.resolve(family).to_owned()) } }
+    names.sort()
+    let out: Vec<str> = []
+    for at in 0..names.len() { if at == 0 || names[at] != names[at - 1] { out.push(names[at].clone()) } }
+    "$label (partners: ${std.text.join(out, ", ")})"
+}
+
+/// Adds the families of a side's conditions, one after another through their `then:`, that name some and of which the spec has none.
+priv fn GateInputs.absent_families(g: GateInputs, rune: ams_kernel.Rune, side: [ams_kernel.Condition], mut out: Vec<ams_kernel.Sym>) {
+    for condition in side {
+        let families = g.required_families(rune, condition)
+        if !families.is_empty() && g.has_none(families) { for family in families { out.push(family) } }
+        g.absent_families(rune, condition.then, mut out)
+    }
+}
+
+/// Lists a record or an unlock that no table cites.
+priv fn DefectReport.list_uncited(mut out: DefectReport, g: GateInputs, rune: ams_kernel.Rune, fallback: str, provenance: Option<ams_kernel.Provenance>, when: Option<ams_kernel.When>) {
+    let label = fallback.clone()
+    if provenance is .Some(held) {
+        label = g.source_of(held)
+        if g.cited.contains(label) { return () }
+    }
+    let absent: Vec<ams_kernel.Sym> = []
+    if when is .Some(held) {
+        if held.left is .Some(condition) { g.absent_families(rune, [condition.clone()], mut absent) }
+        if held.right is .Some(condition) { g.absent_families(rune, [condition.clone()], mut absent) }
+    }
+    if absent.is_empty() { out.unused_records.push(label) } else { out.waiting_on_absent_family.push(g.waiting(label, absent)) }
+}
+
+/// Lists a side's scoped rows that no table cites, by their provenance or by their label.
+priv fn DefectReport.list_scopes(mut out: DefectReport, g: GateInputs, rune: ams_kernel.Rune, side: str, rows: Vec<(ams_kernel.Sym, ams_kernel.SurfaceRow)>) {
+    for row in rows {
+        if row.1.scope.is_empty() { continue }
+        if row.1.provenance is .Some(held) { if g.cited.contains(g.source_of(held)) { continue } }
+        let label = "$side.${g.index.resolve(row.0)}.scope"
+        let all: Vec<ams_kernel.Sym> = []
+        let waits = true
+        for condition in row.1.scope {
+            let families = g.required_families(rune, condition)
+            if families.is_empty() || !g.has_none(families) { waits = false }
+            for family in families { all.push(family) }
+        }
+        if waits { out.waiting_on_absent_family.push(g.waiting(label, all)) } else if !g.cited.contains(label) { out.unused_records.push(label) }
+    }
+}
+
+priv fn DefectReport.check_dead_policy(mut out: DefectReport, g: GateInputs) {
+    for held in g.index.spec.root.runes {
+        let rune: view ams_kernel.Rune = held.1
+        let name = g.index.resolve(held.0)
+        for kind in [ams_kernel.RecordKind.Refuse, ams_kernel.RecordKind.Prefer, ams_kernel.RecordKind.Extend, ams_kernel.RecordKind.Contract, ams_kernel.RecordKind.Resolve] {
+            let word = match kind {
+                .Refuse => "refuse",
+                .Prefer => "prefer",
+                .Extend => "extend",
+                .Contract => "contract",
+                .Resolve => "resolve",
+            }
+            for record in rune.policy.list(kind) { out.list_uncited(g, rune, "$name.policy.$word", record.provenance, .Some(record.when.clone())) }
+        }
+        for pair in rune.stances {
+            let stance: view ams_kernel.Stance = pair.1
+            let owner = "$name.${g.index.resolve(stance.name)}"
+            out.list_scopes(g, rune, "$owner.entries", stance.surface.entries)
+            out.list_scopes(g, rune, "$owner.exits", stance.surface.exits)
+            for unlock in stance.surface.unlocks { out.list_uncited(g, rune, "$owner.unlocks.${g.index.resolve(unlock.feature)}", unlock.provenance, unlock.when) }
+        }
+    }
+}
+
+/// The gates' fields of a build's summary: each finding on a line of its own, in report order, and the lists, sorted.
+pub struct GateSummary {
+    pub errors: Vec<str>,
+    pub flags: Vec<str>,
+    pub unused_records: Vec<str>,
+    pub waiting_on_absent_family: Vec<str>,
+    pub unmatched_allows: Vec<str>,
+    pub notes: Vec<str>,
+}
+
+priv fn defect_lines(defects: Vec<Defect>) -> Vec<str> {
+    let out: Vec<str> = []
+    for defect in defects { out.push("${defect.code} ${defect.signature}: ${defect.message}") }
+    out
+}
+
+pub fn DefectReport.summary(report: DefectReport) -> GateSummary {
+    let unused = report.unused_records.clone()
+    unused.sort()
+    let waiting = report.waiting_on_absent_family.clone()
+    waiting.sort()
+    GateSummary { errors: defect_lines(report.errors), flags: defect_lines(report.flags), unused_records: unused, waiting_on_absent_family: waiting, unmatched_allows: report.unmatched_allows.clone(), notes: report.notes.clone() }
+}

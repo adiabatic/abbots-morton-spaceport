@@ -1,0 +1,67 @@
+// The tests of what the feature compiler refuses with a message of its own, and of how it splits rules into lookups. `compile_layout_tests.blood` holds the texts and the refusals of the layout compile around it.
+namespace ams_build
+
+/// What refuses a text over the letters `a` to `f` and a mark, or the counts of its GSUB and its GPOS lookups.
+priv fn fea_said(text: str) -> str {
+    let warnings: Vec<str> = []
+    let tables = layout_front_end([".notdef", "a", "b", "c", "d", "e", "f", "uni0300"], text, false, mut warnings) catch { BuildError { message } => return message }
+    let subs = if tables.gsub is .Some(table) { table.lookups.len() } else { 0 }
+    let poses = if tables.gpos is .Some(table) { table.lookups.len() } else { 0 }
+    "$subs $poses"
+}
+
+test "a flag starts a new lookup, and a rule of one glyph joins the ligatures after it" {
+    assert fea_said("feature test { sub a by b; sub c by d; } test;") == "1 0"
+    assert fea_said("feature test { sub a by b; sub c d by e; } test;") == "1 0"
+    assert fea_said("feature test { sub a by b; lookupflag IgnoreMarks; sub c by d; } test;") == "2 0"
+}
+
+test "the inline replacements of contextual rules share a lookup until they disagree" {
+    assert fea_said("feature test { sub a' b by c; sub b' c by d; } test;") == "2 0"
+    assert fea_said("feature test { sub a' b by c; sub a' c by d; } test;") == "3 0"
+}
+
+test "a statement that fea-rs stops at is refused" {
+    for (text, message) in [("feature test { sub a' b by c; ignore sub c d, e f'; } test;", "the rule names no glyph"), ("@c = [a @c];\nfeature test { sub @c by b; } test;", "the class is not defined yet")] {
+        assert fea_said(text).contains(message)
+    }
+}
+
+test "a range outside brackets is the target of a single substitution as fea-rs takes it, the item after `by`" {
+    assert layout_bytes_said("feature ss01 { sub a-c by d; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060000000100010005 1"
+    assert layout_bytes_said("feature ss01 { sub a-c by [d]; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060000000100010005 1"
+    assert layout_bytes_said("feature ss01 { sub a-c by [d e f]; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff00010000000173733031000800000001000000010004000100000001000800010006000000010003000500060007 1"
+    assert layout_bytes_said("feature ss01 { sub a-c by NULL; } ss01;") == "the feature text does not compile: line 1, column 27, at `NULL` (`feature ss01 { sub a-c by NULL; } ss01;`): NULL is not a valid substitution target"
+    assert layout_bytes_said("feature aalt { sub a-c by d; } aalt;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff00010000000161616c740008000000010000000100040001000000010008000100060000000100010005 1"
+    assert layout_bytes_said("lookup x { sub a-c by e; } x; feature ss01 { lookup x; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060000000100010006 1"
+    assert layout_bytes_said("feature ss01 { sub [a-c] by [d-f]; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff00010000000173733031000800000001000000010004000100000001000800010006000300010003000200030004 1"
+}
+
+test "the faults of a ligature rule are told targets first and its replacement last" {
+    assert layout_bytes_said("feature liga { sub f-h i by nosuch; } liga;") == "the feature text does not validate: line 1, column 24, at `i` (`feature liga { sub f-h i by nosuch; } liga;`): sequence must contain at least two items (the first of 2 errors)"
+    assert layout_bytes_said("feature liga { sub i f-h by nosuch; } liga;") == "the feature text does not validate: line 1, column 20, at `i` (`feature liga { sub i f-h by nosuch; } liga;`): sequence must contain at least two items (the first of 2 errors)"
+    assert layout_bytes_said("feature liga { sub nosuch i by nosuch; } liga;") == "the feature text does not validate: line 1, column 20, at `nosuch` (`feature liga { sub nosuch i by nosuch; } liga;`): glyph not in font (the first of 2 errors)"
+    assert layout_bytes_said("feature liga { sub f i by nosuch; } liga;") == "the feature text does not validate: line 1, column 27, at `nosuch` (`feature liga { sub f i by nosuch; } liga;`): glyph not in font"
+    assert layout_bytes_said("feature liga { sub f nosuch by f_i; } liga;") == "the feature text does not validate: line 1, column 22, at `nosuch` (`feature liga { sub f nosuch by f_i; } liga;`): glyph not in font"
+    assert layout_bytes_said("feature liga { sub f-h i by f_i; } liga;") == "the feature text does not validate: line 1, column 24, at `i` (`feature liga { sub f-h i by f_i; } liga;`): sequence must contain at least two items"
+}
+
+test "a byte order mark that begins a text is no part of it, and a place is told in the text that holds it" {
+    assert layout_bytes_said("\u{FEFF}feature ss01 { sub a by b; } ss01;") == "GSUB 00010000000a001e002c000144464c540008000400000000ffff000100000001737330310008000000010000000100040001000000010008000100060001000100010002 1"
+    assert layout_bytes_said("\u{FEFF}") == "0"
+    assert layout_bytes_said("\u{FEFF}feature ss01 { sub a by nosuch; } ss01;") == "the feature text does not validate: line 1, column 23, at `by nos` (`\u{FEFF}feature ss01 { sub a by nosuch; } ss01;`): glyph not in font"
+    assert layout_bytes_said("\u{FEFF}\nfeature ss01 { sub a by nosuch; } ss01;") == "the feature text does not validate: line 2, column 22, at `by nos` (`feature ss01 { sub a by nosuch; } ss01;`): glyph not in font"
+    assert layout_bytes_said("feature ss01 { \u{FEFF}sub a by b; } ss01;") == "the feature text does not parse: line 1, column 16, at `\u{FEFF}sub` (`feature ss01 { \u{FEFF}sub a by b; } ss01;`): '\u{FEFF}sub' Not valid in a feature block"
+}
+
+test "a feature has the lookups of each script and language it is registered under" {
+    assert layout_bytes_said("languagesystem DFLT dflt;\nlanguagesystem latn dflt;\nlanguagesystem latn DEU;\nlanguagesystem latn NLD;\nlanguagesystem grek dflt;\nlanguagesystem cyrl BGR;\nfeature ss01 { sub a by b; } ss01;\nfeature ss02 { sub b by c; script grek; sub c by d; script latn; language DEU exclude_dflt; sub d by e; } ss02;\nfeature kern { pos a 5; } kern;") == "GSUB 00010000000a00640098000444464c54001a6379726c001e6772656b00286c61746e0036002c000000000001424752200028000400000000ffff0002000000030010000244455520001a4e4c442000100000ffff0002000000010000ffff000200000002000473733031001a73733032002073733032002673733032002c00000001000000000001000100000001000300000002000100020004000a001e003200460001000000010008000100060001000100010002000100000001000800010006000100010001000300010000000100080001000600010001000100040001000000010008000100060001000100010005 GPOS 00010000000a004a0058000444464c54001a6379726c001e6772656b001a6c61746e0028001e00000000000142475220001a001000024445552000104e4c442000100000ffff0001000000016b65726e00080000000100000001000400010000000100080001000800040005000100010002 1"
+}
+
+test "the marks of a class attach to each base and each mark that names the class" {
+    assert layout_bytes_said("markClass uni0300 <anchor 10 300> @top;\nmarkClass uni0301 <anchor 20 310> @top;\nmarkClass uni0327 <anchor 30 -5> @below;\nfeature mark { pos base [a b] <anchor 1 2> mark @top; pos base c <anchor 3 4> mark @top; pos base d <anchor 5 6> mark @below; } mark;\nfeature mkmk { pos mark uni0300 <anchor 7 8> mark @top; pos mark uni0301 <anchor 9 10> mark @top; } mkmk;") == "GDEF 00010000000c00000000000000020003000200050001001800190003001b001b0003 GPOS 00010000000a0020003a000144464c540008000400000000ffff00020000000100026d61726b000e6d6b6d6b001400000001000000000001000100020006006600040000000100080001000c00160002002000340001000300180019001b0002000100020005000000030000005e000000640001000e0001001efffb00040012000000120000001800000000001e00010001000200010003000400010005000600060000000100080001000c000c00010014002a000100020018001900020000000a000000100001000a012c00010014013600020006000c00010007000800010009000a 0"
+}
+
+test "a rule in context that calls a lookup of no rule is refused by the lookup's name" {
+    assert layout_bytes_said("lookup E { } E;\nfeature aalt { feature salt; } aalt;\nfeature salt { sub a' lookup E b; sub b by a; } salt;") == "the feature text does not compile: line 3, column 30, at `E` (`feature salt { sub a' lookup E b; sub b by a; } salt;`): the lookup 'E' holds no rule"
+}

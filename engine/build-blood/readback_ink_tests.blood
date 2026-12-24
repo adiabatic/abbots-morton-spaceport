@@ -1,0 +1,8 @@
+// The tests of the ink that a drawing in pixels fills.
+namespace ams_build
+
+test "pixels fill the runs of their rows, in whatever order they are placed" {
+    // The upper row's right pixel is placed before its left one, and the lower row's two runs touch.
+    let placed: Vec<PlacedRun> = [PlacedRun { row: 1, first: 3, end: 4 }, PlacedRun { row: 1, first: 0, end: 1 }, PlacedRun { row: 0, first: 2, end: 4 }, PlacedRun { row: 0, first: 0, end: 2 }]
+    assert bands_shown(pixel_bands(mut placed, 50, 25)) == "0-50: 25..225; 50-100: 25..75 175..225; "
+}

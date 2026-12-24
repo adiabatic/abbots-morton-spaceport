@@ -147,6 +147,7 @@ pub struct ReviewUnit {
     pub subject: Subject,
     /// The list of its configurations, in the settled configurations' order.
     pub configs: u32,
+    /// Its text, 0 for none. Until the units merge, [`EMPTY_TEXT`] is one that is there and holds nothing.
     pub text: u32,
     /// The list of the row buckets or glyph kinds it is of.
     pub kinds: u32,
@@ -161,6 +162,9 @@ pub struct ReviewUnit {
     pub members_from: u32,
     pub members_end: u32,
 }
+
+/// The number of a unit's text that is there and holds nothing. Units merge by it, and a merged unit shows it as no text.
+pub const EMPTY_TEXT: u32 = 0xFFFF_FFFF
 
 /// What the units of one build are made of: every name, list and text once, and what the units show.
 pub struct ReviewBook {
@@ -325,6 +329,13 @@ pub fn ReviewBook.sort_names(b: ReviewBook, mut ids: Vec<u32>) {
     ids.dedup()
 }
 
+/// A unit as it is shown, whose empty text is none.
+priv fn without_empty_text(unit: ReviewUnit) -> ReviewUnit {
+    let out = unit
+    if out.text == EMPTY_TEXT { out.text = 0 }
+    out
+}
+
 /// Joins the units that show the same thing: join, cell and glyph units over one text under one set of configurations become one unit, and kern units of one text and set one among themselves. The members come by kind (join, cell, glyph, kern) and then by what each is; the unit takes the first member's kind, subject and way of being found, and the kinds of all. A quiet or provenance unit and a unit with no text stay as they are.
 pub fn ReviewBook.merge(mut b: ReviewBook, units: [ReviewUnit]) -> Vec<ReviewUnit> {
     // Each group's units, chained by their places from the first to the last.
@@ -353,13 +364,13 @@ pub fn ReviewBook.merge(mut b: ReviewBook, units: [ReviewUnit]) -> Vec<ReviewUni
     let out: Vec<ReviewUnit> = Vec.with_capacity(first.len())
     for group in 0..first.len() {
         if first[group] == last[group] {
-            out.push(units[first[group]])
+            out.push(without_empty_text(units[first[group]]))
             continue
         }
         let members: Vec<(ReviewUnit, Py)> = []
         let at = first[group]
         while at != NO_PLACE {
-            members.push((units[at], b.subject_key(units[at].subject)))
+            members.push((without_empty_text(units[at]), b.subject_key(units[at].subject)))
             at = next[at]
         }
         members.sort_by() { left, right =>

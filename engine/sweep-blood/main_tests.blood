@@ -1,0 +1,10 @@
+namespace ams_sweep
+
+test "arguments are taken as text when every one is Unicode" {
+    let arguments: Vec<std.bytes.Bytes> = [std.bytes.Bytes.new(), std.bytes.Bytes.new()]
+    arguments[0].push_str("land")
+    arguments[1].push_str("--now=é")
+    assert unicode_arguments(arguments) == .Some(["land", "--now=é"])
+    arguments[1].push_byte(0xFF)
+    assert unicode_arguments(arguments).is_none()
+}

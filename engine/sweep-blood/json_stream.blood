@@ -16,6 +16,8 @@ pub struct JsonStream {
     priv depth: u64,
     /// Where bytes that were not UTF-8 stood, in order. A string that is read may hold none of them.
     priv flaws: Vec<u64>,
+    /// Whether a refusal calls `-0`, where no number belongs, the integer 0 and not only a number.
+    pub signed_zero: bool = false,
 }
 
 pub fn JsonStream.new() -> JsonStream { JsonStream { at: 0, depth: 128, flaws: [] } }
@@ -62,6 +64,9 @@ priv fn JsonStream.peek(mut r: JsonStream, s: str) -> u8 {
     }
     0
 }
+
+/// The byte the next value begins with, for a caller that takes a value of any kind: 0 at the text's end.
+pub fn JsonStream.next_byte(mut r: JsonStream, s: str) -> u8 { r.peek(s) }
 
 /// The byte the reader stands at, or 0 at the end.
 @inline
@@ -235,6 +240,7 @@ priv fn JsonStream.wrong_kind(mut r: JsonStream, s: str, expected: str) -> Sweep
             if b != '-' && !is_digit(b) { return stream_error(s, r.at + 1, "expected value") }
             let integer = r.read_number(s, true)?
             let text = s[from..r.at]
+            if text == "-0" && r.signed_zero { return stream_error(s, r.at, "invalid type: integer `0`, expected $expected") }
             // An integer that no 64 bits hold, and a zero with a sign, are only numbers.
             let held = if b == '-' {
                 let value: Option<i64> = try std.num.parse_i64(text)
@@ -291,6 +297,7 @@ pub fn JsonStream.colon(mut r: JsonStream, s: str) fails { SweepError } {
 }
 
 /// Whether the list has another item, which the caller then reads. `first` is true before the first call and is then the reader's own.
+@inline
 pub fn JsonStream.more(mut r: JsonStream, s: str, mut first: bool) -> bool fails { SweepError } {
     let b = r.peek(s)
     if b == ']' { return false }
@@ -338,6 +345,9 @@ pub fn JsonStream.refuse_list(mut r: JsonStream, s: str, message: str) -> SweepE
     stream_error(s, r.at, message)
 }
 
+/// The caller's own refusal of the value it has just read, placed at the value's end.
+pub fn JsonStream.refuse_value(r: JsonStream, s: str, message: str) -> SweepError { stream_error(s, r.at, message) }
+
 /// Reads a string into `out`, in place of what it held. `expected` says in a refusal what should stand here.
 pub fn JsonStream.read_text(mut r: JsonStream, s: str, expected: str, mut out: str) fails { SweepError } {
     let b = r.peek(s)
@@ -357,25 +367,32 @@ pub fn JsonStream.read_bool(mut r: JsonStream, s: str) -> bool fails { SweepErro
 }
 
 /// Reads a count of at most 32 bits.
-pub fn JsonStream.read_u32(mut r: JsonStream, s: str) -> u32 fails { SweepError } {
+pub fn JsonStream.read_u32(mut r: JsonStream, s: str) -> u32 fails { SweepError } { r.read_count(s, 0xFFFF_FFFF, "u32")?.to_u32() }
+
+/// Reads a count of at most 64 bits.
+pub fn JsonStream.read_u64(mut r: JsonStream, s: str) -> u64 fails { SweepError } { r.read_count(s, std.u64.MAX, "u64")? }
+
+/// Reads a count up to `most`. `kind` is what a refusal calls such a count.
+priv fn JsonStream.read_count(mut r: JsonStream, s: str, most: u64, kind: str) -> u64 fails { SweepError } {
     let b = r.peek(s)
     if r.at >= s.len() { fail stream_error(s, r.at, "EOF while parsing a value") }
-    if b != '-' && !is_digit(b) { fail r.wrong_kind(s, "u32")? }
+    if b != '-' && !is_digit(b) { fail r.wrong_kind(s, kind)? }
     let from = r.at
     let whole = r.read_number(s, true)?
     let number: str = s[from..r.at].clone()
     let count: Option<u64> = try std.num.parse_u64(number)
     let below: Option<i64> = try std.num.parse_i64(number)
-    if count is .Some(value) && value <= 0xFFFF_FFFF { return value.to_u32() }
-    if whole && number != "-0" && (count.is_some() || below.is_some()) { fail stream_error(s, r.at, "invalid value: integer `$number`, expected u32") }
-    let float = std.num.parse_f64(number) catch { std.Malformed { .. } => fail stream_error(s, r.at, "invalid number") }
-    if !std.f64.is_finite(float) { fail stream_error(s, r.at, "number out of range") }
+    if count is .Some(value) && value <= most { return value }
+    if whole && number != "-0" && (count.is_some() || below.is_some()) { fail stream_error(s, r.at, "invalid value: integer `$number`, expected $kind") }
+    let (read, taken) = serde_float(number)
+    let .Some(float) = read else { fail stream_error(s, from + taken, "number out of range") }
     // A small exponent has one digit where Python writes two.
     let told = std.text.replace(py_float(float), "e-0", "e-")
-    fail stream_error(s, r.at, "invalid type: floating point `$told`, expected u32")
+    fail stream_error(s, r.at, "invalid type: floating point `$told`, expected $kind")
 }
 
 /// Goes past a null and answers true, or stays where another value stands.
+@inline
 pub fn JsonStream.is_null(mut r: JsonStream, s: str) -> bool fails { SweepError } {
     if r.peek(s) != 'n' { return false }
     r.at += 1

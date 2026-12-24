@@ -39,7 +39,7 @@ pub fn Matcher.new(g: Grain, table: RuleTable, index: Index) -> Matcher {
     if index.is_every_set() {
         stands = LetterCombinations.new(index).of_labels(index, table.labels)
     } else {
-        for id in 0..table.labels.len() { stands.push(if table.labels.text(id.to_u16()).contains(COPY_SEPARATOR) { 0 } else { 1 }) }
+        for id in 0..table.labels.len() { stands.push(if table.labels.rule_text(id.to_u32()).contains(COPY_SEPARATOR) { 0 } else { 1 }) }
     }
     let codes = Vec.filled(table.labels.len(), UNNAMED)
     let m = Matcher { tested: Vec.with_capacity(table.rules.len()), codes, named: [], stands, from: Vec.filled(table.labels.len(), 0u32), to: Vec.filled(table.labels.len(), 0u32) }
@@ -48,13 +48,13 @@ pub fn Matcher.new(g: Grain, table: RuleTable, index: Index) -> Matcher {
         let input = rule.input.to_u64()
         if m.to[input] == 0 { m.from[input] = at.to_u32() }
         m.to[input] = at.to_u32() + 1
-        let tested = Tested { outcome: rule.outcome, constrained: [false; 4], classes: [NO_BITS; 4], stands: [0; 5] }
+        let tested = Tested { outcome: row_label(rule.outcome), constrained: [false; 4], classes: [NO_BITS; 4], stands: [0; 5] }
         for slot in 0..5 {
             for label in rule.slots[slot].members {
                 let own = m.stands[label.to_u64()]
                 tested.stands[slot] |= own
                 // A label no text of the table holds matches no row, so it needs no code.
-                if slot > 0 && own != 0 { tested.classes[slot - 1].add(m.code_of(label).to_u32()) }
+                if slot > 0 && own != 0 { tested.classes[slot - 1].add(m.code_of(row_label(label)).to_u32()) }
             }
             if slot > 0 { tested.constrained[slot - 1] = rule.slots[slot].constrained }
         }
@@ -248,7 +248,7 @@ pub fn check_continuations(g: Grain, table: RuleTable, m: Matcher, chains: Chain
         let fitting: Vec<u32> = []
         for rule in m.from[key.input.to_u64()]..m.to[key.input.to_u64()] {
             let left: view RuleSlot = table.rules[rule.to_u64()].slots[0]
-            let fits = !left.constrained || left.members.contains(key.left)
+            let fits = !left.constrained || left.members.contains(rule_label(key.left))
             for slot in 0..open { if !m.admits(rule, slot, m.codes[slots[slot].to_u64()]) { fits = false } }
             if fits { fitting.push(rule) }
         }

@@ -1,0 +1,138 @@
+// A text from the command line to the tokens settlement reads: an explain sequence or a probe window read into code points, the code points read into raw tokens ([`TextReader`]), and the raw tokens formed into ligatures against the late-formation guard ([`TextFormation`]).
+namespace ams_build
+
+/// The code points of an explain sequence. Colons separate its positions and an empty position is skipped. Any other one is a registered family's name, a registered boundary token's name, or a code point ([`Codepoint.parse`]), tried in that order.
+pub fn parse_sequence(index: ams_kernel.Index, text: str) -> Vec<Codepoint> fails { BuildError } {
+    let registry: view ams_kernel.ScriptRegistry = index.spec.root.registry
+    let named: Map<str, i64> = Map.new()
+    for entry in registry.boundary_tokens { named.insert(index.resolve(entry.0).to_owned(), entry.1.codepoint) }
+    for entry in registry.families {
+        if entry.1.codepoint is .Some(codepoint) { named.insert(index.resolve(entry.0).to_owned(), codepoint) }
+    }
+    let out: Vec<Codepoint> = []
+    for part in text.split(":") {
+        if part.is_empty() { continue }
+        if named.get_cloned_str(part) is .Some(codepoint) {
+            out.push(Codepoint.of(codepoint))
+            continue
+        }
+        let .Some(read) = Codepoint.parse(part) else {
+            fail build_failure("cannot parse sequence position '$part': not a qs-name, boundary token, or hex codepoint")
+        }
+        out.push(read)
+    }
+    out
+}
+
+/// The code points of a probe window: code points separated by colons, none of them empty. None for any other text.
+pub fn parse_window(entry: str) -> Option<Vec<Codepoint>> {
+    let out: Vec<Codepoint> = []
+    for part in entry.split(":") {
+        let .Some(read) = Codepoint.parse(part) else { return .None }
+        out.push(read)
+    }
+    .Some(out)
+}
+
+/// What a registered code point reads as: a token, or the name of what no text can hold.
+@derive(Copy)
+priv enum Registered {
+    Held(ams_kernel.Token)
+    /// A registered boundary token that names no boundary kind.
+    Kindless(ams_kernel.Sym)
+    /// A registered family the spec does not model.
+    Unmodeled(ams_kernel.Sym)
+}
+
+/// The registry's code points. A boundary token wins over a family of the same code point, and a later entry of either kind over an earlier one.
+pub struct TextReader {
+    priv registered: Map<i64, Registered>,
+}
+
+pub fn TextReader.new(index: ams_kernel.Index) -> TextReader {
+    let registered: Map<i64, Registered> = Map.new()
+    for entry in index.spec.root.registry.families {
+        let .Some(codepoint) = entry.1.codepoint else { continue }
+        let code = index.names.code(entry.0)
+        registered.insert(codepoint, if index.is_modeled(code) { .Held(ams_kernel.Token { bits: code }) } else { .Unmodeled(entry.0) })
+    }
+    for entry in index.spec.root.registry.boundary_tokens {
+        let read: Registered = if ams_kernel.boundary_named(index, entry.0) is .Some(token) { .Held(token) } else { .Kindless(entry.0) }
+        registered.insert(entry.1.codepoint, read)
+    }
+    TextReader { registered }
+}
+
+/// The raw tokens of a text, or the error of its first code point that no text can hold.
+pub fn TextReader.tokens(reader: TextReader, index: ams_kernel.Index, codepoints: [Codepoint]) -> Vec<ams_kernel.Token> fails { BuildError } {
+    let out: Vec<ams_kernel.Token> = Vec.with_capacity(codepoints.len())
+    for codepoint in codepoints {
+        let found: Option<Registered> = .None
+        if codepoint.value() is .Some(value) { found = reader.registered.get_cloned(value) }
+        let .Some(read) = found else { fail build_failure("U+${codepoint.hex4()} is not in the registry") }
+        match read {
+            .Held(token) => out.push(token),
+            .Kindless(name) => fail build_failure("U+${codepoint.hex4()} (${index.resolve(name)}) is a boundary token no text can hold, since it names no boundary kind"),
+            .Unmodeled(name) => fail build_failure("U+${codepoint.hex4()} (${index.resolve(name)}) is registered but not modeled in this spec"),
+        }
+    }
+    out
+}
+
+priv struct FormedSequence {
+    parts: Vec<u32>,
+    name: ams_kernel.Token,
+}
+
+/// The modeled ligatures by their first component's code, the longest first and then in the spec's order, with the guard that keeps one from forming.
+pub struct TextFormation {
+    priv by_lead: Vec<Vec<FormedSequence>>,
+    priv guard: ams_kernel.Guard,
+}
+
+pub fn TextFormation.new(index: ams_kernel.Index) -> TextFormation {
+    let by_lead: Vec<Vec<FormedSequence>> = []
+    for _ in 0..128 { by_lead.push([]) }
+    for at in 0..index.rune_count() {
+        let code = at.to_u32() + ams_kernel.LETTER_BASE + 1
+        let .Some(sequence) = index.rune_at(code).sequence else { continue }
+        if sequence.is_empty() { continue }
+        let parts: Vec<u32> = []
+        for part in sequence { parts.push(index.names.code(part)) }
+        by_lead[parts[0].to_u64()].push(FormedSequence { parts, name: ams_kernel.Token { bits: code } })
+    }
+    for sequences in mut by_lead { sequences.sort_by() { a, b => b.parts.len().cmp(a.parts.len()) } }
+    TextFormation { by_lead, guard: ams_kernel.Guard.new(index) }
+}
+
+priv fn sequence_follows(parts: Vec<u32>, tokens: [ams_kernel.Token]) -> bool {
+    for at in 0..parts.len() { if !tokens[at].is_letter() || tokens[at].code() != parts[at] { return false } }
+    true
+}
+
+/// The tokens the font's formation lookup makes of `raw`: at each letter, the first of its ligatures whose components follow it and that the guard lets form before the two raw tokens after them takes their place, and any other token stays. A token past the end reads as the run's edge.
+pub fn TextFormation.form(mut f: TextFormation, index: ams_kernel.Index, raw: [ams_kernel.Token]) -> Vec<ams_kernel.Token> fails { ams_kernel.SettleError } {
+    let out: Vec<ams_kernel.Token> = Vec.with_capacity(raw.len())
+    let at: u64 = 0
+    while at < raw.len() {
+        let token = raw[at]
+        let width: u64 = 1
+        if token.is_letter() {
+            let lead = token.code().to_u64()
+            for option in 0..f.by_lead[lead].len() {
+                let end = at + f.by_lead[lead][option].parts.len()
+                if end > raw.len() || !sequence_follows(f.by_lead[lead][option].parts, raw[at..end]) { continue }
+                let name = f.by_lead[lead][option].name
+                let right1 = if end < raw.len() { raw[end] } else { ams_kernel.EDGE }
+                let right2 = if end + 1 < raw.len() { raw[end + 1] } else { ams_kernel.EDGE }
+                if f.guard.blocks(index, name, right1, right2)? { continue }
+                token = name
+                width = end - at
+                break
+            }
+        }
+        out.push(token)
+        at += width
+    }
+    out
+}

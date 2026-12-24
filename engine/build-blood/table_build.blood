@@ -1,0 +1,740 @@
+// `ams-build build-tables`: one table build, from its request to its committed windows heads: the kernel's `build-tables` process, with the spec dump and every prior part fed to it through pipes and each configuration's window payload read from one (`kernel_run.blood`); each payload written beside the last build's by the windows writer (`windows_route.blood`); or, when nothing the kernel reads and nothing that decides what a build writes has moved since the last green run, the tables on disk re-stamped with no kernel run (`table_files.blood`). A whole build runs it inside its own process; the accept's remake, the scratch builds and the tests run it alone.
+//
+// **A build.** `ams-build build-tables <request> [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`). It holds exactly these fields, no object in it holding a key twice:
+//
+// - `kernel`: the `ams-kernel` binary, by a path with a slash in it; `relink_lock`: the lock a build of it holds alone, taken shared while the binary is hashed and while it is started.
+// - `spec`: the `ams-spec/1` dump, a file or a pipe, which goes to the kernel as it is.
+// - `directory`: where the tables are, made if it is not there; `claims`: the cycle's directory, where a cycle's one fold a pass is claimed ([`FoldClaims`]).
+// - `configs`: the settlement configurations to build, in the order their answers come; `settlement_configs`: every one there is, `configs` among them. A table file of any other is deleted. Neither names `every-set`, the table for every combination of the stylistic sets, which is no configuration.
+// - `every_set`, the one field a request may leave out: true for a build that makes the table `every-set` as well. It is made, checked, committed, recorded and answered with the configurations' tables and after them all, and deleted as stale by a build that does not ask for it. The key's `configs` and the record's digests name it after the configurations.
+// - `inputs`: the stamp of the sources the spec was loaded from, or null for a build over runes no stamp names, whose window payloads are read to their end and dropped, and which commits no head.
+// - `threads`, `scratch_beside_default` and `modes`, which the kernel is given as they are. The widths are the caller's to derive.
+// - `seconds`: `{"kernel", "relink", "grace"}`, how long each wait lasts at most ([`RunLimits`]).
+// - `record`: null, or `{"structure", "code", "width", "runes"}`, the build's record for the timings journal.
+// - `reuse`: null, or `{"force", "lines"}`: the table-reuse key of this build, and whether to run the kernel whatever the last record says.
+//
+// What the request says twice must agree, and the key's `spec` and `binary` must be the SHA-256 of the dump that was read and of the binary, which is hashed before the record is looked at and again in the hold of the lock it is started under. So a record is never written under a key that describes another build. Every file the run writes, stages or deletes is a file of its own, or the run is refused before it writes anything ([`own_files`]).
+//
+// The run goes in this order:
+//
+// 1. With `every_set`, the check of the spec that table is built over, or the build ends here. Then the reuse check, when there is a key. A hit re-stamps every head file's line in memory; a miss says why.
+// 2. The record is deleted, so a build that does not end leaves none, and then the table files of configurations there are not.
+// 3. On a miss, the plan of each configuration's route, and the kernel's run, just before which every configuration's head file is deleted. The answer's digest and byte count for each configuration are held to what its reader received.
+// 4. Each configuration's head line is held to its form, its configuration and its stamp, its settlement table to the head line's count of rules, and its join table to its form.
+// 5. The commits, one configuration after another in the order of `configs`.
+//
+// Any failure gives up every route that is not committed and exits 1, so each configuration keeps its previous head or has its new one, and both are whole. The kernel puts each settlement and join table in place whole as it finishes it, so once it has started the tables on disk are no build's until the commits. A run that fails or is stopped from then on leaves each configuration it did not commit its previous head and parts without the head file that head records, which every reader takes for missing tables. The rows still read through the head, so the next build writes a segment beside them, and the missing record makes it run the kernel.
+//
+// **The lines.** On standard error, each written whole as it happens. `kernel_build_tables: running the crate: <why>` on a miss, and every `[warn]`, come always. With `--timings` come `[t] check_sets`, `[t] windows_plan`, the kernel's own `[t]` lines once it has ended well, `[t] kernel_build_tables` with the record's tokens and the kernel's peaks, or `reused=true`, `[progress] <n>/<m> configurations`, `[t] pack_windows[<config>]` with what the pass wrote, `[progress] <n>/<m> packed configurations` and `[t] pack_windows_total`. A build with no stamp has no commit to write a line for.
+//
+// **The answer.** One line of compact JSON on standard output, `{"format": "ams-table-build/1", …}`:
+//
+// - `reused`, and `why`, the reason the kernel ran, null for a hit and for a build with no key;
+// - `configs`, in order, `{"config", "digest", "route", "reason", "wrote", "windows_bytes"}`: the table digest; `segment`, `base` or null for a build with no stamp; a base's reason; `head`, `segment` or `base`; and the payload's bytes, null on a hit;
+// - `lines`: the kernel's `[t]` lines and the `kernel_build_tables` line, for the journal;
+// - `kernel` and `driver`: `{"resident", "footprint"}`, the peaks of the kernel, null on a hit, and of this process, in bytes, each null where it cannot be read;
+// - `pending`: for a build with a key, the record to be written once the caller's run is green, with the SHA-256 of every table file; null otherwise, and, with a `[warn]`, when the files do not read or are not this build's alone.
+//
+// A run whose answer is not taken within the grace exits 1 with its heads committed.
+//
+// **A settle.** `ams-build build-tables --settle <request>` writes the table-reuse record of a build whose run has gone green. Its request is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
+//
+// **Errors.** A usage mistake exits 2 with the usage. Everything else exits 1 with `ams-build: ` and a message on standard error and nothing on standard output, but for a stop, which exits with 128 and the signal's number and `ams-build: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end.
+namespace ams_build
+
+/// How long the request may take to arrive, in nanoseconds, which is before its own limits are known.
+pub const REQUEST_LIMIT: u64 = 60_000_000_000
+
+/// What a command line asks for.
+priv struct TablesPlan {
+    settles: bool,
+    timings: bool,
+    /// The request's path.
+    request: str,
+}
+
+/// The plan of the arguments, which name one request.
+priv fn plan_tables(rest: [str]) -> TablesPlan fails { BadUsage } {
+    let timings = false
+    let settles = false
+    let paths: Vec<str> = []
+    for argument in rest {
+        if argument == "--timings" {
+            timings = true
+        } else if argument == "--settle" {
+            settles = true
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
+            paths.push(argument.clone())
+        }
+    }
+    if paths.len() != 1 || (settles && timings) { fail bad_usage() }
+    TablesPlan { settles, timings, request: paths[0].clone() }
+}
+
+/// Runs a build or a settle from its arguments. The stop signals are held back before anything else, so none ends the process but through the watch.
+pub fn build_tables_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage } {
+    let plan = plan_tables(rest)?
+    let guard = RunGuard.open()
+    defer guard.close()
+    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
+    scope {
+        let listener = fork { guard.keep_listening() }
+        defer std.tasks.Task.cancel(move listener)
+        guard.wait_for_listener()
+        guard.ended(if plan.settles { try run_settle(plan.request, guard.watch) } else { try run_table_build(plan.request, plan.timings, guard.watch) })
+    }
+}
+
+/// What every command that builds or checks tables runs under: a watch over the stop signals, which it holds back before anything else. A command opens it before the process starts any task, and works like [`build_tables_command`]: a task keeps listening, and the command's work begins once it does.
+pub struct RunGuard {
+    pub watch: RunWatch,
+    /// Why the signals cannot be held back, where that is so. The command ends by it.
+    pub refusal: Option<str>,
+    priv stops: Option<ams_sweep.StopSignals>,
+    /// Where the listening task waits, which alone takes it.
+    priv queue: Mutex<Option<ReadyQueue>>,
+    priv kept: std.sync.Latch,
+}
+
+pub fn RunGuard.open() -> RunGuard needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Poll } {
+    let guard = RunGuard { watch: RunWatch.over(handed_files()), refusal: .None, stops: .None, queue: Mutex.new(.None), kept: std.sync.Latch.new(1) }
+    let held = try ams_sweep.StopSignals.block_heeded()
+    match held {
+        .Err(error) => guard.refusal = .Some(error.message.clone()),
+        .Ok(stops) => {
+            ams_sweep.default_child_signal()
+            let own = stops
+            own.fd = out_of_the_way(stops.fd)
+            guard.stops = .Some(own)
+            let opened = try ReadyQueue.open_out_of_the_way()
+            match move opened {
+                .Ok(queue) => {
+                    let made: Option<ReadyQueue> = .Some(move queue)
+                    guard.queue.with { mut place => place = std.mem.replace(mut made, .None) }
+                },
+                .Err(error) => guard.refusal = .Some("SIGINT, SIGTERM and SIGHUP cannot be waited for: ${error.message}"),
+            }
+        },
+    }
+    guard
+}
+
+/// Handles the stop signals until the scope of its task is cancelled.
+pub fn RunGuard.keep_listening(guard: RunGuard) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let taken = guard.queue.with { mut place => std.mem.replace(mut place, .None) }
+    guard.kept.count_down()
+    if move taken is .Some(queue) {
+        let own = queue
+        if guard.stops is .Some(stops) { guard.watch.keep_listening(stops, mut own) }
+        own.close()
+    }
+}
+
+pub fn RunGuard.wait_for_listener(guard: RunGuard) { guard.kept.wait() }
+
+/// The exit status of a run that ended so, its error or its stop told on standard error.
+pub fn RunGuard.ended(guard: RunGuard, done: Result<(), RunFailure>) -> u8 needs { ams_sweep.Posix, std.sys.Clock } {
+    let .Err(failure) = done else { return 0 }
+    let (message, code) = guard.watch.verdict(failure)
+    report_line(message)
+    code.to_u8()
+}
+
+pub fn RunGuard.close(move guard: RunGuard) needs { ams_sweep.Posix, std.sys.Poll } {
+    let RunGuard { watch, stops, queue, .. } = guard
+    watch.release()
+    let left = Mutex.into_inner(move queue)
+    if move left is .Some(waiting) { waiting.close() }
+    if stops is .Some(held) { close_file(held.fd) }
+}
+
+/// The run's lines on standard error, in the format the pipeline's console writes, each given up after `limit` nanoseconds with no reader.
+@derive(Copy)
+pub struct RunLines {
+    pub timings: bool,
+    pub limit: u64,
+}
+
+pub fn RunLines.write(lines: RunLines, watch: RunWatch, line: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } { lines.write_text(watch, "$line\n")? }
+
+/// Writes `text`, whole lines each with its end, with no line of another task's inside it.
+pub fn RunLines.write_text(lines: RunLines, watch: RunWatch, text: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } {
+    let wrote = watch.write_alone(text, lines.limit)
+    if wrote is .Err(error) { fail run_failure("stderr: ${error.message}") }
+}
+
+pub fn RunLines.warn(lines: RunLines, watch: RunWatch, message: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } { lines.write(watch, "[warn] $message")? }
+
+/// Writes a `[t]` line when they are asked for, and answers it. `took` is in nanoseconds.
+pub fn RunLines.timing(lines: RunLines, watch: RunWatch, label: str, took: u64, tail: str) -> str needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } {
+    let line = "[t] $label ${std.text.fmt_f64_fixed_ties_even(took.to_f64() / 1e9, 1)}s${if tail.is_empty() { "" } else { " " }}$tail"
+    if lines.timings { lines.write(watch, line)? }
+    line
+}
+
+priv fn RunLines.progress(lines: RunLines, watch: RunWatch, done: u64, total: u64, what: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } { if lines.timings { lines.write(watch, "[progress] $done/$total $what")? } }
+
+/// This process's own peaks.
+pub fn RunPeaks.own() -> RunPeaks needs { ams_sweep.Posix, std.sys.Process } {
+    let resident = ams_sweep.resident_peak_bytes()
+    RunPeaks { resident: if resident == 0 { .None } else { .Some(resident) }, footprint: ams_sweep.peak_footprint(std.sys.Process.pid().to_i32()) }
+}
+
+/// The peaks' tokens on a `[t]` line, joined.
+pub fn RunPeaks.tokens(peaks: RunPeaks) -> str {
+    let words: Vec<str> = []
+    if peaks.resident is .Some(bytes) { words.push("rss_gb=${std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / 1e9, 2)}") }
+    if peaks.footprint is .Some(bytes) { words.push("footprint_gb=${std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / 1e9, 2)}") }
+    std.text.join(words, " ")
+}
+
+pub fn RunPeaks.push(peaks: RunPeaks, mut pen: ams_sweep.JsonPen) {
+    pen.begin_map()
+    pen.key("resident")
+    push_opt_count(mut pen, peaks.resident)
+    pen.key("footprint")
+    push_opt_count(mut pen, peaks.footprint)
+    pen.end_map()
+}
+
+priv fn push_opt_count(mut pen: ams_sweep.JsonPen, count: Option<u64>) { if count is .Some(held) { pen.count(held) } else { pen.null() } }
+
+/// What a build did with one configuration.
+@derive(Eq)
+pub struct BuiltConfig {
+    pub config: str,
+    pub digest: str,
+    pub route: Option<str>,
+    pub reason: Option<str>,
+    pub wrote: Option<str>,
+    pub windows_bytes: Option<u64>,
+}
+
+/// What a build came to, as **The answer** gives it.
+pub struct BuiltTables {
+    pub reused: bool,
+    pub why: Option<str>,
+    pub configs: Vec<BuiltConfig>,
+    pub lines: Vec<str>,
+    pub kernel: Option<RunPeaks>,
+    pub pending: Option<PendingRecord>,
+}
+
+/// Writes the answer's `configs`.
+pub fn BuiltTables.push_configs(built: BuiltTables, mut pen: ams_sweep.JsonPen) {
+    pen.begin_list()
+    for one in built.configs {
+        pen.begin_map()
+        pen.key("config")
+        pen.text(one.config)
+        pen.key("digest")
+        pen.text(one.digest)
+        pen.key("route")
+        pen.opt_text(one.route)
+        pen.key("reason")
+        pen.opt_text(one.reason)
+        pen.key("wrote")
+        pen.opt_text(one.wrote)
+        pen.key("windows_bytes")
+        push_opt_count(mut pen, one.windows_bytes)
+        pen.end_map()
+    }
+    pen.end_list()
+}
+
+/// The answer's text, but for its newline.
+pub fn BuiltTables.answer(built: BuiltTables, driver: RunPeaks) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-table-build/1")
+    pen.key("reused")
+    pen.bool(built.reused)
+    pen.key("why")
+    pen.opt_text(built.why)
+    pen.key("configs")
+    built.push_configs(mut pen)
+    pen.key("lines")
+    pen.texts(built.lines)
+    pen.key("kernel")
+    if built.kernel is .Some(peaks) { peaks.push(mut pen) } else { pen.null() }
+    pen.key("driver")
+    driver.push(mut pen)
+    pen.key("pending")
+    if built.pending is .Some(record) { record.push(mut pen) } else { pen.null() }
+    pen.end_map()
+    pen.take()
+}
+
+/// What a build came to once its tables are made and held to each other, before its first commit.
+pub struct CheckedTables {
+    /// What the table gates read of each configuration's head line, in order.
+    pub tables: Vec<GateTable>,
+    /// [`BuiltTables.lines`], and the kernel's peaks, None for a build that reused its tables.
+    pub lines: Vec<str>,
+    pub kernel: Option<RunPeaks>,
+}
+
+/// What a build works with.
+pub struct TableRun {
+    pub request: TableRequest,
+    pub spec: Vec<u8>,
+    pub counts: OutputCounts,
+    /// The cycle's run, by which its one fold a pass is claimed, or None outside a cycle: [`cycle_run`].
+    pub cycle: Option<str>,
+    pub lines: RunLines,
+    /// Whether the last commit is the last thing the run changes, so that a stop after it is too late: a build that is one part of a run leaves that to the run.
+    pub decides: bool,
+}
+
+/// The counts file the environment names, with what is there, for [`own_files`].
+pub fn counts_file() -> Option<HeldFile> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = std.sys.Env.var_non_empty(OUTPUT_COUNTS_ENV) else { return .None }
+    .Some(HeldFile { what: "the counts file", path: path.clone(), found: stat_there(path), written: true })
+}
+
+/// Writes an answer and its newline to standard output, waiting `limit` nanoseconds at most for a reader.
+pub fn answer_run(text: str, limit: u64) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } {
+    write_bounded(1, std.bytes.of_str("$text\n"), limit) catch { BuildError { message } => fail run_failure("stdout: $message") }
+}
+
+/// Holds a build to the rule that every file it writes is a file of its own, over the request read at `request_name`, which was `request_stat`, and the dump, which was `spec_stat`.
+pub fn own_run_files(request_name: str, request_stat: std.sys.Stat, request: TableRequest, spec_stat: std.sys.Stat) needs { std.sys.Fs, std.sys.Env, KernelPosix } fails { RunFailure } {
+    let claim = ams_sweep.path_in(request.claims, FOLD_CLAIM_NAME)
+    let held: Vec<HeldFile> = [
+        HeldFile { what: "the request", path: request_name.clone(), found: .Some(request_stat), written: false },
+        HeldFile { what: "spec", path: request.spec.clone(), found: .Some(spec_stat), written: false },
+        HeldFile { what: "kernel", path: request.kernel.clone(), found: stat_there(request.kernel), written: false },
+        HeldFile { what: "relink_lock", path: request.relink_lock.clone(), found: stat_there(request.relink_lock), written: false },
+        HeldFile { what: "the fold claim", path: claim.clone(), found: stat_there(claim), written: true },
+    ]
+    let counts = counts_file()
+    if move counts is .Some(file) { held.push(move file) }
+    own_files(request.directory, held) catch { FilesRefusal { message, .. } => fail run_failure(message) }
+}
+
+/// Runs `build-tables <request>`.
+priv fn run_table_build(path: str, timings: bool, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let (text, stat) = read_input("the request", path, REQUEST_LIMIT) catch { BuildError { message } => fail run_failure(message) }
+    let request = parse_table_build(text) catch { BuildError { message } => fail run_failure("$path: $message") }
+    let grace = request.limits.grace
+    watch.set_grace(grace)
+    let (spec, spec_stat) = read_input("the spec dump", request.spec, grace) catch { BuildError { message } => fail run_failure(message) }
+    own_run_files(path, stat, request, spec_stat)?
+    let run = TableRun { request, spec, counts: OutputCounts.from_env(), cycle: cycle_run(), lines: RunLines { timings, limit: grace }, decides: true }
+    let built = build_telling(run, watch, false, { move _ => .Ok(()) }, { _, _ => () })?
+    answer_run(built.answer(RunPeaks.own()), grace)?
+}
+
+/// Runs `build-tables --settle <request>`.
+priv fn run_settle(path: str, watch: RunWatch) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let (text, stat) = read_input("the request", path, REQUEST_LIMIT) catch { BuildError { message } => fail run_failure(message) }
+    let request = parse_table_settle(text) catch { BuildError { message } => fail run_failure("$path: $message") }
+    let held: Vec<HeldFile> = [HeldFile { what: "the request", path: path.clone(), found: .Some(stat), written: false }]
+    let counts = counts_file()
+    if move counts is .Some(file) { held.push(move file) }
+    let owned = try own_files(request.directory, held)
+    let why: Option<str> = .None
+    match owned {
+        .Ok(_) => why = settle_tables(request, watch)?,
+        .Err(refusal) => {
+            if !refusal.in_tables { fail run_failure(refusal.message) }
+            why = .Some(not_the_builds(refusal.message))
+        },
+    }
+    if why is .Some(reason) { RunLines { timings: false, limit: REQUEST_LIMIT }.warn(watch, "run_build: green, but $reason")? }
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-table-settle/1")
+    pen.key("recorded")
+    pen.bool(why.is_none())
+    pen.key("why")
+    pen.opt_text(why)
+    pen.end_map()
+    answer_run(pen.take(), REQUEST_LIMIT)?
+}
+
+/// Writes the record a settle asks for, or answers why there is none. A stop before the record's rename leaves none.
+priv fn settle_tables(request: SettleTables, watch: RunWatch) -> Option<str> needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
+    let refusal = settle_refusal(request.directory, request.pending, request.lines)
+    if refusal.is_some() { return refusal }
+    watch.begin()?
+    let target = ams_sweep.path_in(request.directory, REUSE_FILENAME)
+    let text = request.pending.document()
+    let staged = try stage_text(target, text)
+    let staging = match staged {
+        .Ok(made) => made,
+        .Err(error) => { return .Some(unread_tables(error.message)) },
+    }
+    let asked = try watch.proceed(true)
+    if asked is .Err(failure) {
+        ams_sweep.remove_file_quietly(staging)
+        fail failure
+    }
+    let placed = try place_text(staging, target, text, OutputCounts.from_env())
+    if placed is .Err(error) { .Some(unread_tables(error.message)) } else { .None }
+}
+
+/// Builds the tables that `run.request` asks for, as the head of this file says. With `keeps`, `on_checked` is told once of the tables when they are checked, before the first commit; the kernel's checks of the tables read nothing a commit writes, so they may start there. `on_committed` is told of each configuration and its head as it lands. On any failure every route that is not committed is given up.
+pub fn build_telling(run: TableRun, watch: RunWatch, keeps: bool, on_checked: (move CheckedTables) -> Result<(), RunFailure> from { on_checked }, on_committed: (str, Head) -> () from { on_committed }) -> BuiltTables needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let routes: Vec<WindowRoute> = []
+    let built = try build_over(run, watch, mut routes, keeps, on_checked, on_committed)
+    match move built {
+        .Ok(done) => {
+            for route in mut routes { route.close() }
+            done
+        },
+        .Err(failure) => {
+            for route in mut routes {
+                let given_up = try route.discard()
+                // The failure that gave the routes up is the one to tell. The next build deletes what is left.
+                if given_up is .Err(error) { let _ = try run.lines.warn(watch, "${route.config}: a file the build gave up is left: ${error.message}") }
+            }
+            fail failure
+        },
+    }
+}
+
+/// What the look for tables to reuse came to.
+priv enum FoundTables {
+    /// What was found, and each configuration's head and its re-stamped head line.
+    Hit { tables: ReusableTables, heads: Vec<HeadLine> },
+    /// The reason the kernel runs, when there is one to tell.
+    Miss { why: Option<str> },
+}
+
+/// The reuse check, over a key that is first held to the dump and the binary it names.
+priv fn look_for_tables(run: TableRun, watch: RunWatch) -> FoundTables needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, ams_sweep.Posix } fails { RunFailure } {
+    let request = run.request
+    let .Some(reuse) = request.reuse else { return .Miss { why: .None } }
+    let .Some(inputs) = request.inputs else { return .Miss { why: .None } }
+    let dump = ams_kernel.sha256_hex(run.spec)
+    let named = named_text(reuse.lines, "spec")
+    if dump != named { fail run_failure("reuse.lines.spec is ${ams_kernel.debug_str(named)}, where the dump at ${request.spec} hashes to $dump") }
+    let relink = relink_shared(request.relink_lock, request.limits.relink, watch)?
+    let checked = try check_kernel_binary(request.kernel, named_text(reuse.lines, "binary"))
+    relink.release()
+    if checked is .Err(failure) { fail failure }
+    let why = "--fresh-tables asks for it"
+    if !reuse.force {
+        let looked = reusable_tables(request.directory, reuse.lines, request.tables, watch)?
+        match move looked {
+            .Moved { why: reason } => why = reason,
+            .Reusable { tables } => {
+                let restamped = try restamped_lines(request.directory, request.tables, inputs)
+                match move restamped {
+                    .Ok(heads) => { return .Hit { tables, heads } },
+                    .Err(error) => why = "a head line does not re-stamp: ${error.message}",
+                }
+            },
+        }
+    }
+    run.lines.write(watch, "kernel_build_tables: running the crate: $why")?
+    .Miss { why: .Some(why) }
+}
+
+/// Every configuration's route, with the pass's fold claimed among them.
+priv fn plan_windows(run: TableRun, watch: RunWatch) -> Vec<WindowRoute> needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix } fails { RunFailure } {
+    let began = std.sys.Clock.now()
+    let planned = std.tasks.par_map(run.request.tables) { config => try route_of(run.request.directory, config) }
+    let routes: Vec<WindowRoute> = []
+    let refused: Option<str> = .None
+    for one in move planned {
+        match move one {
+            .Ok(route) => routes.push(move route),
+            .Err(error) => { if refused.is_none() { refused = .Some(error.message.clone()) } },
+        }
+    }
+    if refused.is_none() {
+        let claims = FoldClaims.new(run.request.claims, run.cycle)
+        let claimed = try claim_folds(mut routes, mut claims, SEGMENT_CAP, run.counts)
+        if claimed is .Err(error) { refused = .Some(error.message.clone()) }
+    }
+    if refused is .Some(message) {
+        for route in mut routes { route.close() }
+        fail run_failure(message)
+    }
+    let segments: u64 = 0
+    for route in routes { if route.kind == .Segment { segments += 1 } }
+    let _ = run.lines.timing(watch, "windows_plan", std.sys.Clock.now() - began, "segment_routes=$segments base_routes=${routes.len() - segments}")?
+    routes
+}
+
+/// One table as its build holds it from the kernel's end to its commit.
+priv struct KeptTable {
+    config: str,
+    digest: str,
+    windows_bytes: Option<u64>,
+    /// The head line as it was read, and as text once [`check_tables`] has taken it up.
+    line: Vec<u8>,
+    text: str,
+    /// Whether the text is kept for a commit that stages it.
+    stages: bool,
+    gates: Option<GateTable>,
+    /// The settlement and the join table's names with the SHA-256 of what was read, for the record.
+    files: Vec<NamedText>,
+    refusal: Option<str>,
+}
+
+/// Holds one configuration's tables to each other before a head is committed over them: its payload's head line to its form, the configuration and `stamp`; its settlement table to its form, the configuration and as many rules as the line holds; and its join table to its form and the configuration. The digest covers the window rows too, which are packed by then, so it is not computed again. With `keeps`, what the table gates read of the line stays.
+priv fn check_tables(directory: str, stamp: str, keeps: bool, mut table: KeptTable) needs { std.sys.Fs } fails { BuildError } {
+    let config = table.config.clone()
+    let name = "$config's payload"
+    table.text = head_line_text(std.mem.take(mut table.line), name)?
+    let rules: u64 = 0
+    if keeps {
+        let gates = gate_table(table.text, name, config, stamp)?
+        rules = gates.rules
+        table.gates = .Some(move gates)
+    } else {
+        rules = head_line_rules(table.text, name, config, stamp)?
+    }
+    if !table.stages { table.text = "" }
+    let settlement = check_settlement_table(ams_sweep.path_in(directory, settlement_name(config)), config, rules)?
+    let joins = check_join_table(ams_sweep.path_in(directory, joins_name(config)), config)?
+    table.files = [NamedText { name: settlement_name(config), value: settlement }, NamedText { name: joins_name(config), value: joins }]
+}
+
+/// Holds the settlement table at `path` to its form, the configuration and as many rules as `rules`, and answers its SHA-256. The table and its text are gone before the join table is read.
+priv fn check_settlement_table(path: str, config: str, rules: u64) -> str needs { std.sys.Fs } fails { BuildError } {
+    let text = at_path(path, try read_regular_text(path))?
+    if first_line(text) != "# settlement table, config $config" { fail build_failure("$path: not $config's settlement table") }
+    let held = ams_kernel.read_settlement_tsv(text) catch { ams_kernel.RunError { message, .. } => fail build_failure("$path: $message") }
+    if held.rules.len() != rules { fail build_failure("$path: holds ${held.rules.len()} rules where the payload's head line holds $rules") }
+    ams_kernel.sha256_hex(std.bytes.of_str(text))
+}
+
+/// Holds the join table at `path` to its form and the configuration, and answers its SHA-256.
+priv fn check_join_table(path: str, config: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    let text = at_path(path, try read_regular_text(path))?
+    let joins = ams_kernel.read_join_tsv(text) catch { ams_kernel.RunError { message, .. } => fail build_failure("$path: $message") }
+    if joins.config != config { fail build_failure("$path: is ${joins.config}'s, not $config's") }
+    ams_kernel.sha256_hex(std.bytes.of_str(text))
+}
+
+priv fn first_line(text: str) -> str {
+    for line in text.lines() { return line.clone() }
+    ""
+}
+
+/// Checks every table at once, or fails as the first of them in their order does.
+priv fn check_all_tables(run: TableRun, stamp: str, keeps: bool, mut kept: Vec<KeptTable>) needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks } fails { RunFailure } {
+    let directory = run.request.directory
+    std.tasks.par_for_chunks_mut(mut kept, 1) { _, mut one =>
+        let checked = try check_tables(directory, stamp, keeps, mut one[0])
+        if checked is .Err(error) { one[0].refusal = .Some(error.message.clone()) }
+    }
+    for table in kept { if table.refusal is .Some(message) { fail run_failure(message) } }
+}
+
+/// Holds the spec that the table for every combination of the sets is built over to the dump, before anything is built or reused: the kernel derives it once more and writes it (`ams-kernel derive-spec`), and a derivation it refuses fails the build with its message. The build's own kernel derives the same one from the same dump.
+priv fn check_run_sets(run: TableRun, watch: RunWatch) needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let began = std.sys.Clock.now()
+    let request = run.request
+    let question = KernelQuestion { verb: "derive-spec", kernel: request.kernel.clone(), relink_lock: request.relink_lock.clone(), limits: request.limits, allocator: false, timings: false, finds: false }
+    let answer = ask_kernel(question, [LabeledInput { label: "the spec", input: .Bytes { bytes: run.spec.clone() } }], .None, { paths => paths.to_vec() }, watch)?
+    if ams_kernel.utf8_flaw(run.spec) is .Some(flaw) { fail run_failure("${request.spec}: $flaw") }
+    let derived = spec_index("the spec derived for every combination of the sets", answer.stdout)?
+    let original = spec_index(request.spec, std.text.from_utf8_lossy(run.spec))?
+    let (sets, letters) = checked_sets(original, derived) catch { BuildError { message } => fail run_failure(message) }
+    let _ = run.lines.timing(watch, "check_sets", std.sys.Clock.now() - began, "sets=$sets letters=$letters")?
+}
+
+priv fn spec_index(what: str, dump: str) -> ams_kernel.Index fails { RunFailure } {
+    let spec = ams_kernel.parse_spec(dump) catch { ams_kernel.IngestError { message } => fail run_failure("$what: $message") }
+    ams_kernel.Index.within(move spec) catch { ams_kernel.IngestError { message } => fail run_failure("$what: $message") }
+}
+
+priv fn kept_table(config: str, digest: str, windows_bytes: Option<u64>, move line: Vec<u8>, stages: bool) -> KeptTable {
+    KeptTable { config: config.clone(), digest: digest.clone(), windows_bytes, line, text: "", stages, gates: .None, files: [], refusal: .None }
+}
+
+/// The body of [`build_telling`], over the `routes` it makes.
+priv fn build_over(run: TableRun, watch: RunWatch, mut routes: Vec<WindowRoute>, keeps: bool, on_checked: (move CheckedTables) -> Result<(), RunFailure> from { on_checked }, on_committed: (str, Head) -> () from { on_committed }) -> BuiltTables needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let request = run.request
+    let directory = request.directory
+    if request.every_set() { check_run_sets(run, watch)? }
+    let began = std.sys.Clock.now()
+    let looked = look_for_tables(run, watch)?
+    watch.begin()?
+    clear_directory(request) catch { BuildError { message } => fail run_failure(message) }
+    let stamp = (request.inputs ?? UNSTAMPED).clone()
+    let why: Option<str> = .None
+    let kept: Vec<KeptTable> = []
+    let phase_lines: Vec<str> = []
+    let kernel: Option<RunPeaks> = .None
+    let reused: Option<Vec<NamedText>> = .None
+    let tail = "reused=true"
+    match move looked {
+        .Hit { tables, heads } => {
+            let ReusableTables { digests, files, found } = tables
+            for one in move heads {
+                let place = kept.len()
+                let HeadLine { head, line } = one
+                kept.push(kept_table(request.tables[place], digests[place], .None, move line, true))
+                routes.push(WindowRoute.restamped(request.tables[place], directory, move head, found) catch { PartsError { message, .. } => fail run_failure(message) })
+            }
+            reused = .Some(move files)
+        },
+        .Miss { why: reason } => {
+            why = reason
+            raise_descriptor_limit()
+            if request.inputs.is_some() { routes = plan_windows(run, watch)? }
+            watch.check()?
+            began = std.sys.Clock.now()
+            let ran = run_miss(run, stamp, mut routes, watch)?
+            let TablesRan { answers, taken, timings, resident, footprint } = ran
+            for payload in move taken {
+                let place = kept.len()
+                let Taken { head, .. } = payload
+                kept.push(kept_table(request.tables[place], answers[place].digest, .Some(answers[place].windows_bytes), move head, false))
+            }
+            phase_lines = timings
+            if run.lines.timings && !phase_lines.is_empty() { run.lines.write(watch, std.text.join(phase_lines, "\n"))? }
+            let peaks = RunPeaks { resident: .Some(resident), footprint }
+            kernel = .Some(peaks)
+            tail = peaks.tokens()
+            if request.record is .Some(record) { tail = "${record.tokens()} $tail" }
+        },
+    }
+    phase_lines.push(run.lines.timing(watch, "kernel_build_tables", std.sys.Clock.now() - began, tail)?)
+    check_all_tables(run, stamp, keeps, mut kept)?
+    let checked: Vec<NamedText> = []
+    for table in kept { for file in table.files { checked.push(file.clone()) } }
+    for done in 0..kept.len() { run.lines.progress(watch, done + 1, kept.len(), "configurations")? }
+    if keeps {
+        let tables: Vec<GateTable> = []
+        for table in mut kept {
+            let gates = std.mem.replace(mut table.gates, .None)
+            if move gates is .Some(held) { tables.push(move held) }
+        }
+        let heard = on_checked(CheckedTables { tables, lines: phase_lines.clone(), kernel })
+        if heard is .Err(failure) { fail failure }
+    }
+    let configs: Vec<BuiltConfig> = []
+    if routes.is_empty() {
+        watch.proceed(run.decides)?
+        for table in kept { configs.push(BuiltConfig { config: table.config.clone(), digest: table.digest.clone(), route: .None, reason: .None, wrote: .None, windows_bytes: table.windows_bytes }) }
+    } else {
+        configs = commit_all(run, watch, mut routes, stamp, mut kept, on_committed)?
+    }
+    let pending: Option<PendingRecord> = .None
+    if request.reuse is .Some(reuse) {
+        let heads: Vec<CommittedTable> = []
+        for place in 0..routes.len() { if routes[place].committed is .Some(head) { heads.push(CommittedTable { config: configs[place].config.clone(), digest: configs[place].digest.clone(), head: head.clone() }) } }
+        let recorded = try pending_record(directory, reuse.lines, heads, checked, reused)
+        match move recorded {
+            .Ok(record) => pending = .Some(record),
+            .Err(error) => run.lines.warn(watch, "run_build: the table build has no record to settle, so the next one runs the crate: ${error.message}")?,
+        }
+    }
+    BuiltTables { reused: reused.is_some(), why, configs, lines: phase_lines, kernel, pending }
+}
+
+/// Makes the directory where it is not there, and deletes the record and then the stale table files.
+priv fn clear_directory(request: TableRequest) needs { std.sys.Fs, ams_sweep.Posix } fails { BuildError } {
+    let directory = request.directory
+    ams_sweep.make_directories(directory) catch { std.os.Errno { code } => fail build_failure("$directory: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+    retract_reuse(directory)?
+    for stale in stale_table_files(directory, request.kept())? { remove_table_file(stale)? }
+}
+
+/// Runs the kernel for a build that reuses nothing. Every configuration's head file is deleted just before the kernel starts: it puts each settlement and join table in place as it finishes it, so from then until a configuration's commit the tables on disk are no build's, and a head without the head file it records reads as missing tables. The head and its parts stay, for the build's own segment and for the next one's.
+priv fn run_miss(run: TableRun, stamp: str, mut routes: Vec<WindowRoute>, watch: RunWatch) -> TablesRan needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let request = run.request
+    let withdrawn: Vec<str> = []
+    for config in request.tables { withdrawn.push(windows_head_file(request.directory, config)) }
+    let binary: Option<str> = .None
+    if request.reuse is .Some(reuse) { binary = .Some(named_text(reuse.lines, "binary")) }
+    let call = TablesCall {
+        kernel: request.kernel.clone(), relink_lock: request.relink_lock.clone(), binary, spec: run.spec.clone(), directory: request.directory.clone(), configs: request.tables.clone(), inputs: stamp.clone(),
+        threads: request.threads, scratch_beside_default: request.scratch_beside_default, modes: request.modes.clone(), limits: request.limits, withdrawn,
+    }
+    run_tables_kernel(call, mut routes, run.counts, watch)?
+}
+
+/// Commits every route's head, in order, a stop looked for before each. A pass that reuses its tables stages every re-stamped head file first, all at once, since packing one is most of its commit.
+priv fn commit_all(run: TableRun, watch: RunWatch, mut routes: Vec<WindowRoute>, stamp: str, mut kept: Vec<KeptTable>, on_committed: (str, Head) -> () from { on_committed }) -> Vec<BuiltConfig> needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix } fails { RunFailure } {
+    let began = std.sys.Clock.now()
+    let staged = stage_all(mut routes, mut kept)?
+    let total = routes.len()
+    let configs: Vec<BuiltConfig> = []
+    for place in 0..total {
+        watch.proceed(run.decides && place + 1 == total)?
+        let started = std.sys.Clock.now()
+        let packed = try pack_config(mut routes[place], stamp, kept[place].digest, run.counts)
+        let config = routes[place].config.clone()
+        match move packed {
+            .Ok(done) => {
+                let (head, _) = done
+                on_committed(config, head)
+                let (wrote, note) = commit_note(routes[place], head)
+                let _ = run.lines.timing(watch, "pack_windows[$config]", staged[place] + (std.sys.Clock.now() - started), note)?
+                run.lines.progress(watch, place + 1, total, "packed configurations")?
+                let reason: Option<str> = .None
+                if routes[place].reason is .Some(why) { reason = .Some(why.name()) }
+                configs.push(BuiltConfig { config, digest: kept[place].digest.clone(), route: .Some(routes[place].kind.name()), reason, wrote: .Some(wrote), windows_bytes: kept[place].windows_bytes })
+            },
+            .Err(error) => {
+                if routes[place].state == .Committed { fail run_failure("$config's new windows head is in place, and then: ${error.message}") }
+                fail run_failure(error.message)
+            },
+        }
+    }
+    let _ = run.lines.timing(watch, "pack_windows_total", std.sys.Clock.now() - began, "")?
+    configs
+}
+
+/// One route on its way through [`stage_all`].
+priv struct StagingJob {
+    route: WindowRoute,
+    line: str,
+    took: u64,
+    refusal: Option<str>,
+}
+
+/// Stages the head file of every route that has none, all at once, and answers how long each took, or fails as the first of them in their order does. Every head line is given up as its file is staged.
+priv fn stage_all(mut routes: Vec<WindowRoute>, mut kept: Vec<KeptTable>) -> Vec<u64> needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix } fails { RunFailure } {
+    let jobs: Vec<StagingJob> = []
+    let given = std.mem.replace(mut routes, [])
+    for route in move given {
+        let line = std.mem.take(mut kept[jobs.len()].text)
+        jobs.push(StagingJob { route: move route, line, took: 0, refusal: .None })
+    }
+    std.tasks.par_for_chunks_mut(mut jobs, 1) { _, mut one =>
+        let began = std.sys.Clock.now()
+        if one[0].route.state == .Planned {
+            let staged = try stage_restamp(mut one[0].route, std.bytes.of_str(one[0].line))
+            if staged is .Err(error) { one[0].refusal = .Some(error.message.clone()) }
+        }
+        one[0].line = ""
+        one[0].took = std.sys.Clock.now() - began
+    }
+    let spans: Vec<u64> = []
+    let refused: Option<str> = .None
+    for job in move jobs {
+        let StagingJob { route, took, refusal, .. } = job
+        routes.push(move route)
+        spans.push(took)
+        if refused.is_none() { refused = refusal }
+    }
+    if refused is .Some(message) { fail run_failure(message) }
+    spans
+}
+
+/// What the pass wrote, and the tail of its `[t] pack_windows[<config>]` line.
+priv fn commit_note(route: WindowRoute, head: Head) -> (str, str) {
+    let wrote = if route.kind == .Segment && route.part.is_none() { "head" } else { route.kind.name() }
+    let note = "wrote=$wrote"
+    if route.reason is .Some(reason) { note.push(" reason=${reason.name()}") }
+    if route.forced { note.push(" overrun=true") }
+    if route.part is .Some(part) { note.push(" rows_written=${part.rows} rows_bytes=${part.rows_bytes} packed_bytes=${part.size}") }
+    let bytes: u64 = 0
+    let stamps = try ams_kernel.parse_json(head.stamps)
+    if stamps is .Ok(doc) && doc.field(doc.root, WINDOWS_HEAD_FILE_STAMP) is .Some(node) { bytes = json_count_at(doc, node, "size") ?? 0 }
+    note.push(" head_file_bytes=$bytes segments=${head.segments.len()}")
+    (wrote, note)
+}

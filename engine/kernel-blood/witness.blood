@@ -49,14 +49,12 @@ priv fn certificate_tokens(index: Index, tokens: [str]) -> Vec<Token> fails { Wa
     raw
 }
 
-/// The walk of one configuration certificates are settled under, with each of its labels as the table's own, spelled as the table's configuration writes it. `LABEL_UNSEEN` marks one not asked for.
+/// The walk of one configuration certificates are settled under, with each of its labels as the table's own, spelled as the table's configuration writes it. None marks one not asked for.
 priv struct SourceWalk {
     source: u64,
     walk: Walk,
-    spelled: Vec<u32>,
+    spelled: Vec<Option<u32>>,
 }
-
-priv const LABEL_UNSEEN: u32 = 0xFFFF_FFFF
 
 /// Checks that every rule of the table of the configuration at `receiver` fires on its certificate. `configs` are the configurations a guard certificate may name. When the certificates are not one a rule, that is the one failure.
 pub fn check_witnesses(index: Index, configs: Vec<Configuration>, spellings: Spellings, receiver: u64, modes: Modes, table: RuleTable, certificates: Vec<Vec<str>>) -> WitnessReport {
@@ -126,18 +124,19 @@ priv fn failure_text(index: Index, config: str, table: RuleTable, position: u64,
     "$config rule $position (${spoken_in_place(index, rule_repr(table.labels, table.rules[position]))}): ${spoken(index, why)}"
 }
 
-/// The six labels of a window as ids of the table's pool, `NO_LABEL` for one the table never names.
-priv fn SourceWalk.table_labels(mut s: SourceWalk, index: Index, table: RuleTable, spellings: Spellings, receiver: u64, key: u64) -> [u16; 6] {
+/// The six labels of a window as ids of the table's pool, [`NO_RULE_LABEL`] for one the table never names.
+priv fn SourceWalk.table_labels(mut s: SourceWalk, index: Index, table: RuleTable, spellings: Spellings, receiver: u64, key: u64) -> [u32; 6] {
     let labels = s.walk.window_labels(index, key)
+    let out: [u32; 6] = [0; 6]
     for at in 0..6 {
         let own = labels[at].to_u64()
-        while s.spelled.len() <= own { s.spelled.push(LABEL_UNSEEN) }
-        if s.spelled[own] == LABEL_UNSEEN {
+        while s.spelled.len() <= own { s.spelled.push(.None) }
+        if s.spelled[own].is_none() {
             let text = s.walk.labels.text(labels[at]).to_owned()
             if s.source != receiver { text = spellings.translate(s.source, receiver, text) }
-            s.spelled[own] = (table.labels.find(text) ?? NO_LABEL).to_u32()
+            s.spelled[own] = .Some(table.labels.find_rule(text))
         }
-        labels[at] = s.spelled[own].to_u16()
+        out[at] = s.spelled[own] ?? NO_RULE_LABEL
     }
-    labels
+    out
 }

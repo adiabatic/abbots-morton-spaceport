@@ -3,6 +3,7 @@ Package {
     version: "0.1.0"
     entry: "ams_spec.main"
     deps: [
+        Dep { name: "ams_kernel", source: .Path { path: "../kernel-blood" } }
         Dep { name: "regex", source: .Blood }
     ]
 }

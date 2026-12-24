@@ -467,8 +467,7 @@ pub fn Carried.say_what_they_showed(mut carried: Carried, store: VerdictStore, c
 /// The names of the shards that a manifest's classes list, in order, passing over what is no name.
 priv fn shards_of(manifest: JsonDoc) -> Vec<str> {
     let names: Vec<str> = []
-    let classes = manifest.get(0, "classes") ?? 0
-    if !manifest.is_list(classes) { return names }
+    let .Some(classes) = manifest.list_under(0, "classes") else { return names }
     let end = manifest.after(classes)
     let class = manifest.first(classes)
     while class < end {

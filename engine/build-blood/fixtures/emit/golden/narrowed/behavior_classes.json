@@ -1,0 +1,28 @@
+{
+  "format": "ams-behavior-classes/1",
+  "classes": [
+    "formation:2",
+    "guard-form:2-slot",
+    "guard-form:fallback",
+    "guard-form:zwnj",
+    "guard-ignore:1-slot",
+    "guard-ignore:2-slot",
+    "marker-rename:ss03",
+    "marker-rename:ss04",
+    "namer-dot",
+    "namer-dot:midword-backtrack",
+    "namer-dot:zwnj-in-backtrack",
+    "settle:bk0-la0",
+    "settle:bk0-la1",
+    "settle:bk0-la2",
+    "settle:bk0-la3",
+    "settle:bk1-la0",
+    "settle:bk1-la1",
+    "settle:bk1-la2",
+    "settle:bk1-la3",
+    "settle:cross-subtable",
+    "settle:locked-input",
+    "settle:zwnj-in-lookahead",
+    "ss10-input"
+  ]
+}

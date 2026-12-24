@@ -1,0 +1,46 @@
+{
+  "pass 00: windows-default.head.json.gz": {
+    "size": 129,
+    "sha256": "bfefa57d2dc613cc8ba8fe263e552a6a754e46d62b754c5971d78be03294cfc0"
+  },
+  "pass 00: windows-default.tsv.gz.0.base": {
+    "size": 276,
+    "sha256": "03ec077c3d8908f4f6e08eb14e7f03e2d17f8c646584aafa3629945d843aad95"
+  },
+  "pass 00: windows-ss03.head.json.gz": {
+    "size": 127,
+    "sha256": "b2c540f25d385d6c8862db560b64d429c21148c1b7369dcd35678ce800561a51"
+  },
+  "pass 00: windows-ss03.tsv.gz.0.base": {
+    "size": 274,
+    "sha256": "85db2fda30336213db840602680b90ec5f30ce57260814a715c68ab369722c65"
+  },
+  "pass 01: windows-default.head.json.gz": {
+    "size": 129,
+    "sha256": "9b45279de5b34180c0db003354e76cf87a77494c6eeb1bacc7edbf8be5b88cdd"
+  },
+  "pass 01: windows-default.tsv.gz.0.1.delta": {
+    "size": 184,
+    "sha256": "157a22db4cf31aad1931c5355fc9ea911b29349e9913d462505243c91b1ec897"
+  },
+  "pass 01: windows-ss03.head.json.gz": {
+    "size": 127,
+    "sha256": "90439ea795f3f9d8b90ac34d6c5457a8e711f7f160eebf107f327d7037d375da"
+  },
+  "pass 01: windows-ss03.tsv.gz.0.1.delta": {
+    "size": 182,
+    "sha256": "2d30b5e88b41ebbaea3fcf82244a801bc9050417b8abc95bf3640ebd67a8207d"
+  },
+  "pass 02: windows-default.head.json.gz": {
+    "size": 129,
+    "sha256": "37deef915ad4044907510968a746fbe62eb686d41f8da67d3f9683baa056e36d"
+  },
+  "pass 02: windows-default.tsv.gz.0.2.delta": {
+    "size": 178,
+    "sha256": "6e27489979c4bff7f275ae92e09d602aaed50cc75c39d9728d8e01e6e7d78ae7"
+  },
+  "pass 02: windows-ss03.head.json.gz": {
+    "size": 126,
+    "sha256": "faa71cbd6fe6238bd94643e96cba199a0eeb1b1f307add508cfd8382df74d6d4"
+  }
+}

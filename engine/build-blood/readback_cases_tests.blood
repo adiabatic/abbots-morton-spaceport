@@ -1,0 +1,165 @@
+// The tests of whole read-backs. Each folder under `fixtures/readback/` but for its list of cases holds a request that passes, the files it names, the report Rust's read-back gives of it (`summary.json`) and the rest of that answer (`rest.json`). `fixtures/readback/cases.json` holds what differs from one of them, one thing wrong in each, and what Rust's read-back says of it.
+namespace ams_build
+
+priv const CASES: str = "fixtures/readback"
+
+/// The value of a hexadecimal digit.
+priv fn case_digit(byte: u8) -> u8 { if byte <= '9' { byte - '0' } else { byte - 'a' + 10 } }
+
+/// The bytes a text of an edit stands for: a font's are written in hexadecimal.
+priv fn case_bytes(text: str, font: bool) -> Vec<u8> {
+    if !font { return std.bytes.of_str(text) }
+    let out: Vec<u8> = Vec.with_capacity(text.len() / 2)
+    for at in 0..text.len() / 2 { out.push(case_digit(text.byte(2 * at)) << 4 | case_digit(text.byte(2 * at + 1))) }
+    out
+}
+
+/// A file with its edits made, each the place in the unedited file, what is there and what takes its place, in the order of the places.
+priv fn case_edited(whole: [u8], doc: ams_kernel.Json, edits: Option<u32>, font: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let from: u64 = 0
+    if edits is .Some(list) {
+        for at in 0..doc.len(list) {
+            let edit = doc.item(list, at)
+            let place = std.num.parse_u64(doc.text(doc.item(edit, 0))) ?? 0
+            let old = case_bytes(doc.text(doc.item(edit, 1)), font)
+            assert whole[place..place + old.len()] == old[..]
+            out.push_bytes(whole[from..place])
+            out.push_bytes(case_bytes(doc.text(doc.item(edit, 2)), font))
+            from = place + old.len()
+        }
+    }
+    out.push_bytes(whole[from..whole.len()])
+    out
+}
+
+/// A folder's files by their names.
+priv fn case_folder(base: str) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<(str, Vec<u8>)> = []
+    let folder = package_file("$CASES/$base")
+    for entry in std.sys.Fs.list(folder)? { out.push((entry.name.clone(), std.sys.Fs.read("$folder/${entry.name}")?)) }
+    out
+}
+
+/// What a verdict tells the build besides its report.
+priv fn case_verdict(verdict: Verdict) -> str {
+    let out = "pass ${verdict.pass}, ${verdict.divergence_count} divergences, of the intent ${verdict.intent_diverged}"
+    for held in verdict.figures { out.push(" ${held.0}=${held.1}") }
+    out
+}
+
+/// The same as [`case_verdict`], from a report's text.
+priv fn case_report(summary: str) -> str fails { ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(summary)?
+    let checked = doc.field(doc.root, "checked") ?? 0
+    let meant = doc.field(checked, "intent_divergences")
+    let of_intent = if meant is .Some(node) { doc.text(node) != "0" } else { false }
+    let out = "pass ${doc.kind(doc.field(doc.root, "pass") ?? 0) == .True}, ${doc.text(doc.field(doc.root, "divergence_count") ?? 0)} divergences, of the intent $of_intent"
+    let budget = doc.field(checked, "gsub_budget")
+    let formats = doc.field(checked, "settle_subtable_formats")
+    for (key, holder) in [("settle_format2", formats), ("settle_format3", formats), ("subtable_offset_headroom", budget), ("lookups", budget), ("settle_rules", if formats.is_some() { .Some(checked) } else { .None }), ("largest_group_rule_bytes", if formats.is_some() { budget } else { .None })] {
+        if holder is .Some(node) { out.push(" ${if key == "lookups" { "gsub_lookups" } else { key }}=${doc.text(doc.field(node, key.replace("settle_format", "format")) ?? 0)}") }
+    }
+    out
+}
+
+/// The answer to a folder's request with a case's edits, or the refusal; and the one that is expected.
+priv fn case_told(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32) -> (str, str) fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let edits = doc.field(case, "files")
+    let request = ""
+    let summary = ""
+    let rest = ""
+    provide { std.sys.MemFs } {
+        for (name, bytes) in files {
+            let changed: Option<u32> = if edits is .Some(held) { doc.field(held, name) } else { .None }
+            if name == "summary.json" { summary = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "summary"), false))? } else if name == "rest.json" { rest = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "rest"), false))? } else if name == "request.json" { request = std.text.from_utf8(case_edited(bytes, doc, changed, false))? } else { std.sys.Fs.write(name, case_edited(bytes, doc, changed, name.ends_with(".otf")))? }
+        }
+        let refusal = "refused: ${doc.text(doc.field(case, "refused") ?? 0)}"
+        let answer = answered_request(request) catch { BuildError { message } => { return ("refused: $message", refusal) } }
+        if doc.field(case, "refused").is_some() { return (answer_text(answer), refusal) }
+        let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+        pen.text(summary)
+        ("${answer_text(answer)}${case_verdict(answer.verdict)}", "{\"format\":\"ams-readback/2\",\"summary\":${pen.take()}$rest${case_report(summary)?}")
+    }
+}
+
+/// The names of a group's cases that are not told as Rust tells them.
+priv fn cases_told_apart(group: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(std.sys.Fs.read_text(package_file("$CASES/cases.json"))?)?
+    let folders: Map<str, Vec<(str, Vec<u8>)>> = Map.new()
+    let apart = ""
+    let run: u64 = 0
+    if doc.field(doc.root, group) is .Some(cases) {
+        for at in 0..doc.len(cases) {
+            let case = doc.item(cases, at)
+            let base = doc.text(doc.field(case, "base") ?? 0)
+            if !folders.contains(base) { folders.insert(base.to_owned(), case_folder(base)?) }
+            if folders.get_view(base) is .Some(files) {
+                let (told, expected) = case_told(files.view_of(), doc, case)?
+                if told != expected { apart.push("${doc.text(doc.field(case, "name") ?? 0)}: $told\n") }
+                run += 1
+            }
+        }
+    }
+    if run == 0 { "no case ran" } else { apart }
+}
+
+test "a request that passes is answered as Rust answers it" {
+    provide { std.sys.Host } { assert cases_told_apart("whole")? == "" }
+}
+
+test "a request with one thing wrong is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("request")? == "" }
+}
+
+test "a plan of another shape is refused as Rust refuses it" {
+    provide { std.sys.Host } { assert cases_told_apart("plan")? == "" }
+}
+
+test "glyph files with one thing wrong are refused as Rust refuses them" {
+    provide { std.sys.Host } { assert cases_told_apart("sources")? == "" }
+}
+
+test "a font that does not read is refused as Rust refuses it" {
+    provide { std.sys.Host } { assert cases_told_apart("font")? == "" }
+}
+
+test "a font whose features or lookups are listed otherwise is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("lists")? == "" }
+}
+
+test "a font with one substitution changed is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("substitutions")? == "" }
+}
+
+test "a font with one settlement rule changed is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("settlement")? == "" }
+}
+
+test "a font with one cursive anchor or kern rule changed is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("positions")? == "" }
+}
+
+test "a font whose other lookups touch a rune is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("foreign")? == "" }
+}
+
+test "a font that kerns or marks Latin letters otherwise is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("latin")? == "" }
+}
+
+test "a font whose other tables differ from the intent is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("tables")? == "" }
+}
+
+test "a font with another outline is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("ink")? == "" }
+}
+
+test "a Bold that differs from Regular is told as Rust tells it" {
+    provide { std.sys.Host } { assert cases_told_apart("bold")? == "" }
+}
+
+test "a change that no check minds passes as it does in Rust" {
+    provide { std.sys.Host } { assert cases_told_apart("passes")? == "" }
+}

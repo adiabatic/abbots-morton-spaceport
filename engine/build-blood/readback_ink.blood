@@ -1,0 +1,221 @@
+// The ink the build intends for each glyph, computed from the bitmaps of the records apart from the compile, and the font's outlines and left side bearings held to it.
+//
+// A pixel is a square of the pixel size. A bitmap stands with its bottom row at the record's `y_offset`. A composite draws its base's bitmap and an accent above and below it: the canvas is as wide as the widest part, each part is centered on it with an odd pixel to the right, a top accent's bottom and a bottom accent's top sit on the base's anchor, and the anchor's place across and the adjustments of the combining mark that shares the accent's bitmap move it. The ink is centered in the advance the glyph has before Quikscript glyphs are set closer, or on the origin in a glyph of no advance. `space` draws nothing, and `.notdef` is a box of its own.
+//
+// Both sides are compared as the bands of `readback_bold.blood`, so an outline is held to its ink whatever contours draw it.
+namespace ams_build
+
+/// The name of the glyph that every font holds beside its records.
+pub const MISSING_GLYPH: str = ".notdef"
+
+/// A glyph's ink in font units, and its left side bearing.
+pub struct ReadDrawing {
+    pub name: str,
+    pub bands: InkBands,
+    pub bearing: i64,
+}
+
+/// The bounds of the ink, or None for a glyph with none.
+pub fn ReadDrawing.bounds(d: ReadDrawing) -> Option<InkBounds> {
+    if d.bands.bands.is_empty() { return .None }
+    let left = std.i64.MAX
+    let right = std.i64.MIN
+    for band in d.bands.bands {
+        let filled = band.filled.of(d.bands.runs)
+        left = std.num.min(left, filled[0].0)
+        right = std.num.max(right, filled[filled.len() - 1].1)
+    }
+    .Some(InkBounds { left, bottom: d.bands.bands[0].bottom, right, top: d.bands.bands[d.bands.bands.len() - 1].top })
+}
+
+/// Half of a number, rounded down.
+@inline
+pub fn half_down(value: i64) -> i64 { (value - (value & 1)) / 2 }
+
+/// Inked pixels of a drawing: the row counted up from the baseline, and the columns from the canvas's left edge.
+@derive(Copy)
+priv struct PlacedRun {
+    row: i64,
+    first: i64,
+    end: i64,
+}
+
+/// A drawing in pixels.
+priv struct PixelDrawing {
+    rows: i64,
+    width: i64,
+    ink: Vec<PlacedRun>,
+}
+
+/// Adds a record's bitmap with its bottom row at `bottom` and its left edge at `left`.
+priv fn PixelDrawing.place(mut d: PixelDrawing, record: SourceRecord, bottom: i64, left: i64) {
+    let .Some(bitmap) = record.bitmap else { return }
+    for run in bitmap.ink {
+        d.ink.push(PlacedRun { row: bottom.saturating_add(bitmap.rows - 1 - run.row), first: left.saturating_add(run.first), end: left.saturating_add(run.end) })
+    }
+}
+
+/// A record's own bitmap, its bottom row at its `y_offset`.
+priv fn own_drawing(record: SourceRecord) -> PixelDrawing {
+    let out = PixelDrawing { rows: record.rows(), width: record.width(), ink: [] }
+    out.place(record, record.y_offset ?? 0, 0)
+    out
+}
+
+/// A composite's drawing, or None for one the compile refuses.
+priv fn composite_drawing(held: SeniorGlyphs, record: u32, across: Map<u64, u32>, up: Map<u64, u32>) -> Option<PixelDrawing> {
+    let .Some(stated) = held.records[record].base.clone() else { return .None }
+    let named = held.base_name(stated)
+    let .Some(base) = held.part(named) else { return .None }
+    let below = held.glyphs[base].record
+    let out = own_drawing(held.records[below])
+    let bottom = held.records[below].y_offset ?? 0
+    for on_top in [true, false] {
+        let .Some(part) = if on_top { held.records[record].top.clone() } else { held.records[record].bottom.clone() } else { continue }
+        let .Some(accent) = held.part(part) else { return .None }
+        let drawn = held.glyphs[accent].record
+        let rows = held.records[drawn].rows()
+        let width = held.records[drawn].width()
+        let .Some(anchor) = if on_top { held.records[below].top_mark_y } else { held.records[below].bottom_mark_y } else { return .None }
+        let raised = anchor.saturating_add(held.adjusted(up, accent, named, false))
+        let foot = if on_top { raised } else { raised.saturating_sub(rows) }
+        let top = std.num.max(bottom.saturating_add(out.rows), foot.saturating_add(rows))
+        bottom = std.num.min(bottom, foot)
+        let canvas = std.num.max(out.width, width)
+        let shift = half_down(canvas - out.width)
+        for at in 0..out.ink.len() {
+            let run = out.ink[at]
+            out.ink[at] = PlacedRun { row: run.row, first: run.first.saturating_add(shift), end: run.end.saturating_add(shift) }
+        }
+        let aside = (if on_top { held.records[below].top_mark_x } else { held.records[below].bottom_mark_x }) ?? 0
+        let left = half_down(canvas - width).saturating_add(aside).saturating_add(held.adjusted(across, accent, named, true))
+        out.place(held.records[drawn], foot, left)
+        out.rows = top.saturating_sub(bottom)
+        out.width = canvas
+    }
+    .Some(out)
+}
+
+/// Pixels as bands in font units, the canvas's left edge `left` units right of the origin.
+priv fn pixel_bands(mut ink: Vec<PlacedRun>, pixel: i64, left: i64) -> InkBands {
+    ink.sort_by() { a, b => if a.row != b.row { a.row.cmp(b.row) } else if a.first != b.first { a.first.cmp(b.first) } else { a.end.cmp(b.end) } }
+    let out = InkBands.new()
+    for run in ink {
+        let bottom = run.row.saturating_mul(pixel)
+        let top = run.row.saturating_add(1).saturating_mul(pixel)
+        let from = left.saturating_add(run.first.saturating_mul(pixel))
+        let to = left.saturating_add(run.end.saturating_mul(pixel))
+        let count = out.bands.len()
+        if count > 0 { if out.bands[count - 1].bottom == bottom {
+            let last = out.runs[out.runs.len() - 1]
+            if from <= last.1 { out.runs[out.runs.len() - 1] = (last.0, std.num.max(last.1, to)) } else { out.runs.push((from, to)) }
+            out.bands[count - 1].filled.to = list_place(out.runs.len())
+            continue
+        } }
+        let at = list_place(out.runs.len())
+        out.runs.push((from, to))
+        out.bands.push(InkBand { bottom, top, filled: OtfRun { from: at, to: at + 1 } })
+    }
+    coalesced(out)
+}
+
+/// The ink of every glyph the build draws, `.notdef` first and then in the records' order.
+pub fn ink_drawings(held: SeniorGlyphs) -> Vec<ReadDrawing> {
+    let pixel = held.pixel
+    let across = held.adjusting_marks(true)
+    let up = held.adjusting_marks(false)
+    let square: Vec<PlacedRun> = []
+    for row in 0..5 { square.push(PlacedRun { row: row.to_i64(), first: 1, end: 5 }) }
+    let out: Vec<ReadDrawing> = [ReadDrawing { name: MISSING_GLYPH, bands: pixel_bands(mut square, pixel, 0), bearing: pixel }]
+    for glyph in held.glyphs {
+        let .Some(advance) = glyph.advance else { continue }
+        let record = held.records[glyph.record]
+        let drawn = PixelDrawing { rows: 0, width: 0, ink: [] }
+        if glyph.name != "space" {
+            if record.rows() == 0 && record.base.is_some() {
+                let .Some(composed) = composite_drawing(held, glyph.record, across, up) else { continue }
+                drawn = composed
+            } else {
+                drawn = own_drawing(record)
+            }
+        }
+        if drawn.rows <= 0 {
+            out.push(ReadDrawing { name: glyph.name.clone(), bands: InkBands.new(), bearing: 0 })
+            continue
+        }
+        let width = drawn.width.saturating_mul(pixel)
+        let given = match record.advance {
+            .Absent => false,
+            _ => true,
+        }
+        let left = if advance == 0 { -half_down(width) } else if given { half_down(advance - width) } else { pixel }
+        let edge: Option<i64> = .None
+        for run in drawn.ink { edge = .Some(std.num.min(edge ?? run.first, run.first)) }
+        let bearing = if advance == 0 { 0 } else { left.saturating_add((edge ?? 0).saturating_mul(pixel)) }
+        out.push(ReadDrawing { name: glyph.name.clone(), bands: pixel_bands(mut drawn.ink, pixel, left), bearing })
+    }
+    out
+}
+
+/// The runs that a drawing fills above a height.
+priv fn filled_above(held: InkBands, y: i64) -> [(i64, i64)] from { held } {
+    for band in held.bands { if band.bottom <= y && y < band.top { return band.filled.of(held.runs) } }
+    held.runs[0..0]
+}
+
+/// The lowest height above which two drawings fill different runs.
+priv fn ink_parting(one: InkBands, other: InkBands) -> Option<i64> {
+    let edges: Vec<i64> = []
+    for band in one.bands {
+        edges.push(band.bottom)
+        edges.push(band.top)
+    }
+    for band in other.bands {
+        edges.push(band.bottom)
+        edges.push(band.top)
+    }
+    edges.sort()
+    for y in edges { if filled_above(one, y) != filled_above(other, y) { return .Some(y) } }
+    .None
+}
+
+priv fn filled_text(runs: [(i64, i64)]) -> str {
+    if runs.is_empty() { return "nothing" }
+    let out = "x "
+    for at in 0..runs.len() {
+        if at > 0 { out.push(" and ") }
+        out.push("${runs[at].0} to ${runs[at].1}")
+    }
+    out
+}
+
+/// Every glyph that the build draws and the font holds draws the ink the build intends. Answers how many glyphs were compared.
+pub fn check_ink(mut ctx: ReadCtx, font: ReadFont, drawings: [ReadDrawing]) -> u64 fails { BuildError } {
+    let compared: u64 = 0
+    let ops: Vec<CffOp> = []
+    for drawing in drawings {
+        let .Some(glyph) = ctx.glyphs.in_font(drawing.name) else { continue }
+        compared += 1
+        font.cff.draw(font.file.data, drawing.name, glyph.to_u64(), mut ops)?
+        let drawn = ink_bands(drawing.name, ops) catch {
+            BuildError { message } => {
+                ctx.diverge("ink: $message")
+                continue
+            },
+        }
+        let have = coalesced(drawn)
+        if same_bands(have, drawing.bands) { continue }
+        if ink_parting(have, drawing.bands) is .Some(y) { ctx.diverge("ink: ${drawing.name} fills ${filled_text(filled_above(have, y))} above y $y, where its bitmap fills ${filled_text(filled_above(drawing.bands, y))}") }
+    }
+    compared
+}
+
+/// Every glyph that the build draws and the font holds has the left side bearing the build intends in the `hmtx` of a style. Bold's pixels grow to the right alone, so its bearings are Regular's.
+pub fn check_bearings(mut ctx: ReadCtx, style: str, bearings: [i16], drawings: [ReadDrawing]) {
+    for drawing in drawings {
+        let .Some(glyph) = ctx.glyphs.in_font(drawing.name) else { continue }
+        if glyph.to_u64() >= bearings.len() { continue }
+        let bearing = bearings[glyph].to_i64()
+        if bearing != drawing.bearing { ctx.diverge("ink: ${drawing.name} has the left side bearing $bearing in $style's hmtx, where the build intends ${drawing.bearing}") }
+    }
+}

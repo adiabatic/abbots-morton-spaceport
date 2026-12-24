@@ -83,6 +83,13 @@ test "a report is a counter line and one line for each configuration" {
     assert later[3].starts_with("deep sweep[ss03]: 300/20,000 texts, 1 of 2 units running, running for 5.0s,") && later[3].ends_with("holding 0.50 GB")
 }
 
+test "a configuration of one unit is told without a count of units" {
+    let progress = SweepProgress.new([PricedUnit { config: 0, texts: 1000, kind: .Settlement }], ["default"], 1)
+    progress.observe(0, 200, 10.0, 0.0)
+    let lines = progress.report(10.0, 1790000000.0, [.None], .None) { epoch => utc_text(epoch) }
+    assert lines[1].starts_with("deep sweep[default]: 200/1,000 texts, running for 10.0s, 20 texts/s since it started,")
+}
+
 test "counts have commas and durations round half to even" {
     assert grouped_count(0) == "0" && grouped_count(999) == "999" && grouped_count(1000) == "1,000" && grouped_count(12345678) == "12,345,678"
     let told: Vec<str> = []

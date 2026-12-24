@@ -1,0 +1,313 @@
+// Which cells a stance offers, and the plan a cell is drawn by.
+//
+// A stance's rows on a side are its declared rows and then, in its unlocks' order, a row for each height that an unlock of an active feature names and the side does not have yet. Such a row's anchor is placed by convention on the base drawing's ink at that height: on the leftmost ink for an entry, one past the rightmost for an exit. A base drawing with no ink there is an error.
+//
+// A stance offers each entry height of a selectable row, and no entry, against each exit height, and no exit, less a missing side that its surface requires. A cell with both sides is offered when an unlock of an active feature grants the pair, or else when the pairings' closed list, where there is one, has the pair and their forbidden list does not.
+//
+// A plan ([`resolve_cell`]) is resolved with every registered feature active. The first `cells:` row whose two states match the cell names its drawing. Without one, the drawing is the one the entry row's `joined:` names, or, for a cell that exits or carries an `ex-bind-` adjustment, the one that another exit row's `unjoined:` names. Two different such drawings are an error, and where there is none the base drawing serves.
+namespace ams_build
+
+/// Ink on a side's own row: its columns, and whether they are inked when the side joins or when it does not.
+@derive(Eq)
+pub struct StubPlan {
+    pub cols: Vec<i64>,
+    pub joined: bool,
+}
+
+/// One entry or exit row, declared or added by an unlock.
+@derive(Eq)
+pub struct SideRow {
+    pub height: ams_kernel.Sym,
+    pub x: i64,
+    pub joined: Option<ams_kernel.Sym>,
+    pub joined_x: Option<i64>,
+    pub unjoined: Option<ams_kernel.Sym>,
+    pub stub: Option<StubPlan>,
+    pub selectable: bool,
+    pub ink_y: Option<i64>,
+    pub x_off_convention: bool,
+}
+
+/// A stance's rows on its two sides, in order.
+pub struct SideRows {
+    pub entries: Vec<SideRow>,
+    pub exits: Vec<SideRow>,
+}
+
+/// How a cell is drawn: the sibling drawing, or None for the base drawing; the anchors' x, one for each side the cell has; the stubs; and what the glyph record takes over.
+@derive(Eq)
+pub struct CellPlan {
+    pub bitmap: Option<ams_kernel.Sym>,
+    pub entry_x: Option<i64>,
+    pub exit_x: Option<i64>,
+    pub entry_stub: Option<StubPlan>,
+    pub exit_stub: Option<StubPlan>,
+    /// The anchor of the stance's first entry row that is not selectable.
+    pub entry_curs_only: Option<(i64, i64)>,
+    pub exit_ink_y: Option<i64>,
+    /// The sides whose anchor is off the convention.
+    pub convention_exempt: Vec<ams_kernel.Side>,
+    /// The heights of the exits the cell declines whose ink no other drawing replaces.
+    pub safety_checks: Vec<ams_kernel.Sym>,
+}
+
+/// The plan of a base drawing with nothing bound and nothing to check.
+pub fn base_plan() -> CellPlan {
+    CellPlan { bitmap: .None, entry_x: .None, exit_x: .None, entry_stub: .None, exit_stub: .None, entry_curs_only: .None, exit_ink_y: .None, convention_exempt: [], safety_checks: [] }
+}
+
+/// The failure of a record at a file and a path in it, or at the file alone for an empty path.
+priv fn spec_failure(file: str, path: str, message: str) -> BuildError {
+    build_failure(if path.is_empty() { "$file: $message" } else { "$file at $path: $message" })
+}
+
+/// The position of the row at glyph-space `y` in a drawing of `height` rows whose bottom row is at `y_offset`, or None outside the drawing. Numbers wrap at the ends of 64 bits.
+pub fn row_index(height: u64, y: i64, y_offset: i64) -> Option<u64> {
+    let at = (height.to_i64() - 1).wrapping_sub(y.wrapping_sub(y_offset))
+    if at < 0 || at >= height.to_i64() { .None } else { .Some(at.to_u64()) }
+}
+
+/// The first and last ink columns of a drawing's row at glyph-space `y`, or None for a row with no ink or outside the drawing.
+pub fn ink_span(pool: ams_kernel.Interner, rows: [ams_kernel.Sym], y_offset: i64, y: i64) -> Option<(i64, i64)> {
+    let .Some(at) = row_index(rows.len(), y, y_offset) else { return .None }
+    let first: i64 = -1
+    let last: i64 = -1
+    let column: i64 = 0
+    for pixel in pool.resolve(rows[at]).chars() {
+        if pixel == '#' {
+            if first < 0 { first = column }
+            last = column
+        }
+        column += 1
+    }
+    if first < 0 { .None } else { .Some((first, last)) }
+}
+
+priv fn declared_row(index: ams_kernel.Index, row: ams_kernel.SurfaceRow) -> SideRow {
+    let stub: Option<StubPlan> = .None
+    if row.stub is .Some(held) { stub = .Some(StubPlan { cols: held.cols.clone(), joined: index.resolve(held.inks_when) == "joined" }) }
+    SideRow {
+        height: row.height, x: row.x, joined: row.joined, joined_x: row.joined_x, unjoined: row.unjoined, stub, selectable: row.selectable, ink_y: row.ink_y,
+        x_off_convention: row.x_off_convention,
+    }
+}
+
+/// The row at a height, or None.
+pub fn row_at(rows: [SideRow], height: Option<ams_kernel.Sym>) -> Option<view SideRow> from { rows } {
+    let .Some(wanted) = height else { return .None }
+    for at in 0..rows.len() { if rows[at].height == wanted { return .Some(rows[at]) } }
+    .None
+}
+
+priv fn has_name(names: [ams_kernel.Sym], name: ams_kernel.Sym) -> bool {
+    for held in names { if held == name { return true } }
+    false
+}
+
+/// A stance's rows with these features active.
+pub fn effective_rows(index: ams_kernel.Index, stance: ams_kernel.Stance, features: [ams_kernel.Sym]) -> SideRows fails { BuildError } {
+    let out = SideRows { entries: [], exits: [] }
+    for entry in stance.surface.entries { out.entries.push(declared_row(index, entry.1)) }
+    for exit in stance.surface.exits { out.exits.push(declared_row(index, exit.1)) }
+    for unlock in stance.surface.unlocks {
+        if !has_name(features, unlock.feature) { continue }
+        if unlock.entry is .Some(height) {
+            if row_at(out.entries, .Some(height)).is_none() { out.entries.push(unlocked_row(index, stance, unlock, .Entry, height)?) }
+        }
+        if unlock.exit is .Some(height) {
+            if row_at(out.exits, .Some(height)).is_none() { out.exits.push(unlocked_row(index, stance, unlock, .Exit, height)?) }
+        }
+    }
+    out
+}
+
+/// The row an unlock adds at a height, anchored on the base drawing.
+priv fn unlocked_row(index: ams_kernel.Index, stance: ams_kernel.Stance, unlock: ams_kernel.Unlock, side: ams_kernel.Side, height: ams_kernel.Sym) -> SideRow fails { BuildError } {
+    let file = "<unknown>"
+    let path = ""
+    if unlock.provenance is .Some(from) {
+        file = index.resolve(from.file).to_owned()
+        path = index.resolve(from.path).to_owned()
+    }
+    let .Some(y) = height_y(index, height) else { fail spec_failure(file, path, "no height ${ams_kernel.debug_str(index.resolve(height))} in the registry") }
+    let .Some(ink) = ink_span(index.spec.symbols, stance.bitmap.rows, stance.bitmap.y_offset, y) else {
+        let shown = if side == .Entry { "entry" } else { "exit" }
+        fail spec_failure(file, path, "unlock adds a $shown at '${index.resolve(height)}' but the base bitmap has no ink at y=$y, so no anchor x can be derived by convention")
+    }
+    let x = if side == .Entry { ink.0 } else { ink.1 + 1 }
+    SideRow { height, x, joined: .None, joined_x: .None, unjoined: .None, stub: .None, selectable: true, ink_y: .None, x_off_convention: false }
+}
+
+/// Whether a stance requires a side of its cells.
+priv fn needs_side(index: ams_kernel.Index, stance: ams_kernel.Stance, side: str) -> bool {
+    for held in stance.surface.require { if index.resolve(held) == side { return true } }
+    false
+}
+
+/// Whether a stance offers a cell with these sides, where `rows` are its rows with `features` active.
+pub fn offers(
+    index: ams_kernel.Index, stance: ams_kernel.Stance, rows: SideRows, features: [ams_kernel.Sym], entry: Option<ams_kernel.Sym>, exit: Option<ams_kernel.Sym>,
+) -> bool {
+    if entry is .Some(height) {
+        let selectable = false
+        for row in rows.entries { if row.height == height && row.selectable { selectable = true } }
+        if !selectable { return false }
+    } else if needs_side(index, stance, "entry") { return false }
+    if exit.is_some() {
+        if row_at(rows.exits, exit).is_none() { return false }
+    } else if needs_side(index, stance, "exit") { return false }
+    let .Some(enters) = entry else { return true }
+    let .Some(leaves) = exit else { return true }
+    let pair = ams_kernel.Pairing { entry: enters, exit: leaves }
+    for unlock in stance.surface.unlocks {
+        if unlock.pairing is .Some(granted) { if granted == pair && has_name(features, unlock.feature) { return true } }
+    }
+    let listed = true
+    if stance.surface.pairings.only is .Some(only) {
+        listed = false
+        for held in only { if held == pair { listed = true } }
+    }
+    for held in stance.surface.pairings.never { if held == pair { return false } }
+    listed
+}
+
+/// Whether the state a `cells:` row gives a side matches a cell's: `none` for no height, `<height>-unjoined` for no height where the stance has a row at that one, and a height for itself.
+priv fn matches_state(index: ams_kernel.Index, state: ams_kernel.Sym, side: Option<ams_kernel.Sym>, rows: [SideRow]) -> bool {
+    let text = index.resolve(state)
+    if text == "none" { return side.is_none() }
+    let suffix = "-unjoined"
+    if text.ends_with(suffix) {
+        if side.is_some() { return false }
+        for row in rows { if index.resolve(row.height) == text[..text.len() - suffix.len()] { return true } }
+        return false
+    }
+    side == .Some(state)
+}
+
+/// Whether an exit row that a cell declines leaves the base drawing's ink as it is.
+priv fn declines_safely(index: ams_kernel.Index, row: SideRow) -> bool {
+    if row.unjoined is .Some(name) { index.resolve(name) == "safe" } else { true }
+}
+
+/// The drawing a cell's own sides name, where no `cells:` row does.
+priv fn side_drawing(index: ams_kernel.Index, pool: ams_kernel.Interner, cell: ams_kernel.KernCell, rows: SideRows) -> Option<ams_kernel.Sym> fails { BuildError } {
+    // Each drawing named, with the last row to name it.
+    let named: Vec<(str, str)> = []
+    let first: Option<ams_kernel.Sym> = .None
+    if row_at(rows.entries, cell.entry) is .Some(row) {
+        if row.joined is .Some(joined) {
+            first = .Some(joined)
+            named.push((index.resolve(joined).to_owned(), "entry ${index.resolve(row.height)} joined: binding"))
+        }
+    }
+    let exits = cell.exit.is_some()
+    for token in cell.adjustments { if pool.resolve(token).starts_with("ex-bind-") { exits = true } }
+    if exits {
+        for row in rows.exits {
+            if cell.exit == .Some(row.height) || declines_safely(index, row) { continue }
+            let .Some(unjoined) = row.unjoined else { continue }
+            if first.is_none() { first = .Some(unjoined) }
+            let name = index.resolve(unjoined).to_owned()
+            let source = "exit ${index.resolve(row.height)} unjoined: binding"
+            let slot = named.len()
+            for at in 0..named.len() { if named[at].0 == name { slot = at } }
+            if slot < named.len() { named[slot] = (name, source) } else { named.push((name, source)) }
+        }
+    }
+    if named.len() > 1 {
+        named.sort()
+        let told: Vec<str> = []
+        for one in named { told.push("'${one.0}' from the ${one.1}") }
+        fail spec_failure(
+            pool.resolve(cell.rune).to_owned(), "stances.${pool.resolve(cell.stance)}.surface.cells",
+            "cell ${repr_cell(pool, cell)} has disagreeing side bindings (${std.text.join(told, "; ")}) and no explicit cells: row; name the composition explicitly",
+        )
+    }
+    first
+}
+
+/// The plan a cell is drawn by. Fails for a cell that no configuration of features offers.
+pub fn resolve_cell(index: ams_kernel.Index, pool: ams_kernel.Interner, cell: ams_kernel.KernCell) -> CellPlan fails { BuildError } {
+    let .Some(rune) = index.rune(cell.rune) else { fail build_failure("${repr_cell(pool, cell)} names a rune the spec does not model") }
+    let file = pool.resolve(cell.rune).to_owned()
+    let .Some(stance) = stance_named(rune, cell.stance) else { fail spec_failure(file, "", "unknown stance '${pool.resolve(cell.stance)}' on $file") }
+    let features = registered_features(index)
+    let rows = effective_rows(index, stance, features)?
+    let entry_row = row_at(rows.entries, cell.entry)
+    let exit_row = row_at(rows.exits, cell.exit)
+    if cell.entry is .Some(height) {
+        if entry_row.is_none() { fail spec_failure(file, "", "${repr_cell(pool, cell)} names entry '${pool.resolve(height)}', which '${pool.resolve(cell.stance)}' never offers") }
+    }
+    if cell.exit is .Some(height) {
+        if exit_row.is_none() { fail spec_failure(file, "", "${repr_cell(pool, cell)} names exit '${pool.resolve(height)}', which '${pool.resolve(cell.stance)}' never offers") }
+    }
+    let plan = base_plan()
+    let explicit = stance.surface.cells.len()
+    for at in 0..stance.surface.cells.len() {
+        let binding: view ams_kernel.CellBinding = stance.surface.cells[at]
+        if matches_state(index, binding.entry, cell.entry, rows.entries) && matches_state(index, binding.exit, cell.exit, rows.exits) {
+            explicit = at
+            break
+        }
+    }
+    let bound = explicit < stance.surface.cells.len()
+    let bound_entry: Option<i64> = .None
+    let bound_exit: Option<i64> = .None
+    if bound {
+        plan.bitmap = .Some(stance.surface.cells[explicit].bitmap)
+        bound_entry = stance.surface.cells[explicit].entry_x
+        bound_exit = stance.surface.cells[explicit].exit_x
+    } else {
+        plan.bitmap = side_drawing(index, pool, cell, rows)?
+    }
+    if entry_row is .Some(row) {
+        let own = if row.joined.is_some() && (!bound || row.joined == plan.bitmap) { row.joined_x ?? row.x } else { row.x }
+        plan.entry_x = .Some(bound_entry ?? own)
+        if !bound { plan.entry_stub = row.stub.clone() }
+        if row.x_off_convention { plan.convention_exempt.push(.Entry) }
+    }
+    if exit_row is .Some(row) {
+        plan.exit_x = .Some(bound_exit ?? row.x)
+        if !bound { plan.exit_stub = row.stub.clone() }
+        plan.exit_ink_y = row.ink_y
+        if row.x_off_convention { plan.convention_exempt.push(.Exit) }
+    }
+    for row in rows.exits { if cell.exit != .Some(row.height) && declines_safely(index, row) { plan.safety_checks.push(row.height) } }
+    for row in rows.entries {
+        if row.selectable { continue }
+        let .Some(y) = height_y(index, row.height) else { fail build_failure("no height ${ams_kernel.debug_str(index.resolve(row.height))} in the registry") }
+        plan.entry_curs_only = .Some((row.x, y))
+        break
+    }
+    let none: Vec<ams_kernel.Sym> = []
+    if offers(index, stance, effective_rows(index, stance, none)?, none, cell.entry, cell.exit) { return plan }
+    // A rune with a stance whose rows cannot be placed offers nothing under its sets, so another stance's bad unlock fails this cell too.
+    for entry in rune.stances { effective_rows(index, entry.1, features)? }
+    if offers(index, stance, rows, features, cell.entry, cell.exit) { return plan }
+    fail spec_failure(file, "", "cell ${repr_cell(pool, cell_of(cell.rune, cell.stance, cell.entry, cell.exit))} exists under no feature configuration; it cannot be resolved")
+}
+
+/// What a report calls the drawing of a variation sequence's cell: the cell's own plan, or the stance's base drawing for a cell with no plan.
+pub const UNJOINED_CELL: str = "unjoined cell"
+pub const BASE_DRAWING: str = "base drawing"
+
+/// The plan a variation sequence draws a cell by, and which of the two drawings that is.
+pub fn variation_plan(index: ams_kernel.Index, pool: ams_kernel.Interner, cell: ams_kernel.KernCell) -> (CellPlan, str) {
+    let tried = try resolve_cell(index, pool, cell)
+    match tried {
+        .Ok(plan) => (plan.clone(), UNJOINED_CELL),
+        .Err(_) => (base_plan(), BASE_DRAWING),
+    }
+}
+
+/// The cell a rune's raw glyph draws: its default stance with no entry, and with the exit whose connector the base drawing has, which is the one declared exit row that names another drawing for when it is declined. A stance with several such rows or none gives no exit.
+pub fn isolated_cell(index: ams_kernel.Index, name: ams_kernel.Sym) -> ams_kernel.KernCell fails { BuildError } {
+    let .Some(rune) = index.rune(name) else { fail build_failure("${index.resolve(name)} is not a rune the spec models") }
+    let .Some(default) = default_stance_of(rune) else { fail build_failure("${index.resolve(name)} has no stance") }
+    let .Some(stance) = stance_named(rune, default) else { fail build_failure("${index.resolve(name)}'s default stance ${index.resolve(default)} is not one of its stances") }
+    let live: Vec<ams_kernel.Sym> = []
+    for exit in stance.surface.exits {
+        if exit.1.unjoined is .Some(drawing) { if index.resolve(drawing) != "safe" { live.push(exit.0) } }
+    }
+    cell_of(name, default, .None, if live.len() == 1 { .Some(live[0]) } else { .None })
+}

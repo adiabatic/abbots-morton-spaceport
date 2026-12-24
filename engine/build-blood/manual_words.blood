@@ -1,0 +1,283 @@
+// The Manual's pages as the kern inventory reads them: the Quikscript words in them, which the search for witness texts settles first.
+//
+// **Words.** A word is a run of code points from U+E650 to U+E67F and ZWNJs, less the ZWNJs at its ends, that holds a letter of the alphabet and no code point of that block the alphabet lacks. With marks, a run may also hold the code points the marks are typed with.
+//
+// **Two readings.** Without marks, a page's numeric references are decoded, inside its tags too, and all else is text, so `&zwnj;` splits a word. With marks, each tag ends a run and nothing inside one is read, and named references are decoded as well, so `&zwnj;` is a ZWNJ inside its word.
+//
+// **References.** A numeric reference is `&#` and decimal digits, or `&#x` and hexadecimal digits, then `;`. A named one is `&`, a name of HTML 4.01's ([`html4_character`]), then `;`. With marks, an `&` before an ASCII letter or a `#` that opens neither is refused with the page's name and its line, rather than guessed at. On either reading so is a numeric reference to a control character, a surrogate, a noncharacter or a value past U+10FFFF.
+//
+// **Markup.** A tag is `<` or `</` and an ASCII letter, up to the first `>` outside a quoted attribute value. A comment runs from `<!--` to `-->`, or to the end of the page, and `<!-->` and `<!--->` are whole ones. Any other `<!` or `<?` runs to the first `>`. A `<` that opens none of these, or a tag that nothing closes, is text. What a `<script>` or a `<style>` holds is text in which no reference is read and no tag opens.
+//
+// The pin collector's reader, `ams_sweep.PageScanner`, accepts only the HTML the project writes, decodes other names and refuses otherwise, so it cannot answer for this one.
+namespace ams_build
+
+pub const ZWNJ_POINT: u32 = 0x200C
+priv const QUIKSCRIPT_FIRST: u32 = 0xE650
+priv const QUIKSCRIPT_LAST: u32 = 0xE67F
+priv const LITERAL_AMPERSAND: str = "write &amp; for a literal ampersand"
+
+/// One of the Manual's pages: the name its digest goes under, and its bytes, or None for a page that does not exist.
+pub struct ManualPage {
+    pub name: str,
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// A file's bytes, or None for one that does not exist.
+pub fn read_if_present(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { BuildError } {
+    check_path(path)?
+    let read = try std.sys.Fs.read(path)
+    match move read {
+        .Ok(bytes) => .Some(move bytes),
+        .Err(error) => if error.kind is .NotFound { .None } else { fail build_failure("$path: ${ams_kernel.io_text(error.kind)}") },
+    }
+}
+
+/// Reads the pages, each a name and a path.
+pub fn read_manual_pages(pages: [(str, str)]) -> Vec<ManualPage> needs { std.sys.Fs } fails { BuildError } {
+    let out: Vec<ManualPage> = []
+    for page in pages {
+        let bytes = read_if_present(page.1)?
+        out.push(ManualPage { name: page.0.clone(), bytes: move bytes })
+    }
+    out
+}
+
+priv fn is_ascii_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+priv fn is_ascii_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_hex_digit(b: u8) -> bool { is_ascii_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+/// Whether `text` holds `word`, which is in lowercase, at `at`, in any case.
+priv fn page_holds(text: str, at: u64, word: str) -> bool {
+    if at + word.len() > text.len() { return false }
+    for i in 0..word.len() {
+        let b = text.byte(at + i)
+        if b != word.byte(i) && !(b >= 'A' && b <= 'Z' && b + 32 == word.byte(i)) { return false }
+    }
+    true
+}
+
+/// The width of the whitespace character at `at`, or 0 where there is none.
+priv fn page_blank(text: str, at: u64) -> u64 {
+    let b = text.byte(at)
+    if b < 0x80 { return if b == ' ' || (b >= 9 && b <= 13) { 1 } else { 0 } }
+    // Every other whitespace character starts with one of these bytes.
+    if b != 0xC2 && b != 0xE1 && b != 0xE2 && b != 0xE3 { return 0 }
+    let decoded = std.text.decode_char(text, at)
+    if ams_spec.is_whitespace(decoded.c) { decoded.len } else { 0 }
+}
+
+/// Whether a tag's name ends at `at`.
+priv fn ends_tag_name(text: str, at: u64) -> bool { text.byte(at) == '/' || text.byte(at) == '>' || page_blank(text, at) > 0 }
+
+/// The `>` that closes a tag whose name ends at `from`, or None.
+priv fn tag_close(text: str, from: u64) -> Option<u64> {
+    let at = from
+    let after_equals = false
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '>' { return .Some(at) }
+        if after_equals && (b == '"' || b == '\'') {
+            at += 1
+            while at < text.len() && text.byte(at) != b { at += 1 }
+            if at == text.len() { return .None }
+            at += 1
+            after_equals = false
+            continue
+        }
+        if b == '=' {
+            after_equals = true
+        } else {
+            let blank = page_blank(text, at)
+            if blank > 0 {
+                at += blank
+                continue
+            }
+            after_equals = false
+        }
+        at += 1
+    }
+    .None
+}
+
+/// A tag: where it ends, and what closes the raw text it opens, empty when it opens none.
+priv struct PageTag {
+    end: u64,
+    closer: str,
+}
+
+/// The tag, comment or doctype that the `<` at `at` opens, or None.
+priv fn tag_at(text: str, at: u64) -> Option<PageTag> {
+    if page_holds(text, at, "<!--") {
+        if page_holds(text, at, "<!-->") { return .Some(PageTag { end: at + 5, closer: "" }) }
+        if page_holds(text, at, "<!--->") { return .Some(PageTag { end: at + 6, closer: "" }) }
+        let close = at + 4
+        while close < text.len() && !page_holds(text, close, "-->") { close += 1 }
+        return .Some(PageTag { end: std.num.min(close + 3, text.len()), closer: "" })
+    }
+    if at + 1 >= text.len() { return .None }
+    let next = text.byte(at + 1)
+    if next == '!' || next == '?' {
+        for close in at..text.len() { if text.byte(close) == '>' { return .Some(PageTag { end: close + 1, closer: "" }) } }
+        return .None
+    }
+    let from = if next == '/' { at + 2 } else { at + 1 }
+    if from >= text.len() || !is_ascii_letter(text.byte(from)) { return .None }
+    let named = from
+    while named < text.len() && !ends_tag_name(text, named) { named += 1 }
+    let .Some(close) = tag_close(text, named) else { return .None }
+    let closer = ""
+    if next != '/' {
+        if named - from == 6 && page_holds(text, from, "script") { closer = "</script" }
+        if named - from == 5 && page_holds(text, from, "style") { closer = "</style" }
+    }
+    .Some(PageTag { end: close + 1, closer })
+}
+
+/// Where the raw text that starts at `from` ends.
+priv fn raw_text_end(text: str, from: u64, closer: str) -> u64 {
+    let at = from
+    while at < text.len() {
+        if text.byte(at) == '<' && page_holds(text, at, closer) && at + closer.len() < text.len() && ends_tag_name(text, at + closer.len()) { return at }
+        at += 1
+    }
+    at
+}
+
+/// The code point of a whole numeric reference's digits, or None where no text of the Manual's holds it.
+priv fn numeric_point(digits: str, hex: bool) -> Option<u32> {
+    let point: u64 = 0
+    for at in 0..digits.len() {
+        let b = digits.byte(at)
+        let digit = if is_ascii_digit(b) { b - '0' } else if b >= 'a' { b - 'a' + 10 } else { b - 'A' + 10 }
+        point = point * (if hex { 16 } else { 10 }) + digit.to_u64()
+        if point > 0x10FFFF { return .None }
+    }
+    let noncharacter = (point >= 0xFDD0 && point <= 0xFDEF) || point & 0xFFFE == 0xFFFE
+    let control = point < 0x20 || (point >= 0x7F && point <= 0x9F)
+    if noncharacter || control || (point >= 0xD800 && point <= 0xDFFF) { return .None }
+    .Some(point.to_u32())
+}
+
+/// What the `&` at `at` opens: a character and the reference's length, or None for an ampersand that is itself. Fails with what is wrong with a reference that is not to be read.
+priv fn reference_at(text: str, at: u64, marked: bool) -> Option<(u32, u64)> fails { BuildError } {
+    let next: u8 = if at + 1 < text.len() { text.byte(at + 1) } else { 0 }
+    if next == '#' {
+        let hex = at + 2 < text.len() && (text.byte(at + 2) == 'x' || text.byte(at + 2) == 'X')
+        let from = if hex { at + 3 } else { at + 2 }
+        let end = from
+        while end < text.len() && (if hex { is_hex_digit(text.byte(end)) } else { is_ascii_digit(text.byte(end)) }) { end += 1 }
+        let opened: view str = text[at..end]
+        if end == from || end >= text.len() || text.byte(end) != ';' {
+            if !marked { return .None }
+            fail build_failure("$opened is not a whole numeric character reference (&# and decimal digits, or &#x and hexadecimal digits, then ;): finish it, or $LITERAL_AMPERSAND")
+        }
+        let .Some(point) = numeric_point(text[from..end], hex) else {
+            fail build_failure("the numeric character reference $opened; names no character a Manual text holds: a control character, a surrogate, a noncharacter or a value past U+10FFFF")
+        }
+        return .Some((point, end + 1 - at))
+    }
+    if !marked || !is_ascii_letter(next) { return .None }
+    let end = at + 1
+    while end < text.len() && (is_ascii_letter(text.byte(end)) || is_ascii_digit(text.byte(end))) { end += 1 }
+    let name: view str = text[at + 1..end]
+    if end >= text.len() || text.byte(end) != ';' { fail build_failure("&$name is no whole character reference: end a named reference with ;, or $LITERAL_AMPERSAND") }
+    let .Some(point) = html4_character(name) else {
+        fail build_failure("&$name; names no character of HTML 4.01's named references, the only ones the Manual words decode: write the character as a numeric reference, or $LITERAL_AMPERSAND")
+    }
+    .Some((point, end + 1 - at))
+}
+
+/// Collects the words of the runs it is given one code point at a time.
+priv struct WordReader {
+    letters: Set<u32>,
+    marks: Set<u32>,
+    run: Vec<u32>,
+    words: ams_kernel.KernTexts,
+}
+
+priv fn WordReader.take(mut r: WordReader, point: u32) {
+    if (point >= QUIKSCRIPT_FIRST && point <= QUIKSCRIPT_LAST) || point == ZWNJ_POINT || (r.marks.len() > 0 && r.marks.contains(point)) {
+        r.run.push(point)
+        return
+    }
+    if !r.run.is_empty() { r.finish() }
+}
+
+/// Ends the run, and keeps its word if it is one.
+priv fn WordReader.finish(mut r: WordReader) {
+    let start: u64 = 0
+    let end = r.run.len()
+    while start < end && r.run[start] == ZWNJ_POINT { start += 1 }
+    while end > start && r.run[end - 1] == ZWNJ_POINT { end -= 1 }
+    let lettered = false
+    let known = true
+    for at in start..end {
+        let point = r.run[at]
+        let letter = r.letters.contains(point)
+        lettered = lettered || letter
+        known = known && (letter || point == ZWNJ_POINT || r.marks.contains(point))
+    }
+    if lettered && known { let _ = r.words.add(r.run[start..end]) }
+    r.run.clear()
+}
+
+/// Reads one page's words. Fails on the first reference that is not to be read, with the page's name and line.
+priv fn WordReader.read(mut r: WordReader, name: str, text: str) fails { BuildError } {
+    let marked = r.marks.len() > 0
+    let line: u64 = 1
+    let at: u64 = 0
+    // Where the tag the reader is inside ends, and what closes the raw text after it.
+    let tag_end: u64 = 0
+    let raw_end: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '<' && at >= tag_end && at >= raw_end {
+            if tag_at(text, at) is .Some(tag) {
+                tag_end = tag.end
+                raw_end = if tag.closer.is_empty() { tag.end } else { raw_text_end(text, tag.end, tag.closer) }
+                if marked {
+                    for within in at..tag_end { if text.byte(within) == '\n' { line += 1 } }
+                    r.take(0)
+                    at = tag_end
+                    continue
+                }
+            }
+        }
+        if b == '&' && (at < tag_end || at >= raw_end) {
+            let read = reference_at(text, at, marked) catch { BuildError { message } => fail build_failure("$name:$line: $message") }
+            if read is .Some(found) {
+                r.take(found.0)
+                at += found.1
+                continue
+            }
+        }
+        if b < 0x80 {
+            if b == '\n' { line += 1 }
+            r.take(b.to_u32())
+            at += 1
+        } else {
+            let decoded = std.text.decode_char(text, at)
+            r.take(decoded.c)
+            at += decoded.len
+        }
+    }
+    // The end of a page ends a run.
+    r.take(0)
+    r.run.clear()
+}
+
+/// The words of the pages, each once, in the order of their code points. `letters` are the alphabet's code points and `marks` the ones its kern glyphs are typed with.
+pub fn manual_words(pages: [ManualPage], move letters: Set<u32>, marks: [u32]) -> ams_kernel.KernTexts fails { BuildError } {
+    let r = WordReader { letters: move letters, marks: Set.new(), run: [], words: ams_kernel.KernTexts.new() }
+    for mark in marks { if !r.letters.contains(mark) && mark != ZWNJ_POINT { let _ = r.marks.insert(mark) } }
+    for page in pages {
+        let .Some(bytes) = page.bytes else { continue }
+        if ams_kernel.utf8_flaw(bytes) is .Some(flaw) { fail build_failure("${page.name}: not UTF-8 text: $flaw") }
+        let text = std.bytes.to_str(bytes) catch { std.Malformed { .. } => { assert false } }
+        r.read(page.name, text)?
+    }
+    r.words.sort()
+    std.mem.replace(mut r.words, ams_kernel.KernTexts.new())
+}

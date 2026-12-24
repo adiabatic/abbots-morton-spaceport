@@ -1,0 +1,506 @@
+// The layout tables GDEF, GSUB and GPOS as owned tables: what the feature compiler builds, what the packer rewrites, what the reader makes of a font's bytes and what the serializer writes (`layout_write.blood`). A table is flat: every list is a run (`OtRun`) of one vector of the table, and every part another part points to has an index into its vector. So a table is built by appending the parts first and then the thing that holds them, and a part may be shared by several holders. Nothing here checks a table; the serializer does.
+//
+// The formats are the original ones, with 16-bit glyph ids and offsets. A model holds no feature variations and no item variation store; a variation index is a device (`OtDevice`), whose words are the same.
+namespace ams_build
+
+/// The index that points to nothing: a null offset in the table as written.
+pub const OT_NONE: u32 = 0xFFFFFFFF
+
+/// A run of consecutive entries of one vector, which the field that holds the run names.
+@derive(Copy, Eq)
+pub struct OtRun {
+    pub at: u32
+    pub len: u32
+}
+
+/// An index into a vector, or the length of one, as the model keeps it. A vector of 2^32 entries is past any memory the build has, and stops it here.
+pub fn ot_index(value: u64) -> u32 requires value < 0xFFFFFFFF { value.to_u32() }
+
+/// A number of 16 bits, where the lists of a subtable bound it. write-fonts ends the process past them, and so does this.
+pub fn ot_short(value: u64) -> u16 requires value <= 0xFFFF { value.to_u16() }
+
+pub fn OtRun.new(at: u64, len: u64) -> OtRun { OtRun { at: ot_index(at), len: ot_index(len) } }
+
+pub fn OtRun.empty() -> OtRun { OtRun { at: 0, len: 0 } }
+
+/// A run that is not there: the null offset of an empty rule set.
+pub fn OtRun.none() -> OtRun { OtRun { at: OT_NONE, len: 0 } }
+
+pub fn OtRun.is_none(run: OtRun) -> bool { run.at == OT_NONE }
+
+pub fn OtRun.start(run: OtRun) -> u64 { run.at.to_u64() }
+
+pub fn OtRun.end(run: OtRun) -> u64 { run.at.to_u64() + run.len.to_u64() }
+
+/// A Coverage. Its `words`, a run of `OtPool.words`, are the glyph ids of format 1, or with `ranges` the range records of format 2, three words each: the first glyph, the last glyph and the coverage index of the first.
+@derive(Copy)
+pub struct OtCoverage {
+    pub ranges: bool
+    pub words: OtRun
+}
+
+/// A ClassDef. Its `words`, a run of `OtPool.words`, are the classes of format 1 from glyph `start` on, or with `ranges` the range records of format 2, three words each: the first glyph, the last glyph and the class.
+@derive(Copy)
+pub struct OtClassDef {
+    pub ranges: bool
+    pub start: u16
+    pub words: OtRun
+}
+
+/// A Device or a VariationIndex. `format` is the delta format: 1, 2 and 3 for a Device of 2-, 4- and 8-bit deltas from size `first` to size `last`, packed in `words`, a run of `OtPool.words`; 0x8000 for a VariationIndex, whose outer index is `first` and inner index is `last`, with no words.
+@derive(Copy)
+pub struct OtDevice {
+    pub first: u16
+    pub last: u16
+    pub format: u16
+    pub words: OtRun
+}
+
+/// The parts every layout table is made of.
+pub struct OtPool {
+    /// Every list of 16-bit numbers: glyph ids, classes, lookup and feature indices, and records of such numbers.
+    pub words: Vec<u16>
+    pub coverages: Vec<OtCoverage>
+    pub class_defs: Vec<OtClassDef>
+    pub devices: Vec<OtDevice>
+}
+
+pub fn OtPool.new() -> OtPool { OtPool { words: [], coverages: [], class_defs: [], devices: [] } }
+
+/// Appends numbers to a vector.
+pub fn ot_append(mut into: Vec<u16>, words: [u16]) {
+    for word in words { into.push(word) }
+}
+
+/// Appends numbers to the pool, and answers their run.
+pub fn OtPool.add_words(mut pool: OtPool, words: [u16]) -> OtRun {
+    let at = pool.words.len()
+    ot_append(mut pool.words, words)
+    OtRun.new(at, words.len())
+}
+
+/// The numbers of a run.
+pub fn OtPool.words_of(pool: OtPool, run: OtRun) -> [u16] from { pool } { pool.words.view_of()[run.start()..run.end()] }
+
+/// Appends the Coverage of `glyphs`, which ascend with none twice, and answers its index. It has format 2 when its ranges take fewer bytes than its glyphs, and format 1 otherwise.
+pub fn OtPool.add_coverage(mut pool: OtPool, glyphs: [u16]) -> u32 {
+    let count: u64 = 0
+    for i in 0..glyphs.len() {
+        if i == 0 || glyphs[i].to_u32() != glyphs[i - 1].to_u32() + 1 { count += 1 }
+    }
+    let at = pool.words.len()
+    let ranges = count * 3 < glyphs.len()
+    if ranges {
+        let first: u64 = 0
+        for i in 1..=glyphs.len() {
+            if i < glyphs.len() && glyphs[i].to_u32() == glyphs[i - 1].to_u32() + 1 { continue }
+            pool.words.push(glyphs[first])
+            pool.words.push(glyphs[i - 1])
+            pool.words.push(first.to_u16())
+            first = i
+        }
+    } else {
+        ot_append(mut pool.words, glyphs)
+    }
+    pool.coverages.push(OtCoverage { ranges, words: OtRun.new(at, pool.words.len() - at) })
+    ot_index(pool.coverages.len() - 1)
+}
+
+/// Appends the ClassDef that gives each of `glyphs`, which ascend with none twice, the class at the same place of `classes`, and answers its index. A glyph of class 0 is left out. It has format 1 when the array from the first glyph to the last takes fewer bytes than the ranges, and format 2 otherwise, also when no glyph is left.
+pub fn OtPool.add_class_def(mut pool: OtPool, glyphs: [u16], classes: [u16]) -> u32 {
+    let ranges: Vec<u16> = []
+    for i in 0..glyphs.len() {
+        let glyph = glyphs[i]
+        let class = classes[i]
+        if class == 0 { continue }
+        let n = ranges.len()
+        if n > 0 && ranges[n - 1] == class && ranges[n - 2].to_u32() + 1 == glyph.to_u32() {
+            ranges[n - 2] = glyph
+        } else {
+            ranges.push(glyph)
+            ranges.push(glyph)
+            ranges.push(class)
+        }
+    }
+    if ranges.is_empty() { return pool.push_class_def(true, 0, OtRun.empty()) }
+    let first = ranges[0]
+    let span = (ranges[ranges.len() - 2] - first).to_u64() + 1
+    let at = pool.words.len()
+    if 6 + 2 * span < 4 + 2 * ranges.len() {
+        for _ in 0..span { pool.words.push(0) }
+        for r in 0..ranges.len() / 3 {
+            for glyph in ranges[3 * r].to_u64()..=ranges[3 * r + 1].to_u64() {
+                pool.words[at + glyph - first.to_u64()] = ranges[3 * r + 2]
+            }
+        }
+        return pool.push_class_def(false, first, OtRun.new(at, span))
+    }
+    ot_append(mut pool.words, ranges)
+    pool.push_class_def(true, 0, OtRun.new(at, ranges.len()))
+}
+
+/// Appends a ClassDef as given, and answers its index.
+pub fn OtPool.push_class_def(mut pool: OtPool, ranges: bool, start: u16, words: OtRun) -> u32 {
+    pool.class_defs.push(OtClassDef { ranges, start, words })
+    ot_index(pool.class_defs.len() - 1)
+}
+
+/// Appends a device, and answers its index.
+pub fn OtPool.add_device(mut pool: OtPool, first: u16, last: u16, format: u16, words: [u16]) -> u32 {
+    let run = pool.add_words(words)
+    pool.devices.push(OtDevice { first, last, format, words: run })
+    ot_index(pool.devices.len() - 1)
+}
+
+/// Appends the Device of `deltas`, one for each size from `first` up, packed in the fewest bits that hold them all, and answers its index.
+pub fn OtPool.add_deltas(mut pool: OtPool, first: u16, last: u16, deltas: [i8]) -> u32 {
+    let format: u16 = 1
+    for delta in deltas {
+        let needed: u16 = if delta >= -2 && delta <= 1 { 1 } else if delta >= -8 && delta <= 7 { 2 } else { 3 }
+        format = std.num.max(format, needed)
+    }
+    let bits: u64 = 1 << format.to_u64()
+    let mask: u64 = (1 << bits) - 1
+    let words: Vec<u16> = []
+    for i in 0..deltas.len() {
+        let place = i % (16 / bits)
+        if place == 0 { words.push(0) }
+        words[words.len() - 1] |= ((deltas[i].to_i64().cast_unsigned() & mask) << (16 - bits * (place + 1))).to_u16()
+    }
+    pool.add_device(first, last, format, words)
+}
+
+/// Appends the glyphs of Coverage `index` to `out`, in coverage order.
+pub fn OtPool.coverage_glyphs(pool: OtPool, index: u32, mut out: Vec<u16>) {
+    let coverage = pool.coverages[index.to_u64()]
+    let words = pool.words_of(coverage.words)
+    if !coverage.ranges {
+        ot_append(mut out, words)
+        return
+    }
+    for r in 0..words.len() / 3 {
+        let first = words[3 * r].to_u64()
+        let last = words[3 * r + 1].to_u64()
+        if first > last { continue }
+        for glyph in first..=last { out.push(glyph.to_u16()) }
+    }
+}
+
+/// The count of glyphs of Coverage `index`.
+pub fn OtPool.coverage_len(pool: OtPool, index: u32) -> u64 {
+    let coverage = pool.coverages[index.to_u64()]
+    let words = pool.words_of(coverage.words)
+    if !coverage.ranges { return words.len() }
+    let count: u64 = 0
+    for r in 0..words.len() / 3 {
+        if words[3 * r + 1] >= words[3 * r] { count += (words[3 * r + 1] - words[3 * r]).to_u64() }
+        count += 1
+    }
+    count
+}
+
+/// Appends each glyph ClassDef `index` names to `glyphs` and its class to `classes`, in the order the table gives them, class 0 among them where the table names it.
+pub fn OtPool.class_pairs(pool: OtPool, index: u32, mut glyphs: Vec<u16>, mut classes: Vec<u16>) {
+    let class_def = pool.class_defs[index.to_u64()]
+    let words = pool.words_of(class_def.words)
+    if !class_def.ranges {
+        for i in 0..words.len() {
+            glyphs.push(std.num.min(class_def.start.to_u64() + i, 0xFFFF).to_u16())
+            classes.push(words[i])
+        }
+        return
+    }
+    for r in 0..words.len() / 3 {
+        let first = words[3 * r].to_u64()
+        let last = words[3 * r + 1].to_u64()
+        if first > last { continue }
+        for glyph in first..=last {
+            glyphs.push(glyph.to_u16())
+            classes.push(words[3 * r + 2])
+        }
+    }
+}
+
+/// The count of the distinct classes of ClassDef `index`, class 0 always one of them.
+pub fn OtPool.class_count(pool: OtPool, index: u32) -> u64 {
+    let class_def = pool.class_defs[index.to_u64()]
+    let words = pool.words_of(class_def.words)
+    let seen: Vec<u16> = [0]
+    if class_def.ranges {
+        for r in 0..words.len() / 3 {
+            if words[3 * r] <= words[3 * r + 1] { seen.push(words[3 * r + 2]) }
+        }
+    } else {
+        ot_append(mut seen, words)
+    }
+    seen.sort()
+    let count: u64 = 1
+    for i in 1..seen.len() {
+        if seen[i] != seen[i - 1] { count += 1 }
+    }
+    count
+}
+
+/// A tag's four bytes as one big-endian number, so that numbers sort as tags do.
+pub fn ot_tag(text: str) -> u32 {
+    let tag: u32 = 0
+    for i in 0..4 {
+        let byte: u8 = if i < text.len() { text.byte(i) } else { ' ' }
+        tag = (tag << 8) | byte.to_u32()
+    }
+    tag
+}
+
+/// A tag's text.
+pub fn ot_tag_text(tag: u32) -> str {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_be(tag)
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// A language system of a script, or a script's default one, whose tag is 0. `required` is the required feature's index, 0xFFFF for none. `features`, a run of `OtPool.words`, are the feature indices.
+@derive(Copy)
+pub struct OtLanguage {
+    pub tag: u32
+    pub required: u16
+    pub features: OtRun
+}
+
+/// A script: its default language system, an index into `OtTable.languages` or `OT_NONE`, and its language systems, a run of `OtTable.languages`.
+@derive(Copy)
+pub struct OtScript {
+    pub tag: u32
+    pub default_language: u32
+    pub languages: OtRun
+}
+
+/// A feature's parameters. A character variant's `characters` are a run of `OtPool.words`, two words a character, the high one first.
+@derive(Copy)
+pub enum OtParams {
+    None
+    StylisticSet { name: u16 }
+    Size { design_size: u16, identifier: u16, name_entry: u16, range_start: u16, range_end: u16 }
+    CharacterVariant { label: u16, tooltip: u16, sample: u16, parameters: u16, first_parameter: u16, characters: OtRun }
+}
+
+/// A feature. `lookups`, a run of `OtPool.words`, are its lookup indices.
+@derive(Copy)
+pub struct OtFeature {
+    pub tag: u32
+    pub params: OtParams
+    pub lookups: OtRun
+}
+
+/// The lookup flag's bit that says a mark filtering set follows.
+pub const OT_USE_MARK_FILTERING_SET: u16 = 0x0010
+
+/// A lookup. `kind` is the lookup type of its subtables as the specification numbers them for the table (GSUB 1 to 6 and 8, GPOS 1 to 8), never the extension type: `extension` says that the lookup is an extension lookup, which holds each subtable through an extension subtable. `mark_filtering_set` is there exactly when `flag` has `OT_USE_MARK_FILTERING_SET`. `subtables` is a run of `OtTable.subtables`.
+@derive(Copy)
+pub struct OtLookup {
+    pub kind: u16
+    pub extension: bool
+    pub flag: u16
+    pub mark_filtering_set: Option<u16>
+    pub subtables: OtRun
+}
+
+/// A rule of a contextual or chained contextual subtable of format 1 or 2: glyph ids in format 1, classes in format 2. Its words lie one after another in `OtPool.words` from `at`: the backtrack sequence closest first, the input sequence after its first glyph (which the rule set stands for), the lookahead sequence, and the substitution or positioning records, two words each, the sequence index and the lookup index. A contextual rule that is not chained has no backtrack and no lookahead.
+@derive(Copy)
+pub struct OtRule {
+    pub at: u32
+    pub backtrack: u32
+    pub input: u32
+    pub lookahead: u32
+    pub records: u32
+}
+
+pub fn OtRule.backtrack_run(rule: OtRule) -> OtRun { OtRun { at: rule.at, len: rule.backtrack } }
+
+pub fn OtRule.input_run(rule: OtRule) -> OtRun { OtRun { at: rule.at + rule.backtrack, len: rule.input } }
+
+pub fn OtRule.lookahead_run(rule: OtRule) -> OtRun { OtRun { at: rule.at + rule.backtrack + rule.input, len: rule.lookahead } }
+
+/// The records' words, two each.
+pub fn OtRule.records_run(rule: OtRule) -> OtRun {
+    OtRun { at: rule.at + rule.backtrack + rule.input + rule.lookahead, len: 2 * rule.records }
+}
+
+/// A ligature: the glyph it substitutes, and its components after the first, a run of `OtPool.words`.
+@derive(Copy)
+pub struct OtLigature {
+    pub glyph: u16
+    pub components: OtRun
+}
+
+/// A pair of a pair set: its second glyph, and where its values start in `OtTable.values`, the first glyph's and then the second glyph's.
+@derive(Copy)
+pub struct OtPair {
+    pub second: u16
+    pub values: u32
+}
+
+/// An anchor: of format 1 with neither point nor device, of format 2 with a contour point, of format 3 with `format` 3 and up to two devices, indices into `OtPool.devices` or `OT_NONE`.
+@derive(Copy)
+pub struct OtAnchor {
+    pub format: u16
+    pub x: i16
+    pub y: i16
+    pub point: u16
+    pub x_device: u32
+    pub y_device: u32
+}
+
+/// An anchor of format 1.
+pub fn OtAnchor.at(x: i16, y: i16) -> OtAnchor { OtAnchor { format: 1, x, y, point: 0, x_device: OT_NONE, y_device: OT_NONE } }
+
+/// A mark of a mark array: its class and its anchor, an index into `OtTable.anchors`.
+@derive(Copy)
+pub struct OtMark {
+    pub class: u16
+    pub anchor: u32
+}
+
+/// A ligature's attachment points: the count of its components, and the anchors of each, component by component and class by class, a run of `OtTable.anchor_ids`.
+@derive(Copy)
+pub struct OtLigatureAttach {
+    pub components: u32
+    pub anchors: OtRun
+}
+
+/// A value format's bits, in the order a value's fields are written.
+pub const OT_X_PLACEMENT: u16 = 0x0001
+pub const OT_Y_PLACEMENT: u16 = 0x0002
+pub const OT_X_ADVANCE: u16 = 0x0004
+pub const OT_Y_ADVANCE: u16 = 0x0008
+pub const OT_X_PLACEMENT_DEVICE: u16 = 0x0010
+pub const OT_Y_PLACEMENT_DEVICE: u16 = 0x0020
+pub const OT_X_ADVANCE_DEVICE: u16 = 0x0040
+pub const OT_Y_ADVANCE_DEVICE: u16 = 0x0080
+
+/// The count of fields a value of this format has.
+pub fn ot_value_fields(format: u16) -> u64 {
+    let count: u64 = 0
+    for bit in 0..8 { count += ((format >> bit.to_u16()) & 1).to_u64() }
+    count
+}
+
+/// A subtable. A field named `coverage` or `.._coverage` is an index into `OtPool.coverages`, a run of coverages a run of that vector, and a field that ends in `classes` an index into `OtPool.class_defs`. The parts of a subtable stand in coverage order, one for each covered glyph.
+///
+/// Values (GPOS types 1 and 2) are fields in `OtTable.values`: a value of format `format` is `ot_value_fields(format)` numbers from its start, one for each bit of the format from the lowest up, a number of font units for the four low bits and, for the four device bits, an index into `OtPool.devices` or -1. All values of a subtable, or all first and all second values, have the one format.
+@derive(Copy)
+pub enum OtSubtable {
+    /// GSUB 1.1: each covered glyph plus `delta`, modulo 65,536.
+    SingleDelta { coverage: u32, delta: i16 }
+    /// GSUB 1.2: `glyphs` is a run of `OtPool.words`.
+    SingleList { coverage: u32, glyphs: OtRun }
+    /// GSUB 2.1: `sequences` is a run of `OtTable.runs`, each a run of `OtPool.words`.
+    Multiple { coverage: u32, sequences: OtRun }
+    /// GSUB 3.1: `sets` is a run of `OtTable.runs`, each a run of `OtPool.words`.
+    Alternate { coverage: u32, sets: OtRun }
+    /// GSUB 4.1: `sets` is a run of `OtTable.runs`, each a run of `OtTable.ligatures`.
+    Ligature { coverage: u32, sets: OtRun }
+    /// GSUB 5.1 and GPOS 7.1: `sets` is a run of `OtTable.runs`, each a run of `OtTable.rules` or none.
+    ContextGlyphs { coverage: u32, sets: OtRun }
+    /// GSUB 5.2 and GPOS 7.2: a set for each class of `input_classes` from 0 up.
+    ContextClasses { coverage: u32, input_classes: u32, sets: OtRun }
+    /// GSUB 5.3 and GPOS 7.3: `records`, a run of `OtPool.words`, are two words each, the sequence index and the lookup index.
+    ContextCoverages { input: OtRun, records: OtRun }
+    /// GSUB 6.1 and GPOS 8.1.
+    ChainGlyphs { coverage: u32, sets: OtRun }
+    /// GSUB 6.2 and GPOS 8.2.
+    ChainClasses { coverage: u32, backtrack_classes: u32, input_classes: u32, lookahead_classes: u32, sets: OtRun }
+    /// GSUB 6.3 and GPOS 8.3: the backtrack coverages closest first.
+    ChainCoverages { backtrack: OtRun, input: OtRun, lookahead: OtRun, records: OtRun }
+    /// GSUB 8.1: `glyphs` is a run of `OtPool.words`.
+    ReverseChain { coverage: u32, backtrack: OtRun, lookahead: OtRun, glyphs: OtRun }
+    /// GPOS 1.1: one value, whose fields start at `value` of `OtTable.values`.
+    SingleValue { coverage: u32, format: u16, value: u32 }
+    /// GPOS 1.2: `count` values, one after another from `values` of `OtTable.values`.
+    SingleValues { coverage: u32, format: u16, count: u32, values: u32 }
+    /// GPOS 2.1: `sets` is a run of `OtTable.runs`, each a run of `OtTable.pairs`.
+    PairGlyphs { coverage: u32, first_format: u16, second_format: u16, sets: OtRun }
+    /// GPOS 2.2: the values of each pair of classes, the first class outermost, each pair's first value and then its second, from `values` of `OtTable.values`. There are `rows` rows of `columns` pairs, which must be the counts of the classes of `first_classes` and of `second_classes`, class 0 among both, for the table to be written.
+    PairClasses { coverage: u32, first_format: u16, second_format: u16, first_classes: u32, second_classes: u32, rows: u32, columns: u32, values: u32 }
+    /// GPOS 3.1: `anchors` is a run of `OtTable.anchor_ids`, two for each covered glyph, its entry and its exit.
+    Cursive { coverage: u32, anchors: OtRun }
+    /// GPOS 4.1 and 6.1: `marks` is a run of `OtTable.marks`, and `anchors` a run of `OtTable.anchor_ids`, `classes` of them for each of the `bases` base glyphs or second marks.
+    MarkAttach { mark_coverage: u32, base_coverage: u32, classes: u32, marks: OtRun, bases: u32, anchors: OtRun }
+    /// GPOS 5.1: `ligatures` is a run of `OtTable.ligature_attaches`, `classes` anchors for each of their components.
+    MarkLigature { mark_coverage: u32, ligature_coverage: u32, classes: u32, marks: OtRun, ligatures: OtRun }
+}
+
+/// GSUB, or GPOS with `gpos`. The vectors `scripts`, `features` and `lookups` are the table's three lists in order; the others hold the parts that runs and indices point to, in any order, and may hold parts nothing points to.
+pub struct OtTable {
+    pub gpos: bool
+    pub scripts: Vec<OtScript>
+    pub features: Vec<OtFeature>
+    pub lookups: Vec<OtLookup>
+    pub pool: OtPool
+    pub languages: Vec<OtLanguage>
+    pub subtables: Vec<OtSubtable>
+    /// The lists of lists: rule sets, ligature sets, pair sets, sequences and alternate sets.
+    pub runs: Vec<OtRun>
+    pub rules: Vec<OtRule>
+    pub ligatures: Vec<OtLigature>
+    pub pairs: Vec<OtPair>
+    pub values: Vec<i32>
+    pub anchors: Vec<OtAnchor>
+    /// Indices into `anchors`, or `OT_NONE` where a glyph has no anchor.
+    pub anchor_ids: Vec<u32>
+    pub marks: Vec<OtMark>
+    pub ligature_attaches: Vec<OtLigatureAttach>
+}
+
+/// An empty GSUB, or an empty GPOS with `gpos`.
+pub fn OtTable.new(gpos: bool) -> OtTable {
+    OtTable { gpos, scripts: [], features: [], lookups: [], pool: OtPool.new(), languages: [], subtables: [], runs: [], rules: [], ligatures: [], pairs: [], values: [], anchors: [], anchor_ids: [], marks: [], ligature_attaches: [] }
+}
+
+/// Appends a rule, and answers its index.
+pub fn OtTable.add_rule(mut table: OtTable, backtrack: [u16], input: [u16], lookahead: [u16], records: [u16]) -> u32 {
+    let at = ot_index(table.pool.words.len())
+    ot_append(mut table.pool.words, backtrack)
+    ot_append(mut table.pool.words, input)
+    ot_append(mut table.pool.words, lookahead)
+    ot_append(mut table.pool.words, records)
+    table.rules.push(OtRule { at, backtrack: ot_index(backtrack.len()), input: ot_index(input.len()), lookahead: ot_index(lookahead.len()), records: ot_index(records.len() / 2) })
+    ot_index(table.rules.len() - 1)
+}
+
+/// The subtables of lookup `index`.
+pub fn OtTable.subtables_of(table: OtTable, index: u64) -> [OtSubtable] from { table } {
+    let run = table.lookups[index].subtables
+    table.subtables.view_of()[run.start()..run.end()]
+}
+
+/// A ligature caret: `format` 1 with a coordinate, 2 with a contour point (`value` its index), 3 with a coordinate and a device, an index into `OtPool.devices`.
+@derive(Copy)
+pub struct OtCaret {
+    pub format: u16
+    pub value: i32
+    pub device: u32
+}
+
+/// GDEF. The four parts a table may lack are `OT_NONE` when it lacks them.
+pub struct OtGdef {
+    pub pool: OtPool
+    /// The glyph classes, an index into `OtPool.class_defs`: 1 base, 2 ligature, 3 mark, 4 component.
+    pub glyph_classes: u32
+    /// The Coverage of the glyphs with attachment points, and their points in coverage order, each a run of `OtPool.words`.
+    pub attach_coverage: u32
+    pub attach_points: Vec<OtRun>
+    /// The Coverage of the ligatures with carets, and their carets in coverage order, each a run of `carets`.
+    pub caret_coverage: u32
+    pub caret_ligatures: Vec<OtRun>
+    pub carets: Vec<OtCaret>
+    /// The mark attachment classes, an index into `OtPool.class_defs`.
+    pub mark_attach_classes: u32
+    /// The mark glyph sets, indices into `OtPool.coverages`; the table has none when this is empty and `has_mark_sets` is false.
+    pub mark_sets: Vec<u32>
+    pub has_mark_sets: bool
+}
+
+/// A GDEF that holds nothing.
+pub fn OtGdef.new() -> OtGdef {
+    OtGdef { pool: OtPool.new(), glyph_classes: OT_NONE, attach_coverage: OT_NONE, attach_points: [], caret_coverage: OT_NONE, caret_ligatures: [], carets: [], mark_attach_classes: OT_NONE, mark_sets: [], has_mark_sets: false }
+}

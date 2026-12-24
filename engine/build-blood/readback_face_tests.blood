@@ -1,0 +1,12 @@
+// The tests of how the messages about a font's tables write numbers. Each expected text is what Rust's `{:?}` writes.
+namespace ams_build
+
+test "a number under a ten-thousandth or from ten quadrillion up has an exponent" {
+    assert debug_float(0.0001) == "0.0001" && debug_float(0.0000511111) == "5.11111e-5" && debug_float(0.00001) == "1e-5" && debug_float(-0.0000200012) == "-2.00012e-5"
+    assert debug_float(0.0000015) == "1.5e-6" && debug_float(0.0) == "0.0" && debug_float(1.5) == "1.5" && debug_float(1.0e16) == "1e16" && debug_float(1.0e-10) == "1e-10"
+}
+
+test "a matrix scales to the em within 16 binary places" {
+    // 0.5 and 1.0 as 16.16 numbers.
+    assert scales_to(0x8000, 500, 1000) && scales_to(0x1_0000, 1000, 1000) && !scales_to(0x1_0004, 1000, 1000) && !scales_to(0xFFFC, 1000, 1000) && scales_to(0x1_0001, 1000, 1000)
+}

@@ -1,0 +1,216 @@
+// The tests of the check that the table for every combination of the stylistic sets answers every text someone can type.
+//
+// `fixtures/check-sets/table/` is a table the kernel wrote for ·Tea, ·Oy and ·Tea+Oy. Each entry of `fixtures/check-sets/altered-tables.json` is a list of cases, and each case the splices that alter the table's files, `[from, bytes taken out, text put in]` in the order of the places in the file as it stands, and what the check says.
+namespace ams_build
+
+priv const SET_FILES: [str; 3] = ["windows", "settlement", "joins"]
+
+/// The text of one of the fixture table's files with a case's splices made.
+priv fn spliced_file(doc: ams_kernel.Json, case: u32, name: str) -> str needs { std.sys.Fs } {
+    let text = whole_text("$SETS_FIXTURES/table/$name-every-set.tsv")
+    let .Some(cuts) = doc.field(case, name) else { return text }
+    let out = ""
+    let at: u64 = 0
+    for place in 0..doc.len(cuts) {
+        let cut = doc.item(cuts, place)
+        let from = ams_sweep.as_count(doc, doc.item(cut, 0)) ?? 0
+        out.push(text[at..from])
+        out.push(doc.text(doc.item(cut, 2)))
+        at = from + (ams_sweep.as_count(doc, doc.item(cut, 1)) ?? 0)
+    }
+    out.push(text[at..])
+    out
+}
+
+priv fn table_index() -> ams_kernel.Index needs { std.sys.Fs } fails { ams_kernel.IngestError } { ams_kernel.Index.new(ams_kernel.parse_spec(whole_text("$SETS_FIXTURES/table/original.json"))?) }
+
+/// What the check says of the table in `directory`, with whether it passes.
+priv fn table_said(index: ams_kernel.Index, directory: str) -> (bool, str) needs { std.sys.Host, ams_sweep.Posix } {
+    let tried = try check_set_table(index, ["ss03", "ss05"], directory)
+    match tried {
+        .Ok(passed) => (true, passed.text()),
+        .Err(error) => (false, error.message.clone()),
+    }
+}
+
+/// The cases under `name` of which the check says something else, each with what it says.
+priv fn wrong_tables(name: str) -> Vec<str> needs { std.sys.Host, ams_sweep.Posix } fails { ams_kernel.IngestError, std.sys.IoError } {
+    let doc = read_fixture("../check-sets/altered-tables.json")
+    let cases = at_key(doc, doc.root, name)
+    let wrong: Vec<str> = []
+    if doc.len(cases) == 0 { wrong.push("no case") }
+    let index = table_index()?
+    let dir = std.r#test.TempDir.with_prefix("ams-set-table")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let directory = dir.path().clone()
+    for at in 0..doc.len(cases) {
+        let case = doc.item(cases, at)
+        for file in SET_FILES { std.sys.write_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), spliced_file(doc, case, file))? }
+        let (ok, said) = table_said(index, directory)
+        if said != text_at(doc, case, "said") || ok != (doc.kind(at_key(doc, case, "ok")) == .True) { wrong.push("case $at: $said") }
+    }
+    wrong
+}
+
+test "a certificate shows its rule in a text whose letters agree" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a certificate shows its rule in a text whose letters agree")?.is_empty() } }
+
+test "a certificate the rune files settle otherwise is a fault" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a certificate the rune files settle otherwise is a fault")?.is_empty() } }
+
+test "a class of tokens stands for each of them" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a class of tokens stands for each of them")?.is_empty() } }
+
+test "a letter after a ZWNJ has its own form" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a letter after a zwnj has its own form")?.is_empty() } }
+
+test "a missing row is named with the sets and a text" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a missing row is named with the sets and a text")?.is_empty() } }
+
+test "a row answers for what the row before it read" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a row answers for what the row before it read")?.is_empty() } }
+
+test "a row no text reaches is counted and no fault" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a row no text reaches is counted and no fault")?.is_empty() } }
+
+test "a rule taken out is missed where no other answers alike" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a rule taken out is missed where no other answers alike")?.is_empty() } }
+
+test "a rule that reads past its row is followed where a text goes" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a rule that reads past its row is followed where a text goes")?.is_empty() } }
+
+test "a whole table passes with no row for what no text holds" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a whole table passes with no row for what no text holds")?.is_empty() } }
+
+test "a window has one row" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("a window has one row")?.is_empty() } }
+
+test "each row taken out is missed" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("each row taken out is missed")?.is_empty() } }
+
+test "the head counts the windows passed over and names the records cited" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("the head counts the windows passed over and names the records cited")?.is_empty() } }
+
+test "two cells side by side have a line in the joins" { provide { std.sys.Host, ams_sweep.Posix } { assert wrong_tables("two cells side by side have a line in the joins")?.is_empty() } }
+
+/// `text` without its line `gone`, counted from 0.
+priv fn text_without_line(text: str, gone: u64) -> str {
+    let out = ""
+    let at: u64 = 0
+    for line in std.text.lines(text) {
+        if at != gone { out.push("$line\n") }
+        at += 1
+    }
+    out
+}
+
+/// Commits a payload as the windows of the table for every combination in `directory`.
+priv fn commit_windows(directory: str, payload: str) needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let route = route_of(directory, ams_kernel.EVERY_SET)?
+    let source = PipeSource.of_bytes(std.bytes.of_str(payload).clone())
+    let _ = take_windows(mut source, mut route, OutputCounts.none())?
+    let _ = pack_config(mut route, "x", "digest", OutputCounts.none())?
+    route.close()
+}
+
+test "a table is read from the parts a build keeps" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let index = table_index()?
+        let dir = std.r#test.TempDir.with_prefix("ams-set-table")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let directory = dir.path().clone()
+        for file in ["settlement", "joins"] { std.sys.write_text(ams_sweep.path_in(directory, "$file-every-set.tsv"), whole_text("$SETS_FIXTURES/table/$file-every-set.tsv"))? }
+        let windows = whole_text("$SETS_FIXTURES/table/windows-every-set.tsv")
+        let lines = std.text.lines(windows)
+        let head = lines[0].clone()
+        let row = lines[9].clone()
+        commit_windows(directory, text_without_line(windows, 9))?
+        assert table_said(index, directory).1.contains("no row answers (1)")
+        commit_windows(directory, "$head\n+\t$row\n")?
+        assert check_set_table(index, ["ss03", "ss05"], directory)?.rows == 1496
+        commit_windows(directory, "$head\n-\t${row[..std.bytes.rfind_byte(row, '\t') ?? 0]}\n")?
+        assert table_said(index, directory).1.contains("no row answers (1)")
+    }
+}
+
+/// A list of tokens below 32 as a number.
+priv fn packed_stream(stream: [u8]) -> u64 {
+    let out: u64 = 0
+    for token in stream {
+        assert token < 32
+        out = out * 32 + token.to_u64()
+    }
+    out
+}
+
+/// Every list of tokens that a text of up to `most` typed letters starts with once its ligatures are formed, an edge after its last token.
+priv fn streams_of_texts(mut letters: SetLetters, index: ams_kernel.Index, tokens: [u8], most: u64) -> std.Set<u64> fails { BuildError } {
+    let typed: Vec<u8> = []
+    for token in tokens { if token != 1 && letters.spelled[token].len() == 1 { typed.push(token) } }
+    let held: std.Set<u64> = std.Set.new()
+    let texts: Vec<Vec<u8>> = [[]]
+    for _ in 0..most {
+        let longer: Vec<Vec<u8>> = []
+        for text in texts {
+            for token in typed {
+                let one = text.clone()
+                one.push(token)
+                let raw = SetLetters.typed(letters, one)
+                let stream: Vec<u8> = []
+                for formed in SetLetters.form(mut letters, index, raw)? { for token in tokens { if letters.bare[token] == formed && token != 1 { stream.push(token) } } }
+                stream.push(1)
+                for end in 1..stream.len() + 1 { held.insert(packed_stream(stream[..end])) }
+                longer.push(one)
+            }
+        }
+        texts = longer
+    }
+    held
+}
+
+test "tokens stand where some text forms so" {
+    provide { std.sys.Host } {
+        let index = ams_kernel.Index.new(ams_kernel.parse_spec(whole_text("$SETS_FIXTURES/forming.json"))?)
+        let letters = SetLetters.new(index, [])?
+        // An edge, a space and each letter without its sets.
+        let tokens: Vec<u8> = [1, 2]
+        for token in 5..letters.names.len() { if letters.bare_ids[token] == token { tokens.push(token.to_u8()) } }
+        let held = streams_of_texts(mut letters, index, tokens, 5)?
+        let open: Vec<Vec<u8>> = [[]]
+        let next: u64 = 0
+        let asked: [u64; 2] = [0, 0]
+        while next < open.len() {
+            let stream = open[next].clone()
+            next += 1
+            for token in tokens {
+                let longer = stream.clone()
+                longer.push(token)
+                if longer[0] == 1 || SetLetters.typed(letters, longer).len() > 3 { continue }
+                let stands = SetLetters.stands(mut letters, index, longer)?
+                assert stands == held.contains(packed_stream(longer))
+                asked[if stands { 1u64 } else { 0 }] += 1
+                if stands { open.push(longer) }
+            }
+        }
+        assert asked[0] > 100 && asked[1] > 100
+    }
+}
+
+// Every letter reads the one after it and nothing more, and ·Utter has one cell after ·Day and ·May. After ·Day it stands before ·At only where ·May does not follow, since ·Day+Utter forms there, and after ·May before ·At and anything.
+test "a step two rows share is taken for what each lets follow" {
+    provide { std.sys.Host } {
+        let index = ams_kernel.Index.new(ams_kernel.parse_spec(whole_text("$SETS_FIXTURES/forming.json"))?)
+        let letters = SetLetters.new(index, [])?
+        let table = SetTable.new(letters)?
+        let bare: Vec<u64> = []
+        for token in 1..letters.names.len() { if letters.bare_ids[token] == token { bare.push(token) } }
+        let own: Vec<u64> = Vec.filled(letters.names.len(), 0)
+        for token in bare { if token >= FIRST_LETTER { own[token] = SetTable.cell(mut table, "${letters.names[token]}.cell", letters)? } }
+        let joined = SetTable.cell(mut table, "qsUtter.joined", letters)?
+        let ids: Vec<u64> = []
+        for name in ["qsAt", "qsDay", "qsMay", "qsUtter"] { ids.push(letters.ids.get_cloned_str(name) ?? 0) }
+        let (at, day, may, utter) = (ids[0], ids[1], ids[2], ids[3])
+        let gone = (joined << 48) | (may << 40)
+        for input in bare {
+            if input < FIRST_LETTER { continue }
+            for left in 1..table.cells.len() {
+                for next in bare {
+                    let row = (left << 48) | (next << 40)
+                    if input == at && row == gone { continue }
+                    let after = left == own[day] || left == own[may]
+                    table.rows[input].push(row | (if input == utter && after { joined } else { own[input] }))
+                }
+            }
+        }
+        SetTable.settle_rows(mut table)
+        let search = search_windows(index, table, mut letters, 1, [])?
+        assert search.missing.len() == 1 && search.missing.get(missing_key(at, joined, [may.to_u8()])) == .Some(1)
+    }
+}

@@ -1,0 +1,588 @@
+// One pass of a table build over a configuration's window rows: the route its rows take, decided from what is on disk before anything is written, the payload read along it, and the commit. The files are `windows_parts.blood`'s.
+//
+// **A pass.**
+// 1. The plan, [`route_of`] for each configuration and then [`claim_folds`]. It deletes the staging files and the parts no head lists, reads the head and every part it lists, and picks a base where there is no head or one that does not read, and a segment otherwise. Where a fold is due, the configuration that holds the pass's one fold writes a base too.
+// 2. The take, [`take_windows`], or [`stage_restamp`] for a build that reuses its tables. The head line goes into a head file under its staging name, and the rows into a base or a segment under its own name, which no head lists yet.
+// 3. The commit, [`pack_config`], once the kernel's answer vouches for the payload. The head file is renamed into place, then the head, which is the commit point, and then the parts the head does not list are deleted.
+//
+// **What a stop leaves.** Before the head file's rename: the previous head and head file, and files that no head lists. Between that rename and the head's: the previous head over a head file it does not record, which its readers refuse as a build that never committed. After the head's rename: the new head, and at most superseded parts. Each is what the next plan starts from.
+//
+// **What a commit checks.** The head in place must still be the one the pass was planned over, and the staged head file, the part this pass wrote and each part of the prior head must be the files they were, by device, inode, size and time of writing.
+//
+// **The fold.** A cycle runs several writers one after another, and only one output folds in the whole of it. The claim is a hard link: a writer writes `fold-claim.json.<run>.<pid>.<count>.partial` whole and links it to `fold-claim.json.<run>`, which one writer alone can do, and then records itself in `fold-claim.json`. A writer stopped between the two leaves the record to the next one that finds its claim. Outside a cycle the first output to claim holds the fold for the life of the [`FoldClaims`].
+namespace ams_build
+
+/// The record of a cycle's fold.
+pub const FOLD_CLAIM_NAME: str = "fold-claim.json"
+/// How many hexadecimal digits of a run's SHA-256 name its claim.
+priv const RUN_TOKEN_DIGITS: u64 = 16
+
+/// A pass's fold claims as one process makes them.
+pub struct FoldClaims {
+    /// The cycle's directory.
+    priv directory: str,
+    /// The cycle's run, empty outside one.
+    priv run: str,
+    /// Who holds the fold outside a cycle.
+    priv held: Option<str>,
+    /// How many files this process has offered.
+    priv offers: u64,
+}
+
+/// The claims of `run` in the cycle's directory. No run is no cycle.
+pub fn FoldClaims.new(directory: str, run: Option<str>) -> FoldClaims { FoldClaims { directory: directory.clone(), run: (run ?? "").clone(), held: .None, offers: 0 } }
+
+/// The cycle's run that the environment names, or None outside a cycle.
+pub fn cycle_run() -> Option<str> needs { std.sys.Env } { std.sys.Env.var_non_empty(CYCLE_RUN_ENV) }
+
+/// The claim record's text.
+priv fn claim_text(run: str, output: str) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .None))
+    pen.begin_map()
+    pen.key("run")
+    pen.text(run)
+    pen.key("output")
+    pen.text(output)
+    pen.end_map()
+    let text = pen.take()
+    text.push("\n")
+    text
+}
+
+/// What a claim file says of a run.
+pub struct FoldClaim {
+    /// Whether it holds a claim of the run's at all. A file that is missing, does not parse or holds another run's holds none.
+    is_there: bool,
+    /// The output that holds the fold, where it names one.
+    holder: Option<str>,
+}
+
+priv fn read_claim(path: str, run: str) -> FoldClaim needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let raw = try read_part_file(path)
+    match raw {
+        .Err(error) => {
+            if error.fault == .Missing { return FoldClaim { is_there: false, holder: .None } }
+            fail PartsError { fault: error.fault, message: error.message.clone() }
+        },
+        .Ok(bytes) => {
+            let doc = parse_json_bytes(bytes) catch { ams_kernel.JsonError { .. } => { return FoldClaim { is_there: false, holder: .None } } }
+            if !holds_text(doc, doc.root, "run", run) { return FoldClaim { is_there: false, holder: .None } }
+            FoldClaim { is_there: true, holder: json_text_at(doc, doc.root, "output") }
+        },
+    }
+}
+
+/// The name that only `run`'s claim takes in the cycle's directory.
+priv fn run_claim_name(run: str) -> str { "$FOLD_CLAIM_NAME.${ams_kernel.sha256_hex(std.bytes.of_str(run))[0..RUN_TOKEN_DIGITS]}" }
+
+/// Whether `name` is the claim, or a file offered for one, of another run than the one whose claim is `own`.
+priv fn is_other_run_claim(name: str, own: str) -> bool {
+    let start = FOLD_CLAIM_NAME.len() + 1
+    let end = start + RUN_TOKEN_DIGITS
+    if name.len() < end || !name.starts_with("$FOLD_CLAIM_NAME.") { return false }
+    for at in start..end {
+        let b = name.byte(at)
+        if !(b >= '0' && b <= '9') && !(b >= 'a' && b <= 'f') { return false }
+    }
+    if name[0..end] == own { return false }
+    if name.len() == end { return true }
+    name.byte(end) == '.' && name.ends_with(STAGING_SUFFIX) && name.len() > end + 1 + STAGING_SUFFIX.len() && two_numbers(name[end + 1..name.len() - STAGING_SUFFIX.len()])
+}
+
+/// Writes `text` into a file under a name that no other writer takes. A name that is taken stays as it is, since what has it may be a claim that an offer is still linked to, and the next count is tried.
+priv fn FoldClaims.offer(mut claims: FoldClaims, own_name: str, text: str) -> str needs { ams_sweep.Posix, std.sys.Process } fails { PartsError } {
+    loop {
+        let path = ams_sweep.path_in(claims.directory, "$own_name.${std.sys.Process.pid()}.${claims.offers}$STAGING_SUFFIX")
+        claims.offers += 1
+        let made = try create_new_file(path)
+        match made {
+            .Ok(fd) => {
+                write_staged(path, fd, std.bytes.of_str(text))?
+                return path
+            },
+            .Err(error) => { if error.code != std.os.EEXIST { fail parts_errno(path, error) } },
+        }
+    }
+}
+
+/// Puts `text` in place as the claim record.
+priv fn FoldClaims.write_record(mut claims: FoldClaims, own_name: str, text: str, counts: OutputCounts) needs { ams_sweep.Posix, std.sys.Process } fails { PartsError } {
+    let staging = claims.offer(own_name, text)?
+    rename_staged(staging, ams_sweep.path_in(claims.directory, FOLD_CLAIM_NAME))?
+    counts.count(.Written, text.len())
+}
+
+/// Claims the pass's one fold for `output`, and answers whether `output` holds it.
+pub fn FoldClaims.claim(mut claims: FoldClaims, output: str, counts: OutputCounts) -> bool needs { ams_sweep.Posix, std.sys.Fs, std.sys.Process } fails { PartsError } {
+    if claims.run.is_empty() {
+        if claims.held.is_none() { claims.held = .Some(output.clone()) }
+        return claims.held is .Some(holder) && holder == output
+    }
+    let run = claims.run.clone()
+    let record = ams_sweep.path_in(claims.directory, FOLD_CLAIM_NAME)
+    let recorded = read_claim(record, run)?
+    if recorded.is_there { return recorded.holder is .Some(name) && name == output }
+    let directory = claims.directory.clone()
+    ams_sweep.make_directories(directory) catch { std.os.Errno { code } => fail parts_errno(directory, std.os.Errno { code }) }
+    let own_name = run_claim_name(run)
+    let own = ams_sweep.path_in(directory, own_name)
+    let text = claim_text(run, output)
+    let offered = claims.offer(own_name, text)?
+    let linked = try std.sys.Fs.link_os(std.path.OsPath.from_str(offered), std.path.OsPath.from_str(own))
+    ams_sweep.remove_file_quietly(offered)
+    if linked is .Err(error) {
+        if error.kind != .Exists { fail parts_io(own, error.kind) }
+        let held = read_claim(own, run)?
+        if !held.is_there { fail value_fault("$own is not the claim of the run ${repr_text(run)}") }
+        if held.holder is .Some(holder) && !read_claim(record, run)?.is_there { claims.write_record(own_name, claim_text(run, holder), counts)? }
+        return held.holder is .Some(name) && name == output
+    }
+    claims.write_record(own_name, text, counts)?
+    let names = names_in(directory)?
+    for at in 0..names.len() { if is_other_run_claim(names[at], own_name) { ams_sweep.remove_file_quietly(ams_sweep.path_in(directory, names[at])) } }
+    true
+}
+
+/// How a configuration's rows are written this pass.
+@derive(Copy, Eq)
+pub enum RouteKind {
+    /// The rows that differ from the prior head's, as its next segment, or the head alone where there are none.
+    Segment,
+    /// The whole payload, as the next generation's base.
+    Base,
+}
+
+pub fn RouteKind.name(kind: RouteKind) -> str { if kind == .Base { "base" } else { "segment" } }
+
+/// Why a route is a base.
+@derive(Copy, Eq)
+pub enum BaseReason {
+    /// There is no head.
+    First,
+    /// The head or a part does not read, which the cycle reports as rewritten whole.
+    Unusable,
+    /// The prior head's fold is due, and this configuration holds the pass's fold or is at its overrun.
+    Fold,
+}
+
+pub fn BaseReason.name(reason: BaseReason) -> str { match reason { .First => "first", .Unusable => "unusable", .Fold => "fold" } }
+
+/// A head file staged under its staging name, with the size and the SHA-256 the head records of it.
+pub struct StagedHeadFile {
+    pub path: str,
+    pub size: u64,
+    pub sha256: str,
+    priv file: FileId,
+}
+
+/// How far a route's pass is, which decides what the route may do next.
+@derive(Copy, Eq)
+pub enum RouteState {
+    /// Nothing is taken.
+    Planned,
+    /// The payload is read to its end, and what the head is to list is written.
+    Taken,
+    /// A take or a commit failed before the commit point.
+    Failed,
+    /// The head is in place.
+    Committed,
+    /// The pass is given up.
+    Discarded,
+}
+
+/// One configuration's route through a pass, and what the pass has staged and written for it.
+pub struct WindowRoute {
+    pub config: str,
+    pub directory: str,
+    pub kind: RouteKind,
+    pub reason: Option<BaseReason>,
+    /// The head the pass found, where it parsed.
+    pub prior: Option<Head>,
+    /// The prior head's parts, open, on the segment route, for whoever feeds them to the kernel.
+    pub opened: Option<OpenParts>,
+    /// Whether a fold comes at its overrun, without the pass's fold.
+    pub forced: bool,
+    /// Whether the route is a re-stamp's.
+    priv restamps: bool,
+    pub staged: Option<StagedHeadFile>,
+    pub part: Option<Part>,
+    /// The file `part` was written as.
+    priv part_file: Option<FileId>,
+    /// The files of the prior head's parts on the segment route, with none for a part whose file is not known.
+    priv inherited: Vec<Option<FileId>>,
+    /// The head this pass committed, from the moment it is in place.
+    pub committed: Option<Head>,
+    pub state: RouteState,
+}
+
+priv fn new_route(config: str, directory: str, kind: RouteKind, reason: Option<BaseReason>, move prior: Option<Head>) -> WindowRoute {
+    WindowRoute {
+        config: config.clone(), directory: directory.clone(), kind, reason, prior: move prior, opened: .None, forced: false, restamps: false, staged: .None,
+        part: .None, part_file: .None, inherited: [], committed: .None, state: .Planned,
+    }
+}
+
+/// The route of a pass that reuses its tables and stamps `prior` again: a segment route that writes no row. `found` names the file each part led to when it was hashed, and the commit refuses a part that is another file by then or is not among them.
+pub fn WindowRoute.restamped(config: str, directory: str, move prior: Head, found: Map<str, FileId>) -> WindowRoute fails { PartsError } {
+    let output = windows_output(config)
+    if prior.output != output { fail value_fault("$config: a re-stamp of $output was given the head of ${prior.output}") }
+    let inherited: Vec<Option<FileId>> = []
+    for number in 0..prior.part_count() {
+        let name = prior.part(number).name.clone()
+        inherited.push(if found.get_view(name) is .Some(file) { .Some(file.to_owned()) } else { .None })
+    }
+    let route = new_route(config, directory, .Segment, .None, .Some(move prior))
+    route.inherited = move inherited
+    route.restamps = true
+    route
+}
+
+pub fn WindowRoute.output(route: WindowRoute) -> str { windows_output(route.config) }
+
+/// The generation that a base this pass writes opens.
+priv fn WindowRoute.next_generation(route: WindowRoute) -> u64 fails { PartsError } { if route.prior is .Some(prior) { following(prior.generation, "generation")? } else { 0 } }
+
+/// The generation and the content of the head this pass commits, by whether it writes a part. A count that no reader would take is refused, which [`take_windows`] asks before it stages anything.
+priv fn WindowRoute.counts_after(route: WindowRoute, writes_part: bool) -> (u64, u64) fails { PartsError } {
+    let .Some(prior) = route.prior else { return (0, 0) }
+    if route.kind == .Segment { return (prior.generation, if writes_part { following(prior.content, "content")? } else { prior.content }) }
+    (route.next_generation()?, following(prior.content, "content")?)
+}
+
+/// Refuses a route that is not in the state `wanted`, by the state it is in.
+priv fn WindowRoute.require(route: WindowRoute, wanted: RouteState) fails { PartsError } {
+    if route.state == wanted { return }
+    let state = match route.state {
+        .Planned => "is planned and has taken no payload to commit",
+        .Taken => "has taken its payload and can only be committed or discarded",
+        .Failed => "has failed and can only be discarded",
+        .Committed => "has committed its head and writes no more",
+        .Discarded => "is given up and writes no more",
+    }
+    fail value_fault("${route.config}: the pass $state")
+}
+
+/// Refuses a pass whose head in place is not the one it was planned over: another pass has committed since, and this one would take the name of a part that head lists, or delete its parts.
+priv fn WindowRoute.check_prior(route: WindowRoute) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let output = route.output()
+    let found = try read_head(route.directory, output)
+    let planned = match found {
+        .Ok(head) => head == route.prior,
+        // A head that does not parse is the one that a base over an unusable head replaces.
+        .Err(error) => {
+            if error.fault != .Head { fail PartsError { fault: error.fault, message: error.message.clone() } }
+            route.prior.is_none() && route.reason == .Some(.Unusable)
+        },
+    }
+    if !planned { fail head_fault("${head_name(output)} is not the head this pass was planned over") }
+}
+
+/// Refuses a file that is not the one it was, or not of the size a head records.
+priv fn check_known_file(path: str, file: Option<FileId>, size: u64) needs { std.sys.Fs } fails { PartsError } {
+    let found = FileId.at(path)?
+    if found is .Some(there) && found == file && there.size == size { return }
+    let name = ams_sweep.path_name(path) ?? path
+    fail head_fault(if found.is_none() { "$name is missing where the pass would commit it" } else { "$name is not the file this pass wrote or was planned over" })
+}
+
+/// Refuses a commit of `head` over a file the pass does not know.
+priv fn WindowRoute.check_files(route: WindowRoute, head: Head) needs { std.sys.Fs } fails { PartsError } {
+    if route.staged is .Some(staged) { check_known_file(staged.path, .Some(staged.file), staged.size)? }
+    for number in 0..head.part_count() {
+        let file = if route.kind == .Segment && number < route.inherited.len() { route.inherited[number] } else { route.part_file }
+        let part = head.part(number)
+        check_known_file(ams_sweep.path_in(route.directory, part.name), file, part.size)?
+    }
+}
+
+/// The name this pass's part is written under: the next segment of the prior head's generation, or the next generation's base.
+pub fn WindowRoute.part_name(route: WindowRoute) -> str fails { PartsError } {
+    if route.kind == .Segment && route.prior is .Some(prior) { return segment_name(prior.output, prior.generation, prior.segments.len() + 1) }
+    base_name(route.output(), route.next_generation()?)
+}
+
+/// The head this pass commits: the prior head with the new segment, or alone where no row differed, or the new base, under these stamps.
+pub fn WindowRoute.head(route: WindowRoute, stamps: str) -> Head fails { PartsError } {
+    let part = route.part.clone()
+    if route.kind == .Segment && route.prior is .Some(prior) {
+        let head = prior.clone()
+        head.stamps = stamps.clone()
+        if move part is .Some(segment) {
+            head.content = following(prior.content, "content")?
+            head.segments.push(move segment)
+        }
+        return head
+    }
+    if route.kind == .Base && move part is .Some(base) {
+        let (generation, content) = route.counts_after(true)?
+        return Head { output: route.output(), generation, content, stamps: stamps.clone(), base: move base, segments: [] }
+    }
+    fail value_fault("${route.config}: the pass has no ${if route.kind == .Base { "base" } else { "prior head" }} to commit a head over")
+}
+
+/// Closes the prior head's parts.
+pub fn WindowRoute.close(mut route: WindowRoute) needs { ams_sweep.Posix } {
+    let kept = std.mem.replace(mut route.opened, .None)
+    if move kept is .Some(opened) { opened.close() }
+}
+
+/// Gives the pass up, and deletes the staged head file and the part it wrote, each only while its name still leads to the file this pass wrote. Once the head is in place the part is that head's, and nothing is deleted. A second call deletes what the first failed to.
+pub fn WindowRoute.discard(mut route: WindowRoute) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    route.close()
+    if route.state == .Committed { return }
+    route.state = .Discarded
+    if route.staged is .Some(staged) { let _ = remove_own(staged.path, staged.file)? }
+    route.staged = .None
+    if route.part is .Some(part) && route.part_file is .Some(file) { let _ = remove_own(ams_sweep.path_in(route.directory, part.name), file)? }
+    route.part = .None
+    route.part_file = .None
+}
+
+/// One configuration's route before any fold is claimed. A failure that is no [`PartsFault.Head`], a directory that does not list among them, fails the pass.
+pub fn route_of(directory: str, config: str) -> WindowRoute needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let output = windows_output(config)
+    let _ = remove_staging(directory, output)?
+    let read = try read_head(directory, output)
+    let found: Option<Head> = match move read {
+        .Ok(head) => move head,
+        .Err(error) => {
+        if error.fault != .Head { fail PartsError { fault: error.fault, message: error.message.clone() } }
+        let _ = remove_unlisted(directory, output, .None)?
+        return new_route(config, directory, .Base, .Some(.Unusable), .None)
+        },
+    }
+    let _ = remove_unlisted(directory, output, found)?
+    let .Some(head) = move found else { return new_route(config, directory, .Base, .Some(.First), .None) }
+    let tried = try open_parts(directory, head, true)
+    match move tried {
+        .Err(error) => {
+            if error.fault != .Head { fail PartsError { fault: error.fault, message: error.message.clone() } }
+            new_route(config, directory, .Base, .Some(.Unusable), .Some(move head))
+        },
+        .Ok(opened) => {
+            if !parts_read(opened, head) {
+                opened.close()
+                return new_route(config, directory, .Base, .Some(.Unusable), .Some(move head))
+            }
+            let route = new_route(config, directory, .Segment, .None, .Some(move head))
+            for file in opened.files { route.inherited.push(.Some(file)) }
+            route.opened = .Some(move opened)
+            route
+        },
+    }
+}
+
+/// The fold half of the plan, over the routes in the order of their configurations: those whose fold is due claim the pass's fold, the one with the most segments first. The one that holds it becomes a base, and so does any at its overrun, and the rest stay segments and wait. A route past its plan, or a re-stamp's, is refused before any fold is claimed.
+pub fn claim_folds(mut routes: [WindowRoute], mut claims: FoldClaims, cap: u64, counts: OutputCounts) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Process } fails { PartsError } {
+    let due: Vec<u64> = []
+    let most: u64 = 0
+    for at in 0..routes.len() {
+        routes[at].require(.Planned)?
+        if routes[at].restamps { fail value_fault("${routes[at].config}: the pass re-stamps its tables and folds nothing") }
+        if routes[at].kind == .Segment && routes[at].prior is .Some(prior) && fold_due(prior, cap) {
+            due.push(at)
+            most = std.num.max(most, prior.segments.len())
+        }
+    }
+    let left = due.len()
+    for down in 0..most + 1 {
+        if left == 0 { break }
+        for at in due {
+            let forced = false
+            if routes[at].prior is .Some(prior) {
+                if prior.segments.len() != most - down { continue }
+                forced = fold_forced(prior, cap)
+            }
+            left -= 1
+            let holds = claims.claim(routes[at].output(), counts)?
+            if !holds && !forced { continue }
+            routes[at].close()
+            routes[at].kind = .Base
+            routes[at].reason = .Some(.Fold)
+            routes[at].forced = !holds
+        }
+    }
+}
+
+/// Writes one configuration's head file, its payload's head line, under its staging name, which [`pack_config`] renames. A write that fails leaves no file.
+pub fn stage_head_file(directory: str, config: str, line: [u8]) -> StagedHeadFile needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let path = head_file_staging(directory, config)
+    let fd = create_staging(path)?
+    let packed = try {
+        let writer = GzipWriter.start(fd, "")?
+        writer.write(line)?
+        let sha256 = writer.finish()?
+        (sha256, writer.size)
+    }
+    let found = try file_id_of(path, fd)
+    close_file(fd)
+    if packed is .Err(error) {
+        ams_sweep.remove_file_quietly(path)
+        fail parts_errno(path, error)
+    }
+    if found is .Err(error) {
+        ams_sweep.remove_file_quietly(path)
+        fail PartsError { fault: error.fault, message: error.message.clone() }
+    }
+    let .Ok(told) = packed else { assert false }
+    let .Ok(file) = found else { assert false }
+    StagedHeadFile { path, size: told.1, sha256: told.0.clone(), file }
+}
+
+/// What a payload's reader kept of it: its head line, and how many bytes it received in all, which the build holds to the count the kernel wrote before it commits anything.
+pub struct Taken {
+    pub head: Vec<u8>,
+    pub received: u64,
+}
+
+/// Waits for more of a payload.
+priv fn fill_payload(mut payload: PipeSource, config: str) -> bool needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } fails { PartsError } {
+    payload.fill() catch { BuildError { message } => fail PartsError { fault: .Io, message: "the $config window payload: $message" } }
+}
+
+/// The next line of a payload with its end, or what is left where it has none.
+pub fn read_payload_line(mut payload: PipeSource, config: str) -> Vec<u8> needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } fails { PartsError } {
+    let line = std.bytes.Bytes.new()
+    while fill_payload(mut payload, config)? {
+        let held = payload.held()
+        let end = std.bytes.find_byte(held, 0, held.len(), '\n')
+        let is_whole = end < held.len()
+        let count = if is_whole { end + 1 } else { end }
+        line.push_bytes(held[0..count])
+        payload.consume(count)
+        if is_whole { break }
+    }
+    std.bytes.Bytes.into_vec(move line)
+}
+
+/// Copies the rest of a payload into a part, and answers the lines and the bytes copied.
+priv fn copy_payload(mut payload: PipeSource, config: str, mut part: StagedPart) -> (u64, u64) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } fails { PartsError } {
+    let rows: u64 = 0
+    let size: u64 = 0
+    while fill_payload(mut payload, config)? {
+        let held = payload.held()
+        part.write(held)?
+        rows += std.bytes.count_byte(held, '\n')
+        let count = held.len()
+        size += count
+        payload.consume(count)
+    }
+    (rows, size)
+}
+
+/// Fills this pass's part from the payload, and answers its rows, their bytes, and how many bytes came. `head` is the payload's head line, which a base opens with.
+priv fn WindowRoute.fill_part(route: WindowRoute, mut payload: PipeSource, head: [u8], mut part: StagedPart) -> (u64, u64, u64) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { PartsError } {
+    let columns_len: u64 = 0
+    if route.kind == .Segment && route.prior is .Some(prior) {
+        part.write(std.bytes.of_str(segment_header(prior.output, prior.generation, prior.segments.len() + 1)?))?
+    } else {
+        part.write(head)?
+        let columns = read_payload_line(mut payload, route.config)?
+        if !std.bytes.eq(columns, std.bytes.of_str(WINDOWS_COLUMN_LINE)) { fail value_fault("${part.name}: the payload's second line is not the window column line") }
+        part.write(columns)?
+        columns_len = columns.len()
+    }
+    let (rows, size) = copy_payload(mut payload, route.config, mut part)?
+    route.check_prior()?
+    (rows, size, columns_len + size)
+}
+
+/// Reads one configuration's payload to its end, stages its head line as the head file, and writes the rest as the route says: a base, or a segment where some row differs. An empty payload, of a kernel that never opened its pipe, writes nothing. A pass whose head would carry a count that no reader takes, or whose prior head is not the one in place, is refused before anything is staged, and the prior head is looked at again once the rows are read. A route whose take fails is left [`RouteState.Failed`].
+pub fn take_windows(mut payload: PipeSource, mut route: WindowRoute, counts: OutputCounts) -> Taken needs { ams_sweep.Posix, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { PartsError } {
+    route.require(.Planned)?
+    route.state = .Failed
+    let head = read_payload_line(mut payload, route.config)?
+    if head.is_empty() {
+        route.state = .Taken
+        return Taken { head: move head, received: 0 }
+    }
+    let writes_part = route.kind == .Base || route.prior.is_none() || fill_payload(mut payload, route.config)?
+    let _ = route.counts_after(writes_part)?
+    let name = route.part_name()?
+    route.check_prior()?
+    route.staged = .Some(stage_head_file(route.directory, route.config, head)?)
+    let received = head.len()
+    if writes_part {
+        let is_segment = route.kind == .Segment && route.prior.is_some()
+        let part = start_part(route.directory, name, if is_segment { name } else { "" })?
+        let filled = try route.fill_part(mut payload, head, mut part)
+        match filled {
+            .Err(error) => {
+                part.abandon()
+                fail PartsError { fault: error.fault, message: error.message.clone() }
+            },
+            .Ok(told) => {
+                let placed = part.place(told.0, told.1, counts)?
+                route.part = .Some(placed.0.clone())
+                route.part_file = .Some(placed.1)
+                received += told.2
+            },
+        }
+    }
+    route.state = .Taken
+    Taken { head: move head, received }
+}
+
+/// The stamps that [`pack_config`] commits a head under: the build's, the kernel's digest of the table's own rows, and the head file's name, size and SHA-256.
+priv fn head_stamps(inputs: str, table_digest: str, config: str, staged: StagedHeadFile) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key(WINDOWS_INPUTS_STAMP)
+    pen.text(inputs)
+    pen.key(TABLE_DIGEST_STAMP)
+    pen.text(table_digest)
+    pen.key(WINDOWS_HEAD_FILE_STAMP)
+    pen.begin_map()
+    pen.key("name")
+    pen.text(head_file_name(config))
+    pen.key("size")
+    pen.count(staged.size)
+    pen.key("sha256")
+    pen.text(staged.sha256)
+    pen.end_map()
+    pen.end_map()
+    pen.take()
+}
+
+/// Commits one configuration's pass, once the build vouches for its payload, and answers the head and the names of the files the commit deleted. The head is made and staged whole, and the directory is held to what the pass knows of it, before anything moves, so a commit refused up to then leaves the previous head and head file in place. The route is [`RouteState.Committed`] from the moment the head is in place, whatever fails after it, and [`RouteState.Failed`] where the commit fails before that. A base written because a head or a part did not read is counted as rewritten whole.
+pub fn pack_config(mut route: WindowRoute, inputs: str, table_digest: str, counts: OutputCounts) -> (Head, Vec<str>) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    route.require(.Taken)?
+    route.state = .Failed
+    let .Some(staged) = route.staged.clone() else { fail value_fault("${route.config}: the pass staged no head file to commit") }
+    let head = route.head(head_stamps(inputs, table_digest, route.config, staged))?
+    let text = head.document()?
+    let target = head_path(route.directory, head.output)
+    // A head that is there already with this very text stays as it is.
+    let outcome = compared(target, text)
+    let staging = ""
+    if outcome != .Kept {
+        create_parent(target)?
+        staging = stage_text(target, text)?
+    }
+    let moved = try {
+        route.check_prior()?
+        route.check_files(head)?
+        let head_file = windows_head_file(route.directory, route.config)
+        ams_sweep.rename_file(staged.path, head_file) catch { std.os.Errno { code } => fail parts_errno(head_file, std.os.Errno { code }) }
+    }
+    if moved is .Err(error) {
+        if outcome != .Kept { ams_sweep.remove_file_quietly(staging) }
+        fail PartsError { fault: error.fault, message: error.message.clone() }
+    }
+    route.staged = .None
+    if outcome != .Kept { rename_staged(staging, target)? }
+    route.committed = .Some(head.clone())
+    route.state = .Committed
+    if route.reason == .Some(.Unusable) { counts.note_rewritten(route.output()) }
+    counts.count(outcome, text.len())
+    let removed = remove_unlisted(route.directory, head.output, .Some(head.clone()))?
+    (head, removed)
+}
+
+/// The take of a pass that reuses its tables: stages `line`, the configuration's head line stamped again, as the head file, for [`pack_config`] to commit as it does for a build whose rows all came out the same.
+pub fn stage_restamp(mut route: WindowRoute, line: [u8]) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    route.require(.Planned)?
+    route.state = .Failed
+    route.staged = .Some(stage_head_file(route.directory, route.config, line)?)
+    route.state = .Taken
+}

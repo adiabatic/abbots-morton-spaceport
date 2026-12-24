@@ -64,6 +64,16 @@ pub fn Json.field(doc: Json, node: u32, key: str) -> Option<u32> {
     .None
 }
 
+/// How many values the document holds, whose ids count up from zero.
+pub fn Json.count(doc: Json) -> u64 { doc.nodes.len() }
+
+/// Gives a string or a number another text.
+pub fn Json.set_text(mut doc: Json, node: u32, text: str) {
+    assert doc.nodes[node].kind == .Number || doc.nodes[node].kind == .String
+    let id = doc.nodes[node].start.to_u64()
+    doc.texts[id] = text.clone()
+}
+
 /// What a value is, as the messages say it.
 pub fn Json.shape(doc: Json, node: u32) -> str {
     match doc.kind(node) {
@@ -82,11 +92,23 @@ priv struct JsonReader {
     doc: Json,
     /// The entries of the arrays and objects that are still open.
     open: Vec<u32>,
+    /// Whether a repeated key is refused as it is read.
+    strict: bool,
+    /// Whether a repeated key is refused once its value is read.
+    strict_after: bool,
 }
 
 /// Parses one document.
-pub fn parse_json(text: str) -> Json fails { JsonError } {
-    let r = JsonReader { at: 0, depth: 128, doc: Json { nodes: [], children: [], texts: [], root: 0 }, open: [] }
+pub fn parse_json(text: str) -> Json fails { JsonError } { parse_json_as(text, false, false)? }
+
+/// Parses one document that holds no key twice in one object. The refusal of one that does names the key and the place.
+pub fn parse_unique_json(text: str) -> Json fails { JsonError } { parse_json_as(text, true, false)? }
+
+/// Parses one document as [`parse_unique_json`] does, with a repeated key refused only once its value is read: a fault inside that value is the one told, and the place is past the value.
+pub fn parse_unique_json_by_value(text: str) -> Json fails { JsonError } { parse_json_as(text, false, true)? }
+
+priv fn parse_json_as(text: str, strict: bool, strict_after: bool) -> Json fails { JsonError } {
+    let r = JsonReader { at: 0, depth: 128, doc: Json { nodes: [], children: [], texts: [], root: 0 }, open: [], strict, strict_after }
     r.doc.nodes.reserve(text.len() / 12)
     let s: [u8] = text
     let root = r.read_value(text, s)?
@@ -152,6 +174,13 @@ priv fn JsonReader.read_value(mut r: JsonReader, text: str, s: [u8]) -> u32 fail
 
 priv fn is_digit_at(s: [u8], at: u64) -> bool { at < s.len() && s[at] >= '0' && s[at] <= '9' }
 
+/// A number as a message quotes it: with its digits as they are written and an exponent as `e` and a sign. `mark` is where the exponent starts.
+priv fn number_text(move written: str, mark: Option<u64>) -> str {
+    let .Some(at) = mark else { return written }
+    let sign = if written.byte(at + 1) == '+' || written.byte(at + 1) == '-' { "" } else { "+" }
+    "${written[..at]}e$sign${written[at + 1..]}"
+}
+
 priv fn JsonReader.read_number(mut r: JsonReader, text: str, s: [u8]) -> u32 fails { JsonError } {
     let start = r.at
     if s[r.at] == '-' { r.at += 1 }
@@ -171,7 +200,9 @@ priv fn JsonReader.read_number(mut r: JsonReader, text: str, s: [u8]) -> u32 fai
         }
         while is_digit_at(s, r.at) { r.at += 1 }
     }
+    let mark: Option<u64> = .None
     if r.at < s.len() && (s[r.at] == 'e' || s[r.at] == 'E') {
+        mark = .Some(r.at)
         r.at += 1
         if r.at < s.len() && (s[r.at] == '+' || s[r.at] == '-') { r.at += 1 }
         if r.at >= s.len() { fail json_error(s, r.at, "EOF while parsing a value") }
@@ -179,7 +210,8 @@ priv fn JsonReader.read_number(mut r: JsonReader, text: str, s: [u8]) -> u32 fai
         if !is_digit_at(s, r.at - 1) { fail json_error(s, r.at, "invalid number") }
         while is_digit_at(s, r.at) { r.at += 1 }
     }
-    r.doc.texts.push(text[start..r.at].clone())
+    let written = text[start..r.at].clone()
+    r.doc.texts.push(number_text(written, mark.map { move at => at - start }))
     r.add(.Number, r.doc.texts.len() - 1, 0)
 }
 
@@ -299,6 +331,9 @@ priv fn JsonReader.read_array(mut r: JsonReader, text: str, s: [u8]) -> u32 fail
     r.close(.Array, mark, count)
 }
 
+/// The refusal of a repeated key where the reader stands. The object's end counts into the position where it comes next.
+priv fn JsonReader.repeated_key(r: JsonReader, s: [u8], key: u64) -> JsonError { json_error(s, if r.at < s.len() && s[r.at] == '}' { r.at + 1 } else { r.at }, "an object holds ${debug_str(r.doc.texts[key])} twice") }
+
 priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fails { JsonError } {
     r.enter(s)?
     let mark = r.open.len()
@@ -322,6 +357,18 @@ priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fai
         r.at += 1
         let key = r.read_string(text, s)?
         skip_blanks(mut r.at, s)
+        if r.strict {
+            let known = false
+            if count < 24 {
+                for i in 0..count { known = known || r.doc.texts[r.open[mark + i * 2]] == r.doc.texts[key] }
+            } else {
+                if seen.is_empty() {
+                    for i in 0..count { seen.insert(r.doc.texts[r.open[mark + i * 2]].clone(), i) }
+                }
+                known = seen.contains(r.doc.texts[key])
+            }
+            if known { fail r.repeated_key(s, key) }
+        }
         if r.at >= s.len() { fail json_error(s, r.at + 1, "EOF while parsing an object") }
         if s[r.at] != ':' { fail json_error(s, r.at + 1, "expected `:`") }
         r.at += 1
@@ -338,6 +385,10 @@ priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fai
             held = seen.lookup(r.doc.texts[key])
         }
         if held is .Some(i) {
+            if r.strict_after {
+                skip_blanks(mut r.at, s)
+                fail r.repeated_key(s, key)
+            }
             r.open[mark + i * 2 + 1] = value
         } else {
             if !seen.is_empty() { seen.insert(r.doc.texts[key].clone(), count) }
@@ -347,4 +398,15 @@ priv fn JsonReader.read_object(mut r: JsonReader, text: str, s: [u8]) -> u32 fai
         }
     }
     r.close(.Object, mark, count)
+}
+
+test "a number keeps its digits, and its exponent gets a sign" {
+    let cases: Vec<(str, str)> = [
+        ("1e400", "1e+400"), ("1E5", "1e+5"), ("-2.50E-07", "-2.50e-07"), ("3e+4", "3e+4"), ("-0", "-0"), ("-0.0", "-0.0"), ("-0e1", "-0e+1"), ("0", "0"),
+        ("123456789012345678901234567890", "123456789012345678901234567890"), ("1.10", "1.10"),
+    ]
+    for case in cases {
+        let doc = parse_json("[${case.0}, 7]")?
+        assert doc.text(doc.item(doc.root, 0)) == case.1 && doc.text(doc.item(doc.root, 1)) == "7"
+    }
 }

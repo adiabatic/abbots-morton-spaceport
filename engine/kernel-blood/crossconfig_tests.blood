@@ -130,15 +130,15 @@ priv fn Folding.table(f: Folding) -> RuleTable {
 /// The rule that answers a window, as its slots joined by commas with a dash for an open one, an arrow and its outcome.
 priv fn shown_rule(table: RuleTable, rule: Rule) -> str {
     let slots: Vec<str> = []
-    for slot in rule.slots { slots.push(if slot.constrained { std.text.join(table.labels.spelled(slot.members), " ") } else { "-" }) }
-    "${std.text.join(slots, ", ")} -> ${table.labels.text(rule.outcome)}"
+    for slot in rule.slots { slots.push(if slot.constrained { std.text.join(table.labels.rule_spelled(slot.members), " ") } else { "-" }) }
+    "${std.text.join(slots, ", ")} -> ${table.labels.rule_text(rule.outcome)}"
 }
 
 priv fn answering(table: RuleTable, texts: [str]) -> str {
-    let key: Vec<u16> = []
+    let key: Vec<u32> = []
     for at in 0u64..6 {
         let .Some(label) = table.labels.find(if texts[at].is_empty() { NA_LABEL } else { texts[at].clone() }) else { assert false }
-        key.push(label)
+        key.push(rule_label(label))
     }
     let .Some(rule) = table.first_match(table.by_input(), key) else { return "none" }
     shown_rule(table, table.rules[rule])
@@ -175,15 +175,15 @@ priv fn shipped_misses(s: Spellings, foldings: [Folding]) -> Vec<str> {
             let buckets = rule_buckets(s, config, table)
             for at in 0..table.rules.len() {
                 let rule: view Rule = table.rules[at]
-                let slots: Vec<Vec<str>> = [[s.canonical(config, table.labels.text(rule.input).to_owned())]]
+                let slots: Vec<Vec<str>> = [[s.canonical(config, table.labels.rule_text(rule.input).to_owned())]]
                 for slot in rule.slots {
                     let members: Vec<str> = []
-                    for text in table.labels.spelled(slot.members) { members.push(s.canonical(config, text)) }
+                    for text in table.labels.rule_spelled(slot.members) { members.push(s.canonical(config, text)) }
                     slots.push(members)
                 }
                 let key = ""
                 for members in slots { key.push("${std.text.join(members, " ")}\t") }
-                let outcome = table.labels.text(rule.outcome).to_owned()
+                let outcome = table.labels.rule_text(rule.outcome).to_owned()
                 if rule.outcome == rule.input { outcome = s.canonical(config, outcome) }
                 let known = false
                 for held in shipped {
@@ -485,14 +485,14 @@ priv fn published_pair(s: Spellings, lefts: [str], outcomes: [str]) -> (Publishe
     let rules: Vec<Rule> = []
     for config in 0u64..2 {
         let pool = LabelPool.new()
-        let slots: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [pool.intern(lefts[config])] }]
+        let slots: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [pool.intern_rule(lefts[config])] }]
         for _ in 0u64..4 { slots.push(RuleSlot { constrained: false, members: [] }) }
-        rules.push(Rule { input: pool.intern("qsPea"), slots, outcome: pool.intern(outcomes[config]), provenance: [], joint: false })
+        rules.push(Rule { input: pool.intern_rule("qsPea"), slots, outcome: pool.intern_rule(outcomes[config]), provenance: [], joint: false })
         pools.push(move pool)
     }
     let labels = CommonLabels.of(s, mut pools)
     let p = Published.new(2, labels)
-    for config in 0u64..2 { p.publish(labels, config, rules[config].input, [rules[config].clone()]) }
+    for config in 0u64..2 { p.publish(labels, config, row_label(rules[config].input), [rules[config].clone()]) }
     (move p, move labels)
 }
 
@@ -742,9 +742,9 @@ test "an imported window the rules answer otherwise is named with the configurat
     let order = LabelOrder.of(mut labels)
     let input = labels.intern("qsPea")
     let left = labels.intern("qsMay.x")
-    let slots: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [left] }]
+    let slots: Vec<RuleSlot> = [RuleSlot { constrained: true, members: [rule_label(left)] }]
     for _ in 0u64..4 { slots.push(RuleSlot { constrained: false, members: [] }) }
-    let rule = Rule { input, slots, outcome: labels.intern("qsPea.x"), provenance: [], joint: false }
+    let rule = Rule { input: rule_label(input), slots, outcome: labels.intern_rule("qsPea.x"), provenance: [], joint: false }
     let key = Key { input, left, right1: labels.intern("a"), right2: order.na, right3: order.na, right4: order.na }
     let row = ImportedRow { key, outcome: labels.intern("qsPea.x"), source: 1, live: 0b10, provenance: [], joint: false, chain: .None }
     let wrong = ImportedRow { key, outcome: labels.intern("qsPea.y"), source: 1, live: 0b10, provenance: [], joint: false, chain: .None }

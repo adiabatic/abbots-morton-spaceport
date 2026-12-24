@@ -224,6 +224,15 @@ pub fn match_set(index: Index, when: When, owner: u32) -> MatchSet fails { Settl
     MatchSet { boxes }
 }
 
+/// Whether some window the set holds has a letter, by its symbol, next to the record's own on one side.
+pub fn MatchSet.admits_beside(set: MatchSet, right: bool, letter: Sym) -> bool {
+    for held in set.boxes {
+        let values = held.admitted(if right { RIGHT | FAMILY } else { FAMILY })
+        if values.listed.contains(letter.id) != values.but { return true }
+    }
+    false
+}
+
 /// Whether everything a `when:` admits has its next letter on a list, through `family:`, `class:`, or an `except:` of letters alone. One that admits nothing answers false.
 pub fn lists_the_next_letter(index: Index, when: When, owner: u32) -> bool fails { SettleError } {
     let set = match_set(index, when, owner)?

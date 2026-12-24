@@ -1,0 +1,48 @@
+// A windows head file unpacked whole. Such a file is one gzip member (RFC 1952) with no flag set, which is what the writer of the windows parts makes ([`GzipWriter`]), so an optional header field, a second member and any byte after the trailer are refused.
+//
+// `ams_sweep` has a reader of whole gzip files too. It takes the optional fields and several members, and words its refusals otherwise.
+namespace ams_build
+
+priv const GZIP_HEADER: u64 = 10
+priv const GZIP_TRAILER: u64 = 8
+
+/// The unpacked bytes of one gzip member.
+pub fn unpack_member(packed: [u8]) -> Vec<u8> fails { BuildError } {
+    if packed.is_empty() { fail build_failure("an empty file is not gzip") }
+    if packed.len() < GZIP_HEADER { fail build_failure("the gzip member ends inside its header") }
+    if packed[0] != 0x1F || packed[1] != 0x8B { fail build_failure("not gzip: the magic bytes are not 1f 8b") }
+    if packed[2] != 8 { fail build_failure("the gzip member's compression method is ${packed[2]}, not deflate") }
+    if packed[3] != 0 {
+        let flags = ""
+        ams_kernel.push_hex(mut flags, packed[3].to_u32(), 2)
+        fail build_failure("the gzip member's header sets the flags 0x$flags, where the writer sets none")
+    }
+    if packed.len() < GZIP_HEADER + GZIP_TRAILER { fail build_failure("the gzip member ends before its trailer") }
+    let end = packed.len() - GZIP_TRAILER
+    let crc = std.bytes.load_u32_le(packed, end)
+    let length = std.bytes.load_u32_le(packed, end + 4)
+    // A damaged trailer may tell of more than the stream can hold.
+    let room = std.num.max(std.num.min(length.to_u64(), packed.len() * ams_sweep.DEFLATE_RATIO), 65_536)
+    let out: Vec<u8> = Vec.with_capacity(room)
+    out.resize_u8(std.num.min(room, 1_048_576), 0)
+    let stream = packed[0..end]
+    let inflater = ams_sweep.Inflater.new()
+    let at = GZIP_HEADER
+    let made: u64 = 0
+    loop {
+        match inflater.run(stream, mut at, mut out, mut made, 0, false) {
+            .Done => break,
+            .Full => {
+                let size = out.len()
+                out.resize_u8(if size < room { std.num.min(size * 2, room) } else { size * 2 }, 0)
+            },
+            .Truncated => fail build_failure("the gzip member's deflate stream is truncated"),
+            _ => fail build_failure("the gzip member's deflate stream does not inflate (Failed)"),
+        }
+    }
+    if at != end { fail build_failure("${end - at} bytes follow the gzip member's deflate stream before its trailer, where the writer writes one member and nothing after it") }
+    if ams_sweep.crc32(out.view_range(0, made)) != crc { fail build_failure("the gzip member's CRC-32 is not its trailer's") }
+    if (made & 0xFFFF_FFFF).to_u32() != length { fail build_failure("the gzip member's length is not its trailer's") }
+    out.truncate(made)
+    out
+}

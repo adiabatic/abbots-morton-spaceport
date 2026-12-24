@@ -100,3 +100,13 @@ test "an integer past 64 bits is refused, or stands as no integer where any is t
     let doc = parse_py(text.clone(), .LastWinsAnyInteger)?
     assert doc.as_int(doc.first(0)) == .Some(std.i64.MAX) && doc.as_int(doc.after(doc.first(0))).is_none()
 }
+
+test "a zero with a sign is an integer to a reader of Python's numbers, and no count to one of counts" {
+    let text = std.bytes.of_str("[-0, 0, -1]")
+    for (dups, zero) in [(Dups.Refuse, true), (Dups.LastWins, true), (Dups.LastWinsAnyInteger, false)] {
+        let doc = parse_py(text.clone(), dups)?
+        let signed = doc.first(0)
+        let plain = doc.after(signed)
+        assert (doc.as_int(signed) == .Some(0)) == zero && doc.as_int(plain) == .Some(0) && doc.as_int(doc.after(plain)) == .Some(-1)
+    }
+}

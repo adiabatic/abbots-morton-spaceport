@@ -106,3 +106,11 @@ test "a request of another shape is refused" {
         assert refused is .Err(error) && error.message.starts_with(case.2)
     }
 }
+
+test "unit counts at the ends of 64 bits wrap" {
+    let low = "-9223372036854775808"
+    let manifest = json_of(r#"{"classes": [{"no_verdict": true, "unit_count": LOW}, {"no_verdict": false, "unit_count": 5}, {"no_verdict": true, "unit_count": LOW}, {"no_verdict": true, "unit_count": 7}]}"#.replace("LOW", low))?
+    assert exempt_units(manifest) == 7
+    assert exempt_units(json_of(r#"[{"no_verdict": true, "unit_count": 7}]"#)?) == 0
+    assert machine_units(std.i64.MIN, 1, 0) == std.i64.MAX && machine_units(3, 1, 1) == 1 && machine_units(3, 4, 1) == 0
+}

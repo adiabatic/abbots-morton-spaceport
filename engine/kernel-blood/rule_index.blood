@@ -5,7 +5,7 @@ namespace ams_kernel
 @derive(Copy)
 priv struct IndexedRule {
     slots: [u32; 5],
-    outcome: u16,
+    outcome: u32,
     position: u32,
 }
 
@@ -32,7 +32,7 @@ pub fn RuleIndex.new(table: RuleTable) -> RuleIndex {
         for at in 0..5 {
             if !rule.slots[at].constrained { continue }
             sorted.clear()
-            for member in rule.slots[at].members { sorted.push(member.to_u32()) }
+            for member in rule.slots[at].members { sorted.push(member) }
             sorted.sort()
             sorted.dedup()
             slots[at] = classes.intern(sorted)
@@ -60,13 +60,13 @@ pub fn RuleIndex.new(table: RuleTable) -> RuleIndex {
 
 /// Where a label's row starts.
 @inline
-priv fn RuleIndex.row(index: RuleIndex, label: u16) -> u64 {
+priv fn RuleIndex.row(index: RuleIndex, label: u32) -> u64 {
     let last = index.starts.len() - 1
     std.num.min(label.to_u64(), last) * index.width
 }
 
 /// First-match-wins over one window's six labels, the input's first: the matching rule's position in the table and its outcome, or None when no rule matches and the font leaves the glyph as it is.
-pub fn RuleIndex.first_match(index: RuleIndex, window: [u16; 6]) -> Option<(u64, u16)> {
+pub fn RuleIndex.first_match(index: RuleIndex, window: [u32; 6]) -> Option<(u64, u32)> {
     let input = window[0].to_u64()
     if input + 1 >= index.starts.len() { return .None }
     let left = index.row(window[1])
@@ -93,17 +93,17 @@ test "a class at a deep slot admits its members and nothing else" {
     let may = RuleSlot { constrained: true, members: [1] }
     let pair = RuleSlot { constrained: true, members: [3, 2] }
     let alone = RuleSlot { constrained: true, members: [2] }
-    let cases: Vec<(RuleSlot, RuleSlot, u16)> = [(pair.clone(), NO_SLOT, 4), (NO_SLOT, pair, 5), (alone, NO_SLOT, 6), (NO_SLOT, NO_SLOT, 7)]
+    let cases: Vec<(RuleSlot, RuleSlot, u32)> = [(pair.clone(), NO_SLOT, 4), (NO_SLOT, pair, 5), (alone, NO_SLOT, 6), (NO_SLOT, NO_SLOT, 7)]
     let rules: Vec<Rule> = []
     for case in cases { rules.push(Rule { input: 0, slots: [NO_SLOT, may.clone(), may.clone(), case.0.clone(), case.1.clone()], outcome: case.2, provenance: [], joint: false }) }
     let index = RuleIndex.new(RuleTable { labels, rules })
-    let unnamed: u16 = 900
-    let windows: Vec<(u16, u16, u64)> = [
-        (2, unnamed, 0), (3, 1, 0), (2, 3, 0), (1, 2, 1), (0, 3, 1), (0, 1, 3), (1, 0, 3), (unnamed, unnamed, 3), (NO_LABEL, NO_LABEL, 3),
+    let unnamed: u32 = 900
+    let windows: Vec<(u32, u32, u64)> = [
+        (2, unnamed, 0), (3, 1, 0), (2, 3, 0), (1, 2, 1), (0, 3, 1), (0, 1, 3), (1, 0, 3), (unnamed, unnamed, 3), (NO_RULE_LABEL, NO_RULE_LABEL, 3),
     ]
     for window in windows {
         let .Some(found) = index.first_match([0, unnamed, 1, 1, window.0, window.1]) else { assert false }
-        assert found.0 == window.2 && found.1 == window.2.to_u16() + 4
+        assert found.0 == window.2 && found.1 == window.2.to_u32() + 4
     }
     assert index.first_match([3, unnamed, 1, 1, 2, 2]).is_none() && index.first_match([unnamed, unnamed, 1, 1, 2, 2]).is_none()
     assert index.first_match([0, unnamed, 2, 1, 2, 2]).is_none()

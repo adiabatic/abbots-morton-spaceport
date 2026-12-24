@@ -173,12 +173,11 @@ priv fn read_new_corpus(corpus: str) -> NewCorpus needs { Posix, std.sys.Fs } fa
     let path = path_in(corpus, "manifest.json")
     let raw = read_file_whole(path) catch { std.os.Errno { code } => fail sweep_failure("$path: ${errno_text(std.os.Errno { code })}") }
     let manifest = parse_py(move raw, .Refuse) catch { SweepError { message } => fail sweep_failure("$path does not read: $message") }
-    let stamp = manifest.get(0, "generated_at") ?? 0
-    if !manifest.is_text(stamp) { fail sweep_failure("$path names no `generated_at` string, so no store can be stamped for it") }
+    let .Some(stamp) = manifest.text_at(["generated_at"]) else { fail sweep_failure("$path names no `generated_at` string, so no store can be stamped for it") }
     let human: Vec<str> = []
-    let ids = manifest.get(0, "human_unit_ids") ?? 0
-    let whole = manifest.is_list(ids)
-    if whole {
+    let whole = false
+    if manifest.list_under(0, "human_unit_ids") is .Some(ids) {
+        whole = true
         for id in ids + 1..manifest.after(ids) {
             whole = whole && manifest.is_text(id)
             if whole { human.push(manifest.text(id).to_owned()) }
@@ -186,7 +185,7 @@ priv fn read_new_corpus(corpus: str) -> NewCorpus needs { Posix, std.sys.Fs } fa
     }
     if !whole { fail sweep_failure("$path's `human_unit_ids` is not a list of strings, so the land cannot tell which verdicts stay") }
     human.sort()
-    NewCorpus { stamp: manifest.text(stamp).to_owned(), human }
+    NewCorpus { stamp, human }
 }
 
 /// A path beside another, whose name is the other's with `suffix` after it.

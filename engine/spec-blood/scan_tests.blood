@@ -32,3 +32,53 @@ test "a block mapping holds its keys, values and sequences" {
 test "a syntax error stops the events at its line" {
     assert events_of("rune: qsIt\n  bad: [\n").ends_with("2: mapping values are not allowed in this context\n")
 }
+
+/// What the scanner makes of the value of `a`, or its refusal: the text of the second scalar, or the line and the message.
+priv fn scalar_of(text: str) -> str {
+    let scalars: Vec<str> = []
+    let parser = Parser.new(text)
+    try {
+        while parser.next_event()? is .Some(event) { if event.kind == .Scalar { scalars.push(event.text.clone()) } }
+    } catch {
+        ScanError { message, line } => { return "$line: $message" }
+    }
+    scalars[1].clone()
+}
+
+test "an escape takes the hexadecimal digits and no letter past them" {
+    for text in ["\"\\x4g\"", "\"\\x4G\"", "\"\\x4`\"", "\"\\x@4\""] { assert scalar_of("a: $text") == "1: while parsing a quoted scalar, did not find expected hexadecimal number" }
+    assert scalar_of("a: \"\\x4a\\x4F\"") == "JO"
+}
+
+test "a verbatim tag ends with its bracket" {
+    assert scalar_of("a: !<tag:x 3") == "1: while scanning a verbatim tag, did not find the expected '>'"
+    assert scalar_of("a: !<tag:x> 3") == "3"
+}
+
+/// The sign after `|` or `>` stands before the digit of the indentation or after it.
+test "a block text keeps or strips its last line breaks as its sign says" {
+    assert scalar_of("a: |\n  x\n\n") == "x\n"
+    assert scalar_of("a: |+\n  x\n\n") == "x\n\n"
+    assert scalar_of("a: |-\n  x\n") == "x"
+    assert scalar_of("a: >+2\n    x\n\n") == "  x\n\n"
+    assert scalar_of("a: >2-\n    x\n") == "  x"
+}
+
+/// The text's end counts as a line break only where the last line has spaces and no break came before it.
+test "a kept block text with nothing in it is its line breaks" {
+    assert scalar_of("a: |+\n") == ""
+    assert scalar_of("a: |+\n  ") == "\n"
+    assert scalar_of("a: |+\n\n\n") == "\n\n"
+    assert scalar_of("a: |+\n\n\n  ") == "\n\n"
+    assert scalar_of("a: |-\n\n\n  ") == ""
+}
+
+/// What would go on with the text on the line right after the comment is refused at the comment, a bracket among it, and a text that ends there is not.
+test "a comment inside a plain text is refused" {
+    let refusal: str = "1: comment intercepting the multiline text"
+    assert scalar_of("a: b # c\n  d\n") == refusal
+    assert scalar_of("a: b # c\n  {x}\n") == refusal
+    assert scalar_of("a: b # c\n\n  d\n") == "3: while parsing a block mapping, did not find expected key"
+    assert scalar_of("a: b # c\n  : d\n") == "2: while parsing a block mapping, did not find expected key"
+    for ended in ["a: b # c\n", "a: b # c\n  ", "a: b # c\nd: 1\n"] { assert scalar_of(ended) == "b" }
+}

@@ -1,0 +1,49 @@
+// The tests of which paths lead to one file.
+namespace ams_build
+
+test "two spellings of a path and two links to a file reach one file" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-one-file")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        std.sys.write_text("$root/a", "a")?
+        std.sys.write_text("$root/b", "a")?
+        std.sys.Fs.create_dir("$root/in")?
+        let first = file_reach("$root/a")
+        let again = file_reach("$root/in/../a")
+        let other = file_reach("$root/b")
+        let .Found { reach: one } = first else { assert false }
+        let .Found { reach: two } = again else { assert false }
+        let .Found { reach: three } = other else { assert false }
+        assert one.is(two) && !one.is(three)
+        assert file_reach("$root/none/c") is .Nowhere
+        // Links to it, by a path and in a directory that is a link, the same name in another case, and names that lead to no file.
+        std.sys.Fs.symlink("$root/a", "$root/link")?
+        std.sys.Fs.symlink("$root", "$root/in/up")?
+        std.sys.Fs.symlink("$root/gone", "$root/in/dead")?
+        for name in ["link", "in/up/a", "in/up/link"] {
+            let linked = file_reach("$root/$name")
+            let .Found { reach } = linked else { assert false }
+            assert reach.is(one) && one.is(reach) && !reach.is(three)
+        }
+        let cased = file_reach("$root/NEW")
+        let .Found { reach: upper } = cased else { assert false }
+        assert upper.inode.is_none() && staging_reach("$root/new")?.is(upper) && file_reach("$root/in/dead") is .Dangling
+        assert file_reach("$root/a/b") is .Untold { message } && message == "$root/a/b: Not a directory (os error 20)"
+        assert (try staging_reach("$root/a/b")).is_err() && !staging_reach("$root/link")?.is(three)
+        // One file under two inodes' names: its hard link is known by the inode alone, and an open descriptor by the file it holds.
+        second_name("$root/a", "$root/second")?
+        let twin = file_reach("$root/second")
+        let .Found { reach: other_name } = twin else { assert false }
+        assert other_name.is(one) && !other_name.is(three)
+        let held = ams_sweep.open_file("$root/a", std.os.O_RDONLY, 0) catch { std.os.Errno { .. } => assert false }
+        defer close_file(held)
+        let opened = file_reach("/dev/fd/$held")
+        let .Found { reach: by_number } = opened else { assert false }
+        assert by_number.is(one) && !by_number.is(three)
+        // A file that is not there yet is known by where it would be.
+        let staged = staging_reach("$root/new")?
+        let spelled = staging_reach("$root/in/../new")?
+        assert staged.is(spelled) && !staged.is(staging_reach("$root/newer")?) && staging_reach("$root/a")?.is(one)
+    }
+}

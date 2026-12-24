@@ -84,8 +84,12 @@ pub fn Reads.join(mut r: Reads, other: Reads) {
 pub const ANY_STATE: u8 = 0xFF
 /// A state no cell has, for a name that is neither a height nor `none`.
 pub const NEVER_STATE: u8 = 0xFE
-/// A stance ordinal or a height no candidate has, for a record that names an unknown one.
+/// A height no candidate has, for a record that names an unknown one.
 pub const NO_SUCH: u8 = 0x80
+/// A stance ordinal no candidate has, for a record that names an unknown one.
+pub const NO_SUCH_STANCE: u16 = 0xFFFF
+/// How many codes a height or `none` can have.
+pub const HEIGHT_CODES: u64 = 32
 
 /// A `right:` condition. `yes` holds the codes it accepts, `maybe` the ones that leave it open, and `flawed` the ones whose evaluation raises `flaw`. `nested` are the `except:` entries whose verdict also reads later slots, and `then` is the condition on the next slot. Ids are positions plus one, with zero for none.
 pub struct RightForm {
@@ -108,7 +112,8 @@ pub struct RightForm {
 pub struct LeftForm {
     pub codes: Mask,
     pub flawed: Mask,
-    pub stances: Mask,
+    /// The stances it names, as a position in the forms' stance sets plus one, or zero for any.
+    pub stances: u32,
     pub reads: Reads,
     pub flaw: u32,
     pub joined: u8,
@@ -123,7 +128,7 @@ pub struct LeftForm {
 /// A `when:`. `self_entry` and `self_exit` are zero for any state, one for a live side, two for a dead one and three for a state no side has; `word` is zero for any place, then one to four for initial, medial, final and isolated, and five for a place no letter has.
 @derive(Copy)
 pub struct WhenForm {
-    pub feature: u8,
+    pub feature: u16,
     pub self_entry: u8,
     pub self_exit: u8,
     pub word: u8,
@@ -145,7 +150,7 @@ pub struct RowForm {
 /// An unlock. `extra` marks an exit the stance does not declare, which the unlock offers as a row of its own.
 @derive(Copy)
 pub struct UnlockForm {
-    pub feature: u8,
+    pub feature: u16,
     pub entry: u8,
     pub exit: u8,
     pub extra: bool,
@@ -160,8 +165,8 @@ pub struct UnlockForm {
 @derive(Copy)
 pub struct StanceForm {
     pub rune: u32,
-    pub ordinal: u8,
-    pub order: u8,
+    pub ordinal: u16,
+    pub order: u16,
     pub needs_entry: bool,
     pub needs_exit: bool,
     pub entries_from: u32,
@@ -176,7 +181,7 @@ pub struct StanceForm {
 @derive(Copy)
 pub struct Pattern {
     pub present: bool,
-    pub stance: u8,
+    pub stance: u16,
     pub entry: u8,
     pub exit: u8,
 }
@@ -196,7 +201,7 @@ pub fn Pattern.picks(p: Pattern, c: Candidate) -> bool {
 @derive(Copy)
 pub struct RecordForm {
     pub place: RecordRef,
-    pub stance: u8,
+    pub stance: u16,
     pub entry: u8,
     pub exit: u8,
     pub absolute: bool,
@@ -204,6 +209,8 @@ pub struct RecordForm {
     pub over: Pattern,
     pub pick: Pattern,
     pub when: u32,
+    /// Whether the condition names a class that nothing defines.
+    pub unclassed: bool,
     pub pointer: u32,
 }
 
@@ -245,14 +252,14 @@ priv struct GroupForm {
 /// The codes of the spec's names, each table indexed by a symbol's id.
 pub struct Names {
     pub vocab: Vocab,
-    /// How many runes the spec models. Their codes come first, in declaration order, and the registry's other families follow.
+    /// How many runes the spec models. Their codes come first, in declaration order, and the registry's other families follow while the packed forms have codes for them.
     pub modeled: u32,
     pub letters: Mask,
-    priv codes: Vec<u8>,
-    priv stance_ordinals: Vec<u8>,
-    priv heights: Vec<u8>,
-    priv features: Vec<u8>,
-    priv classes: Vec<u8>,
+    priv codes: Vec<u32>,
+    priv stance_ordinals: Vec<u32>,
+    priv heights: Vec<u32>,
+    priv features: Vec<u32>,
+    priv classes: Vec<u32>,
     pub rune_syms: Vec<Sym>,
     pub stance_syms: Vec<Sym>,
     /// The registry's heights in declaration order, then any height a row or unlock names that the registry does not.
@@ -276,8 +283,9 @@ pub struct Forms {
     pub rows: Vec<RowForm>,
     pub unlocks: Vec<UnlockForm>,
     pub stances: Vec<StanceForm>,
-    /// For each stance, sixteen sets of exit heights: the ones its pairings admit beside each entry.
-    pub allowed: Vec<u16>,
+    /// For each stance, a set of exit heights per height code: the ones its pairings admit beside each entry.
+    pub allowed: Vec<u32>,
+    priv stance_sets: Vec<SetMask>,
     pub records: Vec<RecordForm>,
     pub runes: Vec<RuneForm>,
     pub flaws: Vec<str>,
@@ -287,6 +295,8 @@ pub struct Forms {
 
 pub struct Index {
     pub spec: Spec,
+    /// What the spec has more of than the packed forms can name, as a sentence, or None. An index with a fault has names and no forms: a spec can be derived from it, and nothing can settle under it.
+    pub fault: Option<str>,
     pub names: Names,
     pub forms: Forms,
     priv unjoined: Vec<Sym>,
@@ -297,12 +307,16 @@ pub struct Index {
 }
 
 @inline
-priv fn at_sym(table: Vec<u8>, name: Sym) -> u32 {
+priv fn at_sym(table: Vec<u32>, name: Sym) -> u32 {
     let at = name.id.to_u64()
-    if at < table.len() { table[at].to_u32() } else { 0 }
+    if at < table.len() { table[at] } else { 0 }
 }
 
-/// A family's token code, or zero for a name that is no registered family.
+/// Whether a set of stances, by its position plus one, holds an ordinal.
+@inline
+pub fn Forms.names_stance(f: Forms, set: u32, ordinal: u32) -> bool { f.stance_sets[(set - 1).to_u64()].has(ordinal) }
+
+/// A family's token code, or zero for a name that is no registered family or an unmodeled one past the last code.
 pub fn Names.code(n: Names, name: Sym) -> u32 { at_sym(n.codes, name) }
 /// A stance name's ordinal, or zero for a name no rune declares.
 pub fn Names.stance(n: Names, name: Sym) -> u32 { at_sym(n.stance_ordinals, name) }
@@ -313,13 +327,13 @@ pub fn Names.feature(n: Names, name: Sym) -> u32 { at_sym(n.features, name) }
 /// A predicate class's position plus one, or zero for a name that is none.
 pub fn Names.class(n: Names, name: Sym) -> u32 { at_sym(n.classes, name) }
 
-priv struct Membership {
-    members: Mask,
-    reads: Reads,
+pub struct Membership {
+    pub members: Mask,
+    pub reads: Reads,
 }
 
 /// The families a `class:` names: a registry predicate class first, then a group of the owning rune, then the group of that name on the first rune to declare one.
-priv fn Names.class_members(n: Names, name: Sym, owner: u32) -> Option<Membership> {
+pub fn Names.class_members(n: Names, name: Sym, owner: u32) -> Option<Membership> {
     let reads = NO_READS
     let class = n.class(name)
     if class != 0 {
@@ -347,7 +361,9 @@ priv fn Names.state(n: Names, name: Sym) -> u8 {
     if height == 0 { NEVER_STATE } else { height.to_u8() }
 }
 
-priv fn known_or_none(code: u32) -> u8 { if code == 0 { NO_SUCH } else { code.to_u8() } }
+priv fn known_height(code: u32) -> u8 { if code == 0 { NO_SUCH } else { code.to_u8() } }
+
+priv fn known_stance(ordinal: u32) -> u16 { if ordinal == 0 { NO_SUCH_STANCE } else { ordinal.to_u16() } }
 
 priv fn is_codes(n: Names, wanted: Option<Sym>, left: bool) -> Mask {
     let .Some(name) = wanted else { return ALL_BITS }
@@ -373,7 +389,7 @@ priv fn family_codes(n: Names, families: Vec<Sym>) -> Mask {
     let out = NO_BITS
     for family in families {
         let code = n.code(family)
-        if code != 0 { out.add(code) }
+        if code != 0 && code <= LETTER_BASE + MAX_RUNES.to_u32() { out.add(code) }
     }
     out
 }
@@ -469,7 +485,7 @@ priv fn compile_right(mut f: Forms, n: Names, symbols: Interner, cond: Condition
 /// Compiles a `left:` condition and answers its id.
 priv fn compile_left(mut f: Forms, n: Names, symbols: Interner, cond: Condition, owner: u32) -> u32 {
     let form = LeftForm {
-        codes: is_codes(n, cond.is_token, true), flawed: NO_BITS, stances: ALL_BITS, reads: NO_READS, flaw: 0, joined: ANY_STATE,
+        codes: is_codes(n, cond.is_token, true), flawed: NO_BITS, stances: 0, reads: NO_READS, flaw: 0, joined: ANY_STATE,
         reads_any: false, stroke: 0, chained: 0, nested_from: 0, nested_to: 0,
     }
     if !cond.family.is_empty() || !cond.klass.is_empty() || !cond.stance.is_empty() || cond.joined_at.is_some() || cond.stroke.is_some() {
@@ -482,11 +498,13 @@ priv fn compile_left(mut f: Forms, n: Names, symbols: Interner, cond: Condition,
         }
         form.codes = passing
         if !cond.stance.is_empty() {
-            form.stances = NO_BITS
+            let named = NO_SETS
             for name in cond.stance {
                 let ordinal = n.stance(name)
-                if ordinal != 0 { form.stances.add(ordinal) }
+                if ordinal != 0 { named.add(ordinal) }
             }
+            f.stance_sets.push(named)
+            form.stances = f.stance_sets.len().to_u32()
         }
         if cond.joined_at is .Some(name) { form.joined = n.state(name) }
         if cond.stroke is .Some(stroke) { form.stroke = stroke.id }
@@ -508,7 +526,7 @@ priv fn compile_left(mut f: Forms, n: Names, symbols: Interner, cond: Condition,
 priv fn compile_when(mut f: Forms, n: Names, symbols: Interner, when: When, owner: u32) -> u32 {
     let v = n.vocab
     let form = WhenForm { feature: 0, self_entry: 0, self_exit: 0, word: 0, left: 0, right: 0 }
-    if when.feature is .Some(feature) { form.feature = n.feature(feature).to_u8() }
+    if when.feature is .Some(feature) { form.feature = n.feature(feature).to_u16() }
     form.self_entry = liveness(v, when.self_entry)
     form.self_exit = liveness(v, when.self_exit)
     if when.word is .Some(word) {
@@ -542,7 +560,7 @@ priv fn compile_pattern(n: Names, pattern: Option<Vec<(Sym, Sym)>>) -> Pattern {
     let out = Pattern { present: false, stance: 0, entry: ANY_STATE, exit: ANY_STATE }
     if pattern is .Some(items) {
         out.present = true
-        if pattern_value(items, n.vocab.stance) is .Some(name) { out.stance = known_or_none(n.stance(name)) }
+        if pattern_value(items, n.vocab.stance) is .Some(name) { out.stance = known_stance(n.stance(name)) }
         if pattern_value(items, n.vocab.entry) is .Some(name) { out.entry = n.state(name) }
         if pattern_value(items, n.vocab.exit) is .Some(name) { out.exit = n.state(name) }
     }
@@ -601,18 +619,18 @@ priv fn compile_rows(mut f: Forms, n: Names, symbols: Interner, rows: Vec<(Sym, 
 }
 
 /// The rank of each stance: its first position in the rune's order, or in declaration order when it writes none, after which the stances the order omits follow.
-priv fn stance_order(rune: Rune) -> Vec<u8> {
+priv fn stance_order(rune: Rune) -> Vec<u16> {
     let order: Vec<Sym> = []
     for name in rune.policy.order { order.push(name) }
     for held in rune.stances {
         if !order.contains(held.0) { order.push(held.0) }
     }
-    let out: Vec<u8> = []
+    let out: Vec<u16> = []
     for held in rune.stances {
         let at: u64 = 0
         while order[at] != held.0 { at += 1 }
-        assert at < 256
-        out.push(at.to_u8())
+        assert at < MAX_RANKED
+        out.push(at.to_u16())
     }
     out
 }
@@ -626,7 +644,7 @@ priv fn bears_an_entry(rune: Rune) -> bool {
     false
 }
 
-priv fn compile_stance(mut f: Forms, n: Names, symbols: Interner, stance: Stance, name: Sym, position: u32, order: u8) {
+priv fn compile_stance(mut f: Forms, n: Names, symbols: Interner, stance: Stance, name: Sym, position: u32, order: u16) {
     let surface: view Surface = stance.surface
     let entries_from = f.rows.len().to_u32()
     compile_rows(mut f, n, symbols, surface.entries, position, true)
@@ -636,7 +654,7 @@ priv fn compile_stance(mut f: Forms, n: Names, symbols: Interner, stance: Stance
     let unlocks_from = f.unlocks.len().to_u32()
     for unlock in surface.unlocks {
         let form = UnlockForm {
-            feature: n.feature(unlock.feature).to_u8(), entry: 0, exit: 0, extra: false, paired: false, pair_entry: 0, pair_exit: 0, when: 0,
+            feature: n.feature(unlock.feature).to_u16(), entry: 0, exit: 0, extra: false, paired: false, pair_entry: 0, pair_exit: 0, when: 0,
             pointer: pointer_in(f.pointers, unlock.provenance),
         }
         if unlock.entry is .Some(height) { form.entry = n.height(height).to_u8() }
@@ -654,64 +672,73 @@ priv fn compile_stance(mut f: Forms, n: Names, symbols: Interner, stance: Stance
         f.unlocks.push(form)
     }
     let closed = surface.pairings.only.is_some()
-    let allowed: Vec<u16> = std.Vec.filled(16, if closed { 0 } else { 0xFFFF })
-    let one: u16 = 1
+    let allowed: Vec<u32> = std.Vec.filled(HEIGHT_CODES, if closed { 0 } else { 0xFFFF_FFFF })
+    let one: u32 = 1
+    let codes = HEIGHT_CODES.to_u8()
     if surface.pairings.only is .Some(only) {
         for pairing in only {
             let entry = n.state(pairing.entry)
             let exit = n.state(pairing.exit)
-            if entry < 16 && exit < 16 { allowed[entry.to_u64()] |= one << exit.to_u16() }
+            if entry < codes && exit < codes { allowed[entry.to_u64()] |= one << exit.to_u32() }
         }
     }
     for pairing in surface.pairings.never {
         let entry = n.state(pairing.entry)
         let exit = n.state(pairing.exit)
-        if entry < 16 && exit < 16 { allowed[entry.to_u64()] &= ~(one << exit.to_u16()) }
+        if entry < codes && exit < codes { allowed[entry.to_u64()] &= ~(one << exit.to_u32()) }
     }
     for set in allowed { f.allowed.push(set) }
     f.stances.push(StanceForm {
-        rune: position, ordinal: n.stance(name).to_u8(), order, needs_entry: surface.require.contains(n.vocab.entry), needs_exit: surface.require.contains(n.vocab.exit),
+        rune: position, ordinal: n.stance(name).to_u16(), order, needs_entry: surface.require.contains(n.vocab.entry), needs_exit: surface.require.contains(n.vocab.exit),
         entries_from, entries_to: exits_from, exits_from, exits_to, unlocks_from, unlocks_to: f.unlocks.len().to_u32(),
     })
+}
+
+/// Whether a condition names a class that nothing defines, as far down as its exceptions and its later slots go.
+priv fn names_no_class(n: Names, when: When, owner: u32) -> bool {
+    if when.left is .Some(cond) { if lacks_a_class(n, cond, owner) { return true } }
+    if when.right is .Some(cond) { if lacks_a_class(n, cond, owner) { return true } }
+    false
+}
+
+priv fn lacks_a_class(n: Names, cond: Condition, owner: u32) -> bool {
+    for name in cond.klass { if n.class_members(name, owner).is_none() { return true } }
+    for inner in cond.except_ { if lacks_a_class(n, inner, owner) { return true } }
+    for next in cond.then { if lacks_a_class(n, next, owner) { return true } }
+    false
 }
 
 priv fn compile_record(mut f: Forms, n: Names, symbols: Interner, record: PolicyRecord, place: RecordRef) {
     let when = compile_when(mut f, n, symbols, record.when, place.rune)
     f.records.push(RecordForm {
         place,
-        stance: if record.stance is .Some(name) { known_or_none(n.stance(name)) } else { 0 },
-        entry: if record.entry is .Some(name) { known_or_none(n.height(name)) } else { 0 },
-        exit: if record.exit is .Some(name) { known_or_none(n.height(name)) } else { 0 },
+        stance: if record.stance is .Some(name) { known_stance(n.stance(name)) } else { 0 },
+        entry: if record.entry is .Some(name) { known_height(n.height(name)) } else { 0 },
+        exit: if record.exit is .Some(name) { known_height(n.height(name)) } else { 0 },
         absolute: record.mode == .Some(n.vocab.absolute),
         cell: compile_pattern(n, record.cell),
         over: compile_pattern(n, record.over),
         pick: compile_pattern(n, record.pick),
         when,
+        unclassed: names_no_class(n, record.when, place.rune),
         pointer: pointer_in(f.pointers, record.provenance),
     })
 }
 
-priv fn name_height(mut heights: Vec<u8>, mut syms: Vec<Sym>, name: Sym) {
-    if heights[name.id.to_u64()] != 0 { return }
+/// Gives a name the next ordinal, from one, unless it has one.
+priv fn name_next(mut ordinals: Vec<u32>, mut syms: Vec<Sym>, name: Sym) {
+    if ordinals[name.id.to_u64()] != 0 { return }
     syms.push(name)
-    assert syms.len() <= MAX_HEIGHTS
-    heights[name.id.to_u64()] = syms.len().to_u8()
-}
-
-priv fn name_feature(mut features: Vec<u8>, mut syms: Vec<Sym>, name: Sym) {
-    if features[name.id.to_u64()] != 0 { return }
-    syms.push(name)
-    assert syms.len() < 128
-    features[name.id.to_u64()] = syms.len().to_u8()
+    ordinals[name.id.to_u64()] = syms.len().to_u32()
 }
 
 priv fn build_names(spec: Spec, vocab: Vocab) -> Names {
     let size = spec.symbols.len() + 1
-    let codes: Vec<u8> = std.Vec.filled(size, 0)
-    let stance_ordinals: Vec<u8> = std.Vec.filled(size, 0)
-    let heights: Vec<u8> = std.Vec.filled(size, 0)
-    let features: Vec<u8> = std.Vec.filled(size, 0)
-    let classes: Vec<u8> = std.Vec.filled(size, 0)
+    let codes: Vec<u32> = std.Vec.filled(size, 0)
+    let stance_ordinals: Vec<u32> = std.Vec.filled(size, 0)
+    let heights: Vec<u32> = std.Vec.filled(size, 0)
+    let features: Vec<u32> = std.Vec.filled(size, 0)
+    let classes: Vec<u32> = std.Vec.filled(size, 0)
     let rune_syms: Vec<Sym> = []
     let stance_syms: Vec<Sym> = []
     let height_syms: Vec<Sym> = []
@@ -719,51 +746,47 @@ priv fn build_names(spec: Spec, vocab: Vocab) -> Names {
     let ys: Vec<i64> = []
     let registry: view ScriptRegistry = spec.root.registry
     for item in registry.heights {
-        name_height(mut heights, mut height_syms, item.0)
+        name_next(mut heights, mut height_syms, item.0)
         ys.push(item.1)
     }
     for entry in spec.root.runes { rune_syms.push(entry.0) }
     let modeled = rune_syms.len().to_u32()
+    // A condition that names a family without a code compiles as one that names no family, which is right because no window can hold the family.
     for item in registry.families {
-        if !rune_syms.contains(item.0) { rune_syms.push(item.0) }
+        if rune_syms.len() < MAX_RUNES && !rune_syms.contains(item.0) { rune_syms.push(item.0) }
     }
-    assert rune_syms.len() <= MAX_RUNES
     let letters = NO_BITS
     for at in 0..rune_syms.len() {
         let code = at.to_u32() + LETTER_BASE + 1
-        codes[rune_syms[at].id.to_u64()] = code.to_u8()
-        letters.add(code)
+        codes[rune_syms[at].id.to_u64()] = code
+        if at < MAX_RUNES { letters.add(code) }
     }
     let strokes: Vec<(u32, Mask)> = []
     for at in 0..spec.root.runes.len() {
         let rune: view Rune = spec.root.runes[at].1
         for held in rune.stances {
             let surface: view Surface = held.1.surface
-            if stance_ordinals[held.0.id.to_u64()] == 0 {
-                stance_syms.push(held.0)
-                assert stance_syms.len() <= MAX_STANCES
-                stance_ordinals[held.0.id.to_u64()] = stance_syms.len().to_u8()
-            }
+            name_next(mut stance_ordinals, mut stance_syms, held.0)
             for row in surface.entries {
-                name_height(mut heights, mut height_syms, row.0)
+                name_next(mut heights, mut height_syms, row.0)
                 if row.1.selectable && row.1.stroke is .Some(stroke) {
                     let held_at = strokes.len()
                     for i in 0..strokes.len() { if strokes[i].0 == stroke.id { held_at = i } }
                     if held_at == strokes.len() { strokes.push((stroke.id, NO_BITS)) }
-                    strokes[held_at].1.add(at.to_u32() + LETTER_BASE + 1)
+                    if at < MAX_RUNES { strokes[held_at].1.add(at.to_u32() + LETTER_BASE + 1) }
                 }
             }
-            for row in surface.exits { name_height(mut heights, mut height_syms, row.0) }
+            for row in surface.exits { name_next(mut heights, mut height_syms, row.0) }
             for unlock in surface.unlocks {
-                if unlock.entry is .Some(height) { name_height(mut heights, mut height_syms, height) }
-                if unlock.exit is .Some(height) { name_height(mut heights, mut height_syms, height) }
-                name_feature(mut features, mut feature_syms, unlock.feature)
-                if unlock.when is .Some(when) { if when.feature is .Some(feature) { name_feature(mut features, mut feature_syms, feature) } }
+                if unlock.entry is .Some(height) { name_next(mut heights, mut height_syms, height) }
+                if unlock.exit is .Some(height) { name_next(mut heights, mut height_syms, height) }
+                name_next(mut features, mut feature_syms, unlock.feature)
+                if unlock.when is .Some(when) { if when.feature is .Some(feature) { name_next(mut features, mut feature_syms, feature) } }
             }
         }
         for kind in RECORD_KINDS {
             for record in rune.policy.list(kind) {
-                if record.when.feature is .Some(feature) { name_feature(mut features, mut feature_syms, feature) }
+                if record.when.feature is .Some(feature) { name_next(mut features, mut feature_syms, feature) }
             }
         }
     }
@@ -774,8 +797,7 @@ priv fn build_names(spec: Spec, vocab: Vocab) -> Names {
     for item in registry.predicate_classes {
         let members = family_codes(names, item.1)
         names.class_masks.push(members)
-        assert names.class_masks.len() < 256
-        names.classes[item.0.id.to_u64()] = names.class_masks.len().to_u8()
+        names.classes[item.0.id.to_u64()] = names.class_masks.len().to_u32()
     }
     for at in 0..spec.root.runes.len() {
         for group in spec.root.runes[at].1.policy.groups {
@@ -786,10 +808,80 @@ priv fn build_names(spec: Spec, vocab: Vocab) -> Names {
     names
 }
 
-/// Indexes one parsed dump.
-pub fn Index.new(move spec: Spec) -> Index { Index.build(move spec, []) }
+/// What a spec has more of than the packed forms can name, or None. A letter that joins at a height named `none` is told here too: a condition that asks for `none` would mean both that height and a side without a join, and the forms hold one state.
+priv fn limits_fault(spec: Spec, names: Names) -> Option<str> {
+    let ranked: u64 = 0
+    for entry in spec.root.runes { ranked = std.num.max(ranked, entry.1.policy.order.len() + entry.1.stances.len()) }
+    let counts = [
+        (names.modeled.to_u64(), MAX_RUNES, "letters"),
+        (names.stance_syms.len(), MAX_STANCES, "stance names"),
+        (ranked, MAX_RANKED, "stances and names in the order of one letter"),
+        (names.height_syms.len(), MAX_HEIGHTS, "heights"),
+        (names.feature_syms.len(), MAX_SETS, "stylistic sets"),
+    ]
+    for count in counts {
+        if count.0 > count.1 { return .Some("the spec has ${count.0} ${count.2}, and the kernel can settle at most ${count.1}") }
+    }
+    for entry in spec.root.runes {
+        if joins_at(entry.1, names.vocab.none) { return .Some("${spec.symbols.resolve(entry.0)} joins at a height named none, which is the word for a side that does not join") }
+        let cells = most_cells(entry.1)
+        if cells > MAX_CELLS { return .Some("${spec.symbols.resolve(entry.0)} has up to $cells cells to choose from, and the kernel can settle at most $MAX_CELLS") }
+        for list in [entry.1.policy.list(.Extend), entry.1.policy.list(.Contract)] {
+            for record in list {
+                for pixels in [record.by ?? 0, record.trim ?? 0] {
+                    if pixels > MAX_PIXELS || pixels < -MAX_PIXELS {
+                        return .Some("${spec.symbols.resolve(entry.0)} has a record that moves a connector by $pixels pixels, and the kernel can settle at most $MAX_PIXELS")
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
 
-/// Indexes a dump, or the every-set spec derived from one, whose letters bear an entry exactly when the letters they copy do.
+/// Whether some stance of a letter declares or unlocks a side at a height.
+priv fn joins_at(rune: Rune, height: Sym) -> bool {
+    for held in rune.stances {
+        let surface: view Surface = held.1.surface
+        for row in surface.entries { if row.0 == height { return true } }
+        for row in surface.exits { if row.0 == height { return true } }
+        for unlock in surface.unlocks { if unlock.entry == .Some(height) || unlock.exit == .Some(height) { return true } }
+    }
+    false
+}
+
+/// The most cells a letter can have in one window: for each stance, one that does not join and one for each exit it declares or unlocks.
+priv fn most_cells(rune: Rune) -> u64 {
+    let out: u64 = 0
+    for held in rune.stances {
+        let surface: view Surface = held.1.surface
+        out += 1 + surface.exits.len()
+        for unlock in surface.unlocks {
+            if unlock.exit is .Some(height) {
+                let declared = false
+                for row in surface.exits { if row.0 == height { declared = true } }
+                if !declared { out += 1 }
+            }
+        }
+    }
+    out
+}
+
+/// Indexes one parsed dump, and refuses one past the limits ([`Index.fault`]). A program that reads a dump calls this, since a rune file can hold a number past them.
+pub fn Index.within(move spec: Spec) -> Index fails { IngestError } {
+    let index = Index.build(move spec, [])
+    if index.fault is .Some(fault) { fail IngestError { message: fault.clone() } }
+    index
+}
+
+/// Indexes one parsed dump that is known to be within the limits; it traps on one that is not.
+pub fn Index.new(move spec: Spec) -> Index {
+    let index = Index.build(move spec, [])
+    assert index.fault.is_none()
+    index
+}
+
+/// Indexes a dump, or the every-set spec derived from one, whose letters bear an entry exactly when the letters they copy do. The caller reads [`Index.fault`] before it settles anything.
 pub fn Index.build(move spec: Spec, move derivation: Vec<Derivation>) -> Index {
     let vocab = build_vocab(mut spec.symbols)
     let composed: Vec<str> = []
@@ -798,9 +890,11 @@ pub fn Index.build(move spec: Spec, move derivation: Vec<Derivation>) -> Index {
     for text in composed { unjoined.push(spec.symbols.intern(text)) }
     let names = build_names(spec, vocab)
     let forms = Forms {
-        rights: [], lefts: [], nested: [], whens: [], scopes: [], rows: [], unlocks: [], stances: [], allowed: [], records: [], runes: [], flaws: [],
+        rights: [], lefts: [], nested: [], whens: [], scopes: [], rows: [], unlocks: [], stances: [], allowed: [], stance_sets: [], records: [], runes: [], flaws: [],
         pointers: gather_pointers(spec),
     }
+    let fault = limits_fault(spec, names)
+    if fault.is_some() { return Index { spec, fault, names, forms, unjoined, derivation, copy_at: [] } }
     for at in 0..spec.root.runes.len() {
         let name = spec.root.runes[at].0
         let rune: view Rune = spec.root.runes[at].1
@@ -818,7 +912,6 @@ pub fn Index.build(move spec: Spec, move derivation: Vec<Derivation>) -> Index {
             }
         }
         let order = stance_order(rune)
-        assert rune.stances.len() < 256
         for i in 0..rune.stances.len() {
             compile_stance(mut forms, names, spec.symbols, rune.stances[i].1, rune.stances[i].0, position, order[i])
         }
@@ -845,7 +938,7 @@ pub fn Index.build(move spec: Spec, move derivation: Vec<Derivation>) -> Index {
         copy_at = std.Vec.filled(128, 0)
         for at in 0..derived.copies.len() { copy_at[names.code(derived.copies[at].name).to_u64()] = at.to_u8() + 1 }
     }
-    Index { spec, names, forms, unjoined, derivation, copy_at }
+    Index { spec, fault, names, forms, unjoined, derivation, copy_at }
 }
 
 /// The index of the spec the letters are written in: for the every-set spec's index the one it was derived from, and for any other index itself.

@@ -1,0 +1,62 @@
+// What a program of these packages does before it reads its command line, so that it behaves in a pipeline as its callers expect whatever it was started with.
+namespace ams_kernel
+
+/// Keeps the three standard streams usable for the whole run: a write to a pipe that nothing reads fails with an error in place of ending the process, and a stream the process was started without is `/dev/null`. It must run before anything is opened.
+pub fn settle_streams() needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Process.ignore_sigpipe()
+    open_missing_streams()
+}
+
+/// Opens `/dev/null` in the place of each of the three standard streams that the process was started without. Otherwise the next file that is opened takes the number of one, and what the process says is written into it.
+priv fn open_missing_streams() needs { std.sys.Fs } {
+    let spare = fill_streams() {
+        let Ok(file) = try std.sys.Fs.open("/dev/null", .ReadWrite) else { return .None }
+        .Some(std.os.into_raw(move file))
+    }
+    if spare is .Some(number) { std.sys.Fs.close_quiet(std.os.from_raw(number)) }
+}
+
+/// Opens until a file's number is past the standard streams' three, and answers that number, or None when nothing more opens. An opened file takes the lowest number that is free, so each of the three is taken by then.
+priv fn fill_streams(open: || -> Option<i32>) -> Option<i32> {
+    loop {
+        let number = open()
+        if number is .Some(held) { if held <= 2 { continue } }
+        return number
+    }
+}
+
+/// The arguments the process was started with, without the program's name, or None when one of them is not UTF-8. Reading them as text alone replaces what is not, and so would name another file.
+pub fn read_arguments() -> Option<Vec<str>> needs { std.sys.Env } { arguments_of(std.os.args_bytes()) }
+
+priv fn arguments_of(given: [std.bytes.Bytes]) -> Option<Vec<str>> {
+    let arguments: Vec<str> = []
+    for argument in given {
+        arguments.push(argument.to_str() catch { std.Malformed { .. } => { return .None } })
+    }
+    .Some(arguments)
+}
+
+test "a missing standard stream is taken by an opened file, and the one file past them is given back" {
+    let cases: Vec<Vec<i32>> = [[0], [1], [0, 2], [0, 1, 2], []]
+    for missing in cases {
+        let taken: Vec<i32> = []
+        for number in 0i32..3 { if !missing.contains(number) { taken.push(number) } }
+        let spare = fill_streams() {
+            let lowest: i32 = 0
+            while taken.contains(lowest) { lowest += 1 }
+            taken.push(lowest)
+            .Some(lowest)
+        }
+        assert spare == .Some(3) && taken.len() == 4
+    }
+    assert fill_streams() { .None }.is_none()
+}
+
+test "arguments are read as text, and one that is not makes the whole line none" {
+    let plain = std.bytes.Bytes.new()
+    plain.push_str("\u{B7}Pea")
+    let bad = std.bytes.Bytes.new()
+    bad.push_byte(0xFF)
+    assert arguments_of([plain.clone()]) == .Some(["\u{B7}Pea"]) && arguments_of([]) == .Some([])
+    assert arguments_of([plain, bad]).is_none()
+}

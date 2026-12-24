@@ -1,0 +1,350 @@
+// The intent of Senior Regular, computed from the records the glyph chain minted, the glyph files, the glyph-name map and the runes' code points: which glyphs the font holds under which names, each one's advance, the cmap, and the GDEF classes. These are the font compile's rules, stated apart from it: nothing here calls the compile or reads a record it made. A rule that changes in the compile on purpose changes here too.
+//
+// - The glyphs. A rune record stands under its name with `.prop` after it for a `qs` glyph, and under its name for any other. A key that ends in `.prop`, or holds `.prop.`, names its glyph without that part and stands in place of the plain record of that name. A rune record stands in place of a glyph file's record of the same glyph. `space` and `uni200C` are there with no ink when no rune record has their name, and `.notdef` always is. A font of runes alone holds no glyph-file record.
+// - The advances. A record's `advance_width` in pixels, or its drawing's width with a blank pixel on each side, less the pixel by which Senior sets Quikscript glyphs closer; a glyph with neither is seven pixels wide. A composite, a record with a base and no row of its own, is as wide as the widest of its parts.
+// - The cmap. A rune's glyph at the code point its rune file gives, `space` at U+0020, and any other glyph at the code point its name stands for; a glyph whose name still holds a proportional part, at none.
+// - The GDEF classes. A combining mark is of class 3 and a glyph with an anchor of a side that a mark sits on is of class 1, and none is classed where no mark or no anchored glyph exists.
+//
+// The refusals come in this order: a glyph-file record that is no mapping, or that names the same glyph as another; an `advance_width` that is no integer; two glyphs at one code point.
+//
+// Rust computes in 128-bit integers. Here a sum or a product past 64 bits stays at the end of the range, where Rust puts the result when it leaves it for a table field.
+namespace ams_build
+
+/// The pixel size of a font of runes alone.
+priv const RUNES_ALONE_PIXEL: i64 = 50
+/// The width in pixels of `.notdef` and of a glyph that neither draws nor gives an advance.
+priv const DEFAULT_PIXELS: i64 = 7
+priv const PROPORTIONAL: str = ".prop"
+
+/// A glyph of the font, but `.notdef`.
+pub struct SeniorGlyph {
+    pub name: str,
+    /// Its record, a place in [`SeniorGlyphs.records`].
+    pub record: u32,
+    /// Its advance in font units, None for a composite the compile refuses and for a `space` that gives none.
+    pub advance: Option<i64>,
+    /// The merged record it is made of.
+    origin: u64,
+}
+
+/// The font's glyphs in the order of their records.
+pub struct SeniorGlyphs {
+    pub records: Vec<SourceRecord>,
+    pub glyphs: Vec<SeniorGlyph>,
+    places: Map<str, u64>,
+    /// The glyph that each proportional key names.
+    renamed: Map<str, str>,
+    /// A pixel's size in font units.
+    pub pixel: i64,
+}
+
+/// The intent, and the glyphs it is computed from.
+pub struct SeniorIntent {
+    pub intent: ReadIntent,
+    pub held: SeniorGlyphs,
+}
+
+/// The place of a glyph by its name.
+pub fn SeniorGlyphs.find(s: SeniorGlyphs, name: str) -> Option<u64> { s.places.get_cloned_str(name) }
+
+/// The place of the glyph that a composite's part names: the one of that name with `.prop` after it, or else the one of that name.
+pub fn SeniorGlyphs.part(s: SeniorGlyphs, name: str) -> Option<u64> {
+    let own = s.find("$name$PROPORTIONAL")
+    if own.is_some() { own } else { s.find(name) }
+}
+
+/// The name of a composite's base with the proportional part of a key taken out.
+pub fn SeniorGlyphs.base_name(s: SeniorGlyphs, base: str) -> str { s.renamed.get_cloned_str(base) ?? base.clone() }
+
+/// The record of the glyph at a place.
+pub fn SeniorGlyphs.record_at(s: SeniorGlyphs, place: u64) -> view SourceRecord from { s } { s.records[s.glyphs[place].record] }
+
+/// The marks whose adjustments a composite reads, by the place of their bitmap: a later mark of one bitmap stands for an earlier one.
+pub fn SeniorGlyphs.adjusting_marks(s: SeniorGlyphs, across: bool) -> Map<u64, u32> {
+    let out: Map<u64, u32> = Map.new()
+    for glyph in s.glyphs {
+        let record = s.records[glyph.record]
+        if !record.is_mark || record.place() == NO_PLACE { continue }
+        if if across { record.base_x_adjust.is_some() } else { record.base_y_adjust.is_some() } { out.insert(record.place(), glyph.record) }
+    }
+    out
+}
+
+/// How many pixels the mark that `accent` draws moves over a base, right where `across` and up otherwise.
+pub fn SeniorGlyphs.adjusted(s: SeniorGlyphs, marks: Map<u64, u32>, accent: u64, base: str, across: bool) -> i64 {
+    let place = s.records[s.glyphs[accent].record].place()
+    if place == NO_PLACE { return 0 }
+    let mark = marks.get_cloned(place) ?? NO_RECORD
+    if mark == NO_RECORD { return 0 }
+    let pairs = if across { s.records[mark].base_x_adjust.clone() ?? [] } else { s.records[mark].base_y_adjust.clone() ?? [] }
+    for pair in pairs { if pair.0 == base { return pair.1 } }
+    0
+}
+
+/// The glyph a proportional key names, or None for a plain key.
+pub fn proportional_name(key: str) -> Option<str> {
+    if key.ends_with(PROPORTIONAL) { return .Some(key[0..key.len() - PROPORTIONAL.len()].clone()) }
+    let found: Option<u64> = try key.find(".prop.")
+    if found is .Some(at) { .Some("${key[0..at]}${key[at + PROPORTIONAL.len()..]}") } else { .None }
+}
+
+/// A text read as hexadecimal digits alone, or None for any other.
+priv fn hexadecimal(text: str) -> Option<u32> {
+    let value: u32 = 0
+    for at in 0..text.len() {
+        let b = text.byte(at)
+        let digit = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return .None }
+        value = (value << 4) | digit.to_u32()
+    }
+    .Some(value)
+}
+
+/// The code point a glyph's name stands for: a name of one character for that character, `uniXXXX` and, past U+FFFF, `uXXXXX` for the number they spell, and any other name for the one the glyph-name map gives it.
+pub fn name_code_point(name: str, names: Map<str, u32>) -> Option<u32> {
+    let count: u64 = 0
+    let only: u32 = 0
+    for character in name.chars() {
+        let point: u32 = character
+        only = point
+        count += 1
+    }
+    if count == 1 { return .Some(only) }
+    if name.starts_with("uni") && count == 7 { return if name.len() == 7 { hexadecimal(name[3..]) } else { .None } }
+    if name.starts_with("u") && !name.starts_with("uni") && count == 6 && name.len() == 6 {
+        if hexadecimal(name[1..]) is .Some(code) { return if code > 0xFFFF { .Some(code) } else { .None } }
+    }
+    names.get_cloned_str(name)
+}
+
+/// The height and the width of a composite's canvas in pixels, or None where a part or the anchor that an accent sits on is missing, which the compile refuses.
+pub fn SeniorGlyphs.composed(s: SeniorGlyphs, record: u32, marks: Map<u64, u32>) -> Option<(i64, i64)> {
+    let .Some(stated) = s.records[record].base.clone() else { return .None }
+    let named = s.base_name(stated)
+    let .Some(base) = s.part(named) else { return .None }
+    let below = s.glyphs[base].record
+    let height = s.records[below].rows()
+    let width = s.records[below].width()
+    let bottom = s.records[below].y_offset ?? 0
+    for on_top in [true, false] {
+        let .Some(part) = if on_top { s.records[record].top.clone() } else { s.records[record].bottom.clone() } else { continue }
+        let .Some(accent) = s.part(part) else { return .None }
+        let .Some(anchor) = if on_top { s.records[below].top_mark_y } else { s.records[below].bottom_mark_y } else { return .None }
+        let mark_y = anchor.saturating_add(s.adjusted(marks, accent, named, false))
+        let drawn = s.records[s.glyphs[accent].record].rows()
+        let foot = if on_top { mark_y } else { mark_y.saturating_sub(drawn) }
+        let top = std.num.max(bottom.saturating_add(height), foot.saturating_add(drawn))
+        bottom = std.num.min(bottom, foot)
+        height = top.saturating_sub(bottom)
+        width = std.num.max(width, s.records[s.glyphs[accent].record].width())
+        if height <= 0 {
+            height = 0
+            width = 0
+        }
+    }
+    .Some((height, width))
+}
+
+/// The GDEF classes: the anchored glyphs of each side a mark sits on, the bottom side's first, and then the marks.
+priv fn SeniorGlyphs.classes(s: SeniorGlyphs) -> Vec<(str, u16)> {
+    let below_marked = false
+    let top_marked = false
+    for glyph in s.glyphs {
+        let record = s.records[glyph.record]
+        if record.is_mark { if (record.y_offset ?? 0) >= 0 { top_marked = true } else { below_marked = true } }
+    }
+    let out: Vec<(str, u16)> = []
+    let anchored = false
+    let classed: Vec<bool> = Vec.filled(s.glyphs.len(), false)
+    for on_top in [false, true] {
+        for at in 0..s.glyphs.len() {
+            let record = s.records[s.glyphs[at].record]
+            let given = match record.advance {
+                .Absent => false,
+                _ => true,
+            }
+            if record.is_mark || !(given || record.rows() > 0) { continue }
+            if !(if on_top { record.top_mark_y.is_some() } else { record.bottom_mark_y.is_some() }) { continue }
+            anchored = true
+            if classed[at] || !(if on_top { top_marked } else { below_marked }) { continue }
+            classed[at] = true
+            out.push((s.glyphs[at].name.clone(), 1))
+        }
+    }
+    if !anchored { return out }
+    for glyph in s.glyphs { if s.records[glyph.record].is_mark { out.push((glyph.name.clone(), 3)) } }
+    out
+}
+
+/// A record of the merged glyph data.
+priv struct MergedRecord {
+    key: str,
+    /// Its name in a refusal: a glyph file's key, or a rune record's name in the request.
+    stated: str,
+    minted: bool,
+    /// [`NO_RECORD`] for a null one.
+    record: u32,
+}
+
+/// The rune records under their keys, a later one of a key in the earlier one's place, with the glyphs of no ink that the font holds whether or not the chain minted them.
+priv fn keyed_runes(move minted: Vec<MintedGlyph>, mut records: Vec<SourceRecord>) -> Vec<MergedRecord> {
+    let out: Vec<MergedRecord> = []
+    let places: Map<str, u64> = Map.new()
+    for glyph in move minted {
+        let MintedGlyph { name, bitmap, y_offset, advance } = glyph
+        let key = if name.starts_with("qs") { "$name$PROPORTIONAL" } else { name.clone() }
+        let held = MergedRecord { key: key.clone(), stated: name, minted: true, record: list_place(records.len()) }
+        records.push(SourceRecord { bitmap: .Some(bitmap), y_offset: .Some(y_offset), advance })
+        if places.get_cloned_str(key) is .Some(at) { out[at] = held } else {
+            places.insert(key, out.len())
+            out.push(held)
+        }
+    }
+    let blank: [(str, i64); 2] = [("space", 7), ("uni200C", 0)]
+    for held in blank {
+        if places.contains_str(held.0) { continue }
+        out.push(MergedRecord { key: held.0.clone(), stated: held.0.clone(), minted: true, record: list_place(records.len()) })
+        records.push(SourceRecord { bitmap: .Some(SourceBitmap.new(NO_PLACE)), advance: .Whole(held.1) })
+    }
+    out
+}
+
+/// The glyph files' records that the font keeps: not a plain record whose glyph a proportional one draws, nor a record of a glyph in `supplied`, which a rune record draws.
+priv fn kept_file_records(files: FontFiles, supplied: Set<str>, root: str) -> Vec<MergedRecord> fails { BuildError } {
+    let taken: Map<str, str> = Map.new()
+    let keys = files.glyphs.keys_view()
+    let entries = files.glyphs.values_view()
+    for at in 0..keys.len() {
+        let key = keys[at]
+        if entries[at].other is .Some(kind) {
+            let article = if kind.starts_with("i") { "an" } else { "a" }
+            fail build_failure("${files.file_of(key, root)}: glyph $key is $article $kind, where a glyph record is a mapping")
+        }
+        let .Some(name) = proportional_name(key) else { continue }
+        if taken.get_cloned_str(name) is .Some(first) {
+            fail build_failure("${files.file_of(first, root)}: glyph $first and ${files.file_of(key, root)}: glyph $key both name $name in the proportional fonts, of which the compile keeps only the later; rename one")
+        }
+        taken.insert(name, key.clone())
+    }
+    let out: Vec<MergedRecord> = []
+    for at in 0..keys.len() {
+        let key = keys[at]
+        let named = proportional_name(key)
+        if named.is_none() && taken.contains_str(key) { continue }
+        if supplied.contains(named ?? key.clone()) { continue }
+        out.push(MergedRecord { key: key.clone(), stated: key.clone(), minted: false, record: entries[at].record })
+    }
+    out
+}
+
+/// The glyph a place of the merged records names, as a refusal says it: its file, or the glyph chain, and its key.
+priv fn stated_place(merged: MergedRecord, files: Option<FontFiles>, root: str) -> str {
+    if !merged.minted { if files is .Some(held) { return "${held.file_of(merged.stated, root)}: glyph ${merged.stated}" } }
+    "the glyph chain: glyph ${merged.stated}"
+}
+
+/// Adds a glyph, or gives the one of its name another record.
+priv fn SeniorGlyphs.put(mut s: SeniorGlyphs, name: str, record: u32, origin: u64) {
+    if s.places.get_cloned_str(name) is .Some(at) {
+        s.glyphs[at].record = record
+        s.glyphs[at].origin = origin
+    } else {
+        s.places.insert(name.clone(), s.glyphs.len())
+        s.glyphs.push(SeniorGlyph { name: name.clone(), record, advance: .None, origin })
+    }
+}
+
+/// The advance of a glyph in pixels.
+priv fn SeniorGlyphs.pixels_of(s: SeniorGlyphs, at: u64, marks: Map<u64, u32>) -> Option<i64> {
+    let record = s.records[s.glyphs[at].record]
+    let given: Option<i64> = match record.advance {
+        .Whole(pixels) => .Some(pixels),
+        _ => .None,
+    }
+    let name = s.glyphs[at].name
+    if name == "space" { return given }
+    let height = record.rows()
+    let width = record.width()
+    if record.base.is_some() && height == 0 {
+        let .Some(canvas) = s.composed(s.glyphs[at].record, marks) else { return .None }
+        height = canvas.0
+        width = canvas.1
+    }
+    if given.is_some() { return given }
+    if height == 0 { return .Some(DEFAULT_PIXELS) }
+    .Some(width + (if name.starts_with("qs") || name.starts_with("uniE6") { 1 } else { 2 }))
+}
+
+/// An advance of the intent, or the refusal a given intent's would have.
+priv fn intended_advance(name: str, pixels: i64, pixel: i64) -> u16 fails { BuildError } {
+    let place = "intent.advances[${ams_kernel.debug_str(name)}]"
+    let product: Option<i64> = try std.i64.checked_mul(pixels, pixel)
+    let .Some(advance) = product else { fail build_failure("$place is a number, not an integer within 64 bits") }
+    if advance < 0 || advance > 65535 { fail build_failure("$place is $advance, outside 0 to 65535") }
+    advance.to_u16()
+}
+
+/// Computes the intent from the minted glyphs, the glyph files of the whole font with the records taken out of them, the glyph-name map and each modeled rune's code point. `root` is the checkout the files lie under.
+pub fn senior_intent(move minted: Vec<MintedGlyph>, files: Option<FontFiles>, move filed: Vec<SourceRecord>, names: Map<str, u32>, rune_codepoints: Map<str, Option<i64>>, root: str) -> SeniorIntent fails { BuildError } {
+    let records = filed
+    let pixel = if files is .Some(held) { held.pixel_size } else { RUNES_ALONE_PIXEL }
+    let runes = keyed_runes(move minted, mut records)
+    let supplied: Set<str> = Set.new()
+    for rune in runes { supplied.insert(if rune.key.ends_with(PROPORTIONAL) { rune.key[0..rune.key.len() - PROPORTIONAL.len()].clone() } else { rune.key.clone() }) }
+    let merged: Vec<MergedRecord> = []
+    if files is .Some(held) { merged = kept_file_records(held, supplied, root)? }
+    let keyed: Map<str, u64> = Map.new()
+    for at in 0..merged.len() { keyed.insert(merged[at].key.clone(), at) }
+    for rune in move runes { if keyed.get_cloned_str(rune.key) is .Some(at) { merged[at] = rune } else { merged.push(rune) } }
+    let s = SeniorGlyphs { records, glyphs: [], places: Map.new(), renamed: Map.new(), pixel }
+    let taken: Set<str> = Set.new()
+    for held in merged {
+        if proportional_name(held.key) is .Some(name) {
+            taken.insert(name.clone())
+            s.renamed.insert(held.key.clone(), name)
+        }
+    }
+    for at in 0..merged.len() {
+        let key = merged[at].key
+        let named = s.renamed.get_cloned_str(key)
+        if (named.is_none() && taken.contains(key)) || merged[at].record == NO_RECORD { continue }
+        s.put(named ?? key.clone(), merged[at].record, at)
+    }
+    for glyph in s.glyphs {
+        match s.records[glyph.record].advance {
+            .Other(value) => fail build_failure("${stated_place(merged[glyph.origin], files, root)}'s advance_width is $value, where an advance is a whole number of pixels"),
+            _ => {},
+        }
+    }
+    let marks = s.adjusting_marks(false)
+    let mapped: Map<i64, str> = Map.new()
+    mapped.insert(0x20, "space")
+    let pixels: Vec<Option<i64>> = []
+    for at in 0..s.glyphs.len() {
+        let name = s.glyphs[at].name
+        let code: Option<i64> = .None
+        if rune_codepoints.get_cloned_str(name) is .Some(given) { code = given } else if name_code_point(name, names) is .Some(stood) { code = .Some(stood.to_i64()) }
+        if code is .Some(point) { if proportional_name(name).is_none() {
+            if mapped.get_cloned(point) is .Some(other) { if other != name {
+                let first = if s.find(other) is .Some(place) { stated_place(merged[s.glyphs[place].origin], files, root) } else { "the glyph chain: glyph $other" }
+                fail build_failure("$first and ${stated_place(merged[s.glyphs[at].origin], files, root)} both stand for ${u_plus(point.cast_unsigned())}, and the cmap maps a code point to one glyph")
+            } }
+            mapped.insert(point, name.clone())
+        } }
+        pixels.push(if name == ".notdef" { .None } else { s.pixels_of(at, marks) })
+    }
+    let intent = ReadIntent { advances: [(".notdef", intended_advance(".notdef", DEFAULT_PIXELS, pixel)?)], cmap: [], glyph_classes: s.classes() }
+    for at in 0..s.glyphs.len() {
+        if pixels[at] is .Some(wide) {
+            let advance = intended_advance(s.glyphs[at].name, wide, pixel)?
+            s.glyphs[at].advance = .Some(advance.to_i64())
+            intent.advances.push((s.glyphs[at].name.clone(), advance))
+        }
+    }
+    let codes = mapped.keys()
+    codes.sort()
+    for at in 0..codes.len() {
+        if codes[at] < 0 || codes[at] > LAST_UNICODE { fail build_failure("intent.cmap[$at] names ${codes[at]}, past U+10FFFF") }
+        intent.cmap.push((codes[at].to_u32(), mapped.get_cloned(codes[at]) ?? ""))
+    }
+    SeniorIntent { intent, held: s }
+}

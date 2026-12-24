@@ -1,0 +1,53 @@
+// The tests of reading texts and forming their ligatures.
+namespace ams_build
+
+priv fn hexes(codepoints: Vec<Codepoint>) -> str {
+    let out: Vec<str> = []
+    for codepoint in codepoints { out.push(codepoint.hex4()) }
+    std.text.join(out, " ")
+}
+
+priv fn sequence_read(index: ams_kernel.Index, text: str) -> str {
+    let read = parse_sequence(index, text) catch { BuildError { message } => { return message.clone() } }
+    hexes(read)
+}
+
+test "a sequence mixes names and code points and names a position that is neither" {
+    let index = overlay_index(false)
+    assert sequence_read(index, "qsIt:zwnj::E670:U+e650:u+E652:0x1:") == "E670 200C E670 E650 E652 0001"
+    assert sequence_read(index, "") == ""
+    assert sequence_read(index, "qsIt:it's") == "cannot parse sequence position 'it's': not a qs-name, boundary token, or hex codepoint"
+    assert sequence_read(index, "qsIt: E670") == "cannot parse sequence position ' E670': not a qs-name, boundary token, or hex codepoint"
+}
+
+test "a window is code points between colons with no empty field" {
+    let .Some(read) = parse_window("E665:0XE670:U+E650") else { assert false }
+    assert hexes(read) == "E665 E670 E650"
+    for entry in ["", "E665:", ":E665", "E665::E670", "E665:ZZ", "QSMAY", "E665:-1"] { assert parse_window(entry).is_none() }
+}
+
+priv fn tokens_read(index: ams_kernel.Index, text: str) -> str {
+    let .Some(codepoints) = parse_window(text) else { return "no window" }
+    let tokens = TextReader.new(index).tokens(index, codepoints) catch { BuildError { message } => { return message.clone() } }
+    ams_kernel.spell_text(index, tokens)
+}
+
+test "a text reads as its tokens or names the first code point it cannot hold" {
+    let index = overlay_index(false)
+    let .Some(codepoints) = parse_window("E670:20:E652:200C:B7") else { assert false }
+    let tokens = TextReader.new(index).tokens(index, codepoints) catch { BuildError { .. } => { assert false } }
+    assert tokens == [ams_kernel.letter_named(index, "qsIt"), ams_kernel.SPACE, ams_kernel.letter_named(index, "qsTea"), ams_kernel.ZWNJ, ams_kernel.NAMER_DOT]
+    assert tokens_read(index, "E670:41:E650") == "U+0041 is not in the registry"
+    assert tokens_read(index, "E650:41") == "U+E650 (qsPea) is registered but not modeled in this spec"
+    assert tokens_read(index, "200D") == "U+200D (joiner) is a boundary token no text can hold, since it names no boundary kind"
+    assert tokens_read(index, "FFFFFFFFFFFFFFFFFFFF") == "U+FFFFFFFFFFFFFFFFFFFF is not in the registry"
+}
+
+test "a ligature takes the place of the components that follow one another" {
+    let index = overlay_index(true)
+    let tea = ams_kernel.letter_named(index, "qsTea")
+    let oy = ams_kernel.letter_named(index, "qsOy")
+    let formation = TextFormation.new(index)
+    let formed = formation.form(index, [tea, tea, oy, ams_kernel.SPACE, tea, ams_kernel.ZWNJ, oy]) catch { ams_kernel.SettleError { .. } => { assert false } }
+    assert formed == [tea, ams_kernel.letter_named(index, "qsTea_qsOy"), ams_kernel.SPACE, tea, ams_kernel.ZWNJ, oy]
+}

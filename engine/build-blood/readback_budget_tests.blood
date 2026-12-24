@@ -1,0 +1,148 @@
+// The tests of the room that a GSUB table's 16-bit offsets leave.
+namespace ams_build
+
+/// Writes words at a byte of a table, which grows with zeros to hold them.
+priv fn put_words(mut data: Vec<u8>, at: u64, words: [u16]) {
+    while data.len() < at + 2 * words.len() { data.push(0) }
+    for index in 0..words.len() {
+        data[at + 2 * index] = (words[index] >> 8).to_u8()
+        data[at + 2 * index + 1] = (words[index] & 0xFF).to_u8()
+    }
+}
+
+priv fn grown(move data: Vec<u8>, size: u64) -> Vec<u8> {
+    while data.len() < size { data.push(0) }
+    data
+}
+
+/// A GSUB whose lookup list at 10 names lookup A at 1010 twice and lookup B at 3010 between. A is a single substitution with a mark filtering set (12 bytes) and two subtables, one of format 2 with three substitutes (12 bytes) at 6010 and one of format 1 (6 bytes) at 10010. B is an extension lookup (16 bytes) that names four extension subtables of 8 bytes from 23010, the first twice.
+priv fn spread_gsub() -> Vec<u8> {
+    let data: Vec<u8> = []
+    put_words(mut data, 0, [1, 0, 0, 0, 10])
+    put_words(mut data, 10, [3, 1000, 3000, 1000])
+    put_words(mut data, 1010, [1, 0x0010, 2, 5000, 9000, 0])
+    put_words(mut data, 6010, [2, 0, 3, 4, 5, 6])
+    put_words(mut data, 10010, [1, 0, 1])
+    put_words(mut data, 3010, [7, 0, 5, 20000, 20008, 20016, 20024, 20000])
+    for record in 0u64..4 { put_words(mut data, 23010 + 8 * record, [1, 1, 0, 0]) }
+    data
+}
+
+/// A GSUB of extension lookups with this many extension subtables each, laid tightly: the lookup list at 10, the lookups, then their subtables.
+priv fn extension_gsub(lookups: u64, subtables: u64) -> Vec<u8> {
+    let data: Vec<u8> = []
+    put_words(mut data, 0, [1, 0, 0, 0, 10])
+    let own = 6 + 2 * subtables
+    let list = 2 + 2 * lookups
+    let entries: Vec<u16> = [lookups.to_u16()]
+    for lookup in 0..lookups { entries.push((list + own * lookup).to_u16()) }
+    put_words(mut data, 10, entries)
+    for lookup in 0..lookups {
+        let at = 10 + list + own * lookup
+        let first = 10 + list + own * lookups + 8 * subtables * lookup
+        let table: Vec<u16> = [7, 0, subtables.to_u16()]
+        for record in 0..subtables {
+            let offset = first + 8 * record - at
+            assert offset <= 0xFFFF
+            table.push(offset.to_u16())
+        }
+        put_words(mut data, at, table)
+    }
+    for record in 0..lookups * subtables { put_words(mut data, 10 + list + own * lookups + 8 * record, [1, 1, 0, 0]) }
+    data
+}
+
+/// What the budget of a table says against a floor.
+priv fn budget_told(data: [u8], floor: i64) -> Vec<str> fails { BuildError } {
+    let ctx = context_of(["n"])
+    gsub_offset_budget(data)?.check(mut ctx, floor)
+    std.mem.take(mut ctx.divergences)
+}
+
+priv fn budget_refusal(data: [u8]) -> str {
+    let _budget = gsub_offset_budget(data) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+test "a table that fits as written is measured as a repack would lay it" {
+    let none = gsub_offset_budget([0, 0, 0, 0])?
+    assert none.lookups == 0 && none.subtable_headroom == 65535
+    // The list's 8 bytes and A's 12 lie before B; the lookups and the subtables, each counted once, are 12, 16, 12, 6 and 4 times 8 bytes.
+    let budget = gsub_offset_budget(spread_gsub())?
+    assert budget.bytes == 23042 && budget.lookups == 3 && budget.subtables == 9
+    assert budget.lookup_headroom == 65535 - 20 && budget.subtable_headroom == 65535 - 78 && budget.tightest == .Some(1)
+}
+
+test "a table with its lookups first is read as written past the size that is never repacked" {
+    let forecast = gsub_offset_budget(grown(spread_gsub(), 65535))?
+    assert forecast.lookup_headroom == 65535 - 20 && forecast.subtable_headroom == 65535 - 78
+    let written = gsub_offset_budget(grown(spread_gsub(), 65536))?
+    assert written.lookup_headroom == 65535 - 3000 && written.subtable_headroom == 65535 - 20024 && written.tightest == .Some(1)
+    assert written.lookups == 3 && written.subtables == 9 && written.repeated == 0
+}
+
+test "the order of a table tells a repack only of two lookups that hold subtables" {
+    let two = gsub_offset_budget(grown(extension_gsub(2, 60), 65536))?
+    assert two.lookup_headroom == 65535 - 132 && two.subtable_headroom == 65535 - 1078 && two.tightest == .Some(1)
+    assert gsub_offset_budget(grown(extension_gsub(2, 60), 65535))?.subtable_headroom == 65535 - 1212
+    assert gsub_offset_budget(grown(extension_gsub(1, 60), 65536))?.subtable_headroom == 65535 - 606
+    let empty: Vec<u8> = []
+    put_words(mut empty, 0, [1, 0, 0, 0, 10])
+    put_words(mut empty, 10, [3, 1000, 2000, 3000])
+    for lookup in 1u64..4 { put_words(mut empty, 10 + 1000 * lookup, [1, 0, 0]) }
+    let none = gsub_offset_budget(grown(empty, 65536))?
+    assert none.lookup_headroom == 65535 - 20 && none.subtable_headroom == 65535 && none.tightest == .None
+}
+
+test "a table the budget cannot measure is refused" {
+    let reverse = spread_gsub()
+    put_words(mut reverse, 1010, [8])
+    assert budget_refusal(reverse) == "the GSUB budget does not measure a format-2 subtable of lookup type 8"
+    let past = spread_gsub()
+    put_words(mut past, 3016, [30000])
+    assert budget_refusal(past) == "the GSUB table's offsets reach past its end"
+}
+
+test "each headroom under the floor is a divergence" {
+    assert budget_told(spread_gsub(), HEADROOM_FLOOR)? == []
+    assert budget_told(spread_gsub(), 65536)? == [
+        "gsub budget: subtable offset headroom 65,457 bytes in lookup 1, under the 65,536-byte floor",
+        "gsub budget: lookup offset headroom 65,515 bytes, under the 65,536-byte floor",
+    ]
+}
+
+test "an extension lookup reaches the floor by its count of subtables" {
+    let passing = extension_gsub(1, 4914)
+    assert gsub_offset_budget(passing)?.subtable_headroom == 16389 && budget_told(passing, HEADROOM_FLOOR)? == []
+    assert budget_told(extension_gsub(1, 4915), HEADROOM_FLOOR)? == ["gsub budget: subtable offset headroom 16,379 bytes in lookup 0, under the 16,384-byte floor"]
+}
+
+test "the lookups of a table share the floor" {
+    assert budget_told(extension_gsub(82, 60), HEADROOM_FLOOR)? == ["gsub budget: subtable offset headroom 15,843 bytes in lookup 0, under the 16,384-byte floor"]
+    assert gsub_offset_budget(extension_gsub(81, 60))?.subtable_headroom == 16449
+}
+
+test "a table laid lookup by lookup is measured as a repack would lay it at any size" {
+    // Each extension lookup is followed by its extension subtable and the 1198-byte table that names, so that the last lies past the floor as written.
+    let data: Vec<u8> = []
+    put_words(mut data, 0, [1, 0, 0, 0, 12])
+    let entries: Vec<u16> = [45]
+    for lookup in 0u16..45 { entries.push(92 + 1214 * lookup) }
+    put_words(mut data, 12, entries)
+    for lookup in 0u64..45 {
+        let at = 104 + 1214 * lookup
+        put_words(mut data, at, [7, 0, 1, 8, 1, 1, 0, 8])
+        put_words(mut data, at + 16, [2, 0, 596])
+    }
+    data = grown(move data, 104 + 1214 * 45)
+    let budget = gsub_offset_budget(data)?
+    assert budget.lookup_headroom == 65535 - (92 + 44 * 8) && budget.subtable_headroom == 65535 - 90 * 8 && budget_told(data, HEADROOM_FLOOR)? == []
+    let larger = gsub_offset_budget(grown(move data, 70000))?
+    assert larger.lookup_headroom == budget.lookup_headroom && larger.subtable_headroom == budget.subtable_headroom
+}
+
+test "a subtable that a lookup of no extension names twice is a divergence" {
+    let data = spread_gsub()
+    put_words(mut data, 1016, [5000, 5000])
+    assert budget_told(data, HEADROOM_FLOOR)? == ["gsub budget: repeated subtable references in lookups that are not Extension lookups: 1; a repack that extends those lookups writes an Extension subtable for each reference, which the budget does not count"]
+}

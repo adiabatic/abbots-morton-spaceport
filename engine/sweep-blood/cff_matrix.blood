@@ -42,13 +42,13 @@ pub fn low_bits(a: i64) -> i32 {
 /// A font matrix, and the number of its units in an em.
 @derive(Copy, Eq)
 pub struct CffMatrix {
-    xx: i32,
-    yx: i32,
-    xy: i32,
-    yy: i32,
-    dx: i32,
-    dy: i32,
-    upem: i32,
+    pub xx: i32,
+    pub yx: i32,
+    pub xy: i32,
+    pub yy: i32,
+    pub dx: i32,
+    pub dy: i32,
+    pub upem: i32,
 }
 
 pub const IDENTITY_MATRIX: CffMatrix = CffMatrix { xx: 0x10000, yx: 0, xy: 0, yy: 0x10000, dx: 0, dy: 0, upem: 0 }
@@ -114,7 +114,7 @@ priv const POWERS_OF_TEN: [i32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000,
 
 /// A real number's parts as its nibbles spell it.
 @derive(Copy)
-priv struct RealParts {
+pub struct RealParts {
     /// The value of a number whose exponent is past reading.
     settled: Option<i32>,
     number: i32,
@@ -171,6 +171,38 @@ priv fn read_real(data: [u8], mut at: u64, end: u64) -> RealParts fails { FontFa
     if overflow && parts.number != 0 { parts.settled = .Some(if exponent_sign == -1 { 0 } else { if parts.sign < 0 { -0x7FFF_FFFF } else { 0x7FFF_FFFF } }) }
     parts.exponent += written * exponent_sign
     parts
+}
+
+/// The number as a dictionary's operand: a 16.16 one, the largest there is for a number past it and 0 for one under it. `thousandth` reads a thousand times the number and divides the result, as FreeType reads the blue scale.
+@overflow(wrap)
+pub fn RealParts.fixed(p: RealParts, thousandth: bool) -> i32 {
+    if p.settled is .Some(value) { return value }
+    if p.number == 0 { return 0 }
+    let number = p.number
+    let exponent = p.exponent + (if thousandth { 3 } else { 0 })
+    let whole = p.whole_digits + exponent
+    let fraction = p.fraction_digits - exponent
+    if whole > 5 { return 0x7FFF_FFFF }
+    if whole < -5 { return 0 }
+    if whole < 0 {
+        number = number / POWERS_OF_TEN[(0 - whole).to_u64()]
+        fraction += whole
+    }
+    if fraction == 10 {
+        number = number / 10
+        fraction -= 1
+    }
+    let held: i32 = 0
+    if fraction > 0 {
+        let power = POWERS_OF_TEN[fraction.to_u64()]
+        if number / power <= REAL_WHOLE_LIMIT { held = fixed_div(number, power) }
+    } else {
+        number *= POWERS_OF_TEN[(0 - fraction).to_u64()]
+        if number > REAL_WHOLE_LIMIT { return 0x7FFF_FFFF }
+        held = number << 16
+    }
+    if thousandth { held = fixed_div(held, 1000 << 16) }
+    held * p.sign
 }
 
 /// A number and the power of ten that scales it.

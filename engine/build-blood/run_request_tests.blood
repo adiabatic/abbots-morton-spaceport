@@ -1,0 +1,85 @@
+// The tests of the request of `ams-build run`: how its sections are held to one another, over a request whose sections agree.
+namespace ams_build
+
+/// A request whose sections agree, for a build in `/b` of the configurations `default` and `ss03`.
+priv fn whole_run_request() -> str needs { std.sys.Fs } {
+    let digest = std.text.repeat("5", 64)
+    let lines = "{\"format\":\"ams-table-reuse/1\",\"spec\":\"$digest\",\"binary\":\"$digest\",\"structure\":\"$digest\",\"driver\":\"$digest\",\"configs\":\"default,ss03\",\"modes\":\"--deep-classes-off\"}"
+    let tables = "{\"format\":\"ams-table-build-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"claims\":\"/k/claims\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"threads\":2,\"scratch_beside_default\":0,\"modes\":[\"--deep-classes-off\"],\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5},\"record\":{\"structure\":\"$digest\",\"code\":\"c0de\",\"width\":2,\"runes\":1},\"reuse\":{\"force\":false,\"lines\":$lines}}"
+    let gates = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"kern-inventory-cli\",\"structure\":\"$digest\",\"runes\":{\"qsPea\":\"$digest\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":1,\"witnesses\":1,\"walks\":1},\"modes\":[],\"seconds\":{\"replay\":60,\"witnesses\":60,\"walk\":60,\"relink\":10,\"grace\":1.5}}"
+    let outgoing = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"runes\":\"/k/runes\",\"configs\":[\"default\",\"ss10\",\"ss03\"],\"threads\":2,\"modes\":[],\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5}}"
+    // The two tables of the fixture's request lie beside its inputs, where a run's lie in the directory.
+    let after = whole_text("$MINI_BUILD/request.json").replace("@IN@/windows-", "/b/windows-").replace("@IN@/joins-", "/b/joins-").replace("@OUT@/", "/b/").replace("@IN@", "/k").replace("\"ship\":\"/b/shipped-order.bin\"", "\"ship\":null")
+    "{\"format\":\"ams-run-build-request/1\",\"outgoing\":$outgoing,\"tables\":$tables,\"gates\":$gates,\"after_tables\":$after,\"seconds\":{\"chain\":60}}"
+}
+
+priv fn whole_refusal(text: str) -> str {
+    let _ = parse_run_request(std.bytes.of_str(text)) catch { BuildError { message } => { return message.clone() } }
+    ""
+}
+
+/// The refusal of the whole request with `from`, which it holds, changed to `to` in the section `section`.
+priv fn section_refusal(section: str, from: str, to: str) -> str needs { std.sys.Fs } {
+    let text = whole_run_request()
+    let start = text.find("\"$section\":{") ?? text.len()
+    let at = text.find_from(from, start) ?? text.len()
+    assert at < text.len()
+    whole_refusal("${text[0..at]}$to${text[at + from.len()..]}")
+}
+
+test "a request whose sections agree is read" {
+    provide { std.sys.Host } {
+        let request = parse_run_request(std.bytes.of_str(whole_run_request()))?
+        assert request.outgoing.is_some() && request.chain == 60_000_000_000 && request.modes == SHIPPED_MODES
+        assert request.tables.modes == ["--deep-classes-off"] && request.after.hands && request.after.ship.is_none()
+        let without = whole_run_request().replace("\"outgoing\":{\"format\"", "\"outgoing\":null,\"was\":{\"format\"")
+        assert whole_refusal(without).contains("was")
+        let named: Vec<str> = []
+        for read in request.reads("/k/request.json") { named.push(read.field.clone()) }
+        assert named[0] == "the request" && named.contains("claims") && named.contains("outgoing.runes") && named.contains("a glyph file") && named.contains("an inventory page") && named.contains("inventory.glyph_names")
+    }
+}
+
+test "a section that says another thing than the table build is refused by name" {
+    provide { std.sys.Host } {
+        assert section_refusal("gates", "\"/k/kernel\"", "\"/k/other\"") == "gates.kernel is \"/k/other\", where the table build's is \"/k/kernel\""
+        assert section_refusal("gates", "\"directory\":\"/b\"", "\"directory\":\"/c\"") == "gates.directory is \"/c\", where the table build's is \"/b\""
+        assert section_refusal("gates", "\"modes\":[]", "\"modes\":[\"--candidacy-prospect\"]") == "gates.modes is \"--candidacy-prospect\", where the table build's is \"\""
+        assert section_refusal("gates", "\"grace\":1.5", "\"grace\":0.0015") == "gates.seconds.relink and seconds.grace is \"10s and 1.5ms\", where the table build's is \"10s and 1.5s\""
+        assert section_refusal("gates", "\"shipped\":null", "\"shipped\":\"/k/o\"") == "gates.shipped names a path, where the run hands the shipped order over itself"
+        assert section_refusal("after_tables", "\"kern-inventory-cli\"", "\"moved\"") == "after_tables.chain.inputs is \"moved\", where the table build's is \"kern-inventory-cli\""
+        assert section_refusal("outgoing", "\"/k/lock\"", "\"/k/own\"") == "outgoing.relink_lock is \"/k/own\", where the table build's is \"/k/lock\""
+        assert section_refusal("outgoing", "\"ss10\",\"ss03\"", "\"ss10\"") == "outgoing.configs leaves out ss03, a configuration the run builds tables for"
+        assert section_refusal("tables", "\"inputs\":\"kern-inventory-cli\"", "\"inputs\":null").starts_with("tables")
+        assert section_refusal("after_tables", "/b/joins-ss03.tsv", "/c/joins-ss03.tsv") == "after_tables.chain.tables names other tables than the ones the run builds, default, ss03's in /b in that order"
+        assert section_refusal("gates", "\"directory\"", "\"every_set\":true,\"directory\"") == "gates.every_set asks for the table every-set, where the table build does not ask for it"
+        assert section_refusal("gates", "\"threads\":", "\"thread\":").starts_with("gates: ")
+        assert section_refusal("gates", "\"/k/spec.json\"", "\"/k/other\"").starts_with("gates.spec is ")
+        assert section_refusal("gates", "\"/k/lock\"", "\"/k/other\"").starts_with("gates.relink_lock is ")
+        assert section_refusal("gates", "\"kern-inventory-cli\"", "\"moved\"").starts_with("gates.inputs is ")
+        assert section_refusal("outgoing", "\"/k/kernel\"", "\"/k/other\"").starts_with("outgoing.kernel is ")
+        // The tables and the gates ask for the table every-set, and the font does not ship it.
+        assert whole_refusal(whole_run_request().replace("\"directory\":\"/b\"", "\"every_set\":true,\"directory\":\"/b\"").replace("\"configs\":\"default,ss03\"", "\"configs\":\"default,ss03,every-set\"")).starts_with("after_tables.chain.emit.ships ")
+        assert whole_refusal(whole_run_request().replace("\"seconds\":{\"chain\":60}", "\"seconds\":{\"chain\":0}")).starts_with("seconds.chain is 0, ")
+    }
+}
+
+test "the glyph chain's section names each of a build's files at its own name" {
+    provide { std.sys.Host } {
+        assert section_refusal("after_tables", "/b/kern.tsv", "/b/kerns.tsv") == "after_tables names /b/kerns.tsv, where a build's kern.tsv is /b/kern.tsv"
+        assert section_refusal("after_tables", "\"/b/Senior.fea\"", "null") == "after_tables names no path for a build's Senior.fea, which is /b/Senior.fea"
+        assert section_refusal("after_tables", "\"substitution\":null", "\"substitution\":\"/b/s.fea\"") == "after_tables.chain.emit.outputs.substitution names /b/s.fea, which no build writes"
+        // Another spelling of the same path is the same name.
+        assert section_refusal("after_tables", "/b/kern.tsv", "/b/.//kern.tsv") == ""
+    }
+}
+
+test "a path is spelled by its components" {
+    assert spells_the_path("/a//b/./c/", "/a/b/c") && spells_the_path("./a", "./a/.")
+    assert !spells_the_path("./a", "a") && !spells_the_path("/a", "a") && !spells_the_path("/a/../b", "/b")
+}
+
+test "a span is written in the largest unit it fills" {
+    assert span_text(60_000_000_000) == "60s" && span_text(1_500_000_000) == "1.5s" && span_text(1_000_000_001) == "1.000000001s"
+    assert span_text(999_000_000) == "999ms" && span_text(1_500_000) == "1.5ms" && span_text(1_050) == "1.05µs" && span_text(7) == "7ns" && span_text(0) == "0ns"
+}

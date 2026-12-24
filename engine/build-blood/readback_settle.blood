@@ -1,0 +1,760 @@
+// What read-back holds settlement to: the plan's rules for each input glyph, whole or in pieces, in the plan's order, whether the settlement lookup holds them itself or dispatches them to nested lookups.
+//
+// A lookup that names a nested chained-context lookup is a dispatch. Its outer rules for a glyph are buckets, each a set of following glyphs and the nested lookup that holds the glyph's rules before them, and the rules each follower allows are worked out from the plan alone. A glyph's outer rules name each nested lookup once, share no follower, and together name the glyphs that the first slots of the plan's rules name; the bucket that holds `uni200C` comes first, and the outer rule with no lookahead comes last and is there exactly when the plan has a rule with none. A nested lookup is named by the outer lookup alone.
+//
+// The font compile splits a rule into pieces that miss each other, so a plan's rule is matched to a run of the font's rules with its outcome that lie inside it, miss each other and together take as many contexts as it does. A piece keeps `uni200C` wherever its rule holds it short of the farthest slot on a side, because HarfBuzz skips a ZWNJ that a context slot does not hold. Nothing here calls the compile's own splitting.
+namespace ams_build
+
+/// The subtable count from which a build dispatches a settlement lookup.
+priv const DISPATCHED_FROM: u64 = 64
+
+/// How many of a stage's problems are reported.
+priv const SETTLE_REPORTED: u64 = 10
+
+/// Why a lookup does not read as settlement's.
+priv struct SettleFault { message: str }
+
+priv fn settle_fault(message: str) -> SettleFault { SettleFault { message: message.clone() } }
+
+/// A rule of one input slot. Its slots are runs of [`SettleBook.slots`], and its records a run of the table's.
+@derive(Copy)
+pub struct SettleRule {
+    backtrack: OtfRun,
+    input: u32,
+    lookahead: OtfRun,
+    records: OtfRun,
+}
+
+/// A rule as the plan's and the font's are compared. A rule of the font that resolves to nothing has the outcome [`NO_GLYPH`].
+@derive(Copy)
+pub struct SettleTriple {
+    backtrack: OtfRun,
+    lookahead: OtfRun,
+    outcome: u32,
+}
+
+/// Each input glyph's rules in order, as runs of `rules`, the glyphs in the order they are first met.
+pub struct SettleSequences {
+    glyphs: Vec<u32>,
+    runs: Vec<OtfRun>,
+    /// Rules by their place in [`SettleBook.rules`].
+    rules: Vec<u32>,
+    /// One more than each glyph's place in `glyphs`, 0 for a glyph with no rule.
+    places: Vec<u32>,
+}
+
+/// The rules of a glyph.
+priv fn SettleSequences.of(s: SettleSequences, glyph: u32) -> [u32] from { s } {
+    let place = if glyph.to_u64() < s.places.len() { s.places[glyph.to_u64()] } else { 0 }
+    let run = if place == 0 { OTF_EMPTY } else { s.runs[place - 1] }
+    run.of(s.rules)
+}
+
+/// An outer rule of a glyph, or several in a row that name one nested lookup: the set of its followers, or none for a rule with no lookahead.
+@derive(Copy)
+pub struct SettleBucket {
+    follows: bool,
+    followers: u32,
+    nested: u16,
+}
+
+/// The rules of the settlement lookup and its nested lookups, each lookup read once.
+pub struct SettleBook {
+    slots: Vec<u32>,
+    rules: Vec<SettleRule>,
+    /// The nested lookups that have been read, in the order they are first named, and their rules.
+    nested: Vec<u16>,
+    sequences: Vec<SettleSequences>,
+    /// The single substitutions of the lookups that rules resolve through: which lookups have been read, and the glyph each makes of another, by [`settle_outcome_key`].
+    resolved: Vec<bool>,
+    outcomes: ams_kernel.WordMap<u32>,
+}
+
+@inline
+priv fn settle_outcome_key(lookup: u64, glyph: u32) -> u64 { ((lookup + 1) << 32) | glyph.to_u64() }
+
+/// What the settlement lookup came to.
+pub struct SettleFigures {
+    /// Whether the font has a settlement lookup that was read.
+    pub settled: bool,
+    pub rules: u64,
+    pub format2: u64,
+    pub format3: u64,
+    /// The packed group with the most bytes of rules, with its subtable and its lookup.
+    pub largest_bytes: u64,
+    pub largest_subtable: Option<u64>,
+    pub largest_lookup: Option<u64>,
+    /// The headroom of the subtable offsets, and how many lookups GSUB holds.
+    pub headroom: i64,
+    pub lookups: u64,
+}
+
+pub fn SettleFigures.new() -> SettleFigures { SettleFigures { settled: false, rules: 0, format2: 0, format3: 0, largest_bytes: 0, largest_subtable: .None, largest_lookup: .None, headroom: 0, lookups: 0 } }
+
+/// `repr` of an index that may be missing.
+pub fn repr_index(index: Option<u64>) -> str { if index is .Some(at) { "$at" } else { "None" } }
+
+/// No packed group holds more bytes of rules than its subtable's offsets reach over.
+pub fn SettleFigures.check_largest_group(f: SettleFigures, mut ctx: ReadCtx) {
+    if f.largest_bytes > GROUP_RULE_BYTES { ctx.diverge("gsub budget: subtable ${repr_index(f.largest_subtable)} of settlement lookup ${repr_index(f.largest_lookup)} holds ${thousands(f.largest_bytes.to_i64())} bytes of format-2 rules, over the ${thousands(GROUP_RULE_BYTES.to_i64())}-byte ceiling") }
+}
+
+priv fn SettleBook.push_slots(mut b: SettleBook, slots: [u32]) -> OtfRun {
+    let from = list_place(b.slots.len())
+    push_items(mut b.slots, slots)
+    OtfRun { from, to: list_place(b.slots.len()) }
+}
+
+/// Adds the sets of a rule's coverages.
+priv fn SettleBook.push_coverages(mut b: SettleBook, mut ctx: ReadCtx, table: OtfLayout, slots: OtfRun) -> OtfRun {
+    let from = list_place(b.slots.len())
+    for run in slots.of(table.runs) { b.slots.push(ctx.sets.set_of(table.glyphs_of(run))) }
+    OtfRun { from, to: list_place(b.slots.len()) }
+}
+
+/// Adds the sets of a rule's classes. `side` names the slots in the refusal of a class that no glyph has.
+priv fn SettleBook.push_classes(mut b: SettleBook, table: OtfLayout, sets: [u32], classes: OtfRun, side: str) -> OtfRun fails { SettleFault } {
+    let from = list_place(b.slots.len())
+    for class in table.glyphs_of(classes) {
+        if class.to_u64() >= sets.len() || sets[class] == NO_SET { fail settle_fault("packed rule references $side class $class, which classes no glyph") }
+        b.slots.push(sets[class])
+    }
+    OtfRun { from, to: list_place(b.slots.len()) }
+}
+
+priv fn holds_class_zero(table: OtfLayout, classes: OtfRun) -> bool {
+    for class in table.glyphs_of(classes) { if class == 0 { return true } }
+    false
+}
+
+/// The ordered rules that cover each glyph a lookup's rules take in their input slot.
+priv fn SettleBook.read_sequences(mut b: SettleBook, mut ctx: ReadCtx, table: OtfLayout, lookup: u64) -> SettleSequences fails { SettleFault } {
+    // Each rule of each glyph as it is met: the glyph's place over the rule's.
+    let met: Vec<u64> = []
+    let out = SettleSequences { glyphs: [], runs: [], rules: [], places: Vec.filled(ctx.glyphs.order, 0) }
+    for subtable in table.subtables_of(lookup) {
+        if !subtable.is_chain() { fail settle_fault("it holds a ${subtable.kind_name()} subtable, where settlement's rules are chained-context") }
+        if subtable.format == 1 { fail settle_fault("unexpected chained-context subtable format 1") }
+        if subtable.format == 3 {
+            for rule in subtable.items.of(table.rules) {
+                if rule.input.len() != 1 { fail settle_fault("format-3 rule has ${rule.input.len()} input slots, expected one") }
+                let backtrack = b.push_coverages(mut ctx, table, rule.backtrack)
+                let input = ctx.sets.set_of(table.glyphs_of(rule.input.of(table.runs)[0]))
+                let lookahead = b.push_coverages(mut ctx, table, rule.lookahead)
+                let made = b.rules.len()
+                b.rules.push(SettleRule { backtrack, input, lookahead, records: rule.records })
+                for glyph in ctx.sorted(ctx.sets.get(input)) { out.meet(mut met, glyph, made) }
+            }
+            continue
+        }
+        let backtracks = class_sets(mut ctx, table.pool, subtable.backtrack, .None)
+        let inputs = class_sets(mut ctx, table.pool, subtable.input, .None)
+        let lookaheads = class_sets(mut ctx, table.pool, subtable.lookahead, .None)
+        let covered = ordered(table.glyphs_of(subtable.covered))
+        let sets = subtable.items.of(table.runs)
+        for class in 0..sets.len() {
+            if sets[class].is_absent() { continue }
+            let glyphs: Vec<u32> = if class < inputs.len() && inputs[class] != NO_SET { run_shared(ctx.sets.get(inputs[class]), covered) } else { [] }
+            if glyphs.is_empty() { fail settle_fault("format-2 ChainSubClassSet $class matches no covered glyph") }
+            let input = ctx.sets.set_of(glyphs)
+            for rule in sets[class].of(table.rules) {
+                if holds_class_zero(table, rule.backtrack) || holds_class_zero(table, rule.lookahead) { fail settle_fault("packed rule references class 0") }
+                if rule.input.len() > 0 { fail settle_fault("format-2 rule has ${rule.input.len() + 1} input slots, expected one") }
+                let backtrack = b.push_classes(table, backtracks, rule.backtrack, "backtrack")?
+                let lookahead = b.push_classes(table, lookaheads, rule.lookahead, "lookahead")?
+                let made = b.rules.len()
+                b.rules.push(SettleRule { backtrack, input, lookahead, records: rule.records })
+                for glyph in glyphs { out.meet(mut met, glyph, made) }
+            }
+        }
+    }
+    out.arrange(met)
+    out
+}
+
+priv fn SettleSequences.meet(mut s: SettleSequences, mut met: Vec<u64>, glyph: u32, rule: u64) {
+    if s.places[glyph.to_u64()] == 0 {
+        s.glyphs.push(glyph)
+        s.places[glyph.to_u64()] = list_place(s.glyphs.len())
+    }
+    met.push((s.places[glyph.to_u64()].to_u64() << 32) | list_place(rule).to_u64())
+}
+
+/// Lays each glyph's rules in a run of their own, in the order they were met.
+priv fn SettleSequences.arrange(mut s: SettleSequences, met: [u64]) {
+    let counts: Vec<u32> = Vec.filled(s.glyphs.len() + 1, 0)
+    for entry in met { counts[entry >> 32] += 1 }
+    let from: u32 = 0
+    for place in 1..counts.len() {
+        s.runs.push(OtfRun { from, to: from })
+        from += counts[place]
+    }
+    s.rules = Vec.filled(met.len(), 0)
+    for entry in met {
+        let place = (entry >> 32) - 1
+        let run = s.runs[place]
+        s.rules[run.to.to_u64()] = (entry & 0xFFFF_FFFF).to_u32()
+        s.runs[place] = OtfRun { from: run.from, to: run.to + 1 }
+    }
+}
+
+/// Whether a lookup is a chained-context one, bare or by extension.
+priv fn is_chained(table: OtfLayout, lookup: u64) -> bool {
+    if table.lookups[lookup].kind != 7 { return table.lookups[lookup].kind == 6 }
+    for subtable in table.subtables_of(lookup) { if subtable.kind != .ChainSubst { return false } }
+    true
+}
+
+/// Whether a rule of the lookup names a chained-context lookup.
+priv fn is_dispatch(table: OtfLayout, lookup: u64) -> bool {
+    let invoked: Vec<u16> = []
+    table.push_invoked(lookup, mut invoked)
+    invoked.sort()
+    invoked.dedup()
+    for named in invoked {
+        if named.to_u64() >= table.lookups.len() { continue }
+        for subtable in table.subtables_of(named.to_u64()) { if subtable.kind == .ChainSubst { return true } }
+    }
+    false
+}
+
+/// The place of a nested lookup among those that have been read.
+priv fn SettleBook.place_of(b: SettleBook, nested: u16) -> Option<u64> {
+    for at in 0..b.nested.len() { if b.nested[at] == nested { return .Some(at) } }
+    .None
+}
+
+/// The outer rules of the settlement lookup as buckets: a run of `buckets` for each glyph of the lookup, in the order the glyphs are met. Reads the nested lookups they name.
+priv fn SettleBook.read_buckets(mut b: SettleBook, mut ctx: ReadCtx, table: OtfLayout, lookup: u64, mut buckets: Vec<SettleBucket>, mut runs: Vec<OtfRun>) -> SettleSequences fails { SettleFault } {
+    if !is_chained(table, lookup) { fail settle_fault("lookup $lookup is no chained-context lookup") }
+    let outer = b.read_sequences(mut ctx, table, lookup)?
+    for place in 0..outer.glyphs.len() {
+        let glyph = outer.glyphs[place]
+        let from = buckets.len()
+        for id in outer.runs[place].of(outer.rules) {
+            let rule = b.rules[id]
+            let records = rule.records.of(table.records)
+            if rule.backtrack.len() > 0 || rule.lookahead.len() > 1 || records.len() != 1 || records[0].sequence != 0 { fail settle_fault("${ctx.name(glyph)}: an outer rule is not a dispatch on the glyph after the input") }
+            let nested = records[0].lookup
+            let follows = rule.lookahead.len() == 1
+            let followers: u32 = if follows { b.slots[rule.lookahead.from.to_u64()] } else { 0 }
+            if follows && buckets.len() > from {
+                let last = buckets[buckets.len() - 1]
+                if last.nested == nested && last.follows {
+                    let joined = ctx.sets.get(last.followers).to_vec()
+                    push_items(mut joined, ctx.sets.get(followers))
+                    buckets[buckets.len() - 1] = SettleBucket { follows, followers: ctx.sets.set_of(joined), nested }
+                    continue
+                }
+            }
+            let at = nested.to_u64()
+            if at == lookup || at >= table.lookups.len() || !is_chained(table, at) { fail settle_fault("${ctx.name(glyph)}: an outer rule names lookup $at, which is no nested lookup") }
+            if b.place_of(nested).is_none() {
+                let sequences = b.read_sequences(mut ctx, table, at)?
+                b.nested.push(nested)
+                b.sequences.push(sequences)
+            }
+            buckets.push(SettleBucket { follows, followers, nested })
+        }
+        runs.push(OtfRun { from: list_place(from), to: list_place(buckets.len()) })
+    }
+    outer
+}
+
+/// How many contexts a rule takes, a number below 2^128.
+@derive(Copy, Eq)
+priv struct ContextCount {
+    high: u64,
+    low: u64,
+}
+
+priv const NO_CONTEXTS: ContextCount = ContextCount { high: 0, low: 0 }
+
+/// The count times a number below 2^32, or none past 2^128.
+@overflow(wrap)
+priv fn ContextCount.times(c: ContextCount, by: u64) -> Option<ContextCount> {
+    let half: u64 = 0xFFFF_FFFF
+    let a = (c.low & half) * by
+    let b = (c.low >> 32) * by + (a >> 32)
+    let d = (c.high & half) * by + (b >> 32)
+    let e = (c.high >> 32) * by + (d >> 32)
+    if e > half { return .None }
+    .Some(ContextCount { high: (e << 32) | (d & half), low: (b << 32) | (a & half) })
+}
+
+@overflow(wrap)
+priv fn ContextCount.plus(c: ContextCount, other: ContextCount) -> ContextCount {
+    let low = c.low + other.low
+    ContextCount { high: c.high + other.high + (if low < c.low { 1 } else { 0 }), low }
+}
+
+priv fn ContextCount.is_under(c: ContextCount, other: ContextCount) -> bool { c.high < other.high || (c.high == other.high && c.low < other.low) }
+
+/// The count's digits with commas between thousands.
+priv fn ContextCount.text(c: ContextCount) -> str {
+    let half: u64 = 0xFFFF_FFFF
+    let parts: [u64; 4] = [c.high >> 32, c.high & half, c.low >> 32, c.low & half]
+    let digits: Vec<u8> = []
+    loop {
+        let rest: u64 = 0
+        let left = false
+        for at in 0..4 {
+            let held = (rest << 32) | parts[at]
+            parts[at] = held / 10
+            rest = held % 10
+            if parts[at] != 0 { left = true }
+        }
+        digits.push(('0' + rest).to_u8())
+        if !left { break }
+    }
+    let out: str = ""
+    for at in 0..digits.len() {
+        if at > 0 && (digits.len() - at) % 3 == 0 { out.push(",") }
+        out.push_scalar(digits[digits.len() - 1 - at].to_u32())
+    }
+    out
+}
+
+/// How many tuples of glyphs a rule's slots take.
+priv fn SettleBook.contexts(b: SettleBook, ctx: ReadCtx, rule: SettleTriple) -> ContextCount fails { BuildError } {
+    let count = ContextCount { high: 0, low: 1 }
+    for side in [rule.backtrack, rule.lookahead] {
+        for slot in side.of(b.slots) {
+            let .Some(more) = count.times(ctx.set_len(slot)) else { fail build_failure("a settlement rule matches more than 2^128 contexts") }
+            count = more
+        }
+    }
+    count
+}
+
+priv fn SettleBook.rule_text(b: SettleBook, ctx: ReadCtx, rule: SettleTriple) -> str {
+    let outcome = if rule.outcome == NO_GLYPH { "None" } else { ctx.name(rule.outcome).to_owned() }
+    "${ctx.slots_text(rule.backtrack.of(b.slots))} ${ctx.slots_text(rule.lookahead.of(b.slots))} -> $outcome"
+}
+
+/// Whether every slot of one side of a piece lies inside its rule's.
+priv fn SettleBook.side_within(b: SettleBook, ctx: ReadCtx, piece: OtfRun, rule: OtfRun) -> bool {
+    let parts = piece.of(b.slots)
+    let wholes = rule.of(b.slots)
+    if parts.len() != wholes.len() { return false }
+    for at in 0..parts.len() { if parts[at] == 0 || !ctx.set_within(parts[at], wholes[at]) { return false } }
+    true
+}
+
+priv fn SettleBook.is_piece(b: SettleBook, ctx: ReadCtx, piece: SettleTriple, rule: SettleTriple) -> bool { piece.outcome == rule.outcome && b.side_within(ctx, piece.backtrack, rule.backtrack) && b.side_within(ctx, piece.lookahead, rule.lookahead) }
+
+/// Whether two pieces of one rule miss each other in some slot.
+priv fn SettleBook.miss(b: SettleBook, ctx: ReadCtx, one: SettleTriple, other: SettleTriple) -> bool {
+    let from: u64 = one.backtrack.from.to_u64()
+    for at in 0..one.backtrack.len() { if !ctx.sets_meet(b.slots[from + at], b.slots[other.backtrack.from.to_u64() + at]) { return true } }
+    for at in 0..one.lookahead.len() { if !ctx.sets_meet(b.slots[one.lookahead.from.to_u64() + at], b.slots[other.lookahead.from.to_u64() + at]) { return true } }
+    false
+}
+
+/// The slot, short of the farthest on its side, that a piece drops `uni200C` from where its rule holds it.
+priv fn SettleBook.dropped_zwnj(b: SettleBook, ctx: ReadCtx, piece: SettleTriple, rule: SettleTriple) -> Option<str> {
+    for side in [("backtrack", piece.backtrack, rule.backtrack), ("lookahead", piece.lookahead, rule.lookahead)] {
+        let parts = side.1.of(b.slots)
+        let wholes = side.2.of(b.slots)
+        for at in 1..parts.len() { if ctx.set_holds(wholes[at - 1], ctx.zwnj) && !ctx.set_holds(parts[at - 1], ctx.zwnj) { return .Some("${side.0} slot $at of ${wholes.len()}") } }
+    }
+    .None
+}
+
+/// Matches a glyph's rules in the font to the plan's, and answers the first that has no run of pieces, or none when every one has and no rule of the font is left.
+pub fn SettleBook.reassemble(b: SettleBook, ctx: ReadCtx, glyph: str, want: [SettleTriple], have: [SettleTriple]) -> Option<str> fails { BuildError } {
+    let position: u64 = 0
+    for index in 0..want.len() {
+        let rule = want[index]
+        let start = position
+        let total = b.contexts(ctx, rule)?
+        let covered = NO_CONTEXTS
+        while position == start || covered.is_under(total) {
+            if position >= have.len() || !b.is_piece(ctx, have[position], rule) {
+                let found = if position < have.len() { "font rule $position is ${b.rule_text(ctx, have[position])}" } else { "" }
+                let expected = b.rule_text(ctx, rule)
+                if position == start {
+                    if found.is_empty() { found = "has no more font rules" }
+                    return .Some("$glyph $found, expected a piece of plan rule $index, $expected")
+                }
+                let run = if position - start == 1 { "font rule $start covers" } else { "font rules $start\u{2013}${position - 1} cover" }
+                if !found.is_empty() { found = ", and $found" }
+                return .Some("$glyph $run ${covered.text()} of the ${total.text()} contexts of plan rule $index, $expected$found")
+            }
+            let piece = have[position]
+            for other in start..position {
+                if !b.miss(ctx, have[other], piece) { return .Some("$glyph font rule $position overlaps font rule $other, both pieces of plan rule $index, ${b.rule_text(ctx, rule)}") }
+            }
+            if b.dropped_zwnj(ctx, piece, rule) is .Some(dropped) { return .Some("$glyph font rule $position, a piece of plan rule $index, ${b.rule_text(ctx, rule)}, lacks uni200C in its $dropped, where HarfBuzz would skip a ZWNJ that the plan rule matches") }
+            covered = covered.plus(b.contexts(ctx, piece)?)
+            position += 1
+        }
+    }
+    if position < have.len() { return .Some("$glyph carries ${have.len() - position} font rules past the pieces of its ${want.len()} plan rules") }
+    .None
+}
+
+/// The glyph a lookup's single substitutions make of another.
+priv fn SettleBook.outcome_of(mut b: SettleBook, table: OtfLayout, lookup: u64, glyph: u32) -> Option<u32> {
+    if lookup >= table.lookups.len() { return .None }
+    if !b.resolved[lookup] {
+        b.resolved[lookup] = true
+        if single_mapping(table, lookup) is .Some(pairs) { for pair in pairs { b.outcomes.put(settle_outcome_key(lookup, pair.0), pair.1) } }
+    }
+    b.outcomes.get(settle_outcome_key(lookup, glyph))
+}
+
+/// The font's rules for a glyph as they are compared with the plan's. `place` says in messages where the font holds them.
+priv fn SettleBook.triples(mut b: SettleBook, mut ctx: ReadCtx, table: OtfLayout, glyph: u32, place: str, rules: [u32]) -> Vec<SettleTriple> {
+    let out: Vec<SettleTriple> = Vec.with_capacity(rules.len())
+    let alone = ctx.singleton(glyph)
+    for index in 0..rules.len() {
+        let rule = b.rules[rules[index]]
+        if rule.input != alone { ctx.diverge("settle: ${ctx.name(glyph)} $place rule $index matches the input class ${ctx.sorted_names(ctx.sets.get(rule.input), EVERY_NAME)}, expected the single glyph") }
+        let records = rule.records.of(table.records)
+        let outcome = NO_GLYPH
+        if records.len() != 1 || records[0].sequence != 0 {
+            ctx.diverge("settle: ${ctx.name(glyph)} $place rule $index carries substitutions ${repr_records(records)}, expected one at sequence index 0")
+        } else {
+            let target = records[0].lookup.to_u64()
+            if b.outcome_of(table, target, glyph) is .Some(found) {
+                outcome = found
+            } else {
+                ctx.diverge("settle: ${ctx.name(glyph)} $place rule $index resolves through lookup $target, which substitutes nothing for ${ctx.name(glyph)}")
+            }
+        }
+        out.push(SettleTriple { backtrack: rule.backtrack, lookahead: rule.lookahead, outcome })
+    }
+    out
+}
+
+/// What the followers of a glyph allow: for each, which of the plan's rules hold before it, one bit a rule.
+pub struct SettleAllowed {
+    /// The words a row of `bits` has.
+    width: u64,
+    bits: Vec<u64>,
+    /// The followers that the plan's rules name in their first slots, each with a row of its own. The row after theirs is that of the rules with no lookahead, which every other glyph has.
+    followers: Vec<u32>,
+    /// One more than each glyph's place in `followers`, 0 for a glyph no rule names, and whether a bucket has held it.
+    places: Vec<u32>,
+    seen: Vec<bool>,
+}
+
+/// Works out the followers of a glyph's rules afresh.
+priv fn SettleAllowed.read(mut a: SettleAllowed, b: SettleBook, ctx: ReadCtx, want: [SettleTriple]) {
+    for glyph in a.followers { a.places[glyph.to_u64()] = 0 }
+    a.followers.clear()
+    for rule in want {
+        if rule.lookahead.len() == 0 { continue }
+        for glyph in ctx.sets.get(b.slots[rule.lookahead.from.to_u64()]) {
+            if a.places[glyph.to_u64()] != 0 { continue }
+            a.followers.push(glyph)
+            a.places[glyph.to_u64()] = list_place(a.followers.len())
+        }
+    }
+    a.width = (want.len() + 63) / 64
+    a.bits.clear()
+    for _word in 0..a.width * (a.followers.len() + 1) { a.bits.push(0) }
+    for index in 0..want.len() {
+        let rule = want[index]
+        let bit: u64 = 1 << (index & 63)
+        if rule.lookahead.len() == 0 {
+            for row in 0..=a.followers.len() { a.bits[row * a.width + index / 64] |= bit }
+        } else {
+            for glyph in ctx.sets.get(b.slots[rule.lookahead.from.to_u64()]) { a.bits[(a.places[glyph.to_u64()].to_u64() - 1) * a.width + index / 64] |= bit }
+        }
+    }
+}
+
+/// The row of a glyph's rules.
+priv fn SettleAllowed.row(a: SettleAllowed, glyph: u32) -> [u64] from { a } {
+    let place = a.places[glyph.to_u64()].to_u64()
+    let row = if place == 0 { a.followers.len() } else { place - 1 }
+    a.bits[row * a.width..(row + 1) * a.width]
+}
+
+/// The rules a row holds, by their places.
+priv fn rules_of_row(row: [u64]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for at in 0..row.len() {
+        let word = row[at]
+        while word != 0 {
+            out.push((at * 64 + word.trailing_zeros()).to_u32())
+            word &= word - 1
+        }
+    }
+    out
+}
+
+/// What the buckets of one glyph came to: the first problem, how many rules they ought to hold and how many they hold.
+pub struct BucketCheck {
+    problem: str,
+    bucketed: u64,
+    held: u64,
+}
+
+/// Keeps the first problem.
+priv fn BucketCheck.note(mut c: BucketCheck, move problem: str) { if c.problem.is_empty() { c.problem = problem } }
+
+pub fn SettleBook.check_buckets(mut b: SettleBook, mut ctx: ReadCtx, mut allowed: SettleAllowed, table: OtfLayout, glyph: u32, want: [SettleTriple], buckets: [SettleBucket]) -> BucketCheck fails { BuildError } {
+    let name = ctx.name(glyph).to_owned()
+    allowed.read(b, ctx, want)
+    let out = BucketCheck { problem: "", bucketed: 0, held: 0 }
+    let bare: Vec<u32> = []
+    for index in 0..want.len() { if want[index].lookahead.len() == 0 { bare.push(list_place(index)) } }
+    let touched: Vec<u32> = []
+    for position in 0..buckets.len() {
+        let bucket = buckets[position]
+        let place = "bucket $position (lookup ${bucket.nested})"
+        for earlier in 0..position {
+            if buckets[earlier].nested == bucket.nested {
+                out.note("$name $place is a nested lookup an earlier outer rule of the glyph names")
+                break
+            }
+        }
+        let expected: Vec<u32> = []
+        if !bucket.follows {
+            if position != buckets.len() - 1 { out.note("$name $place has no lookahead and is not the glyph's last outer rule") }
+            if bare.is_empty() { out.note("$name $place has no lookahead, and the plan has no rule for $name with none") }
+            expected = bare.clone()
+        } else {
+            let members = ctx.sets.get(bucket.followers).to_vec()
+            let repeated: Vec<u32> = []
+            let unnamed: Vec<u32> = []
+            for member in members {
+                if allowed.seen[member.to_u64()] { repeated.push(member) }
+                if allowed.places[member.to_u64()] == 0 { unnamed.push(member) }
+            }
+            if !repeated.is_empty() { out.note("$name $place dispatches on ${ctx.sorted_names(repeated, EVERY_NAME)}, which an earlier bucket holds") }
+            for member in members {
+                if !allowed.seen[member.to_u64()] { touched.push(member) }
+                allowed.seen[member.to_u64()] = true
+            }
+            if position != 0 && run_holds(members, ctx.zwnj) { out.note("$name $place holds uni200C and is not the glyph's first outer rule") }
+            let differ = false
+            for at in 1..members.len() { if allowed.row(members[at - 1]) != allowed.row(members[at]) { differ = true } }
+            if !unnamed.is_empty() {
+                out.note("$name $place dispatches on ${ctx.sorted_names(unnamed, EVERY_NAME)}, which no plan rule's first lookahead slot names")
+            } else if differ {
+                out.note("$name $place dispatches on ${ctx.sorted_names(members, EVERY_NAME)}, which do not allow the same plan rules")
+            }
+            // Followers that allow different rules are held to the first of their lists in order.
+            for at in 0..members.len() {
+                if at > 0 && !differ { break }
+                let listed = rules_of_row(allowed.row(members[at]))
+                if at == 0 || otf_compare(listed, expected) == .Less { expected = listed }
+            }
+        }
+        out.bucketed += expected.len()
+        let wanted: Vec<SettleTriple> = Vec.with_capacity(expected.len())
+        for index in expected { wanted.push(want[index]) }
+        let held: Vec<u32> = []
+        if b.place_of(bucket.nested) is .Some(at) { push_items(mut held, b.sequences[at].of(glyph)) }
+        out.held += held.len()
+        let triples = b.triples(mut ctx, table, glyph, place, held)
+        if b.reassemble(ctx, "$name $place", wanted, triples)? is .Some(problem) { out.note(problem.clone()) }
+    }
+    let missing: Vec<u32> = []
+    for follower in allowed.followers { if !allowed.seen[follower.to_u64()] { missing.push(follower) } }
+    for member in touched { allowed.seen[member.to_u64()] = false }
+    if !missing.is_empty() { out.note("$name has no bucket for ${ctx.sorted_names(missing, EVERY_NAME)}, which its plan rules' first lookahead slots name") }
+    if !bare.is_empty() && (buckets.is_empty() || buckets[buckets.len() - 1].follows) { out.note("$name has no outer rule without lookahead for its ${bare.len()} plan rules with none") }
+    out
+}
+
+/// The plan's rules of each glyph, as runs of `rules` by glyph.
+priv struct PlannedRules {
+    rules: Vec<SettleTriple>,
+    runs: Vec<OtfRun>,
+}
+
+priv fn SettleBook.plan_rules(mut b: SettleBook, ctx: ReadCtx, plan: ReadPlan) -> PlannedRules {
+    let runs: Vec<OtfRun> = Vec.filled(ctx.glyphs.len(), OTF_EMPTY)
+    for rule in plan.settle_rules { runs[rule.input] = OtfRun { from: 0, to: runs[rule.input].to + 1 } }
+    let from: u32 = 0
+    for glyph in 0..runs.len() {
+        let count = runs[glyph].to
+        runs[glyph] = OtfRun { from, to: from }
+        from += count
+    }
+    let rules: Vec<SettleTriple> = Vec.filled(plan.settle_rules.len(), SettleTriple { backtrack: OTF_EMPTY, lookahead: OTF_EMPTY, outcome: NO_GLYPH })
+    for rule in plan.settle_rules {
+        let backtrack = if rule.backtrack == 0 { OTF_EMPTY } else { b.push_slots([rule.backtrack]) }
+        let run = runs[rule.input]
+        rules[run.to.to_u64()] = SettleTriple { backtrack, lookahead: b.push_slots(rule.lookahead.of(plan.items)), outcome: rule.outcome }
+        runs[rule.input] = OtfRun { from: run.from, to: run.to + 1 }
+    }
+    PlannedRules { rules, runs }
+}
+
+/// The glyphs that the plan or the font has rules for, in name order.
+priv fn settled_glyphs(ctx: ReadCtx, planned: PlannedRules, held: [u32]) -> Vec<u32> {
+    let glyphs = held.to_vec()
+    for glyph in 0..planned.runs.len() { if planned.runs[glyph].len() > 0 { glyphs.push(list_place(glyph)) } }
+    ctx.sorted(glyphs)
+}
+
+/// What a check of the lookup confirmed: the plan's rules, the input glyphs, the font's rules, and the rules the buckets ought to hold.
+@derive(Copy)
+priv struct SettleTotals {
+    rules: u64,
+    inputs: u64,
+    held: u64,
+    bucketed: u64,
+}
+
+priv const NO_TOTALS: SettleTotals = SettleTotals { rules: 0, inputs: 0, held: 0, bucketed: 0 }
+
+/// Diverges unless as many of the plan's rules were confirmed as it counts.
+priv fn check_rule_count(mut ctx: ReadCtx, plan: ReadPlan, confirmed: u64) { if confirmed.to_i64() != plan.rule_count { ctx.diverge("settle: $confirmed plan rules confirmed in the font, expected the plan's ${plan.rule_count}") } }
+
+/// Settlement in one lookup.
+priv fn SettleBook.check_whole(mut b: SettleBook, mut ctx: ReadCtx, plan: ReadPlan, table: OtfLayout, lookup: u64) -> SettleTotals fails { BuildError } {
+    let count = table.lookups[lookup].subtables.len()
+    if count >= DISPATCHED_FROM { ctx.diverge("settle: the lookup holds its $count subtables itself, where one of $DISPATCHED_FROM or more is dispatched") }
+    let planned = b.plan_rules(ctx, plan)
+    let sequences = b.read_sequences(mut ctx, table, lookup) catch {
+        SettleFault { message } => {
+            ctx.diverge("settle: the lookup does not decompile \u{2014} $message")
+            check_rule_count(mut ctx, plan, 0)
+            return NO_TOTALS
+        },
+    }
+    // Every rule of the font is read, with its divergences, before any glyph is compared.
+    let got: Vec<SettleTriple> = []
+    let runs: Vec<OtfRun> = Vec.filled(ctx.glyphs.len(), OTF_EMPTY)
+    for glyph in ctx.sorted(sequences.glyphs) {
+        let from = list_place(got.len())
+        push_items(mut got, b.triples(mut ctx, table, glyph, "font", sequences.of(glyph)))
+        runs[glyph] = OtfRun { from, to: list_place(got.len()) }
+    }
+    let reported: u64 = 0
+    let confirmed: u64 = 0
+    for glyph in settled_glyphs(ctx, planned, sequences.glyphs) {
+        let want = planned.runs[glyph].of(planned.rules)
+        if b.reassemble(ctx, ctx.name(glyph), want, runs[glyph].of(got))? is .Some(problem) {
+            reported += 1
+            if reported <= SETTLE_REPORTED { ctx.diverge("settle: $problem") }
+        } else {
+            confirmed += want.len()
+        }
+    }
+    check_rule_count(mut ctx, plan, confirmed)
+    SettleTotals { rules: confirmed, inputs: sequences.glyphs.len(), held: sequences.rules.len(), bucketed: confirmed }
+}
+
+/// The nested lookups some lookups name, in ascending order, five at most.
+priv fn shared_lookups(nested: Vec<u16>, named: [u16]) -> str {
+    let shared: Vec<u16> = []
+    for index in named { if nested.contains(index) { shared.push(index) } }
+    shared.sort()
+    shared.dedup()
+    shared.truncate(5)
+    if shared.is_empty() { "" } else { repr_indices(shared) }
+}
+
+/// Settlement through a dispatch. The nested lookups are left in [`SettleBook.nested`] in ascending order.
+priv fn SettleBook.check_dispatch(mut b: SettleBook, mut ctx: ReadCtx, plan: ReadPlan, table: OtfLayout, lookup: u64) -> SettleTotals fails { BuildError } {
+    let planned = b.plan_rules(ctx, plan)
+    let buckets: Vec<SettleBucket> = []
+    let runs: Vec<OtfRun> = []
+    let outer = b.read_buckets(mut ctx, table, lookup, mut buckets, mut runs) catch {
+        SettleFault { message } => {
+            ctx.diverge("settle: the lookup does not decompile as a dispatch \u{2014} $message")
+            b.nested.clear()
+            return NO_TOTALS
+        },
+    }
+    let allowed = SettleAllowed { width: 0, bits: [], followers: [], places: Vec.filled(ctx.glyphs.len(), 0), seen: Vec.filled(ctx.glyphs.len(), false) }
+    let reported: u64 = 0
+    let totals = SettleTotals { rules: 0, inputs: outer.glyphs.len(), held: 0, bucketed: 0 }
+    for glyph in settled_glyphs(ctx, planned, outer.glyphs) {
+        let place = if glyph.to_u64() < outer.places.len() { outer.places[glyph.to_u64()] } else { 0 }
+        let run = if place == 0 { OTF_EMPTY } else { runs[place - 1] }
+        let want = planned.runs[glyph].of(planned.rules)
+        let found = b.check_buckets(mut ctx, mut allowed, table, glyph, want, run.of(buckets))?
+        totals.bucketed += found.bucketed
+        totals.held += found.held
+        if found.problem.is_empty() {
+            totals.rules += want.len()
+            continue
+        }
+        reported += 1
+        if reported <= SETTLE_REPORTED { ctx.diverge("settle: ${found.problem}") }
+    }
+    check_rule_count(mut ctx, plan, totals.rules)
+    let nested = b.nested.clone()
+    nested.sort()
+    for named in nested {
+        let routed: Vec<bool> = Vec.filled(ctx.glyphs.order, false)
+        for at in 0..outer.glyphs.len() { for bucket in runs[at].of(buckets) { if bucket.nested == named { routed[outer.glyphs[at].to_u64()] = true } } }
+        let stray: Vec<u32> = []
+        if b.place_of(named) is .Some(at) { for glyph in b.sequences[at].glyphs { if !routed[glyph.to_u64()] { stray.push(glyph) } } }
+        if !stray.is_empty() { ctx.diverge("settle: nested lookup $named holds rules for ${ctx.sorted_names(stray, 5)}, which no outer rule of theirs names") }
+    }
+    for other in 0..table.lookups.len() {
+        if other == lookup { continue }
+        let invoked: Vec<u16> = []
+        table.push_invoked(other, mut invoked)
+        let shared = shared_lookups(nested, invoked)
+        if !shared.is_empty() { ctx.diverge("settle: lookup $other names the nested lookups $shared, which belong to the outer lookup alone") }
+    }
+    for feature in table.features {
+        let shared = shared_lookups(nested, feature.lookups.of(table.indices))
+        if !shared.is_empty() { ctx.diverge("settle: feature ${feature.tag} registers the nested lookups $shared, which only the outer lookup may reach") }
+    }
+    b.nested = nested
+    totals
+}
+
+/// Adds a lookup's subtables to the figures.
+priv fn SettleFigures.count_lookup(mut f: SettleFigures, table: OtfLayout, lookup: u64) {
+    let subtables = table.subtables_of(lookup)
+    let largest: u64 = 0
+    let largest_at: Option<u64> = .None
+    for position in 0..subtables.len() {
+        let subtable = subtables[position]
+        if subtable.is_unnumbered() { continue }
+        if subtable.format == 2 { f.format2 += 1 }
+        if subtable.format == 3 { f.format3 += 1 }
+        if subtable.kind != .ChainSubst || subtable.format != 2 { continue }
+        let bytes: u64 = 0
+        for rule in table.rules_of(subtable) { bytes += 8 + 2 * (rule.backtrack.len() + rule.input.len() + rule.lookahead.len()) + 4 * rule.records.len() }
+        if largest_at.is_none() || bytes > largest {
+            largest = bytes
+            largest_at = .Some(position)
+        }
+    }
+    if largest_at.is_some() && (f.largest_subtable.is_none() || largest > f.largest_bytes) {
+        f.largest_bytes = largest
+        f.largest_subtable = largest_at
+        f.largest_lookup = .Some(lookup)
+    }
+}
+
+/// Holds a settlement lookup to the plan, and adds what it came to to the report.
+pub fn check_settle(mut ctx: ReadCtx, plan: ReadPlan, lookup: u64, table: OtfLayout, mut checked: ReadChecked) -> SettleFigures fails { BuildError } {
+    let book = SettleBook { slots: [], rules: [], nested: [], sequences: [], resolved: Vec.filled(table.lookups.len(), false), outcomes: ams_kernel.WordMap.new<u32>(0) }
+    let dispatched = is_dispatch(table, lookup)
+    let totals = if dispatched { book.check_dispatch(mut ctx, plan, table, lookup)? } else { book.check_whole(mut ctx, plan, table, lookup)? }
+    let figures = SettleFigures.new()
+    figures.settled = true
+    figures.rules = totals.rules
+    figures.count_lookup(table, lookup)
+    for nested in book.nested { figures.count_lookup(table, nested.to_u64()) }
+    checked.count("settle_rules", totals.rules)
+    checked.count("settle_input_glyphs", totals.inputs)
+    checked.count("settle_font_rules", totals.held)
+    checked.count("settle_bucketed_rules", totals.bucketed)
+    checked.count("settle_nested_lookups", book.nested.len())
+    checked.put("settle_dispatched", if dispatched { "true" } else { "false" })
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("format2")
+    pen.count(figures.format2)
+    pen.key("format3")
+    pen.count(figures.format3)
+    pen.end_map()
+    checked.written("settle_subtable_formats", mut pen)
+    figures
+}

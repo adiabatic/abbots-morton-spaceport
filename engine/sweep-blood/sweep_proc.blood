@@ -12,7 +12,7 @@ pub struct UnitLifeline {
 }
 
 /// Makes a pipe whose ends both close in a program this process starts.
-priv fn make_pipe() -> (i32, i32) needs { Posix } fails { std.os.Errno } {
+pub fn make_pipe() -> (i32, i32) needs { Posix } fails { std.os.Errno } {
     let ends: [i32; 2] = [-1, -1]
     let _ = Posix.pipe(mut ends)?
     for fd in ends {
@@ -30,9 +30,20 @@ priv fn close_ends(read: i32, write: i32) needs { Posix } {
     if write >= 0 { let _ = Posix.close(write) }
 }
 
+/// The least number the read end takes on Linux, where the threads of this process open descriptors of their own as they start, so that the units of every run are told the same one.
+priv const LIFELINE_NUMBER: i32 = 64
+
 pub fn UnitLifeline.open() -> UnitLifeline needs { Posix } fails { SweepError } {
     let made = try {
         let ends = make_pipe()?
+        if std.os.linux() {
+            // `F_DUPFD`, which gives a descriptor that stays open in a new program.
+            let moved: Option<i32> = try Posix.fcntl(ends.0, 0, LIFELINE_NUMBER)
+            if moved is .Some(fd) {
+                let _ = Posix.close(ends.0)
+                ends.0 = fd
+            }
+        }
         let _ = Posix.fcntl(ends.0, std.os.F_SETFD, 0)?
         ends
     }
@@ -61,7 +72,7 @@ pub struct UnitProcess {
 }
 
 /// The address of this process's environment, which a unit gets as it stands.
-priv fn environment() -> u64 needs { Posix } {
+pub fn environment() -> u64 needs { Posix } {
     let place: u64 = if std.os.linux() { Posix.find_symbol(0, c"environ") } else { Posix.environment_place() }
     if place == 0 { return 0 }
     let held: [u64; 1] = [0]

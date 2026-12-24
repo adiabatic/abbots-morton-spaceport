@@ -1,0 +1,7 @@
+rename	qsLow	qsLow.ss03
+rename	qsLow.noentry	qsLow.ss03.noentry
+class	#C1105c0d6922c	qsExam qsIt qsSee qsSee_qsUtter qsUtter
+foreign	qsIt.ss04
+foreign	qsIt.ss04.noentry
+foreign	qsLow
+foreign	qsLow.noentry

@@ -334,7 +334,8 @@ pub fn definition_lines(g: GlyphRanks, before: [u8], after: [u8]) -> TableLines 
 /// A count and its noun, which takes an `s` for any count but one.
 pub fn counted(count: u64, noun: str) -> str { "$count $noun${if count == 1 { "" } else { "s" }}" }
 
-/// The entries of a CFF INDEX, each its start and end in the table, and where the INDEX ends.
+/// The entries of a CFF INDEX, each its start and end in the table, and where the INDEX ends. An offset of eight bytes or more keeps its low eight, and a sum with it wraps, so what it leads to is refused or read as any other place is.
+@overflow(wrap)
 priv fn index_entries(table: [u8], at: u64) -> (Vec<(u64, u64)>, u64) fails { SweepError } {
     let count = raw16(table, at)?
     let out: Vec<(u64, u64)> = []

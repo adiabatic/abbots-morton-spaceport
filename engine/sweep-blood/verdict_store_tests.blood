@@ -109,6 +109,13 @@ test "a carry keeps the verdicts of the corpus's units and sends the others to t
     }
 }
 
+test "a manifest's shards are its classes' and no other list's" {
+    let named = r#"{"shards": ["one.json", 5, "two.json"]}"#
+    let close = "}"
+    assert shards_of(parse_py(std.bytes.of_str("{\"classes\": [$named, 7, {}]$close"), .LastWins)?) == ["one.json", "two.json"]
+    for text in ["[$named]", "{\"classes\": $named$close", "\"classes\"", "{}"] { assert shards_of(parse_py(std.bytes.of_str(text), .LastWins)?).is_empty() }
+}
+
 test "an orphan document takes only what it lacks, and says what a unit showed" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-orphans")?
@@ -168,6 +175,7 @@ test "an orphan document takes only what it lacks, and says what a unit showed" 
         let refused = try read_orphans("$at/orphans", "2026-11-26T12:07:46Z")
         assert refused is .Err(error) && error.message.contains("does not read as its writers write one")
         assert (try orphan_path("$at/orphans", "2026-11-26T12:07:46Zé")).is_err()
+        assert orphan_path("$at/orphans", "2026-11-26T12:07:46Z")? == "$at/orphans/2026-11-26T12.07.46Z.json" && orphan_path("o", "azAZ09.-_ /")? == "o/azAZ09.-....json"
     }
 }
 

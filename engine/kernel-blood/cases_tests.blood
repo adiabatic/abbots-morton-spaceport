@@ -1,0 +1,106 @@
+// Tests of case replay over the small spec of four letters: what a case line reads as, and the text of a result.
+namespace ams_kernel
+
+/// ·Pea after the edge and before ·Tea, whose only entry at ·Pea's exit height cannot be selected. So the exit goes and ·Pea settles unjoined.
+priv const UNJOINED: str = "edge\t\t\t\t\t\t\t\tqsPea\tqsTea\tedge\tunknown\tunknown"
+/// ·Tea before ·Pea, which fills in the ranking. Nothing accepts the x-height exit and a record refuses the baseline one, so two stances are left with no exit and the declared order decides. One elimination names no record and one names the refusal, and the stance that loses is the runner-up.
+priv const ORDERED: str = "edge\t\t\t\t\t\t\t\tqsTea\tqsPea\tedge\tunknown\tunknown"
+/// ·Tea after a ·Pea that committed an x-height exit ·Tea cannot accept.
+priv const UNACCEPTED_EXIT: str = "letter\tqsPea\thalf\t\tx-height\t\tx-height\t0\tqsTea\tqsMay\tedge\tunknown\tunknown"
+/// ·Pea after a ·Tea with one adjustment of every form.
+priv const ADJUSTED: str = "letter\tqsTea\thalf\tbaseline\tx-height\tlocked,en-ext-1,ex-bind-pulled-back,ex-trim-2,en-con-3\tx-height\t1\tqsPea\tedge\tunknown\tunknown\tunknown"
+
+/// What a batch of cases replays as, through one engine that records what each evaluation fired.
+priv fn replayed_text(text: str) -> str fails { CaseError } {
+    let index = mini_index()
+    let modes = PLAIN_MODES
+    modes.trace_memo = true
+    modes.journal = true
+    let engine = Engine.new(index, [], modes)
+    replay_cases(mut engine, Cx { index }, text)?
+}
+
+/// The result of one case, which stands after the echoed line and a tab.
+priv fn result_of(line: str) -> str {
+    let out = replayed_text(line) catch { CaseError { .. } => { assert false } }
+    assert out.starts_with("$line\t")
+    assert out.ends_with("\n")
+    out[line.len() + 1..out.len() - 1].clone()
+}
+
+priv fn read_adjustment(index: Index, token: str) -> Option<Adjustment> { (try parse_adjustment(index, token)).ok() }
+
+/// The full trace: the settled record and what fired, then the deciding stage, the runner-up, every ranked survivor with its two scores, and the eliminations with their pointers. This window has one survivor, so no runner-up, and the elimination is the exit it lost.
+test "a settled case carries the record the delta and the ranking that chose it" {
+    assert result_of(UNJOINED) == r#"{"settled":{"cell":["qsPea","half",null,null,[]],"junction":null,"extension":0},"prospect":0,"joint_tiebreak":false,"notes":[],"fired":[],"decided_stage":"only-candidate","runner_up":null,"ranked":[[["half",null,null,0,9999],0,0]],"eliminations":[["lookahead-closure","qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea",null]]}"#
+}
+
+test "the ranking carries the stage the runner-up both ranked entries and each elimination's provenance" {
+    assert result_of(ORDERED) == r#"{"settled":{"cell":["qsTea","full",null,null,[]],"junction":null,"extension":0},"prospect":0,"joint_tiebreak":false,"notes":["qsTea.yaml:policy.refuse[0]"],"fired":["qsTea.yaml:policy.refuse[0]"],"decided_stage":"order","runner_up":["half",null,null,2,9999],"ranked":[[["full",null,null,1,9999],0,0],[["half",null,null,2,9999],0,0]],"eliminations":[["lookahead-closure","qsTea.half: exit x-height has no refusal-aware acceptor cell on qsPea",null],["refuse","qsTea.half: exit baseline refused","qsTea.yaml:policy.refuse[0]"]]}"#
+}
+
+test "a raising case carries its bucket and the message byte for byte" {
+    assert result_of(UNACCEPTED_EXIT) == r#"{"raise":"E-UNREACHABLE","message":"E-UNACCEPTED-EXIT: qsPea.half.ex-y5 committed an exit at x-height but qsTea has no acceptor cell (the lookahead closure should have prevented this commitment)"}"#
+}
+
+test "the four raise kinds bucket into the corpus's three" {
+    assert SettleErrorKind.bucket(.Incomparable) == "E-INCOMPARABLE"
+    assert SettleErrorKind.bucket(.Ambiguous) == "E-AMBIGUOUS"
+    assert SettleErrorKind.bucket(.UnacceptedExit) == "E-UNREACHABLE"
+    assert SettleErrorKind.bucket(.NoCandidate) == "E-UNREACHABLE"
+    assert SettleErrorKind.bucket(.Plain) == "E-UNREACHABLE"
+}
+
+/// A tab or a line break in a message is escaped, so a message cannot break the lines of a batch.
+test "a message is escaped the way Python writes it" {
+    assert json_str("·Pea said \"no\"\tand \\left\n") == r#""\u00b7Pea said \"no\"\tand \\left\n""#
+}
+
+test "the case line is echoed byte for byte ahead of the case result" {
+    for line in [UNJOINED, ORDERED, UNACCEPTED_EXIT] {
+        let out = replayed_text(line)?
+        assert out.starts_with("$line\t")
+    }
+}
+
+test "a left cell's adjustments survive the round trip" {
+    let index = mini_index()
+    let case = parse_case(index, ADJUSTED)?
+    let .Some(left) = case.record else { assert false }
+    let written: Vec<str> = []
+    for bits in left.adjustments { written.push((Adjustment { bits }).text(index)) }
+    assert written == ["locked", "en-ext-1", "ex-bind-pulled-back", "ex-trim-2", "en-con-3"]
+    assert index.height_text(left.entry()) == "baseline"
+    assert index.height_text(left.junction()) == "x-height"
+    assert left.extension() == 1
+    assert case.left == Left.of(left)
+    assert !result_of(ADJUSTED).is_empty()
+}
+
+test "every case in a file is settled in file order" {
+    let lines = replayed_text("$UNJOINED\n$UNACCEPTED_EXIT\n")?.lines()
+    assert lines.len() == 2
+    assert lines[0] == "$UNJOINED\t${result_of(UNJOINED)}"
+    assert lines[1] == "$UNACCEPTED_EXIT\t${result_of(UNACCEPTED_EXIT)}"
+}
+
+test "a token outside the grammar is refused and a well-formed one parses" {
+    let index = mini_index()
+    for token in ["", "en", "en-", "up-ext-1", "en-ext-", "en-ext-x", "en-fold-1"] { assert read_adjustment(index, token).is_none() }
+    assert read_adjustment(index, "locked") == .Some(Adjustment.of(.Locked, .Entry, 0))
+    assert read_adjustment(index, "ex-con-2") == .Some(Adjustment.of(.Contract, .Exit, 2))
+}
+/// A boundary keeps its own kind whatever record its line gives it. Settlement reads of the record only whether it joins and its pixels.
+test "a boundary's record says only whether it joins and by how many pixels" {
+    let index = mini_index()
+    let joined = parse_case(index, UNJOINED.replace("edge\t\t\t\t\t\t\t\t", "space\tqsPea\thalf\t\tx-height\t\tx-height\t1\t"))?
+    assert joined.left == Left.recorded_boundary(.Space, true, 1)
+    assert joined.left.code() == SPACE.bits
+    assert joined.record.is_some()
+    let apart = parse_case(index, UNJOINED.replace("edge\t\t\t\t\t\t\t\t", "space\tqsPea\thalf\t\t\t\t\t0\t"))?
+    assert apart.left == Left.boundary(.Space)
+}
+
+test "a line may end in a carriage return and a line break" {
+    assert replayed_text("$UNJOINED\r\n$ORDERED\r\n")? == replayed_text("$UNJOINED\n$ORDERED\n")?
+}

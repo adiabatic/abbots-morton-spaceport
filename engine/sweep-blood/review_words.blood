@@ -317,7 +317,7 @@ priv fn CellRows.takes(mut c: CellRows, b: ReviewBook, row: ChangedRow) -> bool 
 }
 
 /// The lines of a member's changed rows under one configuration, each after a line break, and how many they are.
-priv fn ReviewBook.row_lines(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit, runes: [u32], config: u32, mut cell: Option<CellRows>) -> (str, u64) {
+priv fn row_lines(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit, runes: [u32], config: u32, mut cell: Option<CellRows>) -> (str, u64) {
     let out: str = ""
     let count: u64 = 0
     if unit.subject is .Join { at } {
@@ -333,7 +333,12 @@ priv fn ReviewBook.row_lines(b: ReviewBook, rows: ChangedRows, unit: ReviewUnit,
     for rune in runes {
         let .Some(at) = rows.span(config, rune) else { continue }
         for place in rows.spans[at].from..rows.spans[at].end {
-            if cell is .Some(wanted) { if !wanted.takes(b, rows.rows[place]) { continue } }
+            // Taken out and put back, so that what the test keeps of a slot stays.
+            if std.mem.take(mut cell) is .Some(wanted) {
+                let fits = wanted.takes(b, rows.rows[place])
+                cell = .Some(move wanted)
+                if !fits { continue }
+            }
             b.push_row_line(mut out, rows.rows[place])
             count += 1
         }
@@ -356,10 +361,10 @@ priv fn ReviewBook.push_changed_rows(b: ReviewBook, rows: ChangedRows, mut out: 
         let any = unit.kind == .Join
         for rune in runes { any = any || rows.span(config, rune).is_some() }
         if !any { continue }
-        let (lines, count) = b.row_lines(rows, unit, runes, config, mut cell)
+        let (lines, count) = row_lines(b, rows, unit, runes, config, mut cell)
         if count == 0 {
             let none: Option<CellRows> = .None
-            let every = b.row_lines(rows, unit, runes, config, mut none)
+            let every = row_lines(b, rows, unit, runes, config, mut none)
             count = every.1
             lines = every.0
         }

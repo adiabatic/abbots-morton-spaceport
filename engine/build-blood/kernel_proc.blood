@@ -1,0 +1,435 @@
+// The process calls of a driver that runs the kernel: a pipe's end waited for with a limit and a way to be woken ([`wait_ready`]), the ends this process keeps of the pipes the kernel inherits ([`PipeSource`], [`write_ready`]), a start that hands the kernel exactly the descriptors it is named ([`start_kernel`]), and the limit on open descriptors raised. What a unit of the sweep needs too is `ams_sweep`'s: the stop signals, the relink lock, the kill, the exit waited for, the peaks and the reap.
+//
+// A process keeps its pid until it is reaped, so a kill is safe on a child that is not reaped and on no other. `run_watch.blood` reaps its children under the lock its kills are made under.
+//
+// Every descriptor this package opens closes in a new program. A kernel gets its three streams, the pipe ends named to it, so that the reader of a pipe meets its end when that one kernel exits, and the files that the caller handed this process to pass on ([`handed_files`]). On macOS the system closes everything else in the kernel by itself, whenever it was opened. Linux makes a pipe that is marked in the same call.
+namespace ams_build
+
+/// The C functions that `ams_sweep.Posix` lacks.
+pub shareable extern service KernelPosix {
+    fn getrlimit(which: i32, @ptr mut limit: [u64]) -> i32 = "getrlimit"
+    fn setrlimit(which: i32, @ptr limit: [u64]) -> i32 fails { std.os.Errno } = "setrlimit"
+    fn spawn(@ptr mut pid: [i32], program: u64, @ptr actions: [u64], @ptr attributes: [u64], @ptr arguments: [u64], @ptr environment: [u64]) -> i32 = "posix_spawnp"
+    @target(os = "macos")
+    fn actions_inherit(@ptr mut actions: [u64], fd: i32) -> i32 = "posix_spawn_file_actions_addinherit_np"
+    @target(os = "linux")
+    fn pipe2(@ptr mut ends: [i32], flags: i32) -> i32 fails { std.os.Errno } = "pipe2"
+    fn lstat(path: std.ffi.CStr, mut found: std.sys.CStat) -> i32 fails { std.os.Errno } = "lstat"
+    /// Zero where the path does not resolve. `out` holds `PATH_MAX` bytes.
+    fn realpath(path: std.ffi.CStr, @ptr mut out: [u8]) -> u64 = "realpath"
+}
+
+/// How many bytes a pipe's reader or writer moves at once: the most a pipe holds on macOS.
+pub const PIPE_PIECE: u64 = 65_536
+/// What a read or a write of a pipe is refused with once its wait is given up.
+pub const PIPE_GIVEN_UP: str = "the wait for the pipe was given up"
+/// The lowest number of a descriptor that is this driver's own and no part of a kernel's command line.
+priv const OWN_DESCRIPTORS: i32 = 200
+/// What the kernel's allocator reads on macOS: it gives the tables the kernel outgrows back to the system as they are freed.
+priv const KERNEL_ALLOCATOR: str = "MallocLargeCache=0"
+/// `POSIX_SPAWN_CLOEXEC_DEFAULT`: every descriptor closes in the new program but those the file actions name.
+priv const SPAWN_CLOSES_THE_REST: i16 = 0x4000
+/// The descriptors macOS lets a process open where its limit says none.
+priv const MOST_DESCRIPTORS: u64 = 10_240
+priv const F_GETFD: i32 = 1
+
+/// Raises this process's limit on open descriptors as far as the system lets it. One that it refuses to raise stays, and an open past it fails by name. A child inherits the limit.
+pub fn raise_descriptor_limit() needs { KernelPosix } {
+    let which: i32 = if std.os.linux() { 7 } else { 8 }
+    let limit: [u64; 2] = [0, 0]
+    if KernelPosix.getrlimit(which, mut limit) != 0 { return }
+    for soft in [limit[1], std.num.min(MOST_DESCRIPTORS, limit[1])] {
+        if soft <= limit[0] { continue }
+        let raised: [u64; 2] = [soft, limit[1]]
+        if (try KernelPosix.setrlimit(which, raised)).is_ok() { return }
+    }
+}
+
+/// The files that whoever started this process left open in it for the programs it starts too, by their descriptors: the lock on a build's directory is one (`engine/pipeline/build_lock.py`), which has to last as long as anything that may still write there, and so as long as a kernel does that outlives this process. A pipe or a terminal is not among them, since neither holds a lock and a kernel would only keep it open. It is asked before this process opens anything of its own.
+pub fn handed_files() -> Vec<i32> needs { ams_sweep.Posix, KernelPosix, std.sys.Fs } {
+    let limit: [u64; 2] = [0, 0]
+    let _ = KernelPosix.getrlimit(if std.os.linux() { 7 } else { 8 }, mut limit)
+    let handed: Vec<i32> = []
+    for number in 3..std.num.min(limit[0], MOST_DESCRIPTORS) {
+        let fd = number.to_i32()
+        let marks = try ams_sweep.Posix.fcntl(fd, F_GETFD, 0)
+        let .Ok(held) = marks else { continue }
+        // One that closes in a new program is this process's own.
+        if held & 1 != 0 { continue }
+        if (try stat_open(fd)) is .Ok(found) && found.kind == .File { handed.push(fd) }
+    }
+    handed
+}
+
+/// What [`wait_ready`] ended on.
+@derive(Copy, Eq)
+pub enum Ready {
+    /// The descriptor can be read or written without waiting, or has hung up, which the next read or write reports.
+    Now,
+    /// The other end of the wake's pipe is closed.
+    Woken,
+    /// The limit passed.
+    Late,
+}
+
+/// What is left until `deadline`, a reading of the monotonic clock in nanoseconds.
+pub fn left_until(deadline: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { 0 } else { deadline - now }
+}
+
+/// Now and `span` nanoseconds.
+pub fn deadline_after(span: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if span > std.u64.MAX - now { std.u64.MAX } else { now + span }
+}
+
+/// `poll` over these descriptors, at most until `deadline`. It holds a thread of the pool back, so it is for short waits, and for the thread that nothing else needs. An interrupted call answers 0.
+pub fn poll_until(mut asked: [std.os.PollFd], deadline: Option<u64>) -> i32 needs { ams_sweep.Posix, std.sys.Clock } fails { std.os.Errno } {
+    let timeout: i32 = -1
+    if deadline is .Some(end) {
+        // A millisecond more than is left, so that the last wait does not end just short of the deadline and spin.
+        timeout = std.num.min(left_until(end) / 1_000_000 + 1, std.i32.MAX.to_u64()).to_i32()
+    }
+    let polled = try ams_sweep.Posix.poll(mut asked, std.ffi.CNfds.from_u64(asked.len()), timeout)
+    match polled {
+        .Ok(ready) => ready,
+        .Err(error) => {
+            if error.code != std.os.EINTR { fail error }
+            0
+        },
+    }
+}
+
+/// Waits until `fd` can be read, or with `writing` written (a pipe then takes 512 bytes at least without blocking), until the wake whose read end is `wake`, -1 for none, is woken, or until `deadline` passes. A woken wake is told before a deadline that has passed, and that before a descriptor that is ready, so whoever waits again and again within one deadline moves nothing past it.
+pub fn wait_ready(fd: i32, writing: bool, wake: i32, deadline: Option<u64>) -> Ready needs { ams_sweep.Posix, std.sys.Clock } fails { std.os.Errno } {
+    loop {
+        let asked: [std.os.PollFd; 2] = [std.os.PollFd { fd, events: if writing { std.os.POLLOUT } else { std.os.POLLIN }, revents: 0 }, std.os.PollFd { fd: wake, events: std.os.POLLIN, revents: 0 }]
+        let ready = poll_until(mut asked, deadline)?
+        if ready > 0 && wake >= 0 && asked[1].revents != 0 { return .Woken }
+        if deadline is .Some(end) && left_until(end) == 0 { return .Late }
+        if ready > 0 && asked[0].revents != 0 { return .Now }
+    }
+}
+
+/// Makes a pipe, its read end and its write end, each closing in a new program.
+pub fn open_pipe() -> (i32, i32) needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+    if !std.os.linux() { return ams_sweep.make_pipe()? }
+    let ends: [i32; 2] = [-1, -1]
+    let _ = KernelPosix.pipe2(mut ends, std.os.O_CLOEXEC)?
+    (ends[0], ends[1])
+}
+
+/// Gives a descriptor of this driver's own a high number, so that the low ones are the kernel's pipes, and its command line reads the same whatever else the driver has open. One that cannot be moved keeps its number.
+pub fn out_of_the_way(fd: i32) -> i32 needs { ams_sweep.Posix } {
+    let moved = duplicate_from(fd, OWN_DESCRIPTORS)
+    if moved < 0 { return fd }
+    close_file(fd)
+    moved
+}
+
+/// Another descriptor of what `fd` is open on, the lowest free number from `least` on, or -1. It closes in a new program.
+priv fn duplicate_from(fd: i32, least: i32) -> i32 needs { ams_sweep.Posix } { ams_sweep.Posix.fcntl(fd, if std.os.linux() { 1030 } else { 67 }, least) ?? -1 }
+
+/// What ends every wait on a pipe at once: a pipe that nothing is written into, whose write end closes, so that every wait that watches it sees it hang up, then and after.
+pub struct Wake {
+    /// The end that waits watch.
+    pub read: i32,
+    priv write: i32,
+}
+
+pub fn Wake.open() -> Wake needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+    let ends = open_pipe()?
+    Wake { read: ends.0, write: ends.1 }
+}
+
+/// Wakes every wait, once.
+pub fn Wake.wake(mut wake: Wake) needs { ams_sweep.Posix } { close_file(std.mem.replace(mut wake.write, -1)) }
+
+pub fn Wake.close(mut wake: Wake) needs { ams_sweep.Posix } {
+    wake.wake()
+    close_file(std.mem.replace(mut wake.read, -1))
+}
+
+/// Waits for descriptors and a wake without holding a thread of the pool back, as a task must that may wait for as long as the kernel runs. Whoever opens it closes it.
+pub struct ReadyQueue {
+    priv queue: std.sys.Poller,
+    /// What the last wait found, by the numbers the descriptors were added under.
+    priv events: Vec<std.sys.PollEvent>,
+}
+
+/// The number the wake has in a [`ReadyQueue`].
+priv const WAKE_NUMBER: u64 = 0xFFFF_FFFF
+
+priv fn queue_failure(kind: std.sys.IoKind) -> BuildError { build_failure(ams_kernel.io_text(kind)) }
+
+/// A queue over the wake whose read end is `wake`, or over none for -1.
+pub fn ReadyQueue.open(wake: i32) -> ReadyQueue needs { std.sys.Poll } fails { BuildError } {
+    let opened = try {
+        let queue = std.sys.Poll.open()?
+        if wake >= 0 { std.sys.Poll.register(mut queue, wake, std.sys.Token { raw: WAKE_NUMBER }, std.sys.Interest.of(.Readable))? }
+        queue
+    }
+    match move opened {
+        .Ok(queue) => ReadyQueue { queue: move queue, events: [] },
+        .Err(error) => fail queue_failure(error.kind),
+    }
+}
+
+/// A queue over no wake whose own descriptor is out of the way, as [`out_of_the_way`] says. The lower numbers are taken while it opens, so no other task may be opening files.
+pub fn ReadyQueue.open_out_of_the_way() -> ReadyQueue needs { ams_sweep.Posix, std.sys.Poll } fails { BuildError } {
+    let taken: Vec<i32> = []
+    loop {
+        let fd = duplicate_from(2, 0)
+        if fd < 0 {
+            // The process may hold no more than these, so the queue takes the highest number of them.
+            if !taken.is_empty() {
+                close_file(taken[taken.len() - 1])
+                taken.truncate(taken.len() - 1)
+            }
+            break
+        }
+        taken.push(fd)
+        if fd >= OWN_DESCRIPTORS { break }
+    }
+    let opened = try ReadyQueue.open(-1)
+    for fd in taken { close_file(fd) }
+    match move opened {
+        .Ok(queue) => queue,
+        .Err(error) => fail build_failure(error.message),
+    }
+}
+
+/// Waits for `fd` too, to be read, or with `writing` written, under a number of the caller's.
+pub fn ReadyQueue.add(mut ready: ReadyQueue, fd: i32, number: u64, writing: bool) needs { std.sys.Poll } fails { BuildError } {
+    let interest = std.sys.Interest.of(if writing { .Writable } else { .Readable })
+    std.sys.Poll.register(mut ready.queue, fd, std.sys.Token { raw: number }, interest) catch { std.sys.IoError { kind, .. } => fail queue_failure(kind) }
+}
+
+/// Waits for `fd` no more. It must come before the descriptor closes.
+pub fn ReadyQueue.drop_fd(mut ready: ReadyQueue, fd: i32) needs { std.sys.Poll } { let _ = try std.sys.Poll.deregister(mut ready.queue, fd) }
+
+/// Waits as [`wait_ready`] does, for any of the descriptors, but that one which is ready is told before a deadline that has passed. [`ReadyQueue.ready_numbers`] tells which. A task whose scope is cancelled is told that it is woken.
+pub fn ReadyQueue.wait(mut ready: ReadyQueue, deadline: Option<u64>) -> Ready needs { std.sys.Poll, std.sys.Clock } fails { BuildError } {
+    loop {
+        let left: Option<u64> = .None
+        if deadline is .Some(end) { left = .Some(left_until(end)) }
+        let count = std.sys.Poll.wait(mut ready.queue, mut ready.events, left) catch { std.sys.IoError { kind, .. } => fail queue_failure(kind) }
+        for event in ready.events { if event.token.raw == WAKE_NUMBER { return .Woken } }
+        if count > 0 { return .Now }
+        if std.tasks.scope_cancelled() { return .Woken }
+        if deadline is .Some(end) && left_until(end) == 0 { return .Late }
+    }
+}
+
+/// The numbers of the descriptors the last wait found ready.
+pub fn ReadyQueue.ready_numbers(ready: ReadyQueue) -> Vec<u64> {
+    let numbers: Vec<u64> = []
+    for event in ready.events { if event.token.raw != WAKE_NUMBER { numbers.push(event.token.raw) } }
+    numbers
+}
+
+pub fn ReadyQueue.close(mut ready: ReadyQueue) needs { std.sys.Poll } { let _ = try std.sys.Poll.close(mut ready.queue) }
+
+/// Bytes as they arrive: the read end of a pipe that the kernel writes, whose reads end when its wake is woken, or bytes that are here already.
+pub struct PipeSource {
+    priv fd: i32,
+    priv wake: i32,
+    /// The queue the pipe is waited for in, from the first wait.
+    priv ready: Option<ReadyQueue>,
+    priv buffer: Vec<u8>,
+    priv from: u64,
+    priv to: u64,
+}
+
+/// Reads the pipe whose read end is `fd`, which [`PipeSource.close`] closes. `wake` is the read end of a [`Wake`], or -1.
+pub fn PipeSource.new(fd: i32, wake: i32) -> PipeSource { PipeSource { fd, wake, ready: .None, buffer: [], from: 0, to: 0 } }
+
+pub fn PipeSource.of_bytes(bytes: [u8]) -> PipeSource { PipeSource { fd: -1, wake: -1, ready: .None, buffer: bytes.to_vec(), from: 0, to: bytes.len() } }
+
+/// The bytes that are read and not consumed.
+pub fn PipeSource.held(source: PipeSource) -> [u8] from { source } { source.buffer.view_range(source.from, source.to) }
+
+/// Passes over bytes of [`PipeSource.held`].
+pub fn PipeSource.consume(mut source: PipeSource, count: u64) { source.from += count }
+
+/// Waits until the pipe can be read.
+priv fn PipeSource.wait(mut source: PipeSource) needs { std.sys.Poll, std.sys.Clock } fails { BuildError } {
+    let kept = std.mem.replace(mut source.ready, .None)
+    let queue = match move kept {
+        .Some(held) => move held,
+        .None => {
+            let made = ReadyQueue.open(source.wake)?
+            made.add(source.fd, 0, false)?
+            made
+        },
+    }
+    let waited = try queue.wait(.None)
+    source.ready = .Some(move queue)
+    match waited {
+        .Ok(found) => { if found != .Now { fail build_failure(PIPE_GIVEN_UP) } },
+        .Err(error) => fail build_failure(error.message),
+    }
+}
+
+/// Waits until [`PipeSource.held`] holds something, and answers false where nothing more comes.
+pub fn PipeSource.fill(mut source: PipeSource) -> bool needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } fails { BuildError } {
+    if source.from < source.to { return true }
+    if source.fd < 0 { return false }
+    if source.buffer.is_empty() { source.buffer = Vec.zeroed_u8(PIPE_PIECE) }
+    source.from = 0
+    source.to = 0
+    loop {
+        source.wait()?
+        let read = try ams_sweep.Posix.read(source.fd, mut source.buffer)
+        match read {
+            .Ok(count) => {
+                source.to = count.to_u64()
+                return count > 0
+            },
+            .Err(error) => { if error.code != std.os.EINTR && error.code != std.os.EAGAIN { fail build_failure(ams_sweep.errno_text(error)) } },
+        }
+    }
+}
+
+/// Closes the pipe, so that a kernel still writing it meets a broken one.
+pub fn PipeSource.close(mut source: PipeSource) needs { ams_sweep.Posix, std.sys.Poll } {
+    let kept = std.mem.replace(mut source.ready, .None)
+    if move kept is .Some(queue) { queue.close() }
+    close_file(std.mem.replace(mut source.fd, -1))
+}
+
+/// Makes writes to a pipe's write end answer at once with what the pipe takes, since a pipe with room for some bytes makes a blocking write of more wait for the rest. The reader's end keeps blocking.
+pub fn never_block(fd: i32) needs { ams_sweep.Posix } fails { std.os.Errno } {
+    let flags = ams_sweep.Posix.fcntl(fd, std.os.F_GETFL, 0)?
+    let _ = ams_sweep.Posix.fcntl(fd, std.os.F_SETFL, flags | std.os.O_NONBLOCK)?
+}
+
+/// Writes as many of `bytes`, of which there is at least one, as a pipe that never blocks takes now, and answers none where it has no room. A write that takes none and does not say so fails.
+pub fn write_ready(fd: i32, bytes: [u8]) -> u64 needs { ams_sweep.Posix } fails { std.os.Errno } {
+    let wrote = try ams_sweep.Posix.write(fd, bytes)
+    match wrote {
+        .Ok(count) => ams_sweep.bytes_taken(count)?,
+        .Err(error) => {
+            if error.code != std.os.EAGAIN && error.code != std.os.EINTR { fail error }
+            0
+        },
+    }
+}
+
+/// `EVFILT_PROC` and `NOTE_EXIT`, for a queue that tells of a process's end.
+priv const TELLS_OF_A_PROCESS: i16 = -5
+priv const TELLS_OF_ITS_EXIT: u32 = 0x8000_0000
+
+/// A descriptor that can be read once the child `pid` has ended, or -1 where the system has none to give, or where the child has ended already: then only [`ams_sweep.has_exited`] tells. Whoever opens it closes it.
+pub fn open_exit(pid: i32) -> i32 needs { ams_sweep.Posix } {
+    if std.os.linux() { return -1 }
+    let queue = ams_sweep.Posix.kqueue() ?? -1
+    if queue < 0 { return -1 }
+    let _ = try ams_sweep.Posix.fcntl(queue, std.os.F_SETFD, 1)
+    let change = std.os.Kevent64.change(pid.to_u64(), TELLS_OF_A_PROCESS, std.os.EV_ADD, 0)
+    change.fflags = TELLS_OF_ITS_EXIT
+    let none: [std.os.Kevent64; 1] = [std.os.Kevent64.zero()]
+    let asked = try ams_sweep.Posix.kevent(queue, [change], 1, mut none, 0, 0, [0, 0])
+    if asked.is_ok() { return queue }
+    close_file(queue)
+    -1
+}
+
+/// A kernel that is started, and this process's ends of its output.
+@derive(Copy)
+pub struct KernelProcess {
+    pub pid: i32,
+    pub stdout: i32,
+    pub stderr: i32,
+}
+
+/// The words of this process's environment as the addresses C has them at, and a NULL.
+priv fn environment_words() -> Vec<u64> needs { ams_sweep.Posix } {
+    let words: Vec<u64> = []
+    let place = ams_sweep.environment()
+    loop {
+        let held: [u64; 1] = [0]
+        if place != 0 { let _ = ams_sweep.Posix.read_word(mut held, place, 8) }
+        if held[0] == 0 { return words }
+        words.push(held[0])
+        place += 8
+    }
+}
+
+/// Starts `program` on pipes that are made already, with the descriptors `inherited` open in it at their own numbers, and with no signal held back. A `stdin` of -1 is an empty input. `allocator` says that it gives the memory it frees back to the system.
+priv fn start_program(program: str, arguments: [str], stdin: i32, stdout: i32, stderr: i32, inherited: [i32], allocator: bool) -> i32 needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+    provide { std.mem.Arena } {
+        // The texts C reads, one after another, each ended by a NUL, and the address of each. The arena keeps them where they are until the call is over.
+        let size = program.len() + KERNEL_ALLOCATOR.len() + 2
+        for argument in arguments { size += argument.len() + 1 }
+        let texts: [u8] = std.slice.new<u8>(size, 0)
+        let base = ams_sweep.Posix.address_of(mut texts, 0, 0)
+        let environment = environment_words()
+        let places: [u64] = std.slice.new<u64>(arguments.len() + 2, 0)
+        let words: [u64] = std.slice.new<u64>(environment.len() + 2, 0)
+        let at: u64 = 0
+        for index in 0..arguments.len() + 2 {
+            let text = std.bytes.of_str(if index == 0 { program } else if index <= arguments.len() { arguments[index - 1] } else { KERNEL_ALLOCATOR })
+            if index <= arguments.len() { places[index] = base + at } else { words[0] = base + at }
+            for byte in text {
+                if byte == 0 { fail std.os.Errno { code: std.os.EINVAL } }
+                texts[at] = byte
+                at += 1
+            }
+            at += 1
+        }
+        // The allocator's variable comes first, where a lookup finds it before one this process was given.
+        let count: u64 = if allocator && !std.os.linux() { 1 } else { 0 }
+        for word in environment {
+            words[count] = word
+            count += 1
+        }
+        words[count] = 0
+        let actions: [u64; 16] = [0; 16]
+        let attributes: [u64; 48] = [0; 48]
+        let none: [u64; 16] = [0; 16]
+        let pipe_signal: [u64; 16] = [0; 16]
+        pipe_signal[0] = 1u64 << (std.os.SIGPIPE - 1).to_u64()
+        let status = ams_sweep.Posix.actions_init(mut actions)
+        if status == 0 { status = if stdin < 0 { ams_sweep.Posix.actions_open(mut actions, 0, c"/dev/null", std.os.O_RDONLY, 0) } else { ams_sweep.Posix.actions_dup(mut actions, stdin, 0) } }
+        if status == 0 { status = ams_sweep.Posix.actions_dup(mut actions, stdout, 1) }
+        if status == 0 { status = ams_sweep.Posix.actions_dup(mut actions, stderr, 2) }
+        for fd in inherited {
+            if status == 0 { status = if std.os.linux() { ams_sweep.Posix.actions_dup(mut actions, fd, fd) } else { KernelPosix.actions_inherit(mut actions, fd) } }
+        }
+        if status == 0 { status = ams_sweep.Posix.attributes_init(mut attributes) }
+        if status == 0 { status = ams_sweep.Posix.attributes_mask(mut attributes, none) }
+        if status == 0 { status = ams_sweep.Posix.attributes_default(mut attributes, pipe_signal) }
+        let flags = std.sys.SPAWN_SETSIGMASK | std.sys.SPAWN_SETSIGDEF
+        if !std.os.linux() { flags = flags | SPAWN_CLOSES_THE_REST }
+        if status == 0 { status = ams_sweep.Posix.attributes_flags(mut attributes, flags) }
+        let pid: [i32; 1] = [0]
+        if status == 0 { status = KernelPosix.spawn(mut pid, places[0], actions, attributes, places, words) }
+        let _ = ams_sweep.Posix.actions_destroy(mut actions)
+        let _ = ams_sweep.Posix.attributes_destroy(mut attributes)
+        if status != 0 { fail std.os.Errno { code: status } }
+        pid[0]
+    }
+}
+
+/// Starts the kernel at `program` with pipes for its standard output and error, as [`start_program`] does. Whoever starts it closes the two descriptors, its own copies of the kernel's ends, and reaps the pid.
+pub fn start_kernel(program: str, arguments: [str], stdin: i32, inherited: [i32], allocator: bool) -> KernelProcess needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
+    let output: (i32, i32) = (-1, -1)
+    let errors: (i32, i32) = (-1, -1)
+    let started = try {
+        output = open_pipe()?
+        errors = open_pipe()?
+        start_program(program, arguments, stdin, output.1, errors.1, inherited, allocator)?
+    }
+    close_file(output.1)
+    close_file(errors.1)
+    match started {
+        .Ok(pid) => KernelProcess { pid, stdout: output.0, stderr: errors.0 },
+        .Err(error) => {
+            close_file(output.0)
+            close_file(errors.0)
+            fail error
+        },
+    }
+}

@@ -489,7 +489,8 @@ pub fn plan_targeted(build: str, configs: [str], every_set: bool, alphabet: [u32
     let parsed = ams_kernel.parse_spec(source) catch { ams_kernel.IngestError { message } => fail sweep_failure("$spec: $message") }
     let spelling = Spelling.of(parsed)
     if every_set {
-        plan.add_every_set(build, configs, positions, spelling, ams_kernel.Index.new(move parsed), unit_texts)?
+        let index = ams_kernel.Index.within(move parsed) catch { ams_kernel.IngestError { message } => fail sweep_failure("$spec: $message") }
+        plan.add_every_set(build, configs, positions, spelling, index, unit_texts)?
     } else {
         plan.add_each_config(build, configs, positions, spelling, unit_texts)?
     }

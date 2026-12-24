@@ -965,7 +965,7 @@ priv fn plan_sweep(rest: [str]) -> Option<SweepRequest> {
 priv fn read_sweep_index(path: str) -> ams_kernel.Index needs { std.sys.Host } fails { SweepError } {
     let text = read_text_input(path)?
     let spec = ams_kernel.parse_spec(text) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
-    ams_kernel.Index.new(move spec)
+    ams_kernel.Index.within(move spec) catch { ams_kernel.IngestError { message } => fail sweep_failure("$path: $message") }
 }
 
 /// Reads a facts file, or standard input for `-`.

@@ -50,7 +50,10 @@ pub fn as_count(doc: ams_kernel.Json, node: u32) -> Option<u64> {
 pub fn is_the_text(doc: ams_kernel.Json, node: u32, text: str) -> bool { doc.kind(node) == .String && doc.text(node) == text }
 
 /// Adds a value as serde_json writes it: compact, with only what must be escaped escaped, and a number as it was written, save that an exponent has a small `e` and a sign.
-pub fn push_json_value(mut out: str, doc: ams_kernel.Json, node: u32) {
+pub fn push_json_value(mut out: str, doc: ams_kernel.Json, node: u32) { push_json_signed(mut out, doc, node, true) }
+
+/// Adds a value as [`push_json_value`] does, or, where `signs_zero` is off, with the whole number `-0` as `0`.
+priv fn push_json_signed(mut out: str, doc: ams_kernel.Json, node: u32, signs_zero: bool) {
     match doc.kind(node) {
         .Null => out.push("null"),
         .False => out.push("false"),
@@ -58,6 +61,10 @@ pub fn push_json_value(mut out: str, doc: ams_kernel.Json, node: u32) {
         .String => ams_kernel.push_json_raw_str(mut out, doc.text(node)),
         .Number => {
             let text = doc.text(node)
+            if !signs_zero && text == "-0" {
+                out.push("0")
+                return
+            }
             let at = std.num.min(std.bytes.find_byte(text, 0, text.len(), 'e'), std.bytes.find_byte(text, 0, text.len(), 'E'))
             out.push(text[0..at])
             if at == text.len() { return }
@@ -68,7 +75,7 @@ pub fn push_json_value(mut out: str, doc: ams_kernel.Json, node: u32) {
             out.push("[")
             for at in 0..doc.len(node) {
                 if at > 0 { out.push(",") }
-                push_json_value(mut out, doc, doc.item(node, at))
+                push_json_signed(mut out, doc, doc.item(node, at), signs_zero)
             }
             out.push("]")
         },
@@ -78,7 +85,7 @@ pub fn push_json_value(mut out: str, doc: ams_kernel.Json, node: u32) {
                 if at > 0 { out.push(",") }
                 ams_kernel.push_json_raw_str(mut out, doc.key(node, at))
                 out.push(":")
-                push_json_value(mut out, doc, doc.value(node, at))
+                push_json_signed(mut out, doc, doc.value(node, at), signs_zero)
             }
             out.push("}")
         },
@@ -89,6 +96,13 @@ pub fn push_json_value(mut out: str, doc: ams_kernel.Json, node: u32) {
 pub fn json_value_text(doc: ams_kernel.Json, node: u32) -> str {
     let out = ""
     push_json_value(mut out, doc, node)
+    out
+}
+
+/// The value as the build program's refusals show it, for its serde_json reads the whole number `-0` as `0`.
+pub fn json_value_text_of_build(doc: ams_kernel.Json, node: u32) -> str {
+    let out = ""
+    push_json_signed(mut out, doc, node, false)
     out
 }
 
@@ -125,4 +139,54 @@ pub fn file_name(path: str) -> str {
         }
         return if name == "" || name == "." || name == ".." { path.clone() } else { name.clone() }
     }
+}
+
+/// The float serde_json reads a number of JSON as, which can lie next to the nearest one: it multiplies or divides the digits that fit 64 bits by a power of ten. It gives None for a number out of range, and the bytes it has read by then.
+pub fn serde_float(number: str) -> (Option<f64>, u64) {
+    let negative = number.starts_with("-")
+    let at: u64 = if negative { 1 } else { 0 }
+    let digits: u64 = 0
+    let exponent: i64 = 0
+    let fraction = false
+    // Once a digit does not fit, the rest of the whole part and the rest of the fraction are each passed over.
+    let full = false
+    while at < number.len() && number.byte(at) != 'e' && number.byte(at) != 'E' {
+        let b = number.byte(at)
+        at += 1
+        if b == '.' {
+            fraction = true
+            full = false
+            continue
+        }
+        let digit = (b - '0').to_u64()
+        full = full || digits > (std.u64.MAX - digit) / 10
+        if !full { digits = digits * 10 + digit }
+        if full != fraction { exponent += if full { 1 } else { -1 } }
+    }
+    if at < number.len() {
+        at += 1
+        let down = number.byte(at) == '-'
+        if down || number.byte(at) == '+' { at += 1 }
+        let power: i64 = 0
+        while at < number.len() {
+            power = power * 10 + (number.byte(at) - '0').to_i64()
+            at += 1
+            if power <= 0x7FFF_FFFF { continue }
+            if digits != 0 && !down { return (.None, at) }
+            return (.Some(if negative { -0.0 } else { 0.0 }), at)
+        }
+        exponent += if down { -power } else { power }
+    }
+    let value = digits.to_f64()
+    while exponent < -308 && value != 0.0 {
+        value /= 1e308
+        exponent += 308
+    }
+    if value != 0.0 {
+        if exponent > 308 { return (.None, at) }
+        let power = std.num.parse_f64("1e${if exponent < 0 { -exponent } else { exponent }}") ?? 1.0
+        value = if exponent < 0 { value / power } else { value * power }
+        if !std.f64.is_finite(value) { return (.None, at) }
+    }
+    (.Some(if negative { -value } else { value }), at)
 }

@@ -107,49 +107,46 @@ pub fn Schema.load(path: str, name: str) -> Schema needs { std.sys.Fs } fails { 
 }
 
 pub fn Schema.parse(text: str, name: str) -> Schema fails { PyErr } {
-    let value = std.json.Value.parse(text) catch {
-        std.json.Bad { .. } => fail PyErr { kind: "JSONDecodeError", message: "$name: this is not JSON" },
+    let doc = ams_kernel.parse_json(text) catch {
+        ams_kernel.JsonError { message } => fail PyErr { kind: "JSONDecodeError", message: "$name: $message" },
     }
     let s = Tree.new()
-    let root = s.from_json(value)
+    let root = s.from_json(doc, doc.root) catch { UnheldNumber {} => fail PyErr { kind: "JSONDecodeError", message: "$name: number out of range" } }
     let schema = Schema { name: name.clone(), s, root, keywords: [], targets: [], patterns: [] }
     schema.check_contract()?
     schema
 }
 
-/// A JSON value in the tree. A key an object writes twice keeps its first place and its last value.
-priv fn Tree.from_json(mut t: Tree, value: std.json.Value) -> Ref {
-    if value.is_null() { return t.none() }
-    if value.as_bool() is .Some(flag) { return t.bool(flag) }
-    if value.as_str() is .Some(text) { return t.str(text) }
-    if value.is_number() {
-        let digits = value.encode()
-        if !digits.contains(".") && !digits.contains("e") && !digits.contains("E") && value.as_i64() is .Some(int) {
-            return t.int(int)
-        }
-        return t.float(value.as_f64() ?? std.f64.NAN)
-    }
+/// A JSON number no float holds.
+priv struct UnheldNumber {}
+
+/// A JSON value in the tree.
+priv fn Tree.from_json(mut t: Tree, doc: ams_kernel.Json, node: u32) -> Ref fails { UnheldNumber } {
     let refs: Vec<Ref> = []
-    if value.is_array() {
-        for i in 0..value.len() {
-            if value.at_view(i) is .Some(item) { refs.push(t.from_json(item)) }
+    match doc.kind(node) {
+        .Null => t.none(),
+        .False => t.bool(false),
+        .True => t.bool(true),
+        .String => t.str(doc.text(node).to_owned()),
+        .Number => {
+            let digits: view str = doc.text(node)
+            if (try std.num.parse_i64(digits)).ok() is .Some(int) { return t.int(int) }
+            let float = (try std.num.parse_f64(digits)).ok() ?? std.f64.INFINITY
+            if float == std.f64.INFINITY || float == -std.f64.INFINITY { fail UnheldNumber {} }
+            t.float(float)
         }
-        return t.list(refs)
-    }
-    let places: Map<str, u64> = []
-    if value is std.json.Value.Object { keys, values } {
-        for i in 0..keys.len() {
-            let child = t.from_json(values.get(i))
-            if places.lookup(keys.get(i)) is .Some(place) {
-                refs[place + 1] = child
-            } else {
-                places.insert(keys.get(i).clone(), refs.len())
-                refs.push(t.str(keys.get(i).clone()))
-                refs.push(child)
+        .Array => {
+            for at in 0..doc.len(node) { refs.push(t.from_json(doc, doc.item(node, at))?) }
+            t.list(refs)
+        }
+        .Object => {
+            for at in 0..doc.len(node) {
+                refs.push(t.str(doc.key(node, at).to_owned()))
+                refs.push(t.from_json(doc, doc.value(node, at))?)
             }
+            t.dict(refs)
         }
     }
-    t.dict(refs)
 }
 
 priv fn Schema.contract_error(schema: Schema, message: str) -> PyErr {
@@ -189,10 +186,28 @@ priv fn Schema.check_contract(mut schema: Schema) fails { PyErr } {
     for pattern in patterns {
         let shown = schema.s.repr(pattern)
         let compiled = regex.Matcher.compile(schema.s.text(pattern), regex.CompileOptions {}) catch {
-            regex.Refused { .. } => fail schema.contract_error("unsupported pattern $shown"),
+            regex.Refused { from, to, why } => fail schema.contract_error("unsupported pattern $shown: ${pattern_fault(schema.s.text(pattern), from, to, why)}"),
         }
         schema.patterns.insert(pattern, compiled)
     }
+}
+
+/// What is wrong with a pattern: the pattern, a line of carets under the part from one byte to another, and why.
+priv fn pattern_fault(pattern: str, from: u64, to: u64, why: str) -> str {
+    let out = "regex parse error:\n    $pattern\n    "
+    let at: u64 = 0
+    let marked = false
+    for _ in pattern.chars() {
+        let next = at + 1
+        while !pattern.is_char_boundary(next) { next += 1 }
+        if at >= to { break }
+        out.push(if next > from { "^" } else { " " })
+        if next > from { marked = true }
+        at = next
+    }
+    if !marked { out.push("^") }
+    out.push("\nerror: $why")
+    out
 }
 
 /// Notes each schema at or under one, each `$ref` and each pattern, and refuses what the contract does not allow.

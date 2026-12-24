@@ -1,0 +1,264 @@
+// The sizes a spec may have. A spec with many names no letter uses settles as it does without them, and one past what the packed forms can name is described and never settled.
+namespace ams_kernel
+
+/// Every text of up to two letters with what each letter settles to under `ss03`, a line a text.
+priv fn spelled_cells(index: Index) -> str {
+    let .Some(set) = index.sym_of("ss03") else { assert false }
+    let w = Walk.new(index, [set], PLAIN_MODES)
+    let symbols = alphabet(index) catch { WalkError { .. } => { assert false } }
+    let formed: Vec<Token> = []
+    let out = ""
+    for raw in texts_to(symbols, 2) {
+        w.walk_text(index, raw, mut formed) catch { WalkError { .. } => { assert false } }
+        out.push(spell_text(index, raw))
+        for settled in stream_of(w) { out.push(" ${cell_label(index, settled)}") }
+        out.push("\n")
+    }
+    out
+}
+
+/// The mini spec with more heights, predicate classes, families and sets, each written before the ones a letter uses where the order is free, so that the used ones have the highest codes. Each new class holds ·Tea.
+priv fn with_more_names(heights: u64, classes: u64, families: u64, sets: u64) -> Spec {
+    let spec = mini_index().spec.clone()
+    let registry = spec.root.registry.clone()
+    let tall: Vec<(Sym, i64)> = []
+    for at in 0..heights { tall.push((spec.symbols.intern("height-$at"), 100 + at.to_i64())) }
+    for item in registry.heights { tall.push(item) }
+    registry.heights = tall
+    let tea = spec.symbols.intern("qsTea")
+    for at in 0..classes { registry.predicate_classes.push((spec.symbols.intern("class-$at"), [tea])) }
+    for at in 0..families { registry.families.push((spec.symbols.intern("qsFamily$at"), FamilyInfo { codepoint: .None, sequence: .None })) }
+    // ·Pea comes before ·May, whose unlock names `ss03`.
+    let height = spec.symbols.intern("x-height")
+    for at in 0..sets {
+        let feature = spec.symbols.intern("cv$at")
+        spec.root.runes[0].1.stances[0].1.surface.unlocks.push(Unlock { feature, entry: .Some(height), exit: .None, pairing: .None, when: .None, why: .None, provenance: .None })
+    }
+    spec.root.registry = registry
+    spec
+}
+
+/// What ·May settles to between ·Pea and the edge under one set, by one engine. A walk or an enumeration builds a guard, which has an engine for every subset of the sets, so neither is for a spec with many.
+priv fn may_under(index: Index, set: str) -> str {
+    let .Some(on) = index.sym_of(set) else { assert false }
+    let cx = Cx { index }
+    let e = Engine.new(index, [on], PLAIN_MODES)
+    let pea = e.trace(cx, Left.boundary(.Edge), letter_named(index, "qsPea"), Slots.new(letter_named(index, "qsMay"), EDGE, EDGE, EDGE)) catch { SettleError { .. } => { assert false } }
+    let left = Left.of(settled_of(e.settled_words(pea.settled())))
+    let may = e.trace(cx, left, letter_named(index, "qsMay"), Slots.new(EDGE, EDGE, EDGE, EDGE)) catch { SettleError { .. } => { assert false } }
+    cell_label(index, settled_of(e.settled_words(may.settled())))
+}
+
+test "a set past the 255th is on by itself" {
+    let few = mini_index()
+    let many = Index.new(with_more_names(0, 0, 0, 300))
+    let .Some(set) = many.sym_of("ss03") else { assert false }
+    assert many.names.feature(set) == 301
+    assert may_under(many, "ss03") == may_under(few, "ss03") && may_under(many, "ss03") != may_under(many, "cv44")
+}
+
+/// The mini spec with ·It's one stance copied under new names, a hundred to a letter: ·It itself, and then copies of it.
+priv fn with_stances(count: u64) -> Spec {
+    let spec = if count <= 100 { mini_index().spec.clone() } else { with_letters((count - 1) / 100) }
+    let first = mini_index().spec.root.runes.len() - 1
+    let one = spec.root.runes[first].1.stances[0].1.clone()
+    for at in 0..count {
+        let name = spec.symbols.intern("stance-$at")
+        let copy = one.clone()
+        copy.name = name
+        let last = first + at / 100
+        spec.root.runes[last].1.stances.push((name, copy))
+    }
+    spec
+}
+
+/// The mini spec with a hundred stances more to a letter, which no text spells, in front of its own, so that the letters of a text have the last stance names.
+priv fn with_stances_first(count: u64) -> Spec {
+    let spec = mini_index().spec.clone()
+    let own = spec.root.runes.clone()
+    let one = own[own.len() - 1].1.clone()
+    spec.root.runes = []
+    for first in 0..(count + 99) / 100 {
+        let name = spec.symbols.intern("qsFirst$first")
+        let copy = one.clone()
+        copy.name = name
+        let stance = one.stances[0].1.clone()
+        copy.stances = []
+        for at in first * 100..std.num.min(count, first * 100 + 100) {
+            stance.name = spec.symbols.intern("first-$at")
+            copy.stances.push((stance.name, stance.clone()))
+        }
+        spec.root.runes.push((name, copy))
+    }
+    for entry in own { spec.root.runes.push(entry.clone()) }
+    spec
+}
+
+/// The mini spec with ·It copied under new names.
+priv fn with_letters(count: u64) -> Spec {
+    let spec = mini_index().spec.clone()
+    let one = spec.root.runes[spec.root.runes.len() - 1].1.clone()
+    for at in 0..count {
+        let name = spec.symbols.intern("qsCopy$at")
+        let copy = one.clone()
+        copy.name = name
+        spec.root.runes.push((name, copy))
+    }
+    spec
+}
+
+test "a spec with more heights, classes or families than its letters use settles as without them" {
+    let wanted = spelled_cells(mini_index())
+    // The mini spec names two heights.
+    for case in [(MAX_HEIGHTS - 2, 0u64, 0u64), (0, 300, 0), (0, 0, 300), (MAX_HEIGHTS - 2, 300, 300)] {
+        let index = Index.new(with_more_names(case.0, case.1, case.2, 0))
+        assert spelled_cells(index) == wanted
+    }
+}
+
+test "texts whose letters have the last stance names a spec may have settle as without the others" {
+    // The mini spec names five stances.
+    assert spelled_cells(Index.new(with_stances_first(MAX_STANCES - 5))) == spelled_cells(mini_index())
+}
+
+test "a condition on a class past the 255th admits the class's members and no other letter" {
+    let index = Index.new(with_more_names(0, 300, 0, 0))
+    for at in [0u64, 254, 255, 256, 299] {
+        let .Some(name) = index.sym_of("class-$at") else { assert false }
+        let .Some(found) = index.names.class_members(name, 0) else { assert false }
+        assert found.members.has(letter_named(index, "qsTea").code()) && !found.members.has(letter_named(index, "qsPea").code())
+    }
+}
+
+test "a height named as a side that does not join is refused, and one that no letter has is not" {
+    let spec = parse_spec(busy_dump().replace("\"baseline\"", "\"none\""))?
+    assert Index.build(spec, []).fault == .Some("qsPea joins at a height named none, which is the word for a side that does not join")
+    let unused = with_more_names(0, 0, 0, 0)
+    unused.root.registry.heights.push((unused.symbols.intern("none"), 900))
+    assert spelled_cells(Index.new(unused)) == spelled_cells(mini_index())
+}
+
+test "a spec at each limit has an index and one past it is described with its count" {
+    // The mini spec names two heights, five stances, one set and four letters.
+    let cases: Vec<(Spec, Spec, str)> = [
+        (with_more_names(MAX_HEIGHTS - 2, 0, 0, 0), with_more_names(MAX_HEIGHTS - 1, 0, 0, 0), "the spec has ${MAX_HEIGHTS + 1} heights, and the kernel can settle at most $MAX_HEIGHTS"),
+        (with_stances(MAX_STANCES - 5), with_stances(MAX_STANCES - 4), "the spec has ${MAX_STANCES + 1} stance names, and the kernel can settle at most $MAX_STANCES"),
+        (with_more_names(0, 0, 0, MAX_SETS - 1), with_more_names(0, 0, 0, MAX_SETS), "the spec has ${MAX_SETS + 1} stylistic sets, and the kernel can settle at most $MAX_SETS"),
+        (with_letters(MAX_RUNES - 4), with_letters(MAX_RUNES - 3), "the spec has ${MAX_RUNES + 1} letters, and the kernel can settle at most $MAX_RUNES"),
+    ]
+    for case in cases {
+        assert Index.build(case.0.clone(), []).fault.is_none()
+        assert Index.build(case.1.clone(), []).fault == .Some(case.2.clone())
+    }
+}
+
+test "the stance past the 127th is told from the one 128 before it" {
+    let index = Index.new(with_stances(300))
+    for case in [("stance-10", "qsIt"), ("stance-138", "qsCopy0"), ("stance-266", "qsCopy1")] {
+        let name = case.0
+        let it = letter_named(index, case.1).code()
+        let .Some(sym) = index.sym_of(name) else { assert false }
+        let ordinal = index.names.stance(sym)
+        assert index.stance_text(ordinal) == name
+        let .Some(at) = index.stance_at(it, ordinal) else { assert false }
+        assert index.stance(at).name == sym
+    }
+}
+
+test "a case that names a family without a code is refused by that name" {
+    let index = Index.new(with_more_names(0, 0, 300, 0))
+    assert (try letter_of(index, "qsFamily0", "a right slot")).is_ok()
+    let said = if (try letter_of(index, "qsFamily299", "a right slot")).err() is .Some(error) { error.message.clone() } else { "" }
+    assert said == "a right slot names qsFamily299, which has no code, since the kernel has codes for $MAX_RUNES families"
+}
+
+test "the spec for every set is derived from more letters than settle, and settles for no more than do" {
+    let index = Index.build(with_letters(200), [])
+    assert index.fault.is_some() && derive(index)?.copies.len() == 2
+    let said = if (try index.every_set()).err() is .Some(error) { error.message.clone() } else { "" }
+    assert said == "in the table for every set the spec has 205 letters, and the kernel can settle at most $MAX_RUNES, a letter counting once for each combination of the sets that rename it"
+}
+
+/// ·May with some stances alike, each of which joins ·Pea at the baseline, in this order, and these prefers and extends.
+priv fn may_spec(stances: u64, order: [str], prefers: [str], extends: [str]) -> Spec {
+    let pea = rune_json("qsPea", [stance_json("half", [("entries", mapping([row_json("baseline", [])]))], [])], [])
+    let drawn: Vec<(str, str)> = []
+    for at in 0..stances { drawn.push(stance_json("loop-$at", [("exits", mapping([row_json("baseline", [])]))], [])) }
+    let policy = policy_json([("order", name_list(order)), ("prefer", "[${std.text.join(prefers.to_vec(), ",")}]"), ("extend", "[${std.text.join(extends.to_vec(), ",")}]")])
+    let spec = parse_spec(dump_json([pea, rune_json("qsMay", drawn, [("policy", policy)])], false, [])) catch { IngestError { .. } => { assert false } }
+    spec
+}
+
+/// What ·May settles to at the start of a text with ·Pea after it, or why it does not.
+priv fn may_before_pea(spec: Spec) -> Result<Settled, SettleError> {
+    let index = Index.new(spec.clone())
+    let cx = Cx { index }
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let tried = try e.trace(cx, Left.boundary(.Edge), letter_named(index, "qsMay"), Slots.new(letter_named(index, "qsPea"), EDGE, EDGE, EDGE))
+    match tried {
+        .Ok(trace) => .Ok(settled_of(e.settled_words(trace.settled()))),
+        .Err(error) => .Err(error.clone()),
+    }
+}
+
+priv fn prefer_of(given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("kind", "\"prefer\""), ("mode", "\"absolute\"")]
+    for item in given { all.push(item.clone()) }
+    record_json(all)
+}
+
+test "a letter with more than 64 cells, or 64 records that apply, settles, and one past the most cells is refused" {
+    let first = may_before_pea(may_spec(1, [], [], []))?
+    assert first.junction() != 0 && may_before_pea(may_spec(64, [], [], []))? == first
+    // The last stance's two cells are past the 64th. It comes first by its order, unless a record rules out its cell that joins.
+    let last = may_before_pea(may_spec(64, ["loop-63"], [], []))?
+    let kept_apart = prefer_of([("stance", "\"loop-63\""), ("cell", mapping([("exit", "\"none\"")]))])
+    assert last.junction() != 0 && last.stance() == first.stance() + 63 && may_before_pea(may_spec(64, ["loop-63"], [kept_apart], []))? == first
+    // Records that keep ·May from joining, and one after them, for ·Pea alone, that lets it.
+    let broad = prefer_of([("cell", mapping([("exit", "\"none\"")]))])
+    let narrow = prefer_of([("cell", mapping([("exit", "\"baseline\"")])), ("when", when_json([("right", condition_json([("family", name_list(["qsPea"]))]))]))])
+    let records: Vec<str> = Vec.filled(70, broad)
+    assert may_before_pea(may_spec(1, [], records, []))?.junction() == 0
+    records.push(narrow)
+    assert may_before_pea(may_spec(1, [], records, []))? == first
+    assert Index.build(may_spec(65, [], [], []), []).fault == .Some("qsMay has up to 130 cells to choose from, and the kernel can settle at most $MAX_CELLS")
+}
+
+test "a connector moves by as many pixels as a record says, up to the most a settled record holds" {
+    for by in [1i64, 32767, 32768, MAX_PIXELS] {
+        let extend = record_json([("exit", "\"baseline\""), ("by", "$by")])
+        assert may_before_pea(may_spec(1, [], [], [extend]))?.extension().to_i64() == by
+    }
+    for by in [MAX_PIXELS + 1, -MAX_PIXELS - 1, std.i64.MIN] {
+        let extend = record_json([("exit", "\"baseline\""), ("by", "$by")])
+        let said = if (try Index.within(may_spec(1, [], [], [extend]))).err() is .Some(error) { error.message.clone() } else { "" }
+        assert said == "qsMay has a record that moves a connector by $by pixels, and the kernel can settle at most $MAX_PIXELS"
+    }
+}
+
+test "a prefer that applies alone is refused for a class that nothing defines" {
+    let except = condition_json([("family", name_list(["qsTea"])), ("klass", name_list(["nope"]))])
+    let lone = prefer_of([("cell", mapping([("exit", "\"none\"")])), ("when", when_json([("right", condition_json([("family", name_list(["qsPea"])), ("except_", "[$except]")]))]))])
+    let said = if may_before_pea(may_spec(1, [], [lone], [])).err() is .Some(error) { error.message.clone() } else { "" }
+    assert said == "unknown class or group: 'nope'"
+}
+
+test "a number past the most pixels is told only for an adjustment that has pixels" {
+    let index = mini_index()
+    let cx = Cx { index }
+    for case in [("ex-foo-9999999999", "line 1: unrecognized adjustments token: \"ex-foo-9999999999\""), ("ex-ext-9999999999", "line 1: the adjustment ex-ext-9999999999 moves a connector by more pixels than the $MAX_PIXELS that the kernel can settle at most")] {
+        let line = "letter\tqsPea\thalf\t\t\t${case.0}\t\t0\tqsMay\tedge\tedge\tedge\tedge"
+        let said = if (try replay_cases(mut Engine.new(index, [], PLAIN_MODES), cx, line)).err() is .Some(error) { error.message.clone() } else { "" }
+        assert said == case.1
+    }
+}
+
+test "a carriage return is dropped from a case line only in front of a newline" {
+    let index = mini_index()
+    let cx = Cx { index }
+    let line = "edge\t\t\t\t\t\t\t\tqsPea\tqsMay\tedge\tedge\tedge"
+    let wanted = replay_cases(mut Engine.new(index, [], PLAIN_MODES), cx, line)?
+    assert replay_cases(mut Engine.new(index, [], PLAIN_MODES), cx, "$line\r\n")? == wanted
+    let said = if (try replay_cases(mut Engine.new(index, [], PLAIN_MODES), cx, "$line\r")).err() is .Some(error) { error.message.clone() } else { "" }
+    assert said.starts_with("line 1: a right slot names edge\r")
+}

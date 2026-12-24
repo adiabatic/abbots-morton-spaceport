@@ -195,7 +195,7 @@ pub fn Imports.absorb(mut held: Imports, index: Index, s: Spellings, labels: Com
             let pair = (ranks[key.input.to_u64()].to_u32() << 16) | ranks[key.left.to_u64()].to_u32()
             let rights = (ranks[key.right1.to_u64()].to_u64() << 48) | (ranks[key.right2.to_u64()].to_u64() << 32) | (ranks[key.right3.to_u64()].to_u64() << 16) | ranks[key.right4.to_u64()].to_u64()
             let outcome = labels.own[receiver][labels.outcome(source, key.input, g.outcome(row)).to_u64()]
-            arrived.push(Arrival { pair, outcome, source: source.to_u16(), rights, row, order: arrived.len().to_u32() })
+            arrived.push(Arrival { pair, outcome, source: two_bytes(source.to_u32()), rights, row, order: arrived.len().to_u32() })
         }
     }
     if arrived.is_empty() { return [] }
@@ -269,12 +269,12 @@ pub fn imported_first_rows(table: RuleTable, imports: [ImportedRow], tokens: [st
     let named: Vec<str> = []
     for at in 0..imports.len() {
         let row: view ImportedRow = imports[at]
-        let key = row.key.list()
+        let key = row.key.rule_list()
         let matched = table.first_match(by, key)
-        let predicted = if matched is .Some(rule) { table.rules[rule].outcome } else { row.key.input }
+        let predicted = if matched is .Some(rule) { row_label(table.rules[rule].outcome) } else { row.key.input }
         if predicted != row.outcome {
             mismatches += 1
-            if named.len() < NAMED_MISMATCHES { named.push("${key_repr(table.labels.spelled(key))}: live in ${tokens[row.source.to_u64()]}, which settles it to ${table.labels.text(row.outcome)}, rules say ${table.labels.text(predicted)}") }
+            if named.len() < NAMED_MISMATCHES { named.push("${key_repr(table.labels.rule_spelled(key))}: live in ${tokens[row.source.to_u64()]}, which settles it to ${table.labels.text(row.outcome)}, rules say ${table.labels.text(predicted)}") }
             continue
         }
         if matched is .Some(rule) { if out[rule].len() < ROW_CAP { out[rule].push(at.to_u32()) } }

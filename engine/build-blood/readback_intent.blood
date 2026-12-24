@@ -1,0 +1,251 @@
+// What the build intends of its fonts beside the plan, and the font held to it: the glyphs and their advances, the characters the cmap maps, and GDEF's classes; and, where the intent is computed from the build's sources, the ink, the Latin features and the tables beside the glyphs and the layout.
+//
+// The intent is computed from the glyph records and the glyph files by the compile's rules as read-back states them itself (`readback_senior.blood` and the files beside it), so that a fault of the compile does not hide behind the same fault here.
+namespace ams_build
+
+/// The highest Unicode code point.
+priv const LAST_UNICODE: i64 = 0x10FFFF
+
+/// The intent as a request carries it, its glyphs by name.
+pub struct ReadIntent {
+    /// Each glyph the build makes, with its advance in font units.
+    pub advances: Vec<(str, u16)>,
+    /// Each code point the cmap maps, in ascending order, with its glyph.
+    pub cmap: Vec<(u32, str)>,
+    /// Each glyph the build gives a GDEF glyph class, with the class.
+    pub glyph_classes: Vec<(str, u16)>,
+}
+
+/// The intent with its glyphs by their places. A glyph the font lacks lies past the glyph order.
+pub struct PlacedIntent {
+    pub advances: Vec<(u32, u16)>,
+    pub cmap: Vec<(u32, u32)>,
+    pub glyph_classes: Vec<(u32, u16)>,
+}
+
+/// The entries of a mapping of names to integers from `low` to `high`.
+priv fn bounded_entries(doc: ams_kernel.Json, node: u32, what: str, low: i64, high: i64) -> Vec<(str, u16)> fails { BuildError } {
+    check_mapping(doc, node, what)?
+    let out: Vec<(str, u16)> = []
+    for at in 0..doc.len(node) {
+        let name = doc.key(node, at).to_owned()
+        let place = "$what[${ams_kernel.debug_str(name)}]"
+        let value = held_integer(doc, doc.value(node, at), place)?
+        if value < low || value > high { fail build_failure("$place is $value, outside $low to $high") }
+        out.push((name, value.to_u16()))
+    }
+    out
+}
+
+/// Reads a request's `intent`.
+pub fn read_intent(doc: ams_kernel.Json, node: u32) -> ReadIntent fails { BuildError } {
+    check_fields(doc, node, "intent", ["advances", "cmap", "glyph_classes"])?
+    let advances = bounded_entries(doc, request_field(doc, node, "advances"), "intent.advances", 0, 65535)?
+    let glyph_classes = bounded_entries(doc, request_field(doc, node, "glyph_classes"), "intent.glyph_classes", 1, 4)?
+    let entries = request_field(doc, node, "cmap")
+    check_items(doc, entries, "intent.cmap")?
+    let cmap: Vec<(u32, str)> = []
+    for at in 0..doc.len(entries) {
+        let entry = doc.item(entries, at)
+        let what = "intent.cmap[$at]"
+        check_row(doc, entry, what, 2, "[code point, glyph]")?
+        let code = held_integer(doc, doc.item(entry, 0), what)?
+        if code < 0 || code > LAST_UNICODE { fail build_failure("$what names $code, past U+10FFFF") }
+        if !cmap.is_empty() { if cmap[cmap.len() - 1].0 >= code.to_u32() { fail build_failure("$what names ${u_plus(code.to_u64())} out of ascending order or twice") } }
+        if doc.kind(doc.item(entry, 1)) != .String { fail build_failure("$what's glyph is not a string") }
+        cmap.push((code.to_u32(), doc.text(doc.item(entry, 1)).to_owned()))
+    }
+    ReadIntent { advances, cmap, glyph_classes }
+}
+
+/// The intent with a place among the glyphs for every glyph it names.
+pub fn ReadIntent.placed(r: ReadIntent, mut glyphs: OtfGlyphs) -> PlacedIntent fails { BuildError } {
+    let out = PlacedIntent { advances: [], cmap: [], glyph_classes: [] }
+    for held in r.advances { out.advances.push((named_glyph(held.0, "intent.advances", mut glyphs)?, held.1)) }
+    for held in r.cmap { out.cmap.push((held.0, named_glyph(held.1, "intent.cmap", mut glyphs)?)) }
+    for held in r.glyph_classes { out.glyph_classes.push((named_glyph(held.0, "intent.glyph_classes", mut glyphs)?, held.1)) }
+    out
+}
+
+/// The font holds the glyphs the build makes and no other, each with the advance it intends. Answers how many the build makes.
+priv fn check_glyph_list(mut ctx: ReadCtx, advances: [u16], intent: PlacedIntent) -> u64 {
+    let wanted: Vec<Option<u16>> = Vec.filled(advances.len(), .None)
+    let lacking: Vec<u32> = []
+    for held in intent.advances { if ctx.holds(held.0) { wanted[held.0] = .Some(held.1) } else { lacking.push(held.0) } }
+    for glyph in 0..advances.len() {
+        if wanted[glyph] is .Some(want) {
+            if advances[glyph] != want { ctx.diverge("advance: ${ctx.name(list_place(glyph))} advances ${advances[glyph]} in hmtx, where the build intends $want") }
+        } else {
+            ctx.diverge("glyphs: the font holds ${ctx.name(list_place(glyph))}, which the build does not make")
+        }
+    }
+    for glyph in ctx.sorted(lacking) { ctx.diverge("glyphs: the font lacks ${ctx.name(glyph)}, which the build makes") }
+    intent.advances.len()
+}
+
+/// The cmap maps the code points the build maps and no other, each to its glyph. A character mapped to glyph 0 is mapped to no glyph, as a shaper takes it. Answers how many code points the build maps.
+priv fn check_cmap(mut ctx: ReadCtx, cmap: OtfCmap, intent: PlacedIntent) -> u64 {
+    let want = intent.cmap
+    if !cmap.mapped {
+        if !want.is_empty() { ctx.diverge("cmap: the font holds no Unicode subtable, where the build maps ${want.len()} code point(s)") }
+        return want.len()
+    }
+    let have = cmap.mapping
+    let one: u64 = 0
+    let other: u64 = 0
+    while one < have.len() || other < want.len() {
+        if one < have.len() { if have[one].glyph == 0 {
+            one += 1
+            continue
+        } }
+        let holds = one < have.len() && (other == want.len() || have[one].code <= want[other].0)
+        let meant = other < want.len() && (one == have.len() || want[other].0 <= have[one].code)
+        if holds && meant {
+            if have[one].glyph != want[other].1 { ctx.diverge("cmap: ${u_plus(have[one].code.to_u64())} maps to ${ctx.name(have[one].glyph)}, where the build maps it to ${ctx.name(want[other].1)}") }
+        } else if holds {
+            ctx.diverge("cmap: ${u_plus(have[one].code.to_u64())} maps to ${ctx.name(have[one].glyph)}, where the build maps it to no glyph")
+        } else {
+            ctx.diverge("cmap: ${u_plus(want[other].0.to_u64())} maps to no glyph, where the build maps it to ${ctx.name(want[other].1)}")
+        }
+        if holds { one += 1 }
+        if meant { other += 1 }
+    }
+    want.len()
+}
+
+/// A GDEF glyph class with its name in parentheses.
+priv fn glyph_class_text(class: u16) -> str {
+    let name = match class {
+        1 => "base",
+        2 => "ligature",
+        3 => "mark",
+        4 => "component",
+        _ => "undefined",
+    }
+    "class $class ($name)"
+}
+
+/// GDEF gives every glyph the class the build intends, and no glyph a mark attachment class or a place in a mark glyph set. `present` says whether the font has the table. Answers how many glyphs the build classes.
+priv fn check_gdef(mut ctx: ReadCtx, present: bool, gdef: OtfGdef, intent: PlacedIntent) -> u64 {
+    let classed = intent.glyph_classes.len()
+    let wanted: Vec<u16> = Vec.filled(ctx.glyphs.order, 0)
+    let lacking: Vec<(u32, u16)> = []
+    for held in intent.glyph_classes { if ctx.holds(held.0) { wanted[held.0] = held.1 } else { lacking.push(held) } }
+    if !present {
+        if classed > 0 { ctx.diverge("GDEF: the font carries no GDEF table, where the build classes $classed glyph(s)") }
+    } else if gdef.glyph_classes is .Some(definition) {
+        let held: Vec<u16> = Vec.filled(ctx.glyphs.order, 0)
+        for entry in definition.of(gdef.pool.classed) { held[otf_classed_glyph(entry)] = otf_class(entry) }
+        for glyph in 0..held.len() {
+            if held[glyph] == wanted[glyph] { continue }
+            let have = if held[glyph] == 0 { "no glyph class" } else { "glyph ${glyph_class_text(held[glyph])}" }
+            let want = if wanted[glyph] == 0 { "no class" } else { glyph_class_text(wanted[glyph]) }
+            ctx.diverge("GDEF: ${ctx.name(list_place(glyph))} has $have, where the build gives it $want")
+        }
+    } else if classed > 0 {
+        ctx.diverge("GDEF: the font's GDEF carries no glyph class definition, where the build classes $classed glyph(s)")
+    }
+    lacking.sort_by() { a, b => ctx.ranks[a.0].cmp(ctx.ranks[b.0]) }
+    for held in lacking { ctx.diverge("GDEF: the font lacks ${ctx.name(held.0)}, which the build gives ${glyph_class_text(held.1)}") }
+    if !present { return classed }
+    for entry in gdef.mark_attachment.of(gdef.pool.classed) { ctx.diverge("GDEF: ${ctx.name(otf_classed_glyph(entry))} has mark attachment class ${otf_class(entry)}, where the build declares no mark attachment class") }
+    for index in 0..gdef.mark_sets.len() {
+        let set = gdef.mark_sets[index].of(gdef.pool.glyphs)
+        ctx.diverge("GDEF: mark glyph set $index holds ${set.len()} glyph(s), ${ctx.sorted_names(set, 5)}, where the build declares no mark glyph set")
+    }
+    classed
+}
+
+/// Holds the font to the intent, and adds what was compared to the report.
+pub fn check_intent(mut ctx: ReadCtx, font: ReadFont, intent: PlacedIntent, mut checked: ReadChecked) {
+    checked.count("advances", check_glyph_list(mut ctx, font.advances, intent))
+    checked.count("cmap", check_cmap(mut ctx, font.cmap, intent))
+    checked.count("glyph_classes", check_gdef(mut ctx, font.has_gdef, font.gdef, intent))
+}
+
+/// What the sources of a build say of its fonts beyond the intent a request carries: the ink, the Latin features, and the tables beside the glyphs and the layout.
+pub struct IntentDetails {
+    held: SeniorGlyphs,
+    drawings: Vec<ReadDrawing>,
+    latin: ReadLatin,
+    face: ReadFace,
+}
+
+/// The intent computed from a build's sources, and what else they say.
+pub struct ComputedIntent {
+    pub intent: ReadIntent,
+    pub details: IntentDetails,
+}
+
+/// Computes the intent: reads the glyph files, for the whole Senior, and the glyph-name map, and applies the rules. A failure is the message of a source that the intent cannot be computed from, or of an intent that no font can hold.
+pub fn IntentSources.computed(move sources: IntentSources) -> ComputedIntent needs { std.sys.Fs } fails { BuildError } {
+    let IntentSources { glyphs, rune_codepoints, glyph_files, glyph_names, root } = sources
+    let files: Option<FontFiles> = .None
+    let records: Vec<SourceRecord> = []
+    let metadata = runes_alone_metadata()
+    let rules: Vec<SourceKern> = []
+    if glyph_files is .Some(paths) {
+        let read = read_font_files(paths)?
+        records = std.mem.take(mut read.records)
+        metadata = std.mem.replace(mut read.metadata, SourceMetadata {})
+        for (name, rule) in move std.mem.take(mut read.kerning).into_entries() { rules.push(rule) }
+        files = .Some(read)
+    }
+    let names = read_name_map(glyph_names)?
+    let SeniorIntent { intent, held } = senior_intent(move glyphs, files, move records, names, rune_codepoints, root)?
+    let drawings = ink_drawings(held)
+    let latin = intended_latin(held, rules)
+    let face = intended_face(held, intent, drawings, move metadata)
+    ComputedIntent { intent, details: IntentDetails { held, drawings, latin, face } }
+}
+
+/// Writes the intent as a request's `intent` carries one.
+pub fn ReadIntent.write(r: ReadIntent, mut pen: ams_sweep.JsonPen) {
+    pen.begin_map()
+    pen.key("advances")
+    pen.begin_map()
+    for held in r.advances {
+        pen.key(held.0)
+        pen.count(held.1.to_u64())
+    }
+    pen.end_map()
+    pen.key("cmap")
+    pen.begin_list()
+    for held in r.cmap {
+        pen.begin_list()
+        pen.count(held.0.to_u64())
+        pen.text(held.1)
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.key("glyph_classes")
+    pen.begin_map()
+    for held in r.glyph_classes {
+        pen.key(held.0)
+        pen.count(held.1.to_u64())
+    }
+    pen.end_map()
+    pen.end_map()
+}
+
+/// Holds the fonts to what the sources say beyond the intent, and adds what was compared to the report.
+pub fn check_details(mut ctx: ReadCtx, font: ReadFont, bold: Option<ReadFont>, plan: ReadPlan, details: IntentDetails, sequences: bool, mut checked: ReadChecked) fails { BuildError } {
+    let tables = OtfTables.read(font.file, ctx.glyphs.order)?
+    let bold_tables: Option<OtfTables> = if bold is .Some(other) { .Some(OtfTables.read(other.file, ctx.glyphs.order)?) } else { .None }
+    checked.count("ink", check_ink(mut ctx, font, details.drawings)?)
+    check_latin(mut ctx, font, plan, details.held, details.latin, mut checked)
+    let gsub = longest_context(font.gsub)
+    let max_context = std.num.max(gsub, longest_context(font.gpos))
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("regular")
+    check_bearings(mut ctx, "Regular", tables.bearings, details.drawings)
+    pen.count(check_face(mut ctx, "Regular", font, tables, details.face, max_context, sequences)?)
+    if bold is .Some(other) { if bold_tables is .Some(held) {
+        pen.key("bold")
+        check_bearings(mut ctx, "Bold", held.bearings, details.drawings)
+        pen.count(check_face(mut ctx, "Bold", other, held, details.face, max_context, sequences)?)
+    } }
+    pen.end_map()
+    checked.written("table_values", mut pen)
+}

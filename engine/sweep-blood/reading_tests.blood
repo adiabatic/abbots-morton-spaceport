@@ -51,3 +51,16 @@ test "a file is unpacked by its name, and its text must be UTF-8" {
         }
     }
 }
+
+test "the whole number -0 keeps its sign in the sweep's messages and loses it in the build's, at any depth" {
+    let doc = ams_kernel.parse_json("[-0,{\"-0\":[-0,-0.0,-0E5,\"-0\",-1e0]}]") catch { ams_kernel.JsonError { .. } => { assert false } }
+    assert json_value_text(doc, doc.root) == "[-0,{\"-0\":[-0,-0.0,-0e+5,\"-0\",-1e+0]}]"
+    assert json_value_text_of_build(doc, doc.root) == "[0,{\"-0\":[0,-0.0,-0e+5,\"-0\",-1e+0]}]"
+}
+
+test "a number reads as the float serde_json makes of it" {
+    for (text, value) in [("18446744073709610576", "1.8446744073709613e+19"), ("-18446744073709551616", "-1.8446744073709552e+19"), ("0.5", "0.5"), ("-0", "-0.0"), ("-9223372036854775809", "-9.223372036854776e+18"), ("0e999", "0.0"), ("1e-400", "0.0"), ("-0e99999999999", "-0.0"), ("1e-99999999999", "0.0"), ("25e-1", "2.5"), ("184467440737095516160.05e-1", "1.8446744073709552e+19")] {
+        assert serde_float(text).0 is .Some(read) && py_float(read) == value
+    }
+    assert serde_float("1e309").0.is_none() && serde_float("1e309").1 == 5 && serde_float("1e214748364899").0.is_none() && serde_float("1e214748364899").1 == 12
+}

@@ -40,12 +40,16 @@ priv fn height_field(index: Index, name: str, what: str) -> u32 fails { CaseErro
     if code == 0 { NO_HEIGHT } else { code }
 }
 
-/// The code of a name in a height field that the spec does not declare as a height.
-priv const NO_HEIGHT: u32 = 15
+/// The code of a height that the spec does not declare.
+pub const NO_HEIGHT: u32 = 31
 
 priv fn letter_of(index: Index, field: str, what: str) -> Token fails { CaseError } {
-    let .Some(token) = index.letter(symbol(index, field, what)?) else { fail bad("$what names no registered family: $field") }
-    token
+    let name = symbol(index, field, what)?
+    if index.letter(name) is .Some(token) { return token }
+    for item in index.spec.root.registry.families {
+        if item.0 == name { fail bad("$what names $field, which has no code, since the kernel has codes for $MAX_RUNES families") }
+    }
+    fail bad("$what names no registered family: $field")
 }
 
 /// Reads one adjustments token.
@@ -66,12 +70,14 @@ priv fn parse_adjustment(index: Index, token: str) -> Adjustment fails { CaseErr
         return Adjustment.of(.Bind, side, bitmap.id.to_i64())
     }
     let .Some(by) = parse_integer(argument) else { fail bad(unrecognized) }
-    match operation {
-        "ext" => Adjustment.of(.Extend, side, by),
-        "con" => Adjustment.of(.Contract, side, by),
-        "trim" => Adjustment.of(.Trim, side, by),
-        _ => fail bad(unrecognized),
+    let form: AdjustmentForm = match operation {
+        "ext" => .Extend,
+        "con" => .Contract,
+        "trim" => .Trim,
+        _ => { fail bad(unrecognized) },
     }
+    if by > MAX_PIXELS || by < -MAX_PIXELS { fail bad("the adjustment $token moves a connector by more pixels than the $MAX_PIXELS that the kernel can settle at most") }
+    Adjustment.of(form, side, by)
 }
 
 /// The first adjustments token that does not read is refused after the cell's own names, so the outcome is held until then.
@@ -101,7 +107,7 @@ priv fn parse_settled(index: Index, kind: TokenKind, fields: [str]) -> Settled f
         let at = if fields[5].is_empty() { "none" } else { fields[5].clone() }
         fail bad("a letter left settles into a cell of a registered family in a declared stance at a height the spec offers, and ${fields[0]}.${fields[1]} at $at does not")
     }
-    let cell = code.to_u64() | (ordinal.to_u64() << 7) | (entry.to_u64() << 14) | (exit.to_u64() << 18)
+    let cell = cell_bits(code, ordinal, entry, exit)
     Settled { head: settled_head(cell, junction, extension), adjustments }
 }
 
@@ -139,7 +145,8 @@ pub fn replay_cases(mut e: Engine, cx: Cx, text: str) -> str fails { CaseError }
     while from < text.len() {
         let end = (try text.find_from("\n", from)).ok() ?? text.len()
         let line = text[from..end].clone()
-        if line.ends_with("\r") { line = line[..line.len() - 1].clone() }
+        // A carriage return is part of the line end only where a newline follows it.
+        if end < text.len() && line.ends_with("\r") { line = line[..line.len() - 1].clone() }
         from = end + 1
         number += 1
         let case = parse_case(cx.index, line) catch { CaseError { message } => fail bad("line $number: $message") }

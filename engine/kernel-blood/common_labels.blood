@@ -50,6 +50,9 @@ pub fn CommonLabels.of(s: Spellings, mut pools: Vec<LabelPool>) -> CommonLabels 
     c
 }
 
+/// The most configurations a build compares, each of which has a bit in one word here, in [`Published`] and in the exchange.
+pub const MAX_CONFIGS: u64 = 64
+
 /// Whether a configuration's texts can hold a canonical label.
 @inline
 pub fn CommonLabels.carries(c: CommonLabels, config: u64, label: u16) -> bool { ((c.carried[label.to_u64()] >> config) & 1) == 1 }

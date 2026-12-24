@@ -60,16 +60,29 @@ pub struct Rest {
     priv positions: Vec<FontLayout>,
 }
 
-/// The tables of a font by tag.
-priv fn font_tables(data: [u8]) -> Vec<FontTable> fails { SweepError } {
+/// A table's tag as a line has it: a byte outside printable ASCII in hexadecimal, between braces.
+priv fn shown_tag(tag: u64) -> str {
+    let out: str = ""
+    for at in 0..4 {
+        let byte = (tag >> (24 - 8 * at)) & 0xFF
+        if byte >= 0x20 && byte <= 0x7E {
+            out.push_scalar(byte.to_u32())
+        } else {
+            out.push("{0x${std.text.fmt_hex_u64_upper(byte, 2)}")
+            out.push("}")
+        }
+    }
+    out
+}
+
+/// The tables of a font by tag. A record whose table is not in the file, or starts at its first byte, is refused.
+priv fn font_tables(font: FontFile) -> Vec<FontTable> fails { SweepError } {
     let out: Vec<FontTable> = []
-    for index in 0..raw16(data, 4)? {
-        let record = 12 + 16 * index
-        let tag = tag_text(raw32(data, record)?)
-        let start = raw32(data, record + 8)?
-        let end = start + raw32(data, record + 12)?
-        if end > data.len() { fail sweep_failure("its $tag table is past its end") }
-        out.push(FontTable { tag, start, end })
+    for index in 0..font.records {
+        let number = font.record_tag(index)
+        let tag = shown_tag(number)
+        let .Some(span) = font.tagged_table(number) else { fail sweep_failure("its $tag table is past its end") }
+        out.push(FontTable { tag, start: span.start, end: span.end })
     }
     out.sort_by() { left, right => left.tag.cmp(right.tag) }
     out
@@ -83,7 +96,7 @@ priv fn table_bytes(data: [u8], tables: [FontTable], tag: str) -> Option<[u8]> f
 
 pub fn Rest.open(fonts: InkFonts) -> Rest fails { SweepError } {
     let rest = Rest { book: RuleBook.new(GlyphRanks.of(fonts)), tables: [], names: [], substitutions: [], positions: [] }
-    for side in 0..2 { rest.tables.push(font_tables(fonts.data(side)) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the font: $message") }) }
+    for side in 0..2 { rest.tables.push(font_tables(fonts.font(side)) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the font: $message") }) }
     for side in 0..2 { rest.names.push(FontNames.read(table_bytes(fonts.data(side), rest.tables[side], "name")) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the name table: $message") }) }
     for side in 0..2 { rest.substitutions.push(read_layout(mut rest.book, table_bytes(fonts.data(side), rest.tables[side], "GSUB"), false, side, rest.names[side]) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the GSUB table: $message") }) }
     for side in 0..2 { rest.positions.push(read_layout(mut rest.book, table_bytes(fonts.data(side), rest.tables[side], "GPOS"), true, side, rest.names[side]) catch { SweepError { message } => fail sweep_failure("${fonts.path(side)}: the GPOS table: $message") }) }
@@ -120,7 +133,7 @@ pub fn Rest.label(rest: Rest, set: str) -> str {
         let from: u64 = 0
         let end = label.len()
         // A quotation mark is three bytes.
-        while end - from >= 3 && is_quotation_mark(label[from..from + 3]) { from += 3 }
+        while end - from >= 3 && label.is_char_boundary(from + 3) && is_quotation_mark(label[from..from + 3]) { from += 3 }
         while end - from >= 3 && label.is_char_boundary(end - 3) && is_quotation_mark(label[end - 3..end]) { end -= 3 }
         if from < end { return label[from..end] }
     }
@@ -853,8 +866,9 @@ pub fn Rest.set_units(rest: Rest, mut book: ReviewBook, mut fonts: InkFonts, set
             for locked in [false, true] {
                 let text: Vec<u32> = if locked { [NON_JOINER, code] } else { [code] }
                 let (old, new) = fonts.shape(text, set, false)?
-                if same_glyphs(old, new) { continue }
+                // A text that cannot be shaped without the set is refused even where the fonts agree under it.
                 let (old_off, new_off) = fonts.shape(text, "default", false)?
+                if same_glyphs(old, new) { continue }
                 if same_glyphs(old, old_off) && same_glyphs(new, new_off) { continue }
                 if fonts.picture_digest(0, old) == fonts.picture_digest(1, new) { continue }
                 let was = if old.is_empty() { "" } else { fonts.name(old[old.len() - 1].name).to_owned() }

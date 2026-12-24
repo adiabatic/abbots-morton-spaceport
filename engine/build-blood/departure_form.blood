@@ -1,0 +1,591 @@
+// A layout table read glyph by glyph: every lookup, subtable, Coverage, rule, record and anchor it holds, each glyph by the rank of its name, a covered glyph with what it maps to. Departure Mono's tables are read this way before the remap, and refused by the first part that does not read whole or is of a kind the remap does not handle; what the remap writes is read the same way and must be the same.
+//
+// The reader accepts and refuses what read-fonts does, in the same order: a table's fixed part must lie in the file, and a list that runs past the end is an empty one.
+namespace ams_build
+
+/// The value of a place that holds nothing.
+priv const DEPARTURE_NONE: u32 = 0xFFFFFFFF
+
+/// Refuses a table whose first `least` bytes do not all lie in the data.
+priv fn departure_need(data: [u8], at: u64, least: u64) fails { BuildError } { if at + least > data.len() { fail build_failure("An offset was out of bounds") } }
+
+/// The 16-bit number at a place, or 0 past the end.
+@inline
+priv fn departure_word(data: [u8], at: u64) -> u64 { if at + 2 <= data.len() { std.bytes.load_u16_be(data, at).to_u64() } else { 0 } }
+
+/// How many of a list's items there are to read: all of them, or none when they do not all fit.
+@inline
+priv fn departure_items(data: [u8], at: u64, count: u64, size: u64) -> u64 { if at + count * size <= data.len() { count } else { 0 } }
+
+priv fn departure_unreadable(what: str, reason: str) -> BuildError { build_failure("$what does not read ($reason)") }
+
+/// Refuses a part whose first `least` bytes do not all lie in the data, by its name.
+priv fn departure_need_part(data: [u8], at: u64, least: u64, what: str) fails { BuildError } {
+    departure_need(data, at, least) catch { BuildError { message } => fail departure_unreadable(what, message) }
+}
+
+/// The table that the offset at a place leads to from `base`, 0 for a null offset.
+priv fn departure_offered(data: [u8], base: u64, place: u64, least: u64, what: str) -> u64 fails { BuildError } {
+    let offset = departure_word(data, place)
+    if offset == 0 { return 0 }
+    departure_need_part(data, base + offset, least, what)?
+    base + offset
+}
+
+/// The table that the offset at a place leads to from `base`. A null offset is refused.
+priv fn departure_led(data: [u8], base: u64, place: u64, least: u64, what: str) -> u64 fails { BuildError } {
+    let found = departure_offered(data, base, place, least, what)?
+    if found == 0 { fail departure_unreadable(what, "An offset was unexpectedly null") }
+    found
+}
+
+/// Reads a ClassDef: each glyph it names and its class, in its order. The answer is false for a format past 2.
+priv fn departure_read_classes(data: [u8], at: u64, mut glyphs: Vec<u32>, mut classes: Vec<u32>) -> bool fails { BuildError } {
+    let format = departure_word(data, at)
+    if format == 0 || format > 4 { fail build_failure("Invalid format '$format'") }
+    let least: u64 = match format { 1 => 6, 2 => 4, 3 => 8, _ => 5 }
+    departure_need(data, at, least)?
+    if format > 2 { return false }
+    if format == 1 {
+        let start = departure_word(data, at + 2)
+        for i in 0..departure_items(data, at + 6, departure_word(data, at + 4), 2) {
+            glyphs.push(((start + i) & 0xFFFF).to_u32())
+            classes.push(departure_word(data, at + 6 + 2 * i).to_u32())
+        }
+        return true
+    }
+    for i in 0..departure_items(data, at + 4, departure_word(data, at + 2), 6) {
+        let range = at + 4 + 6 * i
+        for glyph in departure_word(data, range)..departure_word(data, range + 2) + 1 {
+            glyphs.push(glyph.to_u32())
+            classes.push(departure_word(data, range + 4).to_u32())
+        }
+    }
+    true
+}
+
+/// Reads the glyph ids of a Coverage in the order of its indices.
+priv fn departure_coverage_ids(data: [u8], base: u64, place: u64, what: str) -> Vec<u32> fails { BuildError } {
+    let at = departure_led(data, base, place, 2, what)?
+    let format = departure_word(data, at)
+    if format == 0 || format > 4 { fail departure_unreadable(what, "Invalid format '$format'") }
+    departure_need_part(data, at, if format > 2 { 5 } else { 4 }, what)?
+    if format > 2 { fail build_failure("$what is a Coverage past format 2") }
+    let out: Vec<u32> = []
+    let count = departure_items(data, at + 4, departure_word(data, at + 2), if format == 1 { 2 } else { 6 })
+    if format == 1 {
+        for i in 0..count { out.push(departure_word(data, at + 4 + 2 * i).to_u32()) }
+        return out
+    }
+    let order: Vec<u64> = Vec.with_capacity(count)
+    for i in 0..count { order.push((departure_word(data, at + 8 + 6 * i) << 32) | i) }
+    order.sort()
+    for entry in order {
+        let range = at + 4 + 6 * (entry & 0xFFFFFFFF)
+        let first = departure_word(data, range)
+        let last = departure_word(data, range + 2)
+        if entry >> 32 != out.len() || last < first { fail build_failure("$what is a format-2 Coverage whose ranges do not number its glyphs in order") }
+        for glyph in first..=last { out.push(glyph.to_u32()) }
+    }
+    out
+}
+
+/// The rank of a glyph's name.
+priv fn departure_rank(ranks: [u32], glyph: u64, what: str) -> u32 fails { BuildError } {
+    if glyph >= ranks.len() { fail build_failure("$what names glyph $glyph, past the font's glyphs") }
+    ranks[glyph]
+}
+
+/// Reads a Coverage as the ranks of its glyphs in the order of its indices.
+priv fn departure_coverage(data: [u8], base: u64, place: u64, ranks: [u32], what: str) -> Vec<u32> fails { BuildError } {
+    let out = departure_coverage_ids(data, base, place, what)?
+    for at in 0..out.len() {
+        let rank = departure_rank(ranks, out[at].to_u64(), what)?
+        out[at] = rank
+    }
+    out
+}
+
+/// Appends the glyphs of a list, each by its rank, after their count.
+priv fn departure_push_glyphs(mut out: Vec<u32>, data: [u8], at: u64, count: u64, ranks: [u32], what: str) fails { BuildError } {
+    let held = departure_items(data, at, count, 2)
+    out.push(held.to_u32())
+    for i in 0..held { out.push(departure_rank(ranks, departure_word(data, at + 2 * i), what)?) }
+}
+
+/// What the glyphs of a Coverage map to, in its order: each part is a run of the numbers.
+priv struct DepartureParts { words: Vec<u32>, ends: Vec<u64> }
+
+priv fn DepartureParts.new() -> DepartureParts { DepartureParts { words: [], ends: [] } }
+
+priv fn DepartureParts.close(mut parts: DepartureParts) { parts.ends.push(parts.words.len()) }
+
+/// A lookup's type, its flag, its mark filtering set and its count of subtables.
+@derive(Copy, Eq)
+priv struct DepartureLookup { kind: u64, flag: u64, filter: u32, subtables: u64 }
+
+/// A lookup that a lookup record names, and the subtable and the rank of the covered glyph whose record it is.
+@derive(Copy)
+priv struct DepartureNamed { lookup: u32, subtable: u32, rank: u32, named: u32 }
+
+/// A GSUB or a GPOS read glyph by glyph.
+pub struct DepartureForm {
+    /// The scripts, then the features, then each subtable in turn.
+    priv words: Vec<u32>,
+    priv scripts_end: u64,
+    priv features_end: u64,
+    priv lookups: Vec<DepartureLookup>,
+    /// Where each subtable's numbers end.
+    priv ends: Vec<u64>,
+    /// The lookups that lookup records name.
+    priv named: Vec<DepartureNamed>,
+    priv feature_count: u64,
+    /// The name IDs that the features' parameters refer to.
+    pub labels: Vec<u16>,
+}
+
+priv fn DepartureForm.new() -> DepartureForm { DepartureForm { words: [], scripts_end: 0, features_end: 0, lookups: [], ends: [], named: [], feature_count: 0, labels: [] } }
+
+/// Appends the parts of a Coverage's glyphs in the order of the glyphs' ranks. A count of parts other than the Coverage's, and a glyph covered twice, are refused.
+priv fn DepartureForm.push_keyed(mut form: DepartureForm, keys: [u32], parts: DepartureParts, what: str) fails { BuildError } {
+    if keys.len() != parts.ends.len() { fail build_failure("$what holds ${parts.ends.len()} records for a Coverage of ${keys.len()} glyphs") }
+    let order: Vec<u64> = Vec.with_capacity(keys.len())
+    for at in 0..keys.len() { order.push((keys[at].to_u64() << 32) | at) }
+    order.sort()
+    for at in 1..order.len() { if order[at] >> 32 == order[at - 1] >> 32 { fail build_failure("$what covers a glyph twice") } }
+    form.words.push(order.len().to_u32())
+    for entry in order {
+        let at = entry & 0xFFFFFFFF
+        form.words.push((entry >> 32).to_u32())
+        let start = if at == 0 { 0 } else { parts.ends[at - 1] }
+        for place in start..parts.ends[at] { form.words.push(parts.words[place]) }
+    }
+}
+
+/// Refuses a rule of no input glyph, or one whose lookup records name an input position past its input.
+priv fn departure_check_inputs(data: [u8], count: u64, records: u64, record_count: u64, what: str) fails { BuildError } {
+    if count == 0 { fail build_failure("$what holds a chained rule whose input count is 0") }
+    for i in 0..record_count {
+        let position = departure_word(data, records + 4 * i)
+        if position >= count { fail build_failure("$what holds a lookup record at input position $position, past its rule's $count input glyphs") }
+    }
+}
+
+/// Appends an anchor: its format, its coordinates, its contour point and whether it has devices.
+priv fn departure_push_anchor(mut out: Vec<u32>, data: [u8], at: u64, what: str) fails { BuildError } {
+    let format = departure_word(data, at)
+    if format == 0 || format > 3 { fail departure_unreadable(what, "Invalid format '$format'") }
+    departure_need_part(data, at, 4 + 2 * format, what)?
+    out.push(format.to_u32())
+    out.push(departure_word(data, at + 2).to_u32())
+    out.push(departure_word(data, at + 4).to_u32())
+    out.push(if format == 2 { departure_word(data, at + 6).to_u32() } else { DEPARTURE_NONE })
+    let devices = if format == 3 { departure_word(data, at + 6) | departure_word(data, at + 8) } else { 0 }
+    out.push(if devices != 0 { 1 } else { 0 })
+}
+
+/// Reads a GSUB's subtable of a lookup's type.
+priv fn DepartureForm.read_substitution(mut form: DepartureForm, data: [u8], at: u64, kind: u64, lookup: u32, subtable: u32, ranks: [u32], what: str) fails { BuildError } {
+    departure_need_part(data, at, 2, what)?
+    let format = departure_word(data, at)
+    let handled = (kind == 1 && (format == 1 || format == 2)) || ((kind == 3 || kind == 4) && format == 1) || (kind == 6 && (format == 1 || format == 3))
+    if !handled { fail build_failure("$what is a type-$kind subtable of format $format, which the Mono remap does not handle") }
+    departure_need_part(data, at, if format == 3 { 10 } else { 6 }, what)?
+    if format == 3 {
+        form.words.push(3)
+        form.read_coverages(data, at, lookup, subtable, ranks, what)?
+        return
+    }
+    form.words.push(1)
+    let parts = DepartureParts.new()
+    let keys = departure_coverage(data, at, at + 2, ranks, what)?
+    let count = departure_items(data, at + 6, departure_word(data, at + 4), 2)
+    if kind == 1 && format == 1 {
+        let delta = departure_word(data, at + 4)
+        for glyph in departure_coverage_ids(data, at, at + 2, what)? {
+            parts.words.push(departure_rank(ranks, (glyph.to_u64() + delta) & 0xFFFF, what)?)
+            parts.close()
+        }
+    } else if kind == 1 {
+        for i in 0..count {
+            parts.words.push(departure_rank(ranks, departure_word(data, at + 6 + 2 * i), what)?)
+            parts.close()
+        }
+    } else {
+        for i in 0..count {
+            let place = at + 6 + 2 * i
+            let set = departure_offered(data, at, place, 2, what)?
+            if kind == 6 {
+                // A Coverage shorter than the list of sets is refused once the sets are read.
+                let rank = if i < keys.len() { keys[i] } else { DEPARTURE_NONE }
+                if set == 0 { parts.words.push(DEPARTURE_NONE) } else { form.read_rule_set(data, set, DepartureNamed { lookup, subtable, rank, named: 0 }, mut parts, ranks, what)? }
+            } else if set == 0 {
+                fail departure_unreadable(what, "An offset was unexpectedly null")
+            } else if kind == 3 {
+                departure_push_glyphs(mut parts.words, data, set + 2, departure_word(data, set), ranks, what)?
+            } else {
+                departure_push_ligatures(mut parts.words, data, set, ranks, what)?
+            }
+            parts.close()
+        }
+    }
+    form.push_keyed(keys, parts, what)?
+}
+
+/// Appends the ligatures of a set after their count, each its glyph and its components after the first.
+priv fn departure_push_ligatures(mut out: Vec<u32>, data: [u8], set: u64, ranks: [u32], what: str) fails { BuildError } {
+    let count = departure_items(data, set + 2, departure_word(data, set), 2)
+    out.push(count.to_u32())
+    for i in 0..count {
+        let ligature = departure_led(data, set, set + 2 + 2 * i, 4, what)?
+        let components = departure_word(data, ligature + 2)
+        if components == 0 { fail build_failure("$what holds a ligature whose component count is 0") }
+        out.push(departure_rank(ranks, departure_word(data, ligature), what)?)
+        departure_push_glyphs(mut out, data, ligature + 4, components - 1, ranks, what)?
+    }
+}
+
+/// Reads the rules of a chained context's rule set.
+priv fn DepartureForm.read_rule_set(mut form: DepartureForm, data: [u8], set: u64, named: DepartureNamed, mut parts: DepartureParts, ranks: [u32], what: str) fails { BuildError } {
+    let rules = departure_items(data, set + 2, departure_word(data, set), 2)
+    parts.words.push(rules.to_u32())
+    for r in 0..rules {
+        let rule = departure_led(data, set, set + 2 + 2 * r, 8, what)?
+        let backtrack = departure_word(data, rule)
+        let input_at = rule + 2 + 2 * backtrack
+        let input = departure_word(data, input_at)
+        let after = if input == 0 { 0 } else { input - 1 }
+        let lookahead_at = input_at + 2 + 2 * after
+        let lookahead = departure_word(data, lookahead_at)
+        let records_at = lookahead_at + 2 + 2 * lookahead
+        let records = departure_items(data, records_at + 2, departure_word(data, records_at), 4)
+        departure_check_inputs(data, input, records_at + 2, records, what)?
+        departure_push_glyphs(mut parts.words, data, rule + 2, backtrack, ranks, what)?
+        departure_push_glyphs(mut parts.words, data, input_at + 2, after, ranks, what)?
+        departure_push_glyphs(mut parts.words, data, lookahead_at + 2, lookahead, ranks, what)?
+        form.push_records(mut parts.words, data, records_at + 2, records, named)
+    }
+}
+
+/// Appends lookup records after their count, and keeps the lookups they name.
+priv fn DepartureForm.push_records(mut form: DepartureForm, mut out: Vec<u32>, data: [u8], at: u64, count: u64, named: DepartureNamed) {
+    out.push(count.to_u32())
+    for i in 0..count {
+        let lookup = departure_word(data, at + 4 * i + 2).to_u32()
+        out.push(departure_word(data, at + 4 * i).to_u32())
+        out.push(lookup)
+        form.named.push(DepartureNamed { lookup: named.lookup, subtable: named.subtable, rank: named.rank, named: lookup })
+    }
+}
+
+/// Reads a chained context of three lists of Coverages. The glyphs of a Coverage are a set.
+priv fn DepartureForm.read_coverages(mut form: DepartureForm, data: [u8], at: u64, lookup: u32, subtable: u32, ranks: [u32], what: str) fails { BuildError } {
+    let lists: [u64; 3] = [0; 3]
+    let counts: [u64; 3] = [0; 3]
+    let next = at + 2
+    for list in 0..3 {
+        lists[list] = next + 2
+        counts[list] = departure_word(data, next)
+        next += 2 + 2 * counts[list]
+    }
+    let records = departure_items(data, next + 2, departure_word(data, next), 4)
+    departure_check_inputs(data, counts[1], next + 2, records, what)?
+    for list in 0..3 {
+        let count = departure_items(data, lists[list], counts[list], 2)
+        form.words.push(count.to_u32())
+        for i in 0..count { form.push_set(departure_coverage(data, at, lists[list] + 2 * i, ranks, what)?) }
+    }
+    let told: Vec<u32> = []
+    form.push_records(mut told, data, next + 2, records, DepartureNamed { lookup, subtable, rank: 0, named: 0 })
+    for word in told { form.words.push(word) }
+}
+
+/// Appends a set of ranks: their count and each once, ascending.
+priv fn DepartureForm.push_set(mut form: DepartureForm, move ranks: Vec<u32>) {
+    ranks.sort()
+    ranks.dedup()
+    form.words.push(ranks.len().to_u32())
+    for rank in ranks { form.words.push(rank) }
+}
+
+/// Reads a GPOS's subtable of a lookup's type.
+priv fn DepartureForm.read_position(mut form: DepartureForm, data: [u8], at: u64, kind: u64, ranks: [u32], what: str) fails { BuildError } {
+    departure_need_part(data, at, 2, what)?
+    let format = departure_word(data, at)
+    if (kind != 4 && kind != 6) || format != 1 { fail build_failure("$what is a type-$kind subtable of format $format, which the Mono remap does not handle") }
+    departure_need_part(data, at, 12, what)?
+    let classes = departure_word(data, at + 6)
+    form.words.push(classes.to_u32())
+    let marks = departure_coverage(data, at, at + 2, ranks, what)?
+    let mark_array = departure_led(data, at, at + 8, 2, what)?
+    let held = DepartureParts.new()
+    for i in 0..departure_items(data, mark_array + 2, departure_word(data, mark_array), 4) {
+        let record = mark_array + 2 + 4 * i
+        let class = departure_word(data, record)
+        if class >= classes { fail build_failure("$what holds a mark of class $class, past its $classes mark classes") }
+        held.words.push(class.to_u32())
+        departure_push_anchor(mut held.words, data, departure_led(data, mark_array, record + 2, 2, what)?, what)?
+        held.close()
+    }
+    form.push_keyed(marks, held, what)?
+    let base_array = departure_led(data, at, at + 10, 2, what)?
+    let bases = DepartureParts.new()
+    let count = if classes == 0 { 0 } else { departure_items(data, base_array + 2, departure_word(data, base_array), 2 * classes) }
+    for i in 0..count {
+        for class in 0..classes {
+            let anchor = departure_offered(data, base_array, base_array + 2 + 2 * (i * classes + class), 2, what)?
+            if anchor == 0 { bases.words.push(DEPARTURE_NONE) } else { departure_push_anchor(mut bases.words, data, anchor, what)? }
+        }
+        bases.close()
+    }
+    let based = departure_coverage(data, at, at + 4, ranks, what)?
+    form.push_keyed(based, bases, what)?
+}
+
+/// A tag as read-fonts writes it, a byte that is no printable character in hexadecimal.
+priv fn departure_tag_text(data: [u8], at: u64) -> str {
+    let out = ""
+    for i in 0..4 {
+        let byte = data[at + i]
+        if byte >= 0x20 && byte <= 0x7E { out.push_scalar(byte.to_u32()) } else {
+            out.push("{0x")
+            out.push(std.text.fmt_hex_u64_upper(byte.to_u64(), 2))
+            out.push("}")
+        }
+    }
+    out
+}
+
+/// Where the list that the 16-bit offset at a place leads to starts. An offset of 0 leads to the table's start.
+priv fn departure_list(data: [u8], place: u64, what: str) -> u64 fails { BuildError } {
+    departure_need_part(data, place, 2, what)?
+    let at = departure_word(data, place)
+    if at > data.len() { fail build_failure("$what lies past the table's end") }
+    departure_need_part(data, at, 2, what)?
+    at
+}
+
+/// Reads a GSUB's or a GPOS's bytes. `ranks` gives each glyph id the rank of its name.
+pub fn read_departure_form(tag: str, data: [u8], ranks: [u32]) -> DepartureForm fails { BuildError } {
+    let form = DepartureForm.new()
+    departure_need_part(data, 0, 4, "$tag's version")?
+    let major = departure_word(data, 0)
+    let minor = departure_word(data, 2)
+    let variations: u64 = 0
+    if major == 1 && minor == 1 {
+        departure_need_part(data, 10, 4, "$tag's feature variations")?
+        variations = departure_word(data, 10) | departure_word(data, 12)
+    }
+    if major != 1 || minor > 1 || variations != 0 { fail build_failure("$tag is version $major.$minor, or holds feature variations, which the Mono remap does not handle") }
+    let scripts = departure_list(data, 4, "$tag's script list")?
+    form.read_scripts(tag, data, scripts)?
+    form.scripts_end = form.words.len()
+    let features = departure_list(data, 6, "$tag's feature list")?
+    form.read_features(tag, data, features)?
+    form.features_end = form.words.len()
+    let list = departure_list(data, 8, "$tag's lookup list")?
+    for index in 0..departure_word(data, list) { form.read_lookup(tag, data, list, index, ranks)? }
+    form.check_systems(tag, data, scripts)?
+    form.check_features(tag, data, features)?
+    form.check_records(tag)?
+    form
+}
+
+priv fn DepartureForm.push_tag(mut form: DepartureForm, data: [u8], at: u64) { form.words.push(std.bytes.load_u32_be(data, at)) }
+
+/// Appends a language system: its required feature, and its features after their count.
+priv fn DepartureForm.push_system(mut form: DepartureForm, data: [u8], at: u64) {
+    form.words.push(departure_word(data, at + 2).to_u32())
+    let count = departure_items(data, at + 6, departure_word(data, at + 4), 2)
+    form.words.push(count.to_u32())
+    for i in 0..count { form.words.push(departure_word(data, at + 6 + 2 * i).to_u32()) }
+}
+
+priv fn DepartureForm.read_scripts(mut form: DepartureForm, tag: str, data: [u8], list: u64) fails { BuildError } {
+    let count = departure_items(data, list + 2, departure_word(data, list), 6)
+    form.words.push(count.to_u32())
+    for i in 0..count {
+        let record = list + 2 + 6 * i
+        let script = departure_led(data, list, record + 4, 4, "$tag's script")?
+        form.push_tag(data, record)
+        let default = departure_offered(data, script, script, 6, "$tag's language system")?
+        if default == 0 { form.words.push(DEPARTURE_NONE) } else { form.push_system(data, default) }
+        let languages = departure_items(data, script + 4, departure_word(data, script + 2), 6)
+        form.words.push(languages.to_u32())
+        for l in 0..languages {
+            let language = script + 4 + 6 * l
+            form.push_tag(data, language)
+            form.push_system(data, departure_led(data, script, language + 4, 6, "$tag's language system")?)
+        }
+    }
+}
+
+priv fn DepartureForm.read_features(mut form: DepartureForm, tag: str, data: [u8], list: u64) fails { BuildError } {
+    let count = departure_items(data, list + 2, departure_word(data, list), 6)
+    form.feature_count = count
+    form.words.push(count.to_u32())
+    let what = "$tag's feature parameters"
+    for i in 0..count {
+        let record = list + 2 + 6 * i
+        let feature = departure_led(data, list, record + 4, 4, "$tag's feature")?
+        form.push_tag(data, record)
+        let params = departure_offered(data, feature, feature, 0, what)?
+        if params == 0 { form.words.push(DEPARTURE_NONE) } else {
+            // The tag says which parameters a feature has: a stylistic set's, a size's or a character variant's.
+            let set = data[record] == 's' && data[record + 1] == 's'
+            let size = departure_tag_text(data, record) == "size"
+            let variant = data[record] == 'c' && data[record + 1] == 'v'
+            if !set && !size && !variant { fail departure_unreadable(what, "Invalid format '57005'") }
+            departure_need_part(data, params, if set { 4 } else if size { 10 } else { 14 }, what)?
+            if !set { fail build_failure("$tag's feature ${departure_tag_text(data, record)} holds parameters other than a stylistic set's, which the Mono remap does not handle") }
+            form.words.push(departure_word(data, params).to_u32())
+            form.words.push(departure_word(data, params + 2).to_u32())
+            form.labels.push(departure_word(data, params + 2).to_u16())
+        }
+        let lookups = departure_items(data, feature + 4, departure_word(data, feature + 2), 2)
+        form.words.push(lookups.to_u32())
+        for l in 0..lookups { form.words.push(departure_word(data, feature + 4 + 2 * l).to_u32()) }
+    }
+}
+
+priv fn DepartureForm.read_lookup(mut form: DepartureForm, tag: str, data: [u8], list: u64, index: u64, ranks: [u32]) fails { BuildError } {
+    let place = "$tag lookup $index"
+    departure_need_part(data, list + 2 + 2 * index, 2, place)?
+    let lookup = list + departure_word(data, list + 2 + 2 * index)
+    if lookup > data.len() { fail build_failure("$place lies past the table's end") }
+    departure_need_part(data, lookup, 6, place)?
+    let kind = departure_word(data, lookup)
+    let flag = departure_word(data, lookup + 2)
+    let count = departure_word(data, lookup + 4)
+    for i in 0..count {
+        departure_need_part(data, lookup + 6 + 2 * i, 2, place)?
+        let what = "$place subtable $i"
+        let at = lookup + departure_word(data, lookup + 6 + 2 * i)
+        if at > data.len() { fail build_failure("$what lies past the table's end") }
+        if tag == "GSUB" { form.read_substitution(data, at, kind, index.to_u32(), i.to_u32(), ranks, what)? } else { form.read_position(data, at, kind, ranks, what)? }
+        form.ends.push(form.words.len())
+    }
+    let filter = DEPARTURE_NONE
+    if flag & 0x10 != 0 {
+        departure_need_part(data, lookup + 6 + 2 * count, 2, place)?
+        filter = departure_word(data, lookup + 6 + 2 * count).to_u32()
+    }
+    form.lookups.push(DepartureLookup { kind, flag, filter, subtables: count })
+}
+
+/// Refuses a language system that names a feature the table does not hold.
+priv fn DepartureForm.check_systems(form: DepartureForm, tag: str, data: [u8], list: u64) fails { BuildError } {
+    for i in 0..departure_items(data, list + 2, departure_word(data, list), 6) {
+        let record = list + 2 + 6 * i
+        let script = list + departure_word(data, record + 4)
+        let named = "$tag's script `${departure_tag_text(data, record)}`"
+        let default = departure_word(data, script)
+        if default != 0 { form.check_system(data, script + default, "$named, the default language system,")? }
+        for l in 0..departure_items(data, script + 4, departure_word(data, script + 2), 6) {
+            let language = script + 4 + 6 * l
+            form.check_system(data, script + departure_word(data, language + 4), "$named, `${departure_tag_text(data, language)}` language system,")?
+        }
+    }
+}
+
+priv fn DepartureForm.check_system(form: DepartureForm, data: [u8], at: u64, place: str) fails { BuildError } {
+    let required = departure_word(data, at + 2)
+    if required != 0xFFFF && required >= form.feature_count { fail build_failure("$place names required feature $required, past the table's ${form.feature_count} features") }
+    for i in 0..departure_items(data, at + 6, departure_word(data, at + 4), 2) {
+        let index = departure_word(data, at + 6 + 2 * i)
+        if index >= form.feature_count { fail build_failure("$place names feature $index, past the table's ${form.feature_count} features") }
+    }
+}
+
+/// Refuses a feature that names a lookup the table does not hold.
+priv fn DepartureForm.check_features(form: DepartureForm, tag: str, data: [u8], list: u64) fails { BuildError } {
+    for i in 0..form.feature_count {
+        let record = list + 2 + 6 * i
+        let feature = list + departure_word(data, record + 4)
+        for l in 0..departure_items(data, feature + 4, departure_word(data, feature + 2), 2) {
+            let index = departure_word(data, feature + 4 + 2 * l)
+            if index >= form.lookups.len() { fail build_failure("$tag's feature `${departure_tag_text(data, record)}` (feature $i) names lookup $index, past the table's ${form.lookups.len()} lookups") }
+        }
+    }
+}
+
+/// Refuses a lookup record that names a lookup the table does not hold. Of several, the first is told, a subtable's in the order of its glyphs' names.
+priv fn DepartureForm.check_records(form: DepartureForm, tag: str) fails { BuildError } {
+    let first: Option<DepartureNamed> = .None
+    for record in form.named {
+        if record.named.to_u64() < form.lookups.len() { continue }
+        let earlier = if first is .Some(known) { known.lookup == record.lookup && known.subtable == record.subtable && record.rank < known.rank } else { true }
+        if earlier { first = .Some(record) }
+    }
+    if first is .Some(record) { fail build_failure("$tag lookup ${record.lookup} subtable ${record.subtable} names lookup ${record.named} in a lookup record, past the table's ${form.lookups.len()} lookups") }
+}
+
+/// The first part in which what is written differs from what the source holds, or none.
+pub fn DepartureForm.first_difference(written: DepartureForm, held: DepartureForm) -> Option<str> {
+    if !departure_same(written.words, 0, written.scripts_end, held.words, 0, held.scripts_end) { return .Some("its script and language-system records") }
+    if !departure_same(written.words, written.scripts_end, written.features_end, held.words, held.scripts_end, held.features_end) { return .Some("its feature records") }
+    if written.lookups.len() != held.lookups.len() { return .Some("${written.lookups.len()} lookups where Departure Mono's holds ${held.lookups.len()}") }
+    let subtable: u64 = 0
+    let start = written.features_end
+    let held_start = held.features_end
+    for index in 0..written.lookups.len() {
+        if written.lookups[index] != held.lookups[index] { return .Some("lookup $index's type, flag, mark filtering set or subtable count") }
+        for at in 0..written.lookups[index].subtables {
+            if !departure_same(written.words, start, written.ends[subtable], held.words, held_start, held.ends[subtable]) { return .Some("lookup $index subtable $at's glyphs and records") }
+            start = written.ends[subtable]
+            held_start = held.ends[subtable]
+            subtable += 1
+        }
+    }
+    .None
+}
+
+/// Whether two runs of two lists are alike.
+priv fn departure_same(a: [u32], a_start: u64, a_end: u64, b: [u32], b_start: u64, b_end: u64) -> bool {
+    if a_end - a_start != b_end - b_start { return false }
+    for i in 0..a_end - a_start { if a[a_start + i] != b[b_start + i] { return false } }
+    true
+}
+
+/// Reads a GDEF's glyph classes and mark glyph sets as one list. A table with any other part is refused.
+pub fn departure_definitions(data: [u8], ranks: [u32]) -> Vec<u32> fails { BuildError } {
+    departure_need_part(data, 0, 12, "GDEF")?
+    let minor = if departure_word(data, 0) == 1 { departure_word(data, 2) } else { 0 }
+    let other = departure_word(data, 6) | departure_word(data, 8) | departure_word(data, 10)
+    // The variation store's offset, and the 32-bit offsets that later versions put in place of the 16-bit ones.
+    if minor >= 3 { other |= departure_word(data, 14) | departure_word(data, 16) }
+    if minor >= 4 { for i in 0..10 { other |= departure_word(data, 18 + 2 * i) } }
+    if other != 0 { fail build_failure("GDEF holds attachment points, ligature carets, mark attachment classes or a variation store, which the Mono remap does not handle") }
+    let form = DepartureForm.new()
+    let what = "GDEF's glyph classes"
+    let classes = departure_offered(data, 0, 4, 2, what)?
+    let held: Vec<u64> = []
+    if classes != 0 {
+        let glyphs: Vec<u32> = []
+        let values: Vec<u32> = []
+        let known = departure_read_classes(data, classes, mut glyphs, mut values) catch { BuildError { message } => fail departure_unreadable(what, message) }
+        if !known { fail build_failure("GDEF's glyph classes are a ClassDef past format 2") }
+        for at in 0..glyphs.len() { if values[at] != 0 { held.push((departure_rank(ranks, glyphs[at].to_u64(), what)?.to_u64() << 32) | values[at].to_u64()) } }
+    }
+    // A glyph named twice has its later class, and glyphs named once more keep their order here.
+    held.sort_by() { a, b => (a >> 32).cmp(b >> 32) }
+    let mapped: Vec<u32> = []
+    for at in 0..held.len() {
+        if at + 1 < held.len() && held[at + 1] >> 32 == held[at] >> 32 { continue }
+        mapped.push((held[at] >> 32).to_u32())
+        mapped.push((held[at] & 0xFFFFFFFF).to_u32())
+    }
+    form.words.push(mapped.len().to_u32())
+    for word in mapped { form.words.push(word) }
+    if minor < 2 { return form.words }
+    let sets = departure_offered(data, 0, 12, 4, "GDEF's mark glyph sets")?
+    if sets == 0 { return form.words }
+    for i in 0..departure_items(data, sets + 4, departure_word(data, sets + 2), 4) {
+        // The offsets are of 32 bits, and one that needs the high half leads past the end of a table this small.
+        let set = "GDEF's mark glyph set $i"
+        let high = departure_word(data, sets + 4 + 4 * i)
+        if high != 0 && sets + (high << 16) + departure_word(data, sets + 6 + 4 * i) + 2 > data.len() { fail departure_unreadable(set, "An offset was out of bounds") }
+        form.push_set(departure_coverage(data, sets + (high << 16), sets + 6 + 4 * i, ranks, set)?)
+    }
+    form.words
+}

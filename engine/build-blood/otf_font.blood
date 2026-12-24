@@ -1,0 +1,322 @@
+// A compiled font's file as read-back takes it: its table directory, its cmap, and the numbers of its metrics that the checks of the layout need. `otf.blood` reads the layout tables, `cff.blood` the outlines, and `otf_tables.blood` the fields of the other tables.
+namespace ams_build
+
+/// The tables the font compile writes, the only ones a font may hold. A shaper reads some others in place of GSUB and GPOS, so a table outside the list is refused rather than passed over.
+pub const COMPILED_TABLES: [str; 13] = ["CFF ", "GDEF", "GPOS", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"]
+
+priv fn is_compiled_table(tag: str) -> bool {
+    for known in COMPILED_TABLES { if known == tag { return true } }
+    false
+}
+
+priv fn unread_directory(why: str) -> BuildError { otf_unread("its table directory", why) }
+
+/// Opens a font file, whose table directory holds tables of [`COMPILED_TABLES`] in ascending order of their tags, each past the directory and inside the file.
+pub fn open_font(move data: Vec<u8>) -> ams_sweep.FontFile fails { BuildError } {
+    let font = ams_sweep.FontFile.open(data) catch { ams_sweep.FontFault { message } => fail unread_directory(message) }
+    let bytes: [u8] = font.data
+    if ams_sweep.be32(bytes, 0) != 0x4F54544F { fail build_failure("it is not a CFF-flavored OpenType font (its sfnt version is not OTTO), the only kind the font compile writes") }
+    for at in 1..font.records { if ams_sweep.be32(bytes, 16 * at - 4) >= ams_sweep.be32(bytes, 16 * at + 12) { fail build_failure("its table directory's tags are not in ascending order, as the font compile writes them") } }
+    for at in 0..font.records {
+        let record = 12 + 16 * at
+        let tag = ams_sweep.tag_text(ams_sweep.be32(bytes, record))
+        if !is_compiled_table(tag) { fail build_failure("its table directory holds a $tag table, which the font compiles do not write") }
+        let start = ams_sweep.be32(bytes, record + 8)
+        if start < 12 + 16 * font.records { fail build_failure("its $tag table starts inside the table directory") }
+        if start + ams_sweep.be32(bytes, record + 12) > bytes.len() { fail build_failure("its $tag table lies past the end of the file") }
+    }
+    font
+}
+
+/// The table with a tag, refused when the font lacks it.
+pub fn required_table(font: ams_sweep.FontFile, tag: str) -> ams_sweep.TableSpan fails { BuildError } {
+    let .Some(span) = font.find_table(tag) else { fail build_failure("it has no $tag table") }
+    span
+}
+
+/// The table with a tag, whose fixed fields take `size` bytes, in read-fonts' words for one the font lacks.
+priv fn table_of(font: ams_sweep.FontFile, tag: str, size: u64, what: str) -> ams_sweep.TableSpan fails { BuildError } {
+    font.table(tag, size) catch { ams_sweep.FontFault { message } => fail otf_unread(what, message) }
+}
+
+/// A code point and its glyph.
+@derive(Copy, Eq)
+pub struct OtfMapped {
+    pub code: u32,
+    pub glyph: u32,
+}
+
+/// A variation selector, with its sequences or its default ranges.
+@derive(Copy)
+pub struct OtfSelector {
+    pub code: u32,
+    pub items: OtfRun,
+}
+
+/// A font's cmap.
+pub struct OtfCmap {
+    /// Whether the font holds a full or a BMP subtable.
+    pub mapped: bool,
+    /// Each character of the full subtable, or of the BMP one when the font holds no other, in character order. A character the BMP subtable maps to glyph 0 is left out.
+    pub mapping: Vec<OtfMapped>,
+    /// The glyphs of the mapping, each once, in glyph order.
+    pub best: Vec<u32>,
+    /// The selectors of the variation subtable that map a base character to a glyph of its own, and their base characters with the glyphs, in ascending order.
+    pub selectors: Vec<OtfSelector>,
+    pub sequences: Vec<OtfMapped>,
+    /// The selectors that leave a base character its own glyph, and the ranges of those base characters, each as its first and last.
+    pub default_selectors: Vec<OtfSelector>,
+    pub defaults: Vec<(u32, u32)>,
+}
+
+pub fn OtfCmap.new() -> OtfCmap { OtfCmap { mapped: false, mapping: [], best: [], selectors: [], sequences: [], default_selectors: [], defaults: [] } }
+
+priv const LAST_CODE_POINT: u64 = 0x10FFFF
+
+/// `U+` and a code point in at least four uppercase hexadecimal digits.
+pub fn u_plus(code: u64) -> str {
+    let digits: str = ""
+    digits.push_hex_u64(code, 4)
+    "U+${std.text.ascii_upper_str(digits)}"
+}
+
+priv const CMAP_LOST: str = "a cmap subtable lies past the end of its cmap"
+
+/// The bytes of a character map from its offset on, `length` of them.
+priv fn cmap_part(cmap: ams_sweep.TableSpan, offset: u64, length: u64) -> ams_sweep.TableSpan fails { BuildError } {
+    let start = cmap.start + offset
+    if start + length > cmap.end { fail build_failure("a cmap subtable runs past the end of its cmap") }
+    ams_sweep.TableSpan { start, end: start + length }
+}
+
+/// Reads the cmap: every encoding record, every subtable whole, and each character's glyph.
+pub fn otf_cmap(font: ams_sweep.FontFile, order: u64) -> OtfCmap fails { BuildError } {
+    let what = "its cmap"
+    let cmap = table_of(font, "cmap", 4, what)?
+    let data: [u8] = font.data
+    let count = ams_sweep.be16(data, cmap.start + 2)
+    otf_through(cmap, cmap.start + 4 + 8 * count, what)?
+    let version = ams_sweep.be16(data, cmap.start)
+    if version != 0 { fail build_failure("its cmap is of version $version, where the font compile writes 0") }
+    let records = font.cmap_records(cmap)
+    // A platform that is neither Unicode's nor Windows' is written as the last one there is.
+    let pairs: Vec<u64> = []
+    for record in records { pairs.push(((if record.platform == 0 || record.platform == 3 { record.platform } else { 0xFFFF }) << 16) | record.encoding) }
+    for at in 1..pairs.len() { if pairs[at - 1] >= pairs[at] { fail build_failure("its cmap's encoding records are not in ascending order") } }
+    let out = OtfCmap.new()
+    let bmp: Option<Vec<OtfMapped>> = .None
+    let full: Option<Vec<OtfMapped>> = .None
+    let varied = false
+    for at in 0..records.len() {
+        let platform = pairs[at] >> 16
+        let encoding = pairs[at] & 0xFFFF
+        let offset = records[at].offset
+        let place = cmap.start + offset
+        if place + 2 > cmap.end { fail build_failure(CMAP_LOST) }
+        let format = ams_sweep.be16(data, place)
+        let wanted: u64 = match pairs[at] {
+            0x0000_0003 | 0x0003_0001 => 4,
+            0x0000_0004 | 0x0003_000A => 12,
+            0x0000_0005 => 14,
+            _ => { fail build_failure("its cmap holds an encoding record ($platform, $encoding), which the font compile does not write") },
+        }
+        if format != wanted { fail build_failure("its cmap's ($platform, $encoding) record names a subtable of format $format, where the font compile writes $wanted") }
+        if format == 4 {
+            if place + 4 > cmap.end { fail build_failure(CMAP_LOST) }
+            let mapped = cmap_format_4(data, cmap_part(cmap, offset, ams_sweep.be16(data, place + 2))?, order)?
+            if bmp is .Some(held) { if held != mapped { fail build_failure("its cmap's BMP subtables map characters differently") } }
+            bmp = .Some(mapped)
+        } else if format == 12 {
+            if place + 8 > cmap.end { fail build_failure(CMAP_LOST) }
+            let mapped = cmap_format_12(data, cmap_part(cmap, offset, ams_sweep.be32(data, place + 4))?, order)?
+            if full is .Some(held) { if held != mapped { fail build_failure("its cmap's full subtables map characters differently") } }
+            full = .Some(mapped)
+        } else {
+            if varied { fail build_failure("its cmap holds two format-14 subtables, where the font compile writes one") }
+            varied = true
+            if place + 6 > cmap.end { fail build_failure(CMAP_LOST) }
+            out.read_sequences(data, cmap_part(cmap, offset, ams_sweep.be32(data, place + 2))?, order)?
+        }
+    }
+    if bmp is .Some(narrow) {
+        if full is .Some(wide) {
+            let below: u64 = 0
+            while below < wide.len() && wide[below].code <= 0xFFFF { below += 1 }
+            if narrow.view_of() != wide[0..below] { fail build_failure("its cmap's format-4 and format-12 subtables map a BMP character differently") }
+        }
+    }
+    let chosen = if full.is_some() { full } else { bmp }
+    let .Some(mapping) = chosen else { return out }
+    for pair in mapping { out.best.push(pair.glyph) }
+    out.best.sort()
+    out.best.dedup()
+    out.mapped = true
+    out.mapping = mapping
+    out
+}
+
+/// The characters of a format-4 character map in order, those of glyph 0 left out.
+priv fn cmap_format_4(data: [u8], span: ams_sweep.TableSpan, order: u64) -> Vec<OtfMapped> fails { BuildError } {
+    let what = "a format-4 cmap subtable"
+    otf_fixed(span, 16, what)?
+    let bytes = ams_sweep.be16(data, span.start + 6)
+    let segments = bytes / 2
+    let ends = span.start + 14
+    let starts = ends + 2 * segments + 2
+    let deltas = starts + 2 * segments
+    let offsets = deltas + 2 * segments
+    let array = offsets + 2 * segments
+    otf_through(span, array, what)?
+    if bytes % 2 == 1 { fail build_failure("$what counts an odd number of bytes of segments") }
+    if segments == 0 || ams_sweep.be16(data, starts - 4) != 0xFFFF { fail build_failure("$what does not end with the 0xFFFF segment") }
+    let held = (span.end - array) / 2
+    let out: Vec<OtfMapped> = []
+    // One past the last character of the segment before.
+    let next: u64 = 0
+    for segment in 0..segments {
+        let start = ams_sweep.be16(data, starts + 2 * segment)
+        let end = ams_sweep.be16(data, ends + 2 * segment)
+        if end < start || start < next { fail build_failure("$what holds segments that run backwards, overlap or are not in ascending order") }
+        next = end + 1
+        let delta = ams_sweep.be16(data, deltas + 2 * segment)
+        let offset = ams_sweep.be16(data, offsets + 2 * segment)
+        for code in start..=end {
+            let glyph = (code + delta) & 0xFFFF
+            if offset != 0 {
+                // An offset counts from its own place in the list of offsets, which the array follows.
+                let at = offset / 2 + code - start
+                let before = segments - segment
+                if at < before || at - before >= held { fail build_failure("$what reaches past its glyph index array") }
+                let named = ams_sweep.be16(data, array + 2 * (at - before))
+                glyph = if named == 0 { 0 } else { (named + delta) & 0xFFFF }
+            }
+            if glyph == 0 { continue }
+            if glyph >= order { fail build_failure("the cmap maps ${u_plus(code)} to glyph $glyph, past the glyph order") }
+            out.push(OtfMapped { code: code.to_u32(), glyph: list_place(glyph) })
+        }
+    }
+    out
+}
+
+/// The characters of a format-12 character map in order. Each group is bounded before it is expanded.
+priv fn cmap_format_12(data: [u8], span: ams_sweep.TableSpan, order: u64) -> Vec<OtfMapped> fails { BuildError } {
+    let what = "a format-12 cmap subtable"
+    otf_fixed(span, 16, what)?
+    let groups = ams_sweep.be32(data, span.start + 12)
+    otf_through(span, span.start + 16 + 12 * groups, what)?
+    let length = span.end - span.start
+    if length != 16 + 12 * groups { fail build_failure("$what's length $length is not what its $groups groups hold") }
+    let out: Vec<OtfMapped> = []
+    let next: u64 = 0
+    for group in 0..groups {
+        let place = span.start + 16 + 12 * group
+        let start = ams_sweep.be32(data, place)
+        let end = ams_sweep.be32(data, place + 4)
+        let first = ams_sweep.be32(data, place + 8)
+        if end < start || end > LAST_CODE_POINT || start < next { fail build_failure("a format-12 cmap group runs from ${u_plus(start)} to ${u_plus(end)}, which ends before it starts, past U+10FFFF or over the group before it") }
+        next = end + 1
+        let top = first + end - start
+        if top >= order { fail build_failure("the cmap maps ${u_plus(end)} to glyph $top, past the glyph order") }
+        for code in start..=end { out.push(OtfMapped { code: code.to_u32(), glyph: (first + code - start).to_u32() }) }
+    }
+    out
+}
+
+/// Reads a format-14 character map.
+pub fn OtfCmap.read_sequences(mut c: OtfCmap, data: [u8], span: ams_sweep.TableSpan, order: u64) fails { BuildError } {
+    let what = "a format-14 cmap subtable"
+    otf_fixed(span, 10, what)?
+    let count = ams_sweep.be32(data, span.start + 6)
+    otf_through(span, span.start + 10 + 11 * count, what)?
+    let next: u64 = 0
+    for item in 0..count {
+        let place = span.start + 10 + 11 * item
+        let selector = ams_sweep.be24(data, place)
+        if selector < next { fail build_failure("$what holds selectors not in ascending order") }
+        next = selector + 1
+        let ranges = c.read_defaults(data, span, ams_sweep.be32(data, place + 3))?
+        if ranges.len() > 0 { c.default_selectors.push(OtfSelector { code: selector.to_u32(), items: ranges }) }
+        let offset = ams_sweep.be32(data, place + 7)
+        if offset == 0 { continue }
+        let sequences = c.read_mappings(data, span, offset, selector, ranges, order)?
+        if sequences.len() > 0 { c.selectors.push(OtfSelector { code: selector.to_u32(), items: sequences }) }
+    }
+}
+
+/// A table that an offset of a format-14 character map names.
+priv fn uvs_table(data: [u8], span: ams_sweep.TableSpan, offset: u64, size: u64, what: str) -> ams_sweep.TableSpan fails { BuildError } {
+    let found = ams_sweep.TableSpan { start: span.start + offset, end: span.end }
+    otf_fixed(found, 4, what)?
+    otf_through(found, found.start + 4 + size * ams_sweep.be32(data, found.start), what)?
+    found
+}
+
+priv fn OtfCmap.read_defaults(mut c: OtfCmap, data: [u8], span: ams_sweep.TableSpan, offset: u64) -> OtfRun fails { BuildError } {
+    let from = list_place(c.defaults.len())
+    if offset == 0 { return OtfRun { from, to: from } }
+    let table = uvs_table(data, span, offset, 4, "a default UVS table")?
+    let next: u64 = 0
+    for item in 0..ams_sweep.be32(data, table.start) {
+        let place = table.start + 4 + 4 * item
+        let start = ams_sweep.be24(data, place)
+        let end = start + data[place + 3].to_u64()
+        if end > LAST_CODE_POINT || start < next { fail build_failure("a format-14 cmap subtable holds default ranges past U+10FFFF, overlapping or not in ascending order") }
+        next = end + 1
+        c.defaults.push((start.to_u32(), end.to_u32()))
+    }
+    OtfRun { from, to: list_place(c.defaults.len()) }
+}
+
+priv fn OtfCmap.read_mappings(mut c: OtfCmap, data: [u8], span: ams_sweep.TableSpan, offset: u64, selector: u64, defaults: OtfRun, order: u64) -> OtfRun fails { BuildError } {
+    let table = uvs_table(data, span, offset, 5, "a non-default UVS table")?
+    let from = list_place(c.sequences.len())
+    let next: u64 = 0
+    // Both lists ascend, so the ranges are passed once.
+    let range = defaults.from.to_u64()
+    for item in 0..ams_sweep.be32(data, table.start) {
+        let place = table.start + 4 + 5 * item
+        let base = ams_sweep.be24(data, place)
+        if base < next { fail build_failure("a format-14 cmap subtable holds base characters not in ascending order") }
+        next = base + 1
+        while range < defaults.to.to_u64() && c.defaults[range].1.to_u64() < base { range += 1 }
+        if range < defaults.to.to_u64() && c.defaults[range].0.to_u64() <= base { fail build_failure("a format-14 cmap subtable holds ${u_plus(base)} with selector ${u_plus(selector)} in both its default and its non-default table, where a shaper takes the default one") }
+        let glyph = ams_sweep.be16(data, place + 3)
+        if glyph >= order { fail build_failure("a variation sequence maps to glyph $glyph, past the glyph order") }
+        c.sequences.push(OtfMapped { code: base.to_u32(), glyph: list_place(glyph) })
+    }
+    OtfRun { from, to: list_place(c.sequences.len()) }
+}
+
+/// Each glyph's advance, as `hmtx` gives it with `hhea`'s count of long metrics and `maxp`'s glyph count.
+pub fn otf_advances(font: ams_sweep.FontFile) -> Vec<u16> fails { BuildError } {
+    let data: [u8] = font.data
+    let maxp = table_of(font, "maxp", 6, "its maxp")?.start
+    let version = ams_sweep.be32(data, maxp)
+    if version != 0x5000 {
+        let digits: str = ""
+        digits.push_hex_u64(version, 8)
+        fail build_failure("its maxp is of version 0x${std.text.ascii_upper_str(digits)}, where the font compile writes 0x00005000")
+    }
+    let count = ams_sweep.be16(data, maxp + 4)
+    let hhea = table_of(font, "hhea", 36, "its hhea")?.start
+    let major = ams_sweep.be16(data, hhea)
+    let minor = ams_sweep.be16(data, hhea + 2)
+    if major != 1 || minor != 0 { fail build_failure("its hhea is of version $major.$minor, where the font compile writes 1.0") }
+    let metrics = ams_sweep.be16(data, hhea + 34)
+    if metrics == 0 || metrics > count { fail build_failure("its hhea counts $metrics long metrics for its $count glyphs") }
+    let hmtx = required_table(font, "hmtx")?
+    let size = hmtx.end - hmtx.start
+    if size < 2 * metrics + 2 * count { fail build_failure("its hmtx is $size bytes, short of the metrics of its $count glyphs") }
+    let out: Vec<u16> = Vec.with_capacity(count)
+    for glyph in 0..count { out.push(ams_sweep.be16(data, hmtx.start + 4 * std.num.min(glyph, metrics - 1)).to_u16()) }
+    out
+}
+
+/// `OS/2`'s `usMaxContext`.
+pub fn otf_max_context(font: ams_sweep.FontFile) -> u64 fails { BuildError } {
+    let span = table_of(font, "OS/2", 78, "its OS/2 table")?
+    let version = ams_sweep.be16(font.data, span.start)
+    if version < 2 || version > 5 { fail build_failure("its OS/2 table is of version $version, where the font compile writes 3 or 4") }
+    if span.start + 96 > span.end { fail build_failure("its OS/2 table holds no usMaxContext") }
+    ams_sweep.be16(font.data, span.start + 94)
+}

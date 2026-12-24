@@ -410,6 +410,9 @@ priv fn add_sources(mut doc: JsonDoc, request: CorpusRequest, inputs: CorpusInpu
     let _ = doc.add_value(fonts, 0)
 }
 
+/// How many batches some units make, the last one perhaps short. No sum is taken that a large batch size would carry past a u64.
+priv fn batch_count(units: u64, size: u64) -> u64 { units / size + (if units % size == 0 { 0 } else { 1 }) }
+
 /// Writes a corpus and answers the build's answer. `writer` is none for a build with no snapshot, which has no units.
 pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs, found: CorpusFinds, move writer: Option<UnitWriter>) -> JsonDoc needs { std.sys.Host, Harfbuzz, Posix } fails { SweepError } {
     let classes = diff_classes()
@@ -424,7 +427,9 @@ pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs
     let present: Vec<u64> = []
     for open in [true, false] { for at in 0..shards.len() { if !shards[at].notes.is_empty() && (!classes[at].no_verdict && shards[at].human > 0) == open { present.push(at) } } }
     let human = page_units(mut shards, present, request.batch_size)
-    let batches = (human.len() + request.batch_size - 1) / request.batch_size
+    // A batch size that the manifest cannot hold stops the build before a unit is written.
+    assert request.batch_size <= MOST_COUNT
+    let batches = batch_count(human.len(), request.batch_size)
     let units: u64 = 0
     let rows: u64 = 0
     for at in present {
@@ -489,7 +494,7 @@ pub fn write_corpus(request: CorpusRequest, life: Lifeline, inputs: CorpusInputs
         if written.is_ok() { commit.done() }
         written
     }
-    let _ = written?
+    if written is .Err(error) { fail sweep_failure(error.message) }
     let pruned = prune_shards(request.out, classes, present)?
     let answer = JsonDoc.new()
     let _ = answer.begin_map()

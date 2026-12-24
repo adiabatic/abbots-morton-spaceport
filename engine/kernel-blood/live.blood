@@ -71,7 +71,6 @@ priv fn shapes_of(index: Index, code: u32) -> Vec<Candidate> {
     for at in form.stances_from..form.stances_to {
         let stance = index.forms.stances[at.to_u64()]
         let seen: u32 = 0
-        let base = code.to_u64() | (stance.ordinal.to_u64() << 7) | (NO_EXIT_INDEX.to_u64() << 38)
         let junctions: Vec<u32> = if stance.needs_exit { [] } else { [0] }
         for row in stance.exits_from..stance.exits_to { junctions.push(index.forms.rows[row.to_u64()].height.to_u32()) }
         for unlock in stance.unlocks_from..stance.unlocks_to {
@@ -82,7 +81,7 @@ priv fn shapes_of(index: Index, code: u32) -> Vec<Candidate> {
             if ((seen >> junction) & 1) == 1 { continue }
             let one: u32 = 1
             seen |= one << junction
-            out.push(Candidate { bits: base | (junction.to_u64() << 18) })
+            out.push(Candidate.of(cell_bits(code, stance.ordinal.to_u32(), 0, junction), 0, 0, NO_EXIT_INDEX.to_u64()))
         }
     }
     out
@@ -248,7 +247,7 @@ priv fn Liveness.varies(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token],
 
 /// How a shape answers a follower's left conditions, as an id.
 priv fn Liveness.signature(mut l: Liveness, mut e: Engine, cx: Cx, follower: Token, shape: Candidate) -> u32 fails { SettleError } {
-    let key = (shape.bits & CELL_KEY) | (follower.code().to_u64() << 22)
+    let key = (shape.bits & CELL_KEY) | (follower.code().to_u64() << CELL_BITS)
     if l.signatures.get(key) is .Some(found) { return found }
     let left = shape.as_left()
     let words: Vec<u64> = [shape.junction().to_u64()]

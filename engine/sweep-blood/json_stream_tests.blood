@@ -45,3 +45,17 @@ test "a byte that is not UTF-8 is refused only in a string that is read" {
     assert keys_and_text(b"{\"a\":\"x\xff\",\"text\":\"y\"}".to_vec()) == "a text <y> "
     assert keys_and_text(b"{\"text\":\"xy\xffz\"}".to_vec()) == "invalid unicode code point at line 1 column 12"
 }
+
+/// A text read as a count of at most 32 bits, or the refusal.
+priv fn count_told(text: str) -> str {
+    try {
+        let (r, s) = JsonStream.of_bytes(std.bytes.of_str(text))
+        "${r.read_u32(s)?}"
+    } catch { SweepError { message } => message.clone() }
+}
+
+test "a number that is no count is told as the float serde_json makes of it" {
+    assert count_told("4294967295") == "4294967295"
+    assert count_told("18446744073709610576").contains("floating point `1.8446744073709613e+19`, expected u32")
+    assert count_told("1e999").starts_with("number out of range")
+}

@@ -159,9 +159,22 @@ priv fn build_every_set(derived: Index, features: Vec<Sym>, plan: TablesPlan, st
     let made = enumerate_settled(derived, features, plan.modes, stop) catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
     let enumerated = std.sys.Clock.now()
     let product = std.mem.replace(mut made.product, Product.empty())
-    let folded = fold_alone(derived, EVERY_SET, mut made.options, move product) catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
+    let ends: Vec<u64> = [enumerated]
+    let folded = try {
+        let folding = FoldingAlone.of(derived, move product)?
+        ends.push(std.sys.Clock.now())
+        let chains = folding.chains(derived)?
+        ends.push(std.sys.Clock.now())
+        let done = folding.finish(derived, EVERY_SET, mut made.options, move chains)?
+        ends.push(std.sys.Clock.now())
+        done
+    } catch { SettleError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
     if stop.load(.Relaxed) { fail failed(STOPPED) }
-    if plan.asked.timings { timed.push(timing_line("enumerate[$EVERY_SET]", enumerated - since)) }
+    if plan.asked.timings {
+        timed.push(timing_line("enumerate[$EVERY_SET]", enumerated - since))
+        let steps = ["prefixes", "held", "partition"]
+        for at in 0..steps.len() { timed.push(fold_timing_line("fold.${steps[at]}[$EVERY_SET]", ends[at + 1] - ends[at])) }
+    }
     let filed = write_folded(derived, plan, EVERY_SET, folded, mut timed) catch { RunError { message, .. } => fail failed(spoken(derived, "$EVERY_SET: $message")) }
     if plan.asked.timings { timed.push(timing_line("fold[$EVERY_SET]", std.sys.Clock.now() - enumerated)) }
     TableAnswer { config: EVERY_SET.clone(), filed, timed }
@@ -169,6 +182,8 @@ priv fn build_every_set(derived: Index, features: Vec<Sym>, plan: TablesPlan, st
 
 /// Builds the configurations' tables and, when asked, the table for every set beside them on a thread of its own, which is the last of the answers. A failure of the configurations stops it, and is the one reported.
 pub fn build_all(index: Index, configs: Vec<Configuration>, every_set: bool, plan: TablesPlan, workers: u64) -> Vec<TableAnswer> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { RunError } {
+    if configs.len() > MAX_CONFIGS { fail failed("--configs= names ${configs.len()} configurations, and the kernel can compare the tables of at most $MAX_CONFIGS") }
+    for entry in index.spec.root.runes { if index.resolve(entry.0) == "-" { fail failed("a letter is named -, which a table writes for a slot that its rule does not read") } }
     if !every_set {
         make_outdir(plan.outdir)?
         return build_configs(index, configs, plan, workers)?

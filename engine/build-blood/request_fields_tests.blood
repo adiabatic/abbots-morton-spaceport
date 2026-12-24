@@ -1,0 +1,25 @@
+// Tests of reading a request's text and its fields.
+namespace ams_build
+
+/// The refusal of a request's text, or nothing where it reads.
+priv fn text_refusal(text: str) -> str {
+    let read = try parse_request_json(text, "f/1")
+    if read is .Err(error) { error.message.clone() } else { "" }
+}
+
+test "a key that one object holds twice is refused by its name and place" {
+    assert text_refusal("{\"a\":[1],\n \"b\":{\"c\":1,\"c\":2}}") == "not an f/1 request: an object holds \"c\" twice at line 2 column 15"
+    assert text_refusal("[{\"c\":1},{\"c\":1,\"d\":{\"c\":2}}]").is_empty()
+}
+
+test "a number keeps its digits, and its exponent an `e` and a sign" {
+    let doc = parse_request_json("[-0,0.10,1E2,1.5e-7,2e+3,1e999,-0.0]", "f/1")?
+    let texts: Vec<str> = []
+    for at in 0..doc.len(doc.root) { texts.push(doc.text(doc.item(doc.root, at)).to_owned()) }
+    assert texts == ["0", "0.10", "1e+2", "1.5e-7", "2e+3", "1e+999", "-0.0"]
+}
+
+test "a plain integer has only digits and fits 64 bits" {
+    for text in ["0", "-1", "9223372036854775808", "18446744073709551615", "-9223372036854775808"] { assert is_plain_integer(text) }
+    for text in ["1.0", "1e+2", "18446744073709551616", "-9223372036854775809"] { assert !is_plain_integer(text) }
+}

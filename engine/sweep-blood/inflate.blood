@@ -1,6 +1,8 @@
 // The deflate decoder (RFC 1951) the gzip readers share. It takes its input in pieces and writes into a buffer that its caller empties, and it stops where a piece or the room runs out and goes on from there.
 //
 // What it refuses, and when it calls a stream cut short rather than wrong, is miniz_oxide's reading of the format: an over-subscribed code is wrong, an incomplete one too unless its longest code has one bit, and a fault counts as soon as the bits that show it are there, though the symbol they are part of is cut short.
+//
+// What it accepts follows `miniz_oxide`, whose license is LICENSE-miniz_oxide beside this file.
 namespace ams_sweep
 
 /// Why a decoder stopped.

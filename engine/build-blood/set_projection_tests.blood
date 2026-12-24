@@ -1,0 +1,210 @@
+// The tests of the check that holds a derived spec to the one it was derived from, over `fixtures/check-sets/altered.json`.
+//
+// Each entry there is a list of cases, and each case two of the specs beside it, the edits that alter each, and what the check says: `ok`, and the line of a pass or the message of a refusal. An edit is a path with the value it puts there, or a path alone, which takes the member out; one put back goes last. The specs are of ·It, ·May, ·No, ·Owe, ·Oy, ·Tea and ·Tea+Oy. `derived.json` was written by the prototype of the design and not by the kernel, so it is a second author's reading of the same definition.
+namespace ams_build
+
+priv const SETS_FIXTURES: str = "fixtures/check-sets"
+
+/// A value put at a path of a JSON document, or the member there taken out. A place past a list's end adds to it.
+priv struct JsonEdit {
+    path: Vec<str>,
+    value: Option<str>,
+}
+
+priv fn push_edited(doc: ams_kernel.Json, node: u32, edits: [JsonEdit], depth: u64, mut out: str) {
+    let whole: Option<str> = .None
+    for edit in edits { if edit.path.len() == depth { whole = edit.value.clone() } }
+    if whole is .Some(text) {
+        out.push(text)
+        return
+    }
+    let is_object = doc.kind(node) == .Object
+    if edits.is_empty() || (!is_object && doc.kind(node) != .Array) {
+        out.push(ams_sweep.json_value_text(doc, node))
+        return
+    }
+    out.push(if is_object { "{" } else { "[" })
+    let first = true
+    let added: Vec<str> = []
+    for edit in edits { if edit.path.len() == depth + 1 && edit.value.is_none() { added.push(edit.path[depth].clone()) } }
+    let gone = added.len()
+    for at in 0..doc.len(node) {
+        let key = if is_object { doc.key(node, at).to_owned() } else { "$at" }
+        if added[..gone].to_vec().contains(key) { continue }
+        let under: Vec<JsonEdit> = []
+        for edit in edits { if edit.path[depth] == key { under.push(JsonEdit { path: edit.path.clone(), value: edit.value.clone() }) } }
+        if !first { out.push(",") }
+        first = false
+        if is_object { out.push("${ams_kernel.debug_str(key)}:") }
+        push_edited(doc, if is_object { doc.value(node, at) } else { doc.item(node, at) }, under, depth + 1, mut out)
+        added.push(key)
+    }
+    for edit in edits {
+        if edit.path.len() != depth + 1 || edit.value.is_none() { continue }
+        if added[gone..].to_vec().contains(edit.path[depth]) { continue }
+        if !first { out.push(",") }
+        first = false
+        if is_object { out.push("${ams_kernel.debug_str(edit.path[depth])}:") }
+        out.push(edit.value ?? "")
+    }
+    out.push(if is_object { "}" } else { "]" })
+}
+
+/// The document's text with the edits made.
+priv fn edited_json(doc: ams_kernel.Json, edits: [JsonEdit]) -> str {
+    let out = ""
+    push_edited(doc, doc.root, edits, 0, mut out)
+    out
+}
+
+priv fn listed_edits(doc: ams_kernel.Json, node: u32) -> Vec<JsonEdit> {
+    let out: Vec<JsonEdit> = []
+    for at in 0..doc.len(node) {
+        let edit = doc.item(node, at)
+        let path: Vec<str> = []
+        for step in 0..doc.len(doc.item(edit, 0)) { path.push(doc.text(doc.item(doc.item(edit, 0), step)).to_owned()) }
+        let value: Option<str> = .None
+        if doc.len(edit) > 1 { value = .Some(ams_sweep.json_value_text(doc, doc.item(edit, 1))) }
+        out.push(JsonEdit { path, value })
+    }
+    out
+}
+
+/// One of a case's two specs, as the check reads it.
+priv fn altered_spec(doc: ams_kernel.Json, case: u32, which: str) -> ams_kernel.Index needs { std.sys.Fs } fails { ams_kernel.IngestError } {
+    let base = read_fixture("../check-sets/${text_at(doc, case, which)}")
+    let text = edited_json(base, listed_edits(doc, at_key(doc, case, "${which}_edits")))
+    ams_kernel.Index.new(ams_kernel.parse_spec(text)?)
+}
+
+/// Holds the check to every case under `name`. A message names no copy by its name in the derived spec.
+priv fn check_altered(name: str) needs { std.sys.Fs } fails { ams_kernel.IngestError } {
+    let doc = read_fixture("../check-sets/altered.json")
+    let cases = at_key(doc, doc.root, name)
+    assert doc.len(cases) > 0
+    for at in 0..doc.len(cases) {
+        let case = doc.item(cases, at)
+        let tried = try check_projection(altered_spec(doc, case, "original")?, altered_spec(doc, case, "derived")?)
+        let (ok, said) = match tried {
+            .Ok(passed) => (true, passed.text()),
+            .Err(error) => (false, error.message.clone()),
+        }
+        assert said == text_at(doc, case, "said")
+        assert ok == (doc.kind(at_key(doc, case, "ok")) == .True)
+        assert !said.contains("@")
+    }
+}
+
+test "a changed drawing or anchor on one copy is named by field" { provide { std.sys.Host } { check_altered("a changed drawing or anchor on one copy is named by field")? } }
+
+test "a class of one letter ranks with the letter" { provide { std.sys.Host } { check_altered("a class of one letter ranks with the letter")? } }
+
+test "a copy has a code point of its own" { provide { std.sys.Host } { check_altered("a copy has a code point of its own")? } }
+
+test "a copy is named as itself and listed as a family" { provide { std.sys.Host } { check_altered("a copy is named as itself and listed as a family")? } }
+
+test "a dropped unlock is named with the sets that miss it" { provide { std.sys.Host } { check_altered("a dropped unlock is named with the sets that miss it")? } }
+
+test "a feature the rune file does not have is a fault" { provide { std.sys.Host } { check_altered("a feature the rune file does not have is a fault")? } }
+
+test "a gated prefer about the exit passes" { provide { std.sys.Host } { check_altered("a gated prefer about the exit passes")? } }
+
+test "a gated prefer is refused for some fields that change nothing" { provide { std.sys.Host } { check_altered("a gated prefer is refused for some fields that change nothing")? } }
+
+test "a gated prefer keeps its gate and names the copies with its set on" { provide { std.sys.Host } { check_altered("a gated prefer keeps its gate and names the copies with its set on")? } }
+
+test "a gated prefer needs a stance that stands unjoined" { provide { std.sys.Host } { check_altered("a gated prefer needs a stance that stands unjoined")? } }
+
+test "a gated prefer that asks about more than the exit applies with its set off" { provide { std.sys.Host } { check_altered("a gated prefer that asks about more than the exit applies with its set off")? } }
+
+test "a gated record is confined by its right slot" { provide { std.sys.Host } { check_altered("a gated record is confined by its right slot")? } }
+
+test "a gated resolve names the copies with its set on" { provide { std.sys.Host } { check_altered("a gated resolve names the copies with its set on")? } }
+
+test "a letter named in part is found wherever a name stands" { provide { std.sys.Host } { check_altered("a letter named in part is found wherever a name stands")? } }
+
+test "a letter's own gated prefer is not kept on the copy without its set" { provide { std.sys.Host } { check_altered("a letters own gated prefer is not kept on the copy without its set")? } }
+
+test "a letter's own gated record names every copy or those with its set on" { provide { std.sys.Host } { check_altered("a letters own gated record names every copy or those with its set on")? } }
+
+test "a letter's own group names every copy" { provide { std.sys.Host } { check_altered("a letters own group names every copy")? } }
+
+test "a letter's own record keeps its gate" { provide { std.sys.Host } { check_altered("a letters own record keeps its gate")? } }
+
+test "a missing copy is named by its sets" { provide { std.sys.Host } { check_altered("a missing copy is named by its sets")? } }
+
+test "a moved record, a class member and the registry are compared" { provide { std.sys.Host } { check_altered("a moved record a class member and the registry are compared")? } }
+
+test "a narrowed left slot is a fault" { provide { std.sys.Host } { check_altered("a narrowed left slot is a fault")? } }
+
+test "a record at the start of a word names the copies with its set on" { provide { std.sys.Host } { check_altered("a record at the start of a word names the copies with its set on")? } }
+
+test "a record narrowed too far is missing where it should apply" { provide { std.sys.Host } { check_altered("a record narrowed too far is missing where it should apply")? } }
+
+test "a record no set turns on names every copy" { provide { std.sys.Host } { check_altered("a record no set turns on names every copy")? } }
+
+test "a record not narrowed applies with its set off" { provide { std.sys.Host } { check_altered("a record not narrowed applies with its set off")? } }
+
+test "a record that is off is not ranked" { provide { std.sys.Host } { check_altered("a record that is off is not ranked")? } }
+
+test "a right condition that leaves out a copy is named by field" { provide { std.sys.Host } { check_altered("a right condition that leaves out a copy is named by field")? } }
+
+test "a self resolve names every copy" { provide { std.sys.Host } { check_altered("a self resolve names every copy")? } }
+
+test "a spec without sets is checked against itself" { provide { std.sys.Host } { check_altered("a spec without sets is checked against itself")? } }
+
+test "a then under a gated record names every copy" { provide { std.sys.Host } { check_altered("a then under a gated record names every copy")? } }
+
+test "a wrong field of a gated record is its only fault" { provide { std.sys.Host } { check_altered("a wrong field of a gated record is its only fault")? } }
+
+test "adjustments that can apply together are ranked" { provide { std.sys.Host } { check_altered("adjustments that can apply together are ranked")? } }
+
+test "alike records of two sets are narrowed by either" { provide { std.sys.Host } { check_altered("alike records of two sets are narrowed by either")? } }
+
+test "an except of the copies with the set off is exact" { provide { std.sys.Host } { check_altered("an except of the copies with the set off is exact")? } }
+
+test "an extra copy is named by its sets" { provide { std.sys.Host } { check_altered("an extra copy is named by its sets")? } }
+
+test "an unlock kept on the copy without its set is a fault" { provide { std.sys.Host } { check_altered("an unlock kept on the copy without its set is a fault")? } }
+
+test "an unlock that asks for another letter's set is refused" { provide { std.sys.Host } { check_altered("an unlock that asks for another letters set is refused")? } }
+
+test "letters and stances come in the rune files' order" { provide { std.sys.Host } { check_altered("letters and stances come in the rune files order")? } }
+
+test "prefers that can apply together are ranked" { provide { std.sys.Host } { check_altered("prefers that can apply together are ranked")? } }
+
+test "records rank as in the rune files" { provide { std.sys.Host } { check_altered("records rank as in the rune files")? } }
+
+test "the prototype's derived spec gives back the original" { provide { std.sys.Host } { check_altered("the prototypes derived spec gives back the original")? } }
+
+test "two adjustments of one side meet in the stance that either leaves open" {
+    let pool = ValuePool.new()
+    let keys: Vec<(ams_kernel.Sym, u32)> = []
+    for name in ["entry", "exit", "stance"] {
+        let symbol = pool.texts.intern(name)
+        keys.push((symbol, VALUE_NULL))
+    }
+    let empty = pool.map(keys)
+    let texts: Vec<u32> = []
+    for name in ["mono", "hook", "baseline", "x-height"] {
+        let symbol = pool.texts.intern(name)
+        texts.push(pool.of_symbol(symbol))
+    }
+    let bare = pool.with(empty, "exit", texts[2])
+    let first = pool.with(bare, "stance", texts[0])
+    let second = pool.with(bare, "stance", texts[1])
+    let higher = pool.with(first, "exit", texts[3])
+    let entered = pool.with(first, "entry", texts[2])
+    for (ours, theirs, meet) in [(first, second, false), (first, higher, false), (first, entered, false), (bare, higher, false)] { assert one_side(pool, ours, theirs) == meet && one_side(pool, theirs, ours) == meet }
+    assert one_side(pool, first, first) && one_side(pool, bare, bare) && one_side(pool, first, bare) && one_side(pool, bare, first)
+}
+
+test "subsets are described by the sets that decide them" {
+    let sets: Vec<str> = ["ss03", "ss04", "ss05"]
+    // A subset has a bit for each set, the first one's lowest.
+    assert subset_words([0, 1, 2, 3, 4, 5, 6, 7], sets) == "whatever sets are on"
+    assert subset_words([1, 3], sets) == "with ss03 on and ss05 off"
+    assert subset_words([0, 3], sets) == "with no set and ss03+ss04 on"
+    assert subset_words([0, 1, 2, 3, 4], sets) == "with no set, ss03, ss04, ss03+ss04 and ss05 on"
+    assert subset_words([0, 1, 2, 3, 4, 5], sets) == "with no set, ss03, ss04, ss03+ss04 and 2 other combinations on"
+}

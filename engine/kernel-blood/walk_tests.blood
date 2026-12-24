@@ -67,7 +67,7 @@ test "a label two settled records share is refused" {
     walked(mut w, index, [pea, pea], mut formed)
     let settled = w.settled(w.stream[0])
     assert (try w.intern(index, settled)).is_ok()
-    settled.head += 1 << 26
+    settled.head += settled_head(0, 0, 1)
     let .Some(error) = (try w.intern(index, settled)).err() else { assert false }
     assert error.message.starts_with("two settled records share the label qsPea.half")
 }

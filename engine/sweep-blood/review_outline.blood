@@ -106,6 +106,7 @@ pub fn read_outlines(f: FontFile, names: [str]) -> FontOutlines fails { SweepErr
 
 /// Draws one glyph into `drawing` after its check. Every point it leaves there is whole.
 priv fn draw_reviewed(f: FontFile, font: CffOutlines, glyph: u64, mut check: CharstringCheck, mut reader: CharstringReader, mut drawing: GlyphDrawing) fails { SweepError } {
+    if !f.is_in_first_font(font, glyph) { fail sweep_failure("it lies in another font of a CID-keyed CFF table, which the review corpus does not read") }
     let .Some(code) = font.charstrings.object(f.data, glyph) else { fail sweep_failure("the font has no charstring for it") }
     check.stack.clear()
     check.stems = 0

@@ -66,6 +66,17 @@ test "a row open at its first lookahead keeps every rule of its input and left" 
     }
 }
 
+test "a disagreement reads a copy as the raw label whose last rename gives it" {
+    provide { std.sys.Host } {
+        let table: [[str; 5]; 1] = [["qsTea", "qsMay", "-", "-", "qsPea.whole"]]
+        let order: [[str; 5]; 2] = [["qsTea", "qsMay.x", "-", "-", "qsPea.other"], CATCH_ALL]
+        let row = ["qsPea\t#EDGE\tqsTea\t#NA\t#NA\t#NA\tqsPea.whole"]
+        assert walk_rows(table, order, "rename\tqsMay\tqsMay.x\n", row).contains("by its table's rule 0")
+        assert walk_rows(table, order, "rename\tqsMay\tqsMay.x\nrename\tqsMay\tqsMay.y\n", row).contains("by no rule of its own table")
+        assert walk_rows(table, order, "rename\tqsMay\tqsMay.y\nrename\tqsMay\tqsMay.x\n", row).contains("by its table's rule 0")
+    }
+}
+
 test "a continuation is a label the stream carries after a letter" {
     provide { std.sys.Host } {
         let copy = [["-", "-", "qsTea.ss03", "-", "qsPea.other"], CATCH_ALL]

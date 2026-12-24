@@ -137,9 +137,9 @@ priv struct Log {
 /// What a row's flags say of its left at a base: zero for the record the base was made with, and otherwise the place plus one of its own, two bits up.
 priv fn Log.left_mark(mut log: Log, group: u32, left_settled: u16) -> u16 {
     if log.groups[group.to_u64()].left_settled == left_settled { return 0 }
-    for at in 0..log.other_lefts.len() { if log.other_lefts[at] == left_settled { return ((at + 1) << 2).to_u16() } }
+    for at in 0..log.other_lefts.len() { if log.other_lefts[at] == left_settled { return two_bytes((at.to_u32() + 1) << 2) } }
     log.other_lefts.push(left_settled)
-    (log.other_lefts.len() << 2).to_u16()
+    two_bytes(log.other_lefts.len().to_u32() << 2)
 }
 
 /// The left a row's flags mark.
@@ -425,7 +425,7 @@ priv fn settle_item(
     let locked = item.number == ZWNJ.bits
     let input_label = if locked { log.locked_labels[rune.code().to_u64()] } else { log.token_labels[rune.code().to_u64()] }
     let left_label = log.left_label(e, index, item.number)
-    let left_settled: u16 = if item.number < LETTER_LEFTS { 0 } else { (item.number - LETTER_LEFTS).to_u16() }
+    let left_settled: u16 = if item.number < LETTER_LEFTS { 0 } else { two_bytes(item.number - LETTER_LEFTS) }
     let chain = rune.code() * 2 + (if locked { 1 } else { 0 })
     let label1 = log.token_labels[right1.code().to_u64()]
     let under1 = reached & stands[right1.code().to_u64()]
@@ -489,7 +489,7 @@ priv fn settle_item(
                                     log.pending.push(Pending {
                                         admitted, group: held.group, next: log.groups[held.group.to_u64()].pending, slot, left: item.number, rune: rune.code().to_u8(),
                                         right1: right1.code().to_u8(), right2: right2.code().to_u8(), boundary, third: traced.code().to_u8(), fourth: if dead { 0 } else { group + 1 },
-                                        settled: settled.to_u16(), notes: trace.notes().to_u16(), flags: flags_of(trace) | log.left_mark(held.group, left_settled),
+                                        settled: two_bytes(settled), notes: two_bytes(trace.notes()), flags: flags_of(trace) | log.left_mark(held.group, left_settled),
                                     })
                                     log.groups[held.group.to_u64()].pending = log.pending.len().to_u32()
                                 },
@@ -548,7 +548,7 @@ priv fn settle_item(
                     match tried {
                         .Ok(trace) => {
                             settled = e.collapsed(index, trace.settled())
-                            log.append(mut held, Row { right2: label2, right3: label3, right4: label4, settled: settled.to_u16(), notes: trace.notes().to_u16(), flags: flags_of(trace) | log.left_mark(held.group, left_settled) })
+                            log.append(mut held, Row { right2: label2, right3: label3, right4: label4, settled: two_bytes(settled), notes: two_bytes(trace.notes()), flags: flags_of(trace) | log.left_mark(held.group, left_settled) })
                             stay = .Some(held)
                         },
                         .Err(error) => {

@@ -430,7 +430,7 @@ pub fn ReviewBook.kern_units(mut b: ReviewBook, moves: [KernMove], inventory: Op
         if witnessed && moved.new_row != NO_WITNESS && inventory is .Some(held) {
             let witness = held.pairs[moved.new_row].2
             if witness != NO_WITNESS {
-                text = held.texts[witness].text
+                text = if held.texts[witness].text == 0 { EMPTY_TEXT } else { held.texts[witness].text }
                 found_by = "the kerning inventory's witness of the pair"
                 shown = true
             }

@@ -1,0 +1,86 @@
+// The tests of the table gates' request and of the shipped order the walks read.
+namespace ams_build
+
+/// A request that reads, over the configurations `default` and `ss03`.
+pub const GATES_REQUEST: str = "{\"format\":\"ams-table-gates-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/k/build\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"every_set\":true,\"inputs\":\"stamp\",\"structure\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"runes\":{\"qsPea\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"qsIt\":\"2222222222222222222222222222222222222222222222222222222222222222\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":2,\"witnesses\":3,\"walks\":1},\"modes\":[\"--candidacy-prospect\"],\"seconds\":{\"replay\":60,\"witnesses\":61,\"walk\":62.5,\"relink\":10,\"grace\":5}}"
+
+priv fn gates_request_refusal(text: str) -> str {
+    let tried = try parse_gates_request(std.bytes.of_str(text))
+    match tried {
+        .Ok(_) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a request of the gates holds every field as it was written" {
+    let request = parse_gates_request(std.bytes.of_str(GATES_REQUEST))?
+    assert request.kernel == "/k/kernel" && request.relink_lock == "/k/lock" && request.spec == "/k/spec.json" && request.directory == "/k/build"
+    assert request.configs == ["default", "ss03"] && request.tables == ["default", "ss03", "every-set"] && request.every_set()
+    assert request.inputs == "stamp" && request.structure == std.text.repeat("5", 64) && request.max_length == 2 && request.shipped == .None && request.modes == ["--candidacy-prospect"]
+    assert request.runes.len() == 2 && request.runes[0].name == "qsPea" && request.runes[1].value == std.text.repeat("2", 64)
+    assert request.threads.replay == 2 && request.threads.witnesses == 3 && request.threads.walks == 1
+    let limits = request.seconds.limits(request.seconds.walk)
+    assert limits.kernel == 62_500_000_000 && limits.relink == 10_000_000_000 && limits.grace == 5_000_000_000
+    let plain = parse_gates_request(std.bytes.of_str(GATES_REQUEST.replace("\"every_set\":true,", "").replace("\"shipped\":null", "\"shipped\":\"/k/order\"")))?
+    assert !plain.every_set() && plain.tables == ["default", "ss03"] && plain.shipped == .Some("/k/order")
+}
+
+test "a request of the gates that is not whole is refused by the field" {
+    for (from, to, said) in [
+        ("gates-request/1", "gates-request/2", "not an ams-table-gates-request/1 request"),
+        ("\"inputs\":\"stamp\",", "", "has no inputs"),
+        ("22\"}", "2\"}", "runes.qsIt is \"2222"),
+        ("\"inputs\":", "\"more\":1,\"inputs\":", "holds \"more\", which it has no field for"),
+        ("\"inputs\":", "\"modes\":[],\"inputs\":", "not an ams-table-gates-request/1 request: an object holds \"modes\" twice"),
+        ("\"every_set\":true", "\"every_set\":1", "every_set is not true or false"),
+        ("\"walks\":1", "\"walks\":0", "threads.walks is 0, not an integer from 1 to 1024"),
+        ("\"walks\":1", "\"walks\":1,\"more\":1", "threads holds \"more\", which it has no field for"),
+        ("\"grace\":5", "\"grace\":0", "seconds.grace is 0"),
+        ("\"max_length\":2", "\"max_length\":0", "max_length is 0, not an integer from 1 to 16"),
+        ("--candidacy-prospect", "--threads=3", "which is no mode flag"),
+        ("\"configs\":[\"default\",\"ss03\"],\"set", "\"configs\":[\"default\"],\"set", "a narrowed replay (default) cannot record"),
+        ("\"shipped\":null", "\"shipped\":\"\"", "shipped is not a string that holds something"),
+        ("\"configs\":[\"default\",\"ss03\"],\"set", "\"configs\":[\"default\",\"ss04\"],\"set", "a narrowed replay (default, ss04) cannot record"),
+        ("\"grace\":5", "\"grace\":5,\"more\":1", "seconds holds \"more\", which it has no field for"),
+    ] {
+        let refused = gates_request_refusal(GATES_REQUEST.replace(from, to))
+        assert refused.contains(said)
+    }
+}
+
+priv fn shipped_refusal(text: str) -> str {
+    let tried = try parse_shipped(std.bytes.of_str(text))
+    match tried {
+        .Ok(_) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "a shipped order is cut where its first line counts" {
+    let shipped = parse_shipped(std.bytes.of_str("{\"format\":\"ams-shipped-order/1\",\"order\":5,\"contexts\":[[\"ss03\",0],[\"default\",3]]}\n·\na\nxyz"))?
+    assert shipped.order == "·\na\n"
+    assert shipped.contexts.len() == 2 && shipped.contexts[0].name == "ss03" && shipped.contexts[0].value == "" && shipped.contexts[1].value == "xyz"
+}
+
+test "a shipped order whose bytes are not the ones it counts is refused" {
+    let line = "{\"format\":\"ams-shipped-order/1\",\"order\":3,\"contexts\":[[\"default\",2]]}"
+    assert shipped_refusal("$line\nab\ncd") == ""
+    for (text, said) in [
+        (line.clone(), "the shipped order has no first line"),
+        ("x\nab\ncd", "the shipped order's first line is not JSON"),
+        ("${line.replace("order/1", "order/2")}\nab\ncd", "the shipped order opens with no ams-shipped-order/1 line"),
+        ("$line\nab\ncde", "holds 1 bytes past the texts its first line counts"),
+        ("$line\nab\nc", "the shipped order ends short: default's context is 2 bytes"),
+        ("$line\nab", "the shipped order ends short: the order is 3 bytes"),
+        ("${line.replace("[\"default\",2]", "[\"default\",1],[\"default\",1]")}\nab\ncd", "holds default's context twice"),
+        ("${line.replace("[\"default\",2]", "[\"default\",-2]")}\nab\ncd", "the shipped order counts"),
+        ("${line.replace("[\"default\",2]", "[\"default\"]")}\nab\ncd", "the shipped order lists a context as"),
+        ("${line.replace("\"order\":3", "\"order\":1")}\n·\ncd", "the order is not UTF-8"),
+        ("${line.replace("\"order\":3", "\"order\":3,\"more\":1")}\nab\ncd", "holds \"more\", which it has no field for"),
+        ("${line.replace("[[\"default\",2]]", "2")}\nab\ncd", "the shipped order's contexts are not a list"),
+        ("${line.replace("[\"default\",2]", "[7,2]")}\nab\ncd", "the shipped order lists a context as"),
+        ("${line.replace("[\"default\",2]", "7")}\nab\ncd", "the shipped order lists a context as"),
+    ] {
+        assert shipped_refusal(text).contains(said)
+    }
+}

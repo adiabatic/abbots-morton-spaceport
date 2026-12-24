@@ -1,0 +1,232 @@
+// The tables beside a compiled font's layout and outlines, as read-back checks them: the number fields of `head`, `hhea`, `OS/2` and `post`, the name records, `gasp`, the cmap's encoding records and `hmtx`'s side bearings.
+//
+// A field goes by the name the OpenType specification gives it. A 16.16 number is its 32 bits, a field of flags all its 16, and `hhea`'s four reserved words are one number. A table the font lacks is left to the check that expects it; one that is there and does not read is refused.
+namespace ams_build
+
+/// Where the value of a number field lies in its table and how it is written.
+@derive(Copy, Eq)
+priv enum FieldForm {
+    U16,
+    I16,
+    U32,
+    I32,
+    I64,
+}
+
+/// A number field: its table, its name, its place in the table, its form, and the least version of the table that holds it.
+priv struct FieldPlace {
+    table: str,
+    name: str,
+    at: u64,
+    form: FieldForm,
+    since: u64,
+}
+
+priv const FIELD_PLACES: [FieldPlace; 46] = [
+    FieldPlace { table: "head", name: "majorVersion", at: 0, form: .U16, since: 0 },
+    FieldPlace { table: "head", name: "minorVersion", at: 2, form: .U16, since: 0 },
+    FieldPlace { table: "head", name: "fontRevision", at: 4, form: .I32, since: 0 },
+    FieldPlace { table: "head", name: "magicNumber", at: 12, form: .U32, since: 0 },
+    FieldPlace { table: "head", name: "flags", at: 16, form: .U16, since: 0 },
+    FieldPlace { table: "head", name: "unitsPerEm", at: 18, form: .U16, since: 0 },
+    FieldPlace { table: "head", name: "xMin", at: 36, form: .I16, since: 0 },
+    FieldPlace { table: "head", name: "yMin", at: 38, form: .I16, since: 0 },
+    FieldPlace { table: "head", name: "xMax", at: 40, form: .I16, since: 0 },
+    FieldPlace { table: "head", name: "yMax", at: 42, form: .I16, since: 0 },
+    FieldPlace { table: "head", name: "macStyle", at: 44, form: .U16, since: 0 },
+    FieldPlace { table: "hhea", name: "ascender", at: 4, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "descender", at: 6, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "lineGap", at: 8, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "advanceWidthMax", at: 10, form: .U16, since: 0 },
+    FieldPlace { table: "hhea", name: "minLeftSideBearing", at: 12, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "minRightSideBearing", at: 14, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "xMaxExtent", at: 16, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "caretSlopeRise", at: 18, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "caretSlopeRun", at: 20, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "caretOffset", at: 22, form: .I16, since: 0 },
+    FieldPlace { table: "hhea", name: "reserved", at: 24, form: .I64, since: 0 },
+    FieldPlace { table: "hhea", name: "metricDataFormat", at: 32, form: .I16, since: 0 },
+    FieldPlace { table: "OS/2", name: "version", at: 0, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "xAvgCharWidth", at: 2, form: .I16, since: 0 },
+    FieldPlace { table: "OS/2", name: "usWeightClass", at: 4, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "usWidthClass", at: 6, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "fsType", at: 8, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "fsSelection", at: 62, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "usFirstCharIndex", at: 64, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "usLastCharIndex", at: 66, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "sTypoAscender", at: 68, form: .I16, since: 0 },
+    FieldPlace { table: "OS/2", name: "sTypoDescender", at: 70, form: .I16, since: 0 },
+    FieldPlace { table: "OS/2", name: "sTypoLineGap", at: 72, form: .I16, since: 0 },
+    FieldPlace { table: "OS/2", name: "usWinAscent", at: 74, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "usWinDescent", at: 76, form: .U16, since: 0 },
+    FieldPlace { table: "OS/2", name: "sxHeight", at: 86, form: .I16, since: 2 },
+    FieldPlace { table: "OS/2", name: "sCapHeight", at: 88, form: .I16, since: 2 },
+    FieldPlace { table: "OS/2", name: "usDefaultChar", at: 90, form: .U16, since: 2 },
+    FieldPlace { table: "OS/2", name: "usBreakChar", at: 92, form: .U16, since: 2 },
+    FieldPlace { table: "OS/2", name: "usMaxContext", at: 94, form: .U16, since: 2 },
+    FieldPlace { table: "post", name: "version", at: 0, form: .U32, since: 0 },
+    FieldPlace { table: "post", name: "italicAngle", at: 4, form: .I32, since: 0 },
+    FieldPlace { table: "post", name: "underlinePosition", at: 8, form: .I16, since: 0 },
+    FieldPlace { table: "post", name: "underlineThickness", at: 10, form: .I16, since: 0 },
+    FieldPlace { table: "post", name: "isFixedPitch", at: 12, form: .U32, since: 0 },
+]
+
+/// The tables whose fields are read, with the bytes each must have.
+priv const FIELD_TABLES: [(str, u64); 4] = [("head", 54), ("hhea", 36), ("OS/2", 78), ("post", 32)]
+
+/// The value of a number field.
+pub struct OtfField {
+    pub table: str,
+    pub name: str,
+    pub value: i64,
+}
+
+/// One name record and its text.
+pub struct OtfName {
+    pub platform: u64,
+    pub encoding: u64,
+    pub language: u64,
+    pub id: u64,
+    pub text: str,
+}
+
+/// One encoding record of the cmap, with its subtable's format. A platform past 4 reads as 5.
+@derive(Copy, Eq)
+pub struct OtfEncoding {
+    pub platform: u64,
+    pub encoding: u64,
+    pub format: u64,
+}
+
+pub struct OtfTables {
+    /// The tags of [`COMPILED_TABLES`] the font holds, in that order.
+    pub held: Vec<str>,
+    pub fields: Vec<OtfField>,
+    /// The name records in the table's order, None when the font holds no `name`.
+    pub names: Option<Vec<OtfName>>,
+    pub gasp: Option<Vec<u8>>,
+    pub encodings: Vec<OtfEncoding>,
+    /// Each glyph's left side bearing.
+    pub bearings: Vec<i16>,
+}
+
+priv fn unread_table(what: str, why: str) -> BuildError { otf_unread("its $what table", why) }
+
+priv fn field_value(data: [u8], at: u64, form: FieldForm) -> i64 {
+    match form {
+        .U16 => ams_sweep.be16(data, at).to_i64(),
+        .I16 => ams_sweep.be16_signed(data, at),
+        .U32 => ams_sweep.be32(data, at).to_i64(),
+        .I32 => std.bytes.load_i32_be(data, at).to_i64(),
+        .I64 => ((ams_sweep.be32(data, at) << 32) | ams_sweep.be32(data, at + 4)).cast_signed(),
+    }
+}
+
+/// Reads the tables of a font of `glyphs` glyphs whose cmap and metrics have been read.
+pub fn OtfTables.read(font: ams_sweep.FontFile, glyphs: u64) -> OtfTables fails { BuildError } {
+    let data: [u8] = font.data
+    let out = OtfTables { held: [], fields: [], names: .None, gasp: .None, encodings: [], bearings: [] }
+    for tag in COMPILED_TABLES { if font.find_table(tag).is_some() { out.held.push(tag.clone()) } }
+    if font.find_table("gasp") is .Some(span) { out.gasp = .Some(data[span.start..span.end].to_vec()) }
+    let metrics: u64 = 0
+    for (tag, size) in FIELD_TABLES {
+        let .Some(span) = font.find_table(tag) else { continue }
+        if span.start + size > span.end { fail unread_table(tag, "An offset was out of bounds") }
+        let version = ams_sweep.be16(data, span.start)
+        for place in FIELD_PLACES {
+            if place.table != tag { continue }
+            if place.since > 0 && (version < place.since || span.start + place.at + 2 > span.end) { continue }
+            out.fields.push(OtfField { table: tag.clone(), name: place.name.clone(), value: field_value(data, span.start + place.at, place.form) })
+        }
+        if tag == "hhea" { metrics = ams_sweep.be16(data, span.start + 34) }
+    }
+    if font.find_table("name") is .Some(span) { out.names = .Some(read_names(data, span)?) }
+    if font.find_table("cmap") is .Some(cmap) {
+        for record in font.cmap_records(cmap) {
+            let map = font.cmap_subtable(cmap, record) catch { ams_sweep.FontFault { message } => fail unread_table("cmap", message) }
+            out.encodings.push(OtfEncoding { platform: record.platform, encoding: record.encoding, format: map.format })
+        }
+    }
+    let hmtx = required_table(font, "hmtx")?
+    for glyph in 0..glyphs {
+        let at = hmtx.start + (if glyph < metrics { 4 * glyph + 2 } else { 2 * metrics + 2 * glyph })
+        if at + 2 > hmtx.end { fail build_failure("its hmtx holds no left side bearing for glyph $glyph") }
+        out.bearings.push(std.bytes.load_i16_be(data, at))
+    }
+    out
+}
+
+/// The value of a number field, or None when the font holds no such table or its version no such field.
+pub fn OtfTables.field(t: OtfTables, table: str, name: str) -> Option<i64> {
+    for field in t.fields { if field.table == table && field.name == name { return .Some(field.value) } }
+    .None
+}
+
+priv fn read_names(data: [u8], span: ams_sweep.TableSpan) -> Vec<OtfName> fails { BuildError } {
+    if span.start + 6 > span.end { fail unread_table("name", "An offset was out of bounds") }
+    let count = ams_sweep.be16(data, span.start + 2)
+    if span.start + 6 + 12 * count > span.end { fail build_failure("its name table is short of its records") }
+    // Text storage that starts past the table holds nothing.
+    let storage = std.num.min(span.start + ams_sweep.be16(data, span.start + 4), span.end)
+    let out: Vec<OtfName> = []
+    for item in 0..count {
+        let record = span.start + 6 + 12 * item
+        let platform = ams_sweep.be16(data, record)
+        let encoding = ams_sweep.be16(data, record + 2)
+        let id = ams_sweep.be16(data, record + 6)
+        let roman = platform == 1 && encoding == 0
+        if !roman && platform != 0 && !(platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10)) { fail build_failure("its name table holds name $id for platform $platform in the encoding $encoding, which read-back does not read") }
+        let from = storage + ams_sweep.be16(data, record + 10)
+        let to = from + ams_sweep.be16(data, record + 8)
+        if to > span.end { fail unread_table("name", "An offset was out of bounds") }
+        let held = data[from..to]
+        out.push(OtfName { platform, encoding, language: ams_sweep.be16(data, record + 4), id, text: if roman { mac_roman_text(held) } else { utf16_text(held) } })
+    }
+    out
+}
+
+priv fn mac_roman_text(bytes: [u8]) -> str {
+    let out: str = ""
+    for byte in bytes { out.push_scalar(if byte < 128 { byte.to_u32() } else { MAC_ROMAN[byte.to_u64() - 128].to_u32() }) }
+    out
+}
+
+/// The text of UTF-16 bytes, a surrogate without its other half as U+FFFD. An odd last byte ends the text.
+priv fn utf16_text(bytes: [u8]) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at + 2 <= bytes.len() {
+        let unit = ams_sweep.be16(bytes, at)
+        at += 2
+        if unit < 0xD800 || unit > 0xDFFF {
+            out.push_scalar(unit.to_u32())
+            continue
+        }
+        let low: u64 = if unit < 0xDC00 && at + 2 <= bytes.len() { ams_sweep.be16(bytes, at) } else { 0 }
+        if low < 0xDC00 || low > 0xDFFF {
+            out.push_scalar(0xFFFD)
+            continue
+        }
+        at += 2
+        out.push_scalar((((unit & 0x3FF) << 10) + (low & 0x3FF) + 0x10000).to_u32())
+    }
+    out
+}
+
+/// Whether the font holds one of [`COMPILED_TABLES`].
+pub fn OtfTables.holds(t: OtfTables, tag: str) -> bool {
+    for held in t.held { if held == tag { return true } }
+    false
+}
+
+/// Whether Mac Roman holds every character of a text.
+pub fn is_mac_roman(text: str) -> bool {
+    for character in text.chars() {
+        let point: u32 = character
+        if point < 128 { continue }
+        let known = false
+        for held in MAC_ROMAN { known = known || held.to_u32() == point }
+        if !known { return false }
+    }
+    true
+}

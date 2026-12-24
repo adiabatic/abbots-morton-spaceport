@@ -1,0 +1,34 @@
+# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)
+leading	leading_side	following	following_side	by	record	configs	mixed
+qsPea	qsPea	qsPea	qsPea[full]	0		default,ss10	
+qsPea	qsPea	qsPea	qsPea[half exit=x-height]	0		default	
+qsPea	qsPea	qsPea	qsPea[half exit=y6]	0		default	
+qsPea	qsPea	qsTea	qsTea[full]	0		default	
+qsPea	qsPea	qsTea	qsTea[half]	0		default,ss10	
+qsPea	qsPea	qsIt	qsIt	0		default,ss10	
+qsPea	qsPea	period	period	0		default,ss10	
+qsTea	qsTea[full]	qsPea	qsPea[full]	1	glyph_data/runes/qsTea.yaml:kern[0]	default	
+qsTea	qsTea[full]	qsPea	qsPea[half exit=x-height]	1	glyph_data/runes/qsTea.yaml:kern[0]	default	
+qsTea	qsTea[full]	qsPea	qsPea[half exit=y6]	1	glyph_data/runes/qsTea.yaml:kern[0]	default	
+qsTea	qsTea[full]	qsTea	qsTea[full]	0		default	
+qsTea	qsTea[full]	qsTea	qsTea[half]	0		default	
+qsTea	qsTea[full]	qsIt	qsIt	0		default	
+qsTea	qsTea[full]	period	period	0		default	
+qsTea	qsTea[half]	qsPea	qsPea[full]	0		ss10	
+qsTea	qsTea[half]	qsTea	qsTea[half]	0		ss10	
+qsTea	qsTea[half]	qsIt	qsIt	0		ss10	
+qsTea	qsTea[half]	period	period	0		ss10	
+qsIt	qsIt	qsPea	qsPea[full]	0		default,ss10	
+qsIt	qsIt	qsPea	qsPea[half exit=x-height]	0		default	
+qsIt	qsIt	qsPea	qsPea[half exit=y6]	0		default	
+qsIt	qsIt	qsTea	qsTea[full]	-1	glyph_data/runes/qsIt.yaml:kern[0]	default	
+qsIt	qsIt	qsTea	qsTea[half]	-1	glyph_data/runes/qsIt.yaml:kern[0]	default,ss10	
+qsIt	qsIt	qsIt	qsIt	0		default,ss10	
+qsIt	qsIt	period	period	0		default,ss10	
+period	period	qsPea	qsPea[full]	0		default,ss10	
+period	period	qsPea	qsPea[half exit=x-height]	0		default	
+period	period	qsPea	qsPea[half exit=y6]	0		default	
+period	period	qsTea	qsTea[full]	-1	glyph_data/punctuation.yaml:kern[0]	default	
+period	period	qsTea	qsTea[half]	-1	glyph_data/punctuation.yaml:kern[0]	default,ss10	
+period	period	qsIt	qsIt	-1	glyph_data/punctuation.yaml:kern[0]	default,ss10	
+period	period	period	period	0		default,ss10	

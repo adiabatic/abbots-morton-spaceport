@@ -71,7 +71,7 @@ priv fn walked_features(index: Index, spec: str, token: str) -> Vec<Sym> fails {
 }
 
 /// The settler of a run with no canned answers: a walk for each table but `every-set`, and for each combination of sets that has none.
-priv fn walk_settler(index: Index, c: Collection, spec: str, modes: Modes) -> WalkSettle {
+pub fn walk_settler(index: Index, c: Collection, spec: str, modes: Modes) -> WalkSettle {
     let walks = WalkSettle.new(modes)
     for i in 0..c.request.tables.len() {
         if c.configs[i] == EVERY_SET { continue }

@@ -1,0 +1,110 @@
+namespace ams_build
+
+priv const MANUAL_NO: u32 = 0xE666
+priv const MANUAL_TEA: u32 = 0xE652
+priv const MANUAL_IT: u32 = 0xE670
+
+/// What a page's words read as: each word's code points in hexadecimal joined by `:`, the words joined by a space, or the refusal. In `text`, N, T and I stand for ·No, ·Tea and ·It, and Z for a ZWNJ.
+priv fn words_of(text: str, marks: [u32]) -> str {
+    let page = text.replace("N", "\u{E666}").replace("T", "\u{E652}").replace("I", "\u{E670}").replace("Z", "\u{200C}")
+    let letters: Set<u32> = Set.new()
+    for letter in [MANUAL_NO, MANUAL_TEA, MANUAL_IT] { let _ = letters.insert(letter) }
+    let read = try manual_words([ManualPage { name: "p", bytes: .Some(std.bytes.of_str(page)) }], move letters, marks)
+    match read {
+        .Ok(words) => {
+            let out: Vec<str> = []
+            for at in 0..words.len() {
+                let word = ""
+                for point in words.of(at) {
+                    if !word.is_empty() { word.push(":") }
+                    if point == MANUAL_NO { word.push("N") } else if point == MANUAL_TEA { word.push("T") } else if point == MANUAL_IT { word.push("I") } else { word.push(std.text.fmt_hex_u64_upper(point.to_u64(), 1)) }
+                }
+                out.push(word)
+            }
+            std.text.join(out, " ")
+        },
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "each run of letters is a word with its references decoded and its end ZWNJs dropped" {
+    assert words_of("<p>&#xE666;&#xE652; and ZIZN, ZZ &#59012;T</p>", []) == "T N:T I:200C:N"
+}
+
+test "a word with a letter the alphabet lacks is left out whole" {
+    assert words_of("N N\u{E650}", []) == "N"
+}
+
+/// The quotation marks, the period, the semicolon, the guillemets and the middle dot.
+priv const TYPED_MARKS: [u32; 10] = [0x22, 0x2E, 0x3B, 0xAB, 0xB7, 0xBB, 0x2018, 0x2019, 0x201C, 0x201D]
+
+/// Checks a page on the reading with marks and on the one without. An expectation that starts with `p:` is how the refusal starts.
+priv fn check_readings(text: str, marked: str, plain: str) {
+    let with_marks = words_of(text, TYPED_MARKS)
+    let without = words_of(text, [])
+    assert if marked.starts_with("p:") { with_marks.starts_with(marked) } else { with_marks == marked }
+    assert if plain.starts_with("p:") { without.starts_with(plain) } else { without == plain }
+}
+
+test "a reference is decoded, left as text, or refused, by the reading" {
+    check_readings("<p>N&amp T</p>", "p:1: &amp is no whole character reference: end a named reference with ;, or write &amp; for a literal ampersand", "T N")
+    check_readings("<p>N&quot;T</p>", "N:22:T", "T N")
+    check_readings("<p>&lsquo;NT&rsquo;</p>", "2018:N:T:2019", "N:T")
+    check_readings("<p>N&aMP;T</p>", "p:1: &aMP; names no character of HTML 4.01's", "T N")
+    check_readings("<p>N&apos;T</p>", "p:1: &apos; names no character of HTML 4.01's", "T N")
+    check_readings("<p>N&zwnj;T</p>", "N:200C:T", "T N")
+    check_readings("<p>N&#0000000000000000000058962;</p>", "N:T", "N:T")
+    check_readings("<p>&#XE666;&#X2e;</p>", "N:2E", "N")
+    check_readings("<p>N&#x2E T</p>", "p:1: &#x2E is not a whole numeric character reference (&# and decimal digits, or &#x and hexadecimal digits, then ;): finish it, or write &amp; for a literal ampersand", "T N")
+    check_readings("<p>NT</p>\n&#", "p:2: &# is not a whole", "N:T")
+    check_readings("<p>N&1;T</p> & && &", "3B:T N", "T N")
+    check_readings("<p>a&t NT</p>", "p:1: &t is no whole character reference", "N:T")
+}
+
+test "a numeric reference to no character is refused on both readings" {
+    for digits in ["#xFFFF", "#x10FFFF", "#xFDD0", "#131070", "#0", "#9", "#127", "#128", "#xD800", "#x110000", "#99999999999999999999999"] {
+        let refusal = "p:1: the numeric character reference &$digits; names no character a Manual text holds: a control character, a surrogate, a noncharacter or a value past U+10FFFF"
+        check_readings("N&$digits;T", refusal, refusal)
+    }
+}
+
+test "what a tag or a comment holds is no word's with marks, and is text without" {
+    check_readings("<p title=\"&#xE670;&#xE666;\">T</p>", "T", "T I:N")
+    check_readings("<!-- old &bogus; &#xFFFF; -->\n<p>NT</p>", "N:T", "p:1: the numeric character reference &#xFFFF; names no character")
+    check_readings("<p title=\"a > <script>\">x</p>\n<p>N&quot</p>", "p:2: &quot is no whole character reference", "N")
+    check_readings("<p title = '1 > 0 <style>'>x</p><p>NT</p>\n&#xFFFF;", "p:2: the numeric", "p:2: the numeric")
+    check_readings("<p\n title=\"&bogus;\"\n>N&quot</p>", "p:3: &quot is no whole", "N")
+    check_readings("<!--><script>a&&b</script><p>NT</p>", "N:T", "N:T")
+    check_readings("<!---><script>a&&b</script><p>NT</p>", "N:T", "N:T")
+    check_readings("<p>NT</p><!-- <p>T</p> &quot", "N:T", "T N:T")
+    check_readings("<p>NT</p><p title=\"x &quot", "p:1: &quot is no whole", "N:T")
+    check_readings("<!-- <script> --><p>N&quot</p>", "p:1: &quot is no whole", "N")
+}
+
+test "nothing in a script or a style is decoded or refused" {
+    check_readings("<script type=\"module\">\nif (ready&&done) { go(); }\n</script>\n<p>NT</p>", "N:T", "N:T")
+    check_readings("<sTyLe>a::after{content:\"&x\"}</sTyLe><p>NT</p>".replace("T", "t"), "N", "N")
+    check_readings("<script>x = \"&#xFFFF;&#xE666;\"; 'N&amp;T'</script>", "3B:T N", "T N")
+    check_readings("<script>a=\"</scripted>\"&&b</script><p>NT</p>", "N:T", "N:T")
+    check_readings("<script>a&&b</scRipt ><p>N&quot</p>", "p:1: &quot is no whole", "N")
+    check_readings("<p>NT</p><script>a&&b T </scripted>", "T N:T", "T N:T")
+}
+
+test "a word keeps the marks written against it, and a run of marks alone is no word" {
+    assert words_of("<p title=\"I\">IT. \u{201C}I\u{201D} &ldquo;T&zwnj;I&rdquo;.I x.T ..\u{201C} I.\u{201C}T</p>", [0x2E, 0x201C]) == "2E:T 2E:I 201C:T:200C:I 201C:I I:2E:201C:T I:T:2E"
+}
+
+test "the named references are HTML 4's, in ascending order" {
+    for at in 1..HTML4_REFERENCES.len() { assert HTML4_REFERENCES[at - 1].0 < HTML4_REFERENCES[at].0 }
+    assert html4_character("AElig") == .Some(0xC6) && html4_character("zwnj") == .Some(0x200C)
+    assert html4_character("Dagger") == .Some(0x2021) && html4_character("dagger") == .Some(0x2020)
+    assert html4_character("AMP").is_none() && html4_character("apos").is_none() && html4_character("").is_none()
+}
+
+test "a missing page has no words, and one that is not UTF-8 is refused" {
+    let none = manual_words([ManualPage { name: "p", bytes: .None }], Set.new(), []) catch { BuildError { .. } => { assert false } }
+    assert none.len() == 0
+    let read = try manual_words([ManualPage { name: "p", bytes: .Some([0xFF]) }], Set.new(), [])
+    let .Err(error) = read else { assert false }
+    assert error.message == "p: not UTF-8 text: invalid utf-8 sequence of 1 bytes from index 0"
+}

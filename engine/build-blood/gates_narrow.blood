@@ -1,0 +1,231 @@
+// Which texts a build's string replay walks: the last replay's record ([`read_replay_record`]), the hash of the windows the fold imports across configurations ([`imports_digest`]), how many texts a walk takes and leaves out ([`ReplaySymbols.split`]), which runes a rune's records read ([`rune_closure`]), and the families whose texts are walked ([`replay_families`]). A narrowed walk is sound by induction only: it needs a passing full replay as its base and an unchanged structure stamp and imported windows at every step since, so whatever does not read or agree widens the walk to every text.
+namespace ams_build
+
+/// The form of the replay's record. A record of another form is not read as one.
+pub const REPLAY_FORMAT: str = "ams-replay/1"
+/// The record's key for the combinations of the stylistic sets that the replay covered, each with its counts, or with none when no text was walked. Only the record of a build that makes the table for every combination holds it.
+pub const COMBINATIONS_KEY: str = "combinations"
+
+/// A rune with itself and every rune its records read, however far, sorted.
+pub struct RuneReads {
+    pub rune: str,
+    pub reads: Vec<str>,
+}
+
+/// The SHA-256 of every configuration's imported windows, the configurations in the order of their names: of `json.dumps({config: [[field, …], …]}, separators=(",", ":"))`. `configs` names the tables, in their order.
+pub fn imports_digest(configs: [str], tables: [GateTable]) -> str {
+    let order: Vec<u64> = []
+    for at in 0..configs.len() { order.push(at) }
+    order.sort_by { a, b => configs[a].cmp(configs[b]) }
+    let digest = std.crypto.Sha256.new()
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    for at in order {
+        pen.key(configs[at])
+        pen.begin_list()
+        for fields in tables[at].imports {
+            pen.texts(fields)
+            if pen.out.len() > PIPE_PIECE {
+                digest.update(std.bytes.of_str(pen.out))
+                pen.out.clear()
+            }
+        }
+        pen.end_list()
+    }
+    pen.end_map()
+    digest.update(std.bytes.of_str(pen.out))
+    ams_sweep.hex_of(digest.finish())
+}
+
+/// For each rune, itself, its trailing component and the runes its records name in `against`, followed through theirs. The runes are sorted by name.
+pub fn rune_closure(index: ams_kernel.Index) -> Vec<RuneReads> {
+    let reads: Vec<Vec<u64>> = []
+    let count = index.rune_count()
+    for entry in index.spec.root.runes {
+        let targets: Vec<u64> = []
+        if entry.1.sequence is .Some(parts) && !parts.is_empty() { push_modeled(index, parts[parts.len() - 1], mut targets) }
+        let policy = entry.1.policy
+        for record in policy.refuse { if record.against is .Some(named) { push_modeled(index, named.0, mut targets) } }
+        for record in policy.prefer { if record.against is .Some(named) { push_modeled(index, named.0, mut targets) } }
+        for record in policy.extend { if record.against is .Some(named) { push_modeled(index, named.0, mut targets) } }
+        for record in policy.contract { if record.against is .Some(named) { push_modeled(index, named.0, mut targets) } }
+        for record in policy.resolve { if record.against is .Some(named) { push_modeled(index, named.0, mut targets) } }
+        reads.push(move targets)
+    }
+    let out: Vec<RuneReads> = []
+    for start in 0..count {
+        let seen: Vec<bool> = []
+        for at in 0..count { seen.push(at == start) }
+        let frontier: Vec<u64> = [start]
+        while !frontier.is_empty() {
+            let rune = frontier.pop() ?? start
+            for target in reads[rune] {
+                if !seen[target] {
+                    seen[target] = true
+                    frontier.push(target)
+                }
+            }
+        }
+        let names: Vec<str> = []
+        for at in 0..count { if seen[at] { names.push(rune_name_at(index, at)) } }
+        names.sort()
+        out.push(RuneReads { rune: rune_name_at(index, start), reads: names })
+    }
+    out.sort_by { a, b => a.rune.cmp(b.rune) }
+    out
+}
+
+priv fn rune_name_at(index: ams_kernel.Index, at: u64) -> str { index.resolve(index.spec.root.runes[at].0).to_owned() }
+
+/// Adds the place of a rune the spec models. Any other name brings nothing.
+priv fn push_modeled(index: ams_kernel.Index, name: ams_kernel.Sym, mut targets: Vec<u64>) {
+    let runes = index.spec.root.runes
+    for at in 0..runes.len() {
+        if runes[at].0 == name {
+            targets.push(at)
+            return
+        }
+    }
+}
+
+/// The symbols a replay's texts are made of, and which of them name each rune.
+pub struct ReplaySymbols {
+    pub count: u64,
+    /// Each rune, in the spec's order, with the places of the symbols a text must hold one of to name it: its own, and those of its components for a ligature. They are sorted.
+    priv naming: Vec<(str, Vec<u64>)>,
+}
+
+/// How many texts a walk takes and how many it skips.
+@derive(Copy, Eq)
+pub struct TextSplit {
+    pub walked: u64,
+    pub skipped: u64,
+}
+
+pub fn ReplaySymbols.of(index: ams_kernel.Index) -> ReplaySymbols fails { BuildError } {
+    let letters = ams_kernel.alphabet(index) catch { ams_kernel.WalkError { message, .. } => fail build_failure(message) }
+    let naming: Vec<(str, Vec<u64>)> = []
+    for entry in index.spec.root.runes {
+        let runes: Vec<ams_kernel.Sym> = [entry.0]
+        if entry.1.sequence is .Some(parts) { for part in parts { runes.push(part) } }
+        let places: Vec<u64> = []
+        for at in 0..letters.len() { if letters[at].is_letter() && runes.contains(index.rune_sym(letters[at].code())) { places.push(at) } }
+        naming.push((index.resolve(entry.0).to_owned(), places))
+    }
+    ReplaySymbols { count: letters.len(), naming }
+}
+
+/// The places of the symbols that name one of `runes`, sorted, or None for a name that is no rune.
+priv fn ReplaySymbols.places(symbols: ReplaySymbols, runes: [str]) -> Option<Vec<u64>> {
+    let named: Vec<u64> = []
+    for rune in runes {
+        let known = false
+        for entry in symbols.naming {
+            if entry.0 != rune { continue }
+            known = true
+            for place in entry.1 { if !named.contains(place) { named.push(place) } }
+            break
+        }
+        if !known { return .None }
+    }
+    named.sort()
+    .Some(named)
+}
+
+/// Whether the value at `node` lists `groups` as a replay narrowed to them answers `--answer-groups`: each group's runes, and the places of the symbols that name one of them.
+pub fn ReplaySymbols.reads_as(symbols: ReplaySymbols, doc: ams_kernel.Json, node: u32, groups: [Vec<str>]) -> bool {
+    if doc.kind(node) != .Array || doc.len(node) != groups.len() { return false }
+    for at in 0..groups.len() {
+        let .Some(places) = symbols.places(groups[at]) else { return false }
+        let one = doc.item(node, at)
+        if doc.kind(one) != .Object || doc.len(one) != 2 { return false }
+        let .Some(families) = doc.field(one, "families") else { return false }
+        let .Some(positions) = doc.field(one, "positions") else { return false }
+        if doc.kind(families) != .Array || doc.len(families) != groups[at].len() || doc.kind(positions) != .Array || doc.len(positions) != places.len() { return false }
+        for item in 0..groups[at].len() { if !ams_sweep.is_the_text(doc, doc.item(families, item), groups[at][item]) { return false } }
+        for item in 0..places.len() { if !is_the_count(doc, doc.item(positions, item), places[item]) { return false } }
+    }
+    true
+}
+
+/// Whether a value is the integer `count` as every writer here spells it.
+pub fn is_the_count(doc: ams_kernel.Json, node: u32, count: u64) -> bool { doc.kind(node) == .Number && doc.text(node) == "$count" }
+
+/// How many texts of one symbol up to `longest` there are over `symbols` symbols, or None for more than can be counted.
+priv fn texts_up_to(symbols: u64, longest: u64) -> Option<u64> {
+    let sum: u64 = 0
+    let power: u64 = 1
+    for _ in 0..longest {
+        if symbols != 0 && power > std.u64.MAX / symbols { return .None }
+        power *= symbols
+        if sum > std.u64.MAX - power { return .None }
+        sum += power
+    }
+    .Some(sum)
+}
+
+/// How many texts of one symbol up to `longest` a replay walks and how many it skips: it walks each text that names a rune of every one of `groups`, the families it is narrowed to and a combination of the stylistic sets' own, and skips none when there are none. They are all of the texts less those that miss any group, counted by inclusion and exclusion. None for a name that is no rune, or for more texts than can be counted.
+pub fn ReplaySymbols.split(symbols: ReplaySymbols, longest: u64, groups: [Vec<str>]) -> Option<TextSplit> {
+    let wanted: Vec<Vec<u64>> = []
+    for runes in groups { wanted.push(symbols.places(runes)?) }
+    let all = texts_up_to(symbols.count, longest)?
+    // The sums between may pass 64 bits, and the last does not, so it is right modulo 2^64.
+    let walked: u64 = 0
+    for missed in 0..1u64 << wanted.len() {
+        let named: Vec<u64> = []
+        let odd = false
+        for at in 0..wanted.len() {
+            if missed & (1u64 << at) == 0 { continue }
+            odd = !odd
+            for place in wanted[at] { if !named.contains(place) { named.push(place) } }
+        }
+        let without = texts_up_to(symbols.count - named.len(), longest)?
+        walked = if odd { walked.wrapping_sub(without) } else { walked.wrapping_add(without) }
+    }
+    .Some(TextSplit { walked, skipped: all - walked })
+}
+
+/// The last replay's record at `path`, or None when there is none, or it is no regular file or not a JSON object that holds every key once, which walks every text.
+pub fn read_replay_record(path: str) -> Option<ams_kernel.Json> needs { std.sys.Fs } {
+    let found = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()?
+    if found.kind != .File { return .None }
+    let held = (try std.sys.Fs.read(path)).ok()?
+    let doc = (try unique_json(held)).ok()?
+    if doc.kind(doc.root) == .Object { .Some(doc) } else { .None }
+}
+
+/// The runes whose texts the replay walks, sorted: None for every text, and an empty list when nothing moved since `previous`, the last record. `combinations` are the combinations of the stylistic sets that this build replays against the table for all of them, none for a build that has no such table: a record of a replay that covered any others, or none, is no base to narrow them from. `closure` is the spec's, `structure` and `runes` the stamp and the digests of this build, and `imports` its [`imports_digest`].
+pub fn replay_families(closure: [RuneReads], previous: Option<ams_kernel.Json>, structure: str, runes: [NamedText], imports: str, combinations: [str]) -> Option<Vec<str>> {
+    let .Some(doc) = previous else { return .None }
+    let top = doc.root
+    for wanted in [("format", REPLAY_FORMAT), ("structure", structure.clone()), ("imports", imports.clone())] {
+        let node = doc.field(top, wanted.0)?
+        if !ams_sweep.is_the_text(doc, node, wanted.1) { return .None }
+    }
+    if doc.kind(doc.field(top, "pass")?) != .True { return .None }
+    if !combinations.is_empty() {
+        let covered = doc.field(top, COMBINATIONS_KEY)?
+        if doc.kind(covered) != .Object || doc.len(covered) != combinations.len() { return .None }
+        for at in 0..combinations.len() { if doc.key(covered, at) != combinations[at] { return .None } }
+    }
+    let recorded = doc.field(top, "runes")?
+    if doc.kind(recorded) != .Object { return .None }
+    for at in 0..doc.len(recorded) {
+        let known = false
+        for one in runes { known = known || doc.key(recorded, at) == one.name }
+        if !known { return .None }
+    }
+    let moved: Vec<str> = []
+    for one in runes {
+        let same = false
+        if doc.field(recorded, one.name) is .Some(node) { same = ams_sweep.is_the_text(doc, node, one.value) }
+        if !same { moved.push(one.name.clone()) }
+    }
+    let out: Vec<str> = []
+    for entry in closure {
+        let reads = false
+        for name in entry.reads { reads = reads || moved.contains(name) }
+        if reads { out.push(entry.rune.clone()) }
+    }
+    .Some(out)
+}

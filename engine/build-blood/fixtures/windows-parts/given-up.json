@@ -1,0 +1,615 @@
+{
+ "format": "ams-windows-parts-fixture/1",
+ "name": "given-up",
+ "about": "A pass that is given up deletes what it staged and wrote and leaves the heads as they were: a base whose payload's second line is not the column line, a payload the crate never wrote, and a fold given up after its base is written.",
+ "cap": 16,
+ "configs": [
+  "default",
+  "ss03"
+ ],
+ "passes": [
+  {
+   "label": "a first build with a payload of other columns is given up",
+   "run": null,
+   "kind": "build",
+   "abort": true,
+   "before": [],
+   "configs": [
+    {
+     "config": "default",
+     "inputs": "fp-1",
+     "digest": "888dc3a3b07c9640ec650146f690872ccc463f7170e2b487b539f92e1b030a3f",
+     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n"
+    },
+    {
+     "config": "ss03",
+     "inputs": "fp-1",
+     "digest": "6600442f697afb34fb6cc3426e7c08009b2b0a1e7af156e41cc297ca98719fbb",
+     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\toutcome\na\tb\n",
+     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\toutcome\na\tb\n"
+    }
+   ],
+   "expect": {
+    "routes": [
+     {
+      "config": "default",
+      "route": "base",
+      "reason": "first",
+      "forced": false
+     },
+     {
+      "config": "ss03",
+      "route": "base",
+      "reason": "first",
+      "forced": false
+     }
+    ],
+    "taken": [
+     {
+      "config": "default",
+      "received": 357
+     },
+     {
+      "config": "ss03",
+      "class": "ValueError",
+      "message": "windows-ss03.tsv.gz.0.base: the payload's second line is not the window column line"
+     }
+    ],
+    "removed": {
+     "default": [],
+     "ss03": []
+    },
+    "head_lines": {},
+    "files": {},
+    "claim": null,
+    "counts": [
+     {
+      "phase": "take:default",
+      "lines": [
+       "written"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "label": "a first build the crate wrote nothing of is given up",
+   "run": null,
+   "kind": "build",
+   "abort": true,
+   "before": [],
+   "configs": [
+    {
+     "config": "default",
+     "inputs": "fp-1",
+     "digest": "888dc3a3b07c9640ec650146f690872ccc463f7170e2b487b539f92e1b030a3f",
+     "whole": "",
+     "delta": ""
+    },
+    {
+     "config": "ss03",
+     "inputs": "fp-1",
+     "digest": "6600442f697afb34fb6cc3426e7c08009b2b0a1e7af156e41cc297ca98719fbb",
+     "whole": "",
+     "delta": ""
+    }
+   ],
+   "expect": {
+    "routes": [
+     {
+      "config": "default",
+      "route": "base",
+      "reason": "first",
+      "forced": false
+     },
+     {
+      "config": "ss03",
+      "route": "base",
+      "reason": "first",
+      "forced": false
+     }
+    ],
+    "taken": [
+     {
+      "config": "default",
+      "received": 0
+     },
+     {
+      "config": "ss03",
+      "received": 0
+     }
+    ],
+    "removed": {
+     "default": [],
+     "ss03": []
+    },
+    "head_lines": {},
+    "files": {},
+    "claim": null,
+    "counts": []
+   }
+  },
+  {
+   "label": "a first build",
+   "run": null,
+   "kind": "build",
+   "abort": false,
+   "before": [],
+   "configs": [
+    {
+     "config": "default",
+     "inputs": "fp-1",
+     "digest": "888dc3a3b07c9640ec650146f690872ccc463f7170e2b487b539f92e1b030a3f",
+     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n",
+     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.a\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.a\n"
+    },
+    {
+     "config": "ss03",
+     "inputs": "fp-1",
+     "digest": "6600442f697afb34fb6cc3426e7c08009b2b0a1e7af156e41cc297ca98719fbb",
+     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.b\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.b\n",
+     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.b\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.b\n"
+    }
+   ],
+   "expect": {
+    "routes": [
+     {
+      "config": "default",
+      "route": "base",
+      "reason": "first",
+      "forced": false
+     },
+     {
+      "config": "ss03",
+      "route": "base",
+      "reason": "first",
+      "forced": false
+     }
+    ],
+    "taken": [
+     {
+      "config": "default",
+      "received": 357
+     },
+     {
+      "config": "ss03",
+      "received": 354
+     }
+    ],
+    "removed": {
+     "default": [],
+     "ss03": []
+    },
+    "head_lines": {
+     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n",
+     "ss03": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-1\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 6 rows\"}\n"
+    },
+    "files": {
+     "windows-default.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 120,
+      "sha256": "13aba83d4fd0d11014b1d40a98a56548bad5d434601b50121f60081cc1d0ae06"
+     },
+     "windows-default.tsv.gz.0.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 357,
+      "sha256": "6960ef011072029e885ac6cc5a08bca005f9e675c71a01f33571f0377764b3bd"
+     },
+     "windows-default.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-default.tsv.gz\",\n \"generation\": 0,\n \"content\": 0,\n \"stamps\": {\n  \"inputs\": \"fp-1\",\n  \"table_digest\": \"888dc3a3b07c9640ec650146f690872ccc463f7170e2b487b539f92e1b030a3f\",\n  \"head_file\": {\n   \"name\": \"windows-default.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-default.tsv.gz.0.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 6,\n  \"rows_bytes\": 174\n },\n \"segments\": [],\n \"merge\": \"key\"\n}\n"
+     },
+     "windows-ss03.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 117,
+      "sha256": "563bfb0f49d6164e4162bb48f7858a3d5c044cfd28b7fad31b838adf34cb93ca"
+     },
+     "windows-ss03.tsv.gz.0.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 354,
+      "sha256": "af9c3f9815392c82da87a5fd0bb4378d3d2995a114b363fd7b117d7e0401fb8f"
+     },
+     "windows-ss03.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-ss03.tsv.gz\",\n \"generation\": 0,\n \"content\": 0,\n \"stamps\": {\n  \"inputs\": \"fp-1\",\n  \"table_digest\": \"6600442f697afb34fb6cc3426e7c08009b2b0a1e7af156e41cc297ca98719fbb\",\n  \"head_file\": {\n   \"name\": \"windows-ss03.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-ss03.tsv.gz.0.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 6,\n  \"rows_bytes\": 174\n },\n \"segments\": [],\n \"merge\": \"key\"\n}\n"
+     }
+    },
+    "claim": null,
+    "counts": [
+     {
+      "phase": "take:default",
+      "lines": [
+       "written"
+      ]
+     },
+     {
+      "phase": "take:ss03",
+      "lines": [
+       "written"
+      ]
+     },
+     {
+      "phase": "commit:default",
+      "lines": [
+       "changed"
+      ]
+     },
+     {
+      "phase": "commit:ss03",
+      "lines": [
+       "changed"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "label": "a segment past its base's row bytes each",
+   "run": null,
+   "kind": "build",
+   "abort": false,
+   "before": [],
+   "configs": [
+    {
+     "config": "default",
+     "inputs": "fp-2",
+     "digest": "aec3bdf0f4fce8ddb8d5b9e5f0e7f9011d3101e14c032a8757040aa7234c2798",
+     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.c\n",
+     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs006\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs007\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs008\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs009\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs010\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs011\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs012\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs013\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs014\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs015\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs016\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs017\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs018\t#EDGE\tqsIt\t-\t-\t-\tout.c\n+\tqs019\t#EDGE\tqsIt\t-\t-\t-\tout.c\n"
+    },
+    {
+     "config": "ss03",
+     "inputs": "fp-2",
+     "digest": "c8c9b3697c9f193b84b40bdb6d4455764954d93310df4a95ddcd1bbf354aea8d",
+     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.d\n",
+     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n+\tqs000\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs001\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs002\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs003\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs004\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs005\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs006\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs007\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs008\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs009\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs010\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs011\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs012\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs013\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs014\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs015\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs016\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs017\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs018\t#EDGE\tqsIt\t-\t-\t-\tout.d\n+\tqs019\t#EDGE\tqsIt\t-\t-\t-\tout.d\n"
+    }
+   ],
+   "expect": {
+    "routes": [
+     {
+      "config": "default",
+      "route": "segment",
+      "reason": "",
+      "forced": false
+     },
+     {
+      "config": "ss03",
+      "route": "segment",
+      "reason": "",
+      "forced": false
+     }
+    ],
+    "taken": [
+     {
+      "config": "default",
+      "received": 741
+     },
+     {
+      "config": "ss03",
+      "received": 738
+     }
+    ],
+    "removed": {
+     "default": [],
+     "ss03": []
+    },
+    "head_lines": {
+     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n",
+     "ss03": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n"
+    },
+    "files": {
+     "windows-default.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 121,
+      "sha256": "19e9e18873e8dea3ba805e4a71422bfbc04121e8aad4306979a3ed452b6fc475"
+     },
+     "windows-default.tsv.gz.0.1.delta": {
+      "kind": "gzip",
+      "header": "1f8b08080000000004ff77696e646f77732d64656661756c742e7473762e677a2e302e312e64656c746100",
+      "size": 741,
+      "sha256": "2297213009df55594b20970a01680cc3fb45772c9371fafeead8f2980d897963"
+     },
+     "windows-default.tsv.gz.0.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 357,
+      "sha256": "6960ef011072029e885ac6cc5a08bca005f9e675c71a01f33571f0377764b3bd"
+     },
+     "windows-default.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-default.tsv.gz\",\n \"generation\": 0,\n \"content\": 1,\n \"stamps\": {\n  \"inputs\": \"fp-2\",\n  \"table_digest\": \"aec3bdf0f4fce8ddb8d5b9e5f0e7f9011d3101e14c032a8757040aa7234c2798\",\n  \"head_file\": {\n   \"name\": \"windows-default.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-default.tsv.gz.0.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 6,\n  \"rows_bytes\": 174\n },\n \"segments\": [\n  {\n   \"name\": \"windows-default.tsv.gz.0.1.delta\",\n   \"size\": <packed>,\n   \"sha256\": <packed>,\n   \"rows\": 20,\n   \"rows_bytes\": 620\n  }\n ],\n \"merge\": \"key\"\n}\n"
+     },
+     "windows-ss03.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 118,
+      "sha256": "758c2354d45e09adf2e2a862f91b903811366431ac45f335f2ce7f2be03e7af0"
+     },
+     "windows-ss03.tsv.gz.0.1.delta": {
+      "kind": "gzip",
+      "header": "1f8b08080000000004ff77696e646f77732d737330332e7473762e677a2e302e312e64656c746100",
+      "size": 738,
+      "sha256": "eb64b9ad609da0deb0375df453afa679e68e6d14d7d6cac0bf8061ab6d40af02"
+     },
+     "windows-ss03.tsv.gz.0.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 354,
+      "sha256": "af9c3f9815392c82da87a5fd0bb4378d3d2995a114b363fd7b117d7e0401fb8f"
+     },
+     "windows-ss03.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-ss03.tsv.gz\",\n \"generation\": 0,\n \"content\": 1,\n \"stamps\": {\n  \"inputs\": \"fp-2\",\n  \"table_digest\": \"c8c9b3697c9f193b84b40bdb6d4455764954d93310df4a95ddcd1bbf354aea8d\",\n  \"head_file\": {\n   \"name\": \"windows-ss03.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-ss03.tsv.gz.0.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 6,\n  \"rows_bytes\": 174\n },\n \"segments\": [\n  {\n   \"name\": \"windows-ss03.tsv.gz.0.1.delta\",\n   \"size\": <packed>,\n   \"sha256\": <packed>,\n   \"rows\": 20,\n   \"rows_bytes\": 620\n  }\n ],\n \"merge\": \"key\"\n}\n"
+     }
+    },
+    "claim": null,
+    "counts": [
+     {
+      "phase": "take:default",
+      "lines": [
+       "written"
+      ]
+     },
+     {
+      "phase": "take:ss03",
+      "lines": [
+       "written"
+      ]
+     },
+     {
+      "phase": "commit:default",
+      "lines": [
+       "changed"
+      ]
+     },
+     {
+      "phase": "commit:ss03",
+      "lines": [
+       "changed"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "label": "a fold that is given up leaves its generation",
+   "run": null,
+   "kind": "build",
+   "abort": true,
+   "before": [],
+   "configs": [
+    {
+     "config": "default",
+     "inputs": "fp-3",
+     "digest": "aec3bdf0f4fce8ddb8d5b9e5f0e7f9011d3101e14c032a8757040aa7234c2798",
+     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.c\n",
+     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n"
+    },
+    {
+     "config": "ss03",
+     "inputs": "fp-3",
+     "digest": "c8c9b3697c9f193b84b40bdb6d4455764954d93310df4a95ddcd1bbf354aea8d",
+     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.d\n",
+     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n"
+    }
+   ],
+   "expect": {
+    "routes": [
+     {
+      "config": "default",
+      "route": "base",
+      "reason": "fold",
+      "forced": false
+     },
+     {
+      "config": "ss03",
+      "route": "segment",
+      "reason": "",
+      "forced": false
+     }
+    ],
+    "taken": [
+     {
+      "config": "default",
+      "received": 764
+     },
+     {
+      "config": "ss03",
+      "received": 118
+     }
+    ],
+    "removed": {
+     "default": [],
+     "ss03": []
+    },
+    "head_lines": {
+     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n",
+     "ss03": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-2\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n"
+    },
+    "files": {
+     "windows-default.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 121,
+      "sha256": "19e9e18873e8dea3ba805e4a71422bfbc04121e8aad4306979a3ed452b6fc475"
+     },
+     "windows-default.tsv.gz.0.1.delta": {
+      "kind": "gzip",
+      "header": "1f8b08080000000004ff77696e646f77732d64656661756c742e7473762e677a2e302e312e64656c746100",
+      "size": 741,
+      "sha256": "2297213009df55594b20970a01680cc3fb45772c9371fafeead8f2980d897963"
+     },
+     "windows-default.tsv.gz.0.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 357,
+      "sha256": "6960ef011072029e885ac6cc5a08bca005f9e675c71a01f33571f0377764b3bd"
+     },
+     "windows-default.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-default.tsv.gz\",\n \"generation\": 0,\n \"content\": 1,\n \"stamps\": {\n  \"inputs\": \"fp-2\",\n  \"table_digest\": \"aec3bdf0f4fce8ddb8d5b9e5f0e7f9011d3101e14c032a8757040aa7234c2798\",\n  \"head_file\": {\n   \"name\": \"windows-default.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-default.tsv.gz.0.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 6,\n  \"rows_bytes\": 174\n },\n \"segments\": [\n  {\n   \"name\": \"windows-default.tsv.gz.0.1.delta\",\n   \"size\": <packed>,\n   \"sha256\": <packed>,\n   \"rows\": 20,\n   \"rows_bytes\": 620\n  }\n ],\n \"merge\": \"key\"\n}\n"
+     },
+     "windows-ss03.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 118,
+      "sha256": "758c2354d45e09adf2e2a862f91b903811366431ac45f335f2ce7f2be03e7af0"
+     },
+     "windows-ss03.tsv.gz.0.1.delta": {
+      "kind": "gzip",
+      "header": "1f8b08080000000004ff77696e646f77732d737330332e7473762e677a2e302e312e64656c746100",
+      "size": 738,
+      "sha256": "eb64b9ad609da0deb0375df453afa679e68e6d14d7d6cac0bf8061ab6d40af02"
+     },
+     "windows-ss03.tsv.gz.0.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 354,
+      "sha256": "af9c3f9815392c82da87a5fd0bb4378d3d2995a114b363fd7b117d7e0401fb8f"
+     },
+     "windows-ss03.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-ss03.tsv.gz\",\n \"generation\": 0,\n \"content\": 1,\n \"stamps\": {\n  \"inputs\": \"fp-2\",\n  \"table_digest\": \"c8c9b3697c9f193b84b40bdb6d4455764954d93310df4a95ddcd1bbf354aea8d\",\n  \"head_file\": {\n   \"name\": \"windows-ss03.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-ss03.tsv.gz.0.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 6,\n  \"rows_bytes\": 174\n },\n \"segments\": [\n  {\n   \"name\": \"windows-ss03.tsv.gz.0.1.delta\",\n   \"size\": <packed>,\n   \"sha256\": <packed>,\n   \"rows\": 20,\n   \"rows_bytes\": 620\n  }\n ],\n \"merge\": \"key\"\n}\n"
+     }
+    },
+    "claim": null,
+    "counts": [
+     {
+      "phase": "take:default",
+      "lines": [
+       "written"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "label": "the fold again",
+   "run": null,
+   "kind": "build",
+   "abort": false,
+   "before": [],
+   "configs": [
+    {
+     "config": "default",
+     "inputs": "fp-3",
+     "digest": "aec3bdf0f4fce8ddb8d5b9e5f0e7f9011d3101e14c032a8757040aa7234c2798",
+     "whole": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.c\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.c\n",
+     "delta": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n"
+    },
+    {
+     "config": "ss03",
+     "inputs": "fp-3",
+     "digest": "c8c9b3697c9f193b84b40bdb6d4455764954d93310df4a95ddcd1bbf354aea8d",
+     "whole": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\ninput\tleft\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\nqs000\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs001\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs002\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs003\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs004\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs005\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs006\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs007\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs008\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs009\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs010\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs011\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs012\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs013\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs014\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs015\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs016\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs017\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs018\t#EDGE\tqsIt\t-\t-\t-\tout.d\nqs019\t#EDGE\tqsIt\t-\t-\t-\tout.d\n",
+     "delta": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n"
+    }
+   ],
+   "expect": {
+    "routes": [
+     {
+      "config": "default",
+      "route": "base",
+      "reason": "fold",
+      "forced": false
+     },
+     {
+      "config": "ss03",
+      "route": "segment",
+      "reason": "",
+      "forced": false
+     }
+    ],
+    "taken": [
+     {
+      "config": "default",
+      "received": 764
+     },
+     {
+      "config": "ss03",
+      "received": 118
+     }
+    ],
+    "removed": {
+     "default": [
+      "windows-default.tsv.gz.0.1.delta",
+      "windows-default.tsv.gz.0.base"
+     ],
+     "ss03": []
+    },
+    "head_lines": {
+     "default": "# ams-windows/3\t{\"config\":\"default\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n",
+     "ss03": "# ams-windows/3\t{\"config\":\"ss03\",\"inputs\":\"fp-3\",\"cells\":[[\"qsTea\",\"full\",null,null,[]]],\"note\":\"\\u00b7Tea, 20 rows\"}\n"
+    },
+    "files": {
+     "windows-default.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 121,
+      "sha256": "8b25e6fc60f5e0462607ddda3c789e9f2af1f0352bdf6fdce8b5255d5873fd3c"
+     },
+     "windows-default.tsv.gz.1.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 764,
+      "sha256": "5fac53027ff1ce6edaa3d1c643b0e70b38c217945e8e5ec6fbb16e15739f6ead"
+     },
+     "windows-default.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-default.tsv.gz\",\n \"generation\": 1,\n \"content\": 2,\n \"stamps\": {\n  \"inputs\": \"fp-3\",\n  \"table_digest\": \"aec3bdf0f4fce8ddb8d5b9e5f0e7f9011d3101e14c032a8757040aa7234c2798\",\n  \"head_file\": {\n   \"name\": \"windows-default.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-default.tsv.gz.1.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 20,\n  \"rows_bytes\": 580\n },\n \"segments\": [],\n \"merge\": \"key\"\n}\n"
+     },
+     "windows-ss03.head.json.gz": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 118,
+      "sha256": "2b70cac5ecd5e469e8d1ed282302f200a2b63a5e6aa674bb4f98a3ac93a09e79"
+     },
+     "windows-ss03.tsv.gz.0.1.delta": {
+      "kind": "gzip",
+      "header": "1f8b08080000000004ff77696e646f77732d737330332e7473762e677a2e302e312e64656c746100",
+      "size": 738,
+      "sha256": "eb64b9ad609da0deb0375df453afa679e68e6d14d7d6cac0bf8061ab6d40af02"
+     },
+     "windows-ss03.tsv.gz.0.base": {
+      "kind": "gzip",
+      "header": "1f8b08000000000004ff",
+      "size": 354,
+      "sha256": "af9c3f9815392c82da87a5fd0bb4378d3d2995a114b363fd7b117d7e0401fb8f"
+     },
+     "windows-ss03.tsv.gz.head": {
+      "kind": "head",
+      "text": "{\n \"format\": \"ams-row-delta-head/1\",\n \"output\": \"windows-ss03.tsv.gz\",\n \"generation\": 0,\n \"content\": 1,\n \"stamps\": {\n  \"inputs\": \"fp-3\",\n  \"table_digest\": \"c8c9b3697c9f193b84b40bdb6d4455764954d93310df4a95ddcd1bbf354aea8d\",\n  \"head_file\": {\n   \"name\": \"windows-ss03.head.json.gz\",\n   \"size\": <packed>,\n   \"sha256\": <packed>\n  }\n },\n \"base\": {\n  \"name\": \"windows-ss03.tsv.gz.0.base\",\n  \"size\": <packed>,\n  \"sha256\": <packed>,\n  \"rows\": 6,\n  \"rows_bytes\": 174\n },\n \"segments\": [\n  {\n   \"name\": \"windows-ss03.tsv.gz.0.1.delta\",\n   \"size\": <packed>,\n   \"sha256\": <packed>,\n   \"rows\": 20,\n   \"rows_bytes\": 620\n  }\n ],\n \"merge\": \"key\"\n}\n"
+     }
+    },
+    "claim": null,
+    "counts": [
+     {
+      "phase": "take:default",
+      "lines": [
+       "written"
+      ]
+     },
+     {
+      "phase": "commit:default",
+      "lines": [
+       "changed"
+      ]
+     },
+     {
+      "phase": "commit:ss03",
+      "lines": [
+       "changed"
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

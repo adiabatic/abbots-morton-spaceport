@@ -74,6 +74,9 @@ priv const STDIN_PORT: u64 = 0xFFFF_FFFF
 /// The number of a source that holds all it will ever yield.
 priv const NO_PORT: u64 = 0xFFFF_FFFE
 
+/// The number of a source whose bytes the caller hands it.
+priv const FED_PORT: u64 = 0xFFFF_FFFD
+
 /// The lines of one file. The buffer keeps the current line and the one before it, side by side.
 pub struct LineSource {
     priv port: u64,
@@ -84,14 +87,47 @@ pub struct LineSource {
     /// Every line that ends at or before this place in the buffer is UTF-8.
     priv checked: u64,
     priv ended: bool,
+    /// Where the last whole line of a source that is fed ends in the buffer, and what cut its bytes short.
+    priv whole: u64,
+    priv fault: str,
 }
 
 /// The lines of an opened file.
 pub fn LineSource.of_port(port: u64) -> LineSource {
-    LineSource { port, held: std.bytes.Bytes.with_capacity(READ_BYTES), previous: 0, start: 0, end: 0, checked: 0, ended: false }
+    LineSource { port, held: std.bytes.Bytes.with_capacity(READ_BYTES), previous: 0, start: 0, end: 0, checked: 0, ended: false, whole: 0, fault: "" }
 }
 
 pub fn LineSource.of_stdin() -> LineSource { LineSource.of_port(STDIN_PORT) }
+
+/// The lines of bytes that the caller hands over as the source asks for them ([`LineSource.is_hungry`]).
+pub fn LineSource.fed() -> LineSource { LineSource.of_port(FED_PORT) }
+
+/// Whether a source that is fed lacks the line after its current one. It moves on only once it does not.
+@inline
+pub fn LineSource.is_hungry(s: LineSource) -> bool { s.port == FED_PORT && s.end >= s.whole && !s.ended }
+
+/// Hands a source its next bytes.
+pub fn LineSource.feed(mut s: LineSource, bytes: [u8]) {
+    let gone = s.start
+    s.make_room(gone)
+    s.previous = 0
+    s.start = 0
+    s.end -= gone
+    s.held.push_bytes(bytes)
+    s.check()
+    let last = s.held.len()
+    while last > s.whole && s.held.byte(last - 1) != '\n' { last -= 1 }
+    s.whole = last
+}
+
+/// Tells a source that it has all its bytes. With a `fault`, those after its last whole line cannot be read, and the merge that comes to them is refused with it.
+pub fn LineSource.end_feed(mut s: LineSource, fault: Option<str>) {
+    s.ended = true
+    if fault is .Some(told) { s.fault = told.clone() }
+}
+
+/// What keeps the source from its next line, or none.
+priv fn LineSource.broken(s: LineSource) -> Option<str> { if s.fault.is_empty() || s.end < s.whole { .None } else { .Some(s.fault.clone()) } }
 
 /// The lines of a text.
 pub fn LineSource.of_text(text: [u8]) -> LineSource {
@@ -125,9 +161,8 @@ pub fn LineSource.advance(mut s: LineSource, ports: Ports) -> bool needs { std.s
     }
 }
 
-/// Drops what lies before the previous line and reads once more from the file.
-priv fn LineSource.refill(mut s: LineSource, ports: Ports) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let gone = s.previous
+/// Drops the first `gone` bytes of the buffer and makes room for a read. The caller moves the places of its lines back.
+priv fn LineSource.make_room(mut s: LineSource, gone: u64) {
     let kept = s.held.len() - gone
     if s.held.cap() > 2 * READ_BYTES && kept < READ_BYTES / 2 {
         let fresh = std.bytes.Bytes.with_capacity(READ_BYTES)
@@ -136,11 +171,18 @@ priv fn LineSource.refill(mut s: LineSource, ports: Ports) needs { std.sys.Fs, s
     } else {
         s.held.consume(gone)
     }
+    s.checked = if s.checked > gone { s.checked - gone } else { 0 }
+    s.whole = if s.whole > gone { s.whole - gone } else { 0 }
+    if s.held.cap() - s.held.len() < READ_BYTES / 4 { s.held.reserve(std.num.max(s.held.len(), READ_BYTES)) }
+}
+
+/// Drops what lies before the previous line and reads once more from the file.
+priv fn LineSource.refill(mut s: LineSource, ports: Ports) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let gone = s.previous
+    s.make_room(gone)
     s.previous = 0
     s.start -= gone
     s.end = s.start
-    s.checked = if s.checked > gone { s.checked - gone } else { 0 }
-    if s.held.cap() - s.held.len() < READ_BYTES / 4 { s.held.reserve(std.num.max(s.held.len(), READ_BYTES)) }
     let room = s.held.cap() - s.held.len()
     let count = if s.port == STDIN_PORT { std.sys.Stdio.read_in_max(mut s.held, room)? } else { std.sys.Fs.read_some_max(ports.files.view_linear()[s.port], mut s.held, room)? }
     if count == 0 { s.ended = true }
@@ -164,11 +206,11 @@ pub fn LineSource.line(s: LineSource) -> [u8] from { s } { s.held.view_range(s.s
 /// The line before the current one.
 pub fn LineSource.previous_line(s: LineSource) -> [u8] from { s } { s.held.view_range(s.previous, s.start) }
 
-/// Whether the current line is UTF-8.
-pub fn LineSource.is_text(s: LineSource) -> bool { s.end <= s.checked }
+/// Whether the current line is UTF-8. A line past a faulty one is read for itself, since a merge drops lines without asking.
+pub fn LineSource.is_text(s: LineSource) -> bool { s.end <= s.checked || std.bytes.is_valid_utf8(s.line()) }
 
 /// Whether the line before the current one is UTF-8.
-priv fn LineSource.previous_is_text(s: LineSource) -> bool { s.start <= s.checked }
+priv fn LineSource.previous_is_text(s: LineSource) -> bool { s.start <= s.checked || std.bytes.is_valid_utf8(s.previous_line()) }
 
 /// Compares two keys field by field: at the first byte where they differ, the key whose field ends there, at a tab or at the key's end, is the lesser, and otherwise the bytes decide. That is the order of the fields as a list of strings.
 pub fn compare_keys(left: [u8], right: [u8]) -> Ordering {
@@ -245,6 +287,7 @@ priv fn MergePart.read_key(p: MergePart) -> Option<u64> {
 /// Reads the next row, checking that it is one, that its key follows the previous row's, and that the part holds no more rows than its head lists; at the end, that it held exactly that many.
 priv fn MergePart.advance(mut p: MergePart, ports: Ports) needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
     p.previous_key = p.key
+    if p.source.broken() is .Some(fault) { fail MergeError { message: "${p.label}: $fault" } }
     let more = p.source.advance(ports) catch { std.sys.IoError { kind, .. } => fail MergeError { message: "${p.label}: ${io_text(kind)}" } }
     if !more {
         if p.read != p.rows { fail MergeError { message: "${p.label} ends after ${p.read} rows where its head lists ${p.rows}" } }
@@ -316,39 +359,71 @@ priv fn KeyedMerge.of_parts(move base: MergePart, move segments: Vec<MergePart>,
     merge
 }
 
-/// Writes the next live row, with its line end, into `out` in place of what it held, and answers whether there was one.
+/// What one turn of a merge came to.
+@derive(Copy, Eq)
+pub enum MergeTurn {
+    Row,
+    /// The key of the turn has no live row.
+    Dropped,
+    End,
+}
+
+/// The part that must be fed before the next turn, 0 for the base and `n` for segment `n`, or None when no part must.
+@inline
+pub fn KeyedMerge.hungry(m: KeyedMerge) -> Option<u64> {
+    if !m.base.done && m.base.source.is_hungry() { return .Some(0) }
+    for at in 0..m.segments.len() { if !m.segments[at].done && m.segments[at].source.is_hungry() { return .Some(at + 1) } }
+    .None
+}
+
+/// Hands a part its next bytes.
+pub fn KeyedMerge.feed(mut m: KeyedMerge, part: u64, bytes: [u8]) { if part == 0 { m.base.source.feed(bytes) } else { m.segments[part - 1].source.feed(bytes) } }
+
+/// Tells a part that it has all its bytes ([`LineSource.end_feed`]).
+pub fn KeyedMerge.end_feed(mut m: KeyedMerge, part: u64, fault: Option<str>) { if part == 0 { m.base.source.end_feed(fault) } else { m.segments[part - 1].source.end_feed(fault) } }
+
+/// Writes the next live row, with its line end, into `out` in place of what it held, and answers whether there was one. No part of the merge is one that is fed.
 pub fn KeyedMerge.next_into(mut m: KeyedMerge, ports: Ports, mut out: std.bytes.Bytes) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
     loop {
-        if m.stale {
-            m.least = m.least_segment()
-            m.stale = false
+        match m.turn(ports, mut out)? {
+            .Row => { return true },
+            .End => { return false },
+            .Dropped => {},
         }
-        if m.base.done && m.least == NO_PART { return false }
-        let order: Ordering = if m.least == NO_PART { .Less } else if m.base.done { .Greater } else { compare_keys(m.base.key_view(), m.segments[m.least].key_view()) }
-        if order == .Less {
-            m.base.advance(ports)?
-            out.clear()
-            out.push_bytes(m.base.previous_row())
-            m.textual = m.base.source.previous_is_text()
-            return true
-        }
-        let winner = m.least
-        let upsert = m.segments[winner].is_upsert()
-        m.key.clear()
-        m.key.push_bytes(m.segments[winner].key_view())
-        for at in 0..m.segments.len() {
-            if !m.segments[at].done && std.bytes.eq(m.segments[at].key_view(), m.key) { m.segments[at].advance(ports)? }
-        }
-        m.stale = true
-        if order == .Equal { m.base.advance(ports)? }
-        if upsert {
-            out.clear()
-            out.push_bytes(m.segments[winner].previous_row())
-            m.textual = m.segments[winner].source.previous_is_text()
-            return true
-        }
-        continue
     }
+}
+
+/// Takes the least key any part holds, and writes its live row, with its line end, into `out` in place of what it held. Each part moves one row at most.
+pub fn KeyedMerge.turn(mut m: KeyedMerge, ports: Ports, mut out: std.bytes.Bytes) -> MergeTurn needs { std.sys.Fs, std.sys.Stdio } fails { MergeError } {
+    if m.stale {
+        m.least = m.least_segment()
+        m.stale = false
+    }
+    if m.base.done && m.least == NO_PART { return .End }
+    let order: Ordering = if m.least == NO_PART { .Less } else if m.base.done { .Greater } else { compare_keys(m.base.key_view(), m.segments[m.least].key_view()) }
+    if order == .Less {
+        m.base.advance(ports)?
+        out.clear()
+        out.push_bytes(m.base.previous_row())
+        m.textual = m.base.source.previous_is_text()
+        return .Row
+    }
+    let winner = m.least
+    let upsert = m.segments[winner].is_upsert()
+    m.key.clear()
+    m.key.push_bytes(m.segments[winner].key_view())
+    for at in 0..m.segments.len() {
+        if !m.segments[at].done && std.bytes.eq(m.segments[at].key_view(), m.key) { m.segments[at].advance(ports)? }
+    }
+    m.stale = true
+    if order == .Equal { m.base.advance(ports)? }
+    if upsert {
+        out.clear()
+        out.push_bytes(m.segments[winner].previous_row())
+        m.textual = m.segments[winner].source.previous_is_text()
+        return .Row
+    }
+    .Dropped
 }
 
 /// The segment whose current row has the least key, the latest of them when several share it.

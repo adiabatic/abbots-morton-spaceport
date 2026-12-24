@@ -1,0 +1,26 @@
+// The tests of the `explain` report.
+namespace ams_build
+
+priv fn told_report(index: ams_kernel.Index, request: SettleRequest) -> str {
+    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, true)
+    let answers = settler.settle(index, [request.clone()]) catch { BuildError { .. } => { assert false } }
+    let out = ""
+    push_report(mut out, index, request, answers[0])
+    out
+}
+
+test "a report gives every position's candidates, eliminations and winner" {
+    let index = overlay_index(true)
+    let report = told_report(index, settle_request([0xE652, 0xE674, 0xE670, 0x200C, 0xB7], ["ss03"]))
+    assert report.starts_with("sequence E652:E674:E670:200C:00B7   config ss03\nsettled: qsTea_qsOy.sole.ex-y0 qsIt.sole.en-y0 uni200C periodcentered\n\nposition 0: qsTea_qsOy\n  candidates (join-count = left junction + own junction + optimistic prospect):\n  -> sole             entry=none       junction=baseline   join-count=")
+    assert report.contains("\n\nposition 1: qsIt\n") && report.contains("\n  settled: qsIt.sole.en-y0   junction=none   extension=0\n\nposition 2: zwnj\n  boundary token; splits run\n\nposition 3: namer-dot\n  boundary token; does not split the run")
+}
+
+test "a report of an overlaid text says why nothing settled" {
+    let index = overlay_index(false)
+    assert told_report(index, settle_request([0xE652], ["ss10"])) == "sequence E652   config ss10\nsettled: qsTea.full\n\nposition 0: qsTea\n  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: qsTea.full"
+}
+
+test "an empty text reports its header alone" {
+    assert told_report(overlay_index(false), settle_request([], [])) == "sequence    config default\nsettled: "
+}

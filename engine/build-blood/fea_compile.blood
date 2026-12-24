@@ -1,0 +1,1182 @@
+// Compiles a feature file that parses and is valid into the model of its layout tables, as the crate fea-rs does: each statement in order fills the lookups (`fea_lookups.blood`) and the features, and `fea_build.blood` writes them as tables. What is wrong in the text and only shows here is said in the tree's diagnostics.
+//
+// fea-rs ends the process at some texts that its checks let through (a lookup that applies itself, a rule with `NULL` where a glyph must be, a number past 16 bits); here each is an error of its own.
+//
+// The feature compiler (the `fea_*` files) is a port of `fea-rs` 2.0.0; its license is LICENSE-fontations beside this file.
+namespace ams_build
+
+/// The tables other than GDEF, GSUB and GPOS that a feature file can fill.
+pub const FEA_FOREIGN: [str; 7] = ["head", "hhea", "vhea", "OS/2", "name", "BASE", "STAT"]
+
+/// How an item gives its glyphs.
+pub const FEA_ONE_GLYPH: u8 = 0
+pub const FEA_CLASS: u8 = 1
+pub const FEA_NULL: u8 = 2
+
+/// Lookup ids by a language system or a script.
+pub struct FeaIds {
+    pub key: u64
+    pub ids: Vec<u32>
+}
+
+/// A feature under one language system.
+pub struct FeaFeature {
+    pub tag: u32
+    pub language: u32
+    pub script: u32
+    pub ids: Vec<u32>
+}
+
+/// Glyphs of a mark class with their anchor, and the next such member of the class.
+@derive(Copy)
+pub struct FeaMember {
+    pub glyphs: OtRun
+    pub anchor: u32
+    pub next: u32
+}
+
+/// The feature a statement is in.
+pub struct FeaActive {
+    pub tag: u32
+    /// The language systems in force.
+    pub systems: Vec<u64>
+    /// Whether a `script` or a `language` statement came before.
+    pub chosen: bool
+    /// The lookups before any such statement, those of each language, and those of each script's default language.
+    pub defaults: Vec<u32>
+    pub languages: Vec<FeaIds>
+    pub scripts: Vec<FeaIds>
+}
+
+/// Pairs of a glyph and an alternate, each once, in the order they come.
+pub struct FeaAlternates {
+    pub rows: Vec<u32>
+    pub known: std.Set<u32>
+}
+
+pub fn FeaAlternates.new() -> FeaAlternates { FeaAlternates { rows: [], known: std.Set.new<u32>() } }
+
+pub fn FeaAlternates.add(mut a: FeaAlternates, glyph: u16, alternate: u16) {
+    let row = (glyph.to_u32() << 16) | alternate.to_u32()
+    if a.known.insert(row) { a.rows.push(row) }
+}
+
+/// What the statements read so far give.
+pub struct FeaCompile {
+    pub lookups: FeaLookups
+    /// The declared language systems, `DFLT dflt` alone when the whole text declares none.
+    pub systems: Vec<u64>
+    pub features: Vec<FeaFeature>
+    /// The features a language requires, without lookups.
+    pub required: Vec<FeaFeature>
+    /// The glyphs of each class by its word, a run of `lists`, and its set, `FEA_NOTHING` until it is asked for.
+    pub lists: Vec<u16>
+    pub classes: Vec<OtRun>
+    pub class_sets: Vec<u32>
+    pub members: Vec<FeaMember>
+    pub first_member: Vec<u32>
+    pub last_member: Vec<u32>
+    /// The anchor and the value each word names, an index or `FEA_NOTHING`.
+    pub anchor_names: Vec<u32>
+    pub value_names: Vec<u32>
+    pub named_values: Vec<FeaValue>
+    /// The sets of the mark attachment classes from 1 up, and of the mark filtering sets.
+    pub attach_sets: Vec<u32>
+    pub filter_sets: Vec<u32>
+    /// The `aalt` feature: whether there is one, whether its lookups are extension lookups, the features it names, and its substitutions in order.
+    pub aalt: bool
+    pub aalt_extension: bool
+    pub aalt_features: Vec<u32>
+    pub alternates: FeaAlternates
+    /// The tables the text fills other than GDEF, GSUB and GPOS, by their places in `FEA_FOREIGN`.
+    pub foreign: Vec<bool>
+    /// The features that hold a `# Automatic Code` comment.
+    pub marked: Vec<u32>
+    /// The feature in force, or none.
+    pub active: Vec<FeaActive>
+    /// Whether an advance is vertical: directly in one of the vertical features.
+    pub vertical: bool
+    /// The parameters of the features that have names.
+    pub labels: Vec<FeaLabels>
+    /// The place of each feature under a language system in `features`, by its tag and the system.
+    places: std.Map<str, u64>
+}
+
+priv fn fea_filled(count: u64) -> Vec<u32> {
+    let list = Vec.with_capacity<u32>(count)
+    for _ in 0..count { list.push(FEA_NOTHING) }
+    list
+}
+
+/// Compiles a tree without errors. The result means nothing when the tree has errors after.
+pub fn fea_compile(mut tree: FeaTree) -> FeaCompile {
+    let words = tree.words.len()
+    let classes = Vec.with_capacity<OtRun>(words)
+    for _ in 0..words { classes.push(OtRun.none()) }
+    let c = FeaCompile { lookups: FeaLookups.new(words, tree.glyphs.count), systems: [], features: [], required: [], lists: [], classes, class_sets: fea_filled(words), members: [], first_member: fea_filled(words), last_member: fea_filled(words), anchor_names: fea_filled(words), value_names: fea_filled(words), named_values: [], attach_sets: [], filter_sets: [], aalt: false, aalt_extension: false, aalt_features: [], alternates: FeaAlternates.new(), foreign: [false, false, false, false, false, false, false], marked: [], active: [], vertical: false, labels: [], places: std.Map.new<str, u64>() }
+    for item in fea_items(tree, tree.root) {
+        match tree.kind(item) {
+            FK_LANGUAGE_SYSTEM_NODE => c.language_system(tree, item),
+            FK_ANCHOR_DEF_NODE => c.anchor_def(mut tree, item),
+            FK_FEATURE_NODE => c.feature(mut tree, item),
+            FK_LOOKUP_BLOCK_NODE => c.lookup_block(mut tree, item),
+            FK_TABLE_NODE => c.table(tree, item),
+            FK_GLYPH_CLASS_DEF_NODE | FK_MARK_CLASS_NODE | FK_VALUE_RECORD_DEF_NODE => c.definition(mut tree, item),
+            FK_ANON_BLOCK_NODE => {},
+            kind => {
+                let span = tree.item(item)
+                let end = if span.node { std.num.min(span.end, span.start + 32) } else { span.end }
+                tree.say(span.start.to_u64(), end.to_u64(), true, "unhandled top-level item: '${fea_kind_name(kind)}'")
+            },
+        }
+    }
+    c.systems = c.declared()
+    c
+}
+
+/// The language systems declared so far, or `DFLT dflt` when none is.
+priv fn FeaCompile.declared(c: FeaCompile) -> Vec<u64> {
+    if c.systems.is_empty() { return [fea_system(FEA_DFLT_SCRIPT, FEA_DFLT_LANGUAGE)] }
+    c.systems.clone()
+}
+
+priv fn FeaCompile.language_system(mut c: FeaCompile, tree: FeaTree, node: u32) {
+    let tags: Vec<u32> = []
+    for item in tree.items_of(node) {
+        if tree.kind(item) == FK_TAG { tags.push(ot_tag(tree.text_of(item))) }
+    }
+    let system = fea_system(tags[0], tags[1])
+    if !c.systems.contains(system) { c.systems.push(system) }
+}
+
+/// Notes the tables a `table` block fills. A block without a name record does not fill `name`, and a STAT with names fills it too.
+priv fn FeaCompile.table(mut c: FeaCompile, tree: FeaTree, node: u32) {
+    let tag = tree.text_of(tree.find(node, FK_TAG)).to_owned()
+    let named = if tag == "name" { tree.find(node, FK_NAME_RECORD_NODE) != FEA_NOTHING } else { tag == "STAT" && fea_stat_names(tree, node) }
+    for i in 0..FEA_FOREIGN.len() {
+        if FEA_FOREIGN[i] == tag && (tag != "name" || named) { c.foreign[i] = true }
+    }
+    if named { c.foreign[4] = true }
+}
+
+/// Appends the glyphs an item stands for, in the order it gives them, and answers how it gives them.
+priv fn FeaCompile.glyphs(c: FeaCompile, mut tree: FeaTree, id: u32, mut out: Vec<u16>) -> u8 {
+    let item = tree.item(id)
+    match item.kind {
+        FK_GLYPH_NAME => {
+            out.push(item.at.to_u16())
+            FEA_ONE_GLYPH
+        },
+        FK_NAMED_GLYPH_CLASS => {
+            // A class can name itself before it is defined, at which fea-rs ends the process.
+            if c.classes[item.at.to_u64()].is_none() && c.first_member[item.at.to_u64()] == FEA_NOTHING { tree.item_error(id, "the class is not defined yet") }
+            c.named_glyphs(item.at, mut out)
+            FEA_CLASS
+        },
+        FK_GLYPH_CLASS => {
+            for i in item.at.to_u64()..item.at.to_u64() + item.len.to_u64() {
+                let member = tree.links[i]
+                if tree.kind(member) == FK_GLYPH_RANGE { fea_put_range(mut tree, member, mut out) } else if fea_glyphs_kind(tree.kind(member)) { let _ = c.glyphs(mut tree, member, mut out) }
+            }
+            FEA_CLASS
+        },
+        _ => FEA_NULL,
+    }
+}
+
+/// The glyphs of a named class. A glyph class hides a mark class of its name.
+priv fn FeaCompile.named_glyphs(c: FeaCompile, word: u32, mut out: Vec<u16>) {
+    let run = c.classes[word.to_u64()]
+    if !run.is_none() {
+        for i in run.start()..run.end() { out.push(c.lists[i]) }
+        return
+    }
+    let at = c.first_member[word.to_u64()]
+    while at != FEA_NOTHING {
+        let member = c.members[at.to_u64()]
+        for i in member.glyphs.start()..member.glyphs.end() { out.push(c.lists[i]) }
+        at = member.next
+    }
+}
+
+priv fn fea_put_range(mut tree: FeaTree, node: u32, mut out: Vec<u16>) {
+    let glyphs: Vec<u32> = []
+    let missing: Vec<str> = []
+    let wrong = fea_range_glyphs(tree, node, mut glyphs, mut missing)
+    for glyph in glyphs {
+        if glyph != FEA_NOTHING { out.push(glyph.to_u16()) }
+    }
+    for name in missing { tree.item_error(node, "Range member '$name' does not exist in font") }
+    if wrong is .Some(message) { tree.item_error(node, message) }
+}
+
+/// The set of the glyphs an item stands for.
+priv fn FeaCompile.set_of(mut c: FeaCompile, mut tree: FeaTree, id: u32) -> u32 {
+    let item = tree.item(id)
+    if item.kind == FK_NAMED_GLYPH_CLASS && c.class_sets[item.at.to_u64()] != FEA_NOTHING { return c.class_sets[item.at.to_u64()] }
+    let glyphs: Vec<u16> = []
+    if c.glyphs(mut tree, id, mut glyphs) == FEA_NULL { tree.item_error(id, "NULL stands for no glyph here") }
+    let set = c.lookups.sets.intern(mut glyphs)
+    if item.kind == FK_NAMED_GLYPH_CLASS { c.class_sets[item.at.to_u64()] = set }
+    set
+}
+
+/// The glyph an item stands for, glyph 0 for `NULL`.
+priv fn fea_glyph(tree: FeaTree, id: u32) -> u16 {
+    let item = tree.item(id)
+    if item.kind == FK_GLYPH_NAME { item.at.to_u16() } else { 0 }
+}
+
+/// A number of 16 bits with a sign.
+priv fn fea_signed(mut tree: FeaTree, id: u32) -> i16 {
+    let number = std.num.parse_i64(tree.text_of(id)) catch { std.Malformed { .. } => 0x10000, std.Overflow { .. } => 0x10000 }
+    if number < -0x8000 || number > 0x7FFF {
+        tree.item_error(id, "the number does not fit 16 bits")
+        return 0
+    }
+    number.to_i16()
+}
+
+priv fn FeaCompile.definition(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    match tree.kind(node) {
+        FK_GLYPH_CLASS_DEF_NODE => {
+            let name = FEA_NOTHING
+            let glyphs: Vec<u16> = []
+            for item in fea_items(tree, node) {
+                if !fea_class_kind(tree.kind(item)) { continue }
+                if name == FEA_NOTHING { name = tree.item(item).at } else { let _ = c.glyphs(mut tree, item, mut glyphs) }
+            }
+            c.classes[name.to_u64()] = OtRun.new(c.lists.len(), glyphs.len())
+            c.class_sets[name.to_u64()] = FEA_NOTHING
+            ot_append(mut c.lists, glyphs)
+        },
+        FK_MARK_CLASS_NODE => c.mark_class(mut tree, node),
+        _ => {
+            let value = c.value(mut tree, tree.find(node, FK_VALUE_RECORD_NODE)).clear_zeros()
+            c.value_names[tree.item(tree.find(node, FK_IDENT)).at.to_u64()] = ot_index(c.named_values.len())
+            c.named_values.push(value)
+        },
+    }
+}
+
+priv fn FeaCompile.mark_class(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let target = fea_target(tree, node)
+    let glyphs: Vec<u16> = []
+    let _ = c.glyphs(mut tree, target, mut glyphs)
+    if glyphs.is_empty() { tree.item_error(target, "Empty glyph class in mark class definition") }
+    let place = tree.find(node, FK_ANCHOR_NODE)
+    let anchor = c.anchor(mut tree, place)
+    // fea-rs meets marks without an anchor only where a rule uses their class, and ends the process there.
+    if tree.find(place, FK_NULL_KW) != FEA_NOTHING { tree.item_error(place, "the marks of a class must have an anchor") }
+    let word: u64 = 0
+    for item in fea_items(tree, node) {
+        if tree.kind(item) == FK_NAMED_GLYPH_CLASS { word = tree.item(item).at.to_u64() }
+    }
+    let run = OtRun.new(c.lists.len(), glyphs.len())
+    ot_append(mut c.lists, glyphs)
+    let added = ot_index(c.members.len())
+    c.members.push(FeaMember { glyphs: run, anchor, next: FEA_NOTHING })
+    let last = c.last_member[word]
+    if last == FEA_NOTHING { c.first_member[word] = added } else { c.members[last.to_u64()].next = added }
+    c.last_member[word] = added
+    if c.classes[word].is_none() { c.class_sets[word] = FEA_NOTHING }
+}
+
+/// The index of an anchor, `OT_NONE` for a null one.
+priv fn FeaCompile.anchor(mut c: FeaCompile, mut tree: FeaTree, node: u32) -> u32 {
+    if tree.find(node, FK_NULL_KW) != FEA_NOTHING { return OT_NONE }
+    let name = tree.find(node, FK_IDENT)
+    if name != FEA_NOTHING {
+        let anchor = c.anchor_names[tree.item(name).at.to_u64()]
+        if anchor == FEA_NOTHING { tree.item_error(name, "anchor is not defined") }
+        return anchor
+    }
+    let numbers: Vec<i16> = []
+    for item in fea_items(tree, node) {
+        if tree.kind(item) == FK_NUMBER { numbers.push(fea_signed(mut tree, item)) }
+    }
+    if numbers.len() < 2 {
+        tree.item_error(node, "unexpected parse failure, please file a bug")
+        return OT_NONE
+    }
+    c.lookups.anchors.push(OtAnchor.at(numbers[0], numbers[1]))
+    ot_index(c.lookups.anchors.len() - 1)
+}
+
+priv fn FeaCompile.anchor_def(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let place = tree.find(node, FK_ANCHOR_NODE)
+    let anchor = c.anchor(mut tree, place)
+    if anchor == OT_NONE {
+        tree.item_error(place, "named anchor definition can only be in format A or B")
+        return
+    }
+    let name = tree.find(node, FK_IDENT)
+    let word = tree.item(name).at.to_u64()
+    if c.anchor_names[word] != FEA_NOTHING { tree.item_error(name, "duplicate anchor definition") }
+    c.anchor_names[word] = anchor
+}
+
+/// The value a value record gives, with the fields it writes as 0.
+priv fn FeaCompile.value(c: FeaCompile, mut tree: FeaTree, node: u32) -> FeaValue {
+    if node == FEA_NOTHING || tree.find(node, FK_NULL_KW) != FEA_NOTHING { return FeaValue.none() }
+    let name = tree.find(node, FK_IDENT)
+    if name != FEA_NOTHING { return c.named_values[c.value_names[tree.item(name).at.to_u64()].to_u64()] }
+    let numbers: Vec<i16> = []
+    for item in fea_items(tree, node) {
+        if tree.kind(item) == FK_NUMBER { numbers.push(fea_signed(mut tree, item)) }
+    }
+    let value = FeaValue.none()
+    if numbers.len() == 4 {
+        value.format = OT_X_PLACEMENT | OT_Y_PLACEMENT | OT_X_ADVANCE | OT_Y_ADVANCE
+        value.x_placement = numbers[0]
+        value.y_placement = numbers[1]
+        value.x_advance = numbers[2]
+        value.y_advance = numbers[3]
+    } else if numbers.len() == 1 && c.vertical {
+        value.format = OT_Y_ADVANCE
+        value.y_advance = numbers[0]
+    } else if numbers.len() == 1 {
+        value.format = OT_X_ADVANCE
+        value.x_advance = numbers[0]
+    }
+    value
+}
+
+priv fn FeaCompile.feature(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let tag = fea_tag_of(tree, node)
+    let declared = c.declared()
+    let first = declared[0]
+    for system in declared { first = std.num.min(first, system) }
+    c.active.push(FeaActive { tag, systems: [first], chosen: false, defaults: [], languages: [], scripts: [] })
+    c.vertical = tag == ot_tag("valt") || tag == ot_tag("vhal") || tag == ot_tag("vkrn") || tag == ot_tag("vpal")
+    c.clear_flags()
+    if tag == FEA_AALT { c.aalt_block(mut tree, node) } else { c.feature_block(mut tree, node, tag) }
+    let closed = c.lookups.finish()
+    c.add(closed)
+    c.end_feature()
+    c.vertical = false
+    c.clear_flags()
+}
+
+priv fn FeaCompile.feature_block(mut c: FeaCompile, mut tree: FeaTree, node: u32, tag: u32) {
+    let items: Vec<u32> = []
+    for item in tree.items_of(node) { items.push(item) }
+    c.label(mut tree, node, tag)
+    let inside = false
+    for item in items {
+        let kind = tree.kind(item)
+        if inside && kind == FK_R_BRACE { break }
+        // A comment that asks for generated rules ends the lookup before it, the first such comment of each feature.
+        if inside && kind == FK_COMMENT && tree.text_of(item).starts_with("# Automatic Code") && !c.marked.contains(tag) {
+            let closed = c.lookups.finish()
+            c.add(closed)
+            c.marked.push(tag)
+        }
+        if inside && !fea_trivia(kind) { c.statement(mut tree, item) }
+        if kind == FK_L_BRACE { inside = true }
+    }
+}
+
+/// Reads the names of a stylistic set or the parameters of a character variant. A later block of the feature that has some replaces them.
+priv fn FeaCompile.label(mut c: FeaCompile, mut tree: FeaTree, node: u32, tag: u32) {
+    let given = fea_set_labels(tree, fea_nodes(tree, node, FK_FEATURE_NAMES_KW), tag)
+    let blocks = fea_nodes(tree, node, FK_CV_PARAMETERS_KW)
+    for i in 1..blocks.len() { tree.item_warning(blocks[i], "Duplicate cvParameters block will be ignored. This is not disallowed by the spec, but is not currently supported.") }
+    if !blocks.is_empty() { given = .Some(fea_variant_labels(mut tree, blocks[0], tag)) }
+    let .Some(labels) = given else { return }
+    if labels.filled { c.foreign[4] = true }
+    c.labels.retain() { old => old.tag != tag }
+    c.labels.push(labels)
+}
+
+priv fn FeaCompile.clear_flags(mut c: FeaCompile) {
+    c.lookups.flag = 0
+    c.lookups.filter = FEA_NOTHING
+}
+
+/// Adds a lookup to the feature, if there are both.
+priv fn FeaCompile.add(mut c: FeaCompile, lookup: Option<u32>) {
+    let .Some(id) = lookup else { return }
+    if id == FEA_EMPTY_ID || c.active.is_empty() { return }
+    if !c.active[0].chosen {
+        c.active[0].defaults.push(id)
+        return
+    }
+    for s in 0..c.active[0].systems.len() {
+        let system = c.active[0].systems[s]
+        if (system & 0xFFFFFFFF).to_u32() == FEA_DFLT_LANGUAGE { fea_push_id(mut c.active[0].scripts, system >> 32, id) } else { fea_push_id(mut c.active[0].languages, system, id) }
+    }
+}
+
+priv fn fea_push_id(mut lists: Vec<FeaIds>, key: u64, id: u32) {
+    for i in 0..lists.len() {
+        if lists[i].key == key {
+            lists[i].ids.push(id)
+            return
+        }
+    }
+    lists.push(FeaIds { key, ids: [id] })
+}
+
+priv fn fea_ids_at(lists: Vec<FeaIds>, key: u64) -> Option<u64> {
+    for i in 0..lists.len() {
+        if lists[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+/// Puts language systems of one script in force.
+priv fn FeaCompile.choose(mut c: FeaCompile, script: u32, languages: Vec<u32>, exclude: bool, required: bool) {
+    let closed = c.lookups.finish_part()
+    c.add(closed)
+    let systems: Vec<u64> = []
+    let default = fea_system(script, FEA_DFLT_LANGUAGE)
+    let declared = c.declared()
+    for language in languages {
+        let system = fea_system(script, language)
+        if systems.contains(system) { continue }
+        systems.push(system)
+        if language == FEA_DFLT_LANGUAGE || fea_ids_at(c.active[0].languages, system).is_some() { continue }
+        // A language starts with the lookups its script has so far.
+        let ids: Vec<u32> = []
+        if !exclude {
+            let of_script = fea_ids_at(c.active[0].scripts, script.to_u64())
+            if declared.contains(system) || (declared.contains(default) && of_script.is_some()) {
+                for id in c.active[0].defaults { ids.push(id) }
+            }
+            if of_script is .Some(at) {
+                for id in c.active[0].scripts[at].ids { ids.push(id) }
+            }
+        }
+        c.active[0].languages.push(FeaIds { key: system, ids })
+    }
+    let tag = c.active[0].tag
+    if required {
+        for system in systems { c.required.push(FeaFeature { tag, language: (system & 0xFFFFFFFF).to_u32(), script, ids: [] }) }
+    }
+    c.active[0].systems = systems
+    c.active[0].chosen = true
+}
+
+/// Gives each language system of the feature its lookups.
+priv fn FeaCompile.end_feature(mut c: FeaCompile) {
+    let active = c.active.pop() catch { NotFound => return }
+    let declared = c.declared()
+    let given: Vec<u64> = []
+    for list in active.scripts {
+        let system = fea_system(list.key.to_u32(), FEA_DFLT_LANGUAGE)
+        given.push(system)
+        if declared.contains(system) { c.give(active.tag, system, active.defaults) }
+        c.give(active.tag, system, list.ids)
+    }
+    for list in active.languages {
+        given.push(list.key)
+        c.give(active.tag, list.key, list.ids)
+    }
+    for system in declared {
+        if !given.contains(system) { c.give(active.tag, system, active.defaults) }
+    }
+}
+
+priv fn FeaCompile.give(mut c: FeaCompile, tag: u32, system: u64, ids: [u32]) {
+    let at = c.feature_at(tag, (system >> 32).to_u32(), (system & 0xFFFFFFFF).to_u32())
+    for id in ids { c.features[at].ids.push(id) }
+}
+
+/// A feature's tag and its language system as one text.
+pub fn fea_feature_key(tag: u32, script: u32, language: u32) -> str { "$tag $script $language" }
+
+/// The place of a feature under a language system, put last when it is new.
+pub fn FeaCompile.feature_at(mut c: FeaCompile, tag: u32, script: u32, language: u32) -> u64 {
+    let key = fea_feature_key(tag, script, language)
+    let known = c.places.lookup_str(key)
+    if known is .Some(place) { return place }
+    let place = c.features.len()
+    c.places.insert(key, place)
+    c.features.push(FeaFeature { tag, language, script, ids: [] })
+    place
+}
+
+priv fn FeaCompile.aalt_block(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    c.aalt = true
+    c.aalt_extension = tree.find(node, FK_USE_EXTENSION_KW) != FEA_NOTHING
+    c.aalt_features = []
+    c.alternates = FeaAlternates.new()
+    for item in fea_statements(tree, node) {
+        match tree.kind(item) {
+            FK_GSUB_TYPE1 => {
+                let targets: Vec<u16> = []
+                let substitutes: Vec<u16> = []
+                let sides = fea_sides(tree, item)
+                if !c.single_sides(mut tree, sides.0, sides.1, mut targets, mut substitutes) { continue }
+                for i in 0..targets.len() { c.alternates.add(targets[i], substitutes[i % substitutes.len()]) }
+            },
+            FK_GSUB_TYPE3 => {
+                let sides = fea_sides(tree, item)
+                let glyphs: Vec<u16> = []
+                let _ = c.glyphs(mut tree, sides.1, mut glyphs)
+                for glyph in glyphs { c.alternates.add(fea_glyph(tree, sides.0), glyph) }
+            },
+            FK_AALT_FEATURE_NODE => c.aalt_features.push(fea_tag_of(tree, item)),
+            _ => {},
+        }
+    }
+}
+
+/// The first item for glyphs of a rule, its target, and the first after `by` or `from`, `FEA_NOTHING` where there is none. A range without brackets is no item for glyphs, so that a rule with one for its target has the item after `by` for both.
+priv fn fea_sides(tree: FeaTree, node: u32) -> (u32, u32) {
+    let before = FEA_NOTHING
+    let behind = FEA_NOTHING
+    let after = false
+    for item in tree.items_of(node) {
+        let kind = tree.kind(item)
+        if kind == FK_BY_KW || kind == FK_FROM_KW { after = true }
+        if !fea_glyphs_kind(kind) { continue }
+        if after && behind == FEA_NOTHING { behind = item }
+        if before == FEA_NOTHING { before = item }
+    }
+    (before, behind)
+}
+
+priv fn FeaCompile.lookup_block(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let closed = c.lookups.finish()
+    c.add(closed)
+    let outside = c.active.is_empty()
+    if outside { c.clear_flags() }
+    let vertical = c.vertical
+    c.vertical = false
+    c.lookups.name = tree.item(tree.find(node, FK_LABEL)).at
+    c.lookups.extension = tree.find(node, FK_USE_EXTENSION_KW) != FEA_NOTHING
+    for item in fea_statements(tree, node) { c.statement(mut tree, item) }
+    let ended = c.lookups.finish()
+    if outside { c.clear_flags() } else { c.add(ended) }
+    c.vertical = vertical
+}
+
+priv fn FeaCompile.statement(mut c: FeaCompile, mut tree: FeaTree, item: u32) {
+    match tree.kind(item) {
+        FK_SCRIPT_NODE => {
+            let script = fea_tag_of(tree, item)
+            if c.active[0].systems.len() != 1 || c.active[0].systems[0] != fea_system(script, FEA_DFLT_LANGUAGE) { c.clear_flags() }
+            c.choose(script, [FEA_DFLT_LANGUAGE], false, false)
+        },
+        FK_LANGUAGE_NODE => {
+            let languages: Vec<u32> = []
+            for tag in tree.items_of(item) {
+                if tree.kind(tag) == FK_TAG { languages.push(ot_tag(tree.text_of(tag))) }
+            }
+            let script = (c.active[0].systems[0] >> 32).to_u32()
+            c.choose(script, languages, tree.find(item, FK_EXCLUDE_DFLT_KW) != FEA_NOTHING, tree.find(item, FK_REQUIRED_KW) != FEA_NOTHING)
+        },
+        FK_LOOKUP_FLAG_NODE => c.lookup_flag(mut tree, item),
+        FK_GLYPH_CLASS_DEF_NODE | FK_MARK_CLASS_NODE | FK_VALUE_RECORD_DEF_NODE => c.definition(mut tree, item),
+        FK_SUBTABLE_NODE => {
+            if !c.lookups.open.is_empty() && c.lookups.open[0].kind == FEA_SINGLE_POS { tree.item_warning(item, "subtable breaks are ignored in single positioning lookups") } else { c.lookups.break_subtable() }
+        },
+        FK_LOOKUP_REF_NODE => {
+            let id = c.lookup_named(mut tree, item)
+            c.add(id)
+        },
+        FK_LOOKUP_BLOCK_NODE => c.lookup_block(mut tree, item),
+        FK_GSUB_TYPE1 => c.single_sub(mut tree, item),
+        FK_GSUB_TYPE2 => c.multiple_sub(mut tree, item),
+        FK_GSUB_TYPE3 => {
+            let sides = fea_sides(tree, item)
+            let glyphs: Vec<u16> = []
+            let _ = c.glyphs(mut tree, sides.1, mut glyphs)
+            c.open(FEA_ALTERNATE)
+            let entry = c.lookups.list(glyphs)
+            c.lookups.put(fea_glyph(tree, sides.0), entry)
+        },
+        FK_GSUB_TYPE4 => c.ligature_sub(mut tree, item),
+        FK_GSUB_TYPE6 => c.contextual_sub(mut tree, item),
+        FK_GSUB_TYPE8 => c.reverse_sub(mut tree, item),
+        FK_GSUB_IGNORE => c.ignored(mut tree, item, FEA_CHAIN),
+        FK_GPOS_IGNORE => c.ignored(mut tree, item, FEA_CHAIN_POS),
+        FK_GPOS_TYPE1 => {
+            let glyphs: Vec<u16> = []
+            let _ = c.glyphs(mut tree, fea_target(tree, item), mut glyphs)
+            let value = c.value(mut tree, tree.find(item, FK_VALUE_RECORD_NODE)).clear_zeros()
+            c.open(FEA_SINGLE_POS)
+            let entry = ot_index(c.lookups.values.len())
+            c.lookups.values.push(value)
+            for glyph in glyphs { c.lookups.put(glyph, entry) }
+        },
+        FK_GPOS_TYPE2 => c.pair_pos(mut tree, item),
+        FK_GPOS_TYPE3 => c.cursive(mut tree, item),
+        FK_GPOS_TYPE4 => c.mark_attach(mut tree, item, FEA_MARK_TO_BASE),
+        FK_GPOS_TYPE5 => c.mark_to_ligature(mut tree, item),
+        FK_GPOS_TYPE6 => c.mark_attach(mut tree, item, FEA_MARK_TO_MARK),
+        FK_GPOS_TYPE8 => c.contextual_pos(mut tree, item),
+        _ => {},
+    }
+}
+
+/// Opens a lookup for a rule, and gives the feature the lookup this closes.
+priv fn FeaCompile.open(mut c: FeaCompile, kind: u16) {
+    let closed = c.lookups.ensure(kind)
+    c.add(closed)
+}
+
+/// The lookup a statement names.
+priv fn FeaCompile.lookup_named(c: FeaCompile, mut tree: FeaTree, node: u32) -> Option<u32> {
+    let label = tree.find(node, FK_IDENT)
+    let id = c.lookups.named[tree.item(label).at.to_u64()]
+    if id == FEA_NO_ID {
+        tree.item_error(label, "the lookup is not closed yet")
+        return .None
+    }
+    .Some(id)
+}
+
+priv fn FeaCompile.lookup_flag(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    c.clear_flags()
+    let number = tree.find(node, FK_NUMBER)
+    if number != FEA_NOTHING {
+        c.lookups.flag = ((fea_short(tree.text_of(number)) ?? 0) & 0x1F).to_u16()
+        return
+    }
+    let items = fea_items(tree, node)
+    for i in 1..items.len() {
+        match tree.kind(items[i]) {
+            FK_RIGHT_TO_LEFT_KW => c.lookups.flag |= 1,
+            FK_IGNORE_BASE_GLYPHS_KW => c.lookups.flag |= 2,
+            FK_IGNORE_LIGATURES_KW => c.lookups.flag |= 4,
+            FK_IGNORE_MARKS_KW => c.lookups.flag |= 8,
+            FK_MARK_ATTACHMENT_TYPE_KW => {
+                let set = c.set_of(mut tree, items[i + 1])
+                c.lookups.flag = fea_attachment_flag(c.lookups.flag, fea_number_of(mut c.attach_sets, set))
+            },
+            FK_USE_MARK_FILTERING_SET_KW => {
+                let set = c.set_of(mut tree, items[i + 1])
+                c.lookups.flag |= OT_USE_MARK_FILTERING_SET
+                c.lookups.filter = fea_number_of(mut c.filter_sets, set)
+            },
+            _ => {},
+        }
+    }
+}
+
+/// A lookup's flag with the mark attachment class of the set of marks numbered `set`, from 0. The flag has 8 bits for the class, and fea-rs keeps the low ones of a larger number.
+pub fn fea_attachment_flag(flag: u16, set: u32) -> u16 { (flag & 0xFF) | (((set + 1) & 0xFF) << 8).to_u16() }
+
+/// The place of a number in a list, put last when it is new.
+priv fn fea_number_of(mut list: Vec<u32>, number: u32) -> u32 {
+    for i in 0..list.len() {
+        if list[i] == number { return ot_index(i) }
+    }
+    list.push(number)
+    ot_index(list.len() - 1)
+}
+
+/// The glyphs of the two sides of a single substitution, and whether they fit each other. `substitutes` is one glyph for all targets, or one for each; it is glyph 0 for `NULL`.
+priv fn FeaCompile.single_sides(c: FeaCompile, mut tree: FeaTree, target: u32, substitute: u32, mut targets: Vec<u16>, mut substitutes: Vec<u16>) -> bool {
+    let from = c.glyphs(mut tree, target, mut targets)
+    let to = if substitute == FEA_NOTHING { FEA_NULL } else { c.glyphs(mut tree, substitute, mut substitutes) }
+    if from == FEA_NULL {
+        tree.item_error(target, "NULL is not a valid substitution target")
+        return false
+    }
+    if to == FEA_NULL { substitutes.push(0) }
+    if to != FEA_CLASS || substitutes.len() == 1 { return true }
+    if from == FEA_ONE_GLYPH {
+        tree.item_error(substitute, "cannot sub glyph by glyph class")
+        return false
+    }
+    if targets.len() != substitutes.len() {
+        tree.item_error(substitute, "class has different length (${targets.len()}) than target (${substitutes.len()})")
+        return false
+    }
+    true
+}
+
+priv fn FeaCompile.single_sub(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let sides = fea_sides(tree, node)
+    let targets: Vec<u16> = []
+    let substitutes: Vec<u16> = []
+    if !c.single_sides(mut tree, sides.0, sides.1, mut targets, mut substitutes) { return }
+    if sides.1 == FEA_NOTHING || tree.kind(sides.1) == FK_NULL_KW {
+        // A glyph that goes away is a multiple substitution by nothing.
+        c.open(FEA_MULTIPLE)
+        let entry = c.lookups.list([])
+        for glyph in targets { c.lookups.put(glyph, entry) }
+        return
+    }
+    if c.lookups.is_open(FEA_MULTIPLE) {
+        for i in 0..targets.len() {
+            let entry = c.lookups.list([substitutes[i % substitutes.len()]])
+            c.lookups.put(targets[i], entry)
+        }
+        return
+    }
+    if c.lookups.is_open(FEA_LIGATURE) {
+        for i in 0..targets.len() {
+            if c.lookups.add_ligature([targets[i]], substitutes[i % substitutes.len()]) {
+                tree.item_error(node, "Ligature substitution shadows existing rule")
+                return
+            }
+        }
+        return
+    }
+    c.open(FEA_SINGLE)
+    for i in 0..targets.len() { c.lookups.put(targets[i], substitutes[i % substitutes.len()].to_u32()) }
+}
+
+/// The glyphs of each substitute of a multiple substitution.
+priv fn FeaCompile.substitutes(c: FeaCompile, mut tree: FeaTree, items: [u32], mut lists: Vec<Vec<u16>>, mut kinds: Vec<u8>) {
+    for item in items {
+        let glyphs: Vec<u16> = []
+        kinds.push(c.glyphs(mut tree, item, mut glyphs))
+        lists.push(glyphs)
+    }
+}
+
+/// Whether every class among the substitutes has a glyph for each of `count` targets. Says so of the first that has not.
+priv fn fea_fits(mut tree: FeaTree, items: [u32], lists: Vec<Vec<u16>>, kinds: Vec<u8>, count: u64) -> bool {
+    for i in 0..items.len() {
+        if kinds[i] == FEA_CLASS && lists[i].len() != count {
+            tree.item_error(items[i], "replacement class must have same length as target")
+            return false
+        }
+    }
+    true
+}
+
+/// The substitutes of target `i`.
+priv fn fea_sequence(lists: Vec<Vec<u16>>, kinds: Vec<u8>, i: u64) -> Vec<u16> {
+    let glyphs: Vec<u16> = []
+    for k in 0..lists.len() {
+        if kinds[k] == FEA_ONE_GLYPH { glyphs.push(lists[k][0]) } else if kinds[k] == FEA_CLASS { glyphs.push(lists[k][i]) }
+    }
+    glyphs
+}
+
+/// The items for glyphs after `by`, or before it.
+priv fn fea_side(tree: FeaTree, node: u32, after: bool) -> Vec<u32> {
+    let items: Vec<u32> = []
+    let met = false
+    for item in tree.items_of(node) {
+        let kind = tree.kind(item)
+        if kind == FK_BY_KW { met = true }
+        if met == after && fea_glyphs_kind(kind) { items.push(item) }
+    }
+    items
+}
+
+priv fn FeaCompile.multiple_sub(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let targets: Vec<u16> = []
+    let _ = c.glyphs(mut tree, fea_target(tree, node), mut targets)
+    let items = fea_side(tree, node, true)
+    let lists: Vec<Vec<u16>> = []
+    let kinds: Vec<u8> = []
+    c.substitutes(mut tree, items, mut lists, mut kinds)
+    if !fea_fits(mut tree, items, lists, kinds, targets.len()) { return }
+    c.lookups.promote(FEA_MULTIPLE)
+    c.open(FEA_MULTIPLE)
+    for i in 0..targets.len() {
+        let entry = c.lookups.list(fea_sequence(lists, kinds, i))
+        c.lookups.put(targets[i], entry)
+    }
+}
+
+/// Every sequence of one glyph from each list, one after another, the last list's glyphs changing first.
+priv fn fea_sequences(lists: Vec<Vec<u16>>) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let places: Vec<u64> = []
+    for list in lists {
+        if list.is_empty() { return out }
+        places.push(0)
+    }
+    while true {
+        for k in 0..lists.len() { out.push(lists[k][places[k]]) }
+        let k = lists.len()
+        while k > 0 {
+            places[k - 1] += 1
+            if places[k - 1] < lists[k - 1].len() { break }
+            places[k - 1] = 0
+            k -= 1
+        }
+        if k == 0 { break }
+    }
+    out
+}
+
+priv fn FeaCompile.ligature_sub(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let lists: Vec<Vec<u16>> = []
+    for item in fea_side(tree, node, false) {
+        let glyphs: Vec<u16> = []
+        let _ = c.glyphs(mut tree, item, mut glyphs)
+        lists.push(glyphs)
+    }
+    let result = FEA_NOTHING
+    for item in fea_side(tree, node, true) {
+        if result == FEA_NOTHING && !fea_class_kind(tree.kind(item)) { result = item }
+    }
+    if result == FEA_NOTHING {
+        tree.item_error(node, "a ligature must be one glyph")
+        return
+    }
+    let glyph = fea_glyph(tree, result)
+    c.lookups.promote(FEA_LIGATURE)
+    c.open(FEA_LIGATURE)
+    let targets = fea_sequences(lists)
+    let length = lists.len()
+    for i in 0..targets.len() / length {
+        if c.lookups.add_ligature(targets[i * length..(i + 1) * length], glyph) {
+            tree.item_error(node, "Ligature substitution shadows existing rule")
+            return
+        }
+    }
+}
+
+/// The sets of a sequence of a contextual rule, in the order of the text.
+priv fn FeaCompile.sequence(mut c: FeaCompile, mut tree: FeaTree, node: u32, kind: u16) -> Vec<u32> {
+    let sets: Vec<u32> = []
+    for item in fea_items(tree, tree.find(node, kind)) {
+        if fea_glyphs_kind(tree.kind(item)) { sets.push(c.set_of(mut tree, item)) }
+    }
+    sets
+}
+
+/// The sets of the backtrack of a rule, closest first.
+priv fn FeaCompile.backtrack(mut c: FeaCompile, mut tree: FeaTree, node: u32) -> Vec<u32> {
+    let sets = c.sequence(mut tree, node, FK_BACKTRACK_SEQUENCE)
+    sets.reverse()
+    sets
+}
+
+/// Says which input classes of a rule are empty, and answers whether one is.
+priv fn FeaCompile.empty_input(c: FeaCompile, mut tree: FeaTree, inputs: [u32], sets: [u32]) -> bool {
+    let empty = false
+    for i in 0..inputs.len() {
+        if c.lookups.sets.len_of(sets[i]) > 0 { continue }
+        tree.item_error(fea_target(tree, inputs[i]), "Empty glyph class in contextual rule")
+        empty = true
+    }
+    empty
+}
+
+priv fn FeaCompile.contextual_sub(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let backtrack = c.backtrack(mut tree, node)
+    let lookahead = c.sequence(mut tree, node, FK_LOOKAHEAD_SEQUENCE)
+    let inputs = fea_inputs(tree, node)
+    let rule = tree.find(node, FK_INLINE_SUB_NODE)
+    let applied: Option<u32> = .None
+    if rule != FEA_NOTHING {
+        let substitutes: Vec<u32> = []
+        let null = false
+        for item in fea_items(tree, rule) {
+            if tree.kind(item) == FK_NULL_KW { null = true }
+            if fea_glyphs_kind(tree.kind(item)) { substitutes.push(item) }
+        }
+        if inputs.len() == 1 && (null || substitutes.len() != 1) {
+            if null { substitutes = [] }
+            c.contextual_multiple(mut tree, inputs[0], substitutes, backtrack, lookahead)
+            return
+        }
+        if substitutes.is_empty() {
+            tree.item_error(node, "the rule names no substitute")
+            return
+        }
+        applied = if inputs.len() == 1 { c.inner_single(mut tree, inputs[0], substitutes[0]) } else { c.inner_ligature(mut tree, inputs, substitutes) }
+    }
+    let input: Vec<u32> = []
+    let records: Vec<u32> = []
+    for i in 0..inputs.len() {
+        input.push(c.set_of(mut tree, fea_target(tree, inputs[i])))
+        if i == 0 {
+            if applied is .Some(id) {
+                records.push(0)
+                records.push(id)
+            }
+        }
+        c.records(mut tree, inputs[i], i.to_u32(), false, mut records)
+    }
+    if c.empty_input(mut tree, inputs, input) { return }
+    c.open(FEA_CHAIN)
+    c.lookups.add_context(backtrack, input, lookahead, records)
+}
+
+/// Appends the lookups an input position names.
+priv fn FeaCompile.records(c: FeaCompile, mut tree: FeaTree, input: u32, place: u32, gpos: bool, mut records: Vec<u32>) {
+    for item in fea_items(tree, input) {
+        if tree.kind(item) != FK_LOOKUP_REF_NODE { continue }
+        let named = c.lookup_named(mut tree, item)
+        let .Some(id) = named else { continue }
+        let label = tree.find(item, FK_IDENT)
+        if id == FEA_EMPTY_ID {
+            let message = "the lookup '${tree.text_of(label)}' holds no rule"
+            tree.item_error(label, message)
+        } else if (id < FEA_GSUB_ID) != gpos {
+            tree.item_error(label, if gpos { "Invalid lookup type: expected GPOS, found GSUB" } else { "Invalid lookup: expected GSUB, found GPOS" })
+        }
+        records.push(place)
+        records.push(id)
+    }
+}
+
+/// Puts the single substitution of a contextual rule in an inner lookup, and answers its id.
+priv fn FeaCompile.inner_single(mut c: FeaCompile, mut tree: FeaTree, input: u32, substitute: u32) -> Option<u32> {
+    let targets: Vec<u16> = []
+    let substitutes: Vec<u16> = []
+    if !c.single_sides(mut tree, fea_target(tree, input), substitute, mut targets, mut substitutes) { return .None }
+    c.open(FEA_CHAIN)
+    let rows: Vec<u64> = []
+    for i in 0..targets.len() { rows.push((targets[i].to_u64() << 32) | substitutes[i % substitutes.len()].to_u64()) }
+    .Some(c.lookups.inner_single(rows))
+}
+
+/// Puts the ligature of a contextual rule in an inner lookup, and answers its id.
+priv fn FeaCompile.inner_ligature(mut c: FeaCompile, mut tree: FeaTree, inputs: [u32], substitutes: [u32]) -> Option<u32> {
+    let lists: Vec<Vec<u16>> = []
+    for input in inputs {
+        let glyphs: Vec<u16> = []
+        let _ = c.glyphs(mut tree, fea_target(tree, input), mut glyphs)
+        lists.push(glyphs)
+    }
+    let glyphs: Vec<u16> = []
+    let kind = c.glyphs(mut tree, substitutes[0], mut glyphs)
+    if substitutes.len() > 1 {
+        tree.item_error(substitutes[1], "ligature sub accepts only single replacement glyph")
+        return .None
+    }
+    if kind == FEA_NULL || glyphs.len() != 1 {
+        tree.item_error(substitutes[0], "ligature sub accepts only single glyph as replacement")
+        return .None
+    }
+    c.open(FEA_CHAIN)
+    .Some(c.lookups.inner_ligature(fea_sequences(lists), lists.len(), glyphs[0]))
+}
+
+/// Adds a rule for each glyph of a contextual multiple substitution: each may need an inner lookup of its own, and rules in a row that share one become one rule.
+priv fn FeaCompile.contextual_multiple(mut c: FeaCompile, mut tree: FeaTree, input: u32, substitutes: [u32], backtrack: [u32], lookahead: [u32]) {
+    let lists: Vec<Vec<u16>> = []
+    let kinds: Vec<u8> = []
+    c.substitutes(mut tree, substitutes, mut lists, mut kinds)
+    let place = fea_target(tree, input)
+    let targets: Vec<u16> = []
+    if c.glyphs(mut tree, place, mut targets) == FEA_NULL {
+        tree.item_error(place, "NULL stands for no glyph here")
+        return
+    }
+    if !fea_fits(mut tree, substitutes, lists, kinds, targets.len()) { return }
+    if targets.is_empty() {
+        tree.item_error(place, "Empty glyph class in contextual rule")
+        return
+    }
+    c.open(FEA_CHAIN)
+    for i in 0..targets.len() {
+        let id = c.lookups.inner_multiple(targets[i], fea_sequence(lists, kinds, i))
+        let one: Vec<u16> = [targets[i]]
+        let set = c.lookups.sets.intern(mut one)
+        c.lookups.add_context(backtrack, [set], lookahead, [0, id])
+    }
+}
+
+priv fn FeaCompile.ignored(mut c: FeaCompile, mut tree: FeaTree, node: u32, kind: u16) {
+    for pattern in fea_items(tree, node) {
+        if tree.kind(pattern) != FK_IGNORE_RULE_STATEMENT_NODE { continue }
+        let backtrack = c.backtrack(mut tree, pattern)
+        let lookahead = c.sequence(mut tree, pattern, FK_LOOKAHEAD_SEQUENCE)
+        let inputs = fea_inputs(tree, pattern)
+        let input: Vec<u32> = []
+        for item in inputs { input.push(c.set_of(mut tree, fea_target(tree, item))) }
+        if inputs.is_empty() { tree.item_error(pattern, "the rule names no glyph") }
+        if inputs.is_empty() || c.empty_input(mut tree, inputs, input) { continue }
+        c.open(kind)
+        c.lookups.add_context(backtrack, input, lookahead, [])
+    }
+}
+
+priv fn FeaCompile.reverse_sub(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let backtrack = c.backtrack(mut tree, node)
+    let lookahead = c.sequence(mut tree, node, FK_LOOKAHEAD_SEQUENCE)
+    let target = fea_target(tree, fea_inputs(tree, node)[0])
+    let rule = tree.find(node, FK_INLINE_SUB_NODE)
+    let substitute = if rule == FEA_NOTHING { FEA_NOTHING } else { fea_target(tree, rule) }
+    let targets: Vec<u16> = []
+    let substitutes: Vec<u16> = []
+    if !c.single_sides(mut tree, target, substitute, mut targets, mut substitutes) { return }
+    if targets.is_empty() {
+        tree.item_error(target, "Empty glyph class in contextual rule")
+        return
+    }
+    let rows: Vec<u64> = []
+    for i in 0..targets.len() { fea_put(mut rows, targets[i], substitutes[i % substitutes.len()].to_u32()) }
+    c.open(FEA_REVERSE)
+    c.lookups.add_reverse(backtrack, lookahead, rows)
+}
+
+/// A value of a pair: one that only writes zeros stands for an advance of 0, not for nothing.
+priv fn fea_pair_value(value: FeaValue, vertical: bool) -> FeaValue {
+    let cleared = value.clear_zeros()
+    if value.format == 0 || cleared.format != 0 { return cleared }
+    cleared.format = if vertical { OT_Y_ADVANCE } else { OT_X_ADVANCE }
+    cleared
+}
+
+priv fn FeaCompile.pair_pos(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let places: Vec<u32> = []
+    let records: Vec<u32> = []
+    let each = false
+    for item in fea_items(tree, node) {
+        let kind = tree.kind(item)
+        if kind == FK_ENUM_KW { each = true }
+        if fea_glyphs_kind(kind) { places.push(item) }
+        if kind == FK_VALUE_RECORD_NODE { records.push(item) }
+    }
+    let first: Vec<u16> = []
+    let second: Vec<u16> = []
+    let one = c.glyphs(mut tree, places[0], mut first)
+    let two = c.glyphs(mut tree, places[1], mut second)
+    if one == FEA_NULL || two == FEA_NULL {
+        tree.item_error(node, "NULL stands for no glyph here")
+        return
+    }
+    let value = c.value(mut tree, records[0])
+    let other = if records.len() > 1 { c.value(mut tree, records[1]) } else { FeaValue.none() }
+    let values = FeaValues { first: fea_pair_value(value, c.vertical), second: fea_pair_value(other, c.vertical) }
+    c.open(FEA_PAIR_POS)
+    if (one == FEA_CLASS || two == FEA_CLASS) && !each {
+        let left = c.lookups.sets.intern(mut first)
+        let right = c.lookups.sets.intern(mut second)
+        c.lookups.add_class_pair(left, right, values)
+    } else {
+        c.lookups.add_pairs(first, second, values)
+    }
+}
+
+/// The nodes of `kind` among a node's items.
+fn fea_nodes(tree: FeaTree, node: u32, kind: u16) -> Vec<u32> {
+    let nodes: Vec<u32> = []
+    for item in tree.items_of(node) {
+        if tree.kind(item) == kind { nodes.push(item) }
+    }
+    nodes
+}
+
+priv fn FeaCompile.cursive(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let glyphs: Vec<u16> = []
+    let _ = c.glyphs(mut tree, fea_target(tree, node), mut glyphs)
+    let anchors = fea_nodes(tree, node, FK_ANCHOR_NODE)
+    let entry = c.anchor(mut tree, anchors[0])
+    let exit = c.anchor(mut tree, anchors[1])
+    c.open(FEA_CURSIVE)
+    let row = ot_index(c.lookups.cursives.len())
+    c.lookups.cursives.push(entry)
+    c.lookups.cursives.push(exit)
+    for glyph in glyphs { c.lookups.put(glyph, row) }
+}
+
+/// Puts the marks of a class in the open lookup, and answers the class' number there. Says so when one of them is there under another class, and leaves the rest out.
+priv fn FeaCompile.put_marks(mut c: FeaCompile, mut tree: FeaTree, name: u32) -> Option<u16> {
+    let word = tree.item(name).at
+    let s = c.lookups.open[0].subtables.len() - 1
+    let class = ot_short(fea_number_of(mut c.lookups.open[0].subtables[s].names, word).to_u64())
+    let at = c.first_member[word.to_u64()]
+    while at != FEA_NOTHING {
+        let member = c.members[at.to_u64()]
+        for i in member.glyphs.start()..member.glyphs.end() {
+            let glyph = c.lists[i]
+            let met = fea_entry(c.lookups.open[0].subtables[s].marks, glyph)
+            let .Some(before) = met else {
+                fea_put(mut c.lookups.open[0].subtables[s].marks, glyph, ot_index(c.lookups.marks.len()))
+                c.lookups.marks.push(OtMark { class, anchor: member.anchor })
+                continue
+            }
+            let other = c.lookups.marks[before.to_u64()].class
+            c.lookups.marks[before.to_u64()] = OtMark { class, anchor: member.anchor }
+            if other == class { continue }
+            let text = tree.words.keys_view()[c.lookups.open[0].subtables[s].names[other.to_u64()].to_u64()].clone()
+            tree.item_error(name, "mark class includes glyph in class '$text', already used in lookup.")
+            return .None
+        }
+        at = member.next
+    }
+    .Some(class)
+}
+
+/// Whether a class of marks holds no glyph.
+priv fn FeaCompile.empty_marks(c: FeaCompile, word: u32) -> bool {
+    let at = c.first_member[word.to_u64()]
+    while at != FEA_NOTHING {
+        let member = c.members[at.to_u64()]
+        if member.glyphs.len > 0 { return false }
+        at = member.next
+    }
+    true
+}
+
+priv fn FeaCompile.mark_attach(mut c: FeaCompile, mut tree: FeaTree, node: u32, kind: u16) {
+    let glyphs: Vec<u16> = []
+    let _ = c.glyphs(mut tree, fea_target(tree, node), mut glyphs)
+    c.open(kind)
+    for mark in fea_nodes(tree, node, FK_ANCHOR_MARK_NODE) {
+        let place = tree.find(mark, FK_ANCHOR_NODE)
+        let anchor = c.anchor(mut tree, place)
+        let name = tree.find(mark, FK_NAMED_GLYPH_CLASS)
+        if c.empty_marks(tree.item(name).at) { continue }
+        if anchor == OT_NONE {
+            tree.item_error(place, "an attachment point must have an anchor")
+            continue
+        }
+        let put = c.put_marks(mut tree, name)
+        let .Some(class) = put else { continue }
+        let s = c.lookups.open[0].subtables.len() - 1
+        for glyph in glyphs { c.lookups.open[0].subtables[s].attached.push(FeaAttach { glyph, class, anchor }) }
+    }
+}
+
+priv fn FeaCompile.mark_to_ligature(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let glyphs: Vec<u16> = []
+    let _ = c.glyphs(mut tree, fea_target(tree, node), mut glyphs)
+    let components: Vec<OtRun> = []
+    c.open(FEA_MARK_TO_LIGATURE)
+    for component in fea_nodes(tree, node, FK_LIGATURE_COMPONENT_NODE) {
+        let at = c.lookups.points.len()
+        for mark in fea_nodes(tree, component, FK_ANCHOR_MARK_NODE) {
+            let place = tree.find(mark, FK_ANCHOR_NODE)
+            let anchor = c.anchor(mut tree, place)
+            let name = tree.find(mark, FK_NAMED_GLYPH_CLASS)
+            if name == FEA_NOTHING { continue }
+            if anchor == OT_NONE {
+                tree.item_error(place, "an attachment point for a class of marks must have an anchor")
+                continue
+            }
+            if c.empty_marks(tree.item(name).at) { continue }
+            c.lookups.points.push((tree.item(name).at.to_u64() << 32) | anchor.to_u64())
+            let _ = c.put_marks(mut tree, name)
+        }
+        components.push(OtRun.new(at, c.lookups.points.len() - at))
+    }
+    let entry = ot_index(c.lookups.groups.len())
+    c.lookups.groups.push(OtRun.new(c.lookups.components.len(), components.len()))
+    for run in components { c.lookups.components.push(run) }
+    for glyph in glyphs { c.lookups.put(glyph, entry) }
+}
+
+priv fn FeaCompile.contextual_pos(mut c: FeaCompile, mut tree: FeaTree, node: u32) {
+    let backtrack = c.backtrack(mut tree, node)
+    let lookahead = c.sequence(mut tree, node, FK_LOOKAHEAD_SEQUENCE)
+    let trailing = tree.find(node, FK_VALUE_RECORD_NODE)
+    let inputs = fea_inputs(tree, node)
+    let input: Vec<u32> = []
+    let records: Vec<u32> = []
+    for i in 0..inputs.len() {
+        let set = c.set_of(mut tree, fea_target(tree, inputs[i]))
+        input.push(set)
+        let place = if trailing == FEA_NOTHING { tree.find(inputs[i], FK_VALUE_RECORD_NODE) } else { trailing }
+        if place != FEA_NOTHING {
+            let value = c.value(mut tree, place).clear_zeros()
+            c.open(FEA_CHAIN_POS)
+            let glyphs: Vec<u16> = []
+            ot_append(mut glyphs, c.lookups.sets.of(set))
+            records.push(i.to_u32())
+            records.push(c.lookups.inner_value(glyphs, value))
+        }
+        c.records(mut tree, inputs[i], i.to_u32(), true, mut records)
+    }
+    if c.empty_input(mut tree, inputs, input) { return }
+    c.open(FEA_CHAIN_POS)
+    c.lookups.add_context(backtrack, input, lookahead, records)
+}

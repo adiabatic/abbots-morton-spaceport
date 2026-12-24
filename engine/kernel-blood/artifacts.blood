@@ -14,7 +14,7 @@ fn push_slot_text(mut out: str, labels: LabelPool, slot: RuleSlot) {
     }
     for at in 0..slot.members.len() {
         if at > 0 { out.push(" ") }
-        out.push(labels.text(slot.members[at]))
+        out.push(labels.rule_text(slot.members[at]))
     }
 }
 
@@ -34,13 +34,13 @@ fn push_provenance_text(mut out: str, provenance: Vec<str>) {
 
 /// Appends a rule's line, without its newline.
 pub fn push_rule_line(mut out: str, labels: LabelPool, rule: Rule) {
-    out.push(labels.text(rule.input))
+    out.push(labels.rule_text(rule.input))
     for slot in rule.slots {
         out.push("\t")
         push_slot_text(mut out, labels, slot)
     }
     out.push("\t")
-    out.push(labels.text(rule.outcome))
+    out.push(labels.rule_text(rule.outcome))
     out.push(if rule.joint { "\tjoint\t" } else { "\t-\t" })
     push_provenance_text(mut out, rule.provenance)
 }
@@ -78,13 +78,14 @@ pub fn LineReader.next(mut r: LineReader, text: str) -> Option<(u64, u64)> {
 /// Finds the fields of a line between tabs, as where each starts and ends.
 fn split_fields(text: str, from: u64, to: u64, mut fields: Vec<(u64, u64)>) {
     fields.clear()
+    let bytes: [u8] = text
     let start = from
-    for at in from..to {
-        if text.byte(at) != '\t' { continue }
-        fields.push((start, at))
-        start = at + 1
+    loop {
+        let end = std.bytes.find_byte(bytes, start, to, '\t')
+        fields.push((start, end))
+        if end == to { return }
+        start = end + 1
     }
-    fields.push((start, to))
 }
 
 /// Whether the first line of a table's file starts with `comment` and the second is `columns`, with what the first line says after the comment.
@@ -100,9 +101,10 @@ fn read_head(mut lines: LineReader, text: str, comment: str, columns: str, what:
 }
 
 /// The id of the label between two places of a text.
-fn label_at(mut labels: LabelPool, text: str, from: u64, to: u64) -> u16 {
-    if labels.find(text[from..to]) is .Some(id) { return id }
-    labels.intern(text[from..to].clone())
+fn label_at(mut labels: LabelPool, text: str, from: u64, to: u64) -> u32 {
+    let known = labels.find_rule(text[from..to])
+    if known != NO_RULE_LABEL { return known }
+    labels.intern_rule(text[from..to].clone())
 }
 
 /// The rules of a settlement table's text, in order.
@@ -112,6 +114,10 @@ pub fn read_settlement_tsv(text: str) -> RuleTable fails { RunError } {
     let labels = LabelPool.new()
     let rules: Vec<Rule> = []
     let fields: Vec<(u64, u64)> = []
+    let bytes: [u8] = text
+    // Neighboring rules name the same classes over and over, so a field equal to the one above it takes that one's labels.
+    let above: [(u64, u64); 5] = [(0, 0); 5]
+    let named_at: [u64; 5] = [0; 5]
     let number: u64 = 0
     while lines.next(text) is .Some(line) {
         number += 1
@@ -125,16 +131,25 @@ pub fn read_settlement_tsv(text: str) -> RuleTable fails { RunError } {
         for slot in 1..6 {
             let from = fields[slot].0
             let to = fields[slot].1
-            if to == from + 1 && text.byte(from) == '-' {
+            if to == from + 1 && bytes[from] == '-' {
                 slots.push(RuleSlot { constrained: false, members: [] })
                 continue
             }
-            let members: Vec<u16> = []
+            let before = above[slot - 1]
+            above[slot - 1] = (from, to)
+            if to > from && to - from == before.1 - before.0 && bytes[from..to] == bytes[before.0..before.1] {
+                slots.push(RuleSlot { constrained: true, members: rules[named_at[slot - 1]].slots[slot - 1].members.clone() })
+                named_at[slot - 1] = rules.len()
+                continue
+            }
+            named_at[slot - 1] = rules.len()
+            let members: Vec<u32> = []
             let start = from
-            for at in from..=to {
-                if at < to && text.byte(at) != ' ' { continue }
-                members.push(label_at(mut labels, text, start, at))
-                start = at + 1
+            loop {
+                let end = std.bytes.find_byte(bytes, start, to, ' ')
+                members.push(label_at(mut labels, text, start, end))
+                if end == to { break }
+                start = end + 1
             }
             slots.push(RuleSlot { constrained: true, members })
         }
@@ -142,7 +157,7 @@ pub fn read_settlement_tsv(text: str) -> RuleTable fails { RunError } {
         let provenance: Vec<str> = []
         let start = fields[8].0
         while start < fields[8].1 {
-            let end = std.num.min((try text.find_from("; ", start)).ok() ?? fields[8].1, fields[8].1)
+            let end = std.bytes.find(bytes, start, fields[8].1, "; ")
             if end > start { provenance.push(text[start..end].clone()) }
             start = end + 2
         }
@@ -222,11 +237,11 @@ pub fn rule_repr(labels: LabelPool, rule: Rule) -> str {
             continue
         }
         let names: Vec<str> = []
-        for member in slot.members { names.push(python_repr(labels.text(member))) }
+        for member in slot.members { names.push(python_repr(labels.rule_text(member))) }
         slots.push("[${std.text.join(names, ", ")}]")
     }
     let from = if rule.provenance.is_empty() { "no provenance" } else { python_repr(rule.provenance[0]) }
-    "${python_repr(labels.text(rule.input))} ${python_tuple(slots)} -> ${python_repr(labels.text(rule.outcome))}, from $from"
+    "${python_repr(labels.rule_text(rule.input))} ${python_tuple(slots)} -> ${python_repr(labels.rule_text(rule.outcome))}, from $from"
 }
 
 priv const SMALL_TABLE: str = "# settlement table, config ss03\ninput\tbacktrack\tlookahead1\tlookahead2\tlookahead3\tlookahead4\toutcome\tjoint\tprovenance\nqsPea\tqsTea.half qsMay.bare\t-\tqsIt\t-\t-\tqsPea.half\tjoint\ta.yaml:x; b.yaml:y\nqsPea.noentry\t-\t-\t-\t-\t-\tqsPea.half.locked\t-\t\n"
@@ -240,6 +255,32 @@ test "a settlement table reads back into the rules that wrote it" {
     assert table.rules[0].slots[0].members.len() == 2 && !table.rules[0].slots[1].constrained
     assert settlement_tsv("ss03", table) == SMALL_TABLE
     assert rule_repr(table.labels, table.rules[0]) == "'qsPea' (['qsTea.half', 'qsMay.bare'], any, ['qsIt'], any, any) -> 'qsPea.half', from 'a.yaml:x'"
+}
+
+test "a pointer ends at its own field, and a class repeated in the next rule is read whole" {
+    let head = "$SETTLEMENT_COMMENT$DEFAULT_CONFIG\n$SETTLEMENT_COLUMNS\n"
+    let text = "${head}qsPea\tqsTea qsMay\tqsIt\t-\t-\t-\tqsPea.a\t-\ta:x\nqsPea\tqsTea qsMay\tqsIt\t-\t-\t-\tqsPea.b\t-\tb:y; c:z\nqsPea\t-\tqsIt qsMay\t-\t-\t-\tqsPea.c\t-\td:w\nqsPea\tqsTea qsMay\tqsIt\t-\t-\t-\tqsPea.d\t-\te:v\n"
+    let table = read_settlement_tsv(text)?
+    assert table.rules[0].provenance == ["a:x"] && table.rules[1].provenance == ["b:y", "c:z"] && table.rules[3].provenance == ["e:v"]
+    assert settlement_tsv(DEFAULT_CONFIG, table) == text
+}
+
+test "reading a table of single-pointer rules takes time in proportion to its length" {
+    let sizes: [u64; 2] = [1500, 6000]
+    let took: [u64; 2] = [0, 0]
+    for at in 0..2 {
+        let text = "$SETTLEMENT_COMMENT$DEFAULT_CONFIG\n$SETTLEMENT_COLUMNS\n"
+        for rule in 0..sizes[at] { text.push("qs${rule % 40}\tqsLeft\t-\t-\t-\t-\tqsOut\t-\tqsPea.yaml:policy.prefer[$rule]\n") }
+        let best = std.u64.MAX
+        for _ in 0..5 {
+            let since = std.perf.now_ns()
+            assert read_settlement_tsv(text)?.rules.len() == sizes[at]
+            best = std.num.min(best, std.perf.now_ns() - since)
+        }
+        took[at] = best
+    }
+    // Four times the rules take four times as long, and sixteen times as long when each pointer is looked for to the end of the file.
+    assert took[1] < took[0] * 9
 }
 
 test "a settlement table the writer could not have written is refused" {

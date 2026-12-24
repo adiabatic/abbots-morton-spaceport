@@ -294,7 +294,22 @@ priv fn Scanner.skip_while_blank(mut s: Scanner) {
 
 /// Skips a comment up to its line break.
 priv fn Scanner.skip_comment(mut s: Scanner) {
-    while is_yaml_non_break(s.peek()) { s.skip_blank() }
+    let at = s.pos
+    let chars: i64 = 0
+    while at < s.src.len() {
+        let b = s.src.byte(at)
+        // Printable ASCII is most of a comment, and a character of it is a byte.
+        if b >= ' ' && b < 0x7F {
+            at += 1
+        } else {
+            if !is_yaml_non_break(s.char_at(at)) { break }
+            at += s.width_at(at)
+        }
+        chars += 1
+    }
+    s.pos = at
+    s.mark.index += chars
+    s.mark.col += chars
 }
 
 priv fn Scanner.push(mut s: Scanner, move token: Token) { s.tokens.push(token) }

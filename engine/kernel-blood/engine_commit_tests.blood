@@ -1,0 +1,389 @@
+// Tests of what the engine makes of a letter's chosen cell, of what it holds the junction past it to be worth, and of the windows it refuses.
+namespace ams_kernel
+
+/// ·Pea in `stroke`, joined at the x-height with this many pixels of connector.
+priv fn committed_left(index: Index, extension: i32) -> Left {
+    let left = letter_left(index, "qsPea", "stroke", "x-height")
+    left.extension = extension
+    left
+}
+
+/// ·Pea's policy with an extend and a contract of its x-height exit, each with these fields.
+priv fn extend_and_contract(extend: [(str, str)], contract: [(str, str)]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for item in [("extend", extend), ("contract", contract)] {
+        let given: Vec<(str, str)> = [("exit", "\"x-height\"")]
+        for field in item.1 { given.push(field.clone()) }
+        out.push((item.0.clone(), list_of([pointed(item.0, "qsPea", 0, given)])))
+    }
+    out
+}
+
+test "an entry extension is suppressed when the predecessor already carries the junction" {
+    let extend = pointed("extend", "qsTea", 0, [("entry", "\"x-height\""), ("by", "1")])
+    let index = ranking_index([], [("extend", list_of([extend]))])
+    let slots = ending_after(index, ["qsMay"])
+    let drawn = settling_of(index, committed_left(index, 0), "qsTea", slots)
+    assert drawn.cell == "qsTea.hook.en-y5.en-ext-1"
+    assert drawn.notes == ["qsTea.yaml:policy.extend[0]"]
+    let suppressed = settling_of(index, committed_left(index, 1), "qsTea", slots)
+    assert suppressed.cell == "qsTea.hook.en-y5"
+    assert suppressed.notes == ["qsTea.yaml:policy.extend[0]", "entry extension suppressed: the predecessor's exit already carries the junction's connector pixels (same-junction non-summing)"]
+}
+
+/// An extend by nothing writes no adjustment, and a contract by nothing writes one, which stays in the cell's name. Neither moves the connector, and both are noted.
+test "a zero-pixel extend spells nothing while a zero-pixel contract spells itself" {
+    let settled = pea_settling(ranking_index(extend_and_contract([("by", "0")], [("by", "0")]), []), ["qsTea"])
+    assert settled.cell == "qsPea.stroke.ex-y5.ex-con-0"
+    assert settled.extension == 0
+    assert settled.notes == ["qsPea.yaml:policy.extend[0]", "qsPea.yaml:policy.contract[0]"]
+}
+
+/// The drawing comes before the pixels, so the extension lengthens the drawing that is bound.
+test "a bound extend spells its binding before its extension" {
+    let extend = pointed("extend", "qsPea", 0, [("exit", "\"x-height\""), ("by", "1"), ("bind", "\"reaching\"")])
+    let settled = pea_settling(ranking_index([("extend", list_of([extend]))], []), ["qsTea"])
+    assert settled.cell == "qsPea.stroke.ex-y5.ex-bind-reaching.ex-ext-1"
+    assert settled.extension == 1
+    assert settled.notes == ["qsPea.yaml:policy.extend[0]"]
+}
+
+test "an extend and a contract on one side both apply" {
+    let settled = pea_settling(ranking_index(extend_and_contract([("by", "2")], [("by", "1")]), []), ["qsTea"])
+    assert settled.cell == "qsPea.stroke.ex-y5.ex-ext-2.ex-con-1"
+    assert settled.extension == 1
+}
+
+test "a bound contract spells its binding before the extension" {
+    let settled = pea_settling(ranking_index(extend_and_contract([("by", "1")], [("bind", "\"raked\"")]), []), ["qsTea"])
+    assert settled.cell == "qsPea.stroke.ex-y5.ex-bind-raked.ex-ext-1"
+    assert settled.extension == 1
+}
+
+test "two bindings of one side agree or raise" {
+    let same = pea_settling(ranking_index(extend_and_contract([("bind", "\"reaching\""), ("by", "1")], [("bind", "\"reaching\"")]), []), ["qsTea"])
+    assert same.cell == "qsPea.stroke.ex-y5.ex-bind-reaching.ex-ext-1"
+    let error = pea_refusal(ranking_index(extend_and_contract([("bind", "\"reaching\"")], [("bind", "\"raked\"")]), []), ["qsTea"])
+    assert error.kind == .Incomparable
+    assert error.message == "E-INCOMPARABLE: an extend record and a contract record bind the exit side to different drawings: qsPea.yaml:policy.extend[0] binds reaching; qsPea.yaml:policy.contract[0] binds raked. A side is drawn only one way, so settle it by editing the records: bind the same drawing, drop one record's bind:, or narrow one record's when: so the two no longer co-match."
+}
+
+/// ·Tea's one exit has a drawing of its own for when it does not join, and the stance's `cells:` may name another for the pair of its entry and that state.
+test "a declined exit binds its unjoined drawing and an explicit cell overrides it" {
+    let paired = r#"[{"entry":"x-height","exit":"baseline-unjoined","bitmap":"hook-after-pea","entry_x":null,"exit_x":null,"provenance":null}]"#
+    for item in [("[]", "pulled-back"), (paired, "hook-after-pea")] {
+        let hook = faced("hook", [row_json("x-height", [])], [row_json("baseline", [("unjoined", "\"pulled-back\"")])], [never_both("x-height", "baseline"), ("cells", item.0.clone())])
+        let index = spec_of([ruled("qsPea", [shape("stroke", [], ["x-height"], [])], []), ruled("qsTea", [hook], []), ruled("qsMay", [shape("base", ["baseline"], [], [])], [])])
+        assert settling_of(index, committed_left(index, 0), "qsTea", ending_after(index, ["qsMay"])).cell == "qsTea.hook.en-y5.ex-bind-${item.1}"
+    }
+}
+
+/// ·Tea extends its entry by a pixel before ·May and ·It. With one more ·It in the condition it reads a third slot, which an adjustment never knows, so the record does not hold there whatever the text has.
+test "an adjustment reads two raw slots and never the deeper window" {
+    for item in [(["qsMay", "qsIt"].to_vec(), "qsTea.hook.en-y5.en-ext-1"), (["qsMay", "qsIt", "qsIt"].to_vec(), "qsTea.hook.en-y5")] {
+        let extend = pointed("extend", "qsTea", 0, [("entry", "\"x-height\""), ("by", "1"), when_right(letters_after(item.0))])
+        let index = spec_of([
+            ruled("qsPea", [shape("stroke", [], ["x-height"], [])], []), ruled("qsTea", [shape("hook", ["x-height"], [], [])], [("extend", list_of([extend]))]),
+            ruled("qsMay", [shape("base", ["baseline"], [], [])], []), ruled("qsIt", [shape("base", ["baseline"], [], [])], []),
+        ])
+        assert settling_of(index, committed_left(index, 0), "qsTea", ending_after(index, ["qsMay", "qsIt", "qsIt"])).cell == item.1
+    }
+}
+
+priv fn estimating() -> Modes {
+    let modes = PLAIN_MODES
+    modes.simulated = false
+    modes
+}
+
+/// ·Tea can join ·May, and prefers not to before ·May and ·It. The estimate counts the join ·Tea could make for ·Pea's baseline exit. The simulation settles ·Tea and finds that it declines, so the two exits tie and ·Pea's prefer decides.
+test "the simulated prospect sees the follower yield the join the estimate promised" {
+    let index = index_of_dump(prospect_dump())
+    let slots = ending_after(index, ["qsTea", "qsMay", "qsIt"])
+    let pea = letter_named(index, "qsPea")
+    let guessing = Engine.new(index, [], estimating())
+    let guessed = settling_in(mut guessing, index, edge_left(), pea, slots)?
+    assert guessed.cell == "qsPea.stroke.ex-y0"
+    assert guessed.stage == .JoinCount
+    let simulating = plain_engine(index, [])
+    let settled = settling_in(mut simulating, index, edge_left(), pea, slots)?
+    assert settled.cell == "qsPea.stroke.ex-y5"
+    assert settled.stage == .YieldingPrefer
+    assert simulating.fallbacks == 0
+}
+
+test "the prospect bottoms out at the window edge where both modes agree" {
+    let index = index_of_dump(prospect_dump())
+    let slots = ending_after(index, ["qsTea"])
+    let pea = letter_named(index, "qsPea")
+    let guessing = Engine.new(index, [], estimating())
+    let simulating = plain_engine(index, [])
+    let guessed = settling_in(mut guessing, index, edge_left(), pea, slots)?
+    let settled = settling_in(mut simulating, index, edge_left(), pea, slots)?
+    assert guessed.cell == settled.cell
+    assert guessed.stage == settled.stage
+    assert guessed.joint == settled.joint
+    assert guessed.notes == settled.notes
+    assert guessed.runner_up == settled.runner_up
+    assert guessed.ranked == settled.ranked
+    assert guessing.ranking.ranked.len() == 3
+    for item in guessing.ranking.ranked { assert item.prospect == 0 }
+    for item in simulating.ranking.ranked { assert item.prospect == 0 }
+}
+
+/// ·Tea joins ·Pea at the baseline and settles, and ·Pea after it does not: its two stances tie at every score, and it has a prefer for each.
+priv fn raising_follower_index() -> Index {
+    spec_of([
+        ruled("qsPea", [shape("stroke", ["baseline"], [], []), shape("flourish", ["baseline"], [], [])], torn_policy()),
+        ruled("qsTea", [shape("hook", [], ["baseline"], [])], []),
+        ruled("qsMay", [shape("base", ["baseline"], [], [])], []),
+    ])
+}
+
+/// Both of ·Tea's cells ask how ·Pea settles, neither gets an answer, and both take the estimate. Errors carry their messages again afterward.
+test "a counterfactual cascade that raises falls back to the candidacy estimate" {
+    let index = raising_follower_index()
+    let slots = ending_after(index, ["qsPea", "qsMay"])
+    let tea = letter_named(index, "qsTea")
+    let simulating = plain_engine(index, [])
+    let settled = settling_in(mut simulating, index, edge_left(), tea, slots)?
+    assert settled.cell == "qsTea.hook.ex-y0"
+    assert settled.stage == .JoinCount
+    assert simulating.fallbacks == 2
+    assert !simulating.quiet
+    let guessing = Engine.new(index, [], estimating())
+    let guessed = settling_in(mut guessing, index, edge_left(), tea, slots)?
+    assert guessed.cell == settled.cell
+    assert guessed.stage == settled.stage
+    assert guessed.prospect == settled.prospect
+    assert guessed.notes == settled.notes
+    assert guessed.runner_up == settled.runner_up
+    assert guessed.ranked == settled.ranked
+    assert guessing.fallbacks == 0
+}
+
+/// Where the letter after settles, the trace memo holds its window and answers the next time, so the prospect memo keeps nothing, and a second window that asks the same adds only itself. Where it does not settle, no trace can be held, so the prospect memo keeps the estimate and the second window finds it there.
+test "a prospect keeps its entry only where its cascade raised" {
+    let index = index_of_dump(prospect_dump())
+    let cx = Cx { index }
+    let pea = letter_named(index, "qsPea")
+    let slots = ending_after(index, ["qsTea", "qsMay", "qsIt"])
+    let settling = memo_engine(index, [], journaling())
+    let first = settling.trace(cx, edge_left(), pea, slots)?
+    assert settling.fallbacks == 0
+    assert settling.prospects.len() == 0
+    let windows = settling.traces.len()
+    let second = settling.trace(cx, Left.boundary(.Space), pea, slots)?
+    assert settling.prospects.len() == 0
+    assert settling.traces.len() == windows + 1
+    assert settling.delta_of(first.effects()) == settling.delta_of(second.effects())
+    let torn = raising_follower_index()
+    let within = Cx { index: torn }
+    let tea = letter_named(torn, "qsTea")
+    let ahead = ending_after(torn, ["qsPea", "qsMay"])
+    let raising = memo_engine(torn, [], journaling())
+    let one = raising.trace(within, edge_left(), tea, ahead)?
+    assert raising.fallbacks == 2
+    assert raising.prospects.len() == 2
+    let other = raising.trace(within, Left.boundary(.Space), tea, ahead)?
+    assert raising.fallbacks == 2
+    assert raising.delta_of(one.effects()) == raising.delta_of(other.effects())
+}
+
+/// Without a trace memo, or with the estimate, which settles nothing, no trace answers the next time, so every prospect is kept. An engine that journals nothing keeps each with the empty delta.
+test "a prospect with no trace memo behind it is memoized however it was answered" {
+    let index = index_of_dump(prospect_dump())
+    let cx = Cx { index }
+    let slots = ending_after(index, ["qsTea", "qsMay", "qsIt"])
+    let simulating = plain_engine(index, [])
+    simulating.trace(cx, edge_left(), letter_named(index, "qsPea"), slots)?
+    assert simulating.prospects.len() > 0
+    for place in 0..simulating.prospects.places() { if simulating.prospects.key_at(place) != 0 { assert simulating.prospects.value_at(place) >> 1 == 0 } }
+    let guessing = memo_engine(index, [], estimating())
+    guessing.trace(cx, edge_left(), letter_named(index, "qsPea"), slots)?
+    assert guessing.prospects.len() > 0
+}
+
+/// The windows settled on the way to the error are kept.
+test "a raising window is never memoized and leaves no capture open" {
+    let index = ranking_index(torn_policy(), [])
+    let cx = Cx { index }
+    let pea = letter_named(index, "qsPea")
+    let slots = ending_after(index, ["qsTea", "qsMay"])
+    let e = memo_engine(index, [], journaling())
+    let first = refused(try e.trace(cx, edge_left(), pea, slots))
+    assert e.captures.is_empty()
+    assert e.log.is_empty()
+    assert e.traces.len() > 0
+    assert e.traces.get(trace_key(edge_left(), pea, slots)).is_none()
+    assert refused(try e.trace(cx, edge_left(), pea, slots)) == first
+    assert !first.is_empty()
+}
+
+test "a warm trace replays exactly what a cold one fired" {
+    let index = firing_index()
+    let cx = Cx { index }
+    let window = firing_window(index)
+    let cold = memo_engine(index, ["ss03"], journaling())
+    let first = cold.trace(cx, window.0, window.1, window.2)?
+    assert delta_texts(cold, index, first.effects()) == firing_order()
+    let warm = memo_engine(index, ["ss03"], journaling())
+    warm.trace(cx, window.0, window.1, window.2)?
+    let again = warm.trace(cx, window.0, window.1, window.2)?
+    assert again == first
+    assert warm.traces.len() == cold.traces.len()
+    assert delta_texts(warm, index, again.effects()) == firing_order()
+    assert warm.all_fired() == cold.all_fired()
+}
+
+/// The message of a window whose left is named, as a case or a report shows it.
+priv fn named_refusal(index: Index, left: Settled, rune: Token, slots: Slots) -> str {
+    let e = plain_engine(index, [])
+    let tried = try e.trace(Cx { index }, Left.of(left), rune, slots)
+    match tried {
+        .Ok(_) => { assert false },
+        .Err(error) => {
+            assert error.kind == .UnacceptedExit
+            error.naming(index, left).message
+        },
+    }
+}
+
+/// ·Pea in `stroke` as a settled record, joined at the x-height.
+priv fn joined_pea(index: Index) -> Settled {
+    let left = committed_left(index, 0)
+    Settled { head: settled_head(packed_cell(left.code(), left.stance(), 0, left.junction()), left.junction(), 0), adjustments: [] }
+}
+
+test "a left that committed a junction nothing accepts is an unaccepted exit" {
+    let index = ranking_index([], [])
+    let message = named_refusal(index, joined_pea(index), letter_named(index, "qsMay"), Slots.pair(EDGE, EDGE))
+    assert message == "E-UNACCEPTED-EXIT: qsPea.stroke.ex-y5 committed an exit at x-height but qsMay has no acceptor cell (the lookahead closure should have prevented this commitment)"
+}
+
+/// The heights a text's letters join the next at, each settled under `ss03` after the one before it as that settled, or the message of the first that does not settle.
+priv fn junctions_of(index: Index, text: [str]) -> Result<Vec<str>, SettleError> {
+    let e = memo_engine(index, ["ss03"], PLAIN_MODES)
+    let tokens: Vec<Token> = []
+    for name in text { tokens.push(letter_named(index, name)) }
+    for _ in 0..4 { tokens.push(EDGE) }
+    let out: Vec<str> = []
+    let before = Settled.boundary(EDGE)
+    for at in 0..text.len() {
+        let left = if at == 0 { edge_left() } else { Left.of(before) }
+        let tried = try e.trace(Cx { index }, left, tokens[at], Slots.new(tokens[at + 1], tokens[at + 2], tokens[at + 3], tokens[at + 4]))
+        match tried {
+            .Ok(trace) => { before = settled_of(e.settled_words(trace.settled())) },
+            .Err(error) => { return .Err(error.naming(index, before)) },
+        }
+        out.push(index.height_text(before.junction()).to_owned())
+    }
+    .Ok(out)
+}
+
+/// ·Pea exits at the x-height into ·It, which has this stance and takes that join before ·Tea or not by what comes after ·Tea. Where `stands_down` is a condition, ·Pea has the prefer the message asks for, whose chain ends in it.
+priv fn second_letter_index(it: (str, str), tea: [(str, str)], stands_down: str) -> Index {
+    let policy: Vec<(str, str)> = []
+    if !stands_down.is_empty() {
+        let after_it = condition_json([("family", name_list(["qsTea"])), ("then", stands_down.clone())])
+        let given = exit_over("none", "x-height")
+        given.push(when_right(condition_json([("family", name_list(["qsIt"])), ("then", after_it)])))
+        policy.push(("prefer", list_of([absolute_json("qsPea", 0, given)])))
+    }
+    spec_of([ruled("qsPea", [shape("stroke", [], ["x-height"], [])], policy), ruled("qsIt", [it.clone()], []), ruled("qsTea", [shape("hook", ["baseline"], [], [])], tea), ruled("qsMay", [shape("base", [], [], [])], [])])
+}
+
+/// ·Pea, ·It and ·Tea, with a ·May after them or not.
+priv fn ends_before_may(ends: bool) -> Vec<str> { if ends { ["qsPea", "qsIt", "qsTea"] } else { ["qsPea", "qsIt", "qsTea", "qsMay"] } }
+
+/// ·It's join hangs on ·May after ·Tea in four ways: by an unlock of the entry, of the pairing that has no exit, or of an exit that the entry needs, and by ·Tea's refusal of its own entry before ·May. The message names the two letters after ·It, or the end of the text where that is what rules the join out, and the prefer it asks for settles the window without the join.
+test "an exit the second letter closes names that letter and the prefer that settles it" {
+    let may = family_json(["qsMay"])
+    let gate = when_json([("right", letters_after(["qsTea", "qsMay"]))])
+    let high = [row_json("x-height", [])]
+    let needs_exit = never_both("x-height", "none")
+    let unlocks: Vec<str> = []
+    unlocks.push(placed_unlock("\"x-height\"", "null", gate, "qsIt", "stances.solo.unlocks[0]"))
+    unlocks.push(placed_unlock("null", "null", gate, "qsIt", "stances.solo.unlocks[0]").replace("\"pairing\":null", r#""pairing":{"entry":"x-height","exit":"none"}"#))
+    unlocks.push(placed_unlock("null", "\"baseline\"", gate, "qsIt", "stances.solo.unlocks[0]"))
+    for at in 0u64..4 {
+        let it = if at == 0 {
+            faced("solo", [], [], [("unlocks", list_of([unlocks[0].clone()]))])
+        } else if at < 3 {
+            faced("solo", high, [], [needs_exit.clone(), ("unlocks", list_of([unlocks[at].clone()]))])
+        } else {
+            shape("solo", ["x-height"], ["baseline"], [needs_exit.clone()])
+        }
+        let refusal = pointed("refuse", "qsTea", 0, [("entry", "\"baseline\""), when_right(may)])
+        let tea: Vec<(str, str)> = if at == 3 { [("refuse", list_of([refusal]))] } else { [] }
+        let last = if at == 3 { family_json(["qsMay"]) } else { condition_json([("except_", list_of([family_json(["qsMay"])]))]) }
+        let text = ends_before_may(at != 3)
+        let joined = ends_before_may(at == 3)
+        let second = if at == 3 { "qsMay" } else { "the end of the text" }
+        let index = second_letter_index(it, tea, "")
+        let error = junctions_of(index, text).err() ?? SettleError { kind: .Plain, message: "it settled" }
+        assert error.kind == .UnacceptedExit
+        assert error.message == "E-UNACCEPTED-EXIT: qsPea.stroke.ex-y5 joins qsIt at x-height, but no stance of qsIt takes that join when qsTea and then $second come after it. qsPea makes the join because qsIt can take it before qsTea, and that check does not reach $second, which rules it out. Either have qsPea stand down here, with a prefer whose mode: is absolute, for cell: {exit: none} over: {exit: x-height}, and whose right: reaches $second through then:, or let qsIt take the join before qsTea whatever comes after that"
+        assert (junctions_of(index, joined).ok() ?? [""])[0] == "x-height"
+        let standing = second_letter_index(it, tea, last)
+        assert (junctions_of(standing, text).ok() ?? ["refused"])[0] == "none"
+        assert (junctions_of(standing, joined).ok() ?? [""])[0] == "x-height"
+    }
+}
+
+/// A caller that asks only what became of a window gets the kind of its error and no message, and the next caller gets the whole of it.
+test "an unaccepted exit beneath a discarding replay carries no text" {
+    let index = ranking_index([], [])
+    let cx = Cx { index }
+    let may = letter_named(index, "qsMay")
+    let e = plain_engine(index, [])
+    assert refused(try e.settled_in(cx, committed_left(index, 0), may, Slots.pair(EDGE, EDGE))) == ""
+    let whole = refused(try e.trace(cx, committed_left(index, 0), may, Slots.pair(EDGE, EDGE)))
+    assert whole == "E-UNACCEPTED-EXIT: $LEFT_CELL committed an exit at x-height but qsMay has no acceptor cell (the lookahead closure should have prevented this commitment)"
+}
+
+/// With a memo and without one, a trace notes the refusal of ·Pea's join, and an explanation has it in its ranking too. The id of the settled record alone, which nothing keeps, comes from the same cell and fires the same record.
+test "every way of reading the eliminations notes the same refusal" {
+    let any_other = condition_json([("is_token", "\"letter\""), ("except_", list_of([family_json(["qsTea"])]))])
+    let pea = ruled("qsPea", [faced("half", [], [row_json("baseline", [])], [])], [("refuse", list_of([pointed("refuse", "qsPea", 0, [when_right(any_other)])]))])
+    let index = spec_of([pea, acceptor("qsTea", ["baseline"]), acceptor("qsIt", ["baseline"])])
+    let cx = Cx { index }
+    let slots = ending_after(index, ["qsIt"])
+    let token = letter_named(index, "qsPea")
+    for memo in [true, false] {
+        for explains in [false, true] {
+            let modes = PLAIN_MODES
+            modes.explain = explains
+            let e = Engine.new(index, [], modes)
+            let bare = Engine.new(index, [], modes)
+            e.modes.trace_memo = memo
+            bare.modes.trace_memo = memo
+            let trace = if explains { e.explain(cx, edge_left(), token, slots)? } else { e.trace(cx, edge_left(), token, slots)? }
+            assert note_texts(e, index, trace) == ["qsPea.yaml:policy.refuse[0]"]
+            assert e.eliminated(e.ranking.eliminated).len() == (if explains { 1 } else { 0 })
+            let alone = bare.settled_id(cx, edge_left(), token, slots, false)?
+            assert cell_label(index, settled_of(bare.settled_words(alone))) == cell_label(index, settled_of(e.settled_words(trace.settled())))
+            assert bare.ranking.ranked.is_empty()
+            assert bare.traces.get(trace_key(edge_left(), token, slots)).is_none()
+            assert bare.all_fired() == e.all_fired()
+        }
+    }
+}
+
+/// The records are read in the order they are written in, and the one that says more shapes the exit wherever it stands.
+test "the narrowest of several extends shapes the exit whatever their order" {
+    let broad = [("by", "1")]
+    let narrow = [("by", "2"), when_right(family_json(["qsTea"]))]
+    let narrowest = [("by", "3"), when_right(letters_after(["qsTea", "qsMay"]))]
+    for order in [[0u64, 1, 2], [2, 1, 0], [1, 2, 0], [1, 0, 2]] {
+        let extends: Vec<str> = []
+        for item in order {
+            let given: Vec<(str, str)> = [("exit", "\"x-height\"")]
+            for field in [broad.to_vec(), narrow.to_vec(), narrowest.to_vec()][item] { given.push(field.clone()) }
+            extends.push(pointed("extend", "qsPea", extends.len(), given))
+        }
+        let index = ranking_index([("extend", list_of(extends))], [])
+        assert pea_settling(index, ["qsTea"]).extension == 2
+        assert pea_settling(index, ["qsTea", "qsMay"]).extension == 3
+    }
+}

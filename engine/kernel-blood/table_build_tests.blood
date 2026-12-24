@@ -123,6 +123,44 @@ test "the first configuration that fails is the one reported, before the table f
     }
 }
 
+test "a timed build has a line for each step of each table, in the order of the tables" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let index = index_of_dump(busy_dump())
+        for workers in [1u64, 2] {
+            let plan = plain_plan("${dir.path()}/at-$workers")
+            plan.asked.timings = true
+            let said: Vec<str> = []
+            for answer in build_all(index, configs_of(index, ["default", "ss03"]), true, plan, workers)? {
+                for line in answer.timed { said.push(line.split(" ")[1].clone()) }
+            }
+            let wanted: Vec<str> = []
+            for token in ["default", "ss03"] {
+                for step in ["enumerate", "fold.prefixes", "fold.exchange", "fold.partition", "fold.windows", "fold"] { wanted.push("$step[$token]") }
+            }
+            for step in ["enumerate", "fold.prefixes", "fold.held", "fold.partition", "fold.windows", "fold"] { wanted.push("$step[$EVERY_SET]") }
+            assert said == wanted
+        }
+    }
+}
+
+test "a letter named as a table writes a slot that a rule does not read is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let index = index_of_dump(busy_dump().replace("\"qsTea\"", "\"-\""))
+        for every in [false, true] { assert build_refusal(index, ["default"], every, plain_plan("no-such-directory"), 1) == "a letter is named -, which a table writes for a slot that its rule does not read" }
+    }
+}
+
+test "more configurations than a build compares are refused before anything is settled" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let index = index_of_dump(busy_dump())
+        let tokens: Vec<str> = []
+        for _ in 0..=MAX_CONFIGS { tokens.push("default") }
+        assert build_refusal(index, tokens, false, plain_plan("no-such-directory"), 1) == "--configs= names 65 configurations, and the kernel can compare the tables of at most 64"
+    }
+}
+
 test "a failure of the table for every set names the letters and the sets that are on" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-named")?

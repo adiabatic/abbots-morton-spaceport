@@ -33,6 +33,8 @@ pub struct Key {
     pub right4: u16,
 }
 
+/// The key's labels as rules name them.
+pub fn Key.rule_list(k: Key) -> Vec<u32> { [rule_label(k.input), rule_label(k.left), rule_label(k.right1), rule_label(k.right2), rule_label(k.right3), rule_label(k.right4)] }
 pub fn Key.list(k: Key) -> Vec<u16> { [k.input, k.left, k.right1, k.right2, k.right3, k.right4] }
 
 /// What the fold asks of labels: the order of their texts, and which of them are boundaries. A rank is a label's place among the pool's texts in order, so ranks compare as the texts do.

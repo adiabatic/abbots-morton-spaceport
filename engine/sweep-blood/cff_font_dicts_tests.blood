@@ -6,7 +6,7 @@ priv fn chosen_fonts(table: str, glyphs: [u64]) -> str {
     let data = hex_bytes(table)
     let select = font_select_at(data, TableSpan { start: 0, end: data.len() }, 1) catch { FontFault { message } => { return message.clone() } }
     let out: Vec<str> = []
-    for glyph in glyphs { out.push("${chosen_font(data, select, glyph)}") }
+    for glyph in glyphs { out.push("${chosen_font(data, select, glyph) ?? 0}") }
     std.text.join(out, " ")
 }
 
@@ -28,4 +28,78 @@ test "a font's matrix and a font dictionary's combine into one with a Y scale of
     let both = top.combined(slanted)
     assert both == CffMatrix { xx: 0x10000, yx: 0, xy: 0x8000, yy: 0x10000, dx: 0, dy: 0, upem: 2000 }
     assert both.apply(0, 100) == (50, 100)
+}
+
+/// Where a Private dictionary in hexadecimal puts the local subroutines, counted from its start, or the refusal.
+priv fn private_subrs(dict: str, reading: CffReading) -> str {
+    let f = FontFile.open(font_bytes([("CFF ", hex_bytes(dict))])) catch { FontFault { message } => { return message.clone() } }
+    let .Some(span) = f.find_table("CFF ") else { return "no table" }
+    let read = try f.read_private(span, 0, span.end - span.start, reading)
+    match read {
+        .Ok(place) => if place is .Some(at) { "$at" } else { "none" },
+        .Err(fault) => fault.message.clone(),
+    }
+}
+
+test "a Private entry inside a Private dictionary is refused by a strict reading alone, and only past 2^64" {
+    assert private_subrs("9F81 12", .Strict) == cff_malformed().message && private_subrs("9F81 12", .Lenient) == "none"
+    assert private_subrs("9F8B 12 8F13", .Strict) == "4"
+}
+
+test "a lenient reading of a Private dictionary leaves the operands of an entry it does not want as they are" {
+    assert private_subrs("8C8D 06 13", .Lenient) == "1"
+    assert private_subrs("8C8D 06 13", .Strict) == cff_invalid().message
+}
+
+/// The bytes of a CFF index whose offsets take two bytes.
+priv fn index_bytes(items: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_cff_index(mut out, items)
+    out
+}
+
+/// What the review corpus reads of a font whose CFF table is followed by `dicts` font dictionaries, which all name its Private dictionary, and by a table in hexadecimal that chooses among them. `past` is added to where the font says the dictionaries are.
+priv fn dictionary_outlines(dicts: u64, select: str, past: u64) -> str {
+    let size: u64 = 0
+    let bytes: Vec<u8> = []
+    let array: Vec<u8> = []
+    // The first pass finds how long the table is, which the offsets in it do not change.
+    for _pass in 0..2 {
+        let dict: Vec<u8> = []
+        push_operand(mut dict, 6)
+        push_operand(mut dict, if size == 0 { 0 } else { size - 8 })
+        dict.push(18)
+        let items: Vec<Vec<u8>> = []
+        for _at in 0..dicts { items.push(dict.clone()) }
+        array = index_bytes(items)
+        let top: Vec<u8> = []
+        push_operand(mut top, size + past)
+        top.push(12)
+        top.push(36)
+        push_operand(mut top, size + array.len())
+        top.push(12)
+        top.push(37)
+        let digits: str = ""
+        for byte in top { digits.push(std.text.fmt_hex_u64_upper(byte.to_u64(), 2)) }
+        bytes = cff_bytes(CffRecipe { names: [".notdef", "drawn"], charstrings: ["0E", "8B8B15 EF8B05 0E"], globals: [], locals: [], top: digits })
+        size = bytes.len()
+    }
+    for byte in array { bytes.push(byte) }
+    for byte in hex_bytes(select) { bytes.push(byte) }
+    let f = FontFile.open(font_bytes([("CFF ", bytes)])) catch { FontFault { message } => { return message.clone() } }
+    let read = try read_outlines(f, [".notdef", "drawn"])
+    match read {
+        .Ok(found) => "${found.ops.len()} commands",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+test "the review corpus draws a font with an array of font dictionaries from the first of them" {
+    assert dictionary_outlines(2, "00 00 00", 0) == "3 commands"
+    assert dictionary_outlines(2, "00 00 01", 0) == "glyph drawn: it lies in another font of a CID-keyed CFF table, which the review corpus does not read"
+    assert dictionary_outlines(2, "00 00", 0) == "glyph drawn: it lies in another font of a CID-keyed CFF table, which the review corpus does not read"
+    assert dictionary_outlines(2, "07", 0) == "3 commands"
+    assert dictionary_outlines(0, "00 00 00", 0) == "the CFF private dictionary: ${cff_malformed().message}"
+    // An array that does not read is as good as none.
+    assert dictionary_outlines(0, "", 90000) == "3 commands"
 }

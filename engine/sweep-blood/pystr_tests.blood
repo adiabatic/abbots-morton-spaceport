@@ -1,0 +1,10 @@
+// How a message quotes text.
+namespace ams_sweep
+
+test "text is quoted as Python's `repr` quotes it" {
+    assert repr("\u{1F}~\u{7F}\u{85}\u{A0}\u{A1}\u{AC}\u{AD}\u{AE}") == r"'\x1f~\x7f\x85\xa0¡¬\xad®'"
+    assert repr("\u{1680}\u{2000}\u{200C}\u{200F}\u{2010}\u{2027}\u{2028}\u{202F}\u{2030}\u{205E}\u{205F}\u{2060}\u{206F}\u{2070}\u{3000}\u{3001}") == r"'\u1680\u2000\u200c\u200f‐‧\u2028\u202f‰⁞\u205f\u2060\u206f⁰\u3000、'"
+    assert repr("\u{E000}\u{E67A}\u{F8FF}\u{F900}\u{FEFF}\u{FF21}\u{1F600}") == "'\\ue000\\ue67a\\uf8ff\u{F900}\\ufeff\u{FF21}\u{1F600}'"
+    assert repr("\t\n\r\\a") == r"'\t\n\r\\a'"
+    assert repr("it's") == r#""it's""# && repr("say \"it's\"") == r#"'say "it\'s"'"#
+}

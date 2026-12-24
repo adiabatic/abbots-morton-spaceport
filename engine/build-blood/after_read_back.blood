@@ -1,0 +1,89 @@
+// Read-back inside `after-tables`: the build's intent computed from its sources, and the compiled Regular and Bold read from their files and held to the emission's plan and to that intent, with what a build writes and says of the report.
+//
+// The run that calls these functions compiled the fonts in the same process, so this file is the boundary that keeps read-back apart from that compile. Its inputs are paths, texts and numbers, none a type of the glyph chain's or the compile's, so a record, a table or a font that the compile holds in memory cannot be handed in. The fonts are read from the files the compile wrote, the plan is the text the emission wrote, and the intent is computed by read-back's own reading of the glyph files.
+namespace ams_build
+
+/// The line a message adds when a divergence holds the font to the build's intent, so an author who changed a compile's rule on purpose learns where the other statement of the rule lives.
+pub const INTENT_NOTE: str = "the summary's advance, glyphs, cmap, GDEF, ink, Latin kern, ccmp, mark and tables lines compare the font with the build's intent, which engine/build-rs/src/readback_intent/senior.rs, and ink.rs, latin.rs and face.rs beside it, compute by their own statement of the compile's rules"
+
+/// What computing a build's intent comes to.
+pub enum AfterIntent {
+    Computed(ComputedIntent),
+    /// The message of an intent that no font can hold, which read-back refuses as it refuses one that a request carries.
+    Refused(str),
+}
+
+/// Computes the intent. A failure is the message of a source that it cannot be computed from.
+pub fn after_intent(move sources: IntentSources) -> AfterIntent needs { std.sys.Fs } fails { BuildError } {
+    let tried = try sources.computed()
+    match move tried {
+        .Ok(computed) => .Computed(move computed),
+        .Err(error) => {
+            // The refusals of an intent name its fields, and those of a source name a file or a glyph.
+            for field in ["intent.advances[", "intent.cmap["] { if error.message.starts_with(field) { return .Refused(error.message.clone()) } }
+            fail error
+        },
+    }
+}
+
+/// What one read-back reads beside the intent: the fonts' paths, the plan's text, the chain's variation sequences in its order, the sidecar's text and the spec's runes.
+pub struct AfterSubject {
+    pub font: str,
+    pub bold: str,
+    pub plan: str,
+    pub variations: Vec<NamedVariation>,
+    pub runes: Vec<str>,
+}
+
+/// Reads the fonts back: the sidecar `facts`, then the intent, a font, the plan or Bold may refuse, with its message.
+pub fn after_read_back(move subject: AfterSubject, facts: str, move intent: AfterIntent) -> Verdict needs { std.sys.Fs } fails { BuildError } {
+    let named = sidecar_glyphs(facts)?
+    let AfterSubject { font, bold, plan, variations, runes } = subject
+    let asked = Subject { font, bold: .Some(bold), plan: .Text { text: plan, name: "the emission's plan" }, variations, coverage: .Some(ReadCoverage { named, runes }) }
+    match move intent {
+        .Computed(computed) => {
+            let ComputedIntent { intent: meant, details } = computed
+            verify(asked, .Some(meant), .Some(details))?
+        },
+        .Refused(message) => fail build_failure(message),
+    }
+}
+
+/// The text a build writes to `readback_summary.json` when read-back refuses and gives no report: a report that does not pass, naming the font, with the refusal, no check and no divergence.
+pub fn failure_summary(font: str, refusal: str) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    pen.begin_map()
+    pen.key("pass")
+    pen.bool(false)
+    pen.key("font")
+    pen.text(font)
+    pen.key("refused")
+    pen.text(refusal)
+    pen.key("checked")
+    pen.begin_map()
+    pen.end_map()
+    pen.key("divergences")
+    pen.begin_list()
+    pen.end_list()
+    pen.key("divergence_count")
+    pen.count(0)
+    pen.end_map()
+    let out = pen.take()
+    out.push("\n")
+    out
+}
+
+/// The message of a report that does not pass, its summary at `summary`.
+pub fn divergence_message(divergences: u64, intent_diverged: bool, summary: str) -> str {
+    let message = "$divergences read-back divergence(s) between the compiled font and the plan; see $summary"
+    if intent_diverged { message.push("\n$INTENT_NOTE") }
+    message
+}
+
+/// The tail of the `[t] readback` line: the commit, when there is one, then the figures the report gives.
+pub fn readback_tokens(figures: [(str, i64)], commit: Option<str>) -> str {
+    let tokens: Vec<str> = []
+    if commit is .Some(named) { tokens.push("commit=$named") }
+    for figure in figures { tokens.push("${figure.0}=${figure.1}") }
+    std.text.join(tokens, " ")
+}

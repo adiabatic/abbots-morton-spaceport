@@ -1,0 +1,62 @@
+// Tests of the emission's request, its texts and its answer.
+namespace ams_build
+
+priv const NO_EMIT_OUTPUTS: str = "{\"substitution\":null,\"cursive\":null,\"kern\":null,\"behavior_classes\":null,\"emitted_order\":null,\"plan\":null}"
+
+/// An `emit` of these fields.
+priv fn emit_field(midword: str, outputs: str, answered: str, contexts: str) -> str { "{\"midword\":$midword,\"outputs\":$outputs,\"answered\":$answered,\"contexts\":$contexts}" }
+
+/// Reads an `emit` beside an output `k` of the chain's.
+priv fn read_emit(text: str) -> Option<EmitRequest> fails { BuildError } {
+    let doc = parse_request_json(text, "emit")?
+    read_emit_request(doc, doc.root, [("kern_tsv", .Some("k"))])?
+}
+
+test "an emission's request is read whole" {
+    assert read_emit("null")?.is_none()
+    let .Some(asked) = read_emit(emit_field("[\"a\",\"zero\"]", NO_EMIT_OUTPUTS.replace("\"substitution\":null", "\"substitution\":\"s.fea\""), "[\"cursive\",\"plan\"]", "true"))? else { assert false }
+    assert asked.midword == .Some(["a", "zero"]) && asked.outputs[0] == .Some("s.fea") && asked.outputs[5].is_none() && asked.answered == ["cursive", "plan"] && asked.contexts && !asked.every_set
+    let .Some(derived) = read_emit(emit_field("null", NO_EMIT_OUTPUTS, "[]", "false"))? else { assert false }
+    assert derived.midword.is_none() && !derived.contexts
+}
+
+test "an emission's request with a field of another shape is refused" {
+    let cases = [
+        (emit_field("[\"a b\"]", NO_EMIT_OUTPUTS, "[]", "false"), "emit.midword[0] is \"a b\", which is no glyph name"), (emit_field("\"a\"", NO_EMIT_OUTPUTS, "[]", "false"), "emit.midword is a string, not a list"),
+        (emit_field("[]", NO_EMIT_OUTPUTS.replace("\"substitution\":null", "\"substitution\":\"k\""), "[]", "false"), "emit.outputs.substitution names the path outputs.kern_tsv names, k"),
+        (emit_field("[]", "{\"substitution\":null}", "[]", "false"), "emit.outputs holds the fields"), (emit_field("[]", NO_EMIT_OUTPUTS, "[\"plan\",\"kern\"]", "false"), "emit.answered[1] is \"kern\", where emit.answered lists"),
+        (emit_field("[]", NO_EMIT_OUTPUTS, "[\"fea\"]", "false"), "emit.answered[0] is \"fea\""), (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "1"), "emit.contexts is a number, not a boolean"),
+        (emit_field("[]", NO_EMIT_OUTPUTS.replace("\"plan\":null", "\"plan\":\"p.json\""), "[\"plan\"]", "false"), "asks for plan in the answer, and emit.outputs.plan names a path for it"),
+        (emit_field("[]", NO_EMIT_OUTPUTS, "[]", "false").replace("\"contexts\"", "\"ships\":\"ss03\",\"contexts\""), "emit.ships is \"ss03\", where it is \"every-set\" for the table of that name"),
+    ]
+    for case in cases {
+        let told = ""
+        let _ = read_emit(case.0) catch { BuildError { message } => {
+            told = message.clone()
+            .None
+        } }
+        assert told.contains(case.1)
+    }
+}
+
+test "the behavior classes are a JSON document with a class a line" {
+    assert behavior_text(["formation:2", "ss10-input"]) == "{\n  \"format\": \"ams-behavior-classes/1\",\n  \"classes\": [\n    \"formation:2\",\n    \"ss10-input\"\n  ]\n}\n"
+    assert behavior_text([]) == "{\n  \"format\": \"ams-behavior-classes/1\",\n  \"classes\": []\n}\n"
+}
+
+test "a refused emission answers the name of its error and its message" {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen_refused_emission(mut pen, "KernPlanError", "qsTea exits at (3, 5)")
+    assert pen.take() == "{\"refused\":[\"KernPlanError\",\"qsTea exits at (3, 5)\"]}"
+}
+
+test "a class of the plan lists each label once in name order, and two rows that name the same labels share it" {
+    let index = gsub_index(TEA_OY)
+    let pool = glyph_pool(index)
+    let labels = Labels.new()
+    let table = short_table(mut labels, "default", [("qsIt", "", "qsTea qsOy qsTea", "qsIt.sole.ex-y0"), ("qsOy", "", "qsOy qsTea", "qsOy.sole")])
+    let emitted = hand_emitted(mut labels, table, [], false)?
+    let text = plan_text(pool, labels, emitted, [table], [], [])
+    assert text.starts_with("{\"format\":\"ams-emit-plan/1\",\"classes\":[[\"qsOy\",\"qsTea\"]],\"gsub\":")
+    assert text.contains("\"settle_rules\":[[\"qsIt\",null,[0],\"qsIt.sole.ex-y0\",[[\"default\",0]]],[\"qsOy\",null,[0],\"qsOy.sole\",[[\"default\",1]]]]")
+}

@@ -58,7 +58,7 @@ test "a prune deletes only snapshot directories that are not kept" {
 
 test "a settlement table's rules are the first fields of its rows" {
     let inputs: Vec<str> = []
-    for line in ["# a comment\n", "input\tbacktrack\n", "\n", "qsTea\t-\n", "   \n", "qsPea.noentry\tx\n", "lone\n"] { if rule_input(line) is .Some(input) { inputs.push(input.to_owned()) } }
+    for line in ["# a comment\n", "input\tbacktrack\n", "\n", "qsTea\t-\n", "   \n", "\u{a0}\u{2003}\n", "\u{b}\n", "\u{85}\n", "qsPea.noentry\tx\n", "lone\n"] { if rule_input(line) is .Some(input) { inputs.push(input.to_owned()) } }
     assert inputs == ["qsTea", "qsPea.noentry", "lone\n"]
 }
 

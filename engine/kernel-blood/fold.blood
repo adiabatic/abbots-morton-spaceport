@@ -187,14 +187,35 @@ priv fn Grain.lefts_of(g: Grain, run: InputRun) -> Vec<u16> {
 
 /// Folds an enumeration on its own, with nothing imported, for a table of the name `token` whose labels no other table spells.
 pub fn fold_alone(index: Index, token: str, mut o: Options, move product: Product) -> Folded fails { SettleError } {
-    let g = Grain.of(move product)
-    let runs = g.inputs()
+    let folding = FoldingAlone.of(index, move product)?
+    let chains = folding.chains(index)?
+    folding.finish(index, token, mut o, move chains)?
+}
+
+/// An enumeration [`fold_alone`] folds, between its steps, for a caller that times them: its rows, and its rules input by input.
+pub struct FoldingAlone {
+    priv grain: Grain,
+    priv runs: Vec<InputRun>,
+    priv folds: Vec<RuleFold>,
+}
+
+/// Reads the rows and folds each input's rules.
+pub fn FoldingAlone.of(index: Index, move product: Product) -> FoldingAlone fails { SettleError } {
+    let grain = Grain.of(move product)
+    let runs = grain.inputs()
     let folds: Vec<RuleFold> = []
     let none: Vec<ImportedRow> = []
-    for run in runs { folds.push(g.fold_input(index, run, none)?) }
-    let chains = if index.is_every_set() { g.keep_held(index)? } else { Chains.over(g)? }
+    for run in runs { folds.push(grain.fold_input(index, run, none)?) }
+    FoldingAlone { grain, runs, folds }
+}
+
+/// The chains of the rows. In the table for every set, it first drops the rows that no text reaches.
+pub fn FoldingAlone.chains(mut f: FoldingAlone, index: Index) -> Chains fails { SettleError } { if index.is_every_set() { f.grain.keep_held(index)? } else { Chains.over(f.grain)? } }
+
+pub fn FoldingAlone.finish(move f: FoldingAlone, index: Index, token: str, mut o: Options, move chains: Chains) -> Folded fails { SettleError } {
     let guards = Guards { imports: [], first: [], spellings: Spellings.alone(token), receiver: 0 }
-    finish_fold(index, mut o, move g, move chains, move folds, runs, move guards)?
+    let runs = std.mem.take(mut f.runs)
+    finish_fold(index, mut o, std.mem.replace(mut f.grain, Grain.of(Product.empty())), move chains, std.mem.take(mut f.folds), runs, move guards)?
 }
 
 /// Joins the inputs' rules into a table and checks it against the rows.

@@ -1,4 +1,6 @@
 // The deflate encoder (RFC 1951) the gzip writers share. Its bytes are miniz_oxide's at the same level, so its choices are fixed: which matches it looks for and in what order, when a match waits for the next byte's, where a block ends, and how a code's lengths are found.
+//
+// Much of it is a port of `miniz_oxide`; its license is LICENSE-miniz_oxide beside this file.
 namespace ams_sweep
 
 /// How far back a match may reach.
@@ -315,7 +317,8 @@ priv fn Deflater.write_symbols(mut d: Deflater, literals: HuffmanCode, distances
     let end = d.code_at
     let bits = d.bits
     let held = d.held
-    d.out.reserve(d.block_bytes + 64)
+    // A literal takes one byte of the codes and at most two of the output, a match three and at most six.
+    d.out.reserve(std.num.min(d.block_bytes, 2 * d.code_at) + 64)
     while at < end {
         if flags == 1 {
             flags = d.codes[at].to_u64() | 0x100
@@ -521,6 +524,21 @@ priv fn Deflater.find_match(d: Deflater, seen: u64, reach: u64, longest: u64, le
 @overflow(wrap)
 priv fn Deflater.read_ahead(mut d: Deflater, input: [u8], from: u64, count: u64, seen: u64, ahead: u64, reach: u64) {
     let to = seen + ahead
+    let first = to & DICTIONARY_MASK
+    if count > 0 && ahead + reach >= SHORTEST_MATCH - 1 && first >= LONGEST_MATCH - 1 && first + count <= DICTIONARY {
+        // Away from the ring's ends each byte's hash follows from the one before it.
+        let start = first - 2
+        let hash = (d.ring[start].to_u64() << 5) ^ d.ring[start + 1].to_u64()
+        let number = to - 2
+        for at in 0..count {
+            let byte = input[from + at]
+            d.ring[(first + at) & DICTIONARY_MASK] = byte
+            hash = ((hash << 5) ^ byte.to_u64()) & DICTIONARY_MASK
+            d.before[(start + at) & DICTIONARY_MASK] = d.latest[hash]
+            d.latest[hash] = ((number + at) & 0xFFFF).to_u16()
+        }
+        return
+    }
     for at in from..from + count {
         let byte = input[at]
         let place = to & DICTIONARY_MASK
@@ -535,61 +553,103 @@ priv fn Deflater.read_ahead(mut d: Deflater, input: [u8], from: u64, count: u64,
     }
 }
 
-/// Appends `input` as a deflate stream to `out`, with `effort` places tried for each match: 128 at level 6, 768 at level 9.
-pub fn deflate_into(input: [u8], effort: u64, mut out: Vec<u8>) {
-    let d = Deflater {
-        ring: [0; 33_280], before: [0; 32_768], latest: [0; 32_768],
-        codes: [0; 65_536], code_at: 1, flag_at: 0, flags_left: 8, block_bytes: 0, block_start: 0,
-        literal_counts: [0; 288], distance_counts: [0; 288], out: std.mem.take(mut out), bits: 0, held: 0,
+/// A deflate stream made as its input arrives. Its bytes do not depend on how the input is cut into pieces.
+pub struct DeflateStream {
+    priv d: Deflater,
+    priv probes: (u64, u64),
+    /// Whether a match is taken as soon as it is found, without a look at the next byte's.
+    priv greedy: bool,
+    /// How many bytes of the input the matcher has passed, how many wait after them in the ring, and how many before them a match may reach.
+    priv seen: u64,
+    priv ahead: u64,
+    priv reach: u64,
+    /// A match that waits to see whether the next byte starts a longer one, and the byte it starts with.
+    priv waiting: Match,
+    priv literal: u8,
+}
+
+/// Starts a stream that tries `effort` places for each match. miniz_oxide's level 2 is 6 places and `greedy`, its level 6 is 128 and its level 9 is 768.
+pub fn DeflateStream.new(effort: u64, greedy: bool) -> DeflateStream {
+    DeflateStream {
+        d: Deflater {
+            ring: [0; 33_280], before: [0; 32_768], latest: [0; 32_768],
+            codes: [0; 65_536], code_at: 1, flag_at: 0, flags_left: 8, block_bytes: 0, block_start: 0,
+            literal_counts: [0; 288], distance_counts: [0; 288], out: [], bits: 0, held: 0,
+        },
+        probes: (1 + (effort + 2) / 3, 1 + ((effort >> 2) + 2) / 3), greedy, seen: 0, ahead: 0, reach: 0, waiting: Match { distance: 0, length: 0 }, literal: 0,
     }
-    let probes = (1 + (effort + 2) / 3, 1 + ((effort >> 2) + 2) / 3)
+}
+
+/// The bytes of the stream made since the last [`DeflateStream.clear_packed`].
+pub fn DeflateStream.packed(s: DeflateStream) -> [u8] from { s } { s.d.out.view_range(0, s.d.out.len()) }
+
+/// Forgets the bytes made so far, once they are written.
+pub fn DeflateStream.clear_packed(mut s: DeflateStream) { s.d.out.clear() }
+
+/// Takes the next piece of the input, and after the `last` one ends the stream.
+pub fn DeflateStream.run(mut s: DeflateStream, input: [u8], last: bool) {
     let from: u64 = 0
-    let seen: u64 = 0
-    let ahead: u64 = 0
-    let reach: u64 = 0
-    // A match that waits to see whether the next byte starts a longer one, and the byte it starts with.
-    let waiting = Match { distance: 0, length: 0 }
-    let literal: u8 = 0
-    while from < input.len() || ahead > 0 {
+    let seen = s.seen
+    let ahead = s.ahead
+    let reach = s.reach
+    let waiting = s.waiting
+    let literal = s.literal
+    let probes = s.probes
+    let greedy = s.greedy
+    while from < input.len() || (last && ahead > 0) {
         let count = std.num.min(input.len() - from, LONGEST_MATCH - ahead)
-        d.read_ahead(input, from, count, seen, ahead, reach)
+        s.d.read_ahead(input, from, count, seen, ahead, reach)
         from += count
         ahead += count
         reach = std.num.min(DICTIONARY - ahead, reach)
+        // The longest match a place may have can be seen only once that many bytes follow it.
+        if ahead < LONGEST_MATCH && !last { break }
         let place = seen & DICTIONARY_MASK
-        let found = d.find_match(seen, reach, ahead, if waiting.length > 0 { waiting.length } else { SHORTEST_MATCH - 1 }, probes)
+        let found = s.d.find_match(seen, reach, ahead, if waiting.length > 0 { waiting.length } else { SHORTEST_MATCH - 1 }, probes)
         if (found.length == SHORTEST_MATCH && found.distance >= 8192) || place == found.distance { found = Match { distance: 0, length: 0 } }
         let moved: u64 = 1
         if waiting.length > 0 {
             if found.length > waiting.length {
-                d.add_literal(literal)
+                s.d.add_literal(literal)
                 if found.length >= 128 {
-                    d.add_match(found.length, found.distance)
+                    s.d.add_match(found.length, found.distance)
                     waiting.length = 0
                     moved = found.length
                 } else {
-                    literal = d.ring[place]
+                    literal = s.d.ring[place]
                     waiting = found
                 }
             } else {
-                d.add_match(waiting.length, waiting.distance)
+                s.d.add_match(waiting.length, waiting.distance)
                 moved = waiting.length - 1
                 waiting.length = 0
             }
         } else if found.distance == 0 {
-            d.add_literal(d.ring[place])
-        } else if found.length >= 128 {
-            d.add_match(found.length, found.distance)
+            s.d.add_literal(s.d.ring[place])
+        } else if greedy || found.length >= 128 {
+            s.d.add_match(found.length, found.distance)
             moved = found.length
         } else {
-            literal = d.ring[place]
+            literal = s.d.ring[place]
             waiting = found
         }
         seen += moved
         ahead -= moved
         reach = std.num.min(reach + moved, DICTIONARY)
-        if d.code_at > CODE_BYTES - 8 || (d.block_bytes > 31 * 1024 && (d.code_at * 115) >> 7 >= d.block_bytes) { d.end_block(false, seen, reach) }
+        if s.d.code_at > CODE_BYTES - 8 || (s.d.block_bytes > 31 * 1024 && (s.d.code_at * 115) >> 7 >= s.d.block_bytes) { s.d.end_block(false, seen, reach) }
     }
-    d.end_block(true, seen, reach)
-    out = std.mem.take(mut d.out)
+    if last { s.d.end_block(true, seen, reach) }
+    s.seen = seen
+    s.ahead = ahead
+    s.reach = reach
+    s.waiting = waiting
+    s.literal = literal
+}
+
+/// Appends `input` as a deflate stream to `out`, with `effort` places tried for each match: 128 at level 6, 768 at level 9.
+pub fn deflate_into(input: [u8], effort: u64, mut out: Vec<u8>) {
+    let s = DeflateStream.new(effort, false)
+    s.d.out = std.mem.take(mut out)
+    s.run(input, true)
+    out = std.mem.take(mut s.d.out)
 }

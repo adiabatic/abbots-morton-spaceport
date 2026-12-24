@@ -21,8 +21,8 @@ priv struct Copies {
     copies: Vec<RuneCopy>,
     /// Where each marker's copies start, and past the last marker's the end.
     starts: Vec<u64>,
-    /// By token code, a marker's position plus one, or zero for a letter no set renames.
-    marker_at: Vec<u8>,
+    /// By token code, a marker's position plus one, or zero for a letter no set renames. The spec may model more letters than settlement has codes for.
+    marker_at: Vec<u32>,
 }
 
 /// The position of a marker rune, or None for any other name.
@@ -349,7 +349,7 @@ priv fn name_copies(index: Index, mut symbols: Interner) -> Copies fails { Settl
     }
     let copies: Vec<RuneCopy> = []
     let starts: Vec<u64> = [0]
-    let marker_at: Vec<u8> = std.Vec.filled(128, 0)
+    let marker_at: Vec<u32> = std.Vec.filled(index.names.rune_syms.len() + LETTER_BASE.to_u64() + 1, 0)
     for at in 0..markers.len() {
         let name = markers[at].rune
         let code = index.names.code(name)
@@ -360,7 +360,7 @@ priv fn name_copies(index: Index, mut symbols: Interner) -> Copies fails { Settl
             copies.push(RuneCopy { name: symbols.intern(label), bare: name, sets: on.clone() })
         }
         starts.push(copies.len())
-        marker_at[code.to_u64()] = at.to_u8() + 1
+        marker_at[code.to_u64()] = at.to_u32() + 1
     }
     Copies { markers, copies, starts, marker_at }
 }
@@ -405,5 +405,7 @@ pub fn derive(index: Index) -> Derived fails { SettleError } {
 /// The index of the every-set spec derived from this index's ([`derive`]), which keeps the original's beside it. This index is of a spec as written, never of a derived one.
 pub fn Index.every_set(index: Index) -> Index fails { SettleError } {
     let derived = derive(index)?
-    Index.build(move derived.spec, [Derivation { original: [index.clone()], copies: move derived.copies }])
+    let every = Index.build(move derived.spec, [Derivation { original: [index.clone()], copies: move derived.copies }])
+    if every.fault is .Some(fault) { fail defect("in the table for every set $fault, a letter counting once for each combination of the sets that rename it") }
+    every
 }

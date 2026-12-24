@@ -1,0 +1,204 @@
+// How much room the 16-bit offsets of a compiled GSUB table leave: read from the offsets as they are written in a table that the font compile has repacked, and forecast from the table's structure in any other, whose offsets say nothing about how near a repack would come to a limit.
+namespace ams_build
+
+/// The largest table whose every 16-bit offset is in range however it is laid out, so that only a larger one can have been repacked.
+priv const FORECAST_BYTES: u64 = 65535
+
+/// The lookup flag that adds a mark filtering set to a lookup table.
+priv const FILTERS_MARKS: u64 = 0x0010
+
+/// GSUB's extension lookup type.
+priv const GSUB_EXTENSION: u64 = 7
+
+/// The room of the GSUB table's offsets.
+pub struct OffsetBudget {
+    bytes: u64,
+    pub lookups: u64,
+    subtables: u64,
+    /// The room of the offsets from the lookup list to its lookups, and of those from a lookup to its subtables, with the lookup that leaves the least.
+    pub lookup_headroom: i64,
+    pub subtable_headroom: i64,
+    pub tightest: Option<u64>,
+    /// How many references of lookups that are no extension name a subtable that another names.
+    pub repeated: u64,
+}
+
+/// The table's bytes with the offsets of its lookups from the lookup list.
+priv struct BudgetTable {
+    list: u64,
+    offsets: Vec<u64>,
+}
+
+priv fn budget_word(data: [u8], at: u64) -> u64 fails { BuildError } {
+    if at + 2 > data.len() { fail build_failure("the GSUB table's offsets reach past its end") }
+    ams_sweep.be16(data, at)
+}
+
+/// The farthest offsets of the table.
+priv struct FarthestOffsets {
+    lookup: u64,
+    subtable: u64,
+    tightest: Option<u64>,
+}
+
+/// The bytes of a subtable's own fields and arrays, without the tables it points to.
+priv fn own_bytes(data: [u8], at: u64, kind: u64) -> u64 fails { BuildError } {
+    let format = budget_word(data, at)?
+    if kind == GSUB_EXTENSION && format == 1 { return 8 }
+    if kind == 1 && format == 1 { return 6 }
+    if (kind == 1 && format == 2) || (kind >= 2 && kind <= 6 && format == 1) { return 6 + 2 * budget_word(data, at + 4)? }
+    if kind == 5 && format == 2 { return 8 + 2 * budget_word(data, at + 6)? }
+    if kind == 5 && format == 3 {
+        let glyphs = budget_word(data, at + 2)?
+        return 6 + 2 * glyphs + 4 * budget_word(data, at + 4)?
+    }
+    if kind == 6 && format == 2 { return 12 + 2 * budget_word(data, at + 10)? }
+    if kind == 6 && format == 3 {
+        let end = at + 2
+        for _side in 0..3 { end += 2 + 2 * budget_word(data, end)? }
+        return end + 2 + 4 * budget_word(data, end)? - at
+    }
+    fail build_failure("the GSUB budget does not measure a format-$format subtable of lookup type $kind")
+}
+
+/// The offsets as the table holds them.
+priv fn BudgetTable.as_written(t: BudgetTable, data: [u8]) -> FarthestOffsets fails { BuildError } {
+    let out = FarthestOffsets { lookup: 0, subtable: 0, tightest: .None }
+    for index in 0..t.offsets.len() {
+        out.lookup = std.num.max(out.lookup, t.offsets[index])
+        let lookup = t.list + t.offsets[index]
+        for position in 0..budget_word(data, lookup + 4)? {
+            let offset = budget_word(data, lookup + 6 + 2 * position)?
+            if offset > out.subtable {
+                out.subtable = offset
+                out.tightest = .Some(index)
+            }
+        }
+    }
+    out
+}
+
+/// The offsets the table would hold repacked: every lookup right after the lookup list, then every lookup's own subtables in one block that the lookups share, then the tables those point to. The largest lookup is taken to lie farthest, and the farthest subtable to lie a whole block from its lookup; the lookup named is the one with the most bytes of its own. A lookup or a subtable that is named twice counts once.
+priv fn BudgetTable.forecast(t: BudgetTable, data: [u8]) -> FarthestOffsets fails { BuildError } {
+    let lookups: Set<u64> = Set.new()
+    let subtables: Set<u64> = Set.new()
+    let lookup_bytes: u64 = 0
+    let largest: u64 = 0
+    let subtable_bytes: u64 = 0
+    let tightest: Option<u64> = .None
+    let tightest_bytes: u64 = 0
+    for index in 0..t.offsets.len() {
+        let lookup = t.list + t.offsets[index]
+        if !lookups.insert(lookup) { continue }
+        let kind = budget_word(data, lookup)?
+        let count = budget_word(data, lookup + 4)?
+        let filtered = (budget_word(data, lookup + 2)? & FILTERS_MARKS) != 0
+        let own = 6 + 2 * count + (if filtered { 2 } else { 0 })
+        lookup_bytes += own
+        largest = std.num.max(largest, own)
+        for position in 0..count {
+            let at = lookup + budget_word(data, lookup + 6 + 2 * position)?
+            if subtables.insert(at) { subtable_bytes += own_bytes(data, at, kind)? }
+        }
+        if count > 0 && (tightest.is_none() || own > tightest_bytes) {
+            tightest = .Some(index)
+            tightest_bytes = own
+        }
+    }
+    let lookup: u64 = if t.offsets.is_empty() { 0 } else { 2 + 2 * t.offsets.len() + lookup_bytes - largest }
+    let subtable: u64 = if subtable_bytes == 0 { 0 } else { lookup_bytes + subtable_bytes }
+    FarthestOffsets { lookup, subtable, tightest }
+}
+
+/// Whether the table is one the font compile has repacked: larger than any it never repacks, with two lookups or more that hold subtables, and every lookup before every subtable, where the first layout puts a lookup's subtables before the next lookup.
+priv fn BudgetTable.is_repacked(t: BudgetTable, data: [u8]) -> bool fails { BuildError } {
+    if data.len() <= FORECAST_BYTES { return false }
+    let lookups: Set<u64> = Set.new()
+    let last_lookup: u64 = 0
+    let first_subtable = std.u64.MAX
+    let holding: u64 = 0
+    for offset in t.offsets {
+        let lookup = t.list + offset
+        if !lookups.insert(lookup) { continue }
+        last_lookup = std.num.max(last_lookup, lookup)
+        let count = budget_word(data, lookup + 4)?
+        if count > 0 { holding += 1 }
+        for position in 0..count { first_subtable = std.num.min(first_subtable, lookup + budget_word(data, lookup + 6 + 2 * position)?) }
+    }
+    holding >= 2 && last_lookup < first_subtable
+}
+
+/// How many references of lookups that are no extension name a subtable that another such reference names. A repack that extends those lookups writes an extension subtable for each reference, which neither measure counts.
+priv fn BudgetTable.repeated_references(t: BudgetTable, data: [u8]) -> u64 fails { BuildError } {
+    let lookups: Set<u64> = Set.new()
+    let named: Set<u64> = Set.new()
+    let repeated: u64 = 0
+    for offset in t.offsets {
+        let lookup = t.list + offset
+        if !lookups.insert(lookup) { continue }
+        if budget_word(data, lookup)? == GSUB_EXTENSION { continue }
+        for position in 0..budget_word(data, lookup + 4)? { if !named.insert(lookup + budget_word(data, lookup + 6 + 2 * position)?) { repeated += 1 } }
+    }
+    repeated
+}
+
+/// Measures a GSUB table.
+pub fn gsub_offset_budget(data: [u8]) -> OffsetBudget fails { BuildError } {
+    let budget = OffsetBudget { bytes: data.len(), lookups: 0, subtables: 0, lookup_headroom: 65535, subtable_headroom: 65535, tightest: .None, repeated: 0 }
+    if data.len() < 10 { return budget }
+    let table = BudgetTable { list: budget_word(data, 8)?, offsets: [] }
+    let count = budget_word(data, table.list)?
+    for index in 0..count {
+        let offset = budget_word(data, table.list + 2 + 2 * index)?
+        table.offsets.push(offset)
+    }
+    for offset in table.offsets { budget.subtables += budget_word(data, table.list + offset + 4)? }
+    budget.lookups = count
+    budget.repeated = table.repeated_references(data)?
+    let farthest = if table.is_repacked(data)? { table.as_written(data)? } else { table.forecast(data)? }
+    budget.lookup_headroom = 65535 - farthest.lookup.to_i64()
+    budget.subtable_headroom = 65535 - farthest.subtable.to_i64()
+    budget.tightest = farthest.tightest
+    budget
+}
+
+/// Each headroom is at least `floor`, and no lookup but an extension shares a subtable.
+pub fn OffsetBudget.check(b: OffsetBudget, mut ctx: ReadCtx, floor: i64) {
+    if b.subtable_headroom < floor { ctx.diverge("gsub budget: subtable offset headroom ${thousands(b.subtable_headroom)} bytes in lookup ${repr_index(b.tightest)}, under the ${thousands(floor)}-byte floor") }
+    if b.lookup_headroom < floor { ctx.diverge("gsub budget: lookup offset headroom ${thousands(b.lookup_headroom)} bytes, under the ${thousands(floor)}-byte floor") }
+    if b.repeated > 0 { ctx.diverge("gsub budget: repeated subtable references in lookups that are not Extension lookups: ${thousands(b.repeated.to_i64())}; a repack that extends those lookups writes an Extension subtable for each reference, which the budget does not count") }
+}
+
+priv fn push_index(mut pen: ams_sweep.JsonPen, name: str, index: Option<u64>) {
+    pen.key(name)
+    if index is .Some(at) { pen.count(at) } else { pen.null() }
+}
+
+/// The report's `gsub_budget`, with the largest packed group once settlement has been read.
+pub fn OffsetBudget.report(b: OffsetBudget, figures: SettleFigures) -> str {
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("gsub_bytes")
+    pen.count(b.bytes)
+    pen.key("lookups")
+    pen.count(b.lookups)
+    pen.key("subtables")
+    pen.count(b.subtables)
+    pen.key("lookuplist_offset_headroom")
+    pen.int(b.lookup_headroom)
+    pen.key("subtable_offset_headroom")
+    pen.int(b.subtable_headroom)
+    push_index(mut pen, "tightest_lookup_index", b.tightest)
+    pen.key("floor")
+    pen.int(HEADROOM_FLOOR)
+    if figures.settled {
+        pen.key("largest_group_rule_bytes")
+        pen.count(figures.largest_bytes)
+        push_index(mut pen, "largest_group_lookup_index", figures.largest_lookup)
+        push_index(mut pen, "largest_group_subtable_index", figures.largest_subtable)
+        pen.key("group_rule_bytes_ceiling")
+        pen.count(GROUP_RULE_BYTES)
+    }
+    pen.end_map()
+    pen.take()
+}

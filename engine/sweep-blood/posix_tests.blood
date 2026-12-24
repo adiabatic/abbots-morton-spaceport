@@ -32,3 +32,20 @@ test "an error reads as the system words it, whichever way it comes" {
     assert ams_kernel.io_text(.BrokenPipe) == "Broken pipe (os error 32)" && errno_text(std.os.Errno { code: std.os.EPIPE }) == "Broken pipe (os error 32)"
     assert ams_kernel.io_text(.NotEmpty) == errno_text(std.os.Errno { code: std.os.ENOTEMPTY }) && ams_kernel.io_text(.NotEmpty).starts_with("Directory not empty")
 }
+
+test "bytes are written until all are taken, and a write that takes none ends the writing with words of its own" {
+    let answers: Vec<Result<i64, std.os.Errno>> = [.Ok(2), .Err(std.os.Errno { code: std.os.EINTR }), .Ok(1), .Ok(3)]
+    let handed: Vec<str> = []
+    write_pieces(b"abcdef") { piece =>
+        handed.push(std.text.from_utf8_lossy(piece))
+        answers[handed.len() - 1]
+    }?
+    assert handed == ["abcdef", "cdef", "cdef", "def"]
+    let count: u64 = 0
+    let stuck = try write_pieces(b"abc") { piece =>
+        count += 1
+        if count > 2 { .Err(std.os.Errno { code: std.os.EIO }) } else { .Ok(if piece.len() == 3 { 1 } else { 0 }) }
+    }
+    assert stuck is .Err(error) && errno_text(error) == "failed to write whole buffer" && count == 2
+    write_pieces(b"") { _ => .Ok(0) }?
+}

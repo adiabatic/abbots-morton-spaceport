@@ -648,22 +648,29 @@ priv fn StatusRows.blanks(mut rows: StatusRows, has_store: bool, human: Option<V
     rows.doc.end_map()
 }
 
+/// How many units the classes that take no verdict have. The sum wraps.
+priv fn exempt_units(manifest: JsonDoc) -> i64 {
+    let out: i64 = 0
+    let .Some(classes) = manifest.get(0, "classes") else { return 0 }
+    if !manifest.is_list(classes) { return 0 }
+    let end = manifest.after(classes)
+    let class = manifest.first(classes)
+    while class < end {
+        if manifest.get(class, "no_verdict") is .Some(flag) && manifest.kind(flag) == .True && manifest.get(class, "unit_count") is .Some(units) { out = out.wrapping_add(manifest.as_int(units) ?? 0) }
+        class = manifest.after(class)
+    }
+    out
+}
+
+/// How many units of `total` a machine approved: those that need no person's verdict and are not exempt from one, and never less than 0. The difference wraps.
+priv fn machine_units(total: i64, human: u64, exempt: i64) -> i64 { std.num.max(total.wrapping_sub(human.to_i64()).wrapping_sub(exempt), 0) }
+
 /// Writes the row of the changes that are not accepted yet: how many there are, who has to look at them, and what they are since. It never fails, and warns once nothing stands between them and the accept.
 priv fn StatusRows.diff(mut rows: StatusRows, manifest: JsonDoc, human: u64, standings: Standings, git: PointerGit) {
     let total: i64 = 0
     if manifest.reach(["totals", "units"]) is .Some(units) { total = manifest.as_int(units) ?? 0 }
-    // The units of the classes that take no verdict.
-    let exempt: i64 = 0
-    let classes = manifest.get(0, "classes") ?? 0
-    if manifest.is_list(classes) {
-        let end = manifest.after(classes)
-        let class = manifest.first(classes)
-        while class < end {
-            if manifest.get(class, "no_verdict") is .Some(flag) && manifest.kind(flag) == .True && manifest.get(class, "unit_count") is .Some(units) { exempt += manifest.as_int(units) ?? 0 }
-            class = manifest.after(class)
-        }
-    }
-    let machine = std.num.max(total - human.to_i64() - exempt, 0)
+    let exempt = exempt_units(manifest)
+    let machine = machine_units(total, human, exempt)
     let since = baseline_since(manifest, git)
     let detail = "${thousands(total)} unaccepted change${if total == 1 { "" } else { "s" }} since $since: ${grouped(human)} need a verdict (${grouped(standings.blank)} blank, ${grouped(standings.rejected)} rejected), ${thousands(machine)} machine-approved, ${thousands(exempt)} need none."
     let unshown: u64 = 0

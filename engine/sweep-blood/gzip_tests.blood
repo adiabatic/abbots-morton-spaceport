@@ -147,3 +147,13 @@ test "a file packs and unpacks on a worker thread, whose stack is small" {
         assert answers.len() == 3 && answers[0] == bytes && answers[2] == bytes
     }
 }
+
+test "a block whose matches all have one distance has one distance code" {
+    provide { std.sys.Host } {
+        // An `a` and two matches of three at distance 1, with a code of one bit for the distance, which zlib never writes and other packers do.
+        let packed: Vec<u8> = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF, 0x0D, 0xC0, 0x81, 0, 0, 0, 0, 0x80, 0x20, 0xD6, 0xFC, 0x25, 0x3E, 0x5B]
+        packed.push_u32_le(crc32(b"aaaaaaa"))
+        packed.push_u32_le(7)
+        assert both_read(packed) == .Ok(std.bytes.of_str("aaaaaaa"))
+    }
+}

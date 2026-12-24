@@ -1,0 +1,182 @@
+// The tests of the kern recompile.
+namespace ams_build
+
+priv const RECOMPILED_LATIN: str = "feature kern {\n    pos qsTea qsPea -20;\n} kern;"
+priv const RECOMPILED_CURSIVE: str = "feature curs {\n    lookup qs_curs_0 {\n        pos cursive qsPea <anchor NULL> <anchor 150 0>;\n        pos cursive qsTea <anchor 0 0> <anchor NULL>;\n    } qs_curs_0;\n} curs;\n"
+priv const RECOMPILED_KERN: str = "lookup qs_kern_value_m50 {\n    pos qsPea -50;\n} qs_kern_value_m50;\nlookup qs_kern {\n    pos qsPea' lookup qs_kern_value_m50 qsOy;\n    pos qsPea' lookup qs_kern_value_m50 uni200C qsOy;\n} qs_kern;\nfeature kern {\n    lookup qs_kern;\n} kern;\n"
+/// Another kern text: a value moved, a pair added, and no rule across a ZWNJ, so that its longest context is two glyphs where the first's is three.
+priv const RECOMPILED_EDITED: str = "lookup qs_kern_value_m100 {\n    pos qsPea -100;\n} qs_kern_value_m100;\nlookup qs_kern_value_m50 {\n    pos qsTea -50;\n} qs_kern_value_m50;\nlookup qs_kern {\n    pos qsPea' lookup qs_kern_value_m100 qsOy;\n    pos qsTea' lookup qs_kern_value_m50 qsOy;\n} qs_kern;\nfeature kern {\n    lookup qs_kern;\n} kern;\n"
+/// A kern text of class rules, pairs and plain values, which the splice copies part by part.
+priv const RECOMPILED_MIXED: str = "lookup a {\n    pos [qsPea qsTea] -10;\n    pos qsOy <0 0 5 0>;\n} a;\nlookup b {\n    pos qsPea qsOy <1 2 3 4>;\n    pos [qsPea qsTea] [qsTea qsOy] -7;\n} b;\nlookup c {\n    pos qsPea' lookup a qsOy;\n    pos qsTea' lookup a qsOy;\n    pos qsPea [qsTea qsOy]' lookup b qsPea;\n} c;\nfeature kern {\n    lookup c;\n    lookup b;\n} kern;\n"
+
+/// Regular and Bold of three runes, their layout compiled whole from a feature text.
+priv fn recompiled_fonts(text: str) -> Vec<Vec<u8>> needs { std.sys.Clock } fails { BuildError } {
+    let runes: Vec<RuneGlyph> = []
+    for (name, row) in [("qsPea", "#  "), ("qsTea", "###"), ("qsOy", "# #")] {
+        let bitmap: Vec<str> = []
+        for _ in 0..6 { bitmap.push(row.clone()) }
+        runes.push(RuneGlyph { name: name.clone(), bitmap, y_offset: 0, advance_width: .None })
+    }
+    let names = parse_glyph_names("space: 0x20\nqsPea: 0xE650\nqsTea: 0xE652\nqsOy: 0xE679\n")?
+    let regular = assemble(.Senior, runes, .None, names, false, .None)?
+    let order: Vec<str> = []
+    for glyph in regular.glyphs { order.push(glyph.name.clone()) }
+    let CompiledLayout { tables, max_context, .. } = compile_layout(order, text)?
+    let layout = Layout.none()
+    layout.max_context = max_context
+    for LayoutTable { tag, bytes } in move tables { layout.tables.push(FontTable { tag, data: std.bytes.Bytes.into_vec(move bytes) }) }
+    let bold = assemble(.Senior, runes, .None, names, true, .None)?
+    [write_font(.Senior, false, regular, [], layout)?.bytes, write_font(.Senior, true, bold, [], layout)?.bytes]
+}
+
+priv fn recompiled_whole(kern: str) -> Vec<Vec<u8>> needs { std.sys.Clock } fails { BuildError } { recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_CURSIVE\n$kern")? }
+
+priv fn recompiled(sources: [Vec<u8>], kern: str) -> Vec<Vec<u8>> needs { std.sys.Clock } fails { BuildError } {
+    let Recompiled { fonts, .. } = recompile_kern(sources.to_vec(), kern)?
+    let out: Vec<Vec<u8>> = []
+    for Written { bytes, .. } in move fonts { out.push(bytes) }
+    out
+}
+
+/// What refuses a recompile, or nothing.
+priv fn recompile_refusal(sources: [Vec<u8>], kern: str) -> str needs { std.sys.Clock } {
+    let _ = recompiled(sources, kern) catch { BuildError { message } => return message }
+    ""
+}
+
+/// The `usMaxContext` of a font.
+priv fn recompiled_context(font: Vec<u8>) -> u64 fails { ams_sweep.FontFault } {
+    let file = ams_sweep.FontFile.open(font.clone())?
+    ams_sweep.be16(file.data, file.table("OS/2", 96)?.start + 94)
+}
+
+test "a table that the font lists twice is written once, from the first of the two records" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let source = recompiled_whole(RECOMPILED_KERN)?[0].clone()
+        let whole = ams_sweep.FontFile.open(source.clone())?
+        let records = whole.records
+        let .Some(span) = whole.find_table("cmap") else { assert false }
+        // The record after the one of `cmap` is that of `gasp`.
+        let at: u64 = 12
+        while std.bytes.load_u32_be(source, at) != 0x67617370 { at += 16 }
+        for i in 0..4 { source[at + i] = "cmap".byte(i) }
+        let written = ams_sweep.FontFile.open(recompiled([source], RECOMPILED_KERN)?[0].clone())?
+        assert written.records == records - 1 && written.find_table("gasp").is_none()
+        let .Some(kept) = written.find_table("cmap") else { assert false }
+        assert written.data.view_of()[kept.start..kept.end] == whole.data.view_of()[span.start..span.end]
+    }
+}
+
+test "a recompile writes the whole compile's fonts" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_whole(RECOMPILED_KERN)?
+        let edited = recompiled_whole(RECOMPILED_EDITED)?
+        assert recompiled_context(base[0])? == 3 && recompiled_context(edited[0])? == 2
+        assert recompiled(base, RECOMPILED_KERN)? == base
+        assert recompiled(base, RECOMPILED_EDITED)? == edited
+        assert recompiled(edited, RECOMPILED_KERN)? == base
+        assert recompiled(base, RECOMPILED_MIXED)? == recompiled_whole(RECOMPILED_MIXED)?
+        assert recompiled(base, " \n")? == recompiled_whole("")?
+        let alone = recompiled(base[..1], RECOMPILED_EDITED)?
+        assert alone.len() == 1 && alone[0] == edited[0]
+    }
+}
+
+test "what a recompile cannot splice is refused" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_whole(RECOMPILED_KERN)?
+        assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_KERN")?, RECOMPILED_KERN) == "the source font's GPOS has no `curs` feature, after whose lookups the rune kern lookups sit"
+        assert recompile_refusal([base[0].clone(), recompiled_whole(RECOMPILED_EDITED)?[1].clone()], RECOMPILED_KERN) == "source font 1 does not hold the first's glyph order and GPOS, and a kern recompile splices one GPOS into every font"
+        assert recompile_refusal(base, "feature dist {\n    pos qsPea 10;\n} dist;\n") == "the kern text registers the feature `dist`, and a kern recompile splices the `kern` feature alone"
+        assert recompile_refusal(base, "@marks = [qsOy];\nlookup qs_kern {\n    lookupflag UseMarkFilteringSet @marks;\n    pos qsPea qsTea -10;\n} qs_kern;\nfeature kern {\n    lookup qs_kern;\n} kern;\n").starts_with("the kern text compiles to a lookup that uses a mark filtering set or a mark attachment class")
+        for (text, place) in [("feature ss01 {\n    sub qsPea by qsTea;\n} ss01;\n", "line 2, column 5 (`sub qsPea by qsTea;`)"), ("feature kern {\n    script latn;\n    pos qsPea qsOy -50;\n} kern;\n", "line 2, column 5 (`script latn;`)"), ("feature kern {\n    language TRK;\n    pos qsPea qsOy -50;\n} kern;\n", "line 2, column 5 (`language TRK;`)"), ("languagesystem latn dflt;\nfeature kern {\n    pos qsPea qsOy -50;\n} kern;\n", "line 1, column 1 (`languagesystem latn dflt;`)"), ("lookup x {\n    pos cursive qsPea <anchor NULL> <anchor 0 0>;\n} x;\n", "line 2, column 5 (`pos cursive qsPea <anchor NULL> <anchor 0 0>;`)")] {
+            assert recompile_refusal(base, text) == "the feature text does not compile: $place: a rune kern text holds glyph classes, and lookups of single, pair and chained positioning rules in the `kern` feature, and a kern recompile would leave this statement out of the font"
+        }
+        assert recompile_refusal(base, "feature kern {\n    pos qsPea zed -10;\n} kern;\n") == "the feature text does not validate: line 2, column 15, at `zed` (`pos qsPea zed -10;`): glyph not in font"
+        assert recompile_refusal(recompiled_fonts("$RECOMPILED_CURSIVE\n$RECOMPILED_KERN")?, "") == "the recompile would leave the `kern` feature with no lookup, which a whole compile leaves out"
+        assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_CURSIVE\nlookup stray {\n    pos qsOy 7;\n} stray;\n$RECOMPILED_KERN")?, RECOMPILED_EDITED).starts_with("the source font's GPOS lookup 2 sits after the `curs` lookups")
+        assert recompile_refusal(recompiled_fonts("$RECOMPILED_LATIN\n\n$RECOMPILED_CURSIVE\nfeature dist {\n    pos qsOy 7;\n} dist;\n$RECOMPILED_KERN")?, RECOMPILED_EDITED).starts_with("the source font's `dist` feature names a lookup after the `curs` lookups")
+    }
+}
+
+test "a recompile returns the feature compiler's warnings" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_whole(RECOMPILED_KERN)?
+        let warned = recompile_kern(base.clone(), "@R = [qsTea];\n@R = [qsOy];\nfeature kern {\n    pos qsPea @R -50;\n} kern;\n")?
+        assert warned.warnings.len() == 1 && warned.warnings[0] == "line 2, column 1, at `@R` (`@R = [qsOy];`): duplicate glyph class definition"
+        assert recompile_kern(base, RECOMPILED_KERN)?.warnings.is_empty()
+    }
+}
+
+/// A request's text with this `kern`.
+priv fn recompile_request(kern: str) -> str { "{\"format\":\"$KERN_REQUEST_FORMAT\",\"fonts\":{\"regular\":{\"source\":\"R.otf\",\"output\":\"r.otf\"},\"bold\":null},\"kern\":$kern}" }
+
+/// The kern text of a request, its path after `path `, or what refuses the request.
+priv fn requested_kern(text: str) -> str {
+    let found = kern_request_document(text) catch { BuildError { message } => return message }
+    let .Some(doc) = found else { return "another request" }
+    let request = parse_kern_request(doc) catch { BuildError { message } => return message }
+    match request.kern {
+        .None => "none",
+        .Text(path) => "path $path",
+        .Resolution(sides, ends) => resolved_kern_text(sides, ends) catch { BuildError { message } => return message },
+    }
+}
+
+/// A resolution of ·Pea before ·Oy by one pixel less and ·Tea by nothing, with `qsPea` a side on both faces and no anchor.
+priv const KERN_RESOLVED: str = "{\"classes\":{\"format\":\"ams-kern-classes/2\",\"leading\":{\"qsPea\":\"qsPea\",\"qsTea\":\"qsTea\"},\"following\":{\"qsOy\":\"qsOy\",\"qsPea\":\"qsPea\"},\"values\":[[\"qsPea\",\"qsOy\",-1],[\"qsTea\",\"qsOy\",0]]},\"anchors\":{}}"
+
+test "a kern request names its fonts and its text" {
+    let asked = kern_request_document(recompile_request("\"kern.fea\""))?
+    assert asked.is_some()
+    if asked is .Some(doc) { assert parse_kern_request(doc)?.fonts == [KernFont { style: "Regular", source: "R.otf", output: "r.otf" }] }
+    assert requested_kern(recompile_request("\"kern.fea\"")) == "path kern.fea"
+    assert requested_kern(recompile_request("null")) == "none"
+    assert requested_kern(recompile_request("7")) == "kern is a number, not null, a path or a resolution"
+    assert requested_kern(recompile_request("null").replace("null},", "{\"source\":\"B.otf\",\"output\":\"r.otf\"}},")) == "fonts.regular.output and fonts.bold.output name one path"
+    assert requested_kern("{\"format\":\"ams-compile-request/1\"}") == "another request"
+    assert requested_kern("{\"format\":\"ams-compile-request/1\",\"kern\":\"$KERN_REQUEST_FORMAT\"}") == "another request"
+    assert requested_kern(recompile_request("null").replace("ams-", "ams\\u002d")) == "none"
+    assert requested_kern(recompile_request("null,\"kern\":null")).starts_with("not an $KERN_REQUEST_FORMAT request: an object holds \"kern\" twice")
+}
+
+test "a resolution gives the text a build writes" {
+    let sides = KernSides { names: ["qsPea", "qsTea", "qsOy", "qsPea"], leading_face: [true, true, false, false], leading: [("qsPea", 0), ("qsTea", 1)], following: [("qsOy", 2), ("qsPea", 3)], pairs: [(0, 2, -1), (1, 2, 0)] }
+    let text = requested_kern(recompile_request(KERN_RESOLVED))
+    assert text == emit_kern(kern_plan(sides, Map.new())?)
+    assert text.contains("pos [qsPea] <0 0 -50 0>;")
+    provide { std.sys.Clock = std.sys.Clock.Fixed } { assert recompiled(recompiled_whole(RECOMPILED_KERN)?, text)? == recompiled_whole(text)? }
+    assert requested_kern(recompile_request(KERN_RESOLVED.replace("[\"qsPea\",\"qsOy\",-1],[\"qsTea\",\"qsOy\",0]", ""))) == ""
+}
+
+/// The kern text of the resolution with these anchors, or what refuses it.
+priv fn anchored_kern(anchors: str) -> str { requested_kern(recompile_request(KERN_RESOLVED.replace("\"anchors\":{}", "\"anchors\":{$anchors}"))) }
+
+test "a resolution that could move a join is refused" {
+    assert anchored_kern("\"qsOy\":[[0,5],null]").starts_with("qsOy carries a cursive entry anchor at (0, 5) but follows")
+    assert anchored_kern("\"qsPea\":[null,[3,0]]").starts_with("qsPea exits at (3, 0) but a kern record adjusts it")
+    for anchors in ["\"qsOy\":[null,[3,0]]", "\"qsPea\":[[0,5],null]", "\"qsTea\":[[0,5],[3,0]]"] { assert anchored_kern(anchors) == anchored_kern("") }
+}
+
+test "a resolution out of shape is refused" {
+    for (from, to, message) in [
+        ("classes/2", "classes/1", "kern.classes is not an ams-kern-classes/2 document: its format is \"ams-kern-classes/1\""),
+        ("\"anchors\":{}", "\"anchors\":{},\"extra\":null", "kern holds the fields"),
+        ("{\"qsPea\":\"qsPea\",\"qsTea\"", "{\"qsPea\":1,\"qsTea\"", "kern.classes.leading.qsPea is a number"),
+        ("\"qsOy\",-1]", "\"qsOy\"]", "kern.classes.values[0] is not a leading side, a following side and a value"),
+        ("\"qsOy\",0]", "\"qsOy\",0.5]", "kern.classes.values[1] is 0.5, not an integer within 64 bits"),
+        ("\"anchors\":{}", "\"anchors\":{\"qsPea\":[null]}", "kern.anchors.qsPea is not an entry and an exit"),
+        ("\"anchors\":{}", "\"anchors\":{\"qsPea\":[[1],null]}", "kern.anchors.qsPea[0] holds 1 items, not an x and a y"),
+    ] {
+        assert requested_kern(recompile_request(KERN_RESOLVED.replace(from, to))).starts_with(message)
+    }
+}
+
+test "a lookup of extensions is refused, as no kind a recompile splices" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_whole(RECOMPILED_KERN)?
+        let refusal = "the kern text compiles to a lookup other than a single, pair or chained positioning, which a kern recompile does not splice"
+        assert recompile_refusal(base, "lookup x useExtension {\n    pos qsPea qsTea -5;\n} x;\nfeature kern {\n    lookup x;\n} kern;\n") == refusal
+        assert recompile_refusal(base, "lookup x {\n    pos qsPea qsTea -5;\n} x;\nfeature kern {\n    lookup x;\n} kern;\n") == ""
+    }
+}

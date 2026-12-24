@@ -1,0 +1,378 @@
+// The tests of `after-tables` over `fixtures/mini-build`, the tables of a few runes with a request whose marks `@IN@` and `@OUT@` stand for its two directories: what a run writes and in which order, what it leaves when it ends early, and what it answers.
+namespace ams_build
+
+priv const MINI_BUILD: str = "fixtures/mini-build"
+priv const AFTER_LEFTOVER: str = "Senior-Regular.layout-base.json"
+/// The chain's own files.
+priv const AFTER_CHAIN_FILES: [str; 5] = ["Senior-Bold.otf", "Senior-Regular.otf", "Senior.fea", "behavior_classes.json", "kern.tsv"]
+
+/// What a run under test did, and where it is told to end.
+priv struct NotedRun {
+    input: str,
+    out: str,
+    /// The names in `out` when the last step was noted.
+    held: Vec<str>,
+    /// Each step the run asked its host for, after the files that came and went since the step before.
+    steps: Vec<str>,
+    lines: str,
+    orders: Vec<ShippedOrder>,
+    /// The step at which the host gives the run up.
+    ends_at: str,
+    given_up: bool,
+}
+
+priv fn names_held(directory: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for entry in (std.sys.Fs.list(directory) ?? []) { names.push(entry.name.clone()) }
+    names.sort()
+    names
+}
+
+priv fn note_step(noted: std.sync.Shared<Mutex<NotedRun>>, step: str) needs { std.sys.Fs } {
+    let names = names_held(noted.with_mutex { mut run => run.out.clone() })
+    noted.with_mutex { mut run =>
+        for name in names { if !run.held.contains(name) { run.steps.push("+$name") } }
+        for name in run.held { if !names.contains(name) { run.steps.push("-$name") } }
+        run.held = names.clone()
+        run.steps.push(step.clone())
+        if step == run.ends_at { run.given_up = true }
+    }
+}
+
+priv fn goes_on(noted: std.sync.Shared<Mutex<NotedRun>>) fails { BuildError } {
+    let over = noted.with_mutex { mut run => run.given_up }
+    if over { fail build_failure("given up") }
+}
+
+/// Writes in place and notes each step. A configuration's head stands at `<head>.aside` until the run asks for it.
+priv layer AfterHost.Noting(noted: view std.sync.Shared<Mutex<NotedRun>>): AfterHost needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } {
+    fn go_on() fails { BuildError } {
+        note_step(noted, "go on?")
+        goes_on(noted)?
+    }
+    fn ready(config: str) fails { BuildError } {
+        note_step(noted, config)
+        goes_on(noted)?
+        let head = "${noted.with_mutex { mut run => run.input.clone() }}/windows-$config.tsv.gz.head"
+        ams_sweep.rename_file("$head.aside", head) catch { std.os.Errno { code } => fail put_failure(head, std.os.Errno { code }) }
+    }
+    fn put(path: str, text: str) fails { BuildError } {
+        note_step(noted, ams_sweep.file_name(path))
+        write_counted(path, text)?
+    }
+    fn put_uncounted(path: str, text: str) fails { BuildError } {
+        note_step(noted, ams_sweep.file_name(path))
+        goes_on(noted)?
+        write_chain_output(path, text)?
+    }
+    fn fonts_placed() { note_step(noted, "fonts") }
+    fn ship(move order: ShippedOrder) fails { BuildError } {
+        note_step(noted, "order")
+        noted.with_mutex { mut run => run.orders.push(order) }
+    }
+    fn say(text: str) fails { BuildError } { noted.with_mutex { mut run => run.lines.push(text) } }
+}
+
+/// What a run over the fixture came to.
+priv struct StagedRun {
+    ended: Result<AfterMade, AfterRefusal>,
+    failure: str,
+    files: Vec<str>,
+    steps: Vec<str>,
+    lines: str,
+    phases: Vec<str>,
+    orders: Vec<ShippedOrder>,
+    summary: str,
+}
+
+/// What a test changes of what the chain leaves the later phases.
+priv enum Doctor { Nothing, Plan, Facts { text: str }, Sidecar, Bold }
+
+priv fn doctored_text(text: str, from: str, to: str) -> str {
+    assert text.contains(from)
+    text.replace(from, to)
+}
+
+/// Runs every phase over the fixture in `root`, with an inventory or without one, and with `doctor` between the chain and the rest.
+priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } {
+    let input = "$root/in"
+    let out = "$root/out"
+    ams_sweep.make_directories("$input/site")?
+    ams_sweep.make_directories(out)?
+    for entry in std.sys.Fs.list(package_file(MINI_BUILD))? {
+        let to = if entry.name.ends_with(".gz.head") { "${entry.name}.aside" } else { entry.name.clone() }
+        if entry.name != "site" { std.sys.Fs.write("$input/$to", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? }
+    }
+    std.sys.Fs.write("$input/site/the-manual.html", std.sys.Fs.read("${package_file(MINI_BUILD)}/site/the-manual.html")?)?
+    std.sys.write_text("$out/$AFTER_LEFTOVER", "{}\n")?
+    let request = parse_after_request(std.sys.Fs.read_text("${package_file(MINI_BUILD)}/request.json")?.replace("@IN@", input).replace("@OUT@", out))?
+    if !inventory { request.inventory = .None }
+    distinct_files("$input/spec.json", "$input/request.json", request)?
+    let noted = std.sync.Shared.new_mutex(NotedRun { input: input.clone(), out: out.clone(), held: names_held(out), steps: [], lines: "", orders: [], ends_at: ends_at.clone(), given_up: false })
+    defer std.sync.Shared.release_mutex(move noted)
+    let phases: Vec<AfterPhase> = []
+    let failure = ""
+    let ended = noted_phases(noted, input, move request, doctor, mut phases, mut failure)?
+    let named: Vec<str> = []
+    for phase in phases { named.push(phase.name.clone()) }
+    let (steps, lines, orders) = noted.with_mutex { mut run => (std.mem.take(mut run.steps), std.mem.take(mut run.lines), std.mem.take(mut run.orders)) }
+    StagedRun { ended, failure, files: names_held(out), steps, lines, phases: named, orders, summary: (try std.sys.Fs.read_text("$out/readback_summary.json")).ok() ?? "" }
+}
+
+/// Runs the phases with the noting host, and tells an end that is no refusal in `failure`.
+priv fn noted_phases(noted: std.sync.Shared<Mutex<NotedRun>>, input: str, move request: AfterRequest, doctor: Doctor, mut phases: Vec<AfterPhase>, mut failure: str) -> Result<AfterMade, AfterRefusal> needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
+    let spec = "$input/spec.json"
+    let index = after_index(spec, .None)?
+    let asked = AfterAsked { spec, request_name: "the request", modes: SHIPPED_MODES, timings: true }
+    provide { AfterHost.Noting(noted) } {
+        try { doctored_phases(index, asked, move request, doctor, mut phases)? } catch {
+            AfterRefusal { class, message, issues } => .Err(AfterRefusal { class, message, issues }),
+            BuildError { message } => {
+                failure = message.clone()
+                .Err(after_refusal("", ""))
+            },
+        }
+    }
+}
+
+priv fn doctored_phases(index: ams_kernel.Index, asked: AfterAsked, move request: AfterRequest, doctor: Doctor, mut phases: Vec<AfterPhase>) -> Result<AfterMade, AfterRefusal> needs { AfterHost, ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { BuildError, AfterRefusal } {
+    let carried = chain_phase(index, asked, mut request, mut phases, std.sys.Clock.now())?
+    assert carried.minting.is_some() == request.inventory.is_some()
+    match doctor {
+        .Nothing => {},
+        .Plan => carried.subject.plan = without_first_copy(carried.subject.plan),
+        .Facts { text } => carried.facts = text.clone(),
+        .Sidecar => {
+            let start = carried.facts.find("\"qsTea\":") ?? 0
+            let end = carried.facts.find_from("}", start) ?? 0
+            assert start > 0 && carried.facts.byte(end + 1) == ','
+            carried.facts = "${carried.facts[0..start]}${carried.facts[end + 2..]}"
+        },
+        .Bold => {
+            let bytes = std.sys.Fs.read(carried.subject.font) catch { std.sys.IoError { .. } => assert false }
+            std.sys.Fs.write(carried.subject.bold, bytes) catch { std.sys.IoError { .. } => assert false }
+        },
+    }
+    .Ok(later_phases(index, asked, move request, move carried, mut phases)?)
+}
+
+/// A plan with one ss10 copy fewer than the font carries.
+priv fn without_first_copy(plan: str) -> str {
+    let mark = "\"ss10_input\":"
+    let start = plan.find(mark) ?? 0
+    assert start > 0
+    let from = plan.find_from("{", start) ?? 0
+    let end = plan.find_from(",", from) ?? 0
+    assert end > from
+    "${plan[0..from + 1]}${plan[end + 1..]}"
+}
+
+priv fn refusal_of(run: StagedRun) -> (str, str) {
+    match run.ended {
+        .Ok(_made) => ("", ""),
+        .Err(refusal) => (refusal.class.clone(), refusal.message.clone()),
+    }
+}
+
+priv fn chain_files_and(more: [str]) -> Vec<str> {
+    let out = AFTER_CHAIN_FILES.to_vec()
+    for name in more { out.push(name.clone()) }
+    out.sort()
+    out
+}
+
+test "a run asks its host before each step and writes its files in the build's order" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let run = staged_run(dir.path(), true, "", .Nothing)?
+        assert run.ended.is_ok() && run.failure == ""
+        // The third question comes before the intent, the fourth before read-back, and the last two before the inventory's sources and its making.
+        assert run.steps == [
+            "default", "ss03", "go on?", "behavior_classes.json", "+Senior-Bold.otf", "+Senior-Regular.otf", "+Senior.fea", "+behavior_classes.json", "fonts", "kern.tsv", "+kern.tsv", "order", "go on?",
+            "-$AFTER_LEFTOVER", "go on?", "go on?", "readback_summary.json", "+readback_summary.json", "kern-classes.json", "+kern-classes.json", "Senior.glyph-facts.json", "+Senior.glyph-facts.json", "go on?", "go on?", "+kern-inventory.json", "pipeline_summary.json",
+        ]
+        assert run.files == chain_files_and(["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "kern-inventory.json", "pipeline_summary.json"])
+        assert run.phases == ["glyph_chain", "font_intent", "readback", "kern_inventory"]
+        assert run.orders.len() == 1 && run.orders[0].contexts.len() == 2 && run.lines.contains("\n[phase] kern_inventory\n")
+    }
+}
+
+test "a run with no inventory asks for none and passes" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let run = staged_run(dir.path(), false, "", .Nothing)?
+        assert run.ended.is_ok() && run.files == chain_files_and(["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "pipeline_summary.json"])
+        assert run.phases == ["glyph_chain", "font_intent", "readback"] && !run.lines.contains("kern_inventory")
+    }
+}
+
+test "a run that is given up at a wait or a write is no refusal, and places no font" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        for at in ["ss03", "behavior_classes.json"] {
+            let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let run = staged_run(dir.path(), false, at, .Nothing)?
+            assert run.failure == "given up" && refusal_of(run) == ("", "")
+            assert run.files == [AFTER_LEFTOVER] && run.phases.is_empty()
+        }
+    }
+}
+
+test "a report that does not pass ends the run after its summary" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let run = staged_run(dir.path(), false, "", .Plan)?
+        let (class, message) = refusal_of(run)
+        assert class == "ReadbackError" && message.ends_with(" read-back divergence(s) between the compiled font and the plan; see ${dir.path()}/out/readback_summary.json")
+        assert !message.starts_with("0 ") && run.summary.starts_with("{\n  \"pass\": false,")
+        assert run.files == chain_files_and(["readback_summary.json"])
+        let last = run.lines.trim().split("\n")
+        assert last[last.len() - 1].starts_with("[t] readback ") && last[last.len() - 1].contains(" commit=95521363 settle_format2=")
+    }
+}
+
+test "a red read-back's message counts the divergences its report leaves out" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let run = staged_run(dir.path(), false, "", .Bold)?
+        let (class, message) = refusal_of(run)
+        assert class == "ReadbackError"
+        let count = message[0..message.find(" ")?].clone()
+        assert run.summary.contains("\"divergence_count\": $count") && run.summary.contains(" more\"")
+    }
+}
+
+test "a sidecar that does not cover the font ends the run after the kern classes" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let run = staged_run(dir.path(), false, "", .Sidecar)?
+        assert refusal_of(run) == ("GlyphFactsError", "the glyph-facts sidecar does not cover the font: no facts for 1 rune glyph(s) of the font, ['qsTea']")
+        assert run.files == chain_files_and(["readback_summary.json", "kern-classes.json"])
+    }
+}
+
+test "a refusal of read-back leaves the summary that names it" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let run = staged_run(dir.path(), false, "", .Facts { text: "{\"glyphs\": 3}" })?
+        let (class, message) = refusal_of(run)
+        assert class == "ReadbackRunError" && message == "the glyph-facts sidecar's glyphs are neither a mapping nor a list of names"
+        assert run.files == chain_files_and(["readback_summary.json"]) && run.summary == failure_summary("${dir.path()}/out/Senior-Regular.otf", message)
+        assert run.lines.ends_with("[phase] readback\n") && run.phases == ["glyph_chain", "font_intent"]
+    }
+}
+
+test "the answer is one line of its form" {
+    let phases: Vec<AfterPhase> = [
+        AfterPhase { name: "glyph_chain", took: 1_500_000_000, peaks: RunPeaks { resident: .Some(300), footprint: .None } },
+        AfterPhase { name: "font_intent", took: 0, peaks: RunPeaks { resident: .None, footprint: .Some(7) } },
+    ]
+    let issues: Vec<ams_kernel.KernIssue> = [ams_kernel.KernIssue { code: "E-KERN-UNMATCHED", message: "one" }, ams_kernel.KernIssue { code: "E-KERN-NARROWER", message: "two" }]
+    assert after_answer(phases, .Err(kern_refusal(move issues))) == "{\"format\":\"ams-after-tables/1\",\"phases\":[{\"name\":\"glyph_chain\",\"seconds\":1.5,\"resident\":300,\"footprint\":null},{\"name\":\"font_intent\",\"seconds\":0,\"resident\":null,\"footprint\":7}],\"refused\":{\"class\":\"KernError\",\"message\":\"E-KERN-UNMATCHED: one\\nE-KERN-NARROWER: two\",\"issues\":[[\"E-KERN-UNMATCHED\",\"one\"],[\"E-KERN-NARROWER\",\"two\"]]}}\n"
+    assert after_answer([], .Err(after_refusal("EmitError", "a \"quoted\" message"))) == "{\"format\":\"ams-after-tables/1\",\"phases\":[],\"refused\":{\"class\":\"EmitError\",\"message\":\"a \\\"quoted\\\" message\"}}\n"
+}
+
+test "a length is written in seconds with the fewest digits and no exponent" {
+    assert seconds_shown(0) == "0" && seconds_shown(2_000_000_000) == "2" && seconds_shown(1_250_000_000) == "1.25"
+    assert seconds_shown(41_375_000) == "0.041375" && seconds_shown(12_000) == "0.000012" && seconds_shown(1) == "0.000000001" && seconds_shown(12_345) == "0.000012345"
+}
+
+test "the unused records are named up to eight, and the rest counted" {
+    assert unused_records_line([]).is_none()
+    assert unused_records_line(["qsWay.yaml:policy.refuse[0]", "qsPea.half.entries.y6.scope"]) == .Some("[warn] no window uses these (unused_records in pipeline_summary.json): qsWay.yaml:policy.refuse[0], qsPea.half.entries.y6.scope\n")
+    let many: Vec<str> = []
+    for _ in 0..UNUSED_RECORDS_NAMED + 3 { many.push("r") }
+    let line = unused_records_line(many) ?? ""
+    assert line.ends_with(": r, r, r, r, r, r, r, r, and 3 more\n") && line.lines().len() == 1
+}
+
+test "a shipped order's line counts its bytes, and its file comes whole or not at all" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-shipped")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let order = ShippedOrder { order: "a\tb\n·\n", contexts: [NamedText { name: "default", value: "x\n" }, NamedText { name: "ss03+ss05", value: "" }] }
+        let line = order.header()
+        assert line == "{\"format\":\"ams-shipped-order/1\",\"order\":7,\"contexts\":[[\"default\",2],[\"ss03+ss05\",0]]}\n"
+        let path = "${dir.path()}/order.bin"
+        std.sys.write_text(path, "earlier\n")?
+        // The earlier order keeps its bytes under its own inode, so no reader finds a part of the new one there.
+        let before = ams_sweep.open_file(path, std.os.O_RDONLY, 0)?
+        ShippedOrder { order: order.order.clone(), contexts: [NamedText { name: "default", value: "x\n" }, NamedText { name: "ss03+ss05", value: "" }] }.write(path)?
+        let raw: [u8; 16] = [0; 16]
+        let count = ams_sweep.Posix.read(before, mut raw)?
+        let _ = ams_sweep.Posix.close(before)
+        assert std.text.from_utf8_lossy(raw[0..count.to_u64()]) == "earlier\n"
+        assert std.sys.Fs.read_text(path)? == "${line}a\tb\n·\nx\n"
+        std.sys.Fs.remove(path)?
+        ams_sweep.make_directories("$path.partial")?
+        assert (try ShippedOrder { order: "a\n", contexts: [] }.write(path)).is_err() && !std.sys.Fs.exists(path)?
+    }
+}
+
+test "an output is kept where it holds the same bytes, and written where it is no regular file" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-counted")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/file.txt"
+        write_counted(path, "one\n")?
+        assert std.sys.Fs.read_text(path)? == "one\n"
+        // A file that no one may write is kept, and one that holds other bytes is refused.
+        ams_sweep.set_mode(path, 0o444)?
+        write_counted(path, "one\n")?
+        assert (try write_counted(path, "two\n")).is_err()
+        ams_sweep.set_mode(path, 0o644)?
+        write_counted(path, "three\n")?
+        assert std.sys.Fs.read_text(path)? == "three\n"
+        write_counted("/dev/null", "gone\n")?
+        let missing = try write_counted("${dir.path()}/none/file.txt", "x")
+        assert missing is .Err(error) && error.message.starts_with("${dir.path()}/none/file.txt: ")
+    }
+}
+
+test "only a regular file that the path names is removed as a stale order" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-stale")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file = "${dir.path()}/order.bin"
+        let link = "${dir.path()}/link.bin"
+        std.sys.write_text(file, "stale")?
+        std.sys.Fs.symlink(file, link)?
+        remove_stale_order(link)?
+        assert std.sys.Fs.exists(file)? && std.sys.Fs.exists(link)?
+        assert !is_staged_order(link) && is_staged_order(file)
+        assert names_a_descriptor("/dev/fd/0") && !names_a_descriptor("/dev/../order.bin")
+        for path in [dir.path().clone(), "${dir.path()}/absent", "/dev/fd/0", "/dev/null"] { remove_stale_order(path)? }
+        assert std.sys.Fs.exists(dir.path())?
+        remove_stale_order(file)?
+        assert !std.sys.Fs.exists(file)?
+    }
+}
+
+test "the command line names a spec and a request, and each flag as often as it likes" {
+    let plan = plan_after(["s", "--timings", "r", "--candidacy-prospect", "--candidacy-prospect"])?
+    assert plan.spec == "s" && plan.request == "r" && plan.timings && !plan.modes.simulated && plan.modes.follower_slots
+    assert (try plan_after(["s"])) is .Err(BadUsage { line: .None })
+    assert (try plan_after(["s", "r", "--plan"])) is .Err(BadUsage { line: .Some("unknown flag --plan") })
+}
+
+test "the command removes an earlier run's shipped order first, and writes no file that it also reads" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-command")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
+        let request = whole_text("$MINI_BUILD/request.json").replace("@IN@", root).replace("@OUT@", root)
+        std.sys.write_text("$root/names.yaml", "[]\n")?
+        std.sys.write_text("$root/request.json", request)?
+        std.sys.write_text("$root/shipped-order.bin", "an earlier run's\n")?
+        assert after_tables_command(["$root/spec.json", "$root/request.json"])? == 0 && !std.sys.Fs.exists("$root/shipped-order.bin")?
+        std.sys.write_text("$root/request.json", request.replace("$root/kern.tsv", "$root/letters.yaml"))?
+        assert (try after_tables_command(["$root/spec.json", "$root/request.json"])).is_err() && std.sys.Fs.read_text("$root/letters.yaml")? == whole_text("$MINI_BUILD/letters.yaml")
+    }
+}

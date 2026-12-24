@@ -1,0 +1,115 @@
+// How a run puts a file it has built in place: through a staging file beside it, the file's name and `.partial`, that is renamed over it, so a reader never finds it torn. A file that already holds the bytes is left in place.
+//
+// Each outcome is counted as `output_sink` counts it: a line in the counts file that `$AMS_OUTPUT_COUNTS` names, when it names one.
+namespace ams_build
+
+priv const COUNTS_VARIABLE: str = "AMS_OUTPUT_COUNTS"
+priv const PARTIAL_SUFFIX: str = ".partial"
+
+/// What writing a file did: it put other bytes in the place of a regular file or of none, wrote to what is no regular file, or found the bytes there already.
+@derive(Copy, Eq)
+pub enum FileOutcome { Changed, Written, Kept }
+
+pub fn FileOutcome.name(outcome: FileOutcome) -> str { match outcome { .Changed => "changed", .Written => "written", .Kept => "kept" } }
+
+/// How a staging file is made: [`put_over`] or [`put_fresh`].
+@derive(Copy, Eq)
+pub enum PutForm { Over, Fresh }
+
+/// The failure of an operation on a path. The operation refuses a path that holds a NUL, whatever its error says.
+priv fn put_failure(path: str, error: std.os.Errno) -> BuildError {
+    let named = try check_path(path)
+    if named is .Err(refusal) { refusal.clone() } else { build_failure("$path: ${ams_sweep.errno_text(error)}") }
+}
+
+/// Appends an outcome and a size to the counts file. It never creates the file, and a line that cannot be written is lost.
+pub fn count_output(outcome: FileOutcome, bytes: u64) needs { ams_sweep.Posix, std.sys.Env } {
+    let .Some(path) = std.sys.Env.var_non_empty(COUNTS_VARIABLE) else { return }
+    let fd = ams_sweep.open_file(path, std.os.O_WRONLY | std.os.O_APPEND | std.os.O_NONBLOCK, 0) catch { std.os.Errno { .. } => { return } }
+    let line = "${outcome.name()}\t$bytes\n"
+    let _ = try ams_sweep.write_whole(fd, std.bytes.of_str(line))
+    let _ = ams_sweep.Posix.close(fd)
+}
+
+/// Renames a staging file that has been written, and closed, over its target. Where the write or the rename fails, it removes the staging file and leaves the target as it was. `wrote` is the write's failure, if it failed.
+priv fn settle_staging(staging: str, target: str, wrote: Option<std.os.Errno>) needs { ams_sweep.Posix } fails { BuildError } {
+    let failure = wrote
+    if failure.is_none() {
+        let renamed = try ams_sweep.rename_file(staging, target)
+        if renamed is .Err(error) { failure = .Some(error) }
+    }
+    if failure is .Some(error) {
+        ams_sweep.remove_file_quietly(staging)
+        fail put_failure(target, error)
+    }
+}
+
+priv fn write_and_close(fd: i32, bytes: [u8]) -> Option<std.os.Errno> needs { ams_sweep.Posix } {
+    let wrote = try ams_sweep.write_whole(fd, bytes)
+    let _ = ams_sweep.Posix.close(fd)
+    match wrote { .Ok(done) => .None, .Err(error) => .Some(error) }
+}
+
+/// Puts bytes at a path through its staging file, whatever stands at the staging path.
+pub fn put_over(target: str, bytes: [u8]) needs { ams_sweep.Posix } fails { BuildError } {
+    let staging = "$target$PARTIAL_SUFFIX"
+    let opened = try ams_sweep.open_file(staging, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o666)
+    let wrote: Option<std.os.Errno> = match opened { .Ok(fd) => write_and_close(fd, bytes), .Err(error) => Option.Some(error) }
+    settle_staging(staging, target, wrote)?
+}
+
+/// A staging file that this run made, open to be written.
+pub struct FreshFile {
+    pub fd: i32,
+    priv staging: str,
+    priv target: str,
+}
+
+/// Makes the staging file of a target. What stands at its path, a stopped run's file or a link, is unlinked and never written through.
+pub fn open_fresh(target: str) -> FreshFile needs { ams_sweep.Posix } fails { BuildError } {
+    let staging = "$target$PARTIAL_SUFFIX"
+    let removed = try ams_sweep.unlink_file(staging)
+    if removed is .Err(error) { if error.code != std.os.ENOENT { fail put_failure(staging, error) } }
+    let opened = try ams_sweep.open_file(staging, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL, 0o666)
+    match opened {
+        .Ok(fd) => FreshFile { fd, staging, target: target.clone() },
+        .Err(error) => fail put_failure(staging, error),
+    }
+}
+
+/// Closes a staging file and renames it over its target, or removes it where the write failed or the rename does. `wrote` is the write's failure, if it failed.
+pub fn FreshFile.finish(move file: FreshFile, wrote: Option<std.os.Errno>) needs { ams_sweep.Posix } fails { BuildError } {
+    let _ = ams_sweep.Posix.close(file.fd)
+    settle_staging(file.staging, file.target, wrote)?
+}
+
+/// Puts bytes at a path through a staging file that this run makes.
+pub fn put_fresh(target: str, bytes: [u8]) needs { ams_sweep.Posix } fails { BuildError } {
+    let file = open_fresh(target)?
+    let wrote = try ams_sweep.write_whole(file.fd, bytes)
+    file.finish(match wrote { .Ok(done) => .None, .Err(error) => .Some(error) })?
+}
+
+/// What writing the bytes at a path would do.
+priv fn output_outcome(target: str, bytes: [u8]) -> FileOutcome needs { std.sys.Fs } {
+    let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target))
+    let .Ok(stat) = found else { return .Changed }
+    if stat.kind != .File { return .Written }
+    if stat.len != bytes.len() { return .Changed }
+    let read = try std.sys.Fs.read(target)
+    let .Ok(held) = read else { return .Changed }
+    if held.view_of() == bytes { .Kept } else { .Changed }
+}
+
+/// Puts bytes at a path unless a regular file there already holds them, and makes the directories above it that are missing.
+pub fn replace_output(target: str, bytes: [u8], form: PutForm) -> FileOutcome needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } fails { BuildError } {
+    let outcome = output_outcome(target, bytes)
+    if outcome != .Kept {
+        if ams_sweep.parent_path(target) is .Some(above) {
+            ams_sweep.make_directories(above) catch { std.os.Errno { code } => fail put_failure(above, std.os.Errno { code }) }
+        }
+        if form == .Over { put_over(target, bytes)? } else { put_fresh(target, bytes)? }
+    }
+    count_output(outcome, bytes.len())
+    outcome
+}

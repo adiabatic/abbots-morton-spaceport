@@ -1,0 +1,445 @@
+// The CFF table of a compiled font as read-back takes it: the glyph order, each glyph's drawing and width, and what the table says of the font beside its glyphs. `ams_sweep` reads the INDEXes, the dictionaries and the charset.
+//
+// The reader reads the CFF the font compile writes and refuses what else it meets: another major version, more than one font, a CID-keyed or variable font, a predefined charset, a charset that names no string for a glyph, and a glyph name that is not printable ASCII. A charstring is walked once before it is drawn, and refused when it holds anything but integer operands, the move, line and curve operators and `endchar`.
+namespace ams_build
+
+/// One pen call of a drawing. A curve's last point is `x` and `y`, and its two control points come before it.
+@derive(Copy, Eq)
+pub struct CffOp {
+    pub kind: CffPen,
+    pub x1: i32,
+    pub y1: i32,
+    pub x2: i32,
+    pub y2: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+@derive(Copy, Eq)
+pub enum CffPen {
+    MoveTo,
+    LineTo,
+    CurveTo,
+    ClosePath,
+}
+
+priv const CFF_CLOSE: CffOp = CffOp { kind: .ClosePath, x1: 0, y1: 0, x2: 0, y2: 0, x: 0, y: 0 }
+
+/// What the CFF table says of the font beside its glyphs, each part None where the top DICT leaves it out.
+pub struct CffTop {
+    pub name: str,
+    pub full_name: Option<str>,
+    pub family_name: Option<str>,
+    /// The font matrix over its scale, a power of ten, which is its `upem`.
+    pub matrix: Option<ams_sweep.CffMatrix>,
+    /// The font's bounds: its left, bottom, right and top as 16.16 numbers.
+    pub bounds: Option<(i32, i32, i32, i32)>,
+}
+
+pub struct OtfCff {
+    pub top: CffTop,
+    priv charstrings: ams_sweep.CffIndex,
+    /// The width of a charstring that gives none, and what is added to one it gives, as 16.16 numbers.
+    priv default_width: i32,
+    priv nominal_width: i32,
+}
+
+/// The most operands a charstring may stack.
+priv const CFF_OPERANDS: u64 = 48
+
+/// The most operands and operators a charstring may hold.
+priv const CFF_STEPS: u64 = 1000000
+
+priv fn cff_text(data: [u8], held: Option<ams_sweep.TableSpan>) -> Option<str> {
+    let .Some(span) = held else { return .None }
+    let out: str = ""
+    for at in span.start..span.end { out.push_scalar(data[at].to_u32()) }
+    .Some(out)
+}
+
+/// The string an id names, or None for one the font holds no string for.
+priv fn cff_name(data: [u8], table: ams_sweep.CffTable, id: u64) -> Option<str> {
+    if id < ams_sweep.CFF_STRINGS.len() { return .Some(ams_sweep.CFF_STRINGS[id].clone()) }
+    cff_text(data, table.strings.object(data, id - ams_sweep.CFF_STRINGS.len()))
+}
+
+/// What the top DICT leads to beside [`CffTop`].
+priv struct ReadCffPlaces {
+    charstrings: Option<ams_sweep.CffIndex>,
+    charset: u64,
+    private_from: u64,
+    private_to: u64,
+}
+
+/// Reads the top DICT, refusing what of it does not read.
+priv fn read_cff_top(data: [u8], table: ams_sweep.CffTable, dict: ams_sweep.TableSpan, mut top: CffTop) -> ReadCffPlaces fails { BuildError } {
+    let places = ReadCffPlaces { charstrings: .None, charset: 0, private_from: 0, private_to: 0 }
+    let broken = false
+    let walk = ams_sweep.DictWalk.new(dict)
+    while true {
+        let op: u64 = match walk.next(data) {
+            .End => { break },
+            .Fault(fault) => { fail build_failure("its CFF top DICT does not read: ${fault.message}") },
+            .Entry(found) => found,
+        }
+        match op {
+            ams_sweep.DICT_ROS | ams_sweep.DICT_FD_ARRAY | ams_sweep.DICT_FD_SELECT | ams_sweep.DICT_VARIATION_STORE => { fail build_failure("its CFF top DICT holds a CID-keyed or variable font's operator, which the font compile does not write") },
+            ams_sweep.DICT_FULL_NAME => { top.full_name = cff_name(data, table, ams_sweep.operand_offset(walk.value) & 0xFFFF) },
+            ams_sweep.DICT_FAMILY_NAME => { top.family_name = cff_name(data, table, ams_sweep.operand_offset(walk.value) & 0xFFFF) },
+            ams_sweep.DICT_BOUNDS => { top.bounds = .Some((walk.stack.number(0), walk.stack.number(1), walk.stack.number(2), walk.stack.number(3))) },
+            ams_sweep.DICT_MATRIX => { top.matrix = .Some(walk.matrix) },
+            ams_sweep.DICT_CHARSET => { places.charset = ams_sweep.operand_offset(walk.value) & 0xFFFF_FFFF },
+            ams_sweep.DICT_CHARSTRINGS => { places.charstrings = (try ams_sweep.cff_index_at(data, table.span, ams_sweep.operand_offset(walk.value))).ok() },
+            ams_sweep.DICT_PRIVATE => {
+                let range = ams_sweep.private_range(walk.value, walk.other) catch { ams_sweep.FontFault { message } => fail build_failure("its CFF top DICT does not read: $message") }
+                if (try ams_sweep.cff_part(table.span, range.0, range.1)).ok().is_none() { broken = true }
+                places.private_from = range.0
+                places.private_to = range.1
+            },
+            _ => {},
+        }
+    }
+    // A Private DICT past the table is refused only once the whole top DICT has read.
+    if broken { fail build_failure("its CFF table does not read: ${ams_sweep.cff_malformed().message}") }
+    places
+}
+
+/// Reads the CFF table and the glyph order its charset gives.
+pub fn read_cff(data: [u8], span: ams_sweep.TableSpan) -> (OtfCff, Vec<str>) fails { BuildError } {
+    if span.start == span.end { fail build_failure("its CFF table is empty") }
+    let major = data[span.start]
+    if major != 1 { fail build_failure("its CFF table is of major version $major, where the font compile writes CFF 1") }
+    otf_fixed(span, 4, "its CFF table")?
+    let table = ams_sweep.cff_table(data, span) catch { ams_sweep.FontFault { message } => fail build_failure("its CFF table does not read: $message") }
+    if table.names.count != 1 { fail build_failure("its CFF table holds ${table.names.count} names, where the font compile writes one") }
+    if table.top_dicts.count != 1 { fail build_failure("its CFF table holds ${table.top_dicts.count} top DICTs, where the font compile writes one") }
+    let .Some(dict) = table.top_dicts.object(data, 0) else { fail build_failure("its CFF top DICT lies past the table") }
+    let .Some(name) = cff_text(data, table.names.object(data, 0)) else { fail build_failure("its CFF name INDEX lies past the table") }
+    let top = CffTop { name, full_name: .None, family_name: .None, matrix: .None, bounds: .None }
+    let places = read_cff_top(data, table, dict, mut top)?
+    let .Some(charstrings) = places.charstrings else { fail build_failure("its CFF table does not read: ${ams_sweep.cff_missing().message}") }
+    let names = cff_glyph_names(data, table, places.charset, charstrings.count)?
+    let cff = OtfCff { top, charstrings, default_width: 0, nominal_width: 0 }
+    cff.read_private(data, table.span, places.private_from, places.private_to)?
+    (cff, names)
+}
+
+priv fn cff_glyph_names(data: [u8], table: ams_sweep.CffTable, charset: u64, count: u64) -> Vec<str> fails { BuildError } {
+    let held: Option<Vec<u32>> = if charset == 0xFFFF_FFFF { .None } else { ams_sweep.cff_string_ids(data, table.span, charset, count) }
+    let .Some(ids) = held else { fail build_failure("its CFF table has no charset that reads") }
+    if charset <= 2 { fail build_failure("its CFF table names its glyphs by a predefined charset, which the font compile does not write") }
+    let names: Vec<str> = Vec.with_capacity(count)
+    for id in ids {
+        if id == ams_sweep.NO_STRING_ID { break }
+        let glyph = names.len()
+        let .Some(name) = cff_name(data, table, id.to_u64()) else { fail build_failure("its CFF charset names no string for glyph $glyph") }
+        // A name of printable ASCII is as long in characters as in bytes, so the bytes of the Latin-1 text are the font's own.
+        let printable = !name.is_empty()
+        for byte in std.bytes.of_str(name) { if byte < 0x21 || byte > 0x7E { printable = false } }
+        if !printable {
+            let object = table.strings.object(data, id.to_u64() - ams_sweep.CFF_STRINGS.len()) ?? ams_sweep.TableSpan { start: 0, end: 0 }
+            fail build_failure("its CFF charset names glyph $glyph ${ams_kernel.debug_str(std.text.from_utf8_lossy(data[object.start..object.end]))}, which is not a glyph name of printable ASCII")
+        }
+        names.push(name)
+    }
+    if names.len() != count { fail build_failure("its CFF charset names ${names.len()} glyphs for its $count charstrings") }
+    names
+}
+
+/// Reads the Private DICT, passing over an entry that does not read.
+@overflow(wrap)
+priv fn OtfCff.read_private(mut c: OtfCff, data: [u8], cff: ams_sweep.TableSpan, from: u64, to: u64) fails { BuildError } {
+    let malformed = "its CFF Private DICT does not read: ${ams_sweep.cff_malformed().message}"
+    let span = ams_sweep.cff_part(cff, from, to) catch { ams_sweep.FontFault { .. } => fail build_failure(malformed) }
+    let walk = ams_sweep.DictWalk.new(span)
+    while true {
+        match walk.next(data) {
+            .End => { break },
+            .Fault(_fault) => {},
+            .Entry(op) => {
+                if op == ams_sweep.DICT_SUBRS && from + ams_sweep.operand_offset(walk.value) < from { fail build_failure(malformed) }
+                // A width is cut to the whole number under it.
+                if op == ams_sweep.DICT_DEFAULT_WIDTH { c.default_width = walk.value & ~0xFFFF }
+                if op == ams_sweep.DICT_NOMINAL_WIDTH { c.nominal_width = walk.value & ~0xFFFF }
+            },
+        }
+    }
+}
+
+/// The bytes of a glyph's charstring.
+priv fn OtfCff.charstring(c: OtfCff, data: [u8], name: str, glyph: u64) -> ams_sweep.TableSpan fails { BuildError } {
+    let .Some(span) = c.charstrings.object(data, glyph) else { fail build_failure("the charstring of $name lies past the end of its INDEX") }
+    span
+}
+
+/// Draws a glyph into `ops`, in place of what they hold, under the name messages give it, and answers its advance width.
+pub fn OtfCff.draw(c: OtfCff, data: [u8], name: str, glyph: u64, mut ops: Vec<CffOp>) -> i64 fails { BuildError } {
+    let span = c.charstring(data, name, glyph)?
+    let held = data[span.start..span.end]
+    let refused = walk_charstring(held)
+    if refused is .Some(what) { fail build_failure("the charstring of $name holds $what") }
+    let pen = CffPlotter { ops: std.mem.take(mut ops), x: 0, y: 0, open: false, operands: [], at: 0, settled: false, width: .None }
+    pen.draw(held) catch { ams_sweep.FontFault { message } => fail build_failure("the charstring of $name does not draw: $message") }
+    ops = std.mem.take(mut pen.ops)
+    if pen.width is .Some(own) { cff_width(own, c.nominal_width) } else { cff_width(0, c.default_width) }
+}
+
+@overflow(wrap)
+priv fn cff_width(own: i32, added: i32) -> i64 { (((own << 16) + added) >> 16).to_i64() }
+
+/// Reads the operand that starts with a byte, `at` being the place after it. Its bytes lie in the charstring.
+@inline
+priv fn cff_operand(data: [u8], mut at: u64, first: u8) -> i32 {
+    let b0 = first.to_i32()
+    if b0 == 28 {
+        at += 2
+        return std.bytes.load_i16_be(data, at - 2).to_i32()
+    }
+    if b0 <= 246 { return b0 - 139 }
+    let b1 = data[at].to_i32()
+    at += 1
+    if b0 <= 250 { (b0 - 247) * 256 + b1 + 108 } else { -(b0 - 251) * 256 - b1 - 108 }
+}
+
+/// What a charstring holds that the font compile's does not, or None. The first moving operator or `endchar` may carry the width before its own operands.
+pub fn walk_charstring(data: [u8]) -> Option<str> {
+    let operands: u64 = 0
+    let settled = false
+    let ended = false
+    let at: u64 = 0
+    while at < data.len() {
+        if ended { return .Some("operators after its endchar") }
+        let b0 = data[at]
+        at += 1
+        if b0 == 255 { return .Some("a fixed-point operand") }
+        if b0 >= 32 || b0 == 28 {
+            at += if b0 == 28 { 2 } else if b0 >= 247 { 1 } else { 0 }
+            if at > data.len() { return .Some("an operand cut short") }
+            operands += 1
+            if operands > CFF_OPERANDS { return .Some("more operands than the Type 2 stack holds") }
+            continue
+        }
+        // The operands of a moving operator or `endchar`, past any width it carries.
+        let own = operands
+        if b0 == 21 || b0 == 22 || b0 == 4 || b0 == 14 {
+            let odd = b0 == 22 || b0 == 4
+            if !settled && operands > 0 && (operands % 2 == 1) != odd { own -= 1 }
+            settled = true
+        }
+        let fits = match b0 {
+            21 => own == 2,
+            22 | 4 => own == 1,
+            14 => {
+                if own != 0 { return .Some("an endchar with an accent's operands (seac)") }
+                ended = true
+                true
+            },
+            5 => operands >= 2 && operands % 2 == 0,
+            6 | 7 => operands >= 1,
+            8 => operands >= 6 && operands % 6 == 0,
+            24 => operands >= 8 && (operands - 2) % 6 == 0,
+            25 => operands >= 8 && operands % 2 == 0,
+            26 | 27 | 30 | 31 => operands >= 4 && operands % 4 <= 1,
+            1 | 3 | 18 | 19 | 20 | 23 => { return .Some("a hint operator, which the font compile does not write") },
+            10 | 29 | 11 => { return .Some("a subroutine call or return, which the font compile does not write") },
+            12 => { return .Some("the operator 12 ${if at < data.len() { data[at] } else { 0 }}") },
+            _ => { return .Some("the operator $b0, which the Type 2 format reserves") },
+        }
+        if !fits { return .Some("a ${cff_operator(b0)} whose operands do not fill its arguments") }
+        operands = 0
+    }
+    .None
+}
+
+priv fn cff_operator(b0: u8) -> str {
+    match b0 {
+        21 => "rmoveto",
+        22 => "hmoveto",
+        4 => "vmoveto",
+        5 => "rlineto",
+        6 => "hlineto",
+        7 => "vlineto",
+        8 => "rrcurveto",
+        24 => "rcurveline",
+        25 => "rlinecurve",
+        26 => "vvcurveto",
+        27 => "hhcurveto",
+        30 => "vhcurveto",
+        _ => "hvcurveto",
+    }
+}
+
+/// Draws a charstring that [`walk_charstring`] passes. A coordinate keeps the 16 bits a 16.16 number has for its whole part.
+priv struct CffPlotter {
+    ops: Vec<CffOp>,
+    x: i32,
+    y: i32,
+    open: bool,
+    operands: Vec<i32>,
+    /// The next operand a curve takes.
+    at: u64,
+    /// Whether an operator that may carry the width has been met.
+    settled: bool,
+    width: Option<i32>,
+}
+
+@inline
+priv fn cff_wrap(value: i32) -> i32 { ((value + 0x8000) & 0xFFFF) - 0x8000 }
+
+@inline
+priv fn CffPlotter.across(mut p: CffPlotter) {
+    p.x = cff_wrap(p.x + p.operands[p.at])
+    p.at += 1
+}
+
+@inline
+priv fn CffPlotter.up(mut p: CffPlotter) {
+    p.y = cff_wrap(p.y + p.operands[p.at])
+    p.at += 1
+}
+
+priv fn CffPlotter.start(mut p: CffPlotter) {
+    if p.open { p.ops.push(CFF_CLOSE) }
+    p.open = true
+    p.ops.push(CffOp { kind: .MoveTo, x1: 0, y1: 0, x2: 0, y2: 0, x: p.x, y: p.y })
+}
+
+/// Opens a contour at the origin for a segment that no move came before.
+@inline
+priv fn CffPlotter.ensure_open(mut p: CffPlotter) {
+    if p.open { return }
+    p.open = true
+    p.ops.push(CffOp { kind: .MoveTo, x1: 0, y1: 0, x2: 0, y2: 0, x: 0, y: 0 })
+}
+
+@inline
+priv fn CffPlotter.line(mut p: CffPlotter) {
+    p.ensure_open()
+    p.ops.push(CffOp { kind: .LineTo, x1: 0, y1: 0, x2: 0, y2: 0, x: p.x, y: p.y })
+}
+
+/// Which way a curve leaves its first point and reaches its last: along one axis or neither.
+@derive(Copy, Eq)
+priv enum CffTangent {
+    Free,
+    Across,
+    Up,
+}
+
+/// Draws a curve. One that ends along an axis moves along the other too when `both` is set.
+priv fn CffPlotter.curve(mut p: CffPlotter, leaves: CffTangent, reaches: CffTangent, both: bool) {
+    p.ensure_open()
+    if leaves != .Up { p.across() }
+    if leaves != .Across { p.up() }
+    let x1 = p.x
+    let y1 = p.y
+    p.across()
+    p.up()
+    let x2 = p.x
+    let y2 = p.y
+    if reaches == .Up {
+        p.up()
+        if both { p.across() }
+    } else {
+        p.across()
+        if reaches == .Free || both { p.up() }
+    }
+    p.ops.push(CffOp { kind: .CurveTo, x1, y1, x2, y2, x: p.x, y: p.y })
+}
+
+/// Takes the width when more operands are stacked than the operator has arguments.
+priv fn CffPlotter.settle(mut p: CffPlotter, carried: bool) {
+    if carried && !p.settled { p.width = .Some(p.operands[0]) }
+    p.settled = true
+}
+
+priv fn CffPlotter.draw(mut p: CffPlotter, data: [u8]) fails { ams_sweep.FontFault } {
+    p.ops.clear()
+    let steps: u64 = 0
+    let at: u64 = 0
+    let ended = false
+    while at < data.len() {
+        steps += 1
+        if steps > CFF_STEPS { fail ams_sweep.cff_limit() }
+        let b0 = data[at]
+        at += 1
+        if b0 >= 32 || b0 == 28 {
+            p.operands.push(cff_operand(data, mut at, b0))
+            continue
+        }
+        let count = p.operands.len()
+        p.at = 0
+        match b0 {
+            21 => {
+                p.settle(count > 2)
+                p.at = count - 2
+                p.across()
+                p.up()
+                p.start()
+            },
+            22 | 4 => {
+                p.settle(count > 1)
+                p.at = count - 1
+                if b0 == 22 { p.across() } else { p.up() }
+                p.start()
+            },
+            5 => p.lines(count),
+            6 | 7 => {
+                let across = b0 == 6
+                while p.at < count {
+                    if across { p.across() } else { p.up() }
+                    across = !across
+                    p.line()
+                }
+            },
+            8 => { while p.at < count { p.curve(.Free, .Free, false) } },
+            24 => {
+                while p.at + 2 < count { p.curve(.Free, .Free, false) }
+                p.lines(count)
+            },
+            25 => {
+                p.lines(count - 6)
+                p.curve(.Free, .Free, false)
+            },
+            26 => {
+                if count % 4 == 1 { p.across() }
+                while p.at < count { p.curve(.Up, .Up, false) }
+            },
+            27 => {
+                if count % 4 == 1 { p.up() }
+                while p.at < count { p.curve(.Across, .Across, false) }
+            },
+            30 | 31 => {
+                let across = b0 == 31
+                while p.at < count {
+                    let last = count - p.at == 5
+                    if across { p.curve(.Across, .Up, last) } else { p.curve(.Up, .Across, last) }
+                    across = !across
+                }
+            },
+            _ => {
+                p.finish()?
+                ended = true
+            },
+        }
+        p.operands.clear()
+    }
+    // A charstring with no `endchar` is drawn as if it ended with one.
+    if !ended { p.finish()? }
+    if p.open { p.ops.push(CFF_CLOSE) }
+}
+
+priv fn CffPlotter.lines(mut p: CffPlotter, to: u64) {
+    while p.at < to {
+        p.across()
+        p.up()
+        p.line()
+    }
+}
+
+/// Ends the drawing, refusing operands left over past a width, which would name the two parts of an accented letter.
+priv fn CffPlotter.finish(mut p: CffPlotter) fails { ams_sweep.FontFault } {
+    let count = p.operands.len()
+    p.settle(count == 1 || count == 5)
+    if count > 1 { fail ams_sweep.cff_invalid() }
+}

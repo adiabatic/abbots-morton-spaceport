@@ -1,0 +1,333 @@
+// Tests of which tokens can stand in each slot of a window, over a small alphabet: ·Pea and ·Tea join at the baseline on both sides, ·May only enters there, the ligature of ·Pea and ·Tea has neither side and so yields to its letters almost everywhere, and the ligature of ·Pea and ·May enters at the baseline and never yields, since ·May has no exit.
+namespace ams_kernel
+
+/// The ligature of some letters, with these entries and exits.
+priv fn joined_letters(sequence: [str], entries: [str], exits: [str]) -> (str, str) {
+    let faces = [("entries", exits_at(entries)), ("exits", exits_at(exits))]
+    let letters: Vec<str> = []
+    for name in sequence { letters.push(name.clone()) }
+    rune_json(std.text.join(letters, "_"), [stance_json("joined", faces, [])], [("sequence", name_list(sequence))])
+}
+
+priv fn options_index() -> Index {
+    spec_of([
+        guard_letter("qsPea", true, true, []), guard_letter("qsTea", true, true, []), guard_letter("qsMay", true, false, []),
+        joined_letters(["qsPea", "qsTea"], [], []), joined_letters(["qsPea", "qsMay"], ["baseline"], []),
+    ])
+}
+
+priv fn options_of(index: Index) -> Options {
+    Options.new(index) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+}
+
+/// What the tables refuse a spec with.
+priv fn options_refusal(index: Index) -> str { refused(try Options.new(index)) }
+
+/// A token's text: a letter's name, or a boundary's kind.
+priv fn token_name(index: Index, token: Token) -> str { if token.is_letter() { index.rune_text(token.code()).to_owned() } else { token.kind().text() } }
+
+/// The tokens of a mask in the order the lists keep.
+priv fn mask_names(o: Options, index: Index, mask: Mask) -> Vec<str> {
+    let out: Vec<str> = []
+    for token in o.order { if mask.has(token.code()) { out.push(token_name(index, token)) } }
+    out
+}
+
+/// The formation pairs of the tables, in name order.
+priv fn pair_names(o: Options, index: Index) -> Vec<str> {
+    let out: Vec<str> = []
+    for lead in o.letters { for trail in o.letters { if o.pairs[lead.code().to_u64()].has(trail.code()) { out.push("${token_name(index, lead)} ${token_name(index, trail)}") } } }
+    out
+}
+
+/// The place of the map the pair of two letters stands unformed under.
+priv fn map_between(o: Options, index: Index, lead: str, trail: str) -> Option<u64> { o.map_of(known_code(index, lead), known_code(index, trail)) }
+
+priv fn stands(mut o: Options, index: Index, next: Token, second: Option<Token>) -> bool {
+    o.stands_before(index, known_code(index, "qsPea_qsTea"), next, second) catch { SettleError { .. } => { assert false } }
+}
+
+priv fn third_names(mut o: Options, index: Index, right1: str, right2: str, map: Option<u64>) -> Vec<str> {
+    let kept = o.third(index, letter_named(index, right1), letter_named(index, right2), map) catch { SettleError { .. } => { assert false } }
+    mask_names(o, index, kept)
+}
+
+priv fn fourth_names(mut o: Options, index: Index, right1: str, right2: str, right3: str) -> Vec<str> {
+    let kept = o.fourth(index, letter_named(index, right1), letter_named(index, right2), letter_named(index, right3)) catch { SettleError { .. } => { assert false } }
+    mask_names(o, index, kept)
+}
+
+/// Three letters that join at the baseline on both sides, and these ligatures.
+priv fn ligatures_index(ligatures: [(str, str)]) -> Index {
+    let runes: Vec<(str, str)> = [guard_letter("qsPea", true, true, []), guard_letter("qsTea", true, true, []), guard_letter("qsMay", true, true, [])]
+    for ligature in ligatures { runes.push(ligature.clone()) }
+    spec_of(runes)
+}
+
+priv fn forms_longer_text(o: Options, index: Index, names: [str]) -> bool {
+    let labels: Vec<Token> = []
+    for name in names { labels.push(letter_named(index, name)) }
+    o.forms_longer(index, labels)
+}
+
+/// The four letters whose copies the sets make, ·It with this policy, and these ligatures.
+priv fn renamed_index(it_policy: [(str, str)], ligatures: [(str, str)]) -> Index {
+    let runes: Vec<(str, str)> = [
+        sole_letter("qsPea", ["baseline"], ["x-height"], [], []),
+        sole_letter("qsTea", ["baseline"], ["baseline"], [set_unlock("ss03", "\"x-height\"", "null"), set_unlock("ss05", "null", "\"x-height\"")], []),
+        sole_letter("qsMay", ["x-height"], ["baseline", "x-height"], [], []),
+        sole_letter("qsIt", ["baseline", "x-height"], ["baseline"], [set_unlock("ss04", "null", "\"x-height\"")], it_policy),
+    ]
+    let families: Vec<(str, str)> = []
+    for ligature in ligatures {
+        runes.push(ligature.clone())
+        families.push((ligature.0.clone(), "{\"codepoint\":null,\"sequence\":${name_list(ligature.0.split("_"))}}"))
+    }
+    index_of_dump(dump_json(runes, true, families))
+}
+
+priv fn every_set_index(index: Index) -> Index { index.every_set() catch { SettleError { .. } => { assert false } } }
+
+/// The spec declares its runes in another order than their names'.
+test "the alphabet sorts by resolved name and the raw options drop the ligatures" {
+    let index = options_index()
+    let options = options_of(index)
+    let letters: Vec<str> = []
+    for token in options.letters { letters.push(token_name(index, token)) }
+    assert letters == ["qsMay", "qsPea", "qsPea_qsMay", "qsPea_qsTea", "qsTea"]
+    let declared: Vec<str> = []
+    for item in index.spec.root.runes { declared.push(index.resolve(item.0).to_owned()) }
+    assert declared == ["qsPea", "qsTea", "qsMay", "qsPea_qsTea", "qsPea_qsMay"]
+    assert mask_names(options, index, options.all) == ["edge", "space", "zwnj", "namer-dot", "qsMay", "qsPea", "qsPea_qsMay", "qsPea_qsTea", "qsTea"]
+    let raw: Vec<str> = []
+    for token in options.raw { raw.push(token_name(index, token)) }
+    assert raw == ["edge", "space", "zwnj", "namer-dot", "qsMay", "qsPea", "qsTea"]
+}
+
+test "the formation pairs are the two-letter sequences" {
+    let index = options_index()
+    assert pair_names(options_of(index), index) == ["qsPea qsMay", "qsPea qsTea"]
+}
+
+/// ·May cannot join onward, so its pair forms under every follower and has no map. A plain follower of ·Pea·Tea is limited to what the pair stands unformed before: ·Tea drops out behind ·Pea, because that pair forms and its ligature accepts nothing. A ligature the bare ·Tea can reach limits nothing, and one it cannot is not in the map.
+test "an unformed map tells unrestricted from restricted from absent" {
+    let index = options_index()
+    let options = options_of(index)
+    assert options.maps.len() == 1
+    let .Some(at) = map_between(options, index, "qsPea", "qsTea") else { assert false }
+    let map: view FollowerMap = options.maps[at]
+    let every = mask_names(options, index, options.all)
+    let without_tea: Vec<str> = []
+    for name in every { if name != "qsTea" { without_tea.push(name.clone()) } }
+    assert mask_names(options, index, map.named) == ["qsMay", "qsPea", "qsPea_qsMay", "qsTea"]
+    assert mask_names(options, index, map.limited) == ["qsMay", "qsPea", "qsTea"]
+    assert mask_names(options, index, map.after(known_code(index, "qsMay")) ?? NO_BITS) == every
+    assert mask_names(options, index, map.after(known_code(index, "qsPea")) ?? NO_BITS) == without_tea
+    assert mask_names(options, index, map.after(known_code(index, "qsTea")) ?? NO_BITS) == every
+    assert map.after(known_code(index, "qsPea_qsMay")).is_none()
+}
+
+/// A pair that never stands unformed reads the same as no pair at all.
+test "a context follower map is absent off a pair and off an unadmitted pair" {
+    let index = options_index()
+    let options = options_of(index)
+    assert map_between(options, index, "qsPea", "qsTea").is_some()
+    assert map_between(options, index, "qsPea", "qsMay").is_none()
+    assert map_between(options, index, "qsTea", "qsPea").is_none()
+}
+
+/// A boundary asks the guard nothing. With both raw letters present, the ligature stands where the guard does not make it yield. A ligature second is read through its first letter, and one first gives both letters itself, whatever stands second. Past the window, one raw letter that lets the ligature stand is enough: some letter does after ·Pea, and none after ·May.
+test "a formed ligature is read through the raw tokens its neighbors stand for" {
+    let index = options_index()
+    let options = options_of(index)
+    let pea = letter_named(index, "qsPea")
+    let tea = letter_named(index, "qsTea")
+    let may = letter_named(index, "qsMay")
+    let formed = letter_named(index, "qsPea_qsTea")
+    assert stands(mut options, index, EDGE, .None)
+    assert stands(mut options, index, pea, .Some(tea))
+    assert !stands(mut options, index, pea, .Some(may))
+    assert !stands(mut options, index, may, .Some(formed))
+    assert stands(mut options, index, formed, .Some(EDGE))
+    assert stands(mut options, index, formed, .None)
+    assert stands(mut options, index, pea, .None)
+    assert !stands(mut options, index, may, .None)
+}
+
+/// ·Pea and ·May always form, so ·May cannot follow ·Pea. The map the text inherits from ·Pea·Tea allows all but ·Tea behind ·Pea. A pair at the two nearer slots leaves only the letters it stands unformed before. A ligature at the second slot must still stand before what follows it.
+test "the third slot pipeline runs its filters in order" {
+    let index = options_index()
+    let options = options_of(index)
+    assert third_names(mut options, index, "qsTea", "qsPea", .None) == ["edge", "space", "zwnj", "namer-dot", "qsPea", "qsPea_qsMay", "qsPea_qsTea", "qsTea"]
+    let inherited = map_between(options, index, "qsPea", "qsTea")
+    assert inherited.is_some()
+    assert third_names(mut options, index, "qsTea", "qsPea", inherited) == ["edge", "space", "zwnj", "namer-dot", "qsPea", "qsPea_qsMay", "qsPea_qsTea"]
+    assert third_names(mut options, index, "qsPea", "qsTea", .None) == ["qsMay", "qsPea", "qsPea_qsMay", "qsTea"]
+    assert third_names(mut options, index, "qsTea", "qsPea_qsTea", .None) == ["edge", "space", "zwnj", "namer-dot", "qsPea", "qsPea_qsTea"]
+}
+
+/// ·May cannot follow the third slot's ·Pea, and what ·Pea·Tea allows behind that ·Pea drops ·Tea. Behind ·May it allows anything, and no pair begins there. A pair at the second and third slots leaves only the letters it stands unformed before.
+test "the fourth slot pipeline runs its filters in order" {
+    let index = options_index()
+    let options = options_of(index)
+    assert fourth_names(mut options, index, "qsPea", "qsTea", "qsPea") == ["edge", "space", "zwnj", "namer-dot", "qsPea", "qsPea_qsMay", "qsPea_qsTea"]
+    assert fourth_names(mut options, index, "qsPea", "qsTea", "qsMay") == ["edge", "space", "zwnj", "namer-dot", "qsMay", "qsPea", "qsPea_qsMay", "qsPea_qsTea", "qsTea"]
+    assert fourth_names(mut options, index, "qsTea", "qsPea", "qsTea") == ["qsMay", "qsPea", "qsPea_qsMay", "qsTea"]
+}
+
+/// ·Pea before ·Tea and ·Tea before ·May form nothing by themselves. ·May completes the ligature of all three, bare or at the start of its own.
+test "a three-letter ligature makes no pair and drops only the labels it forms over" {
+    let index = ligatures_index([
+        joined_letters(["qsPea", "qsTea", "qsMay"], ["baseline"], ["baseline"]), joined_letters(["qsPea", "qsPea"], ["baseline"], ["baseline"]),
+        joined_letters(["qsMay", "qsMay"], ["baseline"], ["baseline"]),
+    ])
+    let options = options_of(index)
+    assert pair_names(options, index) == ["qsMay qsMay", "qsMay qsMay_qsMay", "qsPea qsPea", "qsPea qsPea_qsPea", "qsPea qsPea_qsTea_qsMay"]
+    assert !forms_longer_text(options, index, ["qsPea", "qsTea"])
+    assert !forms_longer_text(options, index, ["qsPea", "qsTea", "qsTea"])
+    assert !forms_longer_text(options, index, ["qsTea", "qsMay"])
+    assert !forms_longer_text(options, index, ["qsPea_qsTea_qsMay", "qsPea"])
+    assert forms_longer_text(options, index, ["qsPea", "qsTea", "qsMay"])
+    assert forms_longer_text(options, index, ["qsPea", "qsTea", "qsMay_qsMay"])
+    let third = third_names(mut options, index, "qsPea", "qsTea", .None)
+    assert third == ["edge", "space", "zwnj", "namer-dot", "qsPea", "qsPea_qsPea", "qsPea_qsTea_qsMay", "qsTea"]
+    assert fourth_names(mut options, index, "qsTea", "qsPea", "qsTea") == third
+}
+
+test "a shorter ligature beside a three-letter one stands only where the longer does not form" {
+    let index = ligatures_index([
+        joined_letters(["qsPea", "qsTea", "qsMay"], ["baseline"], ["baseline"]), joined_letters(["qsPea", "qsTea"], ["baseline"], ["baseline"]),
+        joined_letters(["qsTea", "qsMay"], ["baseline"], ["baseline"]),
+    ])
+    let options = options_of(index)
+    let formed = letter_named(index, "qsPea_qsTea")
+    assert forms_longer_text(options, index, ["qsPea_qsTea", "qsMay"])
+    assert forms_longer_text(options, index, ["qsPea", "qsTea_qsMay"])
+    assert !forms_longer_text(options, index, ["qsPea_qsTea", "qsPea"])
+    assert options.completes_longer(index, [letter_named(index, "qsTea"), formed], letter_named(index, "qsMay"))
+    assert !options.completes_longer(index, [formed], EDGE)
+}
+
+test "a ligature the tables cannot place is refused by name" {
+    let yielding = ligatures_index([joined_letters(["qsPea", "qsTea", "qsMay"], ["baseline"], [])])
+    assert options_refusal(yielding) == "qsPea_qsTea_qsMay yields to its letters before qsMay, and the tables hold no ligature of three letters that yields: give it an exit qsMay can join, or drop its sequence to two letters"
+    let four = ligatures_index([joined_letters(["qsPea", "qsTea", "qsMay", "qsTea"], ["baseline"], ["baseline"])])
+    assert options_refusal(four) == "qsPea_qsTea_qsMay_qsTea is a ligature of 4 letters, and the tables hold none of more than 3"
+}
+
+/// The ligature of ·Pea and ·Tea yields before ·May, whatever follows it, so in ·Pea·Tea·May at the end of a word the ligature of ·Tea and ·May forms behind a bare ·Pea, which the maps have no place for.
+test "a ligature that yields to one starting at its last letter at a word's end names both" {
+    let index = ligatures_index([joined_letters(["qsPea", "qsTea"], ["baseline"], []), joined_letters(["qsTea", "qsMay"], ["baseline"], [])])
+    assert options_refusal(index) == "qsPea_qsTea yields to its letters before qsMay at the end of a word, where qsTea_qsMay then forms, and the tables have no window for that: refuse qsTea's join before qsMay, with a `refuse:` in qsTea.yaml whose `right: family:` names qsMay, or drop one of the two ligatures"
+}
+
+/// Behind the pair the raw text holds the follower's first two letters, ·May ·Pea, which form nothing. Its last two, ·Pea ·Tea, would form a ligature and give the other verdict.
+test "a ligature follower is queried through its first two components" {
+    let index = spec_of([
+        guard_letter("qsPea", true, true, []), guard_letter("qsTea", true, true, []), guard_letter("qsMay", true, false, []),
+        joined_letters(["qsMay", "qsPea", "qsTea"], [], ["baseline"]), joined_letters(["qsPea", "qsTea"], [], []),
+    ])
+    let options = options_of(index)
+    let .Some(at) = map_between(options, index, "qsPea", "qsTea") else { assert false }
+    let first_two = yields(mut options.guard, index, letter_named(index, "qsMay"), letter_named(index, "qsPea"))
+    let last_two = yields(mut options.guard, index, letter_named(index, "qsPea"), letter_named(index, "qsTea"))
+    assert first_two != last_two
+    let follower = known_code(index, "qsMay_qsPea_qsTea")
+    assert options.maps[at].named.has(follower) == first_two
+    assert !options.maps[at].limited.has(follower)
+}
+
+/// ·Pea·Tea yields before ·May at the end of a word, until ·Tea's own join before ·May is refused, as the refusal says to.
+test "the join the end-of-word refusal names is the one to refuse" {
+    let refuse = gated_json("refuse", [("right", family_json(["qsMay"]))], [("exit", "\"baseline\"")])
+    for refuses in ["[]", "[$refuse]"] {
+        let index = spec_of([
+            guard_letter("qsPea", true, true, []), guard_letter("qsTea", true, true, [("policy", policy_json([("refuse", refuses.clone())]))]),
+            guard_letter("qsMay", true, true, []), joined_letters(["qsPea", "qsTea"], ["baseline"], []), joined_letters(["qsTea", "qsMay"], ["baseline"], []),
+        ])
+        if refuses == "[]" { assert options_refusal(index).contains("refuse qsTea's join before qsMay") } else { assert options_of(index).ligatures.has(known_code(index, "qsTea_qsMay")) }
+    }
+}
+
+/// ·Tea·It yields before ·Pea in the middle of a word, so an unformed ·Tea stands before the ligature ·It·Pea, whichever sets ·Tea has on.
+test "a lead before a ligature stands unformed under every copy" {
+    let ending = condition_json([("family", "[\"qsPea\"]"), ("then", condition_json([("is_token", "\"boundary\"")]))])
+    let refuse = gated_json("refuse", [("right", ending)], [("exit", "\"baseline\"")])
+    let every = every_set_index(renamed_index([("refuse", "[$refuse]")], [joined_letters(["qsTea", "qsIt"], ["baseline"], []), joined_letters(["qsIt", "qsPea"], ["baseline"], [])]))
+    let options = options_of(every)
+    let .Some(bare) = map_between(options, every, "qsTea", "qsIt_qsPea") else { assert false }
+    assert !options.maps[bare].named.is_empty()
+    let copies = every.copies(known_sym(every, "qsTea"))
+    assert copies.len() == 4
+    for copy in copies { assert options.map_of(every.names.code(copy), known_code(every, "qsIt_qsPea")) == .Some(bare) }
+}
+
+/// A ligature of three letters forms over the copies of its letters as over the letters.
+test "a three-letter ligature forms over copies" {
+    let every = every_set_index(renamed_index([], [joined_letters(["qsTea", "qsIt", "qsMay"], ["baseline"], ["x-height", "baseline"])]))
+    let options = options_of(every)
+    for tea in ["qsTea", "qsTea@ss03_ss05"] {
+        for it in ["qsIt", "qsIt@ss04"] { assert forms_longer_text(options, every, [tea.clone(), it.clone(), "qsMay"]) }
+    }
+}
+
+/// ·Tea before ·It has four copies of the one and two of the other.
+test "a pair and its unformed windows stand under every copy of its letters" {
+    let index = index_of_dump(busy_dump())
+    let every = busy_every_set()
+    let plain = options_of(index)
+    let options = options_of(every)
+    let expected: Vec<str> = []
+    let before = pair_names(plain, index)
+    for pair in before {
+        let sides = pair.split(" ")
+        for lead in every.copies(known_sym(every, sides[0])) {
+            for trail in every.copies(known_sym(every, sides[1])) { expected.push("${every.resolve(lead)} ${every.resolve(trail)}") }
+        }
+    }
+    let found = pair_names(options, every)
+    expected.sort()
+    found.sort()
+    assert found == expected
+    assert expected.len() == before.len() + 4 * 2 - 1
+    let .Some(at) = map_between(options, every, "qsTea", "qsIt") else { assert false }
+    assert !options.maps[at].named.is_empty()
+    assert map_between(options, every, "qsTea@ss03", "qsIt@ss04") == .Some(at)
+    let .Some(original) = map_between(plain, index, "qsTea", "qsIt") else { assert false }
+    let followers: Vec<str> = []
+    for name in mask_names(options, every, options.maps[at].named) {
+        let letter = every.resolve(every.bare(known_sym(every, name))).to_owned()
+        if !followers.contains(letter) { followers.push(letter) }
+    }
+    followers.sort()
+    assert followers == mask_names(plain, index, plain.maps[original].named)
+}
+
+/// A sequence with no letters makes a rune no ligature, so it stands in the raw slots too and the guard has no verdict for it.
+test "a rune with an empty sequence is a letter" {
+    let may = rune_json("qsMay", [stance_json("plain", [("entries", exits_at(["baseline"]))], [])], [("sequence", "[]")])
+    let index = spec_of([guard_letter("qsPea", true, true, []), guard_letter("qsTea", true, true, []), may, joined_letters(["qsPea", "qsTea"], [], [])])
+    let options = options_of(index)
+    assert mask_names(options, index, options.ligatures) == ["qsPea_qsTea"]
+    let raw: Vec<str> = []
+    for token in options.raw { raw.push(token_name(index, token)) }
+    assert raw == ["edge", "space", "zwnj", "namer-dot", "qsMay", "qsPea", "qsTea"]
+    for line in swept_lines(mut Guard.new(index), index) { assert line.starts_with("qsPea_qsTea\t") }
+}
+
+/// ·Pea and ·Tea are the start of no longer ligature in the first spec. In the second they and ·It are one, and ·May ends none.
+test "an option completes a longer ligature only where the spec has one" {
+    let letters = [guard_letter("qsPea", true, true, []), guard_letter("qsTea", true, true, []), guard_letter("qsMay", true, false, []), guard_letter("qsIt", true, false, [])].to_vec()
+    for long in [false, true] {
+        let runes = letters.clone()
+        if long { runes.push(joined_letters(["qsPea", "qsTea", "qsIt"], ["baseline"], ["baseline"])) }
+        let index = spec_of(runes)
+        let options = options_of(index)
+        let start = [letter_named(index, "qsPea"), letter_named(index, "qsTea")]
+        assert options.completes_longer(index, start, letter_named(index, "qsIt")) == long
+        assert !options.completes_longer(index, start, letter_named(index, "qsMay"))
+    }
+}

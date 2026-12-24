@@ -1,0 +1,31 @@
+// Tests of putting a file in place.
+namespace ams_build
+
+test "a file that holds the bytes is kept, and any other is replaced through its staging file" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-output")?
+        defer scratch.close()?
+        let target = "${scratch.path()}/a/b/out.json"
+        for form in [PutForm.Over, PutForm.Fresh] {
+            assert replace_output(target, std.bytes.of_str("one"), form)? == .Changed
+            assert replace_output(target, std.bytes.of_str("one"), form)? == .Kept
+            std.sys.write_text("$target.partial", "a stopped run's")?
+            assert replace_output(target, std.bytes.of_str("two"), form)? == .Changed
+            assert std.sys.Fs.read_text(target)? == "two" && !std.sys.Fs.exists("$target.partial")?
+        }
+        let refused = try replace_output("${scratch.path()}/a", std.bytes.of_str("x"), .Over)
+        assert refused.is_err() && !std.sys.Fs.exists("${scratch.path()}/a.partial")?
+    }
+}
+
+test "a path with a NUL is refused in Rust's words by every reader and writer" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let path = "/ams-build-none\0/x"
+        let read = try read_if_present(path)
+        let run = try read_run_file(path)
+        let made = try replace_output(path, std.bytes.of_str("x"), .Fresh)
+        assert (if read is .Err(error) { error.message.clone() } else { "" }) == "$path: file name contained an unexpected NUL byte"
+        assert (if run is .Err(error) { error.message.clone() } else { "" }) == "$path: file name contained an unexpected NUL byte"
+        assert (if made is .Err(error) { error.message.clone() } else { "" }).ends_with(": file name contained an unexpected NUL byte")
+    }
+}

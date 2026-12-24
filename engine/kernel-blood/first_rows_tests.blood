@@ -5,9 +5,9 @@ namespace ams_kernel
 priv fn table_of(table: RuleTable, rules: Vec<Rule>) -> RuleTable { RuleTable { labels: table.labels.clone(), rules: rules.clone() } }
 
 /// The faults a table can have by one rule, each with the input whose rules it changes: each rule dropped, given another outcome, put after the next of its input, and freed of each of its classes.
-priv fn faulty_tables(table: RuleTable, step: u64) -> Vec<(RuleTable, u16)> {
-    let out: Vec<(RuleTable, u16)> = []
-    let other = table.labels.find("qsNowhere") ?? 0
+priv fn faulty_tables(table: RuleTable, step: u64) -> Vec<(RuleTable, u32)> {
+    let out: Vec<(RuleTable, u32)> = []
+    let other = if table.labels.find("qsNowhere") is .Some(label) { rule_label(label) } else { 0 }
     let at: u64 = 0
     while at < table.rules.len() {
         let dropped: Vec<Rule> = []
@@ -34,13 +34,13 @@ priv fn faulty_tables(table: RuleTable, step: u64) -> Vec<(RuleTable, u16)> {
 }
 
 /// The first of some rules, by place, that admits a window's labels.
-priv fn first_among(table: RuleTable, places: [u32], key: [u16]) -> Option<u64> {
+priv fn first_among(table: RuleTable, places: [u32], key: [u32]) -> Option<u64> {
     for at in places { if table.rules[at.to_u64()].admits(key) { return .Some(at.to_u64()) } }
     .None
 }
 
 /// Whether the rules answer a window otherwise than with `wanted` for some labels from `slot` on. A label is each one of the table, and after a boundary none.
-priv fn wrong_somewhere(table: RuleTable, n: LabelOrder, places: [u32], mut key: Vec<u16>, slot: u64, wanted: u16) -> bool {
+priv fn wrong_somewhere(table: RuleTable, n: LabelOrder, places: [u32], mut key: Vec<u32>, slot: u64, wanted: u32) -> bool {
     if slot == 6 {
         let outcome = if first_among(table, places, key) is .Some(at) { table.rules[at].outcome } else { key[0] }
         return outcome != wanted
@@ -49,12 +49,12 @@ priv fn wrong_somewhere(table: RuleTable, n: LabelOrder, places: [u32], mut key:
     let wrong = false
     for label in 0u16..table.labels.len().to_u16() {
         if label == n.na { continue }
-        key[slot] = label
+        key[slot] = rule_label(label)
         let past = slot + 1
         // Nothing past a boundary is read, which a label no rule names stands for.
         if n.is_boundary(label) {
             let rest = key.clone()
-            for after in past..6 { rest[after] = NO_LABEL }
+            for after in past..6 { rest[after] = NO_RULE_LABEL }
             wrong = wrong || wrong_somewhere(table, n, places, mut rest, 6, wanted)
         } else {
             wrong = wrong || wrong_somewhere(table, n, places, mut key, past, wanted)
@@ -66,15 +66,15 @@ priv fn wrong_somewhere(table: RuleTable, n: LabelOrder, places: [u32], mut key:
 }
 
 /// Whether some row of an input, or some text one stands for, gets another outcome from the rules than it settles to.
-priv fn plainly_wrong(g: Grain, table: RuleTable, input: u16) -> bool {
+priv fn plainly_wrong(g: Grain, table: RuleTable, input: u32) -> bool {
     let by = table.by_input()
     for row in 0..g.len().to_u32() {
-        let key = g.key(row).list()
+        let key = g.key(row).rule_list()
         if key[0] != input { continue }
         let slot: u64 = 6
-        for at in 2..6 { if slot == 6 && key[at] == g.order.na && (at == 2 || !g.order.is_boundary(key[at - 1])) { slot = at } }
+        for at in 2..6 { if slot == 6 && key[at] == rule_label(g.order.na) && (at == 2 || !g.order.is_boundary(row_label(key[at - 1]))) { slot = at } }
         let places = by.of(key[0]).to_vec()
-        if wrong_somewhere(table, g.order, places, mut key, slot, g.outcome(row)) { return true }
+        if wrong_somewhere(table, g.order, places, mut key, slot, rule_label(g.outcome(row))) { return true }
     }
     false
 }
@@ -123,7 +123,7 @@ test "a table with one faulty rule is refused exactly where some text gets a wro
         let folded = rules_of(index, g)?
         let chains = Chains.over(g)?
         for input in folded.covered { if input.lefts.len() < g.lefts_among(input.first, input.last) { dropped += 1 } }
-        for input in folded.covered { assert !plainly_wrong(g, folded.table, input.input) }
+        for input in folded.covered { assert !plainly_wrong(g, folded.table, rule_label(input.input)) }
         assert (try replayed_with(index, g, folded.table, chains, folded.covered)).is_ok()
         for faulty in faulty_tables(folded.table, folded.table.rules.len() / 12 + 1) {
             let wrong = plainly_wrong(g, faulty.0, faulty.1)
@@ -152,7 +152,7 @@ test "a rule no row matches first is refused with its text, and so is one behind
         let table = table_of(folded.table, folded.table.rules)
         let last = table.rules[table.rules.len() - 1].clone()
         if case.0 {
-            last.slots = [RuleSlot { constrained: true, members: [table.labels.intern("qsNever.loop")] }, NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()]
+            last.slots = [RuleSlot { constrained: true, members: [table.labels.intern_rule("qsNever.loop")] }, NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()]
             last.provenance = ["a dead rule"]
         }
         table.rules.push(last)
@@ -171,12 +171,12 @@ test "a rule no row matches first is refused with its text, and so is one behind
 priv fn pea_rule(mut labels: LabelPool, looks: [str], outcome: str) -> Rule {
     let slots: Vec<RuleSlot> = [NO_SLOT.clone()]
     for look in looks {
-        let members: Vec<u16> = []
-        for label in look.split(" ") { members.push(labels.intern(label)) }
+        let members: Vec<u32> = []
+        for label in look.split(" ") { members.push(labels.intern_rule(label)) }
         slots.push(RuleSlot { constrained: true, members })
     }
     while slots.len() < 5 { slots.push(NO_SLOT.clone()) }
-    Rule { input: labels.intern("qsPea"), slots, outcome: labels.intern(outcome), provenance: [], joint: false }
+    Rule { input: labels.intern_rule("qsPea"), slots, outcome: labels.intern_rule(outcome), provenance: [], joint: false }
 }
 
 /// What the build says of one row and these rules for ·Pea, or nothing when it passes. `under` holds the combinations of the sets that reach the row.

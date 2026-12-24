@@ -99,6 +99,13 @@ test "a contextual lookup invokes its records' lookups" {
     assert invoked_text(context.replace("0007 0000", "0002 0000")) == "[]"
 }
 
+test "a contextual rule's records come after the glyphs it reads" {
+    // Two rules, of three glyphs with one record and of one glyph with two.
+    let rules = "0002 0006 0012 0003 0001 0005 0006 0000 0003 0001 0002 0000 0004 0000 0007"
+    assert invoked_text("0007 0000 0001 0008 0001 0000 0001 0008 $rules") == "[3, 4, 7]"
+    assert invoked_text("0007 0000 0001 0008 0002 0000 0000 0001 000A $rules") == "[3, 4, 7]"
+}
+
 test "a list that does not fit is empty, and a null offset is told apart from one past the end" {
     let gpos = gpos_bytes([cursive_at(0, [1], [2])])
     let f = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
@@ -117,4 +124,22 @@ test "a list that does not fit is empty, and a null offset is told apart from on
     gpos.put_u16_be(6, 0x7000)
     let past = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
     assert fault_of(try past.feature_list(past.layout(.Gpos)?)) == "An offset was out of bounds"
+}
+
+test "of two segments or groups with one code point the later counts" {
+    // U+0041 to U+0050 from glyph 1 on, U+0042 from glyph 7 on, and the segment that ends a map.
+    assert cmap_text(cmap_font("0004 0028 0000 0006 0000 0000 0000 0043 0042 FFFF 0000 0041 0042 FFFF FFC0 FFC5 0001 0000 0000 0000")?, 10)? == "65:1 66:7 67:3"
+    let groups = "000C 0000 00000040 00000000 00000004 0000000A 00000014 00000001 00000000 0000000C 00000028 00000010 00000012 0000003C 0000000E 0000000E 00000000"
+    assert cmap_text(cmap_font(groups)?, 100)? == "0:40 1:41 2:42 3:43 4:44 5:45 6:46 7:47 8:48 9:49 10:50 11:51 12:52 13:4 14:0 15:6 16:60 17:61 18:62 19:10 20:11"
+    // A group that ends before it starts names nothing.
+    assert cmap_text(cmap_font("000C 0000 00000028 00000000 00000002 00000009 00000003 00000005 00000004 00000004 00000001")?, 10)? == "4:1"
+}
+
+/// The same as [`cmap_text`], in a number of steps that a map's own size bounds.
+@budget(max_steps: 200000)
+priv fn cmap_text_soon(f: FontFile, glyphs: u64) -> str fails { FontFault } { cmap_text(f, glyphs)? }
+
+test "a group of billions of code points is refused at the first past the glyph order" {
+    let wide = "000C 0000 00000028 00000000 00000002 0000E650 FFFFFF50 00000009 00000020 00000020 00000001"
+    assert cmap_text_soon(cmap_font(wide)?, 12)? == "the cmap maps U+E653 to glyph 12, past the glyph order"
 }

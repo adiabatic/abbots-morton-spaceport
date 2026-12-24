@@ -1,0 +1,132 @@
+// The `CFF ` writer's tests.
+namespace ams_build
+
+/// A glyph of one contour, or of none.
+priv fn cff_glyph(name: str, advance: u16, points: [(i64, i64)]) -> Glyph {
+    let outline = Outline.empty()
+    for p in points { outline.points.push(Point { x: p.0, y: p.1 }) }
+    if !points.is_empty() { outline.ends.push(points.len().to_u32()) }
+    Glyph { name: name.clone(), advance, lsb: 0, outline }
+}
+
+/// Bytes as hexadecimal pairs.
+priv fn cff_hex(bytes: [u8]) -> str {
+    let out: str = ""
+    for i in 0..bytes.len() {
+        if i > 0 { out.push(" ") }
+        ams_kernel.push_hex(mut out, bytes[i].to_u32(), 2)
+    }
+    out
+}
+
+priv fn cff_charstring_hex(glyph: Glyph) -> str {
+    let out = std.bytes.Bytes.new()
+    push_charstring(mut out, glyph) catch { BuildError { message } => return message }
+    cff_hex(out.view_of())
+}
+
+priv fn cff_charset_hex(sids: [u16]) -> str {
+    let out = std.bytes.Bytes.new()
+    cff_push_charset(mut out, sids)
+    cff_hex(out.view_of())
+}
+
+/// The message a font of these glyphs is refused with, or nothing.
+priv fn cff_refused(postscript: str, glyphs: [Glyph]) -> str {
+    let _ = write_cff(CffNames { postscript: postscript.clone(), full: "F", family: "F" }, 1000, glyphs) catch { BuildError { message } => return message }
+    ""
+}
+
+/// Stairs of as many edges, the first horizontal.
+priv fn cff_stairs(edges: u64) -> Glyph {
+    let points: Vec<(i64, i64)> = [(0, 0)]
+    for step in 0..edges {
+        let last = points[step]
+        points.push(if step % 2 == 0 { (last.0 + 10, last.1) } else { (last.0, last.1 + 10) })
+    }
+    cff_glyph("stairs", 10, points)
+}
+
+test "a DICT integer takes its shortest form" {
+    let forms: [(i64, str); 9] = [(0, "8b"), (107, "f6"), (-107, "20"), (108, "f7 00"), (1131, "fa ff"), (-1131, "fe ff"), (1132, "1c 04 6c"), (-32768, "1c 80 00"), (70863, "1d 00 01 14 cf")]
+    for form in forms {
+        let out = std.bytes.Bytes.new()
+        cff_push_integer(mut out, form.0)
+        assert cff_hex(out.view_of()) == form.1
+    }
+}
+
+test "one part of the units per em is eight significant digits in half bytes" {
+    // 4096 parts are exactly 2.44140625E-4, whose ninth digit is a tie.
+    let forms: [(u64, str); 5] = [(550, "1e 18 18 18 18 c1 0f"), (16, "1e 62 5c 4f"), (1024, "1e 97 65 62 5c 10 ff"), (4096, "1e 24 41 40 62 c1 1f"), (2000, "1e 5c 4f")]
+    for form in forms {
+        let out = std.bytes.Bytes.new()
+        cff_push_reciprocal(mut out, form.0)
+        assert cff_hex(out.view_of()) == form.1
+    }
+}
+
+test "a charstring is moves and runs of alternating edges" {
+    assert cff_charstring_hex(cff_glyph(".notdef", 350, [(50, 0), (250, 0), (250, 250), (50, 250)])) == "f7 f2 bd 16 f7 5c f7 8e fb 5c 06 0e"
+    assert cff_charstring_hex(cff_glyph("space", 350, [])) == "f7 f2 0e"
+    assert cff_charstring_hex(cff_glyph("v", 100, [(0, 0), (0, -50), (50, -50), (50, 0)])) == "ef 8b 16 59 bd bd 07 0e"
+    let two = cff_glyph("x", 0, [(-50, 350), (0, 350), (0, 400), (-50, 400), (0, 400), (50, 400), (50, 450), (0, 450)])
+    two.outline.ends = [4, 8]
+    assert cff_charstring_hex(two) == "8b 59 f7 f2 15 bd bd 59 06 bd 16 bd bd 59 06 0e"
+    assert cff_charstring_hex(cff_glyph("up", 0, [(0, 50), (50, 50)])) == "8b bd 04 bd 06 0e"
+}
+
+test "a long run splits from its end one short of the stack's limit" {
+    let out = std.bytes.Bytes.new()
+    push_charstring(mut out, cff_stairs(60))?
+    // The advance and the move, 13 edges from a horizontal one, 47 from a vertical one, and the end.
+    assert out.len() == 3 + 13 + 1 + 47 + 1 + 1
+    assert out.view_of()[16] == 6 && out.view_of()[64] == 7
+    let full = std.bytes.Bytes.new()
+    push_charstring(mut full, cff_stairs(47))?
+    assert full.len() == 3 + 47 + 1 + 1 && full.view_of()[50] == 6
+}
+
+test "an edge a charstring of straight lines cannot draw is refused" {
+    assert cff_charstring_hex(cff_glyph("bad", 0, [(0, 0), (10, 10)])) == "the edge from (0, 0) to (10, 10) is neither horizontal nor vertical"
+    assert cff_charstring_hex(cff_glyph("bad", 0, [(0, 0), (0, 0)])) == "an edge of no length at (0, 0)"
+    assert cff_charstring_hex(cff_glyph("bad", 0, [(0, 0)])) == "a contour of 1 points"
+    assert cff_charstring_hex(cff_glyph("bad", 0, [(-20000, 0), (20000, 0)])) == "the number 40000 is past the 16-bit range"
+}
+
+test "the charset takes its smallest format" {
+    assert cff_charset_hex([1, 5]) == "00 00 01 00 05"
+    assert cff_charset_hex([391, 392, 393, 394]) == "01 01 87 03"
+    assert cff_charset_hex([391, 392, 393, 500, 501]) == "01 01 87 02 01 f4 01"
+    let long: Vec<u16> = []
+    for sid in 391u16..991 { long.push(sid) }
+    assert cff_charset_hex(long) == "02 01 87 02 57"
+}
+
+test "a table is laid out in one pass" {
+    let glyphs = [cff_glyph(".notdef", 350, [(50, 0), (250, 0), (250, 250), (50, 250)]), cff_glyph("space", 100, [])]
+    let table = write_cff(CffNames { postscript: "F-R", full: "Fa R", family: "Fa" }, 1000, glyphs)?
+    let expected = [
+        // The header, the Name INDEX, and the head of the Top DICT INDEX.
+        "01 00 04 01", "00 01 01 01 04 46 2d 52", "00 01 01 01 21",
+        // FullName 391, FamilyName 392, FontBBox 50 0 250 250, the charset at 63, a Private DICT of size 0 at 86, and the CharStrings at 66.
+        "f8 1b 02", "f8 1c 03", "bd 8b f7 8e f7 8e 05", "1d 00 00 00 3f 0f", "8b 1d 00 00 00 56 12", "1d 00 00 00 42 11",
+        // The String INDEX, the Global Subr INDEX, a charset of standard string 1, and the CharStrings INDEX.
+        "00 02 01 01 05 07 46 61 20 52 46 61", "00 00", "00 00 01", "00 02 01 01 0d 0f",
+        "f7 f2 bd 16 f7 5c f7 8e fb 5c 06 0e", "ef 0e",
+    ]
+    assert cff_hex(table) == font_data_joined(expected, " ")
+    let scaled = write_cff(CffNames { postscript: "F-R", full: "Fa R", family: "Fa" }, 550, glyphs)?
+    assert cff_hex(scaled).contains("1e 18 18 18 18 c1 0f 8b 8b 1e 18 18 18 18 c1 0f 8b 8b 0c 07")
+}
+
+test "what a CFF font cannot hold is refused" {
+    let notdef = cff_glyph(".notdef", 0, [])
+    let letter = cff_glyph("a", 0, [])
+    assert cff_refused("A B", [notdef.clone()]).starts_with("the PostScript name \"A B\" is not 1 to 127 printable ASCII characters outside [")
+    assert cff_refused("A(B)", [notdef.clone()]).starts_with("the PostScript name")
+    assert cff_refused("AB", [letter.clone()]) == "the first glyph is \"a\", not .notdef"
+    assert cff_refused("AB", [notdef.clone(), cff_glyph("é", 0, [])]) == "the glyph name \"é\" holds a character outside printable ASCII"
+    assert cff_refused("AB", [notdef.clone(), letter.clone(), letter]) == "glyphs 1 and 2 are both named \"a\""
+    assert cff_refused("AB", [notdef]) == ""
+}

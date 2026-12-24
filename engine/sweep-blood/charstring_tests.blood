@@ -48,6 +48,14 @@ test "each flex draws two curves" {
     for shape in shapes { assert drawn_text(shape.0) == shape.1 }
 }
 
+test "a gathered flex draws its curves one at a time, and leaves the second one's operands above its end point" {
+    let numbers: str = ""
+    for value in 1..18 { numbers.push(std.text.fmt_hex_u64_upper(0x8B + value, 2)) }
+    let gathered = "M0,0 C4,6,9,12,16,20 C25,30,36,42,49,56"
+    assert drawn_text("$numbers 8E8B0C10 0C12 0C12 0E") == "$gathered Z"
+    assert drawn_text("$numbers 8E8B0C10 0C23 0E") == "$gathered C65,73,76,85,89,99 C96,107,105,117,116,129 Z"
+}
+
 test "arithmetic leaves its answer for the next operator" {
     let sums: Vec<(str, str)> = [
         ("8D8E0C0A", "5"),

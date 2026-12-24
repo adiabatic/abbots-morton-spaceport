@@ -83,6 +83,22 @@ test "a land's report is JSON of ASCII" {
     assert land_report(landed).ends_with("\"discard\": \"/r/review.discard\",\n \"locked_s\": 0.012\n}\n")
 }
 
+test "a manifest that is no mapping names no corpus" {
+    provide { std.sys.Host, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-land")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        let path = "$at/manifest.json"
+        for text in [r#""abc""#, r#"["abc"]"#, "5", r#"{"generated_at": 5}"#, "{}"] {
+            std.sys.write_text(path, text)?
+            assert refusal_of(try read_new_corpus(at)) == "$path names no `generated_at` string, so no store can be stamped for it"
+        }
+        std.sys.write_text(path, r#"{"generated_at": "B", "human_unit_ids": ["u-1", "u-2"]}"#)?
+        let corpus = read_new_corpus(at)?
+        assert corpus.stamp == "B" && corpus.human == ["u-1", "u-2"]
+    }
+}
+
 test "a land carries the store onto the corpus it swaps in, and refuses one it does not read" {
     provide { std.sys.Host, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-land")?

@@ -414,7 +414,7 @@ pub fn ShippedWalk.new(config: str, move table: RuleTable, move order: RuleTable
         classes.push(ShippedClassIds { token, members: move members })
     }
     let ids: Vec<u32> = Vec.with_capacity(order.labels.len())
-    for id in 0..order.labels.len() { ids.push(labels.intern(order.labels.text(id.to_u16()))) }
+    for id in 0..order.labels.len() { ids.push(labels.intern(order.labels.rule_text(id.to_u32()))) }
     let foreign: Vec<u32> = []
     for label in context.foreign { foreign.push(labels.intern(label)) }
     for id in renamed.len()..labels.len() { renamed.push(id.to_u32()) }
@@ -775,11 +775,13 @@ priv fn row_fields(line: [u8], ends: [u64; 7]) -> Vec<str> {
 
 priv fn row_in_words(row: [str]) -> str { "(${row[0]}, ${row[1]}, ${row[2]}, ${row[3]}, ${row[4]}, ${row[5]})" }
 
-/// The raw label the table spells where the stream spells `label`.
+/// The raw label the table spells where the stream spells `label`. A raw label renamed twice has its last copy alone, as in the rows; of several raw labels with one copy, this is the last in the context.
 priv fn ShippedWalk.spelled(w: ShippedWalk, label: u32) -> str {
     let text = w.labels.text(label)
+    let last: Map<str, str> = Map.new()
+    for pair in w.context.renames { last.insert(pair.0.clone(), pair.1.clone()) }
     let out = text.clone()
-    for pair in w.context.renames { if pair.1 == text { out = pair.0.clone() } }
+    for pair in w.context.renames { if pair.1 == text && (last.get(pair.0) ?? "") == text { out = pair.0.clone() } }
     out
 }
 
@@ -815,11 +817,11 @@ priv fn ShippedWalk.disagreement(w: ShippedWalk, row: [str], wrong: WrongAnswer)
             at.push(" at the continuation (${std.text.join(labels, ", ")}) of its open ${emitted_slot_name(wrong.from)}")
         }
     }
-    let ids: Vec<u16> = []
-    for text in key { ids.push(w.table.labels.find(text) ?? NO_LABEL) }
+    let ids: Vec<u32> = []
+    for text in key { ids.push(w.table.labels.find_rule(text)) }
     let own = " by no rule of its own table"
     if w.table.first_match(w.table.by_input(), ids) is .Some(position) {
-        let outcome = w.table.labels.text(w.table.rules[position].outcome).to_owned()
+        let outcome = w.table.labels.rule_text(w.table.rules[position].outcome).to_owned()
         own = if depth > 0 && outcome != row[6] {
             ", and its table's rule $position (${emitted_rule_text(w.table, position)}) answers that continuation $outcome"
         } else {
@@ -854,7 +856,7 @@ priv const SPELLED_MEMBERS: u64 = 4
 /// One rule in words: the input, the five slots, `any` for one without a constraint, the outcome, and the first provenance pointer, which for an emitted rule names a table rule it was folded from.
 priv fn emitted_rule_text(table: RuleTable, position: u64) -> str {
     let rule: view Rule = table.rules[position]
-    let out = table.labels.text(rule.input).to_owned()
+    let out = table.labels.rule_text(rule.input).to_owned()
     for slot in 0..rule.slots.len() {
         let held: view RuleSlot = rule.slots[slot]
         if !held.constrained {
@@ -864,13 +866,13 @@ priv fn emitted_rule_text(table: RuleTable, position: u64) -> str {
         out.push(" [")
         for at in 0..std.num.min(held.members.len(), SPELLED_MEMBERS) {
             if at > 0 { out.push(" ") }
-            out.push(table.labels.text(held.members[at]))
+            out.push(table.labels.rule_text(held.members[at]))
         }
         if held.members.len() > SPELLED_MEMBERS { out.push(" … ${held.members.len() - SPELLED_MEMBERS} more") }
         out.push("]")
     }
     out.push(" -> ")
-    out.push(table.labels.text(rule.outcome))
+    out.push(table.labels.rule_text(rule.outcome))
     if !rule.provenance.is_empty() { out.push(", from ${rule.provenance[0]}") }
     out
 }

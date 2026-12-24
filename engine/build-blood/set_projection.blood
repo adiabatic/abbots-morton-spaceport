@@ -1,0 +1,1342 @@
+// The check that the spec of the one table shipped for every combination of the stylistic sets says what the rune files say. `check-sets` runs it over two dumps, and [`check_projection`] is what a build calls.
+//
+// That table is built over a derived spec, in which each letter a settlement set changes has a copy for each state of its own sets: `qsTea` with none of them on, `qsTea@ss05` with `ss05` on, `qsTea@ss03_ss05` with both. The derived spec is settled with every set on, so what a copy's sets leave off must be absent from the copy, and a record of another letter that a set turns on must name, in its `right:`, only the copies with that set on.
+//
+// For every subset of the sets, the check keeps of each letter only the copy the subset picks, and spells it bare. The result must be the original spec as that subset sees it: what the subset leaves off dropped, and everything else as the rune files give it, field by field and in their order.
+//
+// Texts that mix two states of a letter are settled too, and records are ranked by how many letters they name, so no subset shows a breach of these rules, which are checked by themselves:
+//
+// - Every condition, group and class names all of a letter's copies or none ([`check_copy_names`]). The exception is the `right:` of a record that a set turns on, which may name exactly the copies with that set on ([`gates_of`]), and may have an `except:` of exactly the copies with it off ([`spares_copies_off`]).
+// - Every `against:` of a `resolve:` that names a letter is there once for each of its copies ([`check_against`]).
+// - Two records that can apply together rank as they do in the rune files ([`check_ranks`]).
+// - A record that a set turns on, of a letter that set does not change, has a `right:` that lists letters each of which the set changes, and a prefer among them is about how its letter exits and nothing else ([`prefer_beyond_the_exit`]). This rule reads the original spec alone, and when it fails nothing else is checked.
+//
+// It does not see how the kernel reads the derived spec, nor whether the table built over it answers every text, which `set_table.blood` checks. The renamed letters, their sets and the subsets come from the original spec. Both specs are compared as the documents of them, so a field the model gains is compared without being named here.
+namespace ams_build
+
+/// The policy lists, in the dump's names.
+priv const SET_KINDS: [str; 5] = ["refuse", "prefer", "extend", "contract", "resolve"]
+
+/// The policy lists whose records the engine ranks against each other.
+priv const RANKED_KINDS: [str; 3] = ["prefer", "extend", "contract"]
+
+/// The letter a fault of the script registry is told under.
+priv const REGISTRY_LETTER: str = "the script registry"
+
+/// What a derived spec that passes was checked over: the settlement sets, sorted, and the letters a set changes, in the spec's order.
+pub struct SetsPassed {
+    pub sets: Vec<str>,
+    pub renamed: Vec<str>,
+}
+
+pub fn SetsPassed.text(passed: SetsPassed) -> str {
+    if passed.sets.is_empty() { return "no set changes a letter, and the derived spec is the original one" }
+    let renamed: Vec<str> = []
+    for name in passed.renamed { renamed.push(ams_kernel.rune_label(name)) }
+    let count: u64 = 1u64 << passed.sets.len()
+    "all $count combinations of ${listed(passed.sets)} give back the original spec; the sets change ${listed(renamed)}"
+}
+
+/// `a`, `a and b`, `a, b and c`, and `nothing` for none.
+pub fn listed(items: [str]) -> str { listed_with(items, "and") }
+
+/// `a`, `a or b`, `a, b or c`, with `word` before the last.
+priv fn listed_with(items: [str], word: str) -> str {
+    if items.is_empty() { return "nothing" }
+    let out = ""
+    for at in 0..items.len() {
+        if at > 0 { out.push(if at + 1 == items.len() { " $word " } else { ", " }) }
+        out.push(items[at])
+    }
+    out
+}
+
+/// The name of a letter's copy for some of its sets, in name order.
+pub fn copy_name(letter: str, state: [str]) -> str { if state.is_empty() { letter.clone() } else { "$letter@${std.text.join(state.to_vec(), "_")}" } }
+
+/// `with ss05 on and ss03 off`, for the sets that are on and those that are off, and empty for neither.
+priv fn on_off_words(on: [str], off: [str]) -> str {
+    if on.is_empty() && off.is_empty() { return "" }
+    if off.is_empty() { return "with ${listed(on)} on" }
+    if on.is_empty() { return "with ${listed(off)} off" }
+    "with ${listed(on)} on and ${listed(off)} off"
+}
+
+/// One thing wrong, with the subsets of the sets it is wrong under, or none for a fault no subset decides.
+priv struct SetFault {
+    letter: str,
+    subsets: Vec<u64>,
+    /// The record, by its pointer and file, or the field.
+    place: str,
+    problem: str,
+}
+
+/// Every fault found, in the order found.
+priv struct SetFaults {
+    held: Vec<SetFault>,
+    seen: Map<str, u64>,
+}
+
+/// Adds a fault, or the subset `on` to the same fault found before.
+priv fn SetFaults.add(mut faults: SetFaults, letter: str, on: Option<u64>, place: str, problem: str) {
+    let key = "${letter.len()} ${place.len()} $letter$place$problem"
+    let at = faults.seen.get_cloned_str(key) ?? faults.held.len()
+    if at == faults.held.len() {
+        faults.seen.insert(move key, at)
+        faults.held.push(SetFault { letter: letter.clone(), subsets: [], place: place.clone(), problem: problem.clone() })
+    }
+    if on is .Some(subset) { if !faults.held[at].subsets.contains(subset) { faults.held[at].subsets.push(subset) } }
+}
+
+/// The subsets a fault shows under, in words: the sets that are on in all of them and off in all of them when those alone decide it, and otherwise the first few combinations.
+priv fn subset_words(subsets: Vec<u64>, sets: Vec<str>) -> str {
+    let on: Vec<str> = []
+    let off: Vec<str> = []
+    for bit in 0..sets.len() {
+        let held: u64 = 0
+        for subset in subsets { held += (subset >> bit) & 1 }
+        if held == subsets.len() { on.push(sets[bit].clone()) }
+        if held == 0 { off.push(sets[bit].clone()) }
+    }
+    if subsets.len() == 1u64 << (sets.len() - on.len() - off.len()) {
+        if on.is_empty() && off.is_empty() { return "whatever sets are on" }
+        return on_off_words(on, off)
+    }
+    // All of them up to five, and otherwise the first four and how many more there are.
+    let shown: u64 = if subsets.len() > 5 { 4 } else { subsets.len() }
+    let named: Vec<str> = []
+    for at in 0..shown {
+        let held = masked(sets, subsets[at])
+        named.push(if held.is_empty() { "no set" } else { std.text.join(held, "+") })
+    }
+    if subsets.len() > shown { named.push("${subsets.len() - shown} other combinations") }
+    "with ${listed(named)} on"
+}
+
+/// The message of these faults. `unconfined` says that they are records of the rune files that no derived spec can express, and not mistakes of the derivation.
+priv fn SetFaults.text(faults: SetFaults, sets: Vec<str>, unconfined: bool) -> str {
+    let count = faults.held.len()
+    let counted = if count == 1 { "1 fault" } else { "$count faults" }
+    let out = if unconfined {
+        "the rune files hold set-gated records that the table for every combination of the sets cannot express ($counted):"
+    } else {
+        "the spec derived for every combination of the sets does not say what the rune files say ($counted). The mistake is in the derivation, and each line names what it gets wrong:"
+    }
+    for fault in faults.held {
+        out.push("\n  ")
+        out.push(fault.letter)
+        if !fault.subsets.is_empty() {
+            out.push(" ")
+            out.push(subset_words(fault.subsets, sets))
+        }
+        out.push(": ")
+        out.push(fault.place)
+        out.push(" ")
+        out.push(fault.problem)
+    }
+    out
+}
+
+/// A copy of a letter that the sets call for: the letter's place in the original spec, and the sets that are on.
+@derive(Copy)
+priv struct CopyState {
+    letter: u32,
+    state: u64,
+}
+
+/// A copy that the derived spec holds.
+@derive(Copy)
+priv struct HeldCopy {
+    name: ams_kernel.Sym,
+    state: u64,
+}
+
+/// The two specs as documents of one pool, and which name stands for which letter in which state. A state and a subset are each a mask over `sets`, which are sorted, so masks in order are the subsets in order.
+priv struct Projection {
+    pool: ValuePool,
+    original: u32,
+    derived: u32,
+    sets: Vec<str>,
+    /// The letters of the original spec, each with its own sets and the copies of it the derived spec holds.
+    letters: Vec<ams_kernel.Sym>,
+    own: Vec<u64>,
+    held: Vec<Vec<HeldCopy>>,
+    /// The place of each letter's name in `letters`.
+    placed: Map<ams_kernel.Sym, u32>,
+    /// Every copy the sets call for by its name, whether or not the derived spec holds it.
+    copies: Map<ams_kernel.Sym, CopyState>,
+    /// By condition, the condition with its letters spelled bare, or 0 until one is asked for.
+    bared: Vec<u32>,
+    faults: SetFaults,
+}
+
+priv fn Projection.new(original: ams_kernel.Index, derived: ams_kernel.Index) -> Projection {
+    let markers = Markers.new(original)
+    let sets: Vec<str> = []
+    for own in markers.sets { for set in own { if !sets.contains(set) { sets.push(set.clone()) } } }
+    sets.sort()
+    // A subset of the sets is a mask of 64 bits.
+    assert sets.len() < 64
+    let pool = ValuePool.new()
+    let first = pool.spec(original)
+    let second = pool.spec(derived)
+    let p = Projection {
+        pool: move pool, original: first, derived: second, sets: move sets, letters: [], own: [], held: [], placed: Map.new(), copies: Map.new(), bared: [],
+        faults: SetFaults { held: [], seen: Map.new() },
+    }
+    for at in 0..markers.runes.len() {
+        let letter = p.pool.texts.intern(markers.runes[at])
+        let own: u64 = 0
+        for set in markers.sets[at] { own |= p.bit_of(set) }
+        p.placed.insert(letter, at.to_u32())
+        p.letters.push(letter)
+        p.own.push(own)
+        p.held.push([])
+    }
+    let runes = p.pool.get(second, "runes")
+    for at in 0..p.letters.len() {
+        for state in states_of(p.own[at]) {
+            let text = p.copy_text(at, state)
+            let name = p.pool.texts.intern(text)
+            p.copies.insert(name, CopyState { letter: at.to_u32(), state })
+            if p.pool.held(runes, name).is_some() { p.held[at].push(HeldCopy { name, state }) }
+        }
+    }
+    p
+}
+
+/// The mask of a set, or 0 for a text that is none of the sets.
+priv fn Projection.bit_of(p: Projection, set: str) -> u64 {
+    for bit in 0..p.sets.len() { if p.sets[bit] == set { return 1u64 << bit } }
+    0
+}
+
+/// Every subset of the sets in `own`, in mask order.
+priv fn states_of(own: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let state: u64 = 0
+    while state != own {
+        // Adds one to the bits of `own` alone: a carry passes over the others.
+        state = ((state | ~own) + 1) & own
+        out.push(state)
+    }
+    out
+}
+
+/// How many combinations the sets have.
+priv fn Projection.combinations(p: Projection) -> u64 { 1u64 << p.sets.len() }
+
+priv fn Projection.letter_text(p: Projection, letter: u64) -> str { p.pool.texts.resolve(p.letters[letter]).to_owned() }
+
+/// A letter as a reader writes it (`·Tea`).
+priv fn Projection.label(p: Projection, letter: u64) -> str { ams_kernel.rune_label(p.letter_text(letter)) }
+
+priv fn Projection.copy_text(p: Projection, letter: u64, state: u64) -> str { copy_name(p.letter_text(letter), masked(p.sets, state)) }
+
+/// The name of the copy of a letter that the subset `on` picks.
+priv fn Projection.picked(p: Projection, letter: u64, on: u64) -> Option<ams_kernel.Sym> { p.pool.texts.find(p.copy_text(letter, p.own[letter] & on)) }
+
+/// The mask of a letter's own sets by the letter's name, and none for a name that is no letter of the original spec.
+priv fn Projection.own_of(p: Projection, name: ams_kernel.Sym) -> u64 { if p.placed.get_cloned(name) is .Some(at) { p.own[at] } else { 0 } }
+
+/// Whether a set changes a letter, each by its name.
+priv fn Projection.changes(p: Projection, letter: ams_kernel.Sym, set: str) -> bool { (p.own_of(letter) & p.bit_of(set)) != 0 }
+
+/// A state of a letter in words, `with ss05 on and ss03 off`.
+priv fn Projection.state_words(p: Projection, letter: u64, state: u64) -> str { on_off_words(masked(p.sets, state), masked(p.sets, p.own[letter] & ~state)) }
+
+/// The rune of a name in one of the specs.
+priv fn Projection.rune_of(p: Projection, spec: u32, name: ams_kernel.Sym) -> u32 { p.pool.held(p.pool.get(spec, "runes"), name) ?? VALUE_NULL }
+
+/// Checks `derived` against `original`, as the top of this file says, and fails with every fault.
+pub fn check_projection(original: ams_kernel.Index, derived: ams_kernel.Index) -> SetsPassed fails { BuildError } {
+    let p = Projection.new(original, derived)
+    unconfined_records(mut p)
+    if !p.faults.held.is_empty() { fail build_failure(p.faults.text(p.sets, true)) }
+    drop_spared_copies(mut p)
+    check_copies(mut p)
+    check_copy_names(mut p)
+    check_against(mut p)
+    check_registry(mut p)
+    for on in 0..p.combinations() { check_subset(mut p, on) }
+    if p.faults.held.is_empty() { check_ranks(mut p, original, derived) }
+    if !p.faults.held.is_empty() { fail build_failure(p.faults.text(p.sets, false)) }
+    let renamed: Vec<str> = []
+    for at in 0..p.letters.len() { if p.own[at] != 0 { renamed.push(p.letter_text(at)) } }
+    SetsPassed { sets: p.sets.clone(), renamed }
+}
+
+/// [`check_projection`] for a build of the table for every combination of the sets: how many sets there are and how many letters they change.
+pub fn checked_sets(original: ams_kernel.Index, derived: ams_kernel.Index) -> (u64, u64) fails { BuildError } {
+    let passed = check_projection(original, derived)?
+    (passed.sets.len(), passed.renamed.len())
+}
+
+/// A record or unlock as a message names it: the pointer and rune file it was written at, or `fallback` when the dump gives none, and its id.
+priv fn record_place(pool: ValuePool, record: u32, fallback: str) -> str {
+    let written = pool.get(record, "provenance")
+    let out = if pool.is_list(written) && pool.len(written) == 2 { "`${pool.text(pool.item(written, 1))}` in ${pool.text(pool.item(written, 0))}" } else { "`$fallback`" }
+    let id = pool.get(record, "id")
+    if pool.symbol(id).is_some() { out.push(" (id `${pool.text(id)}`)") }
+    out
+}
+
+/// Whether two records are written at one place in one rune file.
+priv fn same_place(pool: ValuePool, a: u32, b: u32) -> bool { pool.eq(pool.get(a, "provenance"), pool.get(b, "provenance")) && pool.eq(pool.get(a, "id"), pool.get(b, "id")) }
+
+/// The records of one of a rune's policy lists.
+priv fn records_of(pool: ValuePool, rune: u32, kind: str) -> Vec<u32> { pool.items(pool.at(rune, ["policy", kind.clone()])) }
+
+/// An unlock of a rune, with its path in the rune.
+priv struct UnlockAt {
+    path: str,
+    unlock: u32,
+}
+
+priv fn unlocks_of(pool: ValuePool, rune: u32) -> Vec<UnlockAt> {
+    let out: Vec<UnlockAt> = []
+    let stances = pool.get(rune, "stances")
+    for at in 0..pool.len(stances) {
+        let unlocks = pool.at(pool.value(stances, at), ["surface", "unlocks"])
+        for number in 0..pool.len(unlocks) {
+            out.push(UnlockAt { path: "stances.${pool.texts.resolve(pool.key(stances, at))}.surface.unlocks[$number]", unlock: pool.item(unlocks, number) })
+        }
+    }
+    out
+}
+
+/// The labels of the letters in a list.
+priv fn labels_of(pool: ValuePool, names: [u32]) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names { out.push(ams_kernel.rune_label(pool.text(name))) }
+    out
+}
+
+/// Whether a set changes the letter that a value names.
+priv fn Projection.changes_named(p: Projection, name: u32, set: str) -> bool { if p.pool.symbol(name) is .Some(symbol) { p.changes(symbol, set) } else { false } }
+
+/// Reports each record of the original spec that a set turns on, on a letter that set does not change, unless its right slot confines it.
+priv fn unconfined_records(mut p: Projection) {
+    for at in 0..p.letters.len() {
+        let letter = p.letters[at]
+        let rune = p.rune_of(p.original, letter)
+        let label = p.label(at)
+        for found in unlocks_of(p.pool, rune) {
+            let gate = p.pool.at(found.unlock, ["when", "feature"])
+            if p.pool.symbol(gate).is_none() { continue }
+            let set = p.pool.text(gate)
+            if p.changes(letter, set) { continue }
+            let place = record_place(p.pool, found.unlock, found.path)
+            p.faults.add(label, .None, place, "asks for $set beside its own set, and $set does not change $label, so no copy of $label shows whether $set is on")
+        }
+        for kind in SET_KINDS {
+            let records = records_of(p.pool, rune, kind)
+            for number in 0..records.len() {
+                let gate = p.pool.at(records[number], ["when", "feature"])
+                if p.pool.symbol(gate).is_none() { continue }
+                let set = p.pool.text(gate)
+                if p.changes(letter, set) { continue }
+                let .Some(problem) = unconfined_problem(p, rune, label, records[number], kind, set) else { continue }
+                let place = record_place(p.pool, records[number], "policy.$kind[$number]")
+                p.faults.add(label, .None, place, "is turned on by $set, which does not change $label, and $problem")
+            }
+        }
+    }
+}
+
+/// What keeps a record that `set` turns on from being confined to the texts with the set on, or none where its right slot confines it.
+priv fn unconfined_problem(p: Projection, rune: u32, label: str, record: u32, kind: str, set: str) -> Option<str> {
+    let left = p.pool.items(p.pool.at(record, ["when", "left", "family"]))
+    let right = p.pool.items(p.pool.at(record, ["when", "right", "family"]))
+    let strangers: Vec<u32> = []
+    for name in right { if !p.changes_named(name, set) { strangers.push(name) } }
+    if !right.is_empty() && strangers.is_empty() {
+        if kind != "prefer" { return .None }
+        let .Some(beyond) = prefer_beyond_the_exit(p.pool, rune, record) else { return .None }
+        return .Some("a prefer is also read where the letter in `right:` is out of sight and counts as a match, so $set can turn it on only when it is about how $label exits and nothing else, and $beyond")
+    }
+    if !right.is_empty() { return .Some("its `right:` names ${listed(labels_of(p.pool, strangers))}, which $set does not change either, so there it would apply with $set off") }
+    let follows = !left.is_empty()
+    for name in left { if !p.changes_named(name, set) { follows = false } }
+    if follows { return .Some("only its `left:` names ${listed(labels_of(p.pool, left))}. A settled letter on the left does not show which sets it had, so the record would not follow $set") }
+    let classes: Vec<str> = []
+    for class in p.pool.items(p.pool.at(record, ["when", "right", "klass"])) { classes.push("`${p.pool.text(class)}`") }
+    let has = if classes.is_empty() { "lists no letters" } else { "lists no letters in a `family:`, only `class:` ${listed(classes)}" }
+    .Some("its `right:` $has, so it would apply with $set off")
+}
+
+/// Whether a mapping has a key other than `exit`.
+priv fn names_more_than_exit(pool: ValuePool, pattern: u32) -> bool {
+    if !pool.is_map(pattern) { return false }
+    for at in 0..pool.len(pattern) { if pool.texts.resolve(pool.key(pattern, at)) != "exit" { return true } }
+    false
+}
+
+/// What keeps a prefer of the letter `rune` from being about its exit alone, or none when nothing does.
+///
+/// Settlement reads a prefer with its right slot unknown in one place: when the letter before `rune` is the last one a look-ahead settles, each of that letter's candidates is favored when some cell of `rune` after it is. An unknown slot is no letter to join, so every one of those cells ends unjoined, and a prefer that asks for the exit alone favors all of them or none, which decides nothing. That needs what is asked here: a `cell:` that names an exit and no entry, a `when:` that asks nothing that differs from one candidate to the next, and a stance that stands unjoined on both sides. The rule refuses some records that would decide nothing, too: a prefer for a height with anything else it asks, a `self_exit:`, a `stance:` beside the `cell:`, and an entry in the `over:`.
+priv fn prefer_beyond_the_exit(pool: ValuePool, rune: u32, record: u32) -> Option<str> {
+    if pool.find(pool.get(record, "cell"), "exit").is_none() { return .Some("it has no `cell:` that names an exit") }
+    if names_more_than_exit(pool, pool.get(record, "cell")) { return .Some("its `cell:` names more than an exit") }
+    if names_more_than_exit(pool, pool.get(record, "over")) { return .Some("its `over:` names more than an exit") }
+    if pool.get(record, "stance") != VALUE_NULL { return .Some("it names a `stance:`") }
+    for field in ["self_entry", "self_exit"] { if pool.at(record, ["when", field.clone()]) != VALUE_NULL { return .Some("its `when:` names `$field:`") } }
+    if settled_field(pool, pool.at(record, ["when", "left"])) is .Some(field) { return .Some("its `left:` names `$field:`") }
+    if !stands_unjoined(pool, rune) { return .Some("no stance of the letter can stand unjoined whatever is beside it") }
+    .None
+}
+
+/// The first field in a left condition, or in an `except:` of it, that asks how the letter there settled and not which letter it is.
+priv fn settled_field(pool: ValuePool, condition: u32) -> Option<str> {
+    if condition == VALUE_NULL { return .None }
+    if pool.len(pool.get(condition, "stance")) > 0 { return .Some("stance") }
+    for field in ["joined_at", "stroke"] { if pool.get(condition, field) != VALUE_NULL { return .Some(field.clone()) } }
+    for excepted in pool.items(pool.get(condition, "except_")) { if settled_field(pool, excepted) is .Some(field) { return .Some(field.clone()) } }
+    .None
+}
+
+/// Whether a list of pairings has the one of neither side joined.
+priv fn has_unjoined_pair(pool: ValuePool, pairs: u32) -> bool {
+    for pair in pool.items(pairs) { if pool.is(pool.get(pair, "entry"), "none") && pool.is(pool.get(pair, "exit"), "none") { return true } }
+    false
+}
+
+/// Whether some stance of a rune has a cell with neither side joined whatever its neighbors are: it requires neither side, its pairings admit the pair, and no refuse is about the stance as a whole.
+priv fn stands_unjoined(pool: ValuePool, rune: u32) -> bool {
+    let stances = pool.get(rune, "stances")
+    for at in 0..pool.len(stances) {
+        let surface = pool.get(pool.value(stances, at), "surface")
+        if pool.len(pool.get(surface, "require")) > 0 || has_unjoined_pair(pool, pool.at(surface, ["pairings", "never"])) { continue }
+        let only = pool.at(surface, ["pairings", "only"])
+        if only != VALUE_NULL && !has_unjoined_pair(pool, only) { continue }
+        let stance = pool.key(stances, at)
+        let refused = false
+        for refuse in records_of(pool, rune, "refuse") {
+            if pool.symbol(pool.get(refuse, "stance")) == .Some(stance) && pool.get(refuse, "entry") == VALUE_NULL && pool.get(refuse, "exit") == VALUE_NULL { refused = true }
+        }
+        if !refused { return true }
+    }
+    false
+}
+
+/// The letters a list of names stands for, sorted by name and each once: a letter for any of its copies.
+priv fn Projection.bare_letters(p: Projection, names: u32) -> Vec<ams_kernel.Sym> {
+    let out: Vec<ams_kernel.Sym> = []
+    for name in p.pool.items(names) {
+        let .Some(symbol) = p.pool.symbol(name) else { continue }
+        let letter = if p.copies.get_cloned(symbol) is .Some(held) { p.letters[held.letter] } else { symbol }
+        if !out.contains(letter) { out.push(letter) }
+    }
+    sort_letters(p.pool, mut out)
+    out
+}
+
+priv fn sort_letters(pool: ValuePool, mut names: Vec<ams_kernel.Sym>) { names.sort_by() { a, b => pool.texts.resolve(a).cmp(pool.texts.resolve(b)) } }
+
+/// A list of these letters.
+priv fn Projection.list_of(mut p: Projection, names: [ams_kernel.Sym]) -> u32 {
+    let items: Vec<u32> = []
+    for name in names { items.push(p.pool.of_symbol(name)) }
+    p.pool.list(items)
+}
+
+/// The condition with its letters spelled bare.
+priv fn Projection.bare_condition(mut p: Projection, condition: u32) -> u32 {
+    if condition == VALUE_NULL { return VALUE_NULL }
+    if condition.to_u64() < p.bared.len() && p.bared[condition] != 0 { return p.bared[condition] }
+    let letters = p.bare_letters(p.pool.get(condition, "family"))
+    let family = p.list_of(letters)
+    let excepted: Vec<u32> = []
+    for one in p.pool.items(p.pool.get(condition, "except_")) { excepted.push(p.bare_condition(one)) }
+    let except_ = p.pool.list(excepted)
+    let then = p.bare_condition(p.pool.get(condition, "then"))
+    let seen = p.pool.with(condition, "family", family)
+    seen = p.pool.with(seen, "except_", except_)
+    seen = p.pool.with(seen, "then", then)
+    while p.bared.len() <= condition.to_u64() { p.bared.push(0) }
+    p.bared[condition] = seen
+    seen
+}
+
+/// The letter that a record's `against:` names, where it names a copy.
+priv fn Projection.against(p: Projection, record: u32) -> Option<CopyState> {
+    let against = p.pool.get(record, "against")
+    if p.pool.len(against) == 0 { return .None }
+    let .Some(target) = p.pool.symbol(p.pool.item(against, 0)) else { return .None }
+    p.copies.get_cloned(target)
+}
+
+/// A record with the letter that its `against:` names spelled bare.
+priv fn Projection.with_bare_against(mut p: Projection, record: u32, letter: u32) -> u32 {
+    let name = p.pool.of_symbol(p.letters[letter])
+    let against = p.pool.with_first(p.pool.get(record, "against"), name)
+    p.pool.with(record, "against", against)
+}
+
+/// The record with every letter in it spelled bare and no `feature:`, by which a derived record is known for the rune file's.
+priv fn Projection.bare_record(mut p: Projection, record: u32) -> u32 {
+    let when = p.pool.get(record, "when")
+    let left = p.bare_condition(p.pool.get(when, "left"))
+    let right = p.bare_condition(p.pool.get(when, "right"))
+    when = p.pool.with(when, "feature", VALUE_NULL)
+    when = p.pool.with(when, "left", left)
+    when = p.pool.with(when, "right", right)
+    let seen = p.pool.with(record, "when", when)
+    if p.against(record) is .Some(held) { seen = p.with_bare_against(seen, held.letter) }
+    seen
+}
+
+/// Whether a condition asks for anything in a field other than `beside`.
+priv fn constrains(pool: ValuePool, condition: u32, beside: str) -> bool {
+    for at in 0..pool.len(condition) {
+        let asked = pool.value(condition, at)
+        if pool.texts.resolve(pool.key(condition, at)) == beside || asked == VALUE_NULL || (pool.is_list(asked) && pool.len(asked) == 0) { continue }
+        return true
+    }
+    false
+}
+
+/// Whether an `except:` names, of each letter it names, exactly the copies with `set` off, and asks for nothing else.
+///
+/// On a copy with the set on, no text someone can type has one of those to the right, so the `except:` takes nothing from a record there.
+priv fn spares_copies_off(p: Projection, excepted: u32, set: u64) -> bool {
+    let family = p.pool.get(excepted, "family")
+    if p.pool.len(family) == 0 || constrains(p.pool, excepted, "family") { return false }
+    let names: Vec<ams_kernel.Sym> = []
+    for name in p.pool.items(family) { if p.pool.symbol(name) is .Some(symbol) { names.push(symbol) } }
+    for letter in p.bare_letters(family) {
+        if (p.own_of(letter) & set) == 0 { return false }
+        let at = p.placed.get_cloned(letter) ?? 0
+        for copy in p.held[at] { if names.contains(copy.name) == ((copy.state & set) != 0) { return false } }
+    }
+    true
+}
+
+/// Takes out of the derived document each `except:` that only keeps a copy's own record from the copies its set is off on.
+priv fn drop_spared_copies(mut p: Projection) {
+    let runes = p.pool.get(p.derived, "runes")
+    for at in 0..p.letters.len() {
+        for number in 0..p.held[at].len() {
+            let copy = p.held[at][number]
+            let rune = p.pool.held(runes, copy.name) ?? VALUE_NULL
+            let policy = p.pool.get(rune, "policy")
+            for kind in RANKED_KINDS {
+                let records = p.pool.items(p.pool.get(policy, kind))
+                for place in 0..records.len() {
+                    let kept = without_spared(mut p, records[place], copy.state)
+                    records[place] = kept
+                }
+                let list = p.pool.list(records)
+                policy = p.pool.with(policy, kind, list)
+            }
+            rune = p.pool.with(rune, "policy", policy)
+            runes = p.pool.with_held(runes, copy.name, rune)
+        }
+    }
+    p.derived = p.pool.with(p.derived, "runes", runes)
+}
+
+/// The record of a copy in `state` without the exceptions of its `right:` that spare the copies its set is off on, where the `right:` still asks for something.
+priv fn without_spared(mut p: Projection, record: u32, state: u64) -> u32 {
+    let when = p.pool.get(record, "when")
+    let gate = p.pool.get(when, "feature")
+    let right = p.pool.get(when, "right")
+    if p.pool.symbol(gate).is_none() || right == VALUE_NULL { return record }
+    let set = p.bit_of(p.pool.text(gate))
+    if (state & set) == 0 { return record }
+    let kept: Vec<u32> = []
+    for one in p.pool.items(p.pool.get(right, "except_")) { if !spares_copies_off(p, one, set) { kept.push(one) } }
+    let list = p.pool.list(kept)
+    let narrowed = p.pool.with(right, "except_", list)
+    if !constrains(p.pool, narrowed, "") { return record }
+    let seen = p.pool.with(when, "right", narrowed)
+    p.pool.with(record, "when", seen)
+}
+
+/// Adds the names of a mapping's entries to those of the code point each entry has.
+priv fn own_codepoints(pool: ValuePool, table: u32, mut owners: Map<i64, Vec<ams_kernel.Sym>>) {
+    for at in 0..pool.len(table) {
+        let .Some(codepoint) = pool.int(pool.get(pool.value(table, at), "codepoint")) else { continue }
+        let name = pool.key(table, at)
+        let names: Vec<ams_kernel.Sym> = owners.get_cloned(codepoint) ?? []
+        if !names.contains(name) { names.push(name) }
+        owners.insert(codepoint, move names)
+    }
+}
+
+/// Checks that the derived spec holds exactly the copies the sets call for, each under its own name and with a code point no other letter has, and that the registry lists each copy as a family like its letter.
+priv fn check_copies(mut p: Projection) {
+    let runes = p.pool.get(p.derived, "runes")
+    for at in 0..p.letters.len() {
+        for state in states_of(p.own[at]) {
+            if p.pool.find(runes, p.copy_text(at, state)).is_some() { continue }
+            let words = p.state_words(at, state)
+            p.faults.add(p.label(at), .None, if words.is_empty() { "the copy" } else { "the copy $words" }, "is missing, so no text with those sets can be spelled")
+        }
+    }
+    let families = p.pool.at(p.derived, ["registry", "families"])
+    let owners: Map<i64, Vec<ams_kernel.Sym>> = Map.new()
+    own_codepoints(p.pool, runes, mut owners)
+    own_codepoints(p.pool, families, mut owners)
+    own_codepoints(p.pool, p.pool.at(p.derived, ["registry", "boundary_tokens"]), mut owners)
+    for at in 0..p.pool.len(runes) {
+        let name = p.pool.key(runes, at)
+        let rune = p.pool.value(runes, at)
+        if p.copies.get_cloned(name) is .Some(held) {
+            check_copy(mut p, name, rune, held, families, owners)
+        } else {
+            let text = p.pool.texts.resolve(name).to_owned()
+            check_extra_copy(mut p, text)
+        }
+    }
+}
+
+/// Reports a rune of the derived spec that is no copy the sets call for.
+priv fn check_extra_copy(mut p: Projection, name: str) {
+    let split = name.find("@") catch { std.NotFound {} => name.len() }
+    let letter = name[..split].clone()
+    let sets: Vec<str> = []
+    if split < name.len() { for set in name[split + 1..].clone().split("_") { if !set.is_empty() { sets.push(set.clone()) } } }
+    let label = ams_kernel.rune_label(letter)
+    let known: Option<u32> = .None
+    if p.pool.texts.find(letter) is .Some(symbol) { known = p.placed.get_cloned(symbol) }
+    let .Some(at) = known else {
+        p.faults.add(label, .None, "it", "is a letter the rune files do not have")
+        return
+    }
+    let own = p.own[at]
+    let all_own = true
+    for set in sets { if (own & p.bit_of(set)) == 0 { all_own = false } }
+    let problem = if all_own {
+        "is a second copy for that state, or is not named by its sets in order"
+    } else if own == 0 {
+        "is extra: no set changes $label"
+    } else {
+        "is extra: $label changes by ${listed(masked(p.sets, own))} alone"
+    }
+    p.faults.add(label, .None, if sets.is_empty() { "the copy" } else { "the copy ${on_off_words(sets, [])}" }, problem)
+}
+
+/// Checks the name, the code point and the family of a copy the sets call for.
+priv fn check_copy(mut p: Projection, name: ams_kernel.Sym, rune: u32, held: CopyState, families: u32, owners: Map<i64, Vec<ams_kernel.Sym>>) {
+    let letter = held.letter.to_u64()
+    let words = p.state_words(letter, held.state)
+    let label = p.label(letter)
+    let source = p.rune_of(p.original, p.letters[letter])
+    if p.pool.symbol(p.pool.get(rune, "name")) != .Some(name) { p.faults.add(label, .None, copy_field("name", words), "is not the name the derived spec lists it under") }
+    let given = p.pool.get(rune, "codepoint")
+    let wanted = p.pool.get(source, "codepoint")
+    if held.state == 0 || wanted == VALUE_NULL {
+        if !p.pool.eq(given, wanted) { p.faults.add(label, .None, copy_field("code point", words), differs(p.pool, given, wanted)) }
+    } else if p.pool.int(given) is .Some(codepoint) {
+        let names: Vec<ams_kernel.Sym> = owners.get_cloned(codepoint) ?? []
+        if names.len() > 1 {
+            let digits = ""
+            digits.push_hex_u64_upper(codepoint.cast_unsigned(), 4)
+            p.faults.add(label, .None, copy_field("code point", words), "is U+$digits, which another letter has too")
+        }
+    } else {
+        p.faults.add(label, .None, copy_field("code point", words), "is missing, so no text can hold the copy")
+    }
+    if held.state == 0 { return }
+    let .Some(family) = p.pool.held(p.pool.at(p.original, ["registry", "families"]), p.letters[letter]) else { return }
+    let like = p.pool.with(family, "codepoint", given)
+    let entry = copy_field("registry entry", words)
+    let .Some(found) = p.pool.held(families, name) else {
+        p.faults.add(label, .None, entry, "is missing from the families")
+        return
+    }
+    for difference in differences(p.pool, like, found, "families") { p.faults.add(label, .None, "$entry, `${difference.path}`,", difference.problem) }
+}
+
+/// A field of a copy, whose state in words is `words`, as a message names it.
+priv fn copy_field(field: str, words: str) -> str { if words.is_empty() { "its $field" } else { "the $field of the copy $words" } }
+
+/// The sets that turn this derived record on in the rune file of its letter, and that its `right:` may be narrowed by. A set that changes the letter itself is one only for a record that is ranked, on the copies with the set on: the record has no place on the others, and a `right:` it cannot be met by would hide it there. A record that differs from every one of the rune file is taken for the one written at the same place, so that its fault is the difference alone.
+priv fn gates_of(mut p: Projection, written: [u32], held: CopyState, kind: str, record: u32) -> u64 {
+    let bare = p.bare_record(record)
+    let same: Vec<u32> = []
+    for one in written {
+        let other = p.bare_record(one)
+        if p.pool.eq(other, bare) { same.push(one) }
+    }
+    if same.is_empty() { for one in written { if same_place(p.pool, one, record) { same.push(one) } } }
+    let narrowing = ~p.own[held.letter]
+    if has_text(RANKED_KINDS, kind) { narrowing |= held.state }
+    let out: u64 = 0
+    for one in same {
+        let gate = p.pool.at(one, ["when", "feature"])
+        if p.pool.symbol(gate).is_some() { out |= p.bit_of(p.pool.text(gate)) & narrowing }
+    }
+    out
+}
+
+/// Checks that every condition, group and class of the derived spec names all of a letter's copies or none, but for the `right:` of a record a set turns on.
+priv fn check_copy_names(mut p: Projection) {
+    let runes = p.pool.get(p.derived, "runes")
+    for at in 0..p.pool.len(runes) {
+        let .Some(held) = p.copies.get_cloned(p.pool.key(runes, at)) else { continue }
+        let rune = p.pool.value(runes, at)
+        let source = p.rune_of(p.original, p.letters[held.letter])
+        let label = p.label(held.letter.to_u64())
+        for kind in SET_KINDS {
+            let written = records_of(p.pool, source, kind)
+            let records = records_of(p.pool, rune, kind)
+            for number in 0..records.len() {
+                let record = records[number]
+                let place = record_place(p.pool, record, "policy.$kind[$number]")
+                let left = p.pool.at(record, ["when", "left"])
+                check_condition(mut p, label, place, left, "when.left", 0)
+                let gates = gates_of(mut p, written, held, kind, record)
+                let right = p.pool.at(record, ["when", "right"])
+                check_condition(mut p, label, place, right, "when.right", gates)
+            }
+        }
+        for found in unlocks_of(p.pool, rune) {
+            let place = record_place(p.pool, found.unlock, found.path)
+            for side in ["left", "right"] {
+                let condition = p.pool.at(found.unlock, ["when", side.clone()])
+                check_condition(mut p, label, place, condition, "when.$side", 0)
+            }
+        }
+        let stances = p.pool.get(rune, "stances")
+        for number in 0..p.pool.len(stances) {
+            for side in ["entries", "exits"] {
+                let rows = p.pool.at(p.pool.value(stances, number), ["surface", side.clone()])
+                for row in 0..p.pool.len(rows) {
+                    let place = "`stances.${p.pool.texts.resolve(p.pool.key(stances, number))}.surface.$side.${p.pool.texts.resolve(p.pool.key(rows, row))}`"
+                    let scope = p.pool.items(p.pool.get(p.pool.value(rows, row), "scope"))
+                    for one in 0..scope.len() { check_condition(mut p, label, place, scope[one], "scope[$one]", 0) }
+                }
+            }
+        }
+        let groups = p.pool.at(rune, ["policy", "groups"])
+        for number in 0..p.pool.len(groups) {
+            let place = "`policy.groups.${p.pool.texts.resolve(p.pool.key(groups, number))}`"
+            let members = p.pool.value(groups, number)
+            check_list(mut p, label, place, members, "", 0)
+        }
+    }
+    let classes = p.pool.at(p.derived, ["registry", "predicate_classes"])
+    for number in 0..p.pool.len(classes) {
+        let place = "`predicate_classes.${p.pool.texts.resolve(p.pool.key(classes, number))}`"
+        let members = p.pool.value(classes, number)
+        check_list(mut p, REGISTRY_LETTER, place, members, "", 0)
+    }
+}
+
+/// Checks a condition at `path` and the conditions in it. `gates` are the sets its own `family:` may be narrowed by; its `except:` and `then:` conditions never are.
+priv fn check_condition(mut p: Projection, label: str, place: str, condition: u32, path: str, gates: u64) {
+    if condition == VALUE_NULL { return }
+    let family = p.pool.get(condition, "family")
+    check_list(mut p, label, place, family, " in `$path.family`", gates)
+    let excepted = p.pool.items(p.pool.get(condition, "except_"))
+    for at in 0..excepted.len() { check_condition(mut p, label, place, excepted[at], "$path.except[$at]", 0) }
+    let then = p.pool.get(condition, "then")
+    check_condition(mut p, label, place, then, "$path.then", 0)
+}
+
+/// Whether the names hold exactly the copies of a letter with a set of `mask` on, or with no mask given, every copy.
+priv fn names_exactly(held: [HeldCopy], names: Vec<ams_kernel.Sym>, set: Option<u64>) -> bool {
+    for copy in held {
+        let wanted = if set is .Some(mask) { (copy.state & mask) != 0 } else { true }
+        if names.contains(copy.name) != wanted { return false }
+    }
+    true
+}
+
+/// Checks one list of letters.
+priv fn check_list(mut p: Projection, label: str, place: str, list: u32, field: str, gates: u64) {
+    let named: Vec<(ams_kernel.Sym, ams_kernel.Sym)> = []
+    let letters: Vec<ams_kernel.Sym> = []
+    for name in p.pool.items(list) {
+        let .Some(symbol) = p.pool.symbol(name) else { continue }
+        let .Some(held) = p.copies.get_cloned(symbol) else { continue }
+        let letter = p.letters[held.letter]
+        named.push((letter, symbol))
+        if !letters.contains(letter) { letters.push(letter) }
+    }
+    sort_letters(p.pool, mut letters)
+    for letter in letters {
+        let at = p.placed.get_cloned(letter) ?? 0
+        let names: Vec<ams_kernel.Sym> = []
+        for one in named { if one.0 == letter { names.push(one.1) } }
+        let whole = names_exactly(p.held[at], names, .None)
+        for bit in 0..p.sets.len() { if ((gates >> bit) & 1) == 1 && names_exactly(p.held[at], names, .Some(1u64 << bit)) { whole = true } }
+        if whole { continue }
+        let states: Vec<str> = []
+        for copy in p.held[at] { if names.contains(copy.name) { states.push(p.state_words(at.to_u64(), copy.state)) } }
+        let neighbor = p.label(at.to_u64())
+        let wanted = if gates == 0 { "every copy of $neighbor or none" } else { "exactly the copies of $neighbor with ${listed_with(masked(p.sets, gates), "or")} on" }
+        p.faults.add(label, .None, place, "names $neighbor$field only ${std.text.join(states, ", or ")}, and must name $wanted")
+    }
+}
+
+/// The `resolve:` records of one rune that are alike but for the copy of a letter that they name in `against:`.
+priv struct AgainstGroup {
+    /// The record with the letter spelled bare, as JSON, whose order the groups are told in.
+    alike: str,
+    place: str,
+    letter: u32,
+    targets: Vec<ams_kernel.Sym>,
+}
+
+/// Checks that each `resolve:` whose `against:` names a letter is there once for every copy of that letter.
+priv fn check_against(mut p: Projection) {
+    let runes = p.pool.get(p.derived, "runes")
+    for at in 0..p.pool.len(runes) {
+        let .Some(owner) = p.copies.get_cloned(p.pool.key(runes, at)) else { continue }
+        let records = records_of(p.pool, p.pool.value(runes, at), "resolve")
+        let groups: Vec<AgainstGroup> = []
+        for number in 0..records.len() {
+            let .Some(held) = p.against(records[number]) else { continue }
+            let .Some(target) = p.pool.symbol(p.pool.item(p.pool.get(records[number], "against"), 0)) else { continue }
+            let alike = ""
+            let bare = p.with_bare_against(records[number], held.letter)
+            p.pool.push_json(bare, mut alike)
+            let slot = groups.len()
+            for one in 0..groups.len() { if groups[one].alike == alike { slot = one } }
+            if slot == groups.len() { groups.push(AgainstGroup { alike, place: record_place(p.pool, records[number], "policy.resolve[$number]"), letter: held.letter, targets: [] }) }
+            groups[slot].targets.push(target)
+        }
+        groups.sort_by() { a, b => a.alike.cmp(b.alike) }
+        for group in groups {
+            let named: u64 = 0
+            for copy in p.held[group.letter] { if group.targets.contains(copy.name) { named += 1 } }
+            let whole = p.held[group.letter].len()
+            if named == whole { continue }
+            p.faults.add(p.label(owner.letter.to_u64()), .None, group.place, "has an `against:` that names $named of the $whole copies of ${p.label(group.letter.to_u64())}. It must name every copy, because the kernel also settles texts in which two letters stand side by side in different states.")
+        }
+    }
+}
+
+/// A mapping of names to lists of letters with each letter spelled bare.
+priv fn Projection.bare_lists(mut p: Projection, table: u32) -> u32 {
+    let entries: Vec<(ams_kernel.Sym, u32)> = []
+    for at in 0..p.pool.len(table) {
+        let letters = p.bare_letters(p.pool.value(table, at))
+        let list = p.list_of(letters)
+        entries.push((p.pool.key(table, at), list))
+    }
+    p.pool.map(entries)
+}
+
+priv fn Projection.bare_registry(mut p: Projection, spec: u32) -> u32 {
+    let registry = p.pool.get(spec, "registry")
+    let classes = p.bare_lists(p.pool.get(registry, "predicate_classes"))
+    p.pool.with(registry, "predicate_classes", classes)
+}
+
+/// Checks the registry, which no subset changes: a class has a letter for any of its copies, and the copies' own families are [`check_copies`]'s.
+priv fn check_registry(mut p: Projection) {
+    let wanted = p.bare_registry(p.original)
+    let found = p.bare_registry(p.derived)
+    let families = p.pool.get(found, "families")
+    let bare: Vec<(ams_kernel.Sym, u32)> = []
+    for at in 0..p.pool.len(families) {
+        let name = p.pool.key(families, at)
+        if p.copies.get_cloned(name) is .Some(held) { if held.state != 0 { continue } }
+        bare.push((name, p.pool.value(families, at)))
+    }
+    let kept = p.pool.map(bare)
+    found = p.pool.with(found, "families", kept)
+    for difference in differences(p.pool, wanted, found, "") { p.faults.add(REGISTRY_LETTER, .None, "`${difference.path}`", difference.problem) }
+}
+
+/// One of the two specs as one subset of the sets sees it.
+@derive(Copy)
+priv struct SeenBy {
+    on: u64,
+    derived: bool,
+}
+
+/// One of a rune's lists of records or unlocks as a subset sees it.
+priv struct SeenList {
+    path: str,
+    records: Vec<u32>,
+}
+
+/// A rune as a subset sees it: its records and unlocks list by list, and the rest of it.
+priv struct SeenRune {
+    lists: Vec<SeenList>,
+    rest: u32,
+}
+
+/// The `when:` of a record or unlock of `letter`, or none when it does not hold under the subset. In the original spec that is when its set is off. A set that does not change the letter leaves the `when:` it turns on, since the derived spec says it in `right:`, except in a prefer (`keeps_gate`), which is ranked by what its conditions name. In the derived spec, whose sets are all on, it is when its right slot names no letter's copy the subset picks. Everywhere else a letter counts for any of its copies, which [`check_copy_names`] holds to be all of them.
+priv fn Projection.seen_when(mut p: Projection, by: SeenBy, when: u32, letter: u64, keeps_gate: bool) -> Option<u32> {
+    let left = p.bare_condition(p.pool.get(when, "left"))
+    let right = p.bare_condition(p.pool.get(when, "right"))
+    let seen = when
+    if by.derived {
+        let family = p.pool.at(when, ["right", "family"])
+        if p.pool.is_list(family) {
+            let picked: Vec<ams_kernel.Sym> = []
+            for name in p.pool.items(family) {
+                let .Some(symbol) = p.pool.symbol(name) else { continue }
+                let bare = symbol
+                if p.copies.get_cloned(symbol) is .Some(held) {
+                    if held.state != (p.own[held.letter] & by.on) { continue }
+                    bare = p.letters[held.letter]
+                }
+                if !picked.contains(bare) { picked.push(bare) }
+            }
+            if picked.is_empty() && p.pool.len(family) > 0 { return .None }
+            sort_letters(p.pool, mut picked)
+            let list = p.list_of(picked)
+            right = p.pool.with(right, "family", list)
+        }
+    } else {
+        let gate = p.pool.get(when, "feature")
+        if p.pool.symbol(gate).is_some() {
+            let set = p.bit_of(p.pool.text(gate))
+            if (by.on & set) == 0 { return .None }
+            if !keeps_gate && (p.own[letter] & set) == 0 { seen = p.pool.with(seen, "feature", VALUE_NULL) }
+        }
+    }
+    seen = p.pool.with(seen, "left", left)
+    .Some(p.pool.with(seen, "right", right))
+}
+
+priv fn Projection.seen_record(mut p: Projection, by: SeenBy, record: u32, letter: u64) -> Option<u32> {
+    let keeps_gate = p.pool.is(p.pool.get(record, "kind"), "prefer")
+    let .Some(when) = p.seen_when(by, p.pool.get(record, "when"), letter, keeps_gate) else { return .None }
+    let seen = p.pool.with(record, "when", when)
+    if by.derived {
+        if p.against(record) is .Some(held) {
+            if held.state != (p.own[held.letter] & by.on) { return .None }
+            seen = p.with_bare_against(seen, held.letter)
+        }
+    }
+    .Some(seen)
+}
+
+priv fn Projection.seen_unlock(mut p: Projection, by: SeenBy, unlock: u32, letter: u64) -> Option<u32> {
+    if !by.derived && (by.on & p.bit_of(p.pool.text(p.pool.get(unlock, "feature")))) == 0 { return .None }
+    let when = p.pool.get(unlock, "when")
+    if when == VALUE_NULL { return .Some(unlock) }
+    let .Some(seen) = p.seen_when(by, when, letter, false) else { return .None }
+    .Some(p.pool.with(unlock, "when", seen))
+}
+
+/// The rune of `letter`, without its name and code point, which [`check_copies`] checks.
+priv fn Projection.seen_rune(mut p: Projection, by: SeenBy, rune: u32, letter: u64) -> SeenRune {
+    let out = SeenRune { lists: [], rest: VALUE_NULL }
+    let policy = p.pool.get(rune, "policy")
+    for kind in SET_KINDS {
+        let records: Vec<u32> = []
+        for record in records_of(p.pool, rune, kind) { if p.seen_record(by, record, letter) is .Some(seen) { records.push(seen) } }
+        out.lists.push(SeenList { path: "policy.$kind", records })
+        policy = p.pool.with(policy, kind, VALUE_NULL)
+    }
+    let groups = p.bare_lists(p.pool.get(policy, "groups"))
+    policy = p.pool.with(policy, "groups", groups)
+    let stances = p.pool.get(rune, "stances")
+    let bodies: Vec<(ams_kernel.Sym, u32)> = []
+    for at in 0..p.pool.len(stances) {
+        let stance = p.pool.key(stances, at)
+        let body = p.pool.value(stances, at)
+        let surface = p.pool.get(body, "surface")
+        let granted: Vec<u32> = []
+        for unlock in p.pool.items(p.pool.get(surface, "unlocks")) { if p.seen_unlock(by, unlock, letter) is .Some(seen) { granted.push(seen) } }
+        out.lists.push(SeenList { path: "stances.${p.pool.texts.resolve(stance)}.surface.unlocks", records: granted })
+        surface = p.pool.with(surface, "unlocks", VALUE_NULL)
+        for side in ["entries", "exits"] {
+            let rows = p.pool.get(surface, side)
+            let seen: Vec<(ams_kernel.Sym, u32)> = []
+            for number in 0..p.pool.len(rows) {
+                let row = p.pool.value(rows, number)
+                let scope: Vec<u32> = []
+                for condition in p.pool.items(p.pool.get(row, "scope")) { scope.push(p.bare_condition(condition)) }
+                let list = p.pool.list(scope)
+                row = p.pool.with(row, "scope", list)
+                seen.push((p.pool.key(rows, number), row))
+            }
+            let table = p.pool.map(seen)
+            surface = p.pool.with(surface, side, table)
+        }
+        body = p.pool.with(body, "surface", surface)
+        bodies.push((stance, body))
+    }
+    let table = p.pool.map(bodies)
+    let rest = p.pool.with(rune, "name", VALUE_NULL)
+    rest = p.pool.with(rest, "codepoint", VALUE_NULL)
+    rest = p.pool.with(rest, "policy", policy)
+    out.rest = p.pool.with(rest, "stances", table)
+    out
+}
+
+/// Compares the two specs as the subset `on` sees them. A subset one of whose copies is missing is left out, since the missing copy is a fault already and every condition that names its letter would follow it.
+priv fn check_subset(mut p: Projection, on: u64) {
+    let runes = p.pool.get(p.derived, "runes")
+    let picked: Vec<ams_kernel.Sym> = []
+    for at in 0..p.letters.len() {
+        let .Some(name) = p.picked(at, on) else { return }
+        if p.pool.held(runes, name).is_none() { return }
+        picked.push(name)
+    }
+    let order: Vec<ams_kernel.Sym> = []
+    for at in 0..p.pool.len(runes) {
+        let name = p.pool.key(runes, at)
+        if p.copies.get_cloned(name) is .Some(held) { if picked[held.letter] == name { order.push(p.letters[held.letter]) } }
+    }
+    if order != p.letters { p.faults.add("the alphabet", .Some(on), "the order of the letters", "is not the rune files', and it decides whose `groups:` a class name reads") }
+    for at in 0..p.letters.len() {
+        let source = p.rune_of(p.original, p.letters[at])
+        let label = p.label(at)
+        let want = p.seen_rune(SeenBy { on, derived: false }, source, at)
+        let got = p.seen_rune(SeenBy { on, derived: true }, p.pool.held(runes, picked[at]) ?? VALUE_NULL, at)
+        for list in want.lists {
+            // A stance only one side has shows in the rest of the rune.
+            for given in got.lists { if given.path == list.path { compare_lists(mut p, label, on, source, list.path, list.records, given.records) } }
+        }
+        for difference in differences(p.pool, want.rest, got.rest, "") { p.faults.add(label, .Some(on), "`${difference.path}`", difference.problem) }
+    }
+}
+
+/// Which of two records outranks the other. The engine takes two records that say the same and two that do not nest alike, as a conflict unless they ask for the same thing, so they are one answer here.
+@derive(Copy, Eq)
+priv enum SetRank { First, Second, Neither }
+
+/// A record that applies under a subset, as the original spec has it and as the derived one does.
+@derive(Copy)
+priv struct Applying {
+    letter: u32,
+    /// The original spec's record.
+    written: u32,
+    /// The places of the two records' match sets.
+    wanted: u32,
+    found: u32,
+}
+
+/// What the specificity order takes the `when:` of each ranked record of a spec for, or none for one it cannot expand, which no text settles with.
+priv struct MatchSets {
+    /// By rune and ranked kind, the place of the list's first record.
+    starts: Vec<u32>,
+    held: Vec<Option<ams_kernel.MatchSet>>,
+}
+
+/// Reads every record's condition. The numbers fit 32 bits, since a spec has at most `MAX_RUNES` letters and each record is a value of its own in a pool whose ids are of 32 bits.
+priv fn MatchSets.new(index: ams_kernel.Index) -> MatchSets {
+    let out = MatchSets { starts: [], held: [] }
+    let kinds: [ams_kernel.RecordKind; 3] = [.Prefer, .Extend, .Contract]
+    for at in 0..index.spec.root.runes.len() {
+        for kind in kinds {
+            out.starts.push(out.held.len().to_u32())
+            for record in index.spec.root.runes[at].1.policy.list(kind) {
+                let expanded: Option<ams_kernel.MatchSet> = try { .Some(ams_kernel.match_set(index, record.when, at.to_u32())?) } catch { ams_kernel.SettleError { .. } => .None }
+                out.held.push(move expanded)
+            }
+        }
+    }
+    out
+}
+
+/// The check that any two records of the derived spec that can apply together rank as the two of the rune files do.
+///
+/// The comparison of the records field by field does not show it, because the order counts names. A record whose `right:` names the copies of ·It with ss04 on is narrower than one that asks for the same ·It by every copy, and where the first outranks nothing in the rune files, or is outranked, it applies first in the derived spec.
+///
+/// The engine ranks an extend against an extend and a contract against a contract of one letter, for one side at one height, and a prefer against a prefer of its mode, its own letter's or the letter's beside it. A refuse and a resolve are never ranked.
+priv fn check_ranks(mut p: Projection, original: ams_kernel.Index, derived: ams_kernel.Index) {
+    let wanted = MatchSets.new(original)
+    let found = MatchSets.new(derived)
+    for on in 0..p.combinations() {
+        for kind in 1u64..3 {
+            for at in 0..p.letters.len() {
+                let records = applying(mut p, derived, wanted, found, at, kind, on)
+                for first in 0..records.len() {
+                    for second in first + 1..records.len() {
+                        if one_side(p.pool, records[first].written, records[second].written) { compare_ranks(mut p, wanted, found, records[first], records[second], on) }
+                    }
+                }
+            }
+        }
+        let prefers: Vec<Applying> = []
+        for at in 0..p.letters.len() { for record in applying(mut p, derived, wanted, found, at, 0, on) { prefers.push(record) } }
+        for first in 0..prefers.len() {
+            for second in first + 1..prefers.len() {
+                let ours = prefers[first]
+                let theirs = prefers[second]
+                if is_absolute(p.pool, ours) != is_absolute(p.pool, theirs) { continue }
+                if ours.letter != theirs.letter && !stand_together(p, original, wanted, ours, theirs) { continue }
+                compare_ranks(mut p, wanted, found, ours, theirs, on)
+            }
+        }
+    }
+}
+
+/// The records of a letter in the ranked kind numbered `kind` that apply under the subset. The comparison field by field has found the two lists alike.
+priv fn applying(mut p: Projection, derived: ams_kernel.Index, wanted: MatchSets, found: MatchSets, letter: u64, kind: u64, on: u64) -> Vec<Applying> {
+    let out: Vec<Applying> = []
+    let .Some(name) = p.picked(letter, on) else { return out }
+    let .Some(symbol) = derived.sym_of(p.pool.texts.resolve(name)) else { return out }
+    let place = (derived.names.code(symbol) - ams_kernel.LETTER_BASE - 1).to_u64()
+    let ours = records_of(p.pool, p.rune_of(p.original, p.letters[letter]), RANKED_KINDS[kind])
+    for at in 0..ours.len() {
+        if p.seen_record(SeenBy { on, derived: false }, ours[at], letter).is_none() { continue }
+        out.push(Applying { letter: letter.to_u32(), written: ours[at], wanted: wanted.starts[letter * 3 + kind] + at.to_u32(), found: 0 })
+    }
+    let theirs = records_of(p.pool, p.rune_of(p.derived, name), RANKED_KINDS[kind])
+    let filled: u64 = 0
+    for at in 0..theirs.len() {
+        if filled == out.len() || p.seen_record(SeenBy { on, derived: true }, theirs[at], letter).is_none() { continue }
+        out[filled].found = found.starts[place * 3 + kind] + at.to_u32()
+        filled += 1
+    }
+    out.truncate(filled)
+    out
+}
+
+priv fn is_absolute(pool: ValuePool, record: Applying) -> bool { pool.is(pool.get(record.written, "mode"), "absolute") }
+
+/// Whether two extend or two contract records can adjust one side of one cell.
+priv fn one_side(pool: ValuePool, first: u32, second: u32) -> bool {
+    if !pool.eq(pool.get(first, "entry"), pool.get(second, "entry")) || !pool.eq(pool.get(first, "exit"), pool.get(second, "exit")) { return false }
+    let ours = pool.get(first, "stance")
+    let theirs = pool.get(second, "stance")
+    ours == VALUE_NULL || theirs == VALUE_NULL || pool.eq(ours, theirs)
+}
+
+/// Whether two letters' records can apply at one place: the letters stand side by side, one way or the other, and each record admits the other's letter there.
+priv fn stand_together(p: Projection, original: ams_kernel.Index, sets: MatchSets, first: Applying, second: Applying) -> bool {
+    (admits(p, original, sets, first, true, second) && admits(p, original, sets, second, false, first)) || (admits(p, original, sets, second, true, first) && admits(p, original, sets, first, false, second))
+}
+
+/// Whether a record's match set holds some window with the letter of `theirs` next to its own on one side.
+priv fn admits(p: Projection, original: ams_kernel.Index, sets: MatchSets, ours: Applying, right: bool, theirs: Applying) -> bool {
+    let .Some(letter) = original.sym_of(p.pool.texts.resolve(p.letters[theirs.letter])) else { return false }
+    if sets.held[ours.wanted] is .Some(matched) { matched.admits_beside(right, letter) } else { false }
+}
+
+/// How two records of one spec rank, or none where one of them cannot be expanded.
+priv fn rank_of(sets: MatchSets, first: u32, second: u32) -> Option<SetRank> {
+    if sets.held[first] is .Some(ours) {
+        if sets.held[second] is .Some(theirs) {
+            let rank: SetRank = match ams_kernel.compare_match_sets(ours, theirs) {
+                .AOutranks => .First,
+                .BOutranks => .Second,
+                .Equal | .Incomparable => .Neither,
+            }
+            return .Some(rank)
+        }
+    }
+    .None
+}
+
+/// Reports two records that rank otherwise in the derived spec than in the original.
+priv fn compare_ranks(mut p: Projection, wanted: MatchSets, found: MatchSets, first: Applying, second: Applying, on: u64) {
+    let .Some(right) = rank_of(wanted, first.wanted, second.wanted) else { return }
+    let .Some(given) = rank_of(found, first.found, second.found) else { return }
+    if right == given { return }
+    let other = record_place(p.pool, second.written, "a record without a place")
+    if first.letter != second.letter { other.push(" of ${p.label(second.letter.to_u64())}") }
+    let told = match given {
+        .First => "outranks",
+        .Second => "is outranked by",
+        .Neither => "neither outranks nor is outranked by",
+    }
+    let should = match right {
+        .First => "it outranks that one",
+        .Second => "that one outranks it",
+        .Neither => "neither outranks the other",
+    }
+    p.faults.add(p.label(first.letter.to_u64()), .Some(on), record_place(p.pool, first.written, "a record without a place"), "$told $other, and by the rune files $should")
+}
+
+/// The first of the records of `list` named by `places` that is equal to `record`, or else the first that is written at its place, by its number in `places`.
+priv fn partner_of(pool: ValuePool, list: [u32], places: [u64], record: u32) -> Option<u64> {
+    for at in 0..places.len() { if pool.eq(list[places[at]], record) { return .Some(at) } }
+    for at in 0..places.len() { if same_place(pool, list[places[at]], record) { return .Some(at) } }
+    .None
+}
+
+/// Reports how the derived list `found` departs from `wanted`. The longest run of equal records in one order is set aside first, so one record too many or too few is reported as itself and not as a change to every record after it.
+priv fn compare_lists(mut p: Projection, label: str, on: u64, source: u32, path: str, wanted: Vec<u32>, found: Vec<u32>) {
+    let rows = wanted.len()
+    let columns = found.len()
+    let alike = rows == columns
+    if alike { for at in 0..rows { if !p.pool.eq(wanted[at], found[at]) { alike = false } } }
+    if alike { return }
+    let wide = columns + 1
+    let common: Vec<u32> = Vec.filled((rows + 1) * wide, 0)
+    for back in 0..rows {
+        let row = rows - 1 - back
+        for behind in 0..columns {
+            let column = columns - 1 - behind
+            common[row * wide + column] = if p.pool.eq(wanted[row], found[column]) { common[(row + 1) * wide + column + 1] + 1 } else { std.num.max(common[(row + 1) * wide + column], common[row * wide + column + 1]) }
+        }
+    }
+    let absent: Vec<u64> = []
+    let extra: Vec<u64> = []
+    let row: u64 = 0
+    let column: u64 = 0
+    while row < rows || column < columns {
+        if row < rows && column < columns && p.pool.eq(wanted[row], found[column]) {
+            row += 1
+            column += 1
+        } else if column == columns || (row < rows && common[(row + 1) * wide + column] >= common[row * wide + column + 1]) {
+            absent.push(row)
+            row += 1
+        } else {
+            extra.push(column)
+            column += 1
+        }
+    }
+    for number in absent {
+        let record = wanted[number]
+        let place = record_place(p.pool, record, "$path[$number]")
+        let .Some(partner) = partner_of(p.pool, found, extra, record) else {
+            p.faults.add(label, .Some(on), place, "does not apply, and by the rune file it does")
+            continue
+        }
+        let given = found[extra[partner]]
+        let _ = try extra.remove(partner)
+        if p.pool.eq(given, record) {
+            p.faults.add(label, .Some(on), place, "comes in another place in its list, whose order can decide which record applies")
+            continue
+        }
+        for difference in differences(p.pool, record, given, "") { p.faults.add(label, .Some(on), place, "has `${difference.path}` wrong: it ${difference.problem}") }
+    }
+    for number in extra {
+        let record = found[number]
+        let gates: Vec<str> = []
+        let written: u64 = 0
+        for one in p.pool.items(p.pool.at(source, path.split("."))) {
+            if !same_place(p.pool, one, record) { continue }
+            written += 1
+            let gate = p.pool.get(one, "feature")
+            if p.pool.symbol(gate).is_none() { gate = p.pool.at(one, ["when", "feature"]) }
+            if p.pool.symbol(gate).is_none() { continue }
+            let set = p.pool.text(gate)
+            if !gates.contains(set) { gates.push(move set) }
+        }
+        gates.sort()
+        let problem = if !gates.is_empty() {
+            "applies, and the rune file turns it on only with ${listed_with(gates, "or")}"
+        } else if written > 0 {
+            "applies once more than the rune file has it"
+        } else {
+            "applies, and the rune file has no such record"
+        }
+        p.faults.add(label, .Some(on), record_place(p.pool, record, "$path[$number]"), problem)
+    }
+}
+
+priv fn is_letter_name(pool: ValuePool, value: u32) -> bool { pool.text(value).starts_with("qs") }
+
+/// Each item of a list of letters in words, or none for any other value.
+priv fn letter_words(pool: ValuePool, value: u32) -> Option<Vec<str>> {
+    if !pool.is_list(value) { return .None }
+    let out: Vec<str> = []
+    for item in pool.items(value) {
+        if !is_letter_name(pool, item) { return .None }
+        out.push(copy_words(pool.text(item)))
+    }
+    .Some(out)
+}
+
+/// The items of `some` that `others` lacks.
+priv fn beyond(some: [str], others: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in some { if !has_text(others, one) { out.push(one.clone()) } }
+    out
+}
+
+/// What is wrong with a value: the letters it leaves out or adds for two lists of letters, and otherwise `is X, and should be Y`.
+priv fn differs(pool: ValuePool, found: u32, wanted: u32) -> str {
+    let have = letter_words(pool, found)
+    let want = letter_words(pool, wanted)
+    if have is .Some(ours) {
+        if want is .Some(theirs) {
+            let left_out = beyond(theirs, ours)
+            let added = beyond(ours, theirs)
+            let parts: Vec<str> = []
+            if !left_out.is_empty() { parts.push("leaves out ${listed(left_out)}") }
+            if !added.is_empty() { parts.push("adds ${listed(added)}") }
+            if !parts.is_empty() { return std.text.join(parts, " and ") }
+        }
+    }
+    "is ${value_words(pool, found)}, and should be ${value_words(pool, wanted)}"
+}
+
+/// A field in which one value departs from another, by its path as the rune files spell it, with what is wrong there.
+priv struct Difference {
+    path: str,
+    problem: str,
+}
+
+/// Each field in which `found` departs from `wanted`.
+priv fn differences(pool: ValuePool, wanted: u32, found: u32, path: str) -> Vec<Difference> {
+    let out: Vec<Difference> = []
+    gather_differences(pool, wanted, found, path, mut out)
+    out
+}
+
+/// The keys of a mapping, each between backquotes.
+priv fn quoted_keys(pool: ValuePool, map: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for at in 0..pool.len(map) { out.push("`${pool.texts.resolve(pool.key(map, at))}`") }
+    out
+}
+
+priv fn has_a_map(pool: ValuePool, list: u32) -> bool {
+    for item in pool.items(list) { if pool.is_map(item) { return true } }
+    false
+}
+
+priv fn value_path_under(pool: ValuePool, path: str, key: ams_kernel.Sym) -> str {
+    let name = pool.texts.resolve(key).to_owned()
+    if name == "klass" { name = "class" }
+    if name == "except_" { name = "except" }
+    if path.is_empty() { name } else { "$path.$name" }
+}
+
+priv fn gather_differences(pool: ValuePool, wanted: u32, found: u32, path: str, mut out: Vec<Difference>) {
+    // Two mappings can be equal and list their keys in another order, which the model keeps.
+    if wanted == found || (pool.eq(wanted, found) && !pool.is_map(wanted)) { return }
+    if pool.is_map(wanted) && pool.is_map(found) {
+        let lacks = false
+        for at in 0..pool.len(wanted) {
+            let key = pool.key(wanted, at)
+            if pool.held(found, key) is .Some(given) {
+                gather_differences(pool, pool.value(wanted, at), given, value_path_under(pool, path, key), mut out)
+            } else {
+                lacks = true
+                out.push(Difference { path: value_path_under(pool, path, key), problem: "is missing" })
+            }
+        }
+        for at in 0..pool.len(found) {
+            let key = pool.key(found, at)
+            if pool.held(wanted, key).is_none() {
+                lacks = true
+                out.push(Difference { path: value_path_under(pool, path, key), problem: "is not in the rune files" })
+            }
+        }
+        let moved = false
+        if !lacks { for at in 0..pool.len(wanted) { if pool.key(wanted, at) != pool.key(found, at) { moved = true } } }
+        if moved { out.push(Difference { path: path.clone(), problem: "lists ${listed(quoted_keys(pool, found))}, and should list ${listed(quoted_keys(pool, wanted))}" }) }
+        return
+    }
+    if pool.is_list(wanted) && pool.is_list(found) && pool.len(wanted) == pool.len(found) && (has_a_map(pool, wanted) || has_a_map(pool, found)) {
+        for at in 0..pool.len(wanted) { gather_differences(pool, pool.item(wanted, at), pool.item(found, at), "$path[$at]", mut out) }
+        return
+    }
+    out.push(Difference { path: path.clone(), problem: differs(pool, found, wanted) })
+}
+
+/// A letter by its name in a spec, and a copy with the sets it has on.
+priv fn copy_words(name: str) -> str {
+    let split = name.find("@") catch { std.NotFound {} => name.len() }
+    if split == name.len() { return ams_kernel.rune_label(name) }
+    "${ams_kernel.rune_label(name[..split].clone())} with ${listed(name[split + 1..].clone().split("_"))} on"
+}
+
+/// A value as a message writes it: letters by their names, nothing for an empty or absent one, and anything else as the dump has it.
+priv fn value_words(pool: ValuePool, value: u32) -> str {
+    if value == VALUE_NULL || (pool.is_list(value) && pool.len(value) == 0) { return "nothing" }
+    if pool.symbol(value).is_some() { return if is_letter_name(pool, value) { copy_words(pool.text(value)) } else { "`${pool.text(value)}`" } }
+    if letter_words(pool, value) is .Some(words) { return listed(words) }
+    let out = "`"
+    pool.push_json(value, mut out)
+    out.push("`")
+    out
+}

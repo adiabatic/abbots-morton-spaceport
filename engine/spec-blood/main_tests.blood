@@ -17,6 +17,8 @@ priv fn ran(arguments: [str], stdin: str) -> Ran needs { std.sys.Fs } fails { st
 }
 
 priv const LOADS: str = "spec_load_test_ductus_prose_survives_loading"
+/// A case with six runes.
+priv const SEVERAL_RUNES: str = "kern_testkerningstaysoutofthekernel_test_a_kern_block_leaves_the_spec_dump_byte_for_byte"
 priv const REFUSED: str = "spec_load_test_forbidden_stance_id"
 
 /// A loading subcommand's arguments for one of the pinned cases.
@@ -25,22 +27,44 @@ priv fn case_arguments(command: str, name: str) -> Vec<str> {
     [command.clone(), "$dir/runes", "$dir/script.yaml", "../schema", "--glyphs=$dir/punctuation.yaml", "--root=$dir", "--no-omissions"]
 }
 
+/// The keys of one object of an answer, or of one of the documents in it.
+priv fn names_in(answer: str, document: str, field: str) -> Vec<str> fails { ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(answer)?
+    let at = doc.root
+    for step in [document.clone(), field.clone()] {
+        if step.is_empty() { continue }
+        for i in 0..doc.len(at) {
+            if doc.key(at, i) == step {
+                at = doc.value(at, i)
+                break
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..doc.len(at) { out.push(doc.key(at, i).to_owned()) }
+    out
+}
+
 test "every input is named, or the command line is a usage mistake" {
     provide { std.sys.Host } {
         let full = case_arguments("dump", LOADS)
-        for missing in ["--glyphs=", "--root=", "--no-omissions"] {
-            let answer = ran(full.filter { argument => !argument.starts_with(missing) }, "")?
+        for case in [("--glyphs=", "dump needs --glyphs="), ("--root=", "dump needs --root="), ("--no-omissions", "dump needs exactly one of --omissions= and --no-omissions")] {
+            let answer = ran(full.filter { argument => !argument.starts_with(case.0) }, "")?
             assert answer.status == 2
             assert answer.out.is_empty()
+            assert answer.err.starts_with("ams-spec: ${case.1}\nusage: ")
         }
         let both = full.clone()
         both.push("--omissions=x.yaml")
-        assert ran(both, "")?.status == 2
+        assert ran(both, "")?.err.starts_with("ams-spec: dump needs exactly one of --omissions= and --no-omissions\nusage: ")
+        assert ran(["dump", "a", "b"], "")?.err.starts_with("ams-spec: dump takes a runes directory, a registry and a schema directory\nusage: ")
         let unknown = full.clone()
         unknown.push("--bogus")
         assert ran(unknown, "")?.err.starts_with("ams-spec: dump does not take --bogus\n")
         assert ran(["bogus"], "")?.status == 2
-        assert ran([], "")?.status == 2
+        assert ran(["bo\"g\nus"], "")?.err.starts_with("ams-spec: unknown subcommand \"bo\\\"g\\nus\"\nusage: ")
+        let none = ran([], "")?
+        assert none.status == 2 && none.err.starts_with("ams-spec: no subcommand\nusage: ")
     }
 }
 
@@ -93,6 +117,21 @@ test "a store without rune files is refused" {
 
 test "the named runes narrow every document" {
     provide { std.sys.Host } {
+        // Where each document holds its runes, by the document's name in the answer of `load`.
+        for held in [("spec", "dump", "runes"), ("kern", "kern", "runes"), ("extras", "extras", "cosmetic")] {
+            for command in [held.1.clone(), "load"] {
+                let whole = ran(case_arguments(command, SEVERAL_RUNES), "")?
+                let narrow = case_arguments(command, SEVERAL_RUNES)
+                narrow.push("--runes=qsTea,qsNo")
+                let part = ran(narrow, "")?
+                assert whole.status == 0 && part.status == 0
+                let inside = if command == "load" { held.0 } else { "" }
+                assert names_in(whole.out, inside, held.2)?.len() == 6
+                let left = names_in(part.out, inside, held.2)?
+                left.sort()
+                assert left == ["qsNo", "qsTea"]
+            }
+        }
         let arguments = case_arguments("dump", LOADS)
         arguments.push("--runes=qsNope")
         let answer = ran(arguments, "")?
@@ -128,6 +167,19 @@ test "the readers refuse arguments and input that is not an array of texts" {
                 assert answer.status == 2
                 assert answer.out.is_empty()
             }
+        }
+    }
+}
+
+test "an escape that is half of a character is no text" {
+    provide { std.sys.Host } {
+        for command in ["read-yaml", "read-glyph-files"] {
+            for text in ["[\"\\ud800\"]", "[\"\\udc00a\"]", "[\"\\ud800\\u0041\"]"] {
+                let answer = ran([command.clone()], text)?
+                assert answer.status == 2 && answer.out.is_empty()
+                assert answer.err.starts_with("ams-spec: $command reads a JSON array of strings on its standard input\n")
+            }
+            assert ran([command.clone()], "[\"\\ud83d\\ude00\"]")?.status == 0
         }
     }
 }

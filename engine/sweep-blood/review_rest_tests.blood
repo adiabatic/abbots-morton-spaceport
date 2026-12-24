@@ -100,3 +100,56 @@ test "a difference's units show a sample of its texts" {
     // Letters and digits come before the rest.
     assert sampled([[0x21, 0x61], [0x62, 0x61]])[0] == [0x62u32, 0x61]
 }
+
+/// What the label of a set says, whose name in the new font is `name`.
+priv fn label_shown(name: str) -> str {
+    let layouts: Vec<FontLayout> = []
+    for label in ["the old name", name.clone()] { layouts.push(FontLayout { lookups: [], features: [FontFeature { tag: "ss11", lookups: [], label: label.clone() }], scripts: [], unread: [] }) }
+    let rest = Rest { book: RuleBook.new(test_ranks("a")), tables: [], names: [], substitutions: move layouts, positions: [] }
+    let shown: str = rest.label("ss11").clone()
+    shown
+}
+
+test "a label loses the quotation marks around it, whatever characters it is of" {
+    for name in ["Ab", "a", "é", "aé", "aaé", "😀x", "a😀", "Alternate"] { assert label_shown("\u{201C}$name\u{201D}") == name && label_shown(name) == name }
+    assert label_shown("\u{201C}\u{201D}") == "the old name"
+}
+
+test "a font's tables are named and found by its directory's first record of a tag" {
+    let twice = font_tables(FontFile.open(font_bytes([("AAAA", hex_bytes("0102")), ("AAAA", hex_bytes("030405")), ("post", hex_bytes("06"))]))?)?
+    assert twice.len() == 3 && twice[0].start == twice[1].start && twice[1].end - twice[1].start == 2
+    let whole = font_bytes([("cmap", hex_bytes("0102")), ("post", hex_bytes("03"))])
+    // The offset in the second record.
+    whole.put_u32_be(12 + 16 + 8, 0)
+    assert refusal_of(try font_tables(FontFile.open(whole.clone())?)) == "its post table is past its end"
+    whole.put_u32_be(12 + 16 + 8, 0x7000_0000)
+    assert refusal_of(try font_tables(FontFile.open(whole.clone())?)) == "its post table is past its end"
+    assert shown_tag(0x4146_7E20) == "AF~ " && shown_tag(0x4107_7FE9) == "A{0x07}{0x7F}{0xE9}"
+}
+
+/// A font of a space, a Hebrew letter and a ZWNJ, of which the last two are what `ss11` alone makes one glyph.
+priv fn hebrew_font() -> Vec<u8> fails { FontFault } {
+    let font = FontFile.open(ink_font(["alef 500 0-50", "nonjoiner 0", "space 100"], []))?
+    let gsub = hex_bytes("00010000 000A 001E 002C 0001 44464C54 0008 0004 0000 0000 FFFF 0001 0000 0001 73733131 0008 0000 0001 0000 0001 0004 0004 0000 0001 0008 0001 0008 0001 000E 0001 0001 0002 0001 0004 0001 0002 0001")
+    let cmap = hex_bytes("0000 0001 0003 000A 0000000C 000C 0000 00000034 00000000 00000003 00000020 00000020 00000003 000005D0 000005D0 00000001 0000200C 0000200C 00000002")
+    let tables: Vec<(str, Vec<u8>)> = []
+    for at in 0..font.records {
+        let tag = shown_tag(font.record_tag(at))
+        if tag == "cmap" { tables.push(("GSUB", gsub.clone())) }
+        let .Some(span) = font.find_table(tag) else { continue }
+        tables.push((tag.clone(), if tag == "cmap" { cmap.clone() } else { font.data[span.start..span.end].to_vec() }))
+    }
+    font_bytes(tables)
+}
+
+test "a text that cannot be shaped without a set is refused though the fonts agree under it" {
+    provide { std.sys.Host, Harfbuzz } {
+        let fonts = open_ink_fonts(hebrew_font()?, hebrew_font()?)?
+        let rest = Rest.open(fonts)?
+        let book = ReviewBook.new()
+        let under = try fonts.shape([NON_JOINER, 0x5D0], "ss11", false)
+        assert under is .Ok(runs) && runs.0.len() == 1
+        assert refusal_of(try rest.set_units(mut book, mut fonts, ["ss11"])) == "shaping 200C 05D0 in the before font: cluster 0 follows a greater one"
+        fonts.close()
+    }
+}

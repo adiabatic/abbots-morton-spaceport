@@ -1,0 +1,449 @@
+// The tests of the layout tables' model, serializer and reader. The bytes expected of the small tables are what write-fonts 0.55.0 writes for them.
+namespace ams_build
+
+priv fn ot_hex_of(bytes: std.bytes.Bytes) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..bytes.len() {
+        if i > 0 && i % 2 == 0 { out.push_str(" ") }
+        out.push_hex(bytes.byte(i).to_u64(), 2, .Lower)
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn ot_written(table: OtTable) -> std.bytes.Bytes { ot_table_bytes(table) catch { BuildError { .. } => { assert false } } }
+
+priv fn ot_table_read(move bytes: std.bytes.Bytes, gpos: bool) -> OtTable { ot_read_table(bytes.into_vec(), gpos) catch { BuildError { .. } => { assert false } } }
+
+/// A lookup of the subtables from `from` to the last.
+priv fn OtTable.lookup_from(mut table: OtTable, from: u64, kind: u16, extension: bool) {
+    table.lookups.push(OtLookup { kind, extension, flag: 0, mark_filtering_set: .None, subtables: OtRun.new(from, table.subtables.len() - from) })
+}
+
+priv fn ot_coverage_words(glyphs: [u16]) -> (bool, Vec<u16>) {
+    let pool = OtPool.new()
+    let at = pool.add_coverage(glyphs)
+    let coverage = pool.coverages[at.to_u64()]
+    let words: Vec<u16> = []
+    ot_append(mut words, pool.words_of(coverage.words))
+    (coverage.ranges, words)
+}
+
+test "a Coverage is ranges when they are fewer than a third of its glyphs" {
+    assert ot_coverage_words([]) == (false, [])
+    assert ot_coverage_words([1, 2, 3]) == (false, [1, 2, 3])
+    assert ot_coverage_words([1, 2, 3, 4]) == (true, [1, 4, 0])
+    assert ot_coverage_words([1, 2, 3, 4, 6, 7, 8, 9]) == (true, [1, 4, 0, 6, 9, 4])
+    assert ot_coverage_words([1, 2, 3, 4, 6, 7, 8, 10]) == (false, [1, 2, 3, 4, 6, 7, 8, 10])
+    assert ot_coverage_words([65532, 65533, 65534, 65535]) == (true, [65532, 65535, 0])
+}
+
+priv fn ot_class_def_words(glyphs: [u16], classes: [u16]) -> (bool, u16, Vec<u16>) {
+    let pool = OtPool.new()
+    let at = pool.add_class_def(glyphs, classes)
+    let class_def = pool.class_defs[at.to_u64()]
+    let words: Vec<u16> = []
+    ot_append(mut words, pool.words_of(class_def.words))
+    (class_def.ranges, class_def.start, words)
+}
+
+test "a ClassDef is an array when it takes fewer bytes than the ranges" {
+    assert ot_class_def_words([], []) == (true, 0, [])
+    assert ot_class_def_words([4, 5], [0, 0]) == (true, 0, [])
+    assert ot_class_def_words([4, 5, 6], [1, 0, 2]) == (false, 4, [1, 0, 2])
+    assert ot_class_def_words([4, 5, 6], [1, 1, 1]) == (true, 0, [4, 6, 1])
+    // Two ranges take 16 bytes, and so does an array of five classes: the ranges win the tie.
+    assert ot_class_def_words([5, 6, 7, 9], [1, 1, 1, 2]) == (true, 0, [5, 7, 1, 9, 9, 2])
+    assert ot_class_def_words([5, 6, 7, 8], [1, 1, 1, 2]) == (false, 5, [1, 1, 1, 2])
+}
+
+test "a Device packs its deltas in the fewest bits that hold them all" {
+    let pool = OtPool.new()
+    let _ = pool.add_deltas(11, 13, [1, -2, -1])
+    let _ = pool.add_deltas(11, 15, [1, -8, 7, 0, 3])
+    let _ = pool.add_deltas(9, 11, [1, -128, 127])
+    let formats: Vec<u16> = []
+    for device in pool.devices { formats.push(device.format) }
+    assert formats == [1, 2, 3]
+    assert pool.words == [0x6C00, 0x1870, 0x3000, 0x0180, 0x7F00]
+}
+
+/// A GSUB with a `liga` feature over a ligature lookup and a single substitution whose Coverage equals the ligatures'.
+priv fn ot_small_gsub() -> OtTable {
+    let table = OtTable.new(false)
+    table.languages.push(OtLanguage { tag: 0, required: 0xFFFF, features: table.pool.add_words([0]) })
+    table.scripts.push(OtScript { tag: ot_tag("latn"), default_language: 0, languages: OtRun.empty() })
+    table.features.push(OtFeature { tag: ot_tag("liga"), params: .None, lookups: table.pool.add_words([0, 1]) })
+    let coverage = table.pool.add_coverage([5, 9])
+    let first = OtRun.new(0, 2)
+    table.ligatures.push(OtLigature { glyph: 20, components: table.pool.add_words([6, 7]) })
+    table.ligatures.push(OtLigature { glyph: 21, components: table.pool.add_words([6]) })
+    table.ligatures.push(OtLigature { glyph: 22, components: table.pool.add_words([6]) })
+    table.runs.push(first)
+    table.runs.push(OtRun.new(2, 1))
+    table.subtables.push(.Ligature { coverage, sets: OtRun.new(0, 2) })
+    table.lookup_from(0, 4, false)
+    let equal = table.pool.add_coverage([5, 9])
+    table.subtables.push(.SingleDelta { coverage: equal, delta: -3 })
+    table.lookup_from(1, 1, false)
+    table.lookups[1].flag = OT_USE_MARK_FILTERING_SET
+    table.lookups[1].mark_filtering_set = .Some(7)
+    table
+}
+
+const OT_SMALL_GSUB: str = "0001 0000 000a 001e 002e 0001 6c61 746e 0008 0004 0000 0000 ffff 0001 0000 0001 6c69 6761 0008 0000 0002 0000 0001 0002 0006 0036 0004 0000 0001 0008 0001 0038 0002 000a 001e 0002 0006 000e 0014 0003 0006 0007 0015 0002 0006 0001 0004 0016 0002 0006 0001 0010 0001 000a 0007 0001 0006 fffd 0001 0002 0005 0009"
+
+test "a table is written as write-fonts writes it and equal parts once" { assert ot_hex_of(ot_written(ot_small_gsub())) == OT_SMALL_GSUB }
+
+/// A GPOS with a pair lookup of glyphs, one of classes, and a mark attachment.
+priv fn ot_small_gpos() -> OtTable {
+    let table = OtTable.new(true)
+    let coverage = table.pool.add_coverage([3])
+    table.pairs.push(OtPair { second: 4, values: 0 })
+    table.pairs.push(OtPair { second: 6, values: 1 })
+    table.runs.push(OtRun.new(0, 2))
+    table.subtables.push(.PairGlyphs { coverage, first_format: OT_X_ADVANCE, second_format: 0, sets: OtRun.new(0, 1) })
+    let first_classes = table.pool.add_class_def([3], [1])
+    let second_classes = table.pool.add_class_def([4, 5], [1, 1])
+    table.subtables.push(.PairClasses { coverage, first_format: OT_X_ADVANCE, second_format: 0, first_classes, second_classes, rows: 2, columns: 2, values: 2 })
+    for value in [-50i32, 25, 0, 0, 0, -75] { table.values.push(value) }
+    table.lookup_from(0, 2, true)
+    table.anchors.push(OtAnchor.at(100, -20))
+    table.anchors.push(OtAnchor.at(300, 400))
+    for anchor in [1u32, OT_NONE] { table.anchor_ids.push(anchor) }
+    table.marks.push(OtMark { class: 0, anchor: 0 })
+    table.marks.push(OtMark { class: 1, anchor: 0 })
+    let mark_coverage = table.pool.add_coverage([30, 31])
+    table.subtables.push(.MarkAttach { mark_coverage, base_coverage: coverage, classes: 2, marks: OtRun.new(0, 2), bases: 1, anchors: OtRun.new(0, 2) })
+    table.lookup_from(2, 4, false)
+    table
+}
+
+const OT_SMALL_GPOS: str = "0001 0000 000a 000a 000c 0000 0002 0006 0060 0009 0000 0002 000a 0028 0001 0002 0000 0008 0001 005c 0004 0000 0001 000c 0002 0004 ffce 0006 0019 0001 0002 0000 0008 0002 003e 0004 0000 0018 0020 0002 0002 0000 0000 0000 ffb5 0001 0003 0001 0001 0002 0001 0004 0005 0001 0004 0000 0001 0008 0001 0012 000c 0002 001a 002a 0001 0001 0003 0001 0002 001e 001f 0002 0000 000a 0001 000a 0001 0064 ffec 0001 0006 0000 0001 012c 0190"
+
+test "a positioning table is written as write-fonts writes it" { assert ot_hex_of(ot_written(ot_small_gpos())) == OT_SMALL_GPOS }
+
+test "a table that is read and written again keeps its bytes" {
+    for (table, gpos, hex) in [(ot_small_gsub(), false, OT_SMALL_GSUB), (ot_small_gpos(), true, OT_SMALL_GPOS)] {
+        assert ot_hex_of(ot_written(ot_table_read(ot_written(table), gpos))) == hex
+    }
+}
+
+priv fn ot_small_gdef() -> OtGdef {
+    let gdef = OtGdef.new()
+    gdef.glyph_classes = gdef.pool.add_class_def([3, 30, 31], [1, 3, 3])
+    gdef.caret_coverage = gdef.pool.add_coverage([20])
+    gdef.carets.push(OtCaret { format: 1, value: -150, device: OT_NONE })
+    gdef.caret_ligatures.push(OtRun.new(0, 1))
+    gdef.has_mark_sets = true
+    gdef.mark_sets.push(gdef.pool.add_coverage([30, 31]))
+    gdef
+}
+
+const OT_SMALL_GDEF: str = "0001 0002 000e 0000 001e 0000 0032 0002 0002 0003 0003 0001 001e 001f 0003 0006 0001 000c 0001 0001 0014 0001 0004 0001 ff6a 0001 0001 0000 0008 0001 0002 001e 001f"
+
+test "a GDEF is written as write-fonts writes it and reads back" {
+    let bytes = ot_gdef_bytes(ot_small_gdef()) catch { BuildError { .. } => { assert false } }
+    assert ot_hex_of(bytes) == OT_SMALL_GDEF
+    let read = ot_read_gdef(bytes.into_vec()) catch { BuildError { .. } => { assert false } }
+    let again = ot_gdef_bytes(read) catch { BuildError { .. } => { assert false } }
+    assert ot_hex_of(again) == OT_SMALL_GDEF
+}
+
+test "a table cut short is refused and not read past its end" {
+    let whole = ot_written(ot_small_gsub()).into_vec()
+    for len in [0u64, 3, 9, 40, whole.len() - 1] {
+        let cut = whole.clone()
+        cut.truncate(len)
+        assert (try ot_read_table(cut, false)) is .Err(_)
+    }
+}
+
+/// The first glyph, the second glyph and the advance of each pair of a lookup, in the order of its subtables.
+priv fn ot_pairs_of(table: OtTable, lookup: OtLookup) -> Vec<(u16, u16, i32)> {
+    let out: Vec<(u16, u16, i32)> = []
+    for i in lookup.subtables.start()..lookup.subtables.end() {
+        let .PairGlyphs { coverage, sets, .. } = table.subtables[i] else { assert false }
+        let glyphs: Vec<u16> = []
+        table.pool.coverage_glyphs(coverage, mut glyphs)
+        assert glyphs.len() == sets.len.to_u64()
+        for g in 0..glyphs.len() {
+            let set = table.runs[sets.start() + g]
+            for p in set.start()..set.end() { out.push((glyphs[g], table.pairs[p].second, table.values[table.pairs[p].values.to_u64()])) }
+        }
+    }
+    out
+}
+
+test "a pair subtable past its offsets is split and keeps every pair" {
+    let table = OtTable.new(true)
+    let glyphs: Vec<u16> = []
+    for first in 0..30 {
+        glyphs.push(first.to_u16() * 2)
+        table.runs.push(OtRun.new(table.pairs.len(), 1000))
+        for second in 0..1000 {
+            table.pairs.push(OtPair { second: second.to_u16(), values: table.values.len().to_u32() })
+            table.values.push((first * 100 + second).to_i32())
+        }
+    }
+    let coverage = table.pool.add_coverage(glyphs)
+    table.subtables.push(.PairGlyphs { coverage, first_format: OT_X_ADVANCE, second_format: 0, sets: OtRun.new(0, 30) })
+    table.lookup_from(0, 2, false)
+    let read = ot_table_read(ot_written(table), true)
+    assert read.lookups[0].subtables.len > 1
+    assert ot_pairs_of(read, read.lookups[0]) == ot_pairs_of(table, table.lookups[0])
+}
+
+test "lookups past the offsets of the list become extension lookups" {
+    let table = OtTable.new(false)
+    for lookup in 0..24 {
+        let glyphs: Vec<u16> = []
+        let others: Vec<u16> = []
+        for i in 0..2500 {
+            glyphs.push((i * 3 + lookup).to_u16())
+            others.push((i * 5 + lookup).to_u16())
+        }
+        let from = table.subtables.len()
+        let coverage = table.pool.add_coverage(glyphs)
+        let list = table.pool.add_words(others)
+        table.subtables.push(.SingleList { coverage, glyphs: list })
+        table.lookup_from(from, 1, false)
+        table.lookups[lookup].flag = OT_USE_MARK_FILTERING_SET
+        table.lookups[lookup].mark_filtering_set = .Some(lookup.to_u16())
+    }
+    let read = ot_table_read(ot_written(table), false)
+    let extended: u64 = 0
+    for i in 0..24 {
+        let lookup = read.lookups[i]
+        if lookup.extension { extended += 1 }
+        assert lookup.kind == 1 && lookup.flag == OT_USE_MARK_FILTERING_SET && lookup.mark_filtering_set == .Some(i.to_u16())
+        let .SingleList { glyphs, .. } = read.subtables[lookup.subtables.start()] else { assert false }
+        assert read.pool.words_of(glyphs)[2499].to_u64() == 2499 * 5 + i
+    }
+    assert extended > 0
+}
+
+test "a table that cannot be packed is refused" {
+    let table = OtTable.new(false)
+    let coverage = table.pool.add_coverage([1])
+    for i in 0..4000 { let _ = table.add_rule([], [1, 2, 3, 4, 5, i.to_u16()], [], [0, 1]) }
+    table.runs.push(OtRun.new(0, 4000))
+    table.subtables.push(.ContextGlyphs { coverage, sets: OtRun.new(0, 1) })
+    table.lookup_from(0, 5, false)
+    let refusal = ""
+    let tried = try ot_table_bytes(table)
+    if tried is .Err(error) { refusal = error.message.clone() }
+    assert refusal == "Table packing failed with 1123 overflows"
+}
+
+test "the size of subtables is that of all below them with equal parts once" {
+    let table = ot_small_gsub()
+    // The ligature subtable is 10 bytes, its sets 6 and 4, its ligatures 8, 6 and 6, and the Coverage, which the second subtable shares, 8; the second subtable is 6.
+    assert ot_subtables_size(table, OtRun.new(0, 1)) == .Some(48)
+    assert ot_subtables_size(table, OtRun.new(0, 2)) == .Some(54)
+}
+
+/// Why a table is refused, or an empty text for one that is written.
+priv fn ot_refusal(table: OtTable) -> str {
+    let tried = try ot_table_bytes(table)
+    if tried is .Err(error) { error.message.clone() } else { "" }
+}
+
+/// `count` times the number 1.
+priv fn ot_ones(count: u64) -> Vec<u16> { Vec.filled(count, 1) }
+
+test "a list one past what its 16-bit count holds is refused with the place it stands at" {
+    let named = OtTable.new(false)
+    named.features.push(OtFeature { tag: ot_tag("calt"), params: .None, lookups: named.pool.add_words(ot_ones(0xFFFF)) })
+    assert ot_refusal(named) == ""
+    named.features[0].lookups = named.pool.add_words(ot_ones(0x10000))
+    assert ot_refusal(named) == "Validation error:\n\"array exceeds max length\"\nin: Gsub.feature_list\n  FeatureList.feature_records[0]\n    FeatureRecord.feature\n      Feature.lookup_list_indices\n\n"
+    let chained = OtTable.new(false)
+    let coverage = chained.pool.add_coverage([1])
+    let none = OtRun.empty()
+    chained.pool.add_coverage([2])
+    chained.subtables.push(.ChainCoverages { backtrack: none, input: OtRun.new(coverage.to_u64(), 1), lookahead: none, records: chained.pool.add_words(ot_ones(0x20000)) })
+    chained.lookup_from(0, 6, false)
+    assert ot_refusal(chained).contains("\"array exceeds max length\"")
+}
+
+test "a rule of more glyphs than its count holds is refused and never written short" {
+    let table = OtTable.new(false)
+    let coverage = table.pool.add_coverage([1])
+    let _ = table.add_rule([], ot_ones(0x10000), [], [0, 1])
+    table.runs.push(OtRun.new(0, 1))
+    table.subtables.push(.ContextGlyphs { coverage, sets: OtRun.new(0, 1) })
+    table.lookup_from(0, 5, false)
+    assert ot_refusal(table) == "a ligature, a contextual rule or a set of glyph pairs has more than the 65,535 entries its 16-bit count can say"
+}
+
+/// A pair subtable whose set for glyph `i` holds `sizes[i]` pairs, each an advance of its own.
+priv fn OtTable.push_pair_sets(mut table: OtTable, sizes: [u64]) {
+    let glyphs: Vec<u16> = []
+    let from = table.runs.len()
+    for i in 0..sizes.len() {
+        glyphs.push((10 + i).to_u16())
+        let start = table.pairs.len()
+        for second in 0..sizes[i] {
+            table.pairs.push(OtPair { second: second.to_u16(), values: table.values.len().to_u32() })
+            table.values.push((i * 100 + second).to_i32())
+        }
+        table.runs.push(OtRun.new(start, sizes[i]))
+    }
+    let coverage = table.pool.add_coverage(glyphs)
+    table.subtables.push(.PairGlyphs { coverage, first_format: OT_X_ADVANCE, second_format: 0, sets: OtRun.new(from, sizes.len()) })
+}
+
+test "a pair subtable whose first two sets fill the reach is split as write-fonts splits it" {
+    let table = OtTable.new(true)
+    table.push_pair_sets([16400, 16400, 3, 3, 3, 3, 3, 3])
+    table.lookup_from(0, 2, false)
+    let split = ""
+    let read = ot_table_read(ot_written(table), true)
+    for subtable in read.subtables {
+        let .PairGlyphs { coverage, sets, .. } = subtable else { assert false }
+        let glyphs: Vec<u16> = []
+        read.pool.coverage_glyphs(coverage, mut glyphs)
+        split.push("${sets.len} sets for ${glyphs.len()} glyphs\n")
+    }
+    assert split == "0 sets for 8 glyphs\n1 sets for 1 glyphs\n1 sets for 1 glyphs\n6 sets for 6 glyphs\n"
+}
+
+test "a lookup that holds one subtable twice counts its split once, as write-fonts does" {
+    let table = OtTable.new(true)
+    table.push_pair_sets(Vec.filled(60, 400u64))
+    table.subtables.push(table.subtables[0])
+    table.lookup_from(0, 2, false)
+    let bytes = ot_written(table)
+    let words = bytes.view_of()
+    let list = std.bytes.load_u16_be(words, 8).to_u64()
+    let lookup = list + std.bytes.load_u16_be(words, list + 2).to_u64()
+    let told = "${std.bytes.load_u16_be(words, lookup + 4)} subtables"
+    assert told == "3 subtables"
+}
+
+test "a glyph definition list one past its count is refused with its place" {
+    let gdef = OtGdef.new()
+    gdef.has_mark_sets = true
+    let coverage = gdef.pool.add_coverage([1])
+    for _ in 0..0x10000 { gdef.mark_sets.push(coverage) }
+    let tried = try ot_gdef_bytes(gdef)
+    let refusal = if tried is .Err(error) { error.message.clone() } else { "" }
+    assert refusal.starts_with("Validation error:\n\"array exceeds max length\"\nin: Gdef.")
+}
+
+/// A GSUB or a GPOS of one lookup of type `kind`, which holds `subtable`.
+priv fn OtTable.refusal_of(mut table: OtTable, subtable: OtSubtable, kind: u16) -> str {
+    table.subtables.push(subtable)
+    table.lookup_from(table.subtables.len() - 1, kind, false)
+    ot_refusal(table)
+}
+
+/// The refusal of a list past its count that stands in the first subtable at `place`.
+priv fn ot_long_list(place: str) -> str { "Validation error:\n\"array exceeds max length\"\nin: $place\n\n" }
+
+test "a rule of more lookup records than its count holds is refused with its place" {
+    let records = ot_ones(0x20000)
+    let plain = OtTable.new(false)
+    let coverage = plain.pool.add_coverage([1])
+    let _ = plain.add_rule([], [1], [], records)
+    plain.runs.push(OtRun.new(0, 1))
+    let refused = plain.refusal_of(.ContextGlyphs { coverage, sets: OtRun.new(0, 1) }, 5)
+    assert refused == ot_long_list("Gsub.lookup_list\n  LookupList.lookups[0]\n    Lookup.subtables[0]\n      SequenceContextFormat1.seq_rule_sets[0]\n        SequenceRuleSet.seq_rules[0]\n          SequenceRule.seq_lookup_records")
+    let chained = OtTable.new(false)
+    let covered = chained.pool.add_coverage([1])
+    let _ = chained.add_rule([2], [1], [3], records)
+    chained.runs.push(OtRun.new(0, 1))
+    let chain_refused = chained.refusal_of(.ChainGlyphs { coverage: covered, sets: OtRun.new(0, 1) }, 6)
+    assert chain_refused == ot_long_list("Gsub.lookup_list\n  LookupList.lookups[0]\n    Lookup.subtables[0]\n      ChainedSequenceContextFormat1.chained_seq_rule_sets[0]\n        ChainedSequenceRuleSet.chained_seq_rules[0]\n          ChainedSequenceRule.seq_lookup_records")
+}
+
+/// The refusal of one mark attached to one base, or to a ligature of one component, among `classes` mark classes.
+priv fn ot_marks_refused(classes: u32, ligature: bool) -> str {
+    let table = OtTable.new(true)
+    let mark_coverage = table.pool.add_coverage([1])
+    let covered = table.pool.add_coverage([2])
+    table.anchors.push(OtAnchor.at(0, 0))
+    table.marks.push(OtMark { class: 0, anchor: 0 })
+    for _ in 0..classes { table.anchor_ids.push(OT_NONE) }
+    let anchors = OtRun.new(0, classes.to_u64())
+    let marks = OtRun.new(0, 1)
+    if !ligature { return table.refusal_of(.MarkAttach { mark_coverage, base_coverage: covered, classes, marks, bases: 1, anchors }, 4) }
+    table.ligature_attaches.push(OtLigatureAttach { components: 1, anchors })
+    table.refusal_of(.MarkLigature { mark_coverage, ligature_coverage: covered, classes, marks, ligatures: OtRun.new(0, 1) }, 5)
+}
+
+test "more mark classes than a count holds are refused at each base and component" {
+    let place = "Gpos.lookup_list\n  LookupList.lookups[0]\n    Lookup.subtables[0]\n      "
+    assert ot_marks_refused(1, false) == "" && ot_marks_refused(1, true) == ""
+    assert ot_marks_refused(0x10000, false) == ot_long_list("${place}MarkBasePosFormat1.base_array\n        BaseArray.base_records[0]\n          BaseRecord.base_anchors")
+    assert ot_marks_refused(0x10000, true) == ot_long_list("${place}MarkLigPosFormat1.ligature_array\n        LigatureArray.ligature_attaches[0]\n          LigatureAttach.component_records[0]\n            ComponentRecord.ligature_anchors")
+}
+
+test "a class range that ends before it starts is refused" {
+    let gdef = OtGdef.new()
+    gdef.glyph_classes = gdef.pool.push_class_def(true, 0, gdef.pool.add_words([1, 2, 1, 5, 3, 1]))
+    let tried = try ot_gdef_bytes(gdef)
+    let refusal = if tried is .Err(error) { error.message.clone() } else { "" }
+    assert refusal == "Validation error:\n\"start_glyph_id GID_5 larger than end_glyph_id GID_3\"\nin: Gdef.glyph_class_def\n  ClassDefFormat2.class_range_records[1]\n    ClassRangeRecord.start_glyph_id\n\n"
+}
+
+test "pairs of a format other than the first set's are refused" {
+    let table = OtTable.new(true)
+    table.push_pair_sets([0, 1])
+    table.lookup_from(0, 2, false)
+    assert ot_refusal(table) == "Validation error:\n\"all ValueRecords must have same format\"\nin: Gpos.lookup_list\n  LookupList.lookups[0]\n    Lookup.subtables[0]\n      PairPosFormat1.pair_sets[1].pair_value_records\n\n"
+}
+
+test "a class pair table read with other counts than its classes' is refused with the place" {
+    let table = ot_table_read(ot_written(ot_small_gpos()), true)
+    let changed: u64 = 0
+    for i in 0..table.subtables.len() {
+        if table.subtables[i] is .PairClasses { coverage, first_format, second_format, first_classes, second_classes, rows, columns, values } {
+            assert rows == 2 && columns == 2
+            table.subtables[i] = .PairClasses { coverage, first_format, second_format, first_classes, second_classes, rows: 1, columns: 3, values }
+            changed += 1
+        }
+    }
+    assert changed == 1
+    let refused = ot_refusal(table)
+    assert refused.starts_with("2 validation errors:\n#1\n\"class1_records length must match number of class1 classes\"\nin: Gpos.lookup_list\n  LookupList.lookups[0]\n")
+    assert refused.contains("#2\n\"class2_records length must match number of class2 classes \"\n") && refused.ends_with("PairPosFormat2.class1_records[0]\n\n")
+}
+
+/// A GSUB of `count` subtables of an own Coverage and an own list: all in one lookup of extension subtables, or each in a lookup.
+priv fn ot_many_subtables(count: u64, one_lookup: bool) -> OtTable {
+    let table = OtTable.new(false)
+    for i in 0..count {
+        let glyphs: Vec<u16> = []
+        let others: Vec<u16> = []
+        for k in 0u64..12 {
+            glyphs.push((i * 7 + k * 31 + 1).to_u16())
+            others.push((i + k + 1).to_u16())
+        }
+        let coverage = table.pool.add_coverage(glyphs)
+        let list = table.pool.add_words(others)
+        table.subtables.push(.SingleList { coverage, glyphs: list })
+        if !one_lookup { table.lookup_from(i, 1, false) }
+    }
+    if one_lookup { table.lookup_from(0, 1, true) }
+    table
+}
+
+/// Promotes and separates what a graph needs, in a budget of about twice the steps that 4,000 lookups take. A scan of all objects for each lookup takes over ten times the budget.
+@budget(max_steps: 40000000)
+priv fn OtGraph.separated_within(mut g: OtGraph) {
+    g.promote_lookups()
+    g.separate_spaces()
+}
+
+test "the work of separating subtables grows with their count and not with its square" {
+    for one_lookup in [true, false] {
+        let table = ot_many_subtables(4000, one_lookup)
+        let w = OtWriter.new(table.pool, table.anchors.len())
+        w.store.graph.root = w.table(table)
+        w.store.graph.sort_by_distance()
+        assert !w.store.graph.fits()
+        w.store.graph.separated_within()
+        assert w.store.graph.space_roots.len() > 1000
+    }
+}

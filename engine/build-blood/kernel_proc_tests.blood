@@ -1,0 +1,107 @@
+// The tests of the driver's process calls, over small shell programs.
+namespace ams_build
+
+/// Runs a shell script with these descriptors inherited, and answers what it wrote and how it ended.
+priv fn shell_says(script: str, stdin: i32, inherited: [i32], allocator: bool) -> (str, str, i32) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
+    let started = start_kernel("/bin/sh", ["-c", script.clone()], stdin, inherited, allocator) catch { std.os.Errno { code } => fail build_failure("$code") }
+    for fd in inherited { close_file(fd) }
+    let texts: Vec<str> = []
+    for fd in [started.stdout, started.stderr] {
+        let source = PipeSource.new(fd, -1)
+        let text = std.bytes.Bytes.new()
+        while source.fill()? {
+            text.push_bytes(source.held())
+            let count = source.held().len()
+            source.consume(count)
+        }
+        source.close()
+        texts.push(std.text.from_utf8_lossy(text.view_of()))
+    }
+    let ended = try {
+        ams_sweep.wait_exit(started.pid)?
+        ams_sweep.reap(started.pid)?
+    }
+    let .Ok(.Some(reaped)) = ended else { assert false }
+    (texts[0].clone(), texts[1].clone(), reaped.returncode)
+}
+
+test "a kernel gets its streams, the descriptors it is named and no other" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let given = open_pipe()?
+        let kept = open_pipe()?
+        let wrote = try ams_sweep.write_whole(given.1, std.bytes.of_str("told\n"))
+        assert wrote.is_ok()
+        close_file(given.1)
+        let told = shell_says("read line; echo \"in=$$line\"; read line < /dev/fd/${given.0}; echo \"fd=$$line\"; if (exec 3<&${kept.0}) 2>/dev/null; then echo leak; fi; echo late >&2; exit 5", -1, [given.0], false)?
+        assert told.0 == "in=\nfd=told\n" && told.1 == "late\n" && told.2 == 5
+        assert (try ams_sweep.Posix.fcntl(kept.0, std.os.F_GETFL, 0)).is_ok()
+        close_file(kept.0)
+        close_file(kept.1)
+        assert shell_says("echo \"$$MallocLargeCache.\"; kill -9 $$$$", -1, [], true)? == (if std.os.linux() { ".\n" } else { "0.\n" }, "", -9)
+        let missing = try start_kernel("/nowhere/kernel", [], -1, [], false)
+        let .Err(error) = missing else { assert false }
+        assert error.code == std.os.ENOENT
+    }
+}
+
+test "a kernel ends by the signals that the driver ignores or waits for" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let stops = ams_sweep.StopSignals.block_heeded() catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+        assert shell_says("kill -PIPE $$$$; echo lives", -1, [], false)? == ("", "", -13)
+        assert shell_says("kill -TERM $$$$; echo lives", -1, [], false)? == ("", "", -15)
+        close_file(stops.fd)
+    }
+}
+
+test "a wait tells a wake before a deadline and a deadline before a ready pipe" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        std.sys.Process.ignore_sigpipe()
+        let pipe = open_pipe()?
+        let wake = Wake.open()?
+        let soon = std.sys.Clock.now() + 3_000_000
+        assert wait_ready(pipe.0, false, wake.read, .Some(soon))? == .Late && std.sys.Clock.now() >= soon
+        assert wait_ready(pipe.1, true, wake.read, .None)? == .Now
+        assert write_ready(pipe.1, std.bytes.of_str("x"))? == 1
+        assert wait_ready(pipe.0, false, wake.read, .None)? == .Now && wait_ready(pipe.0, false, wake.read, .Some(0))? == .Late
+        let source = PipeSource.new(pipe.0, wake.read)
+        assert source.fill()? && std.text.from_utf8_lossy(source.held()) == "x"
+        source.consume(1)
+        wake.wake()
+        assert wait_ready(-1, false, wake.read, .Some(0))? == .Woken
+        let given_up = try source.fill()
+        let .Err(error) = given_up else { assert false }
+        assert error.message == PIPE_GIVEN_UP
+        source.close()
+        never_block(pipe.1)?
+        let broken = try write_ready(pipe.1, std.bytes.of_str("x"))
+        let .Err(refused) = broken else { assert false }
+        assert refused.code == std.os.EPIPE
+        close_file(pipe.1)
+        wake.close()
+    }
+}
+
+test "the limit on open descriptors only goes up" {
+    provide { KernelPosix } {
+        let which: i32 = if std.os.linux() { 7 } else { 8 }
+        let before: [u64; 2] = [0, 0]
+        let after: [u64; 2] = [0, 0]
+        assert KernelPosix.getrlimit(which, mut before) == 0
+        raise_descriptor_limit()
+        assert KernelPosix.getrlimit(which, mut after) == 0
+        assert after[0] >= before[0] && after[0] >= std.num.min(10_240, before[1])
+    }
+}
+
+test "a descriptor of the driver's own leaves the low numbers" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let pipe = open_pipe()?
+        let moved = out_of_the_way(pipe.0)
+        let _ = write_ready(pipe.1, std.bytes.of_str("y"))?
+        let byte: [u8; 4] = [0; 4]
+        assert moved != pipe.0 && ams_sweep.Posix.read(moved, mut byte)? == 1 && byte[0] == 'y'
+        close_file(moved)
+        close_file(pipe.1)
+    }
+}

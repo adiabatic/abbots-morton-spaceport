@@ -21,6 +21,8 @@ test "a group is compared at every token that either side splits by, and at one 
     let unsplit = "a|#NA|w\n#NA|#NA|v\n"
     let split = "a|#EDGE|x\na|#NA|w\n#NA|#NA|v\n"
     assert compared(unsplit, split)? == "a #EDGE w x " && compared(split, split)? == ""
+    // Behind an edge, or a token that no row names, no other token is told apart.
+    assert compared("#EDGE|#NA|x\na|b|w\n#NA|#NA|v\n", "#EDGE|#NA|y\na|b|w\n#NA|#NA|u\n")? == "#EDGE * x y * * v u "
 }
 
 test "a class that neither head defines and a row without seven fields are refused" {

@@ -262,7 +262,9 @@ priv fn Replay.check(mut r: Replay, index: Index, raw: [Token], window: Fresh) {
     let input = labels[0]
     if !r.copies.is_empty() { for at in [0u64, 2, 3, 4, 5] { labels[at] = r.copies.lookup(labels[at]) ?? labels[at] } }
     let settled = r.walk.id_labels[window.id.to_u64()]
-    let predicted = if r.rules.first_match(labels) is .Some(found) { found.1 } else { labels[0] }
+    let ids: [u32; 6] = [0; 6]
+    for at in 0..6 { ids[at] = rule_label(labels[at]) }
+    let predicted = if r.rules.first_match(ids) is .Some(found) { row_label(found.1) } else { labels[0] }
     if predicted == settled || r.disagreed.contains(window.key) { return }
     r.disagreed.insert(window.key)
     let said = if predicted == labels[0] { input } else { predicted }

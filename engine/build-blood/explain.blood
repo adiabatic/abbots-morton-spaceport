@@ -1,0 +1,110 @@
+// The `explain` report: one text settled under one configuration, and for each position the candidate table, every elimination with the record that caused it, and the ranking stage that chose the winner.
+//
+// The first line gives the text's code points before formation and the configuration, and the second every position's label. A block for each position follows, after an empty line. In a candidate table `->` marks the settled cell, and an absent height is `none`.
+namespace ams_build
+
+/// The label of a boundary: the glyph it ships as.
+pub fn boundary_label(kind: ams_kernel.TokenKind) -> str {
+    match kind {
+        .Space => "space",
+        .Zwnj => "uni200C",
+        .NamerDot => "periodcentered",
+        _ => { assert false },
+    }
+}
+
+/// The label of one position.
+pub fn outcome_label(index: ams_kernel.Index, outcome: Outcome) -> str {
+    match outcome.kind {
+        .Boundary => boundary_label(outcome.token.kind()),
+        .Overlay => "${index.rune_text(outcome.token.code())}.${index.resolve(outcome.stance)}",
+        .Settled => ams_kernel.cell_label(index, outcome.settled),
+    }
+}
+
+/// Appends a text and the spaces that bring it to a width, none for a longer one.
+priv fn push_padded(mut out: str, text: str, width: u64) {
+    out.push(text)
+    let length: u64 = 0
+    for _ in text.chars() { length += 1 }
+    for _ in length..width { out.push(" ") }
+}
+
+/// Appends one report with no newline at its end.
+pub fn push_report(mut out: str, index: ams_kernel.Index, request: SettleRequest, outcomes: [Outcome]) {
+    out.push("sequence ")
+    for at in 0..request.codepoints.len() {
+        if at > 0 { out.push(":") }
+        request.codepoints[at].push_hex4(mut out)
+    }
+    out.push("   config ${config_token(request.features)}\nsettled: ")
+    let labels: Vec<str> = []
+    for outcome in outcomes { labels.push(outcome_label(index, outcome)) }
+    out.push(std.text.join(labels, " "))
+    for at in 0..outcomes.len() {
+        out.push("\n\nposition $at: ")
+        match outcomes[at].kind {
+            .Boundary => {
+                let kind = outcomes[at].token.kind()
+                out.push(kind.text())
+                out.push(if kind == .NamerDot { "\n  boundary token; does not split the run" } else { "\n  boundary token; splits run" })
+            },
+            .Overlay => {
+                out.push(index.rune_text(outcomes[at].token.code()))
+                out.push("\n  isolated overlay: the ss10 input substitution renders the letter as its anchor-free copy before formation, so nothing settles and both junctions break   settled: ${labels[at]}")
+            },
+            .Settled => push_letter_report(mut out, index, outcomes[at], labels[at]),
+        }
+    }
+}
+
+priv fn push_letter_report(mut out: str, index: ams_kernel.Index, outcome: Outcome, label: str) {
+    let settled: view ams_kernel.Settled = outcome.settled
+    let account: view Account = outcome.account[0]
+    out.push(index.rune_text(settled.code()))
+    out.push("\n  candidates (join-count = left junction + own junction + optimistic prospect):")
+    for ranked in account.ranked {
+        let candidate = ranked.candidate
+        let chosen = candidate.stance() == settled.stance() && candidate.entry() == settled.entry() && candidate.junction() == settled.junction()
+        out.push(if chosen { "\n  -> " } else { "\n     " })
+        push_padded(mut out, index.stance_text(candidate.stance()), 16)
+        out.push(" entry=")
+        push_padded(mut out, index.height_text(candidate.entry()), 10)
+        out.push(" junction=")
+        push_padded(mut out, index.height_text(candidate.junction()), 10)
+        out.push(" join-count=${ranked.join_count} prospect=${ranked.prospect}")
+    }
+    if !account.eliminated.is_empty() { out.push("\n  eliminated before ranking:") }
+    for gone in account.eliminated {
+        out.push("\n    - (${gone.stage.text()}) ${gone.text(index)}")
+        if gone.pointer != 0 { out.push("  [${index.pointer_text(gone.pointer)}]") }
+    }
+    out.push("\n  decided by: ${account.stage.text()}")
+    let runner = account.runner_up
+    if runner != ams_kernel.NO_CANDIDATE {
+        out.push(" (over ${index.stance_text(runner.stance())} entry=${index.height_text(runner.entry())} junction=${index.height_text(runner.junction())})")
+    }
+    if account.joint { out.push("\n  joint: the final tiebreak broke a realization tie \u{2014} routed to the expensive test tier") }
+    for note in account.notes { out.push("\n  note: ${note.text(index)}") }
+    out.push("\n  settled: $label   junction=${index.height_text(settled.junction())}   extension=${settled.extension()}")
+}
+
+/// Settles each sequence of the command line under the configuration its features name, and writes each one's report and a newline, with an empty line between two reports.
+pub fn explain_command(rest: [str]) -> u8 needs { std.sys.Host } fails { BuildError, BadUsage } {
+    let line = settle_line(rest)?
+    if line.texts.is_empty() { fail bad_usage() }
+    let index = read_spec_index(line.spec)?
+    let features = line.features ?? []
+    let requests: Vec<SettleRequest> = []
+    for text in line.texts { requests.push(SettleRequest.new(parse_sequence(index, text)?, features)) }
+    let settler = Settler.new(index, line.spec, line.modes, true)
+    let answers = settler.settle(index, requests)?
+    let out = ""
+    for at in 0..requests.len() {
+        if at > 0 { out.push("\n") }
+        push_report(mut out, index, requests[at], answers[at])
+        out.push("\n")
+    }
+    write_answer(out)?
+    0
+}

@@ -1,0 +1,379 @@
+// What the build intends the tables beside the glyphs and the layout to say of Regular and of Bold, computed from the glyph data's metadata, the intent and the ink, and each font held to it: the metrics, the bounds, the style's numbers, the names, `gasp`, the cmap's encodings, and the CFF table's own frame. What only the compile states is left out, since a check of it would hold the compile to a copy of itself.
+namespace ams_build
+
+/// The tables that every Senior holds, whatever its glyphs and its features.
+priv const EVERY_FONT_TABLES: [str; 10] = ["CFF ", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"]
+/// What the variant adds to the metadata's font name.
+priv const FACE_SUFFIX: str = " Sans Senior"
+/// One range of every size, fitted to the grid and not smoothed.
+priv const FACE_GASP: [u8; 8] = [0, 0, 0, 1, 0xFF, 0xFF, 0, 1]
+/// The units per em of a CFF table without a `FontMatrix`.
+priv const CFF_EM: i64 = 1000
+/// The last code point that the first and the last character index can hold.
+priv const LAST_INDEX: i64 = 0xFFFF
+
+/// The ink's bearings: the least left one, the least right one and the greatest extent.
+@derive(Copy)
+priv struct FaceBearings {
+    left: i64,
+    right: i64,
+    extent: i64,
+}
+
+/// What the tables say. The bounds and the bearings are None for a font of no ink.
+pub struct ReadFace {
+    metadata: SourceMetadata,
+    pixel: i64,
+    bounds: Option<InkBounds>,
+    bearings: Option<FaceBearings>,
+    widest: i64,
+    average: i64,
+    first: i64,
+    last: i64,
+    past_the_bmp: bool,
+}
+
+/// The metadata of a font of runes alone.
+pub fn runes_alone_metadata() -> SourceMetadata { SourceMetadata { font_name: .Some("AbbotsMortonSpaceportSenior"), version: .Some(1.0), units_per_em: .Some(550), ascender: .Some(550), descender: .Some(-150), cap_height: .Some(400), x_height: .Some(300) } }
+
+/// Computes what the tables say from the intent and the ink of the glyphs it lists.
+pub fn intended_face(held: SeniorGlyphs, intent: ReadIntent, drawings: [ReadDrawing], move metadata: SourceMetadata) -> ReadFace {
+    let bounds: Option<InkBounds> = .None
+    let bearings: Option<FaceBearings> = .None
+    for drawing in drawings {
+        let .Some(box) = drawing.bounds() else { continue }
+        let advance = if drawing.name == MISSING_GLYPH { intent.advances[0].1.to_i64() } else if held.find(drawing.name) is .Some(at) { held.glyphs[at].advance ?? 0 } else { 0 }
+        bounds = if bounds is .Some(b) { .Some(InkBounds { left: std.num.min(b.left, box.left), bottom: std.num.min(b.bottom, box.bottom), right: std.num.max(b.right, box.right), top: std.num.max(b.top, box.top) }) } else { .Some(box) }
+        let extent = drawing.bearing.wrapping_add(box.right.wrapping_sub(box.left))
+        let right = advance.wrapping_sub(extent)
+        bearings = if bearings is .Some(b) { .Some(FaceBearings { left: std.num.min(b.left, drawing.bearing), right: std.num.min(b.right, right), extent: std.num.max(b.extent, extent) }) } else { .Some(FaceBearings { left: drawing.bearing, right, extent }) }
+    }
+    let widest: i64 = 0
+    let sum: i64 = 0
+    let count: i64 = 0
+    for entry in intent.advances {
+        let advance = entry.1.to_i64()
+        widest = std.num.max(widest, advance)
+        if advance > 0 {
+            sum += advance
+            count += 1
+        }
+    }
+    // The cmap always maps U+0020.
+    let first = intent.cmap[0].0.to_i64()
+    let last = intent.cmap[intent.cmap.len() - 1].0.to_i64()
+    ReadFace { metadata, pixel: held.pixel, bounds, bearings, widest, average: if count == 0 { 0 } else { (2 * sum + count) / (2 * count) }, first: std.num.min(first, LAST_INDEX), last: std.num.min(last, LAST_INDEX), past_the_bmp: last > 0xFFFF }
+}
+
+/// The most glyphs that a lookup of a table reads to decide one substitution or position: a ligature's parts, a contextual rule's input and lookahead, the two glyphs of a pair, one for any other substitution or adjustment, and none for an attachment.
+pub fn longest_context(table: OtfLayout) -> i64 {
+    let longest: u64 = 0
+    for lookup in 0..table.lookups.len() {
+        for subtable in table.subtables_of(lookup) {
+            let reach: u64 = 0
+            match subtable.kind {
+                .SingleSubst | .MultipleSubst | .AlternateSubst | .SinglePos => reach = 1,
+                .PairPos => reach = 2,
+                .CursivePos | .MarkBasePos | .MarkLigPos | .MarkMarkPos => {},
+                .LigatureSubst => for run in subtable.items.of(table.runs) { for ligature in run.of(table.ligatures) { reach = std.num.max(reach, 1 + ligature.components.len()) } },
+                .ContextSubst | .ChainSubst | .ContextPos | .ChainPos => {
+                    // The input of a rule of glyphs or classes leaves out its first one.
+                    let lead: u64 = if subtable.format == 3 { 0 } else { 1 }
+                    for rule in table.rules_of(subtable) { reach = std.num.max(reach, lead + rule.input.len() + rule.lookahead.len()) }
+                },
+            }
+            longest = std.num.max(longest, reach)
+        }
+    }
+    longest.to_i64()
+}
+
+/// The number fields that the build states, with their values in Regular or in Bold.
+priv fn ReadFace.fields(face: ReadFace, bold: bool, max_context: i64) -> Vec<OtfField> {
+    let grown = if bold { half_down(face.pixel) } else { 0 }
+    let bounds = face.bounds ?? InkBounds { left: 0, bottom: 0, right: 0 - grown, top: 0 }
+    let bearings = face.bearings ?? FaceBearings { left: 0, right: grown, extent: 0 - grown }
+    let known: [(str, str, i64); 36] = [
+        ("head", "majorVersion", 1),
+        ("head", "minorVersion", 0),
+        ("head", "magicNumber", 0x5F0F3CF5),
+        ("head", "flags", 3),
+        ("head", "xMin", bounds.left),
+        ("head", "yMin", bounds.bottom),
+        ("head", "xMax", bounds.right.saturating_add(grown)),
+        ("head", "yMax", bounds.top),
+        ("head", "macStyle", if bold { 1 } else { 0 }),
+        ("hhea", "lineGap", 0),
+        ("hhea", "advanceWidthMax", face.widest),
+        ("hhea", "minLeftSideBearing", bearings.left),
+        ("hhea", "minRightSideBearing", bearings.right.saturating_sub(grown)),
+        ("hhea", "xMaxExtent", bearings.extent.saturating_add(grown)),
+        ("hhea", "caretSlopeRise", 1),
+        ("hhea", "caretSlopeRun", 0),
+        ("hhea", "caretOffset", 0),
+        ("hhea", "reserved", 0),
+        ("hhea", "metricDataFormat", 0),
+        ("OS/2", "version", 4),
+        ("OS/2", "xAvgCharWidth", face.average),
+        ("OS/2", "usWeightClass", 400),
+        ("OS/2", "usWidthClass", 5),
+        ("OS/2", "fsType", 0),
+        ("OS/2", "fsSelection", if bold { 0xA0 } else { 0xC0 }),
+        ("OS/2", "usFirstCharIndex", face.first),
+        ("OS/2", "usLastCharIndex", face.last),
+        ("OS/2", "sTypoLineGap", 0),
+        ("OS/2", "usDefaultChar", 0),
+        ("OS/2", "usBreakChar", 0x20),
+        ("OS/2", "usMaxContext", max_context),
+        ("post", "version", 0x30000),
+        ("post", "italicAngle", 0),
+        ("post", "underlinePosition", face.pixel.saturating_mul(-2)),
+        ("post", "underlineThickness", face.pixel),
+        ("post", "isFixedPitch", 0),
+    ]
+    let out: Vec<OtfField> = []
+    for field in known { out.push(OtfField { table: field.0.clone(), name: field.1.clone(), value: field.2 }) }
+    let m = face.metadata
+    push_given(mut out, "head", "unitsPerEm", m.units_per_em)
+    if m.version is .Some(version) { push_given(mut out, "head", "fontRevision", .Some(floor_whole(version * 65536.0 + 0.5))) }
+    push_given(mut out, "hhea", "ascender", m.ascender)
+    push_given(mut out, "OS/2", "sTypoAscender", m.ascender)
+    push_given(mut out, "OS/2", "usWinAscent", m.ascender)
+    push_given(mut out, "hhea", "descender", m.descender)
+    push_given(mut out, "OS/2", "sTypoDescender", m.descender)
+    if m.descender is .Some(depth) { push_given(mut out, "OS/2", "usWinDescent", .Some(depth.wrapping_mul(-1))) }
+    push_given(mut out, "OS/2", "sxHeight", m.x_height)
+    push_given(mut out, "OS/2", "sCapHeight", m.cap_height)
+    out
+}
+
+priv fn push_given(mut out: Vec<OtfField>, table: str, name: str, value: Option<i64>) { if value is .Some(given) { out.push(OtfField { table: table.clone(), name: name.clone(), value: given }) } }
+
+/// The whole number not above a number, kept within 64 bits.
+priv fn floor_whole(value: f64) -> i64 {
+    let whole = whole_part(value)
+    if whole.to_f64() > value && whole > std.i64.MIN { whole - 1 } else { whole }
+}
+
+/// A name by its name ID.
+priv struct FaceName {
+    id: u64,
+    text: str,
+}
+
+/// The copyright notice with the year after its first `© `.
+priv fn dated_notice(notice: str, year: Option<i64>) -> str {
+    let sign = "\u{A9} "
+    let found: Option<u64> = try notice.find(sign)
+    if found is .Some(at) { if year is .Some(held) { return "${notice[0..at + sign.len()]}$held ${notice[at + sign.len()..]}" } }
+    notice.clone()
+}
+
+/// The names in the order of their IDs.
+priv fn ReadFace.names(face: ReadFace, bold: bool) -> Vec<FaceName> {
+    let m = face.metadata
+    let style = if bold { "Bold" } else { "Regular" }
+    let out: Vec<FaceName> = []
+    if m.copyright is .Some(notice) { out.push(FaceName { id: 0, text: dated_notice(notice, m.copyright_year) }) }
+    let family = "${m.font_name ?? ""}$FACE_SUFFIX"
+    if m.font_name.is_some() { out.push(FaceName { id: 1, text: family.clone() }) }
+    out.push(FaceName { id: 2, text: style.clone() })
+    if m.font_name.is_some() {
+        out.push(FaceName { id: 3, text: "FontBuilder:$family.$style" })
+        out.push(FaceName { id: 4, text: "$family $style" })
+    }
+    if m.version is .Some(version) { out.push(FaceName { id: 5, text: "Version ${std.text.fmt_f64_fixed_ties_even(version, 3)}" }) }
+    if m.font_name.is_some() { out.push(FaceName { id: 6, text: "${family.replace(" ", "")}-$style" }) }
+    push_name(mut out, 8, m.manufacturer)
+    push_name(mut out, 9, m.designer)
+    push_name(mut out, 10, m.description)
+    push_name(mut out, 11, m.vendor_url)
+    push_name(mut out, 13, m.license)
+    push_name(mut out, 14, m.license_url)
+    push_name(mut out, 19, m.sample_text)
+    out
+}
+
+priv fn push_name(mut out: Vec<FaceName>, id: u64, text: Option<str>) { if text is .Some(held) { out.push(FaceName { id, text: held.clone() }) } }
+
+/// The metadata fields that a build needs and the metadata leaves out.
+priv fn missing_fields(m: SourceMetadata) -> Vec<str> {
+    let out: Vec<str> = []
+    if m.font_name.is_none() { out.push("font_name") }
+    if m.version.is_none() { out.push("version") }
+    if m.units_per_em.is_none() { out.push("units_per_em") }
+    if m.ascender.is_none() { out.push("ascender") }
+    if m.descender.is_none() { out.push("descender") }
+    if m.cap_height.is_none() { out.push("cap_height") }
+    if m.x_height.is_none() { out.push("x_height") }
+    out
+}
+
+/// A name record that the build intends, by its platform, encoding, language and ID.
+priv struct IntendedName {
+    platform: u64,
+    encoding: u64,
+    language: u64,
+    id: u64,
+    text: str,
+    met: bool,
+}
+
+/// The font's name records are the build's, each once. Answers how many the build intends.
+priv fn check_names(mut ctx: ReadCtx, style: str, tables: OtfTables, names: [FaceName]) -> u64 {
+    let .Some(have) = tables.names else { return 0 }
+    let want: Vec<IntendedName> = []
+    // A name goes to the Macintosh only where Mac Roman holds all its characters.
+    for name in names { if is_mac_roman(name.text) { want.push(IntendedName { platform: 1, encoding: 0, language: 0, id: name.id, text: name.text.clone(), met: false }) } }
+    for name in names { want.push(IntendedName { platform: 3, encoding: 1, language: 0x409, id: name.id, text: name.text.clone(), met: false }) }
+    for record in have {
+        let place = "name ${record.id} for platform ${record.platform}"
+        let found: Option<u64> = .None
+        for at in 0..want.len() { if !want[at].met && want[at].id == record.id && want[at].platform == record.platform && want[at].encoding == record.encoding && want[at].language == record.language { found = .Some(at) } }
+        if found is .Some(at) {
+            want[at].met = true
+            if want[at].text != record.text { ctx.diverge("tables: $style's $place is ${ams_kernel.debug_str(record.text)}, where the build intends ${ams_kernel.debug_str(want[at].text)}") }
+        } else {
+            ctx.diverge("tables: $style holds $place in the encoding ${record.encoding} and the language ${record.language}, ${ams_kernel.debug_str(record.text)}, which the build does not write or writes once")
+        }
+    }
+    for name in want { if !name.met { ctx.diverge("tables: $style holds no name ${name.id} for platform ${name.platform}, where the build intends ${ams_kernel.debug_str(name.text)}") } }
+    want.len()
+}
+
+/// The encodings of a cmap as triples of a platform, an encoding and a format.
+priv fn encodings_text(encodings: [OtfEncoding]) -> str {
+    let out = "["
+    for at in 0..encodings.len() {
+        if at > 0 { out.push(", ") }
+        out.push("(${encodings[at].platform}, ${encodings[at].encoding}, ${encodings[at].format})")
+    }
+    out.push("]")
+    out
+}
+
+/// The encodings that the build writes, in order.
+priv fn ReadFace.encodings(face: ReadFace, sequences: bool) -> Vec<OtfEncoding> {
+    let out: Vec<OtfEncoding> = [OtfEncoding { platform: 0, encoding: 3, format: 4 }]
+    if face.past_the_bmp { out.push(OtfEncoding { platform: 0, encoding: 4, format: 12 }) }
+    if sequences { out.push(OtfEncoding { platform: 0, encoding: 5, format: 14 }) }
+    out.push(OtfEncoding { platform: 3, encoding: 1, format: 4 })
+    if face.past_the_bmp { out.push(OtfEncoding { platform: 3, encoding: 10, format: 12 }) }
+    out
+}
+
+/// A floating-point number as Rust's `{:?}` writes it, which has an exponent only from 1e16 up or below 1e-4.
+priv fn debug_float(value: f64) -> str {
+    let shown = ams_spec.float_repr(value)
+    let found: Option<u64> = try shown.find("e")
+    let .Some(at) = found else { return shown }
+    if shown.byte(at + 1) == '+' { return "${shown[0..at]}e${shown[at + 2..]}" }
+    let power: Option<i64> = try std.num.parse_i64(shown[at + 2..])
+    "${shown[0..at]}e-${power ?? 0}"
+}
+
+priv fn fixed_float(value: i32) -> f64 { value.to_f64() / 65536.0 }
+
+priv fn floats_text(values: [f64]) -> str {
+    let out = "["
+    for at in 0..values.len() {
+        if at > 0 { out.push(", ") }
+        out.push(debug_float(values[at]))
+    }
+    out.push("]")
+    out
+}
+
+/// Whether a matrix's scale of one axis makes an em of `em` units, to the 16 binary places it is read to.
+priv fn scales_to(value: i32, scale: i32, em: i64) -> bool {
+    let off = fixed_float(value) * em.to_f64() / scale.to_f64() - 1.0
+    off < 0.00002 && off > -0.00002
+}
+
+/// Four bounds as `{:?}` of an option of them writes them.
+priv fn bounds_text(bounds: Option<[f64; 4]>) -> str { if bounds is .Some(held) { "Some(${floats_text(held)})" } else { "None" } }
+
+/// The CFF table names the font as `name` does, scales its units as `head` does, bounds its ink, and gives each glyph the advance that `hmtx` gives it.
+priv fn check_cff_frame(mut ctx: ReadCtx, style: str, font: ReadFont, face: ReadFace, names: [FaceName], bold: bool) fails { BuildError } {
+    let top = font.cff.top
+    let own: Option<str> = .Some(top.name.clone())
+    for part in 0..3 {
+        let what = if part == 0 { "name" } else if part == 1 { "FullName" } else { "FamilyName" }
+        let have = if part == 0 { own.clone() } else if part == 1 { top.full_name.clone() } else { top.family_name.clone() }
+        let id: u64 = if part == 0 { 6 } else if part == 1 { 4 } else { 1 }
+        for name in names {
+            if name.id != id { continue }
+            let same = if have is .Some(text) { text == name.text } else { false }
+            let shown = if have is .Some(text) { "Some(${ams_kernel.debug_str(text)})" } else { "None" }
+            if !same { ctx.diverge("tables: $style's CFF $what is $shown, where the build intends ${ams_kernel.debug_str(name.text)}") }
+        }
+    }
+    if face.metadata.units_per_em is .Some(em) {
+        if top.matrix is .Some(m) {
+            if !(scales_to(m.xx, m.upem, em) && scales_to(m.yy, m.upem, em) && m.yx == 0 && m.xy == 0 && m.dx == 0 && m.dy == 0) {
+                let shown = floats_text([fixed_float(m.xx), fixed_float(m.yx), fixed_float(m.xy), fixed_float(m.yy), fixed_float(m.dx), fixed_float(m.dy)])
+                ctx.diverge("tables: $style's CFF FontMatrix is $shown over ${m.upem}, where the font has $em units per em")
+            }
+        } else if em != CFF_EM {
+            ctx.diverge("tables: $style's CFF FontMatrix is left out, which scales by 1/1000, where the font has $em units per em")
+        }
+    }
+    let grown = if bold { half_down(face.pixel) } else { 0 }
+    let have: Option<[f64; 4]> = .None
+    if top.bounds is .Some(b) { have = .Some([fixed_float(b.0), fixed_float(b.1), fixed_float(b.2), fixed_float(b.3)]) }
+    let want: Option<[f64; 4]> = .None
+    if face.bounds is .Some(b) { want = .Some([b.left.to_f64(), b.bottom.to_f64(), b.right.saturating_add(grown).to_f64(), b.top.to_f64()]) }
+    let held = bounds_text(have)
+    let meant = bounds_text(want)
+    if held != meant { ctx.diverge("tables: $style's CFF FontBBox is $held, where its glyphs' ink fills $meant") }
+    let parted: Vec<str> = []
+    let count: u64 = 0
+    let ops: Vec<CffOp> = []
+    for glyph in 0..font.advances.len() {
+        let width = font.cff.draw(font.file.data, font.names[glyph], glyph, mut ops)?
+        if width == font.advances[glyph].to_i64() { continue }
+        count += 1
+        if count <= 5 { parted.push("${font.names[glyph]} ($width for ${font.advances[glyph]})") }
+    }
+    if count > 0 { ctx.diverge("tables: $style's charstrings give $count glyph(s) another advance than hmtx, such as ${std.text.join(parted, ", ")}") }
+}
+
+/// Holds one font, Regular or Bold, to the intended tables. `max_context` is what [`longest_context`] counts, and `sequences` says whether the font has a variation sequence. Answers how many number fields and name records were compared.
+pub fn check_face(mut ctx: ReadCtx, style: str, font: ReadFont, tables: OtfTables, face: ReadFace, max_context: i64, sequences: bool) -> u64 fails { BuildError } {
+    let bold = style == "Bold"
+    for tag in EVERY_FONT_TABLES { if !tables.holds(tag) { ctx.diverge("tables: $style holds no $tag table, which every font of the build does") } }
+    let missing = missing_fields(face.metadata)
+    if !missing.is_empty() && !bold { ctx.diverge("tables: the metadata gives no ${std.text.join(missing, ", ")}, which the font's tables are written from") }
+    let compared: u64 = 0
+    for field in face.fields(bold, max_context) {
+        if !tables.holds(field.table) { continue }
+        compared += 1
+        let have = tables.field(field.table, field.name)
+        if have is .Some(value) {
+            if value != field.value { ctx.diverge("tables: $style's ${field.table} ${field.name} is $value, where the build intends ${field.value}") }
+        } else {
+            ctx.diverge("tables: $style's ${field.table} ${field.name} is missing, where the build intends ${field.value}")
+        }
+    }
+    let names = face.names(bold)
+    compared += check_names(mut ctx, style, tables, names)
+    if tables.gasp is .Some(gasp) {
+        if gasp[0..] != FACE_GASP[0..] {
+            let shown = "["
+            for at in 0..gasp.len() {
+                if at > 0 { shown.push(", ") }
+                let digits = ""
+                digits.push_hex_u64(gasp[at].to_u64(), 2)
+                shown.push(std.text.ascii_upper_str(digits))
+            }
+            ctx.diverge("tables: $style's gasp is $shown], where the build intends one range of every size, fitted to the grid and not smoothed")
+        }
+    }
+    if tables.holds("cmap") {
+        let have = encodings_text(tables.encodings)
+        let want = encodings_text(face.encodings(sequences))
+        if have != want { ctx.diverge("tables: $style's cmap holds the (platform, encoding, format) records $have, where the build intends $want") }
+    }
+    check_cff_frame(mut ctx, style, font, face, names, bold)?
+    compared
+}

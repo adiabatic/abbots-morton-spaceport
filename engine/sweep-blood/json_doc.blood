@@ -254,8 +254,14 @@ pub fn JsonDoc.add_bool(mut doc: JsonDoc, value: bool) -> u32 { doc.add(if value
 /// Adds an integer.
 pub fn JsonDoc.add_int(mut doc: JsonDoc, value: i64) -> u32 { doc.add(.Int, value.cast_unsigned()) }
 
-/// Adds a count.
-pub fn JsonDoc.add_count(mut doc: JsonDoc, value: u64) -> u32 { doc.add_int(value.to_i64()) }
+/// Adds a count, which traps past an i64.
+pub fn JsonDoc.add_count(mut doc: JsonDoc, value: u64) -> u32 {
+    assert value <= MOST_COUNT
+    doc.add_int(value.to_i64())
+}
+
+/// The largest i64.
+pub const MOST_COUNT: u64 = 0x7FFF_FFFF_FFFF_FFFF
 
 /// Adds a float.
 pub fn JsonDoc.add_float(mut doc: JsonDoc, value: f64) -> u32 { doc.add(.Float, value.to_bits()) }
@@ -303,7 +309,7 @@ pub fn JsonDoc.set_text(mut doc: JsonDoc, node: u32, text: str) {
     doc.nodes[node] = DocNode { word, end: node + 1, kind: .Text }
 }
 
-/// What a reader does with a key that a mapping holds twice: refuse it, or keep the first one's place and the last one's value, as `json.loads` does. Both refuse an integer past 64 bits. `LastWinsAnyInteger` keeps the last value too, and holds such an integer as a number that is no integer, for a file of which only some integers are asked for.
+/// What a reader does with a key that a mapping holds twice: refuse it, or keep the first one's place and the last one's value, as `json.loads` does. Both refuse an integer past 64 bits. `LastWinsAnyInteger` keeps the last value too, and holds such an integer, and `-0`, as a number that is no integer, for a file of which only some counts are asked for: serde_json gives neither as a count.
 @derive(Copy, Eq)
 pub enum Dups { Refuse, LastWins, LastWinsAnyInteger }
 
@@ -429,6 +435,10 @@ priv fn PyReader.read_number(mut r: PyReader) fails { SweepError } {
         r.at += 1
         if !r.digit_at(r.at - 1) { fail r.error(r.at, "invalid number") }
         while r.digit_at(r.at) { r.at += 1 }
+    }
+    if whole && negative && worth == 0 && r.dups == .LastWinsAnyInteger {
+        r.push(.Float, (-0.0f64).to_bits())
+        return
     }
     if whole && r.at - first <= 18 {
         let value = worth.to_i64()

@@ -1,0 +1,1079 @@
+// The dispatch of the settlement lookup, written onto the compiled GSUB before it is serialized.
+//
+// A chained-context lookup qualifies when it has at least `OT_MIN_SUBTABLES` subtables, all of format 2 or 3, and every rule has one input slot and substitutes at sequence index 0 alone. The rules of each input glyph are sorted into buckets by the glyph after the input: the followers that allow the same rules share a bucket, and the rules with no lookahead make a last bucket of their own. The lookup becomes the outer lookup, which finds the bucket of an input glyph and its follower and names a nested lookup for it; the nested lookup at each depth, appended to the lookup list, holds every input glyph's bucket of that depth. The bucket whose followers hold the ZWNJ is first, since HarfBuzz skips a ZWNJ that a context slot does not hold.
+//
+// The rules of a lookup are then grouped into format-2 subtables, one family of input glyphs to a group. The slots of a group's rules on one side are unions of atoms, sets that miss each other; an atom is a class, and a rule is written once for each choice of one atom from each of its slots. A rule joins the first group of its family, at or after the group its input glyph's last rule is in, where the cuts it makes cost few enough pieces and bytes. A slot short of the farthest on its side that holds the ZWNJ is never cut, because a piece without the ZWNJ would match texts the rule does not. A rule no group can take whole is kept in a format-3 subtable.
+namespace ams_build
+
+/// The fewest subtables of a chained-context lookup that is dispatched.
+pub const OT_MIN_SUBTABLES: u64 = 64
+
+/// The most bytes of rules a group takes.
+pub const OT_GROUP_BYTES_CAP: u64 = 48000
+
+/// The most pieces a rule may add to a group beyond the pieces it takes in a group of its own.
+pub const OT_REFINE_SLACK: u64 = 24
+
+/// The most bytes one format-2 chained-context subtable may take: its 16-bit offsets reach 65,535 bytes, and no serializer splits one.
+pub const OT_GROUP_BYTES_LIMIT: u64 = 64000
+
+/// The most slots a rule may have on one side: a slot is a bit of a 64-bit mask.
+const OT_MAX_SLOTS: u64 = 64
+
+/// The glyph name of the ZWNJ.
+const OT_ZWNJ: str = "uni200C"
+
+/// No glyph: the ZWNJ of a font without one.
+const OT_NO_GLYPH: u32 = 0xFFFFFFFF
+
+/// What dispatching one lookup wrote.
+pub struct OtDispatched {
+    /// The index of the lookup, which holds the outer rules.
+    pub lookup_index: u64
+    /// The count of its rules as compiled, a rule counted once for each input glyph it covers.
+    pub rules: u64
+    /// That count with a rule counted once for each bucket that holds it.
+    pub bucketed_rules: u64
+    pub outer_rules: u64
+    /// The count of outer rules in pieces.
+    pub outer_packed_rules: u64
+    pub nested_lookups: Vec<u64>
+    /// The count of nested rules in pieces.
+    pub nested_packed_rules: u64
+    /// The count of format-2 subtables of the outer and nested lookups together.
+    pub format2_subtables: u64
+    /// Their count of rules kept whole in format 3.
+    pub kept_format3: u64
+}
+
+/// What the packer reads in a font's glyph names: a number for each glyph's family, its name up to the first dot, and the ZWNJ's glyph id.
+pub struct OtFamilies {
+    families: Vec<u32>
+    zwnj: u32
+}
+
+pub fn OtFamilies.new(names: [str]) -> OtFamilies {
+    let ids: Map<str, u32> = Map.new()
+    let families: Vec<u32> = []
+    let zwnj = OT_NO_GLYPH
+    for i in 0..names.len() {
+        let name = names[i]
+        if zwnj == OT_NO_GLYPH && i <= 0xFFFF && name == OT_ZWNJ { zwnj = i.to_u32() }
+        let end: u64 = 0
+        while end < name.len() && name.byte(end) != '.' { end += 1 }
+        let family = name[0..end].clone()
+        let next = ids.len().to_u32()
+        let known: Option<u32> = try ids.get(family)
+        if known is .Some(held) { families.push(held) } else {
+            ids.insert(family, next)
+            families.push(next)
+        }
+    }
+    OtFamilies { families, zwnj }
+}
+
+/// The ZWNJ's glyph id, or one no glyph has.
+pub fn OtFamilies.zwnj_id(f: OtFamilies) -> u32 { f.zwnj }
+
+/// The family of a glyph. A glyph past the names is a family of its own.
+pub fn OtFamilies.family(f: OtFamilies, glyph: u16) -> u32 {
+    if glyph.to_u64() < f.families.len() { f.families[glyph.to_u64()] } else { 0xFFFFFFFF - glyph.to_u32() }
+}
+
+/// A chained-context rule on one input glyph. `backtrack`, closest first, and `lookahead`, nearest first, are runs of `OtRuleList.slots`; `records` is a run of `OtRuleList.records`.
+@derive(Copy)
+pub struct OtPackRule {
+    pub backtrack: OtRun
+    pub lookahead: OtRun
+    pub records: OtRun
+    pub input: u16
+}
+
+/// The bytes the rule takes in a format-2 subtable: four counts, a class for each slot and two words for each record.
+pub fn OtPackRule.bytes(rule: OtPackRule) -> u64 {
+    8 + 2 * (rule.backtrack.len.to_u64() + rule.lookahead.len.to_u64()) + 2 * rule.records.len.to_u64()
+}
+
+/// Rules, and the glyph sets their slots name.
+pub struct OtRuleList {
+    pub rules: Vec<OtPackRule>
+    /// The set of each slot, an index into `sets`.
+    pub slots: Vec<u32>
+    /// Each set's glyphs, a run of `glyphs`, ascending with none twice.
+    pub sets: Vec<OtRun>
+    pub glyphs: Vec<u16>
+    /// The records' words, two each: the sequence index and the lookup index.
+    pub records: Vec<u16>
+}
+
+pub fn OtRuleList.new() -> OtRuleList { OtRuleList { rules: [], slots: [], sets: [], glyphs: [], records: [] } }
+
+/// The glyphs of the set at `slot`.
+pub fn OtRuleList.slot_glyphs(list: OtRuleList, slot: u64) -> [u16] from { list } {
+    let run = list.sets[list.slots[slot].to_u64()]
+    list.glyphs.view_of()[run.start()..run.end()]
+}
+
+/// Appends a set of glyphs that ascend with none twice, and answers its index.
+pub fn OtRuleList.add_set(mut list: OtRuleList, glyphs: [u16]) -> u32 {
+    let at = list.glyphs.len()
+    ot_append(mut list.glyphs, glyphs)
+    list.sets.push(OtRun.new(at, glyphs.len()))
+    (list.sets.len() - 1).to_u32()
+}
+
+/// Appends a slot for each set, and answers their run.
+pub fn OtRuleList.add_slots(mut list: OtRuleList, sets: [u32]) -> OtRun {
+    let at = list.slots.len()
+    for set in sets { list.slots.push(set) }
+    OtRun.new(at, sets.len())
+}
+
+/// Appends records, and answers their run.
+pub fn OtRuleList.add_records(mut list: OtRuleList, words: [u16]) -> OtRun {
+    let at = list.records.len()
+    ot_append(mut list.records, words)
+    OtRun.new(at, words.len())
+}
+
+/// One more than the highest glyph id the rules name.
+priv fn OtRuleList.width(list: OtRuleList) -> u64 {
+    let top: u16 = 0
+    for run in list.sets {
+        if run.len > 0 { top = std.num.max(top, list.glyphs[run.end() - 1]) }
+    }
+    for rule in list.rules { top = std.num.max(top, rule.input) }
+    top.to_u64() + 1
+}
+
+/// The slots of a run of coverages.
+priv fn OtRuleList.coverage_slots(mut list: OtRuleList, pool: OtPool, coverages: OtRun) -> OtRun fails { BuildError } {
+    let sets: Vec<u32> = []
+    for i in coverages.start()..coverages.end() { sets.push(list.coverage_set(pool, i.to_u32())?) }
+    list.add_slots(sets)
+}
+
+/// The set a Coverage holds.
+priv fn OtRuleList.coverage_set(mut list: OtRuleList, pool: OtPool, coverage: u32) -> u32 fails { BuildError } {
+    let glyphs: Vec<u16> = []
+    pool.coverage_glyphs(coverage, mut glyphs)
+    ot_ascending(mut glyphs)
+    if glyphs.is_empty() { fail build_failure("a chained-context rule has a slot that holds no glyph") }
+    list.add_set(glyphs)
+}
+
+/// Sorts glyphs and drops repeats, unless they ascend already.
+priv fn ot_ascending(mut glyphs: Vec<u16>) {
+    for i in 1..std.num.max(glyphs.len(), 1) {
+        if glyphs[i - 1] >= glyphs[i] {
+            glyphs.sort()
+            glyphs.dedup()
+            return
+        }
+    }
+}
+
+/// The classes of a ClassDef but class 0, ascending, and the set of glyphs of each.
+priv struct OtClassSets {
+    classes: Vec<u16>
+    sets: Vec<u32>
+}
+
+priv fn OtRuleList.class_sets(mut list: OtRuleList, pool: OtPool, class_def: u32) -> OtClassSets {
+    let glyphs: Vec<u16> = []
+    let classes: Vec<u16> = []
+    pool.class_pairs(class_def, mut glyphs, mut classes)
+    let keys: Vec<u64> = []
+    for i in 0..glyphs.len() {
+        if classes[i] != 0 { keys.push((classes[i].to_u64() << 16) | glyphs[i].to_u64()) }
+    }
+    keys.sort_u64()
+    let out = OtClassSets { classes: [], sets: [] }
+    let i: u64 = 0
+    while i < keys.len() {
+        let class = keys[i] >> 16
+        let members: Vec<u16> = []
+        while i < keys.len() && keys[i] >> 16 == class {
+            let glyph = (keys[i] & 0xFFFF).to_u16()
+            if members.is_empty() || members[members.len() - 1] != glyph { members.push(glyph) }
+            i += 1
+        }
+        out.classes.push(class.to_u16())
+        out.sets.push(list.add_set(members))
+    }
+    out
+}
+
+/// The set of a class, or none when it classes no glyph.
+priv fn OtClassSets.of(s: OtClassSets, class: u16) -> Option<u32> {
+    let low: u64 = 0
+    let high = s.classes.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if s.classes[middle] < class { low = middle + 1 } else { high = middle }
+    }
+    if low < s.classes.len() && s.classes[low] == class { .Some(s.sets[low]) } else { .None }
+}
+
+/// The slots of a rule's sequence of classes.
+priv fn OtRuleList.class_slots(mut list: OtRuleList, sets: OtClassSets, classes: [u16], side: str) -> OtRun fails { BuildError } {
+    let found: Vec<u32> = []
+    for class in classes {
+        if sets.of(class) is .Some(set) { found.push(set) } else { fail build_failure("packed rule references $side class $class, which classes no glyph") }
+    }
+    list.add_slots(found)
+}
+
+priv fn ot_holds_zero(words: [u16]) -> bool {
+    for word in words {
+        if word == 0 { return true }
+    }
+    false
+}
+
+/// Whether a lookup is one the packer dispatches: a chained-context lookup of at least `min_subtables` subtables, all of format 2 or 3, whose rules each have one input slot and records at sequence index 0 alone.
+pub fn ot_qualifies(table: OtTable, lookup: OtLookup, min_subtables: u64) -> bool {
+    if lookup.kind != 6 || lookup.subtables.len.to_u64() < min_subtables { return false }
+    for i in lookup.subtables.start()..lookup.subtables.end() {
+        match table.subtables[i] {
+            .ChainClasses { sets, .. } => {
+                for s in sets.start()..sets.end() {
+                    let set = table.runs[s]
+                    if set.is_none() { continue }
+                    for r in set.start()..set.end() {
+                        let rule = table.rules[r]
+                        if rule.input != 0 || !ot_at_zero(table.pool.words_of(rule.records_run())) { return false }
+                    }
+                }
+            },
+            .ChainCoverages { input, records, .. } => {
+                if input.len != 1 || !ot_at_zero(table.pool.words_of(records)) { return false }
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether every record is at sequence index 0.
+priv fn ot_at_zero(records: [u16]) -> bool {
+    for i in 0..records.len() / 2 {
+        if records[2 * i] != 0 { return false }
+    }
+    true
+}
+
+/// The rules of a run of chained-context subtables, each on one input glyph: by input glyph, and for one glyph in the order the subtables give them.
+pub fn ot_rule_list(table: OtTable, subtables: OtRun) -> OtRuleList fails { BuildError } {
+    let list = OtRuleList.new()
+    let rules: Vec<OtPackRule> = []
+    for i in subtables.start()..subtables.end() {
+        match table.subtables[i] {
+            .ChainCoverages { backtrack, input, lookahead, records } => {
+                if input.len != 1 { fail build_failure("format-3 rule has ${input.len} input slots, expected one") }
+                let before = list.coverage_slots(table.pool, backtrack)?
+                let after = list.coverage_slots(table.pool, lookahead)?
+                let run = list.add_records(table.pool.words_of(records))
+                let inputs: Vec<u16> = []
+                table.pool.coverage_glyphs(input.at, mut inputs)
+                ot_ascending(mut inputs)
+                if inputs.is_empty() { fail build_failure("a chained-context rule has a slot that holds no glyph") }
+                for glyph in inputs { rules.push(OtPackRule { backtrack: before, lookahead: after, records: run, input: glyph }) }
+            },
+            .ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets } => {
+                let backtrack_sets = list.class_sets(table.pool, backtrack_classes)
+                let input_sets = list.class_sets(table.pool, input_classes)
+                let lookahead_sets = list.class_sets(table.pool, lookahead_classes)
+                let covered: Vec<u16> = []
+                table.pool.coverage_glyphs(coverage, mut covered)
+                ot_ascending(mut covered)
+                for class in 0..sets.len.to_u64() {
+                    let set = table.runs[sets.start() + class]
+                    if set.is_none() { continue }
+                    let inputs: Vec<u16> = []
+                    if input_sets.of((class & 0xFFFF).to_u16()) is .Some(found) {
+                        let run = list.sets[found.to_u64()]
+                        for g in run.start()..run.end() {
+                            if ot_holds(covered, list.glyphs[g]) { inputs.push(list.glyphs[g]) }
+                        }
+                    }
+                    if inputs.is_empty() { fail build_failure("format-2 ChainSubClassSet $class matches no covered glyph") }
+                    for r in set.start()..set.end() {
+                        let rule = table.rules[r]
+                        if ot_holds_zero(table.pool.words_of(rule.backtrack_run())) || ot_holds_zero(table.pool.words_of(rule.lookahead_run())) { fail build_failure("packed rule references class 0") }
+                        if rule.input != 0 { fail build_failure("format-2 rule has ${rule.input + 1} input slots, expected one") }
+                        let before = list.class_slots(backtrack_sets, table.pool.words_of(rule.backtrack_run()), "backtrack")?
+                        let after = list.class_slots(lookahead_sets, table.pool.words_of(rule.lookahead_run()), "lookahead")?
+                        let run = list.add_records(table.pool.words_of(rule.records_run()))
+                        for glyph in inputs { rules.push(OtPackRule { backtrack: before, lookahead: after, records: run, input: glyph }) }
+                    }
+                }
+            },
+            _ => fail build_failure("unexpected chained-context subtable format"),
+        }
+    }
+    let keys: Vec<u64> = []
+    for i in 0..rules.len() { keys.push((rules[i].input.to_u64() << 32) | i) }
+    keys.sort_u64()
+    for key in keys { list.rules.push(rules[key & 0xFFFFFFFF]) }
+    list
+}
+
+/// Whether ascending glyphs hold a glyph.
+priv fn ot_holds(glyphs: [u16], glyph: u16) -> bool {
+    let low: u64 = 0
+    let high = glyphs.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if glyphs[middle] < glyph { low = middle + 1 } else { high = middle }
+    }
+    low < glyphs.len() && glyphs[low] == glyph
+}
+
+/// The buckets of one input glyph in the order the outer lookup tries them: the followers of each, a set or `OT_NONE` for the rules with no lookahead, and its rules, a run of `rules`, indices into `OtRuleList.rules` in the glyph's order.
+pub struct OtBuckets {
+    pub followers: Vec<u32>
+    pub runs: Vec<OtRun>
+    pub rules: Vec<u32>
+}
+
+/// Sorts the rules `from..to` of the list, one input glyph's, into buckets.
+pub fn OtRuleList.buckets(mut list: OtRuleList, from: u64, to: u64, zwnj: u32) -> OtBuckets {
+    let followers: Vec<u16> = []
+    let bare: Vec<u32> = []
+    for r in from..to {
+        let after = list.rules[r].lookahead
+        if after.len == 0 { bare.push(r.to_u32()) } else { ot_append(mut followers, list.slot_glyphs(after.start())) }
+    }
+    followers.sort()
+    followers.dedup()
+    // Each follower's rules lie at its place in `allowed`: `starts` is where its run starts, `ends` where the next rule goes.
+    let place: Vec<u32> = Vec.filled(if followers.is_empty() { 0 } else { followers[followers.len() - 1].to_u64() + 1 }, 0)
+    for i in 0..followers.len() { place[followers[i].to_u64()] = i.to_u32() }
+    let starts: Vec<u64> = Vec.filled(followers.len() + 1, 0)
+    for r in from..to {
+        let after = list.rules[r].lookahead
+        if after.len == 0 { continue }
+        for glyph in list.slot_glyphs(after.start()) { starts[place[glyph.to_u64()].to_u64() + 1] += 1 }
+    }
+    for i in 0..followers.len() { starts[i + 1] += starts[i] + bare.len() }
+    let ends: Vec<u64> = starts.clone()
+    let allowed: Vec<u32> = Vec.filled(starts[followers.len()], 0)
+    for r in from..to {
+        let after = list.rules[r].lookahead
+        if after.len == 0 {
+            for i in 0..followers.len() {
+                allowed[ends[i]] = r.to_u32()
+                ends[i] += 1
+            }
+            continue
+        }
+        for glyph in list.slot_glyphs(after.start()) {
+            let i = place[glyph.to_u64()].to_u64()
+            allowed[ends[i]] = r.to_u32()
+            ends[i] += 1
+        }
+    }
+    let order: Vec<u32> = []
+    for i in 0..followers.len() { order.push(i.to_u32()) }
+    order.sort_by() { a, b =>
+        let compared = ot_compare_runs(allowed, starts[a.to_u64()], starts[a.to_u64() + 1], starts[b.to_u64()], starts[b.to_u64() + 1])
+        if compared == .Equal { a.cmp(b) } else { compared }
+    }
+    let out = OtBuckets { followers: [], runs: [], rules: [] }
+    // The bucket that holds the ZWNJ is written in a first pass, the others in a second.
+    for pass in 0..2 {
+        let i: u64 = 0
+        while i < order.len() {
+            let first = order[i].to_u64()
+            let members: Vec<u16> = []
+            let holds_zwnj = false
+            while i < order.len() {
+                let next = order[i].to_u64()
+                if next != first && ot_compare_runs(allowed, starts[first], starts[first + 1], starts[next], starts[next + 1]) != .Equal { break }
+                members.push(followers[next])
+                if followers[next].to_u32() == zwnj { holds_zwnj = true }
+                i += 1
+            }
+            if holds_zwnj != (pass == 0) { continue }
+            out.followers.push(list.add_set(members))
+            let at = out.rules.len()
+            for a in starts[first]..starts[first + 1] { out.rules.push(allowed[a]) }
+            out.runs.push(OtRun.new(at, out.rules.len() - at))
+        }
+    }
+    if !bare.is_empty() {
+        out.followers.push(OT_NONE)
+        out.runs.push(OtRun.new(out.rules.len(), bare.len()))
+        for r in bare { out.rules.push(r) }
+    }
+    out
+}
+
+/// Compares two runs of one vector, number by number and then by length.
+priv fn ot_compare_runs(numbers: Vec<u32>, a: u64, a_end: u64, b: u64, b_end: u64) -> std.Ordering {
+    let i = a
+    let j = b
+    while i < a_end && j < b_end {
+        if numbers[i] != numbers[j] { return numbers[i].cmp(numbers[j]) }
+        i += 1
+        j += 1
+    }
+    (a_end - a).cmp(b_end - b)
+}
+
+/// One side of a group: its atoms and which slots hold each.
+priv struct OtSide {
+    /// One more than the atom of each glyph id, 0 for a glyph no atom holds. The numbers are far below 65,535: a held rule takes two bytes for each slot in each of its pieces and has as many pieces as the product of its slots' atoms, so the group's byte cap allows fewer than 24,000 atoms.
+    atom_of: Vec<u16>
+    /// Each atom's glyphs, a run of `members`, ascending.
+    atoms: Vec<OtRun>
+    members: Vec<u16>
+    /// The slots that hold each atom: a held rule's place in the group times 128, plus the slot's place among the rule's, backtrack slots first.
+    holders: Vec<Vec<u32>>
+    /// Whether an atom may not be cut.
+    whole: Vec<bool>
+}
+
+/// A rule a group holds: where the atom counts of its slots start in `OtGroup.counts`, backtrack slots first, and the count of its pieces, their product.
+@derive(Copy)
+priv struct OtHeld {
+    rule: u32
+    counts: u32
+    pieces: u32
+}
+
+/// A group of one family's rules.
+priv struct OtGroup {
+    backtrack: OtSide
+    lookahead: OtSide
+    held: Vec<OtHeld>
+    counts: Vec<u32>
+    bytes: u64
+}
+
+priv fn ot_new_side(width: u64) -> OtSide { OtSide { atom_of: Vec.filled(width, 0), atoms: [], members: [], holders: [], whole: [] } }
+
+priv fn ot_new_group(width: u64) -> OtGroup { OtGroup { backtrack: ot_new_side(width), lookahead: ot_new_side(width), held: [], counts: [], bytes: 0 } }
+
+/// One side of the rule being placed, and how it cuts the side of the group being tried. The glyphs of the rule's slots fall into kinds by which slots hold them; a kind's number is its place in `masks`, which has a bit for each slot, so 65,536 kinds, one for each glyph id, are numbered in 16 bits.
+priv struct OtCut {
+    /// Whether a slot holds each glyph id.
+    held: Vec<bool>
+    masks: Vec<u64>
+    /// The glyphs of the slots, each with its kind above it.
+    glyphs: Vec<u32>
+    /// The slots short of the farthest that hold the ZWNJ.
+    uncut: u64
+    slots: u64
+    /// The glyphs again, each with its kind and its atom's number above it, ascending: glyphs with one kind and one atom are a part.
+    parts: Vec<u64>
+    /// The count of parts in each slot.
+    counts: Vec<u32>
+}
+
+priv fn ot_new_cut(width: u64) -> OtCut { OtCut { held: Vec.filled(width, false), masks: [], glyphs: [], uncut: 0, slots: 0, parts: [], counts: [] } }
+
+/// Reads the rule's slots on this side.
+priv fn OtCut.read(mut cut: OtCut, list: OtRuleList, slots: OtRun, zwnj: u32, mut mask_of: Vec<u64>) {
+    for glyph in cut.glyphs { cut.held[(glyph & 0xFFFF).to_u64()] = false }
+    cut.glyphs.clear()
+    cut.masks.clear()
+    cut.uncut = 0
+    cut.slots = slots.len.to_u64()
+    for s in 0..cut.slots {
+        for glyph in list.slot_glyphs(slots.start() + s) {
+            let at = glyph.to_u64()
+            if mask_of[at] == 0 { cut.glyphs.push(glyph.to_u32()) }
+            mask_of[at] |= 1 << s
+            if glyph.to_u32() == zwnj && s + 1 < cut.slots { cut.uncut |= 1 << s }
+        }
+    }
+    if cut.slots > 0 {
+        for glyph in cut.glyphs {
+            let mask = mask_of[glyph.to_u64()]
+            if cut.masks.is_empty() || cut.masks[cut.masks.len() - 1] != mask { cut.masks.push(mask) }
+        }
+        cut.masks.sort_u64()
+        cut.masks.dedup()
+    }
+    for i in 0..cut.glyphs.len() {
+        let glyph = cut.glyphs[i]
+        let mask = mask_of[glyph.to_u64()]
+        mask_of[glyph.to_u64()] = 0
+        let low: u64 = 0
+        let high = cut.masks.len()
+        while low < high {
+            let middle = (low + high) / 2
+            if cut.masks[middle] < mask { low = middle + 1 } else { high = middle }
+        }
+        cut.held[glyph.to_u64()] = true
+        cut.glyphs[i] = (ot_short(low).to_u32() << 16) | glyph
+    }
+}
+
+/// The count of pieces the rule takes in a group of its own on this side, or none when it cuts a slot that must stay whole.
+priv fn OtCut.alone(cut: OtCut) -> Option<u64> {
+    let pieces: u64 = 1
+    for s in 0..cut.slots {
+        let count: u64 = 0
+        for mask in cut.masks { count += (mask >> s) & 1 }
+        if count > 1 && (cut.uncut >> s) & 1 == 1 { return .None }
+        pieces = pieces.saturating_mul(count)
+    }
+    .Some(pieces)
+}
+
+/// Finds how the rule cuts a side, and appends to `grown` each held slot an atom of which it cuts, with the count of atoms the slot gains below it. Answers whether nothing that must stay whole is cut.
+priv fn OtCut.try_side(mut cut: OtCut, side: OtSide, mut grown: Vec<u64>) -> bool {
+    cut.parts.clear()
+    cut.counts.clear()
+    for _ in 0..cut.slots { cut.counts.push(0) }
+    for glyph in cut.glyphs { cut.parts.push((side.atom_of[(glyph & 0xFFFF).to_u64()].to_u64() << 32) | glyph.to_u64()) }
+    cut.parts.sort_u64()
+    let i: u64 = 0
+    while i < cut.parts.len() {
+        let atom = cut.parts[i] >> 32
+        let first = i
+        let count: u64 = 0
+        while i < cut.parts.len() && cut.parts[i] >> 32 == atom {
+            let part = cut.parts[i] >> 16
+            count += 1
+            let mask = cut.masks[part & 0xFFFF]
+            while mask != 0 {
+                cut.counts[mask.trailing_zeros()] += 1
+                mask &= mask - 1
+            }
+            i += 1
+            while i < cut.parts.len() && cut.parts[i] >> 16 == part { i += 1 }
+        }
+        if atom == 0 { continue }
+        if i - first < side.atoms[atom - 1].len.to_u64() { count += 1 }
+        if count == 1 { continue }
+        if side.whole[atom - 1] { return false }
+        for holder in side.holders[atom - 1] { grown.push((holder.to_u64() << 32) | (count - 1)) }
+    }
+    for s in 0..cut.slots {
+        if (cut.uncut >> s) & 1 == 1 && cut.counts[s] > 1 { return false }
+    }
+    true
+}
+
+/// Makes the cut `try_side` found: cuts the atoms, and adds the new rule's slots, the first of which is `position`, to the holders of the atoms they hold.
+priv fn OtCut.make(cut: OtCut, mut side: OtSide, position: u32) {
+    let i: u64 = 0
+    while i < cut.parts.len() {
+        let atom = cut.parts[i] >> 32
+        let first = i
+        while i < cut.parts.len() && cut.parts[i] >> 32 == atom { i += 1 }
+        let held: Vec<u32> = []
+        let at = side.members.len()
+        let cuts = true
+        // The next part takes the old atom's number when nothing has taken it.
+        let reuse = atom != 0
+        if atom != 0 {
+            let run = side.atoms[atom - 1]
+            at = run.start()
+            cuts = i - first < run.len.to_u64() || cut.parts[first] >> 16 != cut.parts[i - 1] >> 16
+            if cuts {
+                held = side.holders[atom - 1].clone()
+                let outside: Vec<u16> = []
+                for m in run.start()..run.end() {
+                    if !cut.held[side.members[m].to_u64()] { outside.push(side.members[m]) }
+                }
+                if !outside.is_empty() {
+                    for m in 0..outside.len() { side.members[at + m] = outside[m] }
+                    side.atoms[atom - 1] = OtRun.new(at, outside.len())
+                    at += outside.len()
+                    reuse = false
+                }
+            }
+        }
+        let j = first
+        while j < i {
+            let part = cut.parts[j] >> 16
+            let from = j
+            while j < i && cut.parts[j] >> 16 == part { j += 1 }
+            let index = atom
+            if cuts {
+                if reuse { reuse = false } else {
+                    side.atoms.push(OtRun.empty())
+                    side.holders.push(held.clone())
+                    side.whole.push(false)
+                    index = side.atoms.len()
+                }
+                side.atoms[index - 1] = OtRun.new(at, j - from)
+                for p in from..j {
+                    let glyph = (cut.parts[p] & 0xFFFF).to_u16()
+                    if at < side.members.len() { side.members[at] = glyph } else { side.members.push(glyph) }
+                    side.atom_of[glyph.to_u64()] = ot_short(index)
+                    at += 1
+                }
+            }
+            let mask = cut.masks[part & 0xFFFF]
+            if mask & cut.uncut != 0 { side.whole[index - 1] = true }
+            while mask != 0 {
+                side.holders[index - 1].push(position + mask.trailing_zeros().to_u32())
+                mask &= mask - 1
+            }
+        }
+    }
+}
+
+/// The placing of a lookup's rules: the rule at hand on both sides, and what is used again from rule to rule.
+priv struct OtPacker {
+    zwnj: u32
+    backtrack: OtCut
+    lookahead: OtCut
+    mask_of: Vec<u64>
+    grown: Vec<u64>
+    /// The count of pieces the rule at hand takes in a group of its own.
+    alone: u64
+}
+
+/// Reads the rule at hand, and answers whether a group can hold it.
+priv fn OtPacker.read(mut p: OtPacker, list: OtRuleList, rule: OtPackRule) -> bool {
+    p.backtrack.read(list, rule.backtrack, p.zwnj, mut p.mask_of)
+    p.lookahead.read(list, rule.lookahead, p.zwnj, mut p.mask_of)
+    if p.backtrack.alone() is .Some(before) {
+        if p.lookahead.alone() is .Some(after) {
+            p.alone = before.saturating_mul(after)
+            return true
+        }
+    }
+    false
+}
+
+/// Puts the rule at hand into a group when the pieces and bytes it adds are few enough, and answers whether they are.
+priv fn OtPacker.join(mut p: OtPacker, mut group: OtGroup, list: OtRuleList, index: u32) -> bool {
+    p.grown.clear()
+    if !p.backtrack.try_side(group.backtrack, mut p.grown) { return false }
+    if !p.lookahead.try_side(group.lookahead, mut p.grown) { return false }
+    let most = p.alone.saturating_add(OT_REFINE_SLACK)
+    let rule = list.rules[index.to_u64()]
+    let own: u64 = 1
+    for count in p.backtrack.counts { own = own.saturating_mul(count.to_u64()) }
+    for count in p.lookahead.counts { own = own.saturating_mul(count.to_u64()) }
+    let bytes = own.saturating_mul(rule.bytes())
+    if own > most || group.bytes.saturating_add(bytes) > OT_GROUP_BYTES_CAP { return false }
+    p.grown.sort_u64()
+    let pieces = own
+    let i: u64 = 0
+    while i < p.grown.len() {
+        let place = p.grown[i] >> 39
+        let held = group.held[place]
+        let grew = held.pieces.to_u64()
+        while i < p.grown.len() && p.grown[i] >> 39 == place {
+            let slot = p.grown[i] >> 32
+            let extra: u64 = 0
+            while i < p.grown.len() && p.grown[i] >> 32 == slot {
+                extra += p.grown[i] & 0xFFFFFFFF
+                i += 1
+            }
+            let count = group.counts[held.counts.to_u64() + (slot & 127)].to_u64()
+            grew = (grew / count).saturating_mul(count + extra)
+        }
+        let added = grew - held.pieces.to_u64()
+        pieces = pieces.saturating_add(added)
+        bytes = bytes.saturating_add(added.saturating_mul(list.rules[held.rule.to_u64()].bytes()))
+        if pieces > most || group.bytes.saturating_add(bytes) > OT_GROUP_BYTES_CAP { return false }
+    }
+    // The rule joins: the held rules' counts grow, and then the rule is held.
+    for entry in p.grown {
+        let slot = entry >> 32
+        group.counts[group.held[slot >> 7].counts.to_u64() + (slot & 127)] += (entry & 0xFFFFFFFF).to_u32()
+    }
+    let last = OT_NONE.to_u64()
+    for entry in p.grown {
+        let place = entry >> 39
+        if place == last { continue }
+        last = place
+        let held = group.held[place]
+        let end = if place + 1 < group.held.len() { group.held[place + 1].counts.to_u64() } else { group.counts.len() }
+        let product: u64 = 1
+        for c in held.counts.to_u64()..end { product *= group.counts[c].to_u64() }
+        held.pieces = product.to_u32()
+        group.held[place] = held
+    }
+    let position = group.held.len().to_u32()
+    group.held.push(OtHeld { rule: index, counts: group.counts.len().to_u32(), pieces: own.to_u32() })
+    for count in p.backtrack.counts { group.counts.push(count) }
+    for count in p.lookahead.counts { group.counts.push(count) }
+    group.bytes += bytes
+    p.backtrack.make(mut group.backtrack, position << 7)
+    p.lookahead.make(mut group.lookahead, (position << 7) + rule.backtrack.len)
+    true
+}
+
+/// A subtable before it is written: a group, or with `group` `OT_NONE` the rule kept whole.
+@derive(Copy)
+priv struct OtEntry {
+    group: u32
+    family: u32
+    rule: u32
+}
+
+/// A lookup's rules in subtables: the groups, and the entries in the order of the subtables.
+priv struct OtGrouping {
+    groups: Vec<OtGroup>
+    entries: Vec<OtEntry>
+}
+
+/// Groups the rules `ids` names, those of the input glyphs with the most rules first.
+priv fn ot_group_rules(list: OtRuleList, ids: Vec<u32>, families: OtFamilies) -> OtGrouping fails { BuildError } {
+    let keys: Vec<u64> = []
+    for i in 0..ids.len() {
+        let rule = list.rules[ids[i].to_u64()]
+        let slots = std.num.max(rule.backtrack.len, rule.lookahead.len)
+        if slots.to_u64() > OT_MAX_SLOTS { fail build_failure("a chained-context rule has $slots slots on one side, past the $OT_MAX_SLOTS the packer cuts") }
+        keys.push((rule.input.to_u64() << 32) | i)
+    }
+    keys.sort_u64()
+    // A stream is one input glyph's rules, a run of `keys`; the longest goes first, and of two as long the one whose first rule comes first.
+    let streams: Vec<OtRun> = []
+    let at: u64 = 0
+    while at < keys.len() {
+        let from = at
+        while at < keys.len() && keys[at] >> 32 == keys[from] >> 32 { at += 1 }
+        streams.push(OtRun.new(from, at - from))
+    }
+    streams.sort_by() { a, b =>
+        if a.len != b.len { b.len.cmp(a.len) } else { (keys[a.start()] & 0xFFFFFFFF).cmp(keys[b.start()] & 0xFFFFFFFF) }
+    }
+    let width = list.width()
+    let p = OtPacker { zwnj: families.zwnj_id(), backtrack: ot_new_cut(width), lookahead: ot_new_cut(width), mask_of: Vec.filled(width, 0), grown: [], alone: 0 }
+    let out = OtGrouping { groups: [], entries: [] }
+    for stream in streams {
+        let family = families.family((keys[stream.start()] >> 32).to_u16())
+        // Where the stream's next rule may go, and where an entry of its own goes.
+        let start: u64 = 0
+        let fresh: u64 = 0
+        for k in stream.start()..stream.end() {
+            let index = ids[keys[k] & 0xFFFFFFFF]
+            let rule = list.rules[index.to_u64()]
+            let fits = p.read(list, rule)
+            let placed = false
+            if fits {
+                for e in start..out.entries.len() {
+                    let entry = out.entries[e]
+                    if entry.family != family || entry.group == OT_NONE { continue }
+                    if p.join(mut out.groups[entry.group.to_u64()], list, index) {
+                        start = e
+                        placed = true
+                        break
+                    }
+                }
+            }
+            if !placed {
+                let entry = OtEntry { group: OT_NONE, family, rule: index }
+                if fits && p.alone.saturating_mul(rule.bytes()) <= OT_GROUP_BYTES_CAP {
+                    let group = ot_new_group(width)
+                    let joined = p.join(mut group, list, index)
+                    assert joined
+                    entry.group = out.groups.len().to_u32()
+                    out.groups.push(group)
+                }
+                out.entries.push(entry)
+                let e = out.entries.len() - 1
+                while e > fresh {
+                    out.entries.swap(e, e - 1)
+                    e -= 1
+                }
+                start = fresh
+            }
+            fresh = start + 1
+        }
+    }
+    out
+}
+
+/// The classes of a side's atoms, numbered from 1 by first glyph: the class of each atom, and the glyphs with the class of each.
+priv struct OtNumbering {
+    class_of: Vec<u16>
+    glyphs: Vec<u16>
+    classes: Vec<u16>
+}
+
+priv fn OtSide.numbering(side: OtSide) -> OtNumbering {
+    let n = OtNumbering { class_of: Vec.filled(side.atoms.len(), 0), glyphs: [], classes: [] }
+    let next: u16 = 0
+    for glyph in 0..side.atom_of.len() {
+        let atom = side.atom_of[glyph].to_u64()
+        if atom == 0 { continue }
+        if n.class_of[atom - 1] == 0 {
+            next += 1
+            n.class_of[atom - 1] = next
+        }
+        n.glyphs.push(glyph.to_u16())
+        n.classes.push(n.class_of[atom - 1])
+    }
+    n
+}
+
+/// Appends the classes a set is the union of, ascending.
+priv fn OtSide.classes_of(side: OtSide, n: OtNumbering, set: [u16], mut classes: Vec<u16>) {
+    let last: u16 = 0
+    for glyph in set {
+        let class = n.class_of[side.atom_of[glyph.to_u64()].to_u64() - 1]
+        if class > last {
+            classes.push(class)
+            last = class
+        }
+    }
+}
+
+/// Calls `write` with the classes of each piece of a held rule, its backtrack slots' and then its lookahead slots', the last slot's changing fastest.
+priv fn OtGroup.each_piece(group: OtGroup, list: OtRuleList, rule: OtPackRule, backtrack: OtNumbering, lookahead: OtNumbering, write: |[u16]|) {
+    let choices: Vec<u16> = []
+    let starts: Vec<u64> = [0]
+    for s in rule.backtrack.start()..rule.backtrack.end() {
+        group.backtrack.classes_of(backtrack, list.slot_glyphs(s), mut choices)
+        starts.push(choices.len())
+    }
+    for s in rule.lookahead.start()..rule.lookahead.end() {
+        group.lookahead.classes_of(lookahead, list.slot_glyphs(s), mut choices)
+        starts.push(choices.len())
+    }
+    let slots = starts.len() - 1
+    let at: Vec<u64> = []
+    let piece: Vec<u16> = []
+    for s in 0..slots {
+        at.push(starts[s])
+        piece.push(choices[starts[s]])
+    }
+    loop {
+        write(piece)
+        let s = slots
+        while s > 0 && at[s - 1] + 1 == starts[s] {
+            s -= 1
+            at[s] = starts[s]
+            piece[s] = choices[at[s]]
+        }
+        if s == 0 { return }
+        at[s - 1] += 1
+        piece[s - 1] = choices[at[s - 1]]
+    }
+}
+
+/// Appends a group as a format-2 subtable, its context ClassDefs arrays with `arrays`, and answers it with its count of pieces.
+priv fn OtGroup.write(group: OtGroup, mut table: OtTable, list: OtRuleList, arrays: bool) -> (OtSubtable, u64) {
+    let backtrack = group.backtrack.numbering()
+    let lookahead = group.lookahead.numbering()
+    let inputs: Vec<u16> = []
+    for held in group.held { inputs.push(list.rules[held.rule.to_u64()].input) }
+    ot_ascending(mut inputs)
+    let sets: Vec<OtRun> = [OtRun.none()]
+    let classes: Vec<u16> = []
+    let first = table.rules.len()
+    for i in 0..inputs.len() {
+        classes.push(i.to_u16() + 1)
+        let at = table.rules.len()
+        for held in group.held {
+            let rule = list.rules[held.rule.to_u64()]
+            if rule.input != inputs[i] { continue }
+            let before = rule.backtrack.len.to_u64()
+            let records: [u16] = list.records.view_of()[rule.records.start()..rule.records.end()]
+            group.each_piece(list, rule, backtrack, lookahead) { piece =>
+                let _ = table.add_rule(piece[0..before], [], piece[before..piece.len()], records)
+            }
+        }
+        sets.push(OtRun.new(at, table.rules.len() - at))
+    }
+    let pieces = table.rules.len() - first
+    let coverage = table.pool.add_coverage(inputs)
+    let backtrack_classes = ot_add_font_tools_class_def(mut table.pool, backtrack.glyphs, backtrack.classes, arrays)
+    let input_classes = ot_add_font_tools_class_def(mut table.pool, inputs, classes, false)
+    let lookahead_classes = ot_add_font_tools_class_def(mut table.pool, lookahead.glyphs, lookahead.classes, arrays)
+    let at = table.runs.len()
+    for set in sets { table.runs.push(set) }
+    (.ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets: OtRun.new(at, sets.len()) }, pieces)
+}
+
+/// Appends the ClassDef that gives each of `glyphs`, which ascend with none twice, the class at the same place of `classes`, none of them 0, and answers its index. It has the format fontTools picks: ranges when three words a range are fewer than a word a glyph from the first to the last and one more, else the array, and with `arrays` the array always. A ClassDef of no glyph has format 2.
+pub fn ot_add_font_tools_class_def(mut pool: OtPool, glyphs: [u16], classes: [u16], arrays: bool) -> u32 {
+    if glyphs.is_empty() { return pool.push_class_def(true, 0, OtRun.empty()) }
+    let count: u64 = 1
+    for i in 1..glyphs.len() {
+        if classes[i] != classes[i - 1] || glyphs[i].to_u32() != glyphs[i - 1].to_u32() + 1 { count += 1 }
+    }
+    let first = glyphs[0]
+    let span = (glyphs[glyphs.len() - 1] - first).to_u64() + 1
+    let at = pool.words.len()
+    if arrays || count * 3 >= span + 1 {
+        for _ in 0..span { pool.words.push(0) }
+        for i in 0..glyphs.len() { pool.words[at + (glyphs[i] - first).to_u64()] = classes[i] }
+        return pool.push_class_def(false, first, OtRun.new(at, span))
+    }
+    let from: u64 = 0
+    for i in 1..=glyphs.len() {
+        if i < glyphs.len() && classes[i] == classes[i - 1] && glyphs[i].to_u32() == glyphs[i - 1].to_u32() + 1 { continue }
+        pool.words.push(glyphs[from])
+        pool.words.push(glyphs[i - 1])
+        pool.words.push(classes[from])
+        from = i
+    }
+    pool.push_class_def(true, 0, OtRun.new(at, 3 * count))
+}
+
+/// Appends a Coverage for each slot of a run, and answers the coverages' run.
+priv fn ot_slot_coverages(mut table: OtTable, list: OtRuleList, slots: OtRun) -> OtRun {
+    let at = table.pool.coverages.len()
+    for s in slots.start()..slots.end() { let _ = table.pool.add_coverage(list.slot_glyphs(s)) }
+    OtRun.new(at, slots.len.to_u64())
+}
+
+/// Appends a rule as a format-3 subtable, and answers it.
+priv fn ot_whole_rule(mut table: OtTable, list: OtRuleList, rule: OtPackRule) -> OtSubtable {
+    let backtrack = ot_slot_coverages(mut table, list, rule.backtrack)
+    let input = OtRun.new(table.pool.add_coverage([rule.input]).to_u64(), 1)
+    let lookahead = ot_slot_coverages(mut table, list, rule.lookahead)
+    let words: [u16] = list.records.view_of()[rule.records.start()..rule.records.end()]
+    let records = table.pool.add_words(words)
+    .ChainCoverages { backtrack, input, lookahead, records }
+}
+
+/// What writing a lookup's rules came to: its subtables, a run of `OtTable.subtables`, the count of its rules in pieces, and the count of rules kept whole.
+@derive(Copy)
+priv struct OtPacked {
+    subtables: OtRun
+    pieces: u64
+    kept: u64
+}
+
+/// Groups rules and appends their subtables.
+priv fn ot_pack_rules(mut table: OtTable, list: OtRuleList, ids: Vec<u32>, families: OtFamilies, arrays: bool) -> OtPacked fails { BuildError } {
+    let grouping = ot_group_rules(list, ids, families)?
+    let subtables: Vec<OtSubtable> = []
+    let pieces: u64 = 0
+    let kept: u64 = 0
+    for entry in grouping.entries {
+        if entry.group == OT_NONE {
+            pieces += 1
+            kept += 1
+            subtables.push(ot_whole_rule(mut table, list, list.rules[entry.rule.to_u64()]))
+            continue
+        }
+        let (subtable, count) = grouping.groups[entry.group.to_u64()].write(mut table, list, arrays)
+        pieces += count
+        subtables.push(subtable)
+    }
+    let at = table.subtables.len()
+    for subtable in subtables { table.subtables.push(subtable) }
+    OtPacked { subtables: OtRun.new(at, subtables.len()), pieces, kept }
+}
+
+/// Dispatches every lookup of a GSUB that qualifies, over the font's glyph names in glyph order, and answers what each came to, in lookup order.
+pub fn ot_pack_gsub(mut table: OtTable, glyph_names: [str], min_subtables: u64) -> Vec<OtDispatched> fails { BuildError } {
+    let families = OtFamilies.new(glyph_names)
+    let out: Vec<OtDispatched> = []
+    for index in 0..table.lookups.len() {
+        let lookup = table.lookups[index]
+        if !ot_qualifies(table, lookup, min_subtables) { continue }
+        let list = ot_rule_list(table, lookup.subtables)?
+        let rules = list.rules.len()
+        let first_nested = table.lookups.len()
+        let outer: Vec<u32> = []
+        let nested: Vec<Vec<u32>> = []
+        let bucketed: u64 = 0
+        let from: u64 = 0
+        while from < rules {
+            let input = list.rules[from].input
+            let to = from
+            while to < rules && list.rules[to].input == input { to += 1 }
+            let buckets = list.buckets(from, to, families.zwnj_id())
+            for depth in 0..buckets.runs.len() {
+                if first_nested + depth > 0xFFFF { fail build_failure("the dispatch's nested lookup ${first_nested + depth} is past the 65,535 lookups a lookup list holds") }
+                let follower = buckets.followers[depth]
+                let lookahead = if follower == OT_NONE { OtRun.empty() } else { list.add_slots([follower]) }
+                let records = list.add_records([0, (first_nested + depth).to_u16()])
+                outer.push(list.rules.len().to_u32())
+                list.rules.push(OtPackRule { backtrack: OtRun.empty(), lookahead, records, input })
+                let run = buckets.runs[depth]
+                bucketed += run.len.to_u64()
+                if nested.len() <= depth { nested.push([]) }
+                for r in run.start()..run.end() { nested[depth].push(buckets.rules[r]) }
+            }
+            from = to
+        }
+        let pieces: u64 = 0
+        let kept: u64 = 0
+        let subtables: u64 = 0
+        let nested_lookups: Vec<u64> = []
+        for depth in 0..nested.len() {
+            let packed = ot_pack_rules(mut table, list, nested[depth], families, false)?
+            pieces += packed.pieces
+            kept += packed.kept
+            subtables += packed.subtables.len.to_u64()
+            nested_lookups.push(table.lookups.len())
+            table.lookups.push(OtLookup { kind: 6, extension: lookup.extension, flag: lookup.flag, mark_filtering_set: lookup.mark_filtering_set, subtables: packed.subtables })
+        }
+        let packed = ot_pack_rules(mut table, list, outer, families, true)?
+        kept += packed.kept
+        subtables += packed.subtables.len.to_u64()
+        lookup.subtables = packed.subtables
+        table.lookups[index] = lookup
+        out.push(OtDispatched { lookup_index: index, rules, bucketed_rules: bucketed, outer_rules: outer.len(), outer_packed_rules: packed.pieces, nested_lookups, nested_packed_rules: pieces, format2_subtables: subtables - kept, kept_format3: kept })
+    }
+    out
+}
+
+/// A number with a comma between its thousands.
+priv fn ot_thousands(value: u64) -> str {
+    let digits = "$value"
+    let out = std.bytes.Bytes.new()
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push_str(",") }
+        out.push_byte(digits.byte(i))
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// A number with the noun after it, plural but for one.
+priv fn ot_counted(count: u64, noun: str) -> str { "${ot_thousands(count)} $noun${if count == 1 { "" } else { "s" }}" }
+
+priv fn ot_coverage_bytes(pool: OtPool, index: u32) -> u64 { 4 + 2 * pool.coverages[index.to_u64()].words.len.to_u64() }
+
+priv fn ot_class_def_bytes(pool: OtPool, index: u32) -> u64 {
+    let class_def = pool.class_defs[index.to_u64()]
+    (if class_def.ranges { 4 } else { 6 }) + 2 * class_def.words.len.to_u64()
+}
+
+/// Refuses a GSUB in which a format-2 chained-context subtable takes more than `OT_GROUP_BYTES_LIMIT` bytes with its rules, its rule sets, its Coverage and its ClassDefs, and says what they come to. `outer` are the lookups whose context ClassDefs are arrays, which the message counts apart.
+pub fn ot_check_group_sizes(table: OtTable, outer: [u64]) fails { BuildError } {
+    for index in 0..table.lookups.len() {
+        let lookup = table.lookups[index]
+        if lookup.kind != 6 { continue }
+        let outer_lookup = false
+        for held in outer { outer_lookup = outer_lookup || held == index }
+        for at in 0..lookup.subtables.len.to_u64() {
+            if table.subtables[lookup.subtables.start() + at] is .ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets } {
+                let set_count: u64 = 0
+                let rule_count: u64 = 0
+                let rules: u64 = 0
+                for s in sets.start()..sets.end() {
+                    let set = table.runs[s]
+                    if set.is_none() { continue }
+                    set_count += 1
+                    rule_count += set.len.to_u64()
+                    for r in set.start()..set.end() {
+                        let rule = table.rules[r]
+                        rules += 8 + 2 * (rule.backtrack.to_u64() + rule.input.to_u64() + rule.lookahead.to_u64()) + 4 * rule.records.to_u64()
+                    }
+                }
+                let set_bytes = 2 * set_count + 2 * rule_count
+                let context = ot_class_def_bytes(table.pool, backtrack_classes) + ot_class_def_bytes(table.pool, lookahead_classes)
+                let arrays: u64 = 0
+                if outer_lookup {
+                    for class_def in [backtrack_classes, lookahead_classes] {
+                        if !table.pool.class_defs[class_def.to_u64()].ranges { arrays += ot_class_def_bytes(table.pool, class_def) }
+                    }
+                }
+                let rest = 12 + 2 * sets.len.to_u64() + ot_coverage_bytes(table.pool, coverage) + ot_class_def_bytes(table.pool, input_classes) + context - arrays
+                let total = rules + set_bytes + arrays + rest
+                if total > OT_GROUP_BYTES_LIMIT {
+                    fail build_failure("GSUB lookup $index subtable $at holds ${ot_thousands(total)} bytes, over the ${ot_thousands(OT_GROUP_BYTES_LIMIT)} bytes one chained-context subtable is held to, whose 16-bit offsets no serializer can split: ${ot_thousands(rules)} bytes of format-2 rules, ${ot_thousands(set_bytes)} bytes of rule sets (${ot_counted(rule_count, "rule")} in ${ot_counted(set_count, "set")}), ${ot_thousands(arrays)} bytes of context ClassDef arrays and ${ot_thousands(rest)} bytes of its header, Coverage and other ClassDefs")
+                }
+            }
+        }
+    }
+}

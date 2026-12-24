@@ -499,7 +499,7 @@ priv fn UnitPool.read_errors(mut pool: UnitPool, at: u64, mut process: UnitProce
     process.stderr = -1
 }
 
-/// Writes what a unit's standard input takes now, and closes it after the last byte or once the unit reads no more.
+/// Writes what a unit's standard input takes now, and closes it after the last byte, once the unit reads no more, or after a write that takes no bytes.
 priv fn UnitPool.feed(mut pool: UnitPool, at: u64, mut process: UnitProcess) needs { Posix } {
     let over = true
     if pool.running[at].fed is .Some(texts) {
@@ -507,7 +507,7 @@ priv fn UnitPool.feed(mut pool: UnitPool, at: u64, mut process: UnitProcess) nee
         match tried {
             .Ok(wrote) => {
                 pool.running[at].fed_to += wrote.to_u64()
-                over = pool.running[at].fed_to == texts.len()
+                over = wrote == 0 || pool.running[at].fed_to == texts.len()
             },
             .Err(error) => { over = error.code != std.os.EINTR && error.code != std.os.EAGAIN },
         }

@@ -1,0 +1,38 @@
+// The tests of the names and labels of cells.
+namespace ams_build
+
+test "a cell's repr is the dataclass's and a name it would escape is refused" {
+    let index = chain_index()
+    let pool = glyph_pool(index)
+    assert repr_cell(pool, cell_named(mut pool, "qsTea", "full", .None, .Some("baseline"), [])) == "CellId(rune='qsTea', stance='full', entry=None, exit='baseline', adjustments=())"
+    let one = cell_named(mut pool, "qsTea", "full", .Some("x-height"), .None, ["ex-ext-1"])
+    assert repr_cell(pool, one) == "CellId(rune='qsTea', stance='full', entry='x-height', exit=None, adjustments=('ex-ext-1',))"
+    assert (try check_cell(pool, one)).is_ok()
+    one.adjustments.push(pool.intern("it's"))
+    assert repr_cell(pool, one).ends_with("adjustments=('ex-ext-1', 'it's'))")
+    assert (try check_cell(pool, one)).is_err()
+}
+
+test "a cell's label gives its heights as y values" {
+    let index = chain_index()
+    let pool = glyph_pool(index)
+    assert chain_label(index, pool, cell_named(mut pool, "qsMay", "loop", .Some("baseline"), .Some("x-height"), ["en-ext-1", "locked"]))? == "qsMay.loop.en-y0.ex-y5.en-ext-1.locked"
+    let told = ""
+    chain_label(index, pool, cell_named(mut pool, "qsMay", "loop", .None, .Some("top"), [])) catch { BuildError { message } => {
+        told = message.clone()
+        ""
+    } }
+    assert told == "CellId(rune='qsMay', stance='loop', entry=None, exit='top', adjustments=()): no height \"top\" in the registry"
+}
+
+test "the pool gives the spec's names their own symbols" {
+    let index = chain_index()
+    let pool = glyph_pool(index)
+    assert pool.find("x-height") == index.sym_of("x-height") && index.sym_of("qsNo") == .Some(pool.intern("qsNo"))
+    let .Some(may) = rune_named(index, "qsMay") else { assert false }
+    assert default_stance_of(may) == index.sym_of("loop") && rune_named(index, "loop").is_none()
+    assert ams_kernel.texts_of(index, overlay_features(index, "cosmetic")) == ["ss06", "ss09"] && registered_features(index).len() == 3
+    let other = ams_kernel.Interner.new()
+    let cell = cell_named(mut pool, "qsMay", "loop", .None, .Some("x-height"), ["locked"])
+    assert repr_cell(other, recast_cell(pool, mut other, cell)) == repr_cell(pool, cell)
+}

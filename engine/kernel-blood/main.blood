@@ -55,7 +55,11 @@ priv fn read_spec(path: str) -> Spec needs { std.sys.Fs } fails { RunError } {
     parse_spec(text) catch { IngestError { message } => fail failed("$path: $message") }
 }
 
-pub fn read_index(path: str) -> Index needs { std.sys.Fs } fails { RunError } { Index.new(read_spec(path)?) }
+/// Reads the index of a dump, refusing one past what the kernel can settle.
+pub fn read_index(path: str) -> Index needs { std.sys.Fs } fails { RunError } {
+    let spec = read_spec(path)?
+    Index.within(move spec) catch { IngestError { message } => fail failed("$path: $message") }
+}
 
 /// The symbols of some features. A name the spec never mentions is refused, since a run under it would settle another configuration.
 pub fn feature_syms(index: Index, spec: str, names: Vec<str>) -> Vec<Sym> fails { RunError } {
@@ -75,7 +79,8 @@ priv fn spec_echo(path: str) needs { std.sys.Host } fails { RunError } {
 
 /// Writes the spec of the table `every-set` as a dump, for a check that shares no code with the derivation to read.
 priv fn derive_spec(path: str) needs { std.sys.Host } fails { RunError } {
-    let index = read_index(path)?
+    // The derivation reads names alone, so a spec past what settles has one too.
+    let index = Index.build(read_spec(path)?, [])
     let derived = derive(index) catch { SettleError { message, .. } => fail failed("$path: $message") }
     let out = emit_spec(derived.spec)
     out.push("\n")
@@ -396,8 +401,8 @@ priv fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        // A write to a pipe that nothing reads fails with a message of its own, in place of ending the process.
-        std.sys.Process.ignore_sigpipe()
-        run(std.os.args())
+        settle_streams()
+        // The usage answers a command line that is not text, as it does no command line.
+        run(read_arguments() ?? [])
     }
 }

@@ -3,6 +3,9 @@ namespace ams_kernel
 
 priv const SHARDS: u64 = 16
 
+/// Where the four slots start in a key.
+pub const TRACE_SLOTS: u64 = 28
+
 pub struct TraceTable {
     priv shards: Vec<WordMap<u64>>,
     /// How many buckets a shard may have, or zero for no limit.
@@ -26,7 +29,7 @@ pub fn TraceTable.get(t: TraceTable, key: u64) -> Option<u64> {
 /// Whether a key's window has nothing past its first slot, so that every later enumeration asks for it again.
 priv fn is_pinned(key: u64) -> bool {
     let unknown = UNKNOWN.bits.to_u64()
-    ((key >> 32) & 0x1F_FFFF) == (unknown | (unknown << 7) | (unknown << 14))
+    ((key >> (TRACE_SLOTS + 7)) & 0x1F_FFFF) == (unknown | (unknown << 7) | (unknown << 14))
 }
 
 /// Maps a key to a trace. Answers whether a full shard was emptied to make room.
@@ -76,7 +79,7 @@ pub fn TraceTable.drain(mut t: TraceTable) -> Vec<(u64, u64)> {
 test "a bounded table empties a full shard but for the windows only their first slot narrows" {
     let t = TraceTable.new(128)
     let unknown = UNKNOWN.bits.to_u64()
-    let pinned = 77 | (9 << 25) | (unknown << 32) | (unknown << 39) | (unknown << 46)
+    let pinned = 77 | (9 << TRACE_SLOTS) | (unknown << (TRACE_SLOTS + 7)) | (unknown << (TRACE_SLOTS + 14)) | (unknown << (TRACE_SLOTS + 21))
     t.put(pinned, 5)
     let evicted = false
     for i in 1..2000 { if t.put(i, i) { evicted = true } }

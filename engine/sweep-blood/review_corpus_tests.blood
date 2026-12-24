@@ -140,3 +140,25 @@ test "a build with no snapshot has no units, and deletes the shards of the class
         assert leads_somewhere("$at/out/units/notes.txt") && !leads_somewhere("$at/out/units/joins.json") && !leads_somewhere("$at/out/manifest.json.partial")
     }
 }
+
+test "without a spec there is no corpus where only a join table changed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-corpus")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        make_directories("$at/old")?
+        make_directories("$at/new")?
+        std.sys.Fs.write("$at/new/f.otf", font_bytes(metric_tables(550)))?
+        let rule = "qsAh|-|-|-|-|-|qsAh.a|-|\n"
+        let configs: Vec<str> = []
+        for config in SETTLED_CONFIGS {
+            configs.push("\"$config\"")
+            write_tables("$at/old", config, rule, "a|b|y0|0\n", true)?
+            write_file("$at/old/${certificates_name(config)}", pack(b"{\"rule\":0,\"text\":[58998],\"under\":null}\n"))?
+            write_tables("$at/new", config, rule, "a|b|break|0\n", false)?
+        }
+        let snapshot = Snapshot { directory: "$at/old", record: ams_kernel.parse_json("{\"configs\":[${std.text.join(configs, ",")}]}")? }
+        let found = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
+        assert (if found is .Err(error) { error.message.clone() } else if found is .Ok(none) { if none.is_none() { "no spec" } else { "a corpus" } } else { "" }) == "no spec"
+    }
+}

@@ -1,7 +1,7 @@
 // The kernel's own containers. A memo's key is one word, and a list that many entries repeat is stored once and named by an id, so a memo entry is a few bytes and a lookup reads no heap but the table.
 namespace ams_kernel
 
-/// A set of token codes ([`Token`]), stance ordinals or class positions, each below 128.
+/// A set of token codes ([`Token`]), stance ordinals, class positions or a window's cells by place, each below 128.
 @derive(Copy, Eq, Hash)
 pub struct Mask {
     pub lo: u64,
@@ -23,10 +23,48 @@ pub fn Mask.add(mut m: Mask, bit: u32) {
     if (bit & 64) == 0 { m.lo |= one << (bit & 63).to_u64() } else { m.hi |= one << (bit & 63).to_u64() }
 }
 
+/// The set of one member.
+pub fn Mask.one(bit: u32) -> Mask {
+    let m = NO_BITS
+    m.add(bit)
+    m
+}
+
 pub fn Mask.both(a: Mask, b: Mask) -> Mask { Mask { lo: a.lo & b.lo, hi: a.hi & b.hi } }
 pub fn Mask.either(a: Mask, b: Mask) -> Mask { Mask { lo: a.lo | b.lo, hi: a.hi | b.hi } }
 pub fn Mask.without(a: Mask, b: Mask) -> Mask { Mask { lo: a.lo & ~b.lo, hi: a.hi & ~b.hi } }
 pub fn Mask.is_empty(m: Mask) -> bool { (m.lo | m.hi) == 0 }
+pub fn Mask.count(m: Mask) -> u64 { m.lo.popcount() + m.hi.popcount() }
+
+/// The members below `count`, which is at most 128.
+pub fn Mask.first(count: u64) -> Mask {
+    let one: u64 = 1
+    Mask {
+        lo: if count >= 64 { std.u64.MAX } else { (one << count) - 1 },
+        hi: if count <= 64 { 0 } else if count >= 128 { std.u64.MAX } else { (one << (count - 64)) - 1 },
+    }
+}
+
+/// A number kept in two bytes. Traps for one that does not fit, where the conversion alone keeps the low bits.
+@inline
+pub fn two_bytes(n: u32) -> u16 {
+    assert n < 0x1_0000
+    n.to_u16()
+}
+
+/// A set of stylistic sets, by their codes in the index.
+@derive(Copy, Eq)
+pub struct SetMask { priv words: [u64; 16] }
+
+pub const NO_SETS: SetMask = SetMask { words: [0; 16] }
+
+@inline
+pub fn SetMask.has(m: SetMask, code: u32) -> bool { ((m.words[(code >> 6).to_u64()] >> (code & 63).to_u64()) & 1) == 1 }
+
+pub fn SetMask.add(mut m: SetMask, code: u32) {
+    let one: u64 = 1
+    m.words[(code >> 6).to_u64()] |= one << (code & 63).to_u64()
+}
 
 /// A one-to-one scramble of a word, zero to zero, whose top bits depend on every bit.
 @inline(always)

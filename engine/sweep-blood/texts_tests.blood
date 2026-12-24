@@ -1,0 +1,19 @@
+// The code points of a text as the command line and its files write them.
+namespace ams_sweep
+
+test "a code point is hexadecimal digits of either case, a plus sign before them or none" {
+    assert parse_hex_point("E67A") == .Some(0xE67A) && parse_hex_point("+e67a") == .Some(0xE67A) && parse_hex_point("0") == .Some(0)
+    // The surrogates are no code points of a text, and what is on either side of them is.
+    assert parse_hex_point("D7FF").is_some() && parse_hex_point("D800").is_none() && parse_hex_point("DFFF").is_none() && parse_hex_point("E000").is_some()
+    assert parse_hex_point("10FFFF") == .Some(0x10FFFF) && parse_hex_point("110000").is_none()
+    for word in ["", "+", "++1", "U+E650", "E65G", "/", ":", "@", "`"] { assert parse_hex_point(word).is_none() }
+}
+
+test "a line's code points stand between any number of spaces" {
+    let points: Vec<u32> = [1]
+    read_codepoints(" E650  E67A ", mut points)?
+    assert points == [0xE650, 0xE67A]
+    read_codepoints("", mut points)?
+    assert points.is_empty()
+    assert (try read_codepoints("E650 x", mut points)).is_err()
+}

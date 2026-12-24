@@ -1,0 +1,28 @@
+// The tests of the marker copies' names and substitutions.
+namespace ams_build
+
+priv fn pair_texts(pairs: [(str, str)]) -> Vec<str> {
+    let out: Vec<str> = []
+    for pair in pairs { out.push("${pair.0}>${pair.1}") }
+    out
+}
+
+test "a marker copy is named by its sets in name order, one copy for each subset" {
+    assert marker_glyph_name("qsTea", []) == "qsTea" && marker_glyph_name("qsTea", ["ss03", "ss02"]) == "qsTea.ss02_ss03" && locked_name("qsTea.ss03") == "qsTea.ss03.noentry"
+    let names: Vec<str> = []
+    for state in marker_states("qsTea", ["ss03", "ss05"]) { names.push("${state.glyph}:${std.text.join(state.sets, ",")}") }
+    assert names == ["qsTea.ss03:ss03", "qsTea.ss05:ss05", "qsTea.ss03_ss05:ss03,ss05"] && marker_states("qsTea", []).is_empty()
+}
+
+test "a set's substitutions start from every copy for the sets before it" {
+    let markers = Markers.new(chain_index())
+    assert markers.runes == ["qsMay", "qsNo"] && markers.sets == [["ss04"], ["ss04"]] && markers.of("qsPea").is_empty()
+    markers.sets[0] = ["ss02", "ss03", "ss05"]
+    let lookups = markers.lookups()
+    assert lookups.sets.len() == 4 && lookups.glyphs.len() == 8 && lookups.sets[3].set == "ss04"
+    assert lookups.sets[2].lines == ["    sub qsMay by qsMay.ss05;", "    sub qsMay.ss02 by qsMay.ss02_ss05;", "    sub qsMay.ss03 by qsMay.ss03_ss05;", "    sub qsMay.ss02_ss03 by qsMay.ss02_ss03_ss05;"]
+    assert pair_texts(lookups.sets[1].pairs) == ["qsMay>qsMay.ss03", "qsMay.ss02>qsMay.ss02_ss03"]
+    assert pair_texts(markers.renames(["ss03", "ss04"])) == ["qsMay>qsMay.ss03", "qsMay.noentry>qsMay.ss03.noentry", "qsNo>qsNo.ss04", "qsNo.noentry>qsNo.ss04.noentry"]
+    let every = pair_texts(markers.every_set_renames())
+    assert every.len() == 16 && every[4] == "qsMay@ss02_ss03.noentry>qsMay.ss02_ss03.noentry" && every[15] == "qsNo@ss04>qsNo.ss04"
+}

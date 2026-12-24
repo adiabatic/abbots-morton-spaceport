@@ -1,0 +1,28 @@
+// The test of the glyph facts.
+namespace ams_build
+
+test "each glyph has its traits, its drawing and whether it is isolated" {
+    let unlock = chain_unlock_json("null", "\"x-height\"", "null")
+    let plain = chain_dump("[]", "baseline")
+    let traits = "\"traits\":[]"
+    let at = plain.find(traits)?
+    let dump = "${plain[..at]}\"traits\":[\"half\",\"alt\"]${plain[at + traits.len()..]}".replace("[$unlock]", "[]")
+    let c = chain_of(move ams_kernel.index_of_dump(dump))
+    let extras = no_extras()
+    let dot = c.pool.intern("periodcentered")
+    extras.namer_dots.push(NamedDrawing { name: dot, bitmap: [c.pool.intern("#")], y_offset: 3 })
+    let cells: Vec<Vec<ams_kernel.KernCell>> = [[c.cell("qsMay", "loop", "-", "x", []), c.cell("qsMay", "loop", "x", "-", []), c.cell("qsMay", "flat", "b", "-", []), c.cell("qsNo", "bare", "-", "-", [])]]
+    let minted = mint_all(c.index, mut c.pool, extras, cells)?
+    let own = "\"traits\": [\n    \"alt\",\n    \"half\"\n   ]\n  }"
+    let bare = "{\n   \"isolated\": true\n  }"
+    let told = glyph_facts_document(c.index, c.pool, minted)?
+    assert told.starts_with("{\n \"format\": \"ams-glyph-facts/1\",\n \"glyphs\": {\n  \"periodcentered\": {},\n  \"qsMay\": {\n   \"isolated\": true,\n   $own,\n  \"qsMay.flat.en-y0\": {},\n  \"qsMay.loop.en-y5\": {\n   \"bitmap\": \"open\",\n   $own,\n  \"qsMay.loop.ex-y5\": {\n   \"isolated\": true,\n   $own,\n  \"qsMay.noentry\": {\n   $own,")
+    assert told.contains("\n  \"qsNo\": $bare,\n  \"qsNo.bare\": $bare,\n  \"qsNo.noentry\": {},") && told.ends_with("\n }\n}\n")
+    minted.raw.bare[0].record.name = c.pool.intern("qsZoo.stray")
+    let refusal = ""
+    glyph_facts_document(c.index, c.pool, minted) catch { BuildError { message } => {
+        refusal = message.clone()
+        ""
+    } }
+    assert refusal == "raw glyph 'qsZoo.stray' names no rune"
+}

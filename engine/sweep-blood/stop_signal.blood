@@ -2,10 +2,10 @@
 //
 // [`StopSignals.block`] holds the three back in the calling thread, and so in every thread started after it, and opens a descriptor that is readable once one of them has arrived, so whoever waits for a stop can wait for other things too. It must run before the process starts any thread: a thread that does not hold a signal back would be ended by it. The three stay held back until the process ends.
 //
-// A signal the process was started to ignore, as a shell script starts a background job, stays ignored on macOS. Linux delivers a signal that is held back even so.
+// A signal the process was started to ignore, as a shell script starts a background job, stays ignored on macOS. Linux delivers a signal that is held back even so; [`StopSignals.block_heeded`] leaves such a signal alone.
 namespace ams_sweep
 
-/// The signals, in the order of their numbers, which is the order in which two that arrived together are taken.
+/// The signals, in the order of their numbers.
 priv const STOP_NUMBERS: [i32; 3] = [std.os.SIGHUP, std.os.SIGINT, std.os.SIGTERM]
 
 /// The stop signals, held back, and where they arrive.
@@ -17,31 +17,37 @@ pub struct StopSignals {
     priv early: i32,
 }
 
-/// The stop signals as a C `sigset_t`.
-priv fn stop_set() -> [u64; 16] {
+/// Whether this process ignores a signal.
+priv fn is_ignored(number: i32) -> bool needs { Posix } {
+    // `struct sigaction`, whose first word is the handler. Linux's is the longest, of 19 words.
+    let held: [u64; 20] = [0; 20]
+    Posix.sigaction(number, 0, mut held) == 0 && held[0] == std.os.SIG_IGN
+}
+
+/// The stop signals as a C `sigset_t`, or, when `heeded`, those of them that the process does not ignore.
+priv fn stop_set(heeded: bool) -> [u64; 16] needs { Posix } {
     let set: [u64; 16] = [0; 16]
-    for number in STOP_NUMBERS { set[0] = set[0] | (1u64 << (number - 1).to_u64()) }
+    for number in STOP_NUMBERS { if !(heeded && is_ignored(number)) { set[0] = set[0] | (1u64 << (number - 1).to_u64()) } }
     set
 }
 
-/// Holds the stop signals back in the calling thread, and answers the mask it had.
-priv fn hold_back() -> [u64; 16] needs { Posix } fails { SweepError } {
+/// Holds the signals of a set back in the calling thread, and answers the mask it had.
+priv fn hold_back(set: [u64; 16]) -> [u64; 16] needs { Posix } fails { SweepError } {
     let old: [u64; 16] = [0; 16]
-    let status = Posix.thread_mask(if std.os.linux() { 0 } else { 1 }, stop_set(), mut old)
+    let status = Posix.thread_mask(if std.os.linux() { 0 } else { 1 }, set, mut old)
     if status != 0 { fail sweep_failure("SIGINT, SIGTERM and SIGHUP cannot be blocked (error $status)") }
     old
 }
 
 /// Opens the descriptor that tells of the signals. macOS tells of one the process ignores too, so only the others are asked for there.
-priv fn open_arrivals() -> i32 needs { Posix } fails { std.os.Errno } {
+priv fn open_arrivals(set: [u64; 16]) -> i32 needs { Posix } fails { std.os.Errno } {
     if std.os.linux() {
-        Posix.signalfd(-1, stop_set(), std.os.SFD_NONBLOCK_CLOEXEC)?
+        Posix.signalfd(-1, set, std.os.SFD_NONBLOCK_CLOEXEC)?
     } else {
         let queue = Posix.kqueue()?
         let _ = Posix.fcntl(queue, std.os.F_SETFD, 1)?
         for number in STOP_NUMBERS {
-            let held: [u64; 2] = [0, 0]
-            if Posix.sigaction(number, 0, mut held) == 0 && held[0] == std.os.SIG_IGN { continue }
+            if is_ignored(number) { continue }
             let changes: [std.os.Kevent64; 1] = [std.os.Kevent64.change(number.to_u64(), std.os.EVFILT_SIGNAL, std.os.EV_ADD | std.os.EV_CLEAR, 0)]
             let none: [std.os.Kevent64; 1] = [std.os.Kevent64.zero()]
             let _ = Posix.kevent(queue, changes, 1, mut none, 0, 0, [0, 0])?
@@ -51,9 +57,14 @@ priv fn open_arrivals() -> i32 needs { Posix } fails { std.os.Errno } {
 }
 
 /// Takes the stop signals over, as the head of this file says.
-pub fn StopSignals.block() -> StopSignals needs { Posix } fails { SweepError } {
-    let _ = hold_back()?
-    let opened = try open_arrivals()
+pub fn StopSignals.block() -> StopSignals needs { Posix } fails { SweepError } { block_set(stop_set(false))? }
+
+/// Takes over the stop signals that the process does not ignore. One that it ignores stays ignored on Linux too, so a run that `nohup` started outlives its terminal.
+pub fn StopSignals.block_heeded() -> StopSignals needs { Posix } fails { SweepError } { block_set(stop_set(true))? }
+
+priv fn block_set(set: [u64; 16]) -> StopSignals needs { Posix } fails { SweepError } {
+    let _ = hold_back(set)?
+    let opened = try open_arrivals(set)
     match opened {
         .Ok(fd) => {
             let stops = StopSignals { fd, early: 0 }
@@ -69,6 +80,8 @@ pub fn StopSignals.block() -> StopSignals needs { Posix } fails { SweepError } {
 }
 
 /// The number of a signal that has arrived, or None. It never waits.
+///
+/// On macOS signals of more than one kind that arrive before the first is taken are told of once, as SIGTERM: `sigwait` there names none of them, and a program that waits with it answers SIGTERM for a number it does not know.
 pub fn StopSignals.take(mut stops: StopSignals) -> Option<i32> needs { Posix } {
     if stops.early != 0 { return .Some(std.mem.replace(mut stops.early, 0)) }
     if std.os.linux() {
@@ -80,12 +93,7 @@ pub fn StopSignals.take(mut stops: StopSignals) -> Option<i32> needs { Posix } {
         let nothing: [std.os.Kevent64; 1] = [std.os.Kevent64.zero()]
         let events: [std.os.Kevent64; 3] = [std.os.Kevent64.zero(); 3]
         let count = Posix.kevent(stops.fd, nothing, 0, mut events, 3, 0, [0, 0]) ?? 0
-        let least: Option<i32> = .None
-        for at in 0..count.to_u64() {
-            let number = events[at].ident.to_i32()
-            if number < (least ?? std.i32.MAX) { least = .Some(number) }
-        }
-        least
+        if count > 1 { .Some(std.os.SIGTERM) } else if count == 1 { .Some(events[0].ident.to_i32()) } else { .None }
     }
 }
 
@@ -96,7 +104,7 @@ pub fn signal_name(number: i32) -> str {
 
 /// Runs a section that must finish once begun with the stop signals held back in the calling thread. One that arrives meanwhile takes its effect, which is to end the process, as the section ends. A thread the process already has must hold them back too, so this is for a command that has started none.
 pub fn with_stops_held_back<R: ?Discard>(section: () -> Result<R, SweepError> from { section }) -> Result<R, SweepError> needs { Posix } {
-    let held = try hold_back()
+    let held = try hold_back(stop_set(false))
     let before: [u64; 16] = match held {
         .Ok(mask) => mask,
         .Err(error) => { return .Err(sweep_failure(error.message)) },

@@ -1,0 +1,81 @@
+// Tests of the kern inventory's request, its command line, its stamp and its keep check.
+namespace ams_build
+
+priv const SMALL_REQUEST: str = r##"{"format":"ams-kern-inventory-request/1","inputs":"stamp","tables":[{"config":"default","head":"h","head_file":"f","joins":"j"}],"kern":{"narrowed":false,"runes":{},"kern_glyphs":{},"kern_groups":{}},"cosmetic":{},"variation_sequences":[],"namer_dots":[{"name":"periodcentered","bitmap":["#"],"y_offset":3},{"name":"periodcentered.lowered","bitmap":["#"],"y_offset":2}],"allow":[],"outputs":{"kern_tsv":null,"kern_classes":null,"glyph_facts":null,"summary":null},"answered":[],"inventory":{"pages":[{"name":"m","path":"/m"},{"name":"i","path":"/i"}],"glyph_names":"/g","target":"/out/kern-inventory.json"}}"##
+
+/// The refusal of the small request with one part of its text replaced, or nothing where it reads.
+priv fn request_refusal(from: str, to: str) -> str {
+    assert SMALL_REQUEST.contains(from)
+    let read = try parse_inventory_request(SMALL_REQUEST.replace(from, to))
+    if read is .Err(error) { error.message.clone() } else { "" }
+}
+
+test "a request reads the chain's fields and the inventory section" {
+    let read = parse_inventory_request(SMALL_REQUEST)?
+    assert read.chain.inputs == "stamp" && read.chain.tables[0].joins == "j" && read.chain.extras.namer_dots[1].y_offset == 2
+    assert read.inventory.pages == [("m", "/m"), ("i", "/i")] && read.inventory.glyph_names == "/g" && read.inventory.target == "/out/kern-inventory.json"
+}
+
+test "a request the writer never writes is refused" {
+    assert request_refusal("inventory-request/1", "inventory-request/2") == "not an ams-kern-inventory-request/1 request: its format is \"ams-kern-inventory-request/2\""
+    assert request_refusal("\"inputs\":\"stamp\"", "\"inputs\":\"stamp\",\"inputs\":\"x\"").contains("an object holds \"inputs\" twice at line 1 column ")
+    assert request_refusal("\"allow\"", "\"emit\":null,\"allow\"") == "the request holds `emit`, the glyph chain's emission, which the kern inventory does not run"
+    assert request_refusal("\"allow\"", "\"compile\":null,\"allow\"").starts_with("the request holds `compile`, the glyph chain's compile")
+    assert request_refusal("\"kern_tsv\":null", "\"kern_tsv\":\"k\"").contains("every `outputs` path is null")
+    assert request_refusal("\"answered\":[]", "\"answered\":[\"kern_tsv\"]").contains("`answered` is empty")
+    assert request_refusal("\"inventory\":", "\"inventories\":") == "the request holds no `inventory` section"
+    assert request_refusal("\"glyph_names\":\"/g\",", "").starts_with("inventory holds the fields [")
+    assert request_refusal("\"name\":\"i\"", "\"name\":\"m\"") == "inventory.pages[1] names the page m a second time"
+    assert request_refusal("\"y_offset\":3", "\"y_offset\":1E2") == "namer_dots[0].y_offset is 1e+2, not an integer within 64 bits"
+    assert request_refusal("\"y_offset\":3", "\"y_offset\":-0").is_empty()
+    assert request_refusal("\"runes\":{}", "\"runes\":[]") == "kern: at kern.runes: expected an object, got an array"
+}
+
+/// The usage mistake of a command line, or nothing where it is whole.
+priv fn usage_mistake(more: [str]) -> str {
+    let line: Vec<str> = ["spec.json", "request.json"]
+    for argument in more { line.push(argument.clone()) }
+    let read = try plan_inventory(line)
+    if read is .Err(mistake) { mistake.line ?? "the usage alone" } else { "" }
+}
+
+test "a line names its spec, its request and its flags" {
+    let plan = plan_inventory(["spec.json", "--settle-answers=a", "--follower-prefer-slots-off", "request.json", "--timings", "--timings"])?
+    assert plan == InventoryPlan { spec: "spec.json", request: "request.json", answers: .Some("a"), modes: SettleModes { simulated: true, follower_slots: false }, timings: true, echo: false }
+    assert usage_mistake(["--settle-answers="]) == "--settle-answers= takes one path, once"
+    assert usage_mistake(["--settle-answers=a", "--settle-answers=b"]) == "--settle-answers= takes one path, once"
+    assert usage_mistake(["--help"]) == "unknown flag --help" && usage_mistake(["-"]) == "unknown flag -"
+    assert usage_mistake(["extra"]) == "the usage alone" && usage_mistake(["--kern-request"]).is_empty()
+}
+
+priv fn text_sha(text: str) -> str { ams_kernel.sha256_hex(std.bytes.of_str(text)) }
+
+test "the digest names each page and the glyph-name map" {
+    assert sources_digest([ManualPage { name: "p", bytes: .None }], .None) == text_sha("p\tmissing\npostscript_glyph_names.yaml\tmissing")
+    assert sources_digest([], .Some(['x'])) == text_sha("postscript_glyph_names.yaml\t${text_sha("x")}")
+}
+
+/// Whether a document is kept under the stamp of the small inventory, over the facing pairs given.
+priv fn is_kept(document: str, facing: [(str, str)]) -> bool {
+    let sources = InventorySources { pages: [], glyph_names: .None, stamp_tables: "t", stamp_manual: "m" }
+    provide { std.sys.MemFs } {
+        let written = (try std.sys.write_text("/k", document)).ok().is_some()
+        written && sources.kept("/k", facing)
+    }
+}
+
+test "only a document with this stamp, the shape and the facing pairs is kept" {
+    let facing: Vec<(str, str)> = [("qsNo", "qsTea")]
+    let stamp = "\"stamp\":{\"tables\":\"t\",\"manual\":\"m\"}"
+    assert SMALL_INVENTORY.contains(stamp)
+    assert is_kept(SMALL_INVENTORY, facing)
+    // A key written twice holds its last value.
+    assert is_kept(SMALL_INVENTORY.replace(stamp, "\"stamp\":1,\"stamp\":{\"tables\":\"u\",\"tables\":\"t\",\"manual\":\"m\"}"), facing)
+    assert !is_kept(SMALL_INVENTORY.replace(stamp, "$stamp,\"stamp\":1"), facing)
+    assert !is_kept(SMALL_INVENTORY.replace(stamp, "$stamp,\"stamp\":{\"tables\":\"t\",\"manual\":\"n\"}"), facing)
+    assert !is_kept(SMALL_INVENTORY.replace(stamp, "\"stamp\":{\"tables\":\"t\",\"manual\":\"n\"}"), facing)
+    assert !is_kept(SMALL_INVENTORY.replace(stamp, "\"stamp\":{\"tables\":\"t\",\"manual\":\"m\",\"x\":1}"), facing)
+    assert !is_kept("$SMALL_INVENTORY{", facing) && !is_kept(SMALL_INVENTORY[0..SMALL_INVENTORY.len() - 1], facing)
+    assert !is_kept(SMALL_INVENTORY.replace("\"zwnj\":[],", ""), facing)
+    assert !is_kept(SMALL_INVENTORY, []) && !is_kept(SMALL_INVENTORY, [("qsTea", "qsNo")]) && !is_kept(SMALL_INVENTORY, [("qsNo", "qsTea"), ("qsNo", "qsTea")])
+}

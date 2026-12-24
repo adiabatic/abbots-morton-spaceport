@@ -13,6 +13,22 @@ test "a watch tells of a closed lifeline once, passing over what was written to 
     }
 }
 
+test "of a stop signal and the lifeline's end the one that came first is told of first" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
+        for signal_first in [true, false] {
+            let line = UnitLifeline.open()?
+            let watch = StopWatch.open(.Some(line.path()))?
+            if signal_first { let _ = Posix.kill(std.sys.Process.pid().to_i32(), std.os.SIGHUP) }
+            line.close()
+            if !signal_first { let _ = Posix.kill(std.sys.Process.pid().to_i32(), std.os.SIGHUP) }
+            let causes = [watch.take(), watch.take(), watch.take()]
+            let signal: Option<StopCause> = .Some(.Signal { number: std.os.SIGHUP })
+            assert causes == (if signal_first { [signal, .Some(.Lifeline), .None] } else { [.Some(.Lifeline), signal, .None] })
+            watch.close()
+        }
+    }
+}
+
 test "a lifeline that is not there is named, and one that has nothing more to give is closed" {
     provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
         let refused = try Lifeline.open(.Some("/no/where"), StopWords { command: "test", before: "", after: "" })
@@ -40,10 +56,18 @@ test "a watch tells of the end of a named pipe" {
         assert reap(maker.pid)?.is_some()
         let holder = start_unit("sh", ["-c", "exec 3>\"$$0\"; read line", path.clone()], true)?
         let watch = StopWatch.open(.Some(path))?
-        assert watch.take() == .None && !watch.is_cut()
+        // The same pipe under the name of a descriptor.
+        let opened = try StopWatch.open(.Some("/dev/fd/${watch.descriptors().1}"))
+        let .Ok(again) = move opened else {
+            watch.close()
+            assert false
+            return
+        }
+        assert watch.take() == .None && !watch.is_cut() && again.take() == .None && !again.is_cut()
         let _ = Posix.close(holder.stdin)
-        assert watch.next() == .Some(.Lifeline)
+        assert watch.next() == .Some(.Lifeline) && again.next() == .Some(.Lifeline)
         watch.close()
+        again.close()
         assert drain_pipe(holder.stdout)? == "" && drain_pipe(holder.stderr)? == ""
         wait_exit(holder.pid)?
         assert reap(holder.pid)?.is_some()

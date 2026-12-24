@@ -77,3 +77,15 @@ test "what the scanner does not read is refused with its line" {
         assert parts[parts.len() - 1] == page.1
     }
 }
+
+test "a page's line ends are read as line feeds, whichever they are" {
+    provide { std.sys.Host } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-page")?
+        defer scratch.close()?
+        let at = "${scratch.path()}/page.html"
+        for (text, read) in [("a\r\nb\rc\n\rd\r", "a\nb\nc\n\nd\n"), ("a\r\r\n", "a\n\n"), ("", "")] {
+            std.sys.Fs.write(at, std.bytes.of_str(text))?
+            assert read_page(at)? == read
+        }
+    }
+}

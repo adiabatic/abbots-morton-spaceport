@@ -1,0 +1,505 @@
+// The tests of the windows files against recorded passes, `fixtures/windows-parts/`.
+//
+// Each sequence takes one tables directory through scripted passes over small payloads: the changes made to the directory before a pass, the payload the kernel would write for either route, whether the pass is given up, and what must come of it: every route, every byte count and refusal, every name deleted, every head line, every file in the directory, the claim record and the counts lines. `packed/` holds the size and the SHA-256 of each file a sequence packs, by the pass that wrote it. `refusals.json` holds the readers' refusals, the names, and when a fold is due.
+namespace ams_build
+
+priv const WINDOWS_FIXTURES: str = "fixtures/windows-parts"
+
+priv fn read_fixture(name: str) -> ams_kernel.Json needs { std.sys.Fs } {
+    let read = try { ams_kernel.parse_json(whole_text("$WINDOWS_FIXTURES/$name"))? }
+    let .Ok(doc) = move read else { assert false }
+    doc
+}
+
+/// The text of a file that must be there.
+priv fn whole_text(path: str) -> str needs { std.sys.Fs } {
+    let read: Option<str> = try std.sys.Fs.read_text(package_file(path))
+    let .Some(text) = move read else { assert false }
+    text
+}
+
+/// The value an object holds under `key`, which it must hold.
+priv fn at_key(doc: ams_kernel.Json, node: u32, key: str) -> u32 {
+    let .Some(held) = doc.field(node, key) else { assert false }
+    held
+}
+
+priv fn text_at(doc: ams_kernel.Json, node: u32, key: str) -> str { doc.text(at_key(doc, node, key)).to_owned() }
+
+priv fn number_at(doc: ams_kernel.Json, node: u32, key: str) -> u64 { ams_sweep.as_count(doc, at_key(doc, node, key)) ?? 0 }
+
+/// A value's compact text, None where it is null.
+priv fn value_at(doc: ams_kernel.Json, node: u32, key: str) -> str { ams_sweep.json_value_text(doc, at_key(doc, node, key)) }
+
+priv fn from_base64(text: str) -> Vec<u8> {
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let bytes: Vec<u8> = []
+    let held: u32 = 0
+    let bits: u32 = 0
+    for at in 0..text.len() {
+        if text.byte(at) == '=' { break }
+        held = (held << 6) | std.bytes.find_byte(std.bytes.of_str(letters), 0, 64, text.byte(at)).to_u32()
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            bytes.push((held >> bits & 0xFF).to_u8())
+            held = held & ((1u32 << bits) - 1)
+        }
+    }
+    bytes
+}
+
+/// A head's text with each size and SHA-256 taken out, which the packed bytes decide.
+priv fn normalized_head(text: str) -> str {
+    let out = ""
+    for line in text.split("\n") {
+        let bare = line.trim()
+        let key = if bare.starts_with("\"size\": ") { "\"size\": " } else if bare.starts_with("\"sha256\": ") { "\"sha256\": " } else { "" }
+        if !out.is_empty() { out.push("\n") }
+        if key.is_empty() {
+            out.push(line)
+        } else {
+            for _ in 0..line.len() - bare.len() { out.push(" ") }
+            out.push("$key<packed>${if bare.ends_with(",") { "," } else { "" }}")
+        }
+    }
+    out
+}
+
+/// What a fixture records of one file.
+priv fn described_file(name: str, bytes: [u8]) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("kind")
+    let end: u64 = if bytes.len() < 10 { 0 } else if bytes[3] == 8 { std.bytes.find_byte(bytes, 10, bytes.len(), 0) + 1 } else { 10 }
+    let plain = if end == 0 { try unpack_member([]) } else {
+        let bare = bytes[0..10].to_vec()
+        bare[3] = 0
+        bare.push_bytes(bytes[end..])
+        try unpack_member(bare)
+    }
+    if name.ends_with(".head") {
+        pen.text("head")
+        pen.key("text")
+        pen.text(normalized_head(std.text.from_utf8_lossy(bytes)))
+    } else if plain is .Ok(unpacked) {
+        pen.text("gzip")
+        pen.key("header")
+        pen.text(ams_sweep.hex_of(bytes[0..end]))
+        pen.key("size")
+        pen.count(unpacked.len())
+        pen.key("sha256")
+        pen.text(ams_kernel.sha256_hex(unpacked))
+    } else {
+        pen.text("other")
+        pen.key("size")
+        pen.count(bytes.len())
+        pen.key("sha256")
+        pen.text(ams_kernel.sha256_hex(bytes))
+    }
+    pen.end_map()
+    pen.take()
+}
+
+/// The changes a sequence makes to its directory before a pass.
+priv fn make_change(doc: ams_kernel.Json, change: u32, tables: str, cycle: str, run: str, counts: OutputCounts) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let op = text_at(doc, change, "op")
+    if op == "write" {
+        std.sys.Fs.write("$tables/${text_at(doc, change, "name")}", from_base64(text_at(doc, change, "base64")))?
+    } else if op == "corrupt" {
+        let path = "$tables/${text_at(doc, change, "name")}"
+        let how = text_at(doc, change, "how")
+        let bytes = std.sys.Fs.read(path)?
+        if how == "delete" {
+            std.sys.Fs.remove(path)?
+            return
+        }
+        let last = bytes.len() - 1
+        if how == "flip" { bytes[last] = bytes[last] ^ 1 }
+        if how == "truncate" { bytes.truncate(last) }
+        if how == "append" { bytes.push(0) }
+        if how == "retime" { bytes[4] = bytes[4] ^ 1 }
+        std.sys.Fs.write(path, bytes)?
+    } else if op == "replace_part" {
+        let name = text_at(doc, change, "name")
+        let data = from_base64(text_at(doc, change, "base64"))
+        std.sys.Fs.write("$tables/$name", data)?
+        let head = windows_head(tables, text_at(doc, change, "config"))?
+        if head.base.name == name {
+            head.base.size = data.len()
+            head.base.sha256 = ams_kernel.sha256_hex(data)
+        }
+        for at in 0..head.segments.len() {
+            if head.segments[at].name == name {
+                head.segments[at].size = data.len()
+                head.segments[at].sha256 = ams_kernel.sha256_hex(data)
+            }
+        }
+        std.sys.write_text(windows_head_path(tables, text_at(doc, change, "config")), head.document()?)?
+    } else if op == "head_text" {
+        std.sys.write_text(windows_head_path(tables, text_at(doc, change, "config")), text_at(doc, change, "text"))?
+    } else {
+        assert op == "claim"
+        let claims = FoldClaims.new(cycle, .Some(run.clone()))
+        assert claims.claim(text_at(doc, change, "output"), counts)? == (value_at(doc, change, "holds") == "true")
+    }
+}
+
+/// The counts lines a pass adds, by the step that adds them. A line loses its figure where that is a packed size or a head's length.
+priv struct CountsPhases { path: str, seen: u64, pen: ams_sweep.JsonPen }
+
+pub fn CountsPhases.phase(mut phases: CountsPhases, name: str) needs { std.sys.Fs } {
+    let text = whole_text(phases.path)
+    let added = text[phases.seen..].clone()
+    phases.seen = text.len()
+    if added.is_empty() { return }
+    phases.pen.begin_map()
+    phases.pen.key("phase")
+    phases.pen.text(name)
+    phases.pen.key("lines")
+    phases.pen.begin_list()
+    for line in added.trim().split("\n") {
+        let outcome = line[0..line.find("\t") ?? line.len()].clone()
+        phases.pen.text(if outcome == "rewritten" || name == "plan" || name == "before" { line.clone() } else { outcome })
+    }
+    phases.pen.end_list()
+    phases.pen.end_map()
+}
+
+/// The lists of names deleted, as an object by configuration.
+priv fn removed_text(configs: [str], removed: [Vec<str>]) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    for at in 0..configs.len() {
+        pen.key(configs[at])
+        pen.begin_list()
+        for name in removed[at] { pen.text(name) }
+        pen.end_list()
+    }
+    pen.end_map()
+    pen.take()
+}
+
+/// Runs one build of a sequence and holds its routes and its takes to what is recorded.
+priv fn run_build_pass(doc: ams_kernel.Json, pass: u32, configs: [str], tables: str, cycle: str, cap: u64, counts: OutputCounts, mut phases: CountsPhases, mut removed: Vec<Vec<str>>) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let expect = at_key(doc, pass, "expect")
+    let entries = at_key(doc, pass, "configs")
+    let run = at_key(doc, pass, "run")
+    let claims = FoldClaims.new(cycle, if doc.kind(run) == .String { .Some(doc.text(run).to_owned()) } else { .None })
+    let routes: Vec<WindowRoute> = []
+    for config in configs { routes.push(route_of(tables, config)?) }
+    claim_folds(mut routes, mut claims, cap, counts)?
+    phases.phase("plan")
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_list()
+    for at in 0..routes.len() {
+        pen.begin_map()
+        pen.key("config")
+        pen.text(routes[at].config)
+        pen.key("route")
+        pen.text(routes[at].kind.name())
+        pen.key("reason")
+        pen.text(if routes[at].reason is .Some(reason) { reason.name() } else { "" })
+        pen.key("forced")
+        pen.bool(routes[at].forced)
+        pen.end_map()
+    }
+    pen.end_list()
+    assert pen.take() == value_at(doc, expect, "routes")
+    pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_list()
+    for at in 0..routes.len() {
+        let payload = text_at(doc, doc.item(entries, at), if routes[at].kind == .Base { "whole" } else { "delta" })
+        let source = PipeSource.of_bytes(std.bytes.of_str(payload))
+        let outcome = try take_windows(mut source, mut routes[at], counts)
+        phases.phase("take:${configs[at]}")
+        pen.begin_map()
+        pen.key("config")
+        pen.text(configs[at])
+        match outcome {
+            .Ok(taken) => {
+                assert payload.starts_with(std.text.from_utf8_lossy(taken.head)) && (taken.head.is_empty() || taken.head[taken.head.len() - 1] == '\n')
+                pen.key("received")
+                pen.count(taken.received)
+                pen.end_map()
+            },
+            .Err(error) => {
+                pen.key("class")
+                pen.text(match error.fault { .Head => "HeadError", .Value => "ValueError", _ => "OSError" })
+                pen.key("message")
+                pen.text(error.message)
+                pen.end_map()
+                break
+            },
+        }
+    }
+    pen.end_list()
+    assert pen.take() == value_at(doc, expect, "taken")
+    for at in 0..routes.len() {
+        if value_at(doc, pass, "abort") == "true" {
+            routes[at].discard()?
+            continue
+        }
+        let entry = doc.item(entries, at)
+        let (head, gone) = pack_config(mut routes[at], text_at(doc, entry, "inputs"), text_at(doc, entry, "digest"), counts)?
+        assert read_head(tables, head.output)? == .Some(head)
+        removed[at] = gone.clone()
+        phases.phase("commit:${configs[at]}")
+        routes[at].close()
+    }
+}
+
+/// Runs one re-stamp of a sequence.
+priv fn run_restamp_pass(doc: ams_kernel.Json, pass: u32, configs: [str], tables: str, counts: OutputCounts, mut phases: CountsPhases, mut removed: Vec<Vec<str>>) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    for at in 0..configs.len() {
+        let entry = doc.item(at_key(doc, pass, "configs"), at)
+        let inputs = text_at(doc, entry, "inputs")
+        let (head, line) = read_head_line(tables, configs[at])?
+        let digest = head.stamp(TABLE_DIGEST_STAMP) ?? ""
+        assert digest == text_at(doc, entry, "digest")
+        let stamped = restamped_head_line(line, configs[at], head.stamp(WINDOWS_INPUTS_STAMP) ?? "", inputs)?
+        let route = restamp_route(configs[at], tables, move head)?
+        stage_restamp(mut route, stamped)?
+        let (_, gone) = pack_config(mut route, inputs, digest, counts)?
+        removed[at] = gone.clone()
+        phases.phase("commit:${configs[at]}")
+    }
+}
+
+/// A re-stamp's route over the parts as they are found here.
+priv fn restamp_route(config: str, directory: str, move head: Head) -> WindowRoute needs { std.sys.Fs } fails { PartsError } {
+    let found: Map<str, FileId> = Map.new()
+    for number in 0..head.part_count() {
+        let name = head.part(number).name.clone()
+        if FileId.at("$directory/$name")? is .Some(file) { found.insert(name, file) }
+    }
+    WindowRoute.restamped(config, directory, move head, found)?
+}
+
+/// Holds the directory after a pass to what is recorded of it, and adds the pass's newly packed files to `packed`.
+priv fn hold_directory(doc: ams_kernel.Json, pass: u32, number: u64, configs: [str], tables: str, mut packed: ams_sweep.JsonPen, mut before: Map<str, str>) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let expect = at_key(doc, pass, "expect")
+    let lines = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    lines.begin_map()
+    for config in configs {
+        if FileId.at(windows_head_path(tables, config))?.is_none() { continue }
+        let (head, line) = read_head_line(tables, config)?
+        lines.key(config)
+        lines.text(std.text.from_utf8_lossy(line))
+        let opened = open_parts(tables, head, true)?
+        opened.close()
+    }
+    lines.end_map()
+    assert lines.take() == value_at(doc, expect, "head_lines")
+    let names = names_in(tables)?
+    names.sort()
+    let files = at_key(doc, expect, "files")
+    assert names.len() == doc.len(files)
+    for at in 0..names.len() {
+        let bytes = std.sys.Fs.read("$tables/${names[at]}")?
+        let told = described_file(names[at], bytes)
+        assert names[at] == doc.key(files, at) && told == ams_sweep.json_value_text(doc, doc.value(files, at))
+        if !told.starts_with("{\"kind\":\"gzip\"") { continue }
+        let sha256 = ams_kernel.sha256_hex(bytes)
+        if before.get_view(names[at]) is .Some(held) && held == sha256 { continue }
+        packed.key("pass ${if number < 10 { "0" } else { "" }}$number: ${names[at]}")
+        packed.begin_map()
+        packed.key("size")
+        packed.count(bytes.len())
+        packed.key("sha256")
+        packed.text(sha256)
+        packed.end_map()
+        before.insert(names[at].clone(), sha256)
+    }
+}
+
+/// Runs one recorded sequence under a directory of its own in `directory`, and answers how many passes it had.
+priv fn run_sequence(directory: str, name: str) -> u64 needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let root = "$directory/$name"
+    let doc = read_fixture("$name.json")
+    let tables = "$root/tables"
+    std.sys.Fs.make_dir_all(tables)?
+    std.sys.write_text("$root/counts", "")?
+    let counts = OutputCounts.at("$root/counts")
+    let configs: Vec<str> = []
+    let listed = at_key(doc, doc.root, "configs")
+    for at in 0..doc.len(listed) { configs.push(doc.text(doc.item(listed, at)).to_owned()) }
+    let packed = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    packed.begin_map()
+    let before: Map<str, str> = Map.new()
+    let phases = CountsPhases { path: "$root/counts", seen: 0, pen: ams_sweep.JsonPen.new(ams_sweep.COMPACT) }
+    let passes = at_key(doc, doc.root, "passes")
+    for number in 0..doc.len(passes) {
+        let pass = doc.item(passes, number)
+        phases.pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+        phases.pen.begin_list()
+        let changes = at_key(doc, pass, "before")
+        let run = at_key(doc, pass, "run")
+        for at in 0..doc.len(changes) { make_change(doc, doc.item(changes, at), tables, "$root/cycle", if doc.kind(run) == .String { doc.text(run).to_owned() } else { "" }, counts)? }
+        phases.phase("before")
+        let removed: Vec<Vec<str>> = []
+        for _ in configs { removed.push([]) }
+        if text_at(doc, pass, "kind") == "restamp" { run_restamp_pass(doc, pass, configs, tables, counts, mut phases, mut removed)? } else { run_build_pass(doc, pass, configs, tables, "$root/cycle", number_at(doc, doc.root, "cap"), counts, mut phases, mut removed)? }
+        let expect = at_key(doc, pass, "expect")
+        assert removed_text(configs, removed) == value_at(doc, expect, "removed")
+        hold_directory(doc, pass, number, configs, tables, mut packed, mut before)?
+        let claim: Option<str> = if FileId.at("$root/cycle/$FOLD_CLAIM_NAME")?.is_some() { .Some(whole_text("$root/cycle/$FOLD_CLAIM_NAME")) } else { .None }
+        let recorded = at_key(doc, expect, "claim")
+        assert (claim ?? "") == (if doc.kind(recorded) == .String { doc.text(recorded).to_owned() } else { "" })
+        phases.pen.end_list()
+        assert phases.pen.take() == value_at(doc, expect, "counts")
+    }
+    packed.end_map()
+    let golden = read_fixture("packed/$name.json")
+    assert packed.take() == ams_sweep.json_value_text(golden, golden.root)
+    doc.len(passes)
+}
+
+test "a first build, a head alone and segments are as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        for name in ["first-build", "segments", "restamp"] { assert run_sequence(root, name)? > 1 }
+    }
+}
+
+test "a fold when due, at its overrun and by the most segments is as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        for name in ["fold-due", "overrun", "most-segments"] { assert run_sequence(root, name)? > 1 }
+    }
+}
+
+test "a head or a part that does not read, leftovers and a pass given up are as recorded" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        for name in ["unusable", "leftovers", "given-up"] { assert run_sequence(root, name)? > 1 }
+    }
+}
+
+/// Holds a reader's answer to a recorded case: its value, or its refusal, whole or up to the parser's own words.
+priv fn hold_case(doc: ams_kernel.Json, case: u32, answer: Result<str, PartsError>) {
+    match answer {
+        .Ok(value) => {
+            let held = doc.field(case, "value")
+            let .Some(node) = held else { assert false }
+            assert value == (if doc.kind(node) == .String { doc.text(node).to_owned() } else { "" })
+        },
+        .Err(error) => {
+            assert text_at(doc, case, "class") == (match error.fault { .Head => "HeadError", .Value => "ValueError", _ => "OSError" })
+            let message = text_at(doc, case, "message")
+            if doc.field(case, "prefix") is .Some(prefix) && doc.kind(prefix) == .True { assert error.message.starts_with(message) } else { assert error.message == message }
+        },
+    }
+}
+
+/// What a part reader answers of a payload that starts with a head line: what is left after its two lines.
+priv fn rest_of_payload(directory: str, name: str, text: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { PartsError } {
+    let path = "$directory/part"
+    let fd = create_staging(path)?
+    let packed = try {
+        let writer = GzipWriter.start(fd, "")?
+        writer.write(std.bytes.of_str(text))?
+        writer.finish()?
+    }
+    assert packed.is_ok()
+    close_file(fd)
+    let (open, _) = open_part_file(path)?
+    defer close_file(open)
+    let part = Part { name: name.clone(), size: 0, sha256: "", rows: 0, rows_bytes: 0 }
+    let head = Head { output: "rows.tsv.gz", generation: 0, content: 0, stamps: "{}", base: part, segments: [] }
+    let reader = GzipPartReader.new(open)
+    strip_header(mut reader, head, 0)?
+    let left = reader.read_line(1000) catch { BuildError { message } => fail value_fault(message) }
+    std.text.from_utf8_lossy(left)
+}
+
+test "the readers refuse what is recorded, in the recorded words" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-windows")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        let doc = read_fixture("refusals.json")
+        let heads = at_key(doc, doc.root, "parse_head")
+        for at in 0..doc.len(heads) {
+            let case = doc.item(heads, at)
+            hold_case(doc, case, try { normalized_head(parse_head(std.bytes.of_str(text_at(doc, case, "raw")), text_at(doc, case, "output"))?.document()?) })
+        }
+        let headers = at_key(doc, doc.root, "check_segment_header")
+        for at in 0..doc.len(headers) {
+            let case = doc.item(headers, at)
+            if text_at(doc, case, "merge") != MERGE_KEY { continue }
+            hold_case(doc, case, try {
+                check_segment_header(std.bytes.of_str(text_at(doc, case, "line")), text_at(doc, case, "output"), number_at(doc, case, "generation"), number_at(doc, case, "number"))?
+                ""
+            })
+        }
+        let lines = at_key(doc, doc.root, "restamped_head_line")
+        for at in 0..doc.len(lines) {
+            let case = doc.item(lines, at)
+            hold_case(doc, case, try { std.text.from_utf8_lossy(restamped_head_line(std.bytes.of_str(text_at(doc, case, "line")), text_at(doc, case, "config"), text_at(doc, case, "stamped"), text_at(doc, case, "inputs"))?) })
+        }
+        let payloads = at_key(doc, doc.root, "check_windows_header")
+        for at in 0..doc.len(payloads) {
+            let case = doc.item(payloads, at)
+            let text = ""
+            if doc.field(case, "filler") is .Some(filler) {
+                text.push(text_at(doc, filler, "before"))
+                for _ in 0..number_at(doc, filler, "count") { text.push(text_at(doc, filler, "letter")) }
+                text.push(text_at(doc, filler, "after"))
+            } else {
+                text = text_at(doc, case, "text")
+            }
+            assert ams_kernel.sha256_hex(std.bytes.of_str(text)) == text_at(doc, case, "sha256")
+            hold_case(doc, case, try rest_of_payload(root, text_at(doc, case, "name"), text))
+        }
+        let stricter = at_key(doc, doc.root, "stricter")
+        for at in 0..doc.len(stricter) {
+            let case = doc.item(stricter, at)
+            let read = try parse_head(std.bytes.of_str(text_at(doc, case, "raw")), "rows.tsv.gz")
+            let .Err(error) = read else { assert false }
+            assert error.fault == .Head && error.message.contains(text_at(doc, case, "refusal"))
+        }
+        assert doc.len(heads) > 5 && doc.len(headers) > 5 && doc.len(lines) > 3 && doc.len(payloads) > 3 && doc.len(stricter) > 1
+    }
+}
+
+test "a fold is due, and forced, where it is recorded" {
+    provide { std.sys.Host } {
+        let doc = read_fixture("refusals.json")
+        let cases = at_key(doc, doc.root, "fold")
+        for at in 0..doc.len(cases) {
+            let case = doc.item(cases, at)
+            let part = Part { name: "", size: 1, sha256: "", rows: 1, rows_bytes: number_at(doc, case, "base_rows_bytes") }
+            let head = Head { output: "rows.tsv.gz", generation: 2, content: 5, stamps: "{}", base: part, segments: [] }
+            for _ in 0..number_at(doc, case, "segments") { head.segments.push(Part { name: "", size: 1, sha256: "", rows: 1, rows_bytes: number_at(doc, case, "segment_rows_bytes") }) }
+            let cap = if value_at(doc, case, "cap") == "null" { SEGMENT_CAP } else { number_at(doc, case, "cap") }
+            assert fold_due(head, cap) == (value_at(doc, case, "due") == "true") && fold_forced(head, cap) == (value_at(doc, case, "forced") == "true")
+        }
+        assert doc.len(cases) > 5
+    }
+}
+
+test "the names and the texts are as recorded" {
+    provide { std.sys.Host } {
+        let doc = read_fixture("refusals.json")
+        let cases = at_key(doc, doc.root, "names")
+        for at in 0..doc.len(cases) {
+            let case = doc.item(cases, at)
+            let config = text_at(doc, case, "config")
+            let output = windows_output(config)
+            let generation = number_at(doc, case, "generation")
+            let number = number_at(doc, case, "number")
+            assert output == text_at(doc, case, "output") && head_name(output) == text_at(doc, case, "head") && base_name(output, generation) == text_at(doc, case, "base")
+            assert segment_name(output, generation, number) == text_at(doc, case, "segment") && head_file_name(config) == text_at(doc, case, "head_file")
+            assert head_file_staging("d", config) == "d/${text_at(doc, case, "head_file_staging")}"
+            assert segment_header(output, generation, number)? == text_at(doc, case, "segment_header") && claim_text(text_at(doc, case, "run"), output) == text_at(doc, case, "claim")
+        }
+        assert doc.len(cases) > 1
+    }
+}

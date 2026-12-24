@@ -13,7 +13,7 @@ priv const FLAG_COMMENT: u8 = 0x10
 priv const FLAG_RESERVED: u8 = 0xE0
 
 /// The most bytes one byte of a deflate stream can unpack to, which bounds how much a trailer's length may reserve before the stream is checked.
-priv const DEFLATE_RATIO: u64 = 1032
+pub const DEFLATE_RATIO: u64 = 1032
 
 /// How much of the reserved room is taken into use at first.
 priv const FIRST_ROOM: u64 = 1_048_576
@@ -101,7 +101,7 @@ pub fn gunzip(packed: [u8]) -> Vec<u8> fails { SweepError } {
 priv const PIECE_BYTES: u64 = 1_048_576
 
 /// How far back a match may reach, which the reader keeps before what it unpacks next.
-priv const HISTORY: u64 = 32_768
+pub const HISTORY: u64 = 32_768
 
 /// The reader moves its history to the front of its window once less room than this is left.
 priv const LEAST_ROOM: u64 = 65_536

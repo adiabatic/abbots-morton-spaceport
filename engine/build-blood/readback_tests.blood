@@ -1,0 +1,62 @@
+// The tests of what read-back reads of its request.
+namespace ams_build
+
+priv const REQUEST_INTENT: str = "\"intent\": {\"advances\": {\".notdef\": 350}, \"cmap\": [[32, \"space\"]], \"glyph_classes\": {}}"
+
+priv const REQUEST_SOURCES: str = "\"intent_sources\": {\"glyphs\": [{\"name\": \"qsPea\", \"bitmap\": [\"#\"], \"y_offset\": 0, \"advance_width\": null}], \"rune_codepoints\": {}, \"glyph_files\": null, \"glyph_names\": \"names.yaml\", \"root\": \"/checkout\"}"
+
+/// A request that ends in this text, or its refusal.
+priv fn request_read(rest: str) -> str {
+    let text = "{\"format\": \"ams-readback/2\", \"font\": \"a.otf\", \"bold\": null, \"plan\": \"plan.json\", \"variation_sequences\": [], \"coverage\": null, $rest}"
+    let read = read_request(text) catch { BuildError { message } => { return message.clone() } }
+    if read.intent is .Some(intent) { return "intent of ${intent.advances.len()} advances" }
+    if read.sources is .Some(sources) { return "sources of ${sources.glyphs.len()} glyphs" }
+    "neither"
+}
+
+test "a request holds an intent or its sources" {
+    assert request_read(REQUEST_INTENT) == "intent of 1 advances" && request_read(REQUEST_SOURCES) == "sources of 1 glyphs" && request_read("\"intent\": null") == "neither"
+    assert request_read("$REQUEST_INTENT, $REQUEST_SOURCES").contains("both `intent` and `intent_sources`") && request_read("\"other\": 1").contains("neither `intent` nor `intent_sources`")
+}
+
+test "a key written twice anywhere in a request is refused" {
+    assert request_read("$REQUEST_INTENT, \"intent\": null").starts_with("not an ams-readback/2 request: an object holds \"intent\" twice")
+    assert request_read(REQUEST_SOURCES.replace("\"root\":", "\"glyphs\": [], \"root\":")).starts_with("not an ams-readback/2 request: an object holds \"glyphs\" twice")
+    assert request_read(REQUEST_INTENT.replace("350}", "350, \".notdef\": 0}")).starts_with("not an ams-readback/2 request: an object holds \".notdef\" twice")
+    assert request_read(REQUEST_SOURCES.replace("\"y_offset\": 0,", "\"y_offset\": 0, \"y_offset\": 0,")).starts_with("not an ams-readback/2 request: an object holds \"y_offset\" twice")
+}
+
+/// The figures' names, in their order.
+priv fn figure_names(has_gsub: bool, settled: bool) -> str {
+    let figures = SettleFigures.new()
+    figures.settled = settled
+    let names: Vec<str> = []
+    for held in verdict_figures(has_gsub, figures) { names.push(held.0.clone()) }
+    std.text.join(names, " ")
+}
+
+test "the line of a read-back gives settlement's figures only where settlement was read" {
+    assert figure_names(true, true) == "settle_format2 settle_format3 subtable_offset_headroom gsub_lookups settle_rules largest_group_rule_bytes"
+    assert figure_names(true, false) == "subtable_offset_headroom gsub_lookups" && figure_names(false, false) == ""
+    let figures = SettleFigures { settled: true, rules: 576, format2: 92, format3: 3, largest_bytes: 1224, largest_subtable: .None, largest_lookup: .None, headroom: 63785, lookups: 37 }
+    let values: Vec<i64> = []
+    for held in verdict_figures(true, figures) { values.push(held.1) }
+    assert values == [92, 3, 63785, 37, 576, 1224]
+}
+
+/// What the command says of its arguments before it reads a file, or `it reads`.
+priv fn command_refusal(rest: [str]) -> str needs { std.sys.Host } {
+    let _status = readback_command(rest) catch {
+        BuildError { message } => { return message.clone() },
+        BadUsage { line } => { return line ?? "usage" },
+    }
+    "it reads"
+}
+
+test "the command takes one request and no flag" {
+    provide { std.sys.Host } {
+        assert command_refusal([]) == "usage" && command_refusal(["no-such-request.json", "another.json"]) == "usage"
+        assert command_refusal(["no-such-request.json", "--check"]) == "unknown flag --check"
+        assert command_refusal(["no-such-request.json"]) == "no-such-request.json: No such file or directory (os error 2)"
+    }
+}

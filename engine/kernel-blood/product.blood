@@ -61,6 +61,13 @@ pub fn Product.key(p: Product, base: Base, row: Row) -> Vec<str> {
     p.labels.spelled([base.input, base.left, base.right1, row.right2, row.right3, row.right4])
 }
 
+/// The texts of a rule's labels, in order.
+pub fn LabelPool.rule_spelled(pool: LabelPool, ids: [u32]) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(ids.len())
+    for id in ids { out.push(pool.rule_text(id).to_owned()) }
+    out
+}
+
 /// The texts of some labels.
 pub fn LabelPool.spelled(pool: LabelPool, ids: [u16]) -> Vec<str> {
     let out: Vec<str> = []

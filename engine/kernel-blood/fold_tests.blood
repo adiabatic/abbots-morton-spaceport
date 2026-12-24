@@ -130,7 +130,7 @@ test "rows that settle into other records than the enumeration reached are refus
     let options = Options.new(index)?
     let p = enumerated(index, TABLE_MODES)
     // A record of ·Tea's `full` stance beside those the rows settle into, and then one of theirs taken out.
-    let extra = settled_head(letter_named(index, "qsTea").code().to_u64() | (2u64 << 7), 0, 0)
+    let extra = settled_head(cell_bits(letter_named(index, "qsTea").code(), 2, 0, 0), 0, 0)
     let listed = p.reached.clone()
     let id = p.settled.intern([extra, Adjustment.of(.Trim, .Exit, 7).bits])
     while p.outcomes.len() <= id.to_u64() { p.outcomes.push(p.outcomes[0]) }
@@ -150,8 +150,8 @@ test "joins alike but for their pixels are in the order of the pixels" {
         hand_row(["qsMay", "#EDGE", "qsIt", "qsTea", "#NA", "#NA", "qsMay.x"]),
     ])
     // The left carries four pixels on its join. One of the two cells is extended by two there and the other contracted by three, and both have one name.
-    let may = letter_named(index, "qsMay").code().to_u64() | (1u64 << 7)
-    let it = letter_named(index, "qsIt").code().to_u64() | (1u64 << 7)
+    let may = cell_bits(letter_named(index, "qsMay").code(), 1, 0, 0)
+    let it = cell_bits(letter_named(index, "qsIt").code(), 1, 0, 0)
     let ids: Vec<u32> = [
         p.settled.intern([settled_head(it, 0, 0), Adjustment.of(.Extend, .Entry, 2).bits]), p.settled.intern([settled_head(it, 0, 0), Adjustment.of(.Contract, .Entry, 3).bits]),
         p.settled.intern([settled_head(may, 1, 4)]),

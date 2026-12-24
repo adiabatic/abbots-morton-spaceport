@@ -629,13 +629,24 @@ priv fn refuse_positions(t: Tree, c: FileContext, outgoing: Outgoing, source: Ru
     refused
 }
 
+/// The place in a list some digits name, with or without one plus sign before them, or None for any other text and for a number past the largest place.
+priv fn place_number(text: str) -> Option<u64> {
+    let digits = std.text.strip_prefix(text, "+") ?? text
+    if !all_digits(digits, 0, 10) { return .None }
+    let number: Option<u64> = try std.num.parse_u64(digits)
+    number
+}
+
+test "a place in a list is digits, with or without one plus sign" {
+    for case in [("0", 0u64), ("+0", 0), ("+12", 12), ("0007", 7), ("18446744073709551615", 18446744073709551615)] { assert place_number(case.0) == .Some(case.1) }
+    for text in ["", "+", "++1", "-1", "+-1", "1+", " 1", "0x1", "18446744073709551616"] { assert place_number(text).is_none() }
+}
+
 /// Refuses a path that names an entry by its place in a list, `policy.<kind>[<index>]` or `surface.unlocks[<index>]`. Whether it is one.
 priv fn refuse_position(c: FileContext, path: str, written: str, owner: Rune, source: Rune, source_stance: Stance, mut report: Report) -> bool {
     let parts = std.text.splitn(written, "[", 2)
     if parts.len() < 2 || !written.ends_with("]") { return false }
-    let digits = std.text.strip_suffix(parts[1], "]") ?? ""
-    if digits.is_empty() || !all_digits(digits, 0, 10) { return false }
-    let index = std.num.parse_u64(digits) catch { std.Malformed { .. } => return false, std.Overflow { .. } => return false }
+    let .Some(index) = place_number(std.text.strip_suffix(parts[1], "]") ?? "") else { return false }
     let list: view str = parts[0]
     let instead: str = ""
     if list == "surface.unlocks" {

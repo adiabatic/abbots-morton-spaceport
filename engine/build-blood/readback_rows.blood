@@ -1,0 +1,238 @@
+// The rules of a layout table's lookups as the sets of glyphs their slots take, whichever of the three formats a rule is written in, and the plain substitutions of a lookup that has no context.
+namespace ams_build
+
+/// What [`class_sets`] gives a class that no glyph has.
+pub const NO_SET: u32 = 0xFFFF_FFFF
+
+/// A contextual or chained-context rule: the sets of its slots, the backtrack from the nearest, as runs of [`ReadRows.slots`], and its records, a run of [`OtfLayout.records`].
+@derive(Copy)
+pub struct ReadRow {
+    pub backtrack: OtfRun,
+    pub input: OtfRun,
+    pub lookahead: OtfRun,
+    pub records: OtfRun,
+}
+
+/// The rules of a lookup, and a problem for each of its subtables that has no context.
+pub struct ReadRows {
+    pub rows: Vec<ReadRow>,
+    pub slots: Vec<u32>,
+    pub problems: Vec<str>,
+}
+
+/// The set of each class of a ClassDef, by the class. When `all` is a set, class 0 is what of it the ClassDef does not class; otherwise class 0 has no set.
+pub fn class_sets(mut ctx: ReadCtx, pool: OtfPool, def: OtfRun, all: Option<u32>) -> Vec<u32> {
+    let entries = def.of(pool.classed)
+    let top = pool.top_class(def)
+    let ends: Vec<u32> = Vec.filled(top + 2, 0)
+    for entry in entries { ends[(entry & 0xFFFF) + 1] += 1 }
+    for class in 1..ends.len() { ends[class] += ends[class - 1] }
+    let starts = ends.clone()
+    let glyphs: Vec<u32> = Vec.filled(entries.len(), 0)
+    let classed: Vec<u32> = Vec.with_capacity(entries.len())
+    for entry in entries {
+        let class = entry & 0xFFFF
+        glyphs[starts[class].to_u64()] = otf_classed_glyph(entry)
+        starts[class] += 1
+        classed.push(otf_classed_glyph(entry))
+    }
+    let found: Vec<u32> = Vec.filled(top + 1, NO_SET)
+    for class in 0..=top {
+        let from = ends[class].to_u64()
+        let to = ends[class + 1].to_u64()
+        if from < to { found[class] = ctx.sets.set_of(glyphs[from..to]) }
+    }
+    if all is .Some(whole) {
+        let rest = run_without(ctx.sets.get(whole), classed)
+        found[0] = ctx.sets.set_of(rest)
+    }
+    found
+}
+
+/// The set of a class, that of no glyph for a class no glyph has.
+@inline
+priv fn classed_set(sets: [u32], class: u64) -> u32 { if class < sets.len() && sets[class] != NO_SET { sets[class] } else { 0 } }
+
+priv fn ReadRows.push_coverages(mut r: ReadRows, mut ctx: ReadCtx, table: OtfLayout, slots: OtfRun) -> OtfRun {
+    let from = list_place(r.slots.len())
+    for run in slots.of(table.runs) { r.slots.push(ctx.sets.set_of(table.glyphs_of(run))) }
+    OtfRun { from, to: list_place(r.slots.len()) }
+}
+
+priv fn ReadRows.push_glyphs(mut r: ReadRows, mut ctx: ReadCtx, table: OtfLayout, first: Option<u32>, glyphs: OtfRun) -> OtfRun {
+    let from = list_place(r.slots.len())
+    if first is .Some(lead) { r.slots.push(lead) }
+    for glyph in table.glyphs_of(glyphs) { r.slots.push(ctx.singleton(glyph)) }
+    OtfRun { from, to: list_place(r.slots.len()) }
+}
+
+priv fn ReadRows.push_classes(mut r: ReadRows, table: OtfLayout, first: Option<u32>, sets: [u32], classes: OtfRun) -> OtfRun {
+    let from = list_place(r.slots.len())
+    if first is .Some(lead) { r.slots.push(lead) }
+    for class in table.glyphs_of(classes) { r.slots.push(classed_set(sets, class.to_u64())) }
+    OtfRun { from, to: list_place(r.slots.len()) }
+}
+
+/// Every contextual or chained-context rule of a lookup. A class 0 of format 2 is the glyphs of the font that the ClassDef does not class.
+pub fn chain_rows(mut ctx: ReadCtx, table: OtfLayout, lookup: u64) -> ReadRows {
+    let out = ReadRows { rows: [], slots: [], problems: [] }
+    let subtables = table.subtables_of(lookup)
+    for index in 0..subtables.len() {
+        let subtable = subtables[index]
+        if !subtable.is_chain() {
+            out.problems.push("subtable $index is ${subtable.kind_name()} format ${subtable.format_name()}, which no stage emits")
+            continue
+        }
+        if subtable.format == 3 {
+            for rule in subtable.items.of(table.rules) {
+                let backtrack = out.push_coverages(mut ctx, table, rule.backtrack)
+                let input = out.push_coverages(mut ctx, table, rule.input)
+                let lookahead = out.push_coverages(mut ctx, table, rule.lookahead)
+                out.rows.push(ReadRow { backtrack, input, lookahead, records: rule.records })
+            }
+        } else if subtable.format == 1 {
+            let sets = subtable.items.of(table.runs)
+            for place in 0..sets.len() {
+                if sets[place].is_absent() { continue }
+                let lead = ctx.singleton(table.glyphs_of(subtable.covered)[place])
+                for rule in sets[place].of(table.rules) {
+                    let backtrack = out.push_glyphs(mut ctx, table, .None, rule.backtrack)
+                    let input = out.push_glyphs(mut ctx, table, .Some(lead), rule.input)
+                    let lookahead = out.push_glyphs(mut ctx, table, .None, rule.lookahead)
+                    out.rows.push(ReadRow { backtrack, input, lookahead, records: rule.records })
+                }
+            }
+        } else {
+            let all: Option<u32> = .Some(ctx.all)
+            let covered = ordered(table.glyphs_of(subtable.covered))
+            let backtracks = class_sets(mut ctx, table.pool, subtable.backtrack, all)
+            let inputs = class_sets(mut ctx, table.pool, subtable.input, all)
+            let lookaheads = class_sets(mut ctx, table.pool, subtable.lookahead, all)
+            let sets = subtable.items.of(table.runs)
+            for class in 0..sets.len() {
+                if sets[class].is_absent() { continue }
+                let leads = run_shared(ctx.sets.get(classed_set(inputs, class)), covered)
+                let lead = ctx.sets.set_of(leads)
+                for rule in sets[class].of(table.rules) {
+                    let backtrack = out.push_classes(table, .None, backtracks, rule.backtrack)
+                    let input = out.push_classes(table, .Some(lead), inputs, rule.input)
+                    let lookahead = out.push_classes(table, .None, lookaheads, rule.lookahead)
+                    out.rows.push(ReadRow { backtrack, input, lookahead, records: rule.records })
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The single substitutions of a lookup, or none unless every subtable holds them. No glyph is covered by two subtables, which the reader refuses.
+pub fn single_mapping(table: OtfLayout, lookup: u64) -> Option<Vec<(u32, u32)>> {
+    let subtables = table.subtables_of(lookup)
+    if subtables.is_empty() { return .None }
+    let pairs: Vec<(u32, u32)> = []
+    for subtable in subtables {
+        if subtable.kind != .SingleSubst { return .None }
+        let from = table.glyphs_of(subtable.covered)
+        let to = table.glyphs_of(subtable.items)
+        for at in 0..from.len() { pairs.push((from[at], to[at])) }
+    }
+    .Some(pairs)
+}
+
+/// The ligatures of a lookup by the sequence each replaces. No sequence is given twice, which the reader refuses.
+pub struct ReadLigatures {
+    /// The sequences, each by an id over 0.
+    pub sequences: ams_kernel.ListPool<u32>,
+    /// The ligature of each sequence.
+    pub glyphs: Vec<u32>,
+    pub count: u64,
+}
+
+/// The ligature of a sequence.
+pub fn ReadLigatures.of(mut r: ReadLigatures, sequence: [u32]) -> Option<u32> {
+    let id = r.sequences.intern(sequence).to_u64()
+    if id < r.glyphs.len() && r.glyphs[id] != NO_GLYPH { .Some(r.glyphs[id]) } else { .None }
+}
+
+pub fn ReadLigatures.new() -> ReadLigatures { ReadLigatures { sequences: ams_kernel.ListPool.new(), glyphs: [], count: 0 } }
+
+pub fn ReadLigatures.put(mut r: ReadLigatures, sequence: [u32], glyph: u32) {
+    let id = r.sequences.intern(sequence).to_u64()
+    while r.glyphs.len() <= id { r.glyphs.push(NO_GLYPH) }
+    if r.glyphs[id] == NO_GLYPH { r.count += 1 }
+    r.glyphs[id] = glyph
+}
+
+/// The ligatures of a lookup, or none unless every subtable holds them.
+pub fn ligature_map(table: OtfLayout, lookup: u64) -> Option<ReadLigatures> {
+    let subtables = table.subtables_of(lookup)
+    if subtables.is_empty() { return .None }
+    let found = ReadLigatures.new()
+    let sequence: Vec<u32> = []
+    for subtable in subtables {
+        if subtable.kind != .LigatureSubst { return .None }
+        let sets = subtable.items.of(table.runs)
+        for place in 0..sets.len() {
+            for ligature in sets[place].of(table.ligatures) {
+                sequence.clear()
+                sequence.push(table.glyphs_of(subtable.covered)[place])
+                push_items(mut sequence, table.glyphs_of(ligature.components))
+                found.put(sequence, ligature.glyph)
+            }
+        }
+    }
+    .Some(found)
+}
+
+/// A feature tag and the lookups its records register, in record order.
+pub struct TagLookups {
+    pub tag: str,
+    pub lookups: Vec<u16>,
+}
+
+pub struct ReadIndices {
+    pub tags: Vec<TagLookups>,
+    priv none: Vec<u16>,
+}
+
+/// The lookups of each feature tag, the records of one tag joined.
+pub fn ReadIndices.of(table: OtfLayout) -> ReadIndices {
+    let tags: Vec<TagLookups> = []
+    for feature in table.features {
+        let held: Option<u64> = .None
+        for at in 0..tags.len() { if tags[at].tag == feature.tag { held = .Some(at) } }
+        let lookups = feature.lookups.of(table.indices)
+        if held is .Some(at) { push_items(mut tags[at].lookups, lookups) } else { tags.push(TagLookups { tag: feature.tag.clone(), lookups: lookups.to_vec() }) }
+    }
+    ReadIndices { tags, none: [] }
+}
+
+/// The lookups a tag registers.
+pub fn ReadIndices.get(r: ReadIndices, tag: str) -> [u16] from { r } {
+    for at in 0..r.tags.len() { if r.tags[at].tag == tag { return r.tags[at].lookups } }
+    r.none
+}
+
+pub fn ReadIndices.has(r: ReadIndices, tag: str) -> bool {
+    for held in r.tags { if held.tag == tag { return true } }
+    false
+}
+
+/// What read-back has checked, by the name the report gives it, with its value as the report's JSON.
+pub struct ReadChecked {
+    pub names: Vec<str>,
+    pub values: Vec<str>,
+}
+
+/// A pen for a value of the report that sits `level` deep.
+pub fn report_pen(level: u64) -> ams_sweep.JsonPen { ams_sweep.JsonPen.at_level(ams_sweep.dumps_form(true, .Some(2)), level) }
+
+pub fn ReadChecked.put(mut c: ReadChecked, name: str, move value: str) {
+    c.names.push(name.clone())
+    c.values.push(value)
+}
+
+pub fn ReadChecked.count(mut c: ReadChecked, name: str, value: u64) { c.put(name, "$value") }
+
+/// Puts what a pen has written.
+pub fn ReadChecked.written(mut c: ReadChecked, name: str, mut pen: ams_sweep.JsonPen) { c.put(name, pen.take()) }

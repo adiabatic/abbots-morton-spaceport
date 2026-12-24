@@ -92,7 +92,35 @@ pub fn str_list_repr(items: [str]) -> str {
     out
 }
 
-/// `repr(float)`: the shortest digits that read back to the same float, in exponent form when the decimal exponent is below -4 or at least 16.
+/// How many decimals write a float's value in full.
+@overflow(wrap)
+priv fn exact_decimals(value: f64) -> i64 {
+    let bits = value.to_bits()
+    let power = ((bits >> 52) & 0x7FF).to_i64()
+    let mantissa = bits & 0xF_FFFF_FFFF_FFFF
+    // A subnormal number has no leading one, and the power of the least normal one.
+    if power == 0 { power = 1 } else { mantissa = mantissa | 0x10_0000_0000_0000 }
+    if mantissa == 0 { return 0 }
+    while mantissa & 1 == 0 {
+        mantissa = mantissa >> 1
+        power += 1
+    }
+    1075 - power
+}
+
+/// Raises the last of the shortest digits of a positive float whose value lies halfway between them and the next ones up, as Rust writes the number. `decimals` of the digits stand after the decimal point. Of the two, the digits given are the even ones, so the last is no 9.
+priv fn raise_half(value: f64, mut digits: str, decimals: i64) {
+    if decimals < 0 || exact_decimals(value) != decimals + 1 { return }
+    let whole = std.text.fmt_f64_fixed_ties_even(value, (decimals + 1).to_u64())
+    let below: str = ""
+    for i in 0..whole.len() - 1 { if whole.byte(i) != '.' && (whole.byte(i) != '0' || !below.is_empty()) { below.push(whole[i..i + 1]) } }
+    if below != digits { return }
+    let last = digits.byte(digits.len() - 1).to_u32()
+    digits = digits[0..digits.len() - 1].clone()
+    digits.push_scalar(last + 1)
+}
+
+/// `repr(float)`, but for a value halfway between two texts, which Rust writes as the one further from 0 and Python as the even one: the shortest digits that read back to the same float, in exponent form when the decimal exponent is below -4 or at least 16.
 pub fn float_repr(value: f64) -> str {
     if value.is_nan() { return "nan" }
     let out: str = if std.f64.copysign(1.0, value) < 0.0 { "-" } else { "" }
@@ -130,6 +158,8 @@ pub fn float_repr(value: f64) -> str {
     point += exponent
     let end = digits.len()
     while end > 1 && digits.byte(end - 1) == '0' { end -= 1 }
+    digits = digits[0..end].clone()
+    raise_half(std.f64.copysign(value, 1.0), mut digits, end.to_i64() - point)
     let kept: view str = digits[0..end]
     if point <= - 4 || point > 16 {
         out.push(kept[0..1])

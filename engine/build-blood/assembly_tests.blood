@@ -1,0 +1,136 @@
+// The glyph assembly's tests.
+namespace ams_build
+
+priv fn assembly_names() -> Map<str, u32> { parse_glyph_names("space: 0x20\nperiodcentered: 0xB7\nqsPea: 0xE650\nqsTea: 0xE652\nqsOy: 0xE679\nacute: 0xB4\n") ?? Map.new() }
+
+priv fn assembly_rune(name: str, bitmap: [str], y_offset: i64) -> RuneGlyph { RuneGlyph { name: name.clone(), bitmap: bitmap.to_vec(), y_offset, advance_width: .None } }
+
+/// A letter of six rows.
+priv const ASSEMBLY_LETTER: [str; 6] = ["#  ", "#  ", "#  ", "###", "  #", "  #"]
+
+/// The sources of the body of one glyph file's `glyphs`, with the metadata of a font of runes alone.
+priv fn assembly_sources(body: str) -> Option<FontSources> fails { BuildError } {
+    let file = parse_glyph_file("glyphs:\n  space.prop: {advance_width: 7}\n$body", 0)?
+    .Some(FontSources { metadata: Metadata.senior_default(), glyphs: file.glyphs, kerning: file.kerning })
+}
+
+priv fn assembly_junior(body: str) -> Assembled fails { BuildError } { assemble(.Junior, [], assembly_sources(body)?, assembly_names(), false, .None)? }
+
+/// The message Junior is refused with over a glyph file's body, or nothing.
+priv fn assembly_refused(body: str) -> str {
+    let _ = assembly_junior(body) catch { BuildError { message } => return message }
+    ""
+}
+
+/// The message Senior is refused with over one rune, or nothing.
+priv fn assembly_rune_refused(name: str, bitmap: [str], y_offset: i64) -> str {
+    let _ = assemble(.Senior, [assembly_rune(name, bitmap, y_offset)], .None, assembly_names(), false, .None) catch { BuildError { message } => return message }
+    ""
+}
+
+/// The glyph of a name.
+priv fn assembly_glyph(font: Assembled, name: str) -> Glyph {
+    for glyph in font.glyphs {
+        if glyph.name == name { return glyph.clone() }
+    }
+    assert false
+}
+
+priv fn assembly_box(x_min: i64, y_min: i64, x_max: i64, y_max: i64) -> Option<Bounds> { .Some(Bounds { x_min, y_min, x_max, y_max }) }
+
+test "a Senior font of runes alone orders, draws and tightens its glyphs" {
+    let runes = [assembly_rune("qsTea_qsOy", ASSEMBLY_LETTER, 0), assembly_rune("qsTea", ASSEMBLY_LETTER, 0), assembly_rune("qsPea.half", ASSEMBLY_LETTER, 0), assembly_rune("qsPea", ASSEMBLY_LETTER, 0), assembly_rune("periodcentered", ["#"], 2)]
+    let font = assemble(.Senior, runes, .None, assembly_names(), false, .None)?
+    let order = ""
+    for glyph in font.glyphs { order.push("${glyph.name} ") }
+    assert order == ".notdef space periodcentered uni200C qsPea qsPea.half qsTea qsTea_qsOy "
+    assert font.glyphs[4].advance == 200 && font.glyphs[4].lsb == 50
+    assert outline_text(font.glyphs[4].outline) == "[(150,0)(200,0)(200,150)(100,150)(100,300)(50,300)(50,100)(150,100)]"
+    assert font.glyphs[2].advance == 150 && outline_text(font.glyphs[2].outline) == "[(50,100)(100,100)(100,150)(50,150)]"
+    assert font.glyphs[1].advance == 350 && font.glyphs[3].advance == 0
+    assert outline_text(font.glyphs[0].outline) == "[(50,0)(250,0)(250,250)(50,250)]"
+    let cmap = ""
+    for entry in font.cmap { cmap.push("${entry.codepoint}:${entry.glyph} ") }
+    assert cmap == "32:1 183:2 8204:3 58960:4 58962:6 "
+}
+
+test "Bold widens the ink and keeps the metrics" {
+    let runes = [assembly_rune("qsPea", ASSEMBLY_LETTER, 0)]
+    let regular = assemble(.Senior, runes, .None, assembly_names(), false, .None)?
+    let bold = assemble(.Senior, runes, .None, assembly_names(), true, .None)?
+    for i in 0..regular.glyphs.len() { assert regular.glyphs[i].advance == bold.glyphs[i].advance && regular.glyphs[i].lsb == bold.glyphs[i].lsb }
+    assert regular.glyphs[3].bounds() == assembly_box(50, 0, 200, 300)
+    assert bold.glyphs[3].bounds() == assembly_box(50, 0, 225, 300)
+}
+
+test "a mark centers on the origin and a composite takes its mark's adjustments" {
+    let font = assembly_junior("  acute.prop: {y_offset: 7, bitmap: &ACUTE [' #', '# ']}\n  uni0301.prop: {advance_width: 0, is_mark: true, y_offset: 7, bitmap: *ACUTE, base_x_adjust: {E: 1}}\n  E.prop: {top_mark_y: 9, bitmap: ['###', '#  ', '###']}\n  uni00C9.prop: {base: E, top: acute}\n")?
+    let mark = assembly_glyph(font, "uni0301")
+    assert mark.advance == 0 && mark.lsb == 0 && mark.bounds() == assembly_box(-50, 350, 50, 450)
+    let composite = assembly_glyph(font, "uni00C9")
+    assert composite.advance == 250 && composite.bounds() == assembly_box(50, 0, 200, 550)
+    let moved = false
+    for p in composite.outline.points { moved = moved || (p.x == 200 && p.y == 500) }
+    assert moved
+}
+
+test "a proportional record takes the plain record's name, and a composite's base follows it" {
+    let font = assembly_junior("  a: {bitmap: ['#']}\n  a.prop: {bitmap: ['###'], bottom_mark_y: 0}\n  acute: {bitmap: ['#']}\n  uni0105.prop: {base: a.prop, bottom: acute}\n")?
+    assert assembly_glyph(font, "a").advance == 250
+    assert assembly_glyph(font, "uni0105").bounds() == assembly_box(50, -50, 200, 50)
+}
+
+test "two glyphs at one code point are refused" {
+    let tail = ", and the cmap maps a code point to one glyph: leave one out, or correct the code point postscript_glyph_names.yaml gives its name"
+    assert assembly_refused("  e.prop: {bitmap: ['#']}\n  uni0065.prop: {bitmap: ['#']}\n") == "the glyphs 'e' and 'uni0065' both stand for U+0065$tail"
+    assert assembly_refused("  uni0020: {bitmap: ['#']}\n") == "the glyphs 'space' and 'uni0020' both stand for U+0020$tail"
+    assert assembly_refused("  acute: {bitmap: ['#']}\n  acute.prop: {bitmap: ['##']}\n") == ""
+}
+
+test "a Departure Mono glyph stands at Departure Mono's code point, and one that meets another says whose it is" {
+    let drawn = DepartureGlyph { name: "acute", rows: ["#"], y_offset: 0, is_mark: false }
+    let away: Option<Departure> = .Some(Departure { glyphs: [drawn.clone()], codepoints: [DepartureCodepoint { name: "acute", codepoint: 0x2CA }] })
+    let met: Option<Departure> = .Some(Departure { glyphs: [drawn], codepoints: [DepartureCodepoint { name: "acute", codepoint: 0xB4 }] })
+    let sources = assembly_sources("  space: {advance_width: 7}\n  uni00B4: {bitmap: ['#']}\n")?
+    let font = assemble(.Mono, [], sources, assembly_names(), false, away)?
+    assert font.glyphs.len() == 4 && font.glyphs[2].name == "uni00B4" && font.glyphs[3].name == "acute"
+    assert font.cmap[2].codepoint == 0x2CA && font.cmap[2].glyph == 3
+    let told = ""
+    let _ = assemble(.Mono, [], sources, assembly_names(), false, met) catch { BuildError { message } => {
+        told = message
+        font
+    } }
+    assert told.ends_with("'acute' is Departure Mono's, which Mono takes whole and no glyph file holds, so key the record of 'uni00B4' as 'uni00B4.prop', which Junior and Senior draw and Mono does not, or leave it out")
+}
+
+test "a composite of a composite is refused" {
+    let parts = "  a.prop: {bitmap: ['# #'], top_mark_y: 2, bottom_mark_y: 0}\n  acute: {bitmap: ['#']}\n  aring.prop: {base: a, top: acute, top_mark_y: 4}\n"
+    assert assembly_refused("$parts  uni01FB.prop: {base: aring, top: acute}\n") == "Composite glyph 'uni01FB' has the composite 'aring' as its base, and a composite is laid out from glyphs with bitmaps of their own: give 'aring' a bitmap, or name another base"
+    assert assembly_refused("$parts  uni01FB.prop: {base: a, bottom: aring}\n").starts_with("Composite glyph 'uni01FB' has the composite 'aring' as its bottom accent,")
+}
+
+test "a combining mark that advances is refused" {
+    assert assembly_refused("  uni0301.prop: {bitmap: ['##'], advance_width: 1, is_mark: true}\n").starts_with("the combining mark 'uni0301' has an advance of 50 units, where a mark takes none in Junior and Senior: ")
+    assert assembly_refused("  uni0301.prop: {bitmap: ['##'], advance_width: 0, is_mark: true}\n") == ""
+}
+
+test "an accent moved past the letter is refused with what moved it" {
+    let accents = "  asciicircum: {bitmap: &TOP [' # ', '# #']}\n  uni0302.prop: {bitmap: *TOP, is_mark: true, advance_width: 0, base_x_adjust: {j: -1}}\n"
+    assert assembly_refused("  j.prop: {bitmap: ['  #', '###'], top_mark_y: 3, top_mark_x: 3}\n$accents  jhat.prop: {base: j, top: asciicircum}\n") == "Composite glyph 'jhat' lays a pixel at column 3, outside its 3-pixel canvas: its top accent 'asciicircum', moved 3 pixels right by the `top_mark_x` of its base 'j' and 1 pixel left by the `base_x_adjust` for 'j' of the combining mark it is drawn as, overhangs the wider of the letter and the accent, and a composite is no wider than that: give 'jhat' a bitmap of its own"
+}
+
+test "an adjustment for no glyph of the font is refused" {
+    let marked = "  A.prop: {bitmap: ['#']}\n  uni0301.prop: {bitmap: ['#'], is_mark: true, advance_width: 0, mark_base_x_adjust: {A: 0.5, "
+    assert assembly_refused("${marked}AA: 0.5}}\n") == "Glyph 'uni0301' adjusts for the base 'AA' in its `mark_base_x_adjust`, and the font has no glyph of that name"
+    // A record's key is not its glyph's name.
+    assert assembly_refused("${marked}A.prop: 0.5}}\n").contains("'A.prop'")
+    assert assembly_refused("${marked}space: 0.5}}\n") == ""
+}
+
+test "what the compile cannot draw is refused by name" {
+    assert assembly_rune_refused("qsPea", ["##", "$ "], 0) == "Glyph 'qsPea' row 1, \"$ \", holds '$', where a pixel is `#` for ink or a space for blank"
+    assert assembly_rune_refused("qsPea", ["##", "#"], 0) == "Glyph 'qsPea' has inconsistent row widths: [2, 1]"
+    assert assembly_rune_refused("qsPea", ["#", "#", "#", "#", "#", "#", "#"], 0) == "Glyph 'qsPea' has 7 rows, expected 6 or 9"
+    assert assembly_rune_refused("qsPea", ASSEMBLY_LETTER, -3) == "Glyph 'qsPea' has y_offset=-3 but bitmap has 6 rows, expected 9 or 12"
+    assert assembly_rune_refused("qsAngleParenLeft", ASSEMBLY_LETTER, 0) == "Glyph 'qsAngleParenLeft' has 6 rows, expected 12 (angled parenthesis)"
+}

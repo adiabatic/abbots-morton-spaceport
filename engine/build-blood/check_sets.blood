@@ -1,0 +1,14 @@
+// `ams-build check-sets <spec> <derived spec> [<table directory>]` holds the spec that the table for every combination of the stylistic sets is built over to the spec it was derived from ([`check_projection`]), and answers with one line. Given the directory of that table, it also checks that the table answers every text someone can type ([`check_set_table`]), and answers with a second line.
+namespace ams_build
+
+pub fn check_sets_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+    for argument in rest { if argument.starts_with("-") { fail unknown_flag(argument) } }
+    if rest.len() < 2 || rest.len() > 3 { fail bad_usage() }
+    let original = read_spec_index(rest[0])?
+    let derived = read_spec_index(rest[1])?
+    let passed = check_projection(original, derived)?
+    let out = "${passed.text()}\n"
+    if rest.len() == 3 { out.push("${check_set_table(original, passed.sets, rest[2])?.text()}\n") }
+    write_answer(out)?
+    0
+}

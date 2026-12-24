@@ -1,0 +1,105 @@
+// The tests of how the font's settlement rules are matched to the plan's.
+namespace ams_build
+
+priv fn empty_book() -> SettleBook { SettleBook { slots: [], rules: [], nested: [], sequences: [], resolved: [], outcomes: ams_kernel.WordMap.new<u32>(0) } }
+
+/// A rule of these lookahead slots that settles to glyph 1.
+priv fn ahead(mut b: SettleBook, slots: [u32]) -> SettleTriple {
+    let from = b.slots.len().to_u32()
+    for slot in slots { b.slots.push(slot) }
+    SettleTriple { backtrack: OTF_EMPTY, lookahead: OtfRun { from, to: b.slots.len().to_u32() }, outcome: 1 }
+}
+
+test "the pieces of a rule reassemble unless one drops uni200C from a nearer slot" {
+    let ctx = context_of(["A", "A.alt1", "B", "C", "D", "uni200C"])
+    let near = set_of(mut ctx, [2, 5])
+    let wide = set_of(mut ctx, [2, 3, 5])
+    let rest = set_of(mut ctx, [3])
+    let after = set_of(mut ctx, [4])
+    let b = empty_book()
+    let long = ahead(mut b, [near, wide, after])
+    let long_rest = ahead(mut b, [near, rest, after])
+    let long_near = ahead(mut b, [near, near, after])
+    let dropped = b.reassemble(ctx, "A", [long], [long_rest, long_near])? ?? "it reassembles"
+    assert dropped.starts_with("A font rule 0, a piece of plan rule 0, ") && dropped.contains("lacks uni200C in its lookahead slot 2 of 3")
+    // In the farthest slot a dropped uni200C changes nothing.
+    let short = ahead(mut b, [near, wide])
+    let short_rest = ahead(mut b, [near, rest])
+    let short_near = ahead(mut b, [near, near])
+    assert b.reassemble(ctx, "A", [short], [short_rest, short_near])? == .None
+    assert b.reassemble(ctx, "A", [short], [short_rest, short_near, short])? == .Some("A carries 1 font rules past the pieces of its 1 plan rules")
+    assert (b.reassemble(ctx, "A", [short], [short_rest, short_rest])? ?? "").contains("font rule 1 overlaps font rule 0")
+    let one = ahead(mut b, [wide])
+    let part = ahead(mut b, [rest])
+    assert b.reassemble(ctx, "A", [one], [part])? == .Some("A font rule 0 covers 1 of the 3 contexts of plan rule 0, [] [{B C uni200C}] -> A.alt1")
+    assert (b.reassemble(ctx, "A", [one], [])? ?? "").starts_with("A has no more font rules, expected a piece of plan rule 0")
+}
+
+test "a piece of another outcome is none of a rule's" {
+    let ctx = context_of(["A", "A.alt1", "B"])
+    let set = set_of(mut ctx, [2])
+    let b = empty_book()
+    let rule = ahead(mut b, [set])
+    let other = SettleTriple { outcome: NO_GLYPH, ..rule }
+    assert b.reassemble(ctx, "A", [rule], [rule])? == .None
+    assert b.reassemble(ctx, "A", [rule], [other])? == .Some("A font rule 0 is [] [{B}] -> None, expected a piece of plan rule 0, [] [{B}] -> A.alt1")
+}
+
+test "the contexts of a rule count to 2^128 and no further" {
+    let names: Vec<str> = []
+    for glyph in 0..256 { names.push("g$glyph") }
+    let ctx = context_of(names)
+    let whole = ctx.all
+    let alone = set_of(mut ctx, [0])
+    let b = empty_book()
+    // Fifteen slots of 2^8 glyphs, the same with one glyph in the last, and a sixteenth slot that makes 2^128.
+    let slots: Vec<u32> = Vec.filled(15, whole)
+    let rule = ahead(mut b, slots)
+    slots[14] = alone
+    let piece = ahead(mut b, slots)
+    assert (b.reassemble(ctx, "A", [rule], [piece])? ?? "").contains("covers 5,192,296,858,534,827,628,530,496,329,220,096 of the 1,329,227,995,784,915,872,903,807,060,280,344,576 contexts")
+    let past = ahead(mut b, Vec.filled(16, whole))
+    let told = ""
+    let _none = b.reassemble(ctx, "A", [past], [past]) catch { BuildError { message } => {
+        told = message.clone()
+        .None
+    } }
+    assert told == "a settlement rule matches more than 2^128 contexts"
+}
+
+test "a glyph of rules with no lookahead and no outer rule lacks one" {
+    let ctx = context_of(["A", "A.alt1", "A.alt2", "B"])
+    let before = set_of(mut ctx, [3])
+    let b = empty_book()
+    b.slots.push(before)
+    let want = [SettleTriple { backtrack: OtfRun { from: 0, to: 1 }, lookahead: OTF_EMPTY, outcome: 1 }, SettleTriple { backtrack: OTF_EMPTY, lookahead: OTF_EMPTY, outcome: 2 }]
+    let allowed = SettleAllowed { width: 0, bits: [], followers: [], places: Vec.filled(ctx.glyphs.len(), 0), seen: Vec.filled(ctx.glyphs.len(), false) }
+    let found = b.check_buckets(mut ctx, mut allowed, OtfLayout.new(), 0, want, [])?
+    assert found.problem == "A has no outer rule without lookahead for its 2 plan rules with none" && found.bucketed == 0 && found.held == 0 && ctx.divergences.is_empty()
+}
+
+test "a packed group past the ceiling is a divergence" {
+    let ctx = context_of(["n"])
+    let figures = SettleFigures.new()
+    figures.largest_bytes = 49151
+    figures.largest_subtable = .Some(0)
+    figures.largest_lookup = .Some(24)
+    figures.check_largest_group(mut ctx)
+    assert ctx.divergences.is_empty()
+    figures.largest_bytes = 49510
+    figures.check_largest_group(mut ctx)
+    assert ctx.divergences == ["gsub budget: subtable 0 of settlement lookup 24 holds 49,510 bytes of format-2 rules, over the 49,151-byte ceiling"]
+}
+
+test "pieces that share a glyph overlap in whatever order the font lists it" {
+    let ctx = context_of(["A", "A.alt1", "B", "C", "D"])
+    let whole = set_of(mut ctx, [2, 3, 4])
+    // The two pieces count as many contexts as their rule, and leave D out.
+    let turned = set_of(mut ctx, [3, 2])
+    let shared = set_of(mut ctx, [2])
+    let b = empty_book()
+    let rule = ahead(mut b, [whole])
+    let first = ahead(mut b, [turned])
+    let second = ahead(mut b, [shared])
+    assert b.reassemble(ctx, "A", [rule], [first, second])? == .Some("A font rule 1 overlaps font rule 0, both pieces of plan rule 0, [] [{B C D}] -> A.alt1")
+}

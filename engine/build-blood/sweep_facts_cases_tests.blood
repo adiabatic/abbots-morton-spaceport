@@ -1,0 +1,75 @@
+// The tests of whole sweep facts. `fixtures/sweep-facts/` holds a request over the font of `fixtures/readback/letters/`, the spec, the tables and the kern assignment it names, the facts Rust's `sweep-facts` writes of it (`facts.json`) and its answer (`answer.json`). `cases.json` beside them holds what differs from it, one thing in each, and what Rust says or writes of it.
+namespace ams_build
+
+priv const FACTS_CASES: str = "fixtures/sweep-facts"
+
+/// The answer to a request with a case's edits and the facts it writes, or the refusal; and the one that is expected.
+priv fn facts_case_told(files: [(str, Vec<u8>)], doc: ams_kernel.Json, case: u32, dir: str) -> (str, str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed } {
+    let edits = doc.field(case, "files")
+    let answer = ""
+    let facts = ""
+    for (name, bytes) in files {
+        let changed: Option<u32> = if edits is .Some(held) { doc.field(held, name) } else { .None }
+        if name == "answer.json" { answer = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "answer"), false))? } else if name == "facts.json" { facts = std.text.from_utf8(case_edited(bytes, doc, doc.field(case, "facts"), false))? } else if name == "request.json" {
+            let request = std.text.from_utf8(case_edited(bytes, doc, changed, false))?
+            for (other, _) in files { request = request.replace("\"$other\"", "\"$dir/$other\"") }
+            std.sys.write_text("$dir/$name", request)?
+        } else { std.sys.Fs.write("$dir/$name", case_edited(bytes, doc, changed, name.ends_with(".otf")))? }
+    }
+    if std.sys.Fs.exists("$dir/facts.json")? { std.sys.Fs.remove("$dir/facts.json")? }
+    let clock = ams_kernel.Timings.new(false)
+    let told = run_sweep_facts(FactsPlan { spec: "$dir/spec.json", request: "$dir/request.json", timings: false }, mut clock) catch { BuildError { message } => "refused: ${message.replace("$dir/", "")}" }
+    if doc.field(case, "refused") is .Some(message) {
+        // A refusal leaves no facts.
+        if std.sys.Fs.exists("$dir/facts.json")? { told.push(" and wrote") }
+        return (told, "refused: ${doc.text(message)}")
+    }
+    told.push(std.sys.Fs.read_text("$dir/facts.json") ?? "no facts")
+    (told, "$answer$facts")
+}
+
+/// The names of a group's cases that are not told as Rust tells them.
+priv fn facts_cases_told_apart(group: str, dir: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let doc = ams_kernel.parse_json(std.sys.Fs.read_text(package_file("$FACTS_CASES/cases.json"))?)?
+    let files: Vec<(str, Vec<u8>)> = [("font.otf", std.sys.Fs.read(package_file("$CASES/letters/font.otf"))?)]
+    let folder = package_file(FACTS_CASES)
+    for entry in std.sys.Fs.list(folder)? { if entry.name != "cases.json" { files.push((entry.name.clone(), std.sys.Fs.read("$folder/${entry.name}")?)) } }
+    let apart = ""
+    let run: u64 = 0
+    if doc.field(doc.root, group) is .Some(cases) {
+        for at in 0..doc.len(cases) {
+            let case = doc.item(cases, at)
+            let (told, expected) = facts_case_told(files, doc, case, dir)?
+            if told != expected { apart.push("${doc.text(doc.field(case, "name") ?? 0)}: $told\n") }
+            run += 1
+        }
+    }
+    if run == 0 { "no case ran" } else { apart }
+}
+
+/// A group's cases that are told apart, in a scratch folder of their own.
+priv fn facts_cases_run(group: str) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed, ams_kernel.JsonError } {
+    let dir = std.r#test.TempDir.with_prefix("ams-facts-cases")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    facts_cases_told_apart(group, dir.path())?
+}
+
+test "the facts of a font and its tables are the ones Rust writes" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("whole")? == "" }
+}
+
+test "a request for sweep facts with one thing wrong is refused as Rust refuses it" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("request")? == "" }
+}
+
+test "the sweep facts over another kern assignment are the ones Rust writes" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("kerning")? == "" }
+}
+
+test "the sweep facts over another spec are the ones Rust writes" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("spec")? == "" }
+}
+
+test "the sweep facts of a font with one thing changed are the ones Rust writes" {
+    provide { std.sys.Host, ams_sweep.Posix } { assert facts_cases_run("font")? == "" }
+}

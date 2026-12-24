@@ -302,9 +302,9 @@ priv fn Texts.certifying(t: Texts, index: Index, mut o: Options, g: Grain, table
     t.complete(index, mut o, lead.tokens, COMPLETION_DEPTH, mut completed)?
     let own = g.key(row)
     for tokens in completed {
-        let key: Vec<u16> = [own.input, own.left]
-        for token in window_tokens(tokens, lead.position) { key.push(t.labels[token.code().to_u64()]) }
-        while key.len() < KEY_SLOTS { key.push(g.order.na) }
+        let key: Vec<u32> = [rule_label(own.input), rule_label(own.left)]
+        for token in window_tokens(tokens, lead.position) { key.push(rule_label(t.labels[token.code().to_u64()])) }
+        while key.len() < KEY_SLOTS { key.push(rule_label(g.order.na)) }
         if table.first_match(by, key) == .Some(rule) { return .Some(tokens.clone()) }
     }
     .None
@@ -334,7 +334,7 @@ priv fn record_of(rule: Rule) -> str { if rule.provenance.is_empty() { "a rule w
 
 /// What an error calls a rule: its record, its input and its outcome.
 priv fn rule_words(table: RuleTable, at: u64) -> (str, str) {
-    (record_of(table.rules[at]), "${table.labels.text(table.rules[at].input)} -> ${table.labels.text(table.rules[at].outcome)}")
+    (record_of(table.rules[at]), "${table.labels.rule_text(table.rules[at].input)} -> ${table.labels.rule_text(table.rules[at].outcome)}")
 }
 
 /// One certificate for each rule, in rule order: a text in rune names and boundary glyphs. `first_rows` are the rows each rule matches first, the shortest chains first. A rule none of them serves means that the enumeration listed a window it should not have, or that the search here fell short, and the error says which. A rule only imported rows reach has its certificate from `guard`'s.
@@ -458,14 +458,14 @@ priv fn Guards.certificate(guards: Guards, index: Index, mut o: Options, t: Text
         let completed: Vec<Vec<Token>> = []
         t.complete(index, mut o, chain.0, COMPLETION_DEPTH, mut completed)?
         for tokens in completed {
-            let key: Vec<u16> = []
+            let key: Vec<u32> = []
             // The receiver's own spelling of the input and the left, there and back.
             for label in [row.key.input, row.key.left] {
                 let there = guards.spellings.translate(guards.receiver, source, table.labels.text(label).to_owned())
-                key.push(table.labels.find(guards.spellings.translate(source, guards.receiver, there)) ?? NO_LABEL)
+                key.push(table.labels.find_rule(guards.spellings.translate(source, guards.receiver, there)))
             }
-            for token in window_tokens(tokens, chain.1) { key.push(table.labels.find(guards.spellings.translate(source, guards.receiver, token_label(index, token))) ?? NO_LABEL) }
-            while key.len() < KEY_SLOTS { key.push(table.labels.find(NA_LABEL) ?? NO_LABEL) }
+            for token in window_tokens(tokens, chain.1) { key.push(table.labels.find_rule(guards.spellings.translate(source, guards.receiver, token_label(index, token)))) }
+            while key.len() < KEY_SLOTS { key.push(table.labels.find_rule(NA_LABEL)) }
             if table.first_match(by, key) == .Some(rule) {
                 let out: Vec<str> = [GUARD_MARKER.clone(), guards.spellings.tokens[source].clone()]
                 for text in spelled_tokens(index, tokens) { out.push(text.clone()) }

@@ -1,0 +1,510 @@
+// Tests of which cells the engine offers in a window and of how it answers a condition, over small specs that each test's own words describe. The helpers here are the ones every test of the engine shares.
+namespace ams_kernel
+
+/// A letter with these stances and these fields of its policy.
+priv fn ruled(name: str, stances: [(str, str)], policy: [(str, str)]) -> (str, str) { rune_json(name, stances, [("policy", policy_json(policy))]) }
+
+/// A stance with these entries and exits, as rows, and more of its surface.
+priv fn faced(name: str, entries: [(str, str)], exits: [(str, str)], given: [(str, str)]) -> (str, str) {
+    let surface: Vec<(str, str)> = [("entries", mapping(entries)), ("exits", mapping(exits))]
+    for item in given { surface.push(item.clone()) }
+    stance_json(name, surface, [])
+}
+
+/// A letter whose one stance, `plain`, enters at these heights and does not exit.
+priv fn acceptor(name: str, heights: [str]) -> (str, str) { rune_json(name, [stance_json("plain", [("entries", exits_at(heights))], [])], []) }
+
+/// A pointer field: the file of a rune, and a path in it.
+priv fn file_place(rune: str, path: str) -> (str, str) { ("provenance", name_list(["$rune.yaml", path.clone()])) }
+
+/// An `ss03` unlock of an entry or an exit, each `null` for none, with a pointer.
+priv fn placed_unlock(entry: str, exit: str, when: str, rune: str, path: str) -> str {
+    let place = file_place(rune, path)
+    unlock_json(entry, exit, "null", when).replace("\"provenance\":null", "\"provenance\":${place.1}")
+}
+
+priv fn plain_engine(index: Index, sets: [str]) -> Engine {
+    let features: Vec<Sym> = []
+    for set in sets { features.push(known_sym(index, set)) }
+    Engine.new(index, features, PLAIN_MODES)
+}
+
+/// The left a letter leaves in a stance it declares, joined at a height, or at none for an empty name.
+priv fn letter_left(index: Index, rune: str, stance: str, junction: str) -> Left {
+    let height = if junction.is_empty() { 0 } else { index.names.height(known_sym(index, junction)) }
+    let form = index.forms.stances[place_of_stance(index, rune, stance)]
+    left_of_cell(packed_cell(known_code(index, rune), form.ordinal.to_u32(), 0, height), height, 0)
+}
+
+priv fn edge_left() -> Left { Left.boundary(.Edge) }
+
+/// A candidate as a test writes it: its stance, the states of its two sides, its stance's rank, and its exit row's place, 9999 for none.
+priv fn candidate_text(index: Index, c: Candidate) -> str {
+    "${index.stance_text(c.stance())} ${index.height_text(c.entry())}>${index.height_text(c.junction())} ${c.order()} ${c.exit_index()}"
+}
+
+/// What a letter is offered in one window: the cells that stand, and the ones that do not, each with its stage and the reason.
+priv struct Offer {
+    cells: Vec<str>,
+    gone: Vec<str>,
+}
+
+/// The cells of a letter between a left and a next letter that the text ends after.
+priv fn offered(mut e: Engine, index: Index, left: Left, rune: str, right1: Token) -> Offer {
+    let found = e.cells(Cx { index }, left, letter_named(index, rune), right1, EDGE) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+    let out = Offer { cells: [], gone: [] }
+    for cell in e.list(found.list) { out.cells.push(candidate_text(index, cell)) }
+    for item in e.eliminated(found.eliminated) { out.gone.push("${item.stage.text()}: ${item.text(index)}") }
+    out
+}
+
+/// The pointers of every record that has fired, in alphabetical order.
+priv fn fired_texts(e: Engine, index: Index) -> Vec<str> {
+    let out: Vec<str> = []
+    for pointer in e.all_fired() { out.push(index.pointer_text(pointer)) }
+    out.sort()
+    out
+}
+
+/// The texts of a trace's notes.
+priv fn note_texts(e: Engine, index: Index, trace: Trace) -> Vec<str> {
+    let out: Vec<str> = []
+    for note in e.notes_of(trace.notes()) { out.push(note.text(index)) }
+    out
+}
+
+/// The condition ids of the `at`th refuse of ·Pea, which is the letter these specs write their conditions on.
+priv fn pea_when(index: Index, at: u32) -> u32 { index.forms.records[(index.form(known_code(index, "qsPea")).refuse + at).to_u64()].when }
+priv fn pea_left(index: Index, at: u32) -> u32 { index.forms.whens[(pea_when(index, at) - 1).to_u64()].left }
+priv fn pea_right(index: Index, at: u32) -> u32 { index.forms.whens[(pea_when(index, at) - 1).to_u64()].right }
+
+/// ·Pea with one stance that has no sides, and a refuse for each of these `when:`s.
+priv fn conditions_index(whens: [str]) -> Index {
+    let refuses: Vec<str> = []
+    for when in whens { refuses.push(record_json([("when", when.clone())])) }
+    spec_of([ruled("qsPea", [stance_json("half", [], [])], [("refuse", list_of(refuses))])])
+}
+
+/// Four slots from the ones given, with nothing known of the rest.
+priv fn slots_of(given: [Token]) -> Slots {
+    let all = given.to_vec()
+    while all.len() < 4 { all.push(UNKNOWN) }
+    Slots.new(all[0], all[1], all[2], all[3])
+}
+
+priv fn right_answer(index: Index, id: u32, given: [Token]) -> u32 {
+    let e = plain_engine(index, [])
+    e.right(Cx { index }, id, slots_of(given), 0) catch { SettleError { .. } => { assert false } }
+}
+
+priv fn left_answer(index: Index, id: u32, left: Left, entry: str) -> bool {
+    let e = plain_engine(index, [])
+    let height = if entry.is_empty() { 0 } else { index.names.height(known_sym(index, entry)) }
+    e.left(Cx { index }, id, left, height) catch { SettleError { .. } => { assert false } }
+}
+
+/// ·Pea is the letter whose cells are listed: `half` enters at the baseline and exits at both heights, and `full` only exits, at the baseline. ·Tea accepts a join at the baseline and not at the x-height, and offers none. ·May accepts one at the baseline only by an `ss03` unlock, and ·It has no sides.
+priv fn offers_index() -> Index {
+    let low = row_json("baseline", [])
+    let unlock = placed_unlock("\"baseline\"", "null", "null", "qsMay", "stances.alt.unlocks[0]")
+    spec_of([
+        ruled("qsPea", [faced("half", [low.clone()], [low.clone(), row_json("x-height", [])], []), faced("full", [], [low.clone()], [])], []),
+        acceptor("qsTea", ["baseline"]),
+        ruled("qsMay", [faced("alt", [row_json("baseline", [("selectable", "false")])], [], [("unlocks", "[$unlock]")])], []),
+        ruled("qsIt", [stance_json("solo", [], [])], []),
+    ])
+}
+
+/// ·Tea accepts nothing at the x-height, so that exit is never a candidate.
+test "enumeration offers every stance and every exit row the closure admits" {
+    let index = offers_index()
+    let e = plain_engine(index, [])
+    let offer = offered(mut e, index, edge_left(), "qsPea", letter_named(index, "qsTea"))
+    assert offer.cells == ["half none>baseline 0 0", "half none>none 0 9999", "full none>baseline 1 0", "full none>none 1 9999"]
+    assert offer.gone == ["lookahead-closure: qsPea.half: exit x-height has no refusal-aware acceptor cell on qsTea"]
+}
+
+test "a committed junction binds the entry or eliminates the stance" {
+    let index = offers_index()
+    let e = plain_engine(index, [])
+    let bound = offered(mut e, index, letter_left(index, "qsPea", "half", "baseline"), "qsTea", EDGE)
+    assert bound.cells == ["plain baseline>none 0 9999"]
+    assert bound.gone.is_empty()
+    let barred = offered(mut e, index, letter_left(index, "qsPea", "half", "x-height"), "qsTea", EDGE)
+    assert barred.cells.is_empty()
+    assert barred.gone == ["entry-binding: qsTea.plain: no available entry row at x-height against the committed junction"]
+}
+
+test "an unlock grants the entry its feature names and fires saying so" {
+    let index = offers_index()
+    let left = letter_left(index, "qsPea", "half", "baseline")
+    let locked = plain_engine(index, [])
+    let barred = offered(mut locked, index, left, "qsMay", EDGE)
+    assert barred.cells.is_empty()
+    assert barred.gone == ["entry-binding: qsMay.alt: no available entry row at baseline against the committed junction"]
+    assert locked.all_fired().is_empty()
+    let unlocked = plain_engine(index, ["ss03"])
+    assert offered(mut unlocked, index, left, "qsMay", EDGE).cells == ["alt baseline>none 0 9999"]
+    assert fired_texts(unlocked, index) == ["qsMay.yaml:stances.alt.unlocks[0]"]
+}
+
+test "an entry unlock names its feature in the note the commit carries" {
+    let index = offers_index()
+    let e = plain_engine(index, ["ss03"])
+    let trace = e.trace(Cx { index }, letter_left(index, "qsPea", "half", "baseline"), letter_named(index, "qsMay"), Slots.pair(EDGE, EDGE))?
+    assert note_texts(e, index, trace) == ["unlocked by ss03"]
+}
+
+/// ·Pea enters at the baseline and exits at both heights, with these pairings, and ·Tea enters at either height, so only a pairing can take a cell away.
+priv fn pairings_offer(pairings: str) -> Offer {
+    let rows = [row_json("baseline", []), row_json("x-height", [])]
+    let index = spec_of([ruled("qsPea", [faced("half", [row_json("baseline", [])], rows, [("pairings", pairings.clone())])], []), acceptor("qsTea", ["baseline", "x-height"])])
+    let e = plain_engine(index, [])
+    offered(mut e, index, letter_left(index, "qsPea", "half", "baseline"), "qsPea", letter_named(index, "qsTea"))
+}
+
+test "a never pairing kills only the combination it names" {
+    let offer = pairings_offer(r#"{"never":[{"entry":"baseline","exit":"x-height"}],"only":null}"#)
+    assert offer.cells == ["half baseline>baseline 0 0", "half baseline>none 0 9999"]
+    assert offer.gone == ["pairings: qsPea.half: pairing (baseline, x-height) not allowed"]
+}
+
+test "an only list closes the set and can withdraw the non-joining cell" {
+    let offer = pairings_offer(r#"{"never":[],"only":[{"entry":"baseline","exit":"baseline"}]}"#)
+    assert offer.cells == ["half baseline>baseline 0 0"]
+    assert offer.gone == ["pairings: qsPea.half: pairing (baseline, x-height) not allowed", "pairings: qsPea.half: pairing (baseline, none) not allowed"]
+}
+
+/// ·Pea refuses to join any letter but ·Tea. Both followers enter at the baseline, so only the refusal tells them apart, and a refusal of the whole join never speaks to the cell that does not join.
+test "a refusal kills the joining cell and its except carve-out spares it" {
+    let any_other = condition_json([("is_token", "\"letter\""), ("except_", "[${family_json(["qsTea"])}]")])
+    let refuse = record_json([("kind", "\"refuse\""), when_right(any_other), ("why", "\"the reach is unsupported\""), file_place("qsPea", "policy.refuse[0]")])
+    let pea = ruled("qsPea", [faced("half", [], [row_json("baseline", [])], [])], [("refuse", "[$refuse]")])
+    let index = spec_of([pea, acceptor("qsTea", ["baseline"]), acceptor("qsIt", ["baseline"])])
+    let e = plain_engine(index, [])
+    let before_it = offered(mut e, index, edge_left(), "qsPea", letter_named(index, "qsIt"))
+    assert before_it.cells == ["half none>none 0 9999"]
+    assert before_it.gone == ["refuse: qsPea.half: exit baseline refused \u{2014} the reach is unsupported"]
+    assert fired_texts(e, index) == ["qsPea.yaml:policy.refuse[0]"]
+    let gone = e.cells(Cx { index }, edge_left(), letter_named(index, "qsPea"), letter_named(index, "qsIt"), EDGE)?.eliminated
+    assert index.pointer_text(e.eliminated(gone)[0].pointer) == "qsPea.yaml:policy.refuse[0]"
+    let before_tea = offered(mut e, index, edge_left(), "qsPea", letter_named(index, "qsTea"))
+    assert before_tea.cells == ["half none>baseline 0 0", "half none>none 0 9999"]
+    assert before_tea.gone.is_empty()
+}
+
+/// ·Pea's baseline exit is scoped toward ·Tea, and an `ss03` unlock at that height names ·It on the right. With `undeclared`, ·Pea declares no exit and the unlock grants the x-height. ·Tea, ·It and ·Day accept a join there.
+priv fn exit_unlock_index(undeclared: bool) -> Index {
+    let height = if undeclared { "x-height" } else { "baseline" }
+    let gate = when_json([("right", family_json(["qsIt"]))])
+    let unlock = placed_unlock("null", json_str(height), gate, "qsPea", "stances.half.unlocks[0]")
+    let exits: Vec<(str, str)> = []
+    if !undeclared { exits.push(row_json("baseline", [("scope", "[${family_json(["qsTea"])}]"), file_place("qsPea", "stances.half.exits.baseline")])) }
+    spec_of([ruled("qsPea", [faced("half", [], exits, [("unlocks", "[$unlock]")])], []), acceptor("qsTea", [height.clone()]), acceptor("qsIt", [height.clone()]), acceptor("qsDay", [height.clone()])])
+}
+
+/// The heights ·Pea can join a follower at.
+priv fn unlocked_joins(index: Index, sets: [str], follower: str) -> Vec<str> {
+    let e = plain_engine(index, sets)
+    let found = e.cells(Cx { index }, edge_left(), letter_named(index, "qsPea"), letter_named(index, follower), EDGE) catch { SettleError { .. } => { assert false } }
+    let out: Vec<str> = []
+    for cell in e.list(found.list) { if cell.junction() != 0 { out.push(index.height_text(cell.junction()).to_owned()) } }
+    out
+}
+
+/// Under its set the unlock admits the neighbor its `when:` names and no other. Without it, it admits nothing the row's scope refuses.
+test "an exit unlock at a declared height widens its toward scope as far as its when" {
+    let index = exit_unlock_index(false)
+    assert unlocked_joins(index, [], "qsTea") == ["baseline"]
+    assert unlocked_joins(index, [], "qsIt").is_empty()
+    assert unlocked_joins(index, ["ss03"], "qsTea") == ["baseline"]
+    assert unlocked_joins(index, ["ss03"], "qsIt") == ["baseline"]
+    assert unlocked_joins(index, ["ss03"], "qsDay").is_empty()
+}
+
+test "an exit unlock at an undeclared height admits only what its when admits" {
+    let index = exit_unlock_index(true)
+    assert unlocked_joins(index, [], "qsIt").is_empty()
+    assert unlocked_joins(index, ["ss03"], "qsIt") == ["x-height"]
+    assert unlocked_joins(index, ["ss03"], "qsTea").is_empty()
+}
+
+test "an exit unlock at an undeclared height fires only where it admits a letter" {
+    let index = exit_unlock_index(true)
+    let admits = plain_engine(index, ["ss03"])
+    offered(mut admits, index, edge_left(), "qsPea", letter_named(index, "qsIt"))
+    assert fired_texts(admits, index) == ["qsPea.yaml:stances.half.unlocks[0]"]
+    let refuses = plain_engine(index, ["ss03"])
+    let offer = offered(mut refuses, index, edge_left(), "qsPea", letter_named(index, "qsTea"))
+    assert refuses.all_fired().is_empty()
+    assert offer.gone == ["row-scope: qsPea.half: exit x-height unlock does not admit qsTea"]
+}
+
+/// A scope that admits nothing has not fired.
+test "a toward scope admits only the followers it names" {
+    let exit = row_json("baseline", [("scope", "[${family_json(["qsTea"])}]"), file_place("qsPea", "stances.half.exits.baseline")])
+    let index = spec_of([ruled("qsPea", [faced("half", [], [exit], [])], []), acceptor("qsTea", ["baseline"]), acceptor("qsIt", ["baseline"])])
+    let refused_engine = plain_engine(index, [])
+    let offer = offered(mut refused_engine, index, edge_left(), "qsPea", letter_named(index, "qsIt"))
+    assert offer.cells == ["half none>none 0 9999"]
+    assert offer.gone == ["row-scope: qsPea.half: exit baseline toward-scope does not admit qsIt"]
+    assert refused_engine.all_fired().is_empty()
+    let admitted = plain_engine(index, [])
+    offered(mut admitted, index, edge_left(), "qsPea", letter_named(index, "qsTea"))
+    assert fired_texts(admitted, index) == ["qsPea.yaml:stances.half.exits.baseline"]
+}
+
+/// `half` needs an entry it cannot have at the start of the text, and `full` may not stand unjoined.
+test "require withholds the side the stance says it cannot do without" {
+    let low = row_json("baseline", [])
+    let half = faced("half", [low.clone()], [low.clone()], [("require", "[\"entry\"]")])
+    let full = faced("full", [], [low.clone()], [("require", "[\"exit\"]")])
+    let index = spec_of([ruled("qsPea", [half, full], []), acceptor("qsTea", ["baseline"])])
+    let e = plain_engine(index, [])
+    let offer = offered(mut e, index, edge_left(), "qsPea", letter_named(index, "qsTea"))
+    assert offer.cells == ["full none>baseline 1 0"]
+    assert offer.gone == ["require: qsPea.half: requires a live entry"]
+}
+
+/// The x-height an unlock grants stands past the declared row, and the unlock at the declared height adds no row and does not fire.
+test "an unlock exit is placed past the declared rows and never shadows one" {
+    let high = placed_unlock("null", "\"x-height\"", "null", "qsPea", "stances.half.unlocks[0]")
+    let low = placed_unlock("null", "\"baseline\"", "null", "qsPea", "stances.half.unlocks[1]")
+    let pea = ruled("qsPea", [faced("half", [], [row_json("baseline", [])], [("unlocks", "[$high,$low]")])], [])
+    let index = spec_of([pea, acceptor("qsTea", ["baseline", "x-height"])])
+    let tea = letter_named(index, "qsTea")
+    let locked = plain_engine(index, [])
+    assert offered(mut locked, index, edge_left(), "qsPea", tea).cells == ["half none>baseline 0 0", "half none>none 0 9999"]
+    let unlocked = plain_engine(index, ["ss03"])
+    assert offered(mut unlocked, index, edge_left(), "qsPea", tea).cells == ["half none>baseline 0 0", "half none>x-height 0 1", "half none>none 0 9999"]
+    assert fired_texts(unlocked, index) == ["qsPea.yaml:stances.half.unlocks[0]"]
+}
+
+/// Four conditions, each on one refuse of ·Pea: a rising stroke on the left, a horizontal one on the right, a ZWNJ on the left and a boundary on the right. ·Pea has a horizontal entry and a rising exit, and ·Tea's one entry row cannot be selected.
+priv fn axes_index() -> Index {
+    let refuses: Vec<str> = []
+    for when in [("left", "stroke", "rising"), ("right", "stroke", "horizontal"), ("left", "is_token", "zwnj"), ("right", "is_token", "boundary")] {
+        refuses.push(record_json([("when", when_json([(when.0.clone(), condition_json([(when.1.clone(), json_str(when.2))]))]))]))
+    }
+    let half = faced("half", [row_json("baseline", [("stroke", "\"horizontal\"")])], [row_json("baseline", [("stroke", "\"rising\"")])], [])
+    let plain = faced("plain", [row_json("baseline", [("stroke", "\"falling\""), ("selectable", "false")])], [], [])
+    spec_of([ruled("qsPea", [half], [("refuse", list_of(refuses))]), ruled("qsTea", [plain], [])])
+}
+
+/// ·Tea has no exit row, so it has no exit stroke to match, and a left that joined nowhere exits at none. An entry row that cannot be selected offers no stroke.
+test "a stroke axis reads the left's committed exit row and the right's selectable entries" {
+    let index = axes_index()
+    let on_left = pea_left(index, 0)
+    assert left_answer(index, on_left, letter_left(index, "qsPea", "half", "baseline"), "baseline")
+    assert !left_answer(index, on_left, letter_left(index, "qsTea", "plain", "baseline"), "baseline")
+    assert !left_answer(index, on_left, letter_left(index, "qsPea", "half", ""), "")
+    let on_right = pea_right(index, 1)
+    assert right_answer(index, on_right, [letter_named(index, "qsPea")]) == YES
+    assert right_answer(index, on_right, [letter_named(index, "qsTea")]) == NO
+    assert right_answer(index, on_right, [EDGE]) == NO
+    assert right_answer(index, on_right, [UNKNOWN]) == OPEN
+}
+
+test "an is axis names one kind or expands to every boundary" {
+    let index = axes_index()
+    let named = pea_left(index, 2)
+    assert left_answer(index, named, Left.boundary(.Zwnj), "")
+    assert !left_answer(index, named, Left.boundary(.Space), "")
+    assert !left_answer(index, named, letter_left(index, "qsPea", "half", ""), "")
+    let boundary = pea_right(index, 3)
+    for token in [EDGE, SPACE, ZWNJ, NAMER_DOT] { assert right_answer(index, boundary, [token]) == YES }
+    assert right_answer(index, boundary, [letter_named(index, "qsPea")]) == NO
+    assert right_answer(index, boundary, [UNKNOWN]) == OPEN
+}
+
+/// The slot past the window is unknown, and so is the answer that hangs on it.
+test "a right chain reads one raw slot per hop and exhausts to unknown" {
+    let index = conditions_index([when_json([("right", condition_json([("is_token", "\"letter\""), ("then", is_kind("letter"))]))])])
+    let pea = letter_named(index, "qsPea")
+    let id = pea_right(index, 0)
+    assert right_answer(index, id, [pea, pea]) == YES
+    assert right_answer(index, id, [pea, SPACE]) == NO
+    assert right_answer(index, id, [pea]) == OPEN
+    assert right_answer(index, id, [UNKNOWN]) == OPEN
+}
+
+/// Three gates: a set, a live entry, and the first letter of a word, whose answer waits for the letter after.
+test "a when answers false definitely and unknown only where the window ends" {
+    let index = conditions_index([when_json([("feature", "\"ss03\"")]), when_json([("self_entry", "\"live\"")]), when_json([("word", "\"initial\"")])])
+    let cx = Cx { index }
+    let pea = letter_named(index, "qsPea")
+    let low = index.names.height(known_sym(index, "baseline"))
+    let plain = plain_engine(index, [])
+    let featured = plain_engine(index, ["ss03"])
+    let ends = Slots.pair(EDGE, EDGE)
+    assert plain.when(cx, pea_when(index, 0), edge_left(), 0, 0, ends)? == NO
+    assert featured.when(cx, pea_when(index, 0), edge_left(), 0, 0, ends)? == YES
+    assert plain.when(cx, pea_when(index, 1), edge_left(), 0, 0, ends)? == NO
+    assert plain.when(cx, pea_when(index, 1), edge_left(), low, 0, ends)? == YES
+    assert plain.when(cx, pea_when(index, 2), edge_left(), 0, 0, Slots.pair(pea, EDGE))? == YES
+    assert plain.when(cx, pea_when(index, 2), edge_left(), 0, 0, ends)? == NO
+    assert plain.when(cx, pea_when(index, 2), edge_left(), 0, 0, Slots.pair(UNKNOWN, EDGE))? == OPEN
+}
+
+/// Four conditions on what follows, with nothing known of ·Pea's own cells: ·Tea ·May ·It as a chain, the same chain under an `except:` of ·Tea or ·It, and the two again with a fourth letter, ·Tea.
+priv fn chains_index() -> Index {
+    let three = letters_after(["qsTea", "qsMay", "qsIt"])
+    let four = letters_after(["qsTea", "qsMay", "qsIt", "qsTea"])
+    let whens: Vec<str> = []
+    for chain in [three, four] {
+        whens.push(when_json([("right", chain.clone())]))
+        whens.push(when_json([("right", families_but(["qsTea", "qsIt"], [chain.clone()]))]))
+    }
+    conditions_index(whens)
+}
+
+/// The answer to one of the chains, over letters named by their first ones and `?` for an unknown slot.
+priv fn chain_answer(at: u32, letters: str) -> u32 {
+    let index = chains_index()
+    let slots: Vec<Token> = []
+    for name in letters.split(" ") { slots.push(if name == "?" { UNKNOWN } else { letter_named(index, "qs$name") }) }
+    right_answer(index, pea_right(index, at), slots)
+}
+
+/// A hop refuted inside the window gives a definite answer, and one past the given slots reads the window's end, which refutes nothing.
+test "a three-hop chain reads three raw slots and exhausts to unknown" {
+    assert chain_answer(0, "Tea May It") == YES
+    assert chain_answer(0, "Tea May Tea") == NO
+    assert chain_answer(0, "Tea It It") == NO
+    assert chain_answer(0, "May May It") == NO
+    assert chain_answer(0, "Tea May ?") == OPEN
+    assert chain_answer(0, "Tea May") == OPEN
+    assert chain_answer(0, "Tea") == OPEN
+}
+
+/// Where the entry's own chain matches, the condition it hangs off does not. The entry tests its parent's slot too, and ·It is not the letter it names.
+test "an except entry carrying a chain walks the same tail" {
+    assert chain_answer(1, "Tea May It") == NO
+    assert chain_answer(1, "Tea May Tea") == YES
+    assert chain_answer(1, "Tea Tea It") == YES
+    assert chain_answer(1, "It May It") == YES
+    assert chain_answer(1, "May May It") == NO
+    assert chain_answer(1, "Tea May ?") == OPEN
+    assert chain_answer(1, "Tea") == OPEN
+}
+
+test "a four-hop chain reads four raw slots" {
+    assert chain_answer(2, "Tea May It Tea") == YES
+    assert chain_answer(2, "Tea May It May") == NO
+    assert chain_answer(2, "Tea May Tea Tea") == NO
+    assert chain_answer(2, "Tea May It ?") == OPEN
+    assert chain_answer(2, "Tea May It") == OPEN
+}
+
+test "an except entry carrying a four-hop chain walks the same tail" {
+    assert chain_answer(3, "Tea May It Tea") == NO
+    assert chain_answer(3, "Tea May It May") == YES
+    assert chain_answer(3, "Tea May Tea Tea") == YES
+    assert chain_answer(3, "May May It Tea") == NO
+    assert chain_answer(3, "Tea May It ?") == OPEN
+}
+
+test "a when gate carries a deep chain's unknown out of the window" {
+    let index = chains_index()
+    let cx = Cx { index }
+    let e = plain_engine(index, [])
+    let tea = letter_named(index, "qsTea")
+    let may = letter_named(index, "qsMay")
+    let it = letter_named(index, "qsIt")
+    let three = pea_when(index, 0)
+    let four = pea_when(index, 2)
+    assert e.when(cx, three, edge_left(), 0, 0, Slots.new(tea, may, it, UNKNOWN))? == YES
+    assert e.when(cx, three, edge_left(), 0, 0, Slots.new(tea, may, tea, UNKNOWN))? == NO
+    assert e.when(cx, three, edge_left(), 0, 0, Slots.pair(tea, may))? == OPEN
+    assert e.when(cx, four, edge_left(), 0, 0, Slots.new(tea, may, it, tea))? == YES
+    assert e.when(cx, four, edge_left(), 0, 0, Slots.new(tea, may, it, may))? == NO
+    assert e.when(cx, four, edge_left(), 0, 0, Slots.new(tea, may, it, UNKNOWN))? == OPEN
+}
+
+/// ·Pea and ·It are entered by a horizontal stroke and ·Tea, between them in the file, by a rising one.
+test "each stroke on the right admits the letters it enters and no others" {
+    let refuses: Vec<str> = []
+    for stroke in ["horizontal", "rising"] { refuses.push(record_json([("when", when_json([("right", condition_json([("stroke", json_str(stroke))]))]))])) }
+    let index = spec_of([
+        ruled("qsPea", [faced("half", [row_json("baseline", [("stroke", "\"horizontal\"")])], [], [])], [("refuse", list_of(refuses))]),
+        ruled("qsTea", [faced("half", [row_json("baseline", [("stroke", "\"rising\"")])], [], [])], []),
+        ruled("qsIt", [faced("half", [row_json("baseline", [("stroke", "\"horizontal\"")])], [], [])], []),
+    ])
+    for item in [("qsPea", YES, NO), ("qsTea", NO, YES), ("qsIt", YES, NO)] {
+        assert right_answer(index, pea_right(index, 0), [letter_named(index, item.0)]) == item.1
+        assert right_answer(index, pea_right(index, 1), [letter_named(index, item.0)]) == item.2
+    }
+}
+
+/// A side is live where it joins, whatever the height. ·Pea's own exit is told apart from its entry.
+test "a self axis asks whether that side of the cell joins" {
+    let sides = [("self_entry", "\"live\""), ("self_entry", "\"none\""), ("self_exit", "\"live\""), ("self_exit", "\"none\"")]
+    let whens: Vec<str> = []
+    for side in sides { whens.push(when_json([side.clone()])) }
+    let index = conditions_index(whens)
+    let e = plain_engine(index, [])
+    let low = index.names.height(known_sym(index, "baseline"))
+    for cell in [(0u32, 0u32), (low, 0), (0, low), (low, low)] {
+        let answers: Vec<u32> = []
+        for at in 0..4u32 { answers.push(e.when(Cx { index }, pea_when(index, at), edge_left(), cell.0, cell.1, Slots.pair(EDGE, EDGE))?) }
+        let entered = cell.0 != 0
+        let exits = cell.1 != 0
+        assert answers == [if entered { YES } else { NO }, if entered { NO } else { YES }, if exits { YES } else { NO }, if exits { NO } else { YES }]
+    }
+}
+
+/// ·Pea refuses to join ·Tea from `full`, or from the baseline, and joins it from its other stance or height.
+test "a refusal that names a stance or an exit stops no other" {
+    for item in [("stance", "full", "half baseline, half x-height"), ("exit", "baseline", "full x-height, half x-height")] {
+        let refuse = record_json([(item.0.clone(), json_str(item.1)), ("when", when_json([("right", family_json(["qsTea"]))]))])
+        let exits = [row_json("baseline", []), row_json("x-height", [])]
+        let index = spec_of([ruled("qsPea", [faced("full", [], exits, []), faced("half", [], exits, [])], [("refuse", list_of([refuse]))]), acceptor("qsTea", ["baseline", "x-height"])])
+        let e = plain_engine(index, [])
+        let found = e.cells(Cx { index }, edge_left(), letter_named(index, "qsPea"), letter_named(index, "qsTea"), EDGE)?
+        let joins: Vec<str> = []
+        for cell in e.list(found.list) { if cell.junction() != 0 { joins.push("${index.stance_text(cell.stance())} ${index.height_text(cell.junction())}") } }
+        joins.sort()
+        assert std.text.join(joins, ", ") == item.2
+    }
+}
+
+/// A condition on ·Pea of a class that is declared nowhere: whether a letter is in it is asked of ·Pea alone, since the letter comes first.
+test "an unknown class is refused only for a letter that the condition reaches" {
+    let nowhere = condition_json([("family", "[\"qsPea\"]"), ("klass", "[\"nowhere\"]")])
+    let refuses = [record_json([("when", when_json([("left", nowhere.clone())]))]), record_json([("when", when_json([("right", nowhere)]))])]
+    let index = spec_of([ruled("qsPea", [stance_json("half", [], [])], [("refuse", list_of(refuses))]), ruled("qsTea", [stance_json("half", [], [])], [])])
+    let e = plain_engine(index, [])
+    assert !e.left(Cx { index }, pea_left(index, 0), letter_left(index, "qsTea", "half", ""), 0)?
+    assert !e.left(Cx { index }, pea_left(index, 0), edge_left(), 0)?
+    assert refused(try e.left(Cx { index }, pea_left(index, 0), letter_left(index, "qsPea", "half", ""), 0)) == "unknown class or group: 'nowhere'"
+    assert right_answer(index, pea_right(index, 1), [letter_named(index, "qsTea")]) == NO
+    assert right_answer(index, pea_right(index, 1), [EDGE]) == NO
+    assert right_answer(index, pea_right(index, 1), [UNKNOWN]) == OPEN
+    assert refused(try e.right(Cx { index }, pea_right(index, 1), Slots.pair(letter_named(index, "qsPea"), EDGE), 0)) == "unknown class or group: 'nowhere'"
+}
+
+/// A letter in a trace whose settled cell is not given is a letter and no boundary, and is no letter that a condition can name.
+test "a left letter with no record is told from the boundaries" {
+    let whens: Vec<str> = []
+    for when in [("is_token", "\"letter\""), ("is_token", "\"boundary\""), ("is_token", "\"space\""), ("family", "[\"qsPea\"]")] { whens.push(when_json([("left", condition_json([(when.0.clone(), when.1.clone())]))])) }
+    let index = conditions_index(whens)
+    for at in 0..4u32 {
+        assert left_answer(index, pea_left(index, at), Left.boundary(.Letter), "") == (at == 0)
+        assert left_answer(index, pea_left(index, at), Left.boundary(.Space), "") == (at == 1 || at == 2)
+    }
+}
+
+/// Everything but an unknown class: whether a letter is in the class has to be known for each letter that reaches the `except:`, on the left as on the right.
+test "an unknown class under an except is refused too" {
+    let nowhere = condition_json([("is_token", "\"letter\""), ("except_", list_of([condition_json([("klass", "[\"nowhere\"]")])]))])
+    let refuses = [record_json([("when", when_json([("left", nowhere.clone())]))]), record_json([("when", when_json([("right", nowhere)]))])]
+    let index = spec_of([ruled("qsPea", [stance_json("half", [], [])], [("refuse", list_of(refuses))])])
+    let e = plain_engine(index, [])
+    assert !e.left(Cx { index }, pea_left(index, 0), edge_left(), 0)?
+    assert refused(try e.left(Cx { index }, pea_left(index, 0), letter_left(index, "qsPea", "half", ""), 0)) == "unknown class or group: 'nowhere'"
+    assert right_answer(index, pea_right(index, 1), [EDGE]) == NO
+    assert refused(try e.right(Cx { index }, pea_right(index, 1), Slots.pair(letter_named(index, "qsPea"), EDGE), 0)) == "unknown class or group: 'nowhere'"
+}

@@ -1,0 +1,111 @@
+// The glyph files' and the glyph-name map's tests.
+namespace ams_build
+
+/// The message a glyph file's text is refused with, or nothing.
+priv fn font_data_refused(text: str) -> str {
+    let _ = parse_glyph_file(text, 0) catch { BuildError { message } => return message }
+    ""
+}
+
+/// A file that holds the metadata every font needs, with lines after it.
+priv fn font_data_metadata_text(version: str, tail: str) -> str { "metadata:\n  font_name: F\n  version: $version\n  units_per_em: 550\n  pixel_size: 50\n  ascender: 550\n  descender: -150\n  cap_height: 400\n  x_height: 300\n$tail" }
+
+test "a glyph name resolves to the code point it stands for" {
+    let names = parse_glyph_names("space: 0x0020\nqsPea: 0xE650\nubreve: 0x16D\n")?
+    assert resolve_codepoint("A", names) == .Some(0x41)
+    assert resolve_codepoint("·", names) == .Some(0xB7)
+    assert resolve_codepoint("uni00e9", names) == .Some(0xE9)
+    assert resolve_codepoint("uni00G9", names).is_none()
+    assert resolve_codepoint("u10450", names) == .Some(0x10450)
+    assert resolve_codepoint("u0041F", names).is_none()
+    assert resolve_codepoint("ubreve", names) == .Some(0x16D)
+    assert resolve_codepoint("qsPea", names) == .Some(0xE650)
+    assert resolve_codepoint("qsPea.half", names).is_none()
+}
+
+test "a base name drops the proportional suffix" {
+    assert base_glyph_name("a.prop") == "a"
+    assert base_glyph_name("a.prop.sc") == "a.sc"
+    assert base_glyph_name("a.sc") == "a.sc"
+    assert is_proportional_glyph("a.prop.sc") && !is_proportional_glyph("prop")
+}
+
+test "a glyph file decodes into typed records and an alias shares its anchor's bitmap" {
+    let file = parse_glyph_file("glyphs:\n  grave.prop:\n    y_offset: 7\n    bitmap: &GRAVE\n      - \"# \"\n      - \" #\"\n  uni0300.prop:\n    is_mark: true\n    bitmap: *GRAVE\n    base_y_adjust:\n      U: -1\n    mark_base_x_adjust:\n      Y: -0.5\n  agrave.prop:\n    base: a\n    bitmap: [\"#\"]\nkerning:\n  f-before-short:\n    left: [f]\n    value: -1\nkern_groups:\n  anything: [goes, here]\n", 3)?
+    let glyphs = file.glyphs.values_view()
+    assert glyphs.len() == 3 && glyphs[0].y_offset == .Some(7)
+    assert glyphs[0].rows().len() == 2 && glyphs[0].rows()[1] == " #"
+    let .Some(grave) = glyphs[0].bitmap else { assert false }
+    let .Some(mark) = glyphs[1].bitmap else { assert false }
+    let .Some(other) = glyphs[2].bitmap else { assert false }
+    assert grave.id == mark.id && grave.id != other.id && grave.id.file == 3
+    assert glyphs[1].is_mark && !glyphs[0].is_mark
+    let .Some(raised) = glyphs[1].base_y_adjust else { assert false }
+    assert raised.len() == 1 && raised[0].base == "U" && raised[0].by == -1
+    let .Some(moved) = glyphs[1].mark_base_x_adjust else { assert false }
+    assert moved[0].by == -0.5
+    let rule = file.kerning.values_view()
+    assert rule.len() == 1 && rule[0].value == -1 && rule[0].right.is_none()
+}
+
+test "what no glyph file writes is refused at its line" {
+    assert font_data_refused("glyphs: {}\nfeatures: {}\nalso: 1\n") == "1: has top-level keys no build reads: also, features"
+    assert font_data_refused("glyphs:\n  a:\n    bitmap: [\"#\"]\n  a:\n    bitmap: [\"#\"]\n") == "4: the key \"a\" is already in `glyphs`, at line 2"
+    assert font_data_refused("glyphs:\n  a:\n    y_offset: yes\n") == "3: glyph \"a\"'s `y_offset` is a string, not an integer"
+    assert font_data_refused("glyphs:\n  a:\n    y_offset: true\n") == "3: glyph \"a\"'s `y_offset` is a boolean, not an integer"
+    assert font_data_refused("glyphs:\n  a:\n    bitmap: [\"#\", 11]\n") == "3: an item of glyph \"a\"'s `bitmap` is an integer, not a string"
+    assert font_data_refused("glyphs:\n  a:\n    bitmap:\n      - \"##\"\n      - \"#1\"\n") == "5: glyph \"a\"'s `bitmap` row 1, \"#1\", holds '1', where a pixel is `#` for ink or a space for blank"
+    assert font_data_refused("glyphs:\n  a:\n    shape: round\n") == "3: glyph \"a\" has no field \"shape\""
+    assert font_data_refused("glyphs:\n  a:\n") == "2: glyph \"a\" is null, not a mapping"
+    assert font_data_refused("glyphs:\n  1:\n    bitmap: []\n") == "2: a key of `glyphs` is an integer, not a string"
+    assert font_data_refused("kerning:\n  k:\n    left: [a]\n") == "3: kern rule \"k\" has no `value`"
+    assert font_data_refused("glyphs:\n  a:\n    bitmap: &X [\"#\"]\n---\nglyphs:\n  b:\n    bitmap: *X\n") == "7: an alias names a collection that holds it, or an anchor of another document"
+}
+
+test "a document that is a list or a scalar is refused, and one that holds nothing is not" {
+    for text in ["- a\n", "lost\n", "---\n3\n", "glyphs: {}\n---\ntrue\n"] { assert font_data_refused(text) == " a document is not a mapping of glyphs, kern_groups, kerning, metadata" }
+    for text in ["", "---\n---\n~\n---\n{}\n", "glyphs:\n"] { assert font_data_refused(text) == "" }
+}
+
+test "a file's documents merge in order, and the last metadata decides" {
+    let whole = font_data_metadata_text("2.000", "glyphs:\n  a:\n    y_offset: 3\n  c:\n    bottom_mark_x: -1\n")
+    let file = parse_glyph_file("glyphs:\n  a:\n    y_offset: 1\n  b:\n    y_offset: 2\n---\n$whole", 0)?
+    let names = file.glyphs.keys_view()
+    assert names.len() == 3 && names[0] == "a" && names[1] == "b" && names[2] == "c"
+    assert file.glyphs.values_view()[0].y_offset == .Some(3)
+    let .Some(metadata) = file.metadata else { assert false }
+    assert metadata.font_name == "F" && metadata.version == 2.0 && metadata.descender == -150
+    let cleared = parse_glyph_file("$whole---\nmetadata: {}\n", 0)?
+    assert cleared.metadata.is_none()
+}
+
+test "a version is written X.YYY" {
+    assert is_version_form("17.009") && !is_version_form(".009") && !is_version_form("17.0091") && !is_version_form("1.5e1") && !is_version_form("17")
+    assert font_data_refused(font_data_metadata_text("17.01", "")) == "3: `metadata.version` is written 17.01, not in the X.YYY form engine/tools/bump_version.py writes (`17.009`)"
+    assert font_data_refused(font_data_metadata_text("2", "")) == "3: `metadata.version` is an integer, not a float"
+}
+
+test "metadata names its copyright year exactly when the copyright holds the mark" {
+    assert font_data_refused(font_data_metadata_text("2.000", "  copyright: © Someone\n  copyright_year: 2026\n")) == ""
+    assert font_data_refused(font_data_metadata_text("2.000", "  copyright: © Someone\n")).contains("no `copyright_year`")
+    assert font_data_refused(font_data_metadata_text("2.000", "  copyright: Someone\n  copyright_year: 2026\n")).contains("for no `© `")
+}
+
+test "metadata lacks no field and holds none out of range" {
+    assert font_data_refused("metadata:\n  font_name: F\n") == "2: `metadata` has no `version`"
+    assert font_data_refused("metadata:\n  units_per_em: 15\n") == "2: `metadata.units_per_em` is 15, and a font has 16 to 16,384 units per em"
+    assert font_data_refused("metadata:\n  pixel_size: 0\n") == "2: `metadata.pixel_size` is 0, and a pixel is at least one unit wide"
+    assert font_data_refused("metadata:\n  weight: 0\n") == "2: `metadata` has no field \"weight\""
+}
+
+test "a code point outside Unicode is refused" {
+    for text in ["a: 0x110000\n", "a: -1\n"] {
+        let told = ""
+        let _ = parse_glyph_names(text) catch { BuildError { message } => {
+            told = message
+            Map.new<str, u32>()
+        } }
+        assert told.starts_with("1: ") && told.ends_with(" is not a code point")
+    }
+    assert parse_glyph_names("")?.is_empty()
+}

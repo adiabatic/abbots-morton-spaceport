@@ -33,8 +33,9 @@ pub shareable extern service Posix {
     fn sigpending(@ptr mut set: [u64]) -> i32 = "sigpending"
     fn signal(number: i32, handler: u64) -> u64 = "signal"
     fn kill(pid: i32, number: i32) -> i32 = "kill"
-    @target(os = "macos")
     fn sigaction(number: i32, new: u64, @ptr mut old: [u64]) -> i32 = "sigaction"
+    @target(os = "macos")
+    fn fstat(fd: i32, @ptr mut to: [u64]) -> i32 fails { std.os.Errno } = "fstat"
     @target(os = "macos")
     fn kqueue() -> i32 fails { std.os.Errno } = "kqueue"
     @target(os = "macos")
@@ -72,8 +73,11 @@ pub shareable extern service Posix {
     fn localtime(@ptr seconds: [i64], @ptr mut parts: [i32]) -> u64 = "localtime_r"
 }
 
+/// The code of a write that took none of its bytes. The system has no error for it, so [`errno_text`] has words of its own.
+priv const TOOK_NO_BYTES: i32 = -1
+
 /// How an error reads: its description and its number.
-pub fn errno_text(error: std.os.Errno) -> str { "${error.message()} (os error ${error.code})" }
+pub fn errno_text(error: std.os.Errno) -> str { if error.code == TOOK_NO_BYTES { "failed to write whole buffer" } else { "${error.message()} (os error ${error.code})" } }
 
 /// A path as C reads it, for as long as the arena around the call. A path that holds a NUL names no file, and fails as an invalid argument.
 pub fn c_path(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { std.os.Errno } {
@@ -108,18 +112,26 @@ pub fn open_file(path: str, flags: i32, mode: u32) -> i32 needs { Posix } fails 
     }
 }
 
-/// Writes bytes whole to a descriptor.
-pub fn write_whole(fd: i32, bytes: [u8]) needs { Posix } fails { std.os.Errno } {
+/// How many bytes a write of at least one byte took. One that took none fails, since a loop that tried again could go on for ever.
+pub fn bytes_taken(wrote: i64) -> u64 fails { std.os.Errno } {
+    if wrote == 0 { fail std.os.Errno { code: TOOK_NO_BYTES } }
+    wrote.to_u64()
+}
+
+/// Hands bytes to `write` until it has taken them all. An interrupted write runs again.
+priv fn write_pieces(bytes: [u8], write: ([u8]) -> Result<i64, std.os.Errno> from { write }) fails { std.os.Errno } {
     let at: u64 = 0
     while at < bytes.len() {
         let end = std.num.min(at + (1 << 30), bytes.len())
-        let tried = try Posix.write(fd, bytes[at..end])
-        match tried {
-            .Ok(wrote) => { at += wrote.to_u64() },
+        match write(bytes[at..end]) {
+            .Ok(wrote) => { at += bytes_taken(wrote)? },
             .Err(error) => { if error.code != std.os.EINTR { fail error } },
         }
     }
 }
+
+/// Writes bytes whole to a descriptor.
+pub fn write_whole(fd: i32, bytes: [u8]) needs { Posix } fails { std.os.Errno } { write_pieces(bytes) { piece => try Posix.write(fd, piece) }? }
 
 /// Writes text to standard error as far as it can: a reader that is gone is no failure.
 pub fn write_err(text: str) needs { Posix } { let _ = try write_whole(2, std.bytes.of_str(text)) }
@@ -133,7 +145,8 @@ pub fn rename_file(from: str, to: str) needs { Posix } fails { std.os.Errno } {
     }
 }
 
-priv fn unlink_file(path: str) needs { Posix } fails { std.os.Errno } {
+/// Removes a file.
+pub fn unlink_file(path: str) needs { Posix } fails { std.os.Errno } {
     provide { std.mem.Arena } {
         let name = c_path(path)?
         let _ = Posix.unlink(name)?

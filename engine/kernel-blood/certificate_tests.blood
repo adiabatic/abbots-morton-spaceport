@@ -56,7 +56,7 @@ test "a certificate holds the letters an earlier row reads past the rule's own w
     let found = false
     for at in 0..folded.table.rules.len() {
         let rule: view Rule = folded.table.rules[at]
-        if folded.table.labels.text(rule.outcome) != "qsTea.base.en-y5" || rule.slots[2].constrained || !class_text(folded.table, rule.slots[1]).contains("qsPea") { continue }
+        if folded.table.labels.rule_text(rule.outcome) != "qsTea.base.en-y5" || rule.slots[2].constrained || !class_text(folded.table, rule.slots[1]).contains("qsPea") { continue }
         assert folded.certificates[at] == ["qsPea", "qsTea", "qsPea", "qsTea", "qsTea"]
         found = true
     }
@@ -132,7 +132,7 @@ priv fn said_of_unreached(rows: Vec<HandRow>, named: str) -> str {
     let index = mini_index()
     let g = Grain.of(product_of(index, rows))
     let row = row_named(g, named)
-    let table = RuleTable { labels: g.product.labels.clone(), rules: [Rule { input: g.key(row).input, slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: g.outcome(row), provenance: [], joint: false }] }
+    let table = RuleTable { labels: g.product.labels.clone(), rules: [Rule { input: rule_label(g.key(row).input), slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: rule_label(g.outcome(row)), provenance: [], joint: false }] }
     let chains = Chains.over(g) catch { SettleError { .. } => { assert false } }
     assert chains.length(row) == UNREACHED
     let options = Options.new(index) catch { SettleError { .. } => { assert false } }
@@ -185,7 +185,7 @@ test "the letters that complete a text stand under a combination of the sets wit
             if combinations.of_all([first, second]) == 0 { continue }
             let input = every.rune_text(first.code()).to_owned()
             let g = Grain.of(product_of(every, [hand_row([input.clone(), "#EDGE", every.rune_text(second.code()).to_owned(), "#NA", "#NA", "#NA", "$input.x"])]))
-            let table = RuleTable { labels: g.product.labels.clone(), rules: [Rule { input: g.key(0).input, slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: g.outcome(0), provenance: [], joint: false }] }
+            let table = RuleTable { labels: g.product.labels.clone(), rules: [Rule { input: rule_label(g.key(0).input), slots: [NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: rule_label(g.outcome(0)), provenance: [], joint: false }] }
             // Two letters that never stand together have no text, which the message says.
             let .Some(found) = (try certify(every, mut options, g, Chains.over(g)?, table, [[0]], no_guards(every))).ok() else { continue }
             let tokens: Vec<Token> = []

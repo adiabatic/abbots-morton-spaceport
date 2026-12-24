@@ -1,0 +1,721 @@
+// What read-back holds the compiled font's GSUB to: the script list and lookup flags that the layout tables share, the boundary glyphs, the feature list and the order of the stages, the overlay's isolation, and every stage but settlement, which `readback_settle.blood` holds to the plan.
+namespace ams_build
+
+/// The room every 16-bit offset of the GSUB table has to leave, in bytes.
+pub const HEADROOM_FLOOR: i64 = 16384
+
+/// The most bytes of rules that a packed group may hold.
+pub const GROUP_RULE_BYTES: u64 = 65535 - 16384
+
+/// The GSUB features that no rune plans and the full font carries from `glyph_data/`.
+pub const FOREIGN_GSUB_FEATURES: [str; 1] = ["ccmp"]
+
+/// The script list: `DFLT` alone, with a default language system and no other and no required feature, which registers every feature of the list.
+pub fn check_script_list(mut ctx: ReadCtx, table: OtfLayout, label: str) {
+    let tags: Vec<str> = []
+    for script in table.scripts { tags.push(script.tag.clone()) }
+    if tags.len() != 1 || tags[0] != "DFLT" {
+        ctx.diverge("script list ($label): scripts are ${repr_texts(tags)}, expected exactly DFLT")
+        return
+    }
+    let script = table.scripts[0]
+    if !script.has_default {
+        ctx.diverge("script list ($label): DFLT carries no DefaultLangSys")
+        return
+    }
+    if script.language_systems != 0 { ctx.diverge("script list ($label): DFLT carries ${script.language_systems} language systems, expected none") }
+    if script.required != 0xFFFF { ctx.diverge("script list ($label): ReqFeatureIndex is ${script.required}, expected 0xFFFF") }
+    let registered = script.features.of(table.indices).to_vec()
+    registered.sort()
+    registered.dedup()
+    let same = registered.len() == table.features.len()
+    if same { for at in 0..registered.len() { if registered[at].to_u64() != at { same = false } } }
+    if same { return }
+    let listed: Vec<i64> = []
+    for at in 0..table.features.len() { listed.push(at.to_i64()) }
+    ctx.diverge("script list ($label): DefaultLangSys registers features ${repr_indices(registered)}, but the feature list holds ${repr_ints(listed)}")
+}
+
+/// Every lookup's flag is 0, and none names a mark filtering set. Answers how many lookups there are.
+pub fn check_lookup_flags(mut ctx: ReadCtx, table: OtfLayout, label: str) -> u64 {
+    for index in 0..table.lookups.len() {
+        let lookup = table.lookups[index]
+        if lookup.flag != 0 { ctx.diverge("lookupFlag: $label lookup $index carries LookupFlag ${lookup.flag}, expected 0") }
+        if lookup.mark_filtering_set is .Some(set) { if set != 0 { ctx.diverge("lookupFlag: $label lookup $index carries MarkFilteringSet $set, expected none") } }
+    }
+    table.lookups.len()
+}
+
+/// The glyphs of a list that `set` holds.
+priv fn held_of(ctx: ReadCtx, glyphs: [u32], set: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for glyph in glyphs { if ctx.set_holds(set, glyph) { out.push(glyph) } }
+    out
+}
+
+/// A ligature's whole sequence.
+priv fn ligature_sequence(table: OtfLayout, first: u32, ligature: OtfLigature) -> Vec<u32> {
+    let sequence: Vec<u32> = [first]
+    push_items(mut sequence, table.glyphs_of(ligature.components))
+    sequence
+}
+
+/// The boundary glyphs are inert: no lookup substitutes one, `uni200C` advances 0, and neither draws ink.
+pub fn check_boundary_glyphs(mut ctx: ReadCtx, font: ReadFont, mut checked: ReadChecked) fails { BuildError } {
+    let stage = "boundary glyphs"
+    let gsub = font.gsub
+    let found: Vec<u32> = []
+    for name in READ_BOUNDARY_GLYPHS { if ctx.glyphs.find(name) is .Some(glyph) { found.push(glyph) } }
+    let boundary = ctx.sets.set_of(found)
+    let positions: u64 = 0
+    for index in 0..gsub.lookups.len() {
+        let subtables = gsub.subtables_of(index)
+        if !subtables.is_empty() && subtables[0].is_chain() {
+            let read = chain_rows(mut ctx, gsub, index)
+            for problem in read.problems { ctx.diverge("$stage: lookup $index $problem") }
+            for at in 0..read.rows.len() {
+                let row = read.rows[at]
+                let input = row.input.of(read.slots)
+                for record in row.records.of(gsub.records) {
+                    positions += 1
+                    let sequence = record.sequence.to_u64()
+                    if sequence >= input.len() {
+                        ctx.diverge("$stage: lookup $index row $at substitutes sequence index $sequence past its ${input.len()} input slots")
+                        continue
+                    }
+                    if !ctx.sets_meet(boundary, input[sequence]) { continue }
+                    let hit = held_of(ctx, ctx.sets.get(boundary), input[sequence])
+                    ctx.diverge("$stage: lookup $index row $at substitutes input slot $sequence, whose class admits ${ctx.sorted_names(hit, EVERY_NAME)}")
+                }
+            }
+            continue
+        }
+        for position in 0..subtables.len() {
+            let subtable = subtables[position]
+            match subtable.kind {
+                .SingleSubst | .MultipleSubst => {
+                    let covered = gsub.glyphs_of(subtable.covered)
+                    positions += covered.len()
+                    let hit = held_of(ctx, covered, boundary)
+                    if !hit.is_empty() { ctx.diverge("$stage: lookup $index substitutes ${ctx.sorted_names(hit, EVERY_NAME)} itself") }
+                },
+                .LigatureSubst => {
+                    let sets = subtable.items.of(gsub.runs)
+                    for place in 0..sets.len() {
+                        for ligature in sets[place].of(gsub.ligatures) {
+                            positions += 1
+                            let sequence = ligature_sequence(gsub, gsub.glyphs_of(subtable.covered)[place], ligature)
+                            let hit = held_of(ctx, sequence, boundary)
+                            if !hit.is_empty() { ctx.diverge("$stage: lookup $index forms ${ctx.joined(sequence)}, whose input admits ${ctx.sorted_names(hit, EVERY_NAME)}") }
+                        }
+                    }
+                },
+                _ => ctx.diverge("$stage: lookup $index subtable $position is ${subtable.kind_name()}, which no stage emits"),
+            }
+        }
+    }
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("substituted_positions")
+    pen.count(positions)
+    for name in READ_BOUNDARY_GLYPHS {
+        pen.key(name)
+        let .Some(glyph) = ctx.glyphs.in_font(name) else {
+            ctx.diverge("$stage: the font carries no $name")
+            pen.null()
+            continue
+        }
+        let advance = font.advances[glyph.to_u64()]
+        let ink = ink_bounds(font, name, glyph.to_u64())?
+        pen.begin_map()
+        pen.key("advance")
+        pen.count(advance.to_u64())
+        pen.key("inked")
+        pen.bool(ink.is_some())
+        pen.end_map()
+        if name == ZWNJ_GLYPH && advance != 0 { ctx.diverge("$stage: $name carries an advance of $advance, expected 0") }
+        if ink is .Some(b) { ctx.diverge("$stage: $name draws ink over (${b.left}, ${b.bottom}, ${b.right}, ${b.top}), expected an empty outline") }
+    }
+    pen.end_map()
+    checked.written("boundary_glyphs", mut pen)
+}
+
+/// The ss10 input substitution covers every letter that the cmap reaches, and none of its copies has a cmap entry of its own or stands in another lookup but those of `exempt`.
+priv fn check_isolation(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, input_lookup: u64, exempt: Option<u16>, mut checked: ReadChecked) {
+    let stage = "isolation"
+    let gsub = font.gsub
+    let boundary: Vec<u32> = []
+    for name in READ_BOUNDARY_GLYPHS { if ctx.glyphs.find(name) is .Some(glyph) { boundary.push(glyph) } }
+    if plan.namer_dot is .Some(namer) { boundary.push(namer.dot) }
+    let letters: Vec<u32> = []
+    for glyph in font.cmap.best { if run_holds(plan.named_glyphs, glyph) && !boundary.contains(glyph) { letters.push(glyph) } }
+    letters = ordered(letters)
+    let copies: u32 = 0
+    let positions: u64 = 0
+    if single_mapping(gsub, input_lookup) is .Some(mapping) {
+        let from: Vec<u32> = []
+        let to: Vec<u32> = []
+        for pair in mapping {
+            from.push(pair.0)
+            to.push(pair.1)
+        }
+        let sources = ordered(from)
+        let uncovered = run_without(letters, sources)
+        if !uncovered.is_empty() { ctx.diverge("$stage: ${uncovered.len()} letter cmap glyphs stay in the join pipeline under ss10: ${ctx.sorted_names(uncovered, 5)}") }
+        let stray = run_without(sources, letters)
+        if !stray.is_empty() { ctx.diverge("$stage: the ss10 input substitution replaces ${ctx.sorted_names(stray, 5)}, which no codepoint reaches") }
+        copies = ctx.sets.set_of(to)
+        let encoded = run_shared(ctx.sets.get(copies), ordered(font.cmap.best))
+        if !encoded.is_empty() { ctx.diverge("$stage: copies ${ctx.sorted_names(encoded, 5)} carry cmap entries of their own") }
+        for index in 0..gsub.lookups.len() {
+            if index == input_lookup { continue }
+            if exempt is .Some(spared) { if spared.to_u64() == index { continue } }
+            positions += check_copies_apart(mut ctx, gsub, index, copies)
+        }
+    } else {
+        ctx.diverge("$stage: the ss10 input substitution holds no single substitutions")
+    }
+    let pen = report_pen(2)
+    pen.begin_map()
+    pen.key("cmap_letters")
+    pen.count(letters.len())
+    pen.key("copies")
+    pen.count(ctx.set_len(copies))
+    pen.key("positions_checked")
+    pen.count(positions)
+    pen.end_map()
+    checked.written("isolation", mut pen)
+}
+
+/// No substitution of a lookup reads or writes a copy. Answers how many places were looked at.
+priv fn check_copies_apart(mut ctx: ReadCtx, gsub: OtfLayout, index: u64, copies: u32) -> u64 {
+    let stage = "isolation"
+    let positions: u64 = 0
+    for subtable in gsub.subtables_of(index) {
+        match subtable.kind {
+            .SingleSubst | .MultipleSubst => {
+                let covered = gsub.glyphs_of(subtable.covered)
+                positions += covered.len()
+                let hit = held_of(ctx, substituted_glyphs(gsub, subtable), copies)
+                if !hit.is_empty() { ctx.diverge("$stage: lookup $index substitutes a copy (${ctx.sorted_names(hit, 5)})") }
+            },
+            .LigatureSubst => {
+                let sets = subtable.items.of(gsub.runs)
+                for place in 0..sets.len() {
+                    for ligature in sets[place].of(gsub.ligatures) {
+                        positions += 1
+                        let touched = ligature_sequence(gsub, gsub.glyphs_of(subtable.covered)[place], ligature)
+                        let sequence = ctx.joined(touched)
+                        touched.push(ligature.glyph)
+                        let hit = held_of(ctx, touched, copies)
+                        if !hit.is_empty() { ctx.diverge("$stage: lookup $index forms $sequence -> ${ctx.name(ligature.glyph)}, which names a copy (${ctx.sorted_names(hit, 5)})") }
+                    }
+                }
+            },
+            .ContextSubst | .ChainSubst => {
+                let read = chain_rows(mut ctx, gsub, index)
+                for problem in read.problems { ctx.diverge("$stage: lookup $index $problem") }
+                for at in 0..read.rows.len() {
+                    let input = read.rows[at].input.of(read.slots)
+                    for slot in 0..input.len() {
+                        positions += 1
+                        if !ctx.sets_meet(input[slot], copies) { continue }
+                        let hit = run_shared(ctx.sets.get(input[slot]), ctx.sets.get(copies))
+                        ctx.diverge("$stage: lookup $index row $at input slot $slot admits a copy (${ctx.sorted_names(hit, 5)})")
+                    }
+                }
+                break
+            },
+            _ => {},
+        }
+    }
+    positions
+}
+
+/// Every glyph that a GSUB subtable of no context reads or writes. A contextual one has none.
+pub fn substituted_glyphs(gsub: OtfLayout, subtable: OtfSubtable) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if subtable.is_chain() { return out }
+    let covered = gsub.glyphs_of(subtable.covered)
+    push_items(mut out, covered)
+    match subtable.kind {
+        .SingleSubst => push_items(mut out, gsub.glyphs_of(subtable.items)),
+        .LigatureSubst => {
+            for set in subtable.items.of(gsub.runs) {
+                for ligature in set.of(gsub.ligatures) {
+                    push_items(mut out, gsub.glyphs_of(ligature.components))
+                    out.push(ligature.glyph)
+                }
+            }
+        },
+        _ => { for run in subtable.items.of(gsub.runs) { push_items(mut out, gsub.glyphs_of(run)) } },
+    }
+    out
+}
+
+/// The GSUB feature tags the plan registers, in order.
+pub fn plan_gsub_tags(plan: ReadPlan) -> Vec<str> {
+    let tags: Vec<str> = ["calt"]
+    for held in plan.marker_lines { tags.push(held.feature.clone()) }
+    for held in plan.cosmetic_lines { tags.push(held.feature.clone()) }
+    if !plan.ss10_input.is_empty() { tags.push("ss10") }
+    tags.sort_by() { a, b => a.cmp(b) }
+    tags
+}
+
+/// The feature list registers the plan's features beside the foreign ones, each with one lookup but `calt`, which has one for each stage. Answers whether it does, without which no stage can be found.
+priv fn check_feature_list(mut ctx: ReadCtx, plan: ReadPlan, gsub: OtfLayout, indices: ReadIndices) -> bool {
+    let tags: Vec<str> = []
+    for feature in gsub.features { tags.push(feature.tag.clone()) }
+    let expected = plan_gsub_tags(plan)
+    let sorted = tags.clone()
+    sorted.sort_by() { a, b => a.cmp(b) }
+    let planned: Vec<str> = []
+    for tag in sorted {
+        let foreign = false
+        for known in FOREIGN_GSUB_FEATURES { if tag == known { foreign = true } }
+        if !foreign { planned.push(tag.clone()) }
+    }
+    if planned != expected {
+        ctx.diverge("feature list: GSUB registers ${repr_texts(sorted)}, expected ${repr_texts(expected)} and any of ${repr_texts(FOREIGN_GSUB_FEATURES)}")
+        return false
+    }
+    if tags != sorted { ctx.diverge("feature list: GSUB feature records are ordered ${repr_texts(tags)}, expected them sorted") }
+    let calt = indices.get("calt")
+    if calt.len() != plan.calt_stages.len() {
+        ctx.diverge("calt registration: calt carries ${calt.len()} lookups ${repr_indices(calt)}, expected ${plan.calt_stages.len()} for stages ${repr_texts(plan.calt_stages)}")
+        return false
+    }
+    for tag in expected {
+        if tag != "calt" && indices.get(tag).len() != 1 {
+            ctx.diverge("feature list: $tag carries lookups ${repr_indices(indices.get(tag))}, expected exactly one")
+            return false
+        }
+    }
+    true
+}
+
+/// A stage of the pipeline and its lookup.
+priv struct ReadStage {
+    name: str,
+    lookup: u16,
+}
+
+/// Each `calt` stage's lookup, in the plan's order. A stage named twice keeps its first place and has its last lookup. The stages and the lookups the other sets register run in the order the emission defines them in.
+priv fn check_definition_order(mut ctx: ReadCtx, plan: ReadPlan, indices: ReadIndices) -> Vec<ReadStage> {
+    let stages: Vec<ReadStage> = []
+    let calt = indices.get("calt")
+    for at in 0..plan.calt_stages.len() {
+        let name = plan.calt_stages[at]
+        let held: Option<u64> = .None
+        for place in 0..stages.len() { if stages[place].name == name { held = .Some(place) } }
+        if held is .Some(place) { stages[place].lookup = calt[at] } else { stages.push(ReadStage { name: name.clone(), lookup: calt[at] }) }
+    }
+    let chain: Vec<ReadStage> = []
+    if !plan.ss10_input.is_empty() { chain.push(ReadStage { name: "qs_ss10_isolated_input", lookup: indices.get("ss10")[0] }) }
+    for name in plan.calt_stages {
+        if name == "qs_zwnj" { for held in plan.marker_lines { chain.push(ReadStage { name: "qs_${held.feature}_marker", lookup: indices.get(held.feature)[0] }) } }
+        for stage in stages { if stage.name == name { chain.push(ReadStage { name: name.clone(), lookup: stage.lookup }) } }
+    }
+    for held in plan.cosmetic_lines { chain.push(ReadStage { name: "qs_${held.feature}_cosmetic", lookup: indices.get(held.feature)[0] }) }
+    for at in 1..chain.len() {
+        if chain[at - 1].lookup >= chain[at].lookup { ctx.diverge("lookup order: ${chain[at - 1].name} is lookup ${chain[at - 1].lookup} but ${chain[at].name} is lookup ${chain[at].lookup}, so the stages do not run in definition order") }
+    }
+    stages
+}
+
+/// Whether the lookup list holds a stage's lookup.
+priv fn check_stage_lookup(mut ctx: ReadCtx, gsub: OtfLayout, index: u16, stage: str) -> bool {
+    if index.to_u64() < gsub.lookups.len() { return true }
+    ctx.diverge("$stage: registered as lookup $index, which the lookup list does not hold")
+    false
+}
+
+/// The first five of some lines in order, as a message lists them.
+priv fn first_lines(mut lines: Vec<str>) -> str {
+    lines.sort_by() { a, b => a.cmp(b) }
+    lines.truncate(5)
+    repr_texts(lines)
+}
+
+/// A stage's lookup holds the expected single substitutions and no other. Answers how many it holds.
+priv fn check_single_stage(mut ctx: ReadCtx, stage: str, gsub: OtfLayout, lookup: u64, expected: [(u32, u32)]) -> u64 {
+    let .Some(mapping) = single_mapping(gsub, lookup) else {
+        ctx.diverge("$stage: the lookup holds no single substitutions")
+        return 0
+    }
+    let have: Map<u32, u32> = Map.new()
+    for pair in mapping { have.insert(pair.0, pair.1) }
+    let want: Map<u32, u32> = Map.new()
+    for pair in expected { want.insert(pair.0, pair.1) }
+    let extra: Vec<u32> = []
+    let wrong: Vec<str> = []
+    for pair in mapping {
+        if want.get_cloned(pair.0) is .Some(wanted) {
+            if wanted != pair.1 { wrong.push("${ctx.name(pair.0)} -> ${ctx.name(pair.1)} (expected ${ctx.name(wanted)})") }
+        } else {
+            extra.push(pair.0)
+        }
+    }
+    let missing: Vec<u32> = []
+    for pair in expected { if have.get_cloned(pair.0).is_none() { missing.push(pair.0) } }
+    if !missing.is_empty() || !extra.is_empty() || !wrong.is_empty() {
+        let retargeted = first_lines(mut wrong)
+        ctx.diverge("$stage: ${have.len()} substitutions, expected ${want.len()}; missing ${ctx.sorted_names(missing, 5)}, unplanned ${ctx.sorted_names(extra, 5)}, retargeted $retargeted")
+    }
+    have.len()
+}
+
+/// A row of the guarded formation as the font holds it. Its runs are of [`FormedRows.items`].
+priv struct FormedRows {
+    rows: Vec<PlanGuarded>,
+    items: Vec<u32>,
+}
+
+priv fn formed_row_text(ctx: ReadCtx, items: [u32], row: PlanGuarded) -> str {
+    let ligature = if row.ligature == NO_GLYPH { "None" } else { ctx.name(row.ligature).to_owned() }
+    "${ctx.joined(row.sequence.of(items))} before ${ctx.slots_text(row.lookahead.of(items))} -> $ligature"
+}
+
+/// The rows of the plan and the font, compared by their first glyph.
+priv fn compare_formed_rows(mut ctx: ReadCtx, stage: str, plan: ReadPlan, got: FormedRows) {
+    let leads: Vec<u32> = []
+    for row in plan.guarded { leads.push(plan.items[row.sequence.from.to_u64()]) }
+    for row in got.rows { leads.push(got.items[row.sequence.from.to_u64()]) }
+    for lead in ctx.sorted(leads) {
+        let want: Vec<PlanGuarded> = []
+        for row in plan.guarded { if plan.items[row.sequence.from.to_u64()] == lead { want.push(row) } }
+        let have: Vec<PlanGuarded> = []
+        for row in got.rows { if got.items[row.sequence.from.to_u64()] == lead { have.push(row) } }
+        if want.len() != have.len() {
+            ctx.diverge("$stage: ${ctx.name(lead)} carries ${have.len()} rows, expected ${want.len()}")
+            continue
+        }
+        for at in 0..want.len() {
+            let one = want[at]
+            let other = have[at]
+            if one.ligature == other.ligature && one.sequence.of(plan.items) == other.sequence.of(got.items) && one.lookahead.of(plan.items) == other.lookahead.of(got.items) { continue }
+            ctx.diverge("$stage: ${ctx.name(lead)} row $at is ${formed_row_text(ctx, got.items, other)}, expected ${formed_row_text(ctx, plan.items, one)}")
+        }
+    }
+}
+
+/// The guarded formation holds the plan's guarded rows, those of each first glyph in order. Answers how many rows it holds.
+priv fn check_guarded_formation(mut ctx: ReadCtx, plan: ReadPlan, gsub: OtfLayout, lookup: u64) -> u64 {
+    let stage = "formation guarded"
+    let read = chain_rows(mut ctx, gsub, lookup)
+    for problem in read.problems { ctx.diverge("$stage: $problem") }
+    let got = FormedRows { rows: [], items: [] }
+    // The ligatures of the lookup the last row resolved through.
+    let known: Option<u16> = .None
+    let formed = ReadLigatures.new()
+    for index in 0..read.rows.len() {
+        let row = read.rows[index]
+        if row.backtrack.len() > 0 {
+            ctx.diverge("$stage: row $index carries a backtrack slot, which no formation row emits")
+            continue
+        }
+        let slots = row.input.of(read.slots)
+        let sequence: Vec<u32> = []
+        for slot in slots { if ctx.set_len(slot) == 1 { sequence.push(ctx.sets.get(slot)[0]) } }
+        if sequence.is_empty() || sequence.len() != slots.len() {
+            ctx.diverge("$stage: row $index has a non-singleton input slot ${ctx.slots_text(slots)}")
+            continue
+        }
+        let joined = ctx.joined(sequence)
+        let ligature = NO_GLYPH
+        let records = row.records.of(gsub.records)
+        if !records.is_empty() {
+            if records.len() != 1 || records[0].sequence != 0 {
+                ctx.diverge("$stage: row $index ($joined) carries substitutions ${repr_records(records)}, expected one at sequence index 0")
+                continue
+            }
+            let target = records[0].lookup
+            if known != .Some(target) {
+                known = .Some(target)
+                let held: Option<ReadLigatures> = if target.to_u64() < gsub.lookups.len() { ligature_map(gsub, target.to_u64()) } else { .None }
+                formed = held ?? ReadLigatures.new()
+            }
+            // The nested lookup is not held to the glyphs the row matched, and a shaper tries its longest ligature first, so a longer one there forms in the row's place wherever its other components follow.
+            let longer: Vec<u32> = []
+            for id in 1..formed.glyphs.len() {
+                if formed.glyphs[id] == NO_GLYPH { continue }
+                let held = formed.sequences.get(list_place(id))
+                if held.len() > sequence.len() && otf_starts_with(held, sequence) { longer.push(list_place(id)) }
+            }
+            longer.sort_by() { a, b => otf_compare(formed.sequences.get(a), formed.sequences.get(b)) }
+            for id in longer { ctx.diverge("$stage: row $index ($joined) resolves through lookup $target, which also forms ${ctx.joined(formed.sequences.get(id))}, a ligature a shaper takes in the row's place") }
+            let .Some(glyph) = formed.of(sequence) else {
+                ctx.diverge("$stage: row $index ($joined) resolves through lookup $target, which forms no ligature for that sequence")
+                continue
+            }
+            ligature = glyph
+        }
+        let from = list_place(got.items.len())
+        push_items(mut got.items, sequence)
+        let middle = list_place(got.items.len())
+        push_items(mut got.items, row.lookahead.of(read.slots))
+        got.rows.push(PlanGuarded { sequence: OtfRun { from, to: middle }, lookahead: OtfRun { from: middle, to: list_place(got.items.len()) }, ligature })
+    }
+    compare_formed_rows(mut ctx, stage, plan, got)
+    got.rows.len()
+}
+
+/// The plain formation holds the plan's ligatures and no other. Answers how many it holds.
+priv fn check_plain_formation(mut ctx: ReadCtx, plan: ReadPlan, gsub: OtfLayout, lookup: u64) -> u64 {
+    let stage = "formation plain"
+    let .Some(formed) = ligature_map(gsub, lookup) else {
+        ctx.diverge("$stage: the lookup holds no ligature substitutions")
+        return 0
+    }
+    let expected = ReadLigatures.new()
+    for planned in plan.plain {
+        let sequence = planned.sequence.of(plan.items)
+        if expected.of(sequence).is_some() { ctx.diverge("$stage: the plan forms ${ctx.joined(sequence)} twice") }
+        expected.put(sequence, planned.ligature)
+    }
+    let missing: Vec<str> = []
+    for id in 0..expected.glyphs.len() {
+        if expected.glyphs[id] == NO_GLYPH { continue }
+        let sequence = expected.sequences.get(list_place(id))
+        if formed.of(sequence).is_none() { missing.push(ctx.joined(sequence)) }
+    }
+    let extra: Vec<str> = []
+    let wrong: Vec<str> = []
+    for id in 0..formed.glyphs.len() {
+        let glyph = formed.glyphs[id]
+        if glyph == NO_GLYPH { continue }
+        let sequence = formed.sequences.get(list_place(id))
+        if expected.of(sequence) is .Some(wanted) {
+            if wanted != glyph { wrong.push("${ctx.joined(sequence)} -> ${ctx.name(glyph)} (expected ${ctx.name(wanted)})") }
+        } else {
+            extra.push(ctx.joined(sequence))
+        }
+    }
+    if !missing.is_empty() || !extra.is_empty() || !wrong.is_empty() {
+        let lacking = first_lines(mut missing)
+        let unplanned = first_lines(mut extra)
+        let retargeted = first_lines(mut wrong)
+        ctx.diverge("$stage: ${formed.count} ligatures, expected ${expected.count}; missing $lacking, unplanned $unplanned, retargeted $retargeted")
+    }
+    formed.count
+}
+
+/// The ZWNJ lock locks the glyphs the plan locks and no other. Answers how many substitutions it holds.
+priv fn check_zwnj_lock(mut ctx: ReadCtx, plan: ReadPlan, gsub: OtfLayout, lookup: u64) -> u64 {
+    let stage = "zwnj lock"
+    let read = chain_rows(mut ctx, gsub, lookup)
+    for problem in read.problems { ctx.diverge("$stage: $problem") }
+    if read.rows.len() != 1 {
+        ctx.diverge("$stage: ${read.rows.len()} rows, expected exactly one")
+        return 0
+    }
+    let row = read.rows[0]
+    let raw: Vec<u32> = []
+    let expected: Vec<(u32, u32)> = []
+    for pair in plan.locked_glyphs {
+        raw.push(pair.1)
+        expected.push((pair.1, pair.0))
+    }
+    let expected_input = ctx.sets.set_of(raw)
+    let zwnj_slot = ctx.singleton(ctx.zwnj)
+    let backtrack = row.backtrack.of(read.slots)
+    let input = row.input.of(read.slots)
+    if backtrack.len() != 1 || backtrack[0] != zwnj_slot { ctx.diverge("$stage: backtrack is ${ctx.slots_text(backtrack)}, expected ${ctx.slots_text([zwnj_slot])}") }
+    if row.lookahead.len() > 0 { ctx.diverge("$stage: lookahead is ${ctx.slots_text(row.lookahead.of(read.slots))}, expected none") }
+    if input.len() != 1 || input[0] != expected_input {
+        let held = if input.len() == 1 { ctx.sorted_names(ctx.sets.get(input[0]), EVERY_NAME) } else { ctx.slots_text(input) }
+        ctx.diverge("$stage: the input class holds $held, expected the ${ctx.set_len(expected_input)} lock inputs")
+        return 0
+    }
+    let records = row.records.of(gsub.records)
+    if records.len() != 1 || records[0].sequence != 0 {
+        ctx.diverge("$stage: substitutions are ${repr_records(records)}, expected one at sequence index 0")
+        return 0
+    }
+    let inner = records[0].lookup.to_u64()
+    if inner >= gsub.lookups.len() {
+        ctx.diverge("$stage: substitution names lookup $inner, which does not exist")
+        return 0
+    }
+    check_single_stage(mut ctx, stage, gsub, inner, keep_last(expected))
+}
+
+/// Each cosmetic set's lookup runs after every lookup of another feature, and redraws the planned glyphs as copies of the same advance. Answers how many substitutions the sets hold.
+priv fn check_cosmetic(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, indices: ReadIndices) -> u64 {
+    let stage = "cosmetic"
+    let latest: Option<u16> = .None
+    for held in indices.tags {
+        let own = false
+        for planned in plan.cosmetic_lines { if planned.feature == held.tag { own = true } }
+        if own { continue }
+        for index in held.lookups { if latest is .Some(last) { if index > last { latest = .Some(index) } } else { latest = .Some(index) } }
+    }
+    let count: u64 = 0
+    for planned in plan.cosmetic_lines {
+        let feature = planned.feature
+        let index = indices.get(feature)[0]
+        if latest is .Some(last) { if index <= last { ctx.diverge("$stage: $feature's lookup $index runs before lookup $last of another feature, so a later lookup could read its copies") } }
+        let label = "cosmetic $feature"
+        if !check_stage_lookup(mut ctx, font.gsub, index, label) { continue }
+        count += check_single_stage(mut ctx, label, font.gsub, index.to_u64(), planned.pairs)
+        let sorted = planned.pairs.clone()
+        sorted.sort_by() { a, b => ctx.ranks[a.0].cmp(ctx.ranks[b.0]) }
+        for pair in sorted {
+            let source = ctx.name(pair.0).to_owned()
+            let copy = ctx.name(pair.1).to_owned()
+            if copy != "$source.$feature" { ctx.diverge("$stage: $source is redrawn as $copy, not $source.$feature") }
+            if !ctx.holds(pair.0) || !ctx.holds(pair.1) {
+                ctx.diverge("$stage: $source or $copy is missing from hmtx")
+                continue
+            }
+            let source_advance = font.advances[pair.0.to_u64()]
+            let copy_advance = font.advances[pair.1.to_u64()]
+            if source_advance != copy_advance { ctx.diverge("$stage: $copy advances $copy_advance but $source advances $source_advance, so the set would move the letters after it") }
+        }
+    }
+    count
+}
+
+/// The namer dot's lookup holds the guard row, the mid-word rows where the plan has a class for them, and the lowering row, in order. Answers how many rows it holds.
+priv fn check_namer_dot(mut ctx: ReadCtx, plan: ReadPlan, gsub: OtfLayout, lookup: u64) -> u64 fails { BuildError } {
+    let stage = "namer dot"
+    let .Some(namer) = plan.namer_dot else { fail build_failure("the plan's calt stages name qs_namer_dot_word_start, but it has no namer dot stage") }
+    let read = chain_rows(mut ctx, gsub, lookup)
+    for problem in read.problems { ctx.diverge("$stage: $problem") }
+    let count = read.rows.len()
+    let midword = ctx.set_len(plan.namer_midword) > 0
+    if count != (if midword { 4 } else { 2 }) {
+        let more = if midword { "the lowering row after a ZWNJ, the mid-word row, " } else { "" }
+        ctx.diverge("$stage: $count rows, expected the guard row, ${more}and the lowering row")
+        return count
+    }
+    let dot_slot = ctx.singleton(namer.dot)
+    let zwnj_slot = ctx.singleton(ctx.zwnj)
+    let dot = ctx.slots_text([dot_slot])
+    let guarded = read.rows[0]
+    let records = guarded.records.of(gsub.records)
+    if guarded.backtrack.len() > 0 { ctx.diverge("$stage: the guard row holds only after ${ctx.slots_text(guarded.backtrack.of(read.slots))}, expected no backtrack") }
+    if guarded.input.of(read.slots) != [dot_slot] || guarded.lookahead.of(read.slots) != [zwnj_slot] || !records.is_empty() {
+        ctx.diverge("$stage: the guard row is ${ctx.slots_text(guarded.input.of(read.slots))} before ${ctx.slots_text(guarded.lookahead.of(read.slots))} with substitutions ${repr_records(records)}, expected $dot before ${ctx.slots_text([zwnj_slot])} with none")
+    }
+    if midword {
+        check_lowering_row(mut ctx, "the lowering row after a ZWNJ", read, 1, [zwnj_slot], namer, gsub)
+        let row = read.rows[2]
+        let backtrack = row.backtrack.of(read.slots)
+        let lookahead = row.lookahead.of(read.slots)
+        let kept = row.records.of(gsub.records)
+        if backtrack != [plan.namer_midword] || row.input.of(read.slots) != [dot_slot] || lookahead != [namer.followers] || !kept.is_empty() {
+            let before = if backtrack.is_empty() { 0 } else { ctx.set_len(backtrack[0]) }
+            let after = if lookahead.is_empty() { 0 } else { ctx.set_len(lookahead[0]) }
+            ctx.diverge("$stage: the mid-word row is $before backtrack glyphs and ${ctx.slots_text(row.input.of(read.slots))} before a $after-glyph class with substitutions ${repr_records(kept)}, expected the plan's ${ctx.set_len(plan.namer_midword)} mid-word glyphs and $dot before the plan's ${ctx.set_len(namer.followers)} followers with none")
+        }
+    }
+    check_lowering_row(mut ctx, "the lowering row", read, count - 1, [], namer, gsub)
+    count
+}
+
+/// `repr` of a mapping of one glyph name to another.
+priv fn repr_mapping(ctx: ReadCtx, pairs: [(u32, u32)]) -> str {
+    let out = "{"
+    for at in 0..pairs.len() {
+        if at > 0 { out.push(", ") }
+        out.push("${repr_text(ctx.name(pairs[at].0))}: ${repr_text(ctx.name(pairs[at].1))}")
+    }
+    out.push("}")
+    out
+}
+
+/// A lowering row lowers the dot before the plan's followers and no other glyph.
+priv fn check_lowering_row(mut ctx: ReadCtx, label: str, read: ReadRows, at: u64, backtrack: [u32], namer: PlanNamer, gsub: OtfLayout) {
+    let stage = "namer dot"
+    let row = read.rows[at]
+    let before = row.backtrack.of(read.slots)
+    let input = row.input.of(read.slots)
+    let after = row.lookahead.of(read.slots)
+    let dot_slot = ctx.singleton(namer.dot)
+    if before != backtrack || input != [dot_slot] || after != [namer.followers] {
+        let count = if after.is_empty() { 0 } else { ctx.set_len(after[0]) }
+        ctx.diverge("$stage: $label is ${ctx.slots_text(before)} then ${ctx.slots_text(input)} before a $count-glyph follower class, expected ${ctx.slots_text(backtrack)} then ${ctx.slots_text([dot_slot])} before the plan's ${ctx.set_len(namer.followers)} followers")
+    }
+    let records = row.records.of(gsub.records)
+    if records.len() != 1 || records[0].sequence != 0 {
+        ctx.diverge("$stage: $label carries substitutions ${repr_records(records)}, expected one at sequence index 0")
+        return
+    }
+    let target = records[0].lookup.to_u64()
+    let mapping: Option<Vec<(u32, u32)>> = if target < gsub.lookups.len() { single_mapping(gsub, target) } else { .None }
+    let shown = "None"
+    if mapping is .Some(pairs) {
+        if pairs.len() == 1 && pairs[0].0 == namer.dot && pairs[0].1 == namer.lowered { return }
+        shown = repr_mapping(ctx, pairs)
+    }
+    ctx.diverge("$stage: $label resolves through lookup $target with mapping $shown, expected ${repr_mapping(ctx, [(namer.dot, namer.lowered)])}")
+}
+
+/// Diverges for a `calt` stage that the plan has rows for and does not name, which nothing would hold the font to.
+priv fn check_unnamed_stages(mut ctx: ReadCtx, plan: ReadPlan) {
+    let planned = [("qs_formation_guarded", !plan.guarded.is_empty()), ("qs_formation", !plan.plain.is_empty()), ("qs_zwnj", !plan.locked_glyphs.is_empty()), ("qs_settle", !plan.settle_rules.is_empty()), ("qs_namer_dot_word_start", plan.namer_dot.is_some())]
+    for stage in planned {
+        let named = false
+        for name in plan.calt_stages { if name == stage.0 { named = true } }
+        if stage.1 && !named { ctx.diverge("calt stage ${stage.0}: the plan has rows for it and does not name it among its stages ${repr_texts(plan.calt_stages)}") }
+    }
+}
+
+/// Every check of GSUB, in the report's order. Answers the figures of the settlement lookup and the offset budget.
+pub fn verify_gsub(mut ctx: ReadCtx, font: ReadFont, plan: ReadPlan, mut checked: ReadChecked) -> SettleFigures fails { BuildError } {
+    let gsub = font.gsub
+    let budget = gsub_offset_budget(font.table_bytes(font.gsub_span))?
+    budget.check(mut ctx, HEADROOM_FLOOR)
+    // The budget has its place here and its value once settlement has been read.
+    let budget_place = checked.names.len()
+    checked.put("gsub_budget", "")
+    check_script_list(mut ctx, gsub, "GSUB")
+    checked.count("gsub_features", gsub.features.len())
+    checked.count("gsub_lookups_flag_checked", check_lookup_flags(mut ctx, gsub, "GSUB"))
+    check_boundary_glyphs(mut ctx, font, mut checked)?
+    let figures = SettleFigures.new()
+    let indices = ReadIndices.of(gsub)
+    if check_feature_list(mut ctx, plan, gsub, indices) {
+        let stages = check_definition_order(mut ctx, plan, indices)
+        if !plan.ss10_input.is_empty() {
+            let index = indices.get("ss10")[0]
+            let stage = "ss10 input substitution"
+            if check_stage_lookup(mut ctx, gsub, index, stage) {
+                checked.count("ss10_substitutions", check_single_stage(mut ctx, stage, gsub, index.to_u64(), plan.ss10_input))
+                let exempt: Option<u16> = .None
+                for held in stages { if held.name == "qs_namer_dot_word_start" { exempt = .Some(held.lookup) } }
+                check_isolation(mut ctx, font, plan, index.to_u64(), exempt, mut checked)
+            }
+        }
+        let markers: u64 = 0
+        for held in plan.marker_lines {
+            let index = indices.get(held.feature)[0]
+            let stage = "marker ${held.feature}"
+            if check_stage_lookup(mut ctx, gsub, index, stage) { markers += check_single_stage(mut ctx, stage, gsub, index.to_u64(), held.pairs) }
+        }
+        checked.count("marker_substitutions", markers)
+        if !plan.cosmetic_lines.is_empty() { checked.count("cosmetic_substitutions", check_cosmetic(mut ctx, font, plan, indices)) }
+        for stage in stages {
+            if !check_stage_lookup(mut ctx, gsub, stage.lookup, stage.name) { continue }
+            let lookup = stage.lookup.to_u64()
+            match stage.name {
+                "qs_formation_guarded" => checked.count("guarded_rows", check_guarded_formation(mut ctx, plan, gsub, lookup)),
+                "qs_formation" => checked.count("plain_ligatures", check_plain_formation(mut ctx, plan, gsub, lookup)),
+                "qs_zwnj" => checked.count("zwnj_lock_members", check_zwnj_lock(mut ctx, plan, gsub, lookup)),
+                "qs_settle" => {
+                    figures = check_settle(mut ctx, plan, lookup, gsub, mut checked)?
+                    figures.check_largest_group(mut ctx)
+                },
+                "qs_namer_dot_word_start" => checked.count("namer_rows", check_namer_dot(mut ctx, plan, gsub, lookup)?),
+                _ => ctx.diverge("calt stage ${stage.name}: read-back knows no such stage, so nothing holds its lookup to the plan"),
+            }
+        }
+        check_unnamed_stages(mut ctx, plan)
+    }
+    figures.headroom = budget.subtable_headroom
+    figures.lookups = budget.lookups
+    checked.values[budget_place] = budget.report(figures)
+    figures
+}

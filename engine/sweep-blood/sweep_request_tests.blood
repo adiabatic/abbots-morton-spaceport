@@ -154,6 +154,21 @@ test "a combined configuration goes no deeper than its own maximum length" {
     }
 }
 
+/// The same as [`texts_holding`] over every length, in a number of steps that grows with the sets of groups met and not with their square.
+@budget(max_steps: 60000000)
+priv fn texts_holding_soon(alphabet: [u32], groups: [Vec<u32>], most: u64) -> Option<u64> { texts_holding(alphabet, groups, .None, 0, most) }
+
+test "a count over many trigger groups takes no longer for the sets of groups it has met" {
+    let alphabet: Vec<u32> = []
+    let groups: Vec<Vec<u32>> = []
+    for at in 0..10 {
+        alphabet.push(97 + at.to_u32())
+        groups.push([97 + at.to_u32()])
+    }
+    // Every text of 10 symbols that holds each of the 10 is an order of them.
+    assert texts_holding_soon(alphabet, groups, 10) == .Some(3_628_800)
+}
+
 test "texts past what a count holds are refused" {
     let request = deep_request(42, "")?
     let cut = try sweep_units(request, [97, 98, 99], 42)

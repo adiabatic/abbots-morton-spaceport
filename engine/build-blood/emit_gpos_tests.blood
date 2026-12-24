@@ -1,0 +1,176 @@
+// Tests of the cursive and the kern feature.
+namespace ams_build
+
+priv fn placed_glyph(mut pool: ams_kernel.Interner, move cell: ams_kernel.KernCell, name: str, entry: Option<(i64, i64)>, exit: Option<(i64, i64)>, coverage: Option<(i64, i64)>) -> ChainGlyph {
+    let record = rows_record(mut pool, ["#"])
+    record.name = pool.intern(name)
+    record.entry = entry
+    record.exit = exit
+    record.entry_curs_only = coverage
+    ChainGlyph { cell, record }
+}
+
+priv fn nothing_minted() -> Minted {
+    Minted { cells: [], raw: RawGlyphs { bare: [], copies: [], ss10_copies: [] }, cosmetic: CosmeticGlyphs { glyphs: [], substitutions: [], sources: [] }, variation: VariationGlyphs { glyphs: [], sequences: [], report: [] }, dots: [] }
+}
+
+/// No glyph at all but these settled cells and marker copies.
+priv fn minted_of(move cells: Vec<ChainGlyph>, move copies: Vec<ChainGlyph>) -> Minted {
+    let minted = nothing_minted()
+    minted.cells = cells
+    minted.raw.copies = copies
+    move minted
+}
+
+/// Two leading sides with one row, and one pair listed twice.
+priv fn sides_with_one_row() -> KernSides {
+    KernSides {
+        names: ["qsTea", "qsIt", "qsMay", "qsNo"], leading_face: [true, true, false, false], leading: [("qsIt.sole", 1), ("qsTea.full", 0), ("qsTea.ss10", 0)], following: [("qsMay.loop", 2), ("qsNo.bare", 3)],
+        pairs: [(0, 2, -1), (0, 3, -2), (1, 2, -1), (1, 3, -2), (0, 3, -2)],
+    }
+}
+
+/// What the kern plan is refused with, where these are the settled cells.
+priv fn plan_refusal(pool: ams_kernel.Interner, sides: KernSides, cells: [ChainGlyph]) -> str {
+    let _ = kern_plan(sides, kern_ends(pool, cells)) catch { BuildError { message } => { return message.clone() } }
+    ""
+}
+
+test "leading sides with one row share a class, and each value is its own rule" {
+    let c = chain()
+    let may = c.cell("qsMay", "loop", "-", "-", [])
+    let rules = kern_plan(sides_with_one_row(), kern_ends(c.pool, [placed_glyph(mut c.pool, may, "qsMay.loop", .None, .None, .None)]))?
+    let lead = "[qsIt.sole qsTea.full qsTea.ss10]"
+    let values = "lookup qs_kern_value_m100 {\n    pos $lead <0 0 -100 0>;\n} qs_kern_value_m100;\nlookup qs_kern_value_m50 {\n    pos $lead <0 0 -50 0>;\n} qs_kern_value_m50;\n"
+    let classes = "@qs_kern_lead_0 = $lead;\n@qs_kern_follow_0_0 = [qsNo.bare];\n@qs_kern_follow_0_1 = [qsMay.loop];\n"
+    let first = "        pos @qs_kern_lead_0' lookup qs_kern_value_m100 @qs_kern_follow_0_0;\n        pos @qs_kern_lead_0' lookup qs_kern_value_m100 uni200C @qs_kern_follow_0_0;\n"
+    let second = "        pos @qs_kern_lead_0' lookup qs_kern_value_m50 @qs_kern_follow_0_1;\n        pos @qs_kern_lead_0' lookup qs_kern_value_m50 uni200C @qs_kern_follow_0_1;\n"
+    assert emit_kern(rules) == "$values${classes}feature kern {\n    lookup qs_kern {\n$first$second    } qs_kern;\n} kern;\n"
+    assert emit_kern([]).is_empty() && kern_value_lookup(150) == "qs_kern_value_p150"
+}
+
+test "a value past its field is refused" {
+    let c = chain()
+    let sides = sides_with_one_row()
+    sides.pairs[0] = (0, 2, -655)
+    assert plan_refusal(c.pool, sides, []).is_empty()
+    sides.pairs[0] = (0, 2, -656)
+    assert plan_refusal(c.pool, sides, []) == "the kern of qsTea before qsMay is -656 pixels of 50 units, past the 16-bit field a kern value goes in"
+}
+
+test "a kern lookup that could move a join is refused" {
+    let c = chain()
+    let sides = sides_with_one_row()
+    let tea = c.cell("qsNo", "bare", "-", "-", [])
+    let may = c.cell("qsMay", "loop", "-", "-", [])
+    assert plan_refusal(c.pool, sides, [placed_glyph(mut c.pool, tea, "qsTea.full", .None, .Some((3, 5)), .None)]) == "qsTea.full exits at (3, 5) but a kern record adjusts it as the first glyph of a break; a glyph with a live exit is on no leading side"
+    let refused = plan_refusal(c.pool, sides, [placed_glyph(mut c.pool, may, "qsMay.loop", .None, .None, .Some((0, 8)))])
+    assert refused.starts_with("qsMay.loop carries a cursive entry anchor at (0, 8) but follows a kerned break") && refused.contains("reach its following side (qsMay), or give")
+}
+
+/// What registering glyphs is refused with.
+priv fn registration_refusal(index: ams_kernel.Index, pool: ams_kernel.Interner, minted: Minted) -> str {
+    let _ = cursive_registrations(index, pool, minted) catch { BuildError { message } => { return message.clone() } }
+    ""
+}
+
+test "a glyph is registered at each height it has an anchor at, and a locked one at each height its letter enters at" {
+    let c = chain()
+    let crossing = c.cell("qsMay", "loop", "x", "b", [])
+    let coverage = c.cell("qsNo", "bare", "-", "x", [])
+    let locked = c.cell("qsMay", "loop", "-", "-", ["locked"])
+    let copy = c.cell("qsMay", "cmap", "-", "-", ["locked", "qsMay.ss04"])
+    let cells: Vec<ChainGlyph> = [
+        placed_glyph(mut c.pool, crossing, "crossing", .Some((0, 5)), .Some((1, 0)), .None), placed_glyph(mut c.pool, coverage, "coverage", .None, .Some((3, 5)), .Some((0, 8))),
+        placed_glyph(mut c.pool, locked, "locked", .None, .None, .None),
+    ]
+    let copies: Vec<ChainGlyph> = [placed_glyph(mut c.pool, copy, "copy", .None, .None, .None)]
+    let minted = minted_of(cells, copies)
+    let heights = cursive_registrations(c.index, c.pool, minted)?
+    let ys: Vec<i64> = []
+    for height in heights { ys.push(height.y) }
+    assert ys == [0, 5, 6, 8] && heights[2].glyphs.is_empty()
+    let nothing = "<anchor NULL> <anchor NULL>;"
+    let low = "    lookup qs_cursive_y0 {\n        pos cursive copy $nothing\n        pos cursive crossing <anchor NULL> <anchor 100 0>;\n        pos cursive locked $nothing\n    } qs_cursive_y0;\n"
+    let middle = "    lookup qs_cursive_y5 {\n        pos cursive copy $nothing\n        pos cursive coverage <anchor NULL> <anchor 200 250>;\n        pos cursive crossing <anchor 50 250> <anchor NULL>;\n        pos cursive locked $nothing\n    } qs_cursive_y5;\n"
+    assert emit_curs(c.pool, heights) == "feature curs {\n$low$middle    lookup qs_cursive_y8 {\n        pos cursive coverage <anchor 50 400> <anchor NULL>;\n    } qs_cursive_y8;\n} curs;\n"
+}
+
+test "an anchor at a height that has no lookup is refused" {
+    let c = chain()
+    let held = "CURS_HEIGHT_YS lists 0, 5, 6, 8, and no curs lookup is written for another"
+    let cell = c.cell("qsMay", "loop", "-", "-", [])
+    let cases = [
+        (placed_glyph(mut c.pool, cell.clone(), "a", .Some((0, 7)), .None, .None), "a carries a cursive entry at (0, 7): $held"), (placed_glyph(mut c.pool, cell.clone(), "b", .None, .None, .Some((0, 7))), "b carries a coverage-only entry at (0, 7): $held"),
+        (placed_glyph(mut c.pool, cell, "c", .None, .Some((1, 7)), .None), "c carries a cursive exit at (1, 7): $held"),
+    ]
+    for case in cases {
+        let cells: Vec<ChainGlyph> = [case.0.clone()]
+        let minted = minted_of(cells, [])
+        assert registration_refusal(c.index, c.pool, minted) == case.1
+    }
+    let raised = chain_of(ams_kernel.index_of_dump(chain_dump("[]", "baseline").replace("\"heights\":{\"baseline\":0", "\"heights\":{\"baseline\":1")))
+    let minted = minted_of([], [])
+    assert registration_refusal(raised.index, raised.pool, minted).starts_with("the registry's height baseline is at y 1: ")
+}
+
+test "a glyph of a later group takes the place of an earlier one's of the same cell" {
+    let c = chain()
+    let may = c.cell("qsMay", "loop", "-", "-", [])
+    let no = c.cell("qsNo", "bare", "-", "-", [])
+    let cells: Vec<ChainGlyph> = [placed_glyph(mut c.pool, may.clone(), "first", .None, .None, .None), placed_glyph(mut c.pool, no, "second", .None, .None, .None)]
+    let copies: Vec<ChainGlyph> = [placed_glyph(mut c.pool, may, "third", .None, .None, .None)]
+    let minted = minted_of(cells, copies)
+    assert minted_places(minted, 2) == [(0, 0), (0, 1)] && minted_places(minted, 4) == [(2, 0), (0, 1)]
+}
+
+test "an anchor past 64 bits in font units wraps" {
+    assert curs_units(.None).is_none() && curs_units(.Some((0, 5))) == .Some((50, 250)) && curs_units(.Some((-1, -1))) == .Some((0, -50))
+    assert curs_units(.Some((4_611_686_018_427_387_904, 4_611_686_018_427_387_904))) == .Some((-9_223_372_036_854_775_758, -9_223_372_036_854_775_807 - 1))
+    assert curs_units(.Some((9_223_372_036_854_775_807, 9_223_372_036_854_775_807))) == .Some((0, -50))
+}
+
+/// The plan of these kern pairs, each a leading and a following side with its value, as each rule's leading class, its following class and its value. A side `Lx` has the glyphs `x.b` and `x.a`, listed in that order.
+priv fn kern_rules_told(pairs: [(str, str, i64)]) -> Vec<str> fails { BuildError } {
+    let sides = KernSides { names: [], leading_face: [], leading: [], following: [], pairs: [] }
+    for pair in pairs {
+        let places: [u32; 2] = [0, 0]
+        for face in 0..2 {
+            let name = if face == 0 { pair.0.clone() } else { pair.1.clone() }
+            let at = sides.names.len().to_u32()
+            // A side that comes again has its glyphs already.
+            let again = false
+            for held in 0..sides.names.len() { again = again || (sides.names[held] == name && sides.leading_face[held] == (face == 0)) }
+            for glyph in ["b", "a"] { if again { continue } else if face == 0 { sides.leading.push(("$name.$glyph", at)) } else { sides.following.push(("$name.$glyph", at)) } }
+            sides.names.push(name)
+            sides.leading_face.push(face == 0)
+            places[face] = at
+        }
+        sides.pairs.push((places[0], places[1], pair.2))
+    }
+    let out: Vec<str> = []
+    for rule in kern_plan(sides, Map.new())? { out.push("${rule.lead_class} ${std.text.join(rule.lead, ",")} ${rule.follow_class} ${std.text.join(rule.follow, ",")} ${rule.value}") }
+    out
+}
+
+test "the kern rules are in the order of their leading sides' names and then of their values, each class sorted, and a kern of none has no rule" {
+    assert kern_rules_told([("t", "m", 2), ("p", "n", 1), ("p", "k", -1), ("p", "a", 1), ("p", "z", 0), ("q", "z", 0)])? == [
+        "@qs_kern_lead_0 p.a,p.b @qs_kern_follow_0_0 k.a,k.b -50", "@qs_kern_lead_0 p.a,p.b @qs_kern_follow_0_1 a.a,a.b,n.a,n.b 50", "@qs_kern_lead_1 t.a,t.b @qs_kern_follow_1_0 m.a,m.b 100",
+    ]
+    assert kern_rules_told([("q", "z", 0)])?.is_empty()
+}
+
+priv fn valued_rule(lead: [str], value: i64) -> KernPlanRule { KernPlanRule { lead_class: "@l${lead[0]}", lead: lead.to_vec(), follow_class: "@f$value", follow: ["x"], value } }
+
+test "the lookups of the kern values are in the order of the values, each with every glyph it moves once" {
+    let fea = emit_kern([valued_rule(["p", "t"], 100), valued_rule(["k", "p"], -50), valued_rule(["a", "t"], 100)])
+    assert fea.starts_with("lookup qs_kern_value_m50 {\n    pos [k p] <0 0 -50 0>;\n} qs_kern_value_m50;\nlookup qs_kern_value_p100 {\n    pos [a p t] <0 0 100 0>;\n} qs_kern_value_p100;\n@lp = [p t];\n@f100 = [x];\n@lk = [k p];\n@f-50 = [x];\n@la = [a t];\nfeature kern {\n")
+}
+
+test "leading sides whose rows say the same in another order share a group, which stands where its first name does" {
+    assert kern_rules_told([("t", "m", 1), ("t", "n", 2), ("p", "m", 2), ("a", "n", 2), ("a", "m", 1)])? == [
+        "@qs_kern_lead_0 a.a,a.b,t.a,t.b @qs_kern_follow_0_0 m.a,m.b 50", "@qs_kern_lead_0 a.a,a.b,t.a,t.b @qs_kern_follow_0_1 n.a,n.b 100", "@qs_kern_lead_1 p.a,p.b @qs_kern_follow_1_0 m.a,m.b 100",
+    ]
+}
+
+test "a pair listed twice has its last value" { assert kern_rules_told([("p", "n", 1), ("p", "n", 2)])? == ["@qs_kern_lead_0 p.a,p.b @qs_kern_follow_0_0 n.a,n.b 100"] }

@@ -105,7 +105,7 @@ pub struct GlyphRecord {
 }
 
 /// A cell by name.
-@derive(Eq)
+@derive(Eq, Hash)
 pub struct KernCell {
     pub rune: Sym,
     pub stance: Sym,
@@ -201,12 +201,10 @@ priv const GLYPH_RECORD_FIELDS: [str; 11] = [
 pub fn parse_kern_request(text: str) -> KernRequest fails { IngestError } {
     let doc = open_kern_document(text, KERN_REQUEST_FORMAT, "request")?
     let p = Parser.new()
-    for name in FIXED_NAMES { p.symbols.intern(name) }
+    p.symbols = kern_pool()
     let f = p.open_as(doc, doc.root, "kern request", REQUEST_FIELDS, KERNEL_IO)?
     p.take(doc, mut f, "format")
-    let request = KernRequest {
-        symbols: Interner.new(), narrowed: false, runes: [], glyphs: [], groups: [], cells: [], minted: 0, tables: [], ss10: [], inventory: [],
-    }
+    let request = empty_kern_request()
     let node = p.take(doc, mut f, "kern")
     read_payload(mut p, doc, node, mut request)?
     let node = p.take(doc, mut f, "cells")
@@ -237,6 +235,39 @@ pub fn parse_kern_request(text: str) -> KernRequest fails { IngestError } {
     check_kern_request(request)?
     request
 }
+
+/// A pool that holds only the names every request's pool starts with.
+pub fn kern_pool() -> Interner {
+    let pool = Interner.new()
+    for name in FIXED_NAMES { pool.intern(name) }
+    pool
+}
+
+/// A request that holds nothing.
+pub fn empty_kern_request() -> KernRequest {
+    KernRequest { symbols: Interner.new(), narrowed: false, runes: [], glyphs: [], groups: [], cells: [], minted: 0, tables: [], ss10: [], inventory: [] }
+}
+
+/// Reads the `kern` that an object of a larger document holds, as a request with no cell, table or copy.
+pub fn parse_kern_payload(doc: Json, object: u32) -> KernRequest fails { IngestError } {
+    let p = Parser.new()
+    p.symbols = kern_pool()
+    p.enter()
+    let node = object
+    for at in 0..doc.len(object) {
+        if doc.key(object, at) == "kern" {
+            p.step_key(doc, object, at)
+            node = doc.value(object, at)
+        }
+    }
+    let request = empty_kern_request()
+    read_payload(mut p, doc, node, mut request)?
+    request.symbols = std.mem.replace(mut p.symbols, Interner.new())
+    request
+}
+
+/// Gives a request's pool the drawing an adjustment token binds, if it binds one: a name of its own, which records are compared with.
+pub fn intern_bound_drawing(mut pool: Interner, token: str) { if token.starts_with("en-bind-") || token.starts_with("ex-bind-") { let _ = pool.intern(token[8..]) } }
 
 priv fn read_payload(mut p: Parser, doc: Json, object: u32, mut request: KernRequest) fails { IngestError } {
     let f = p.open_as(doc, object, "kern payload", ["narrowed", "runes", "kern_glyphs", "kern_groups"], KERNEL_IO)?
@@ -400,9 +431,8 @@ priv fn read_kern_cell(mut p: Parser, doc: Json, node: u32) -> KernCell fails { 
     let adjustments = p.symbols_of(doc, doc.item(node, 4))?
     p.leave()
     for token in adjustments {
-        // The drawing a token binds is a name of its own, which records are compared with.
         let text = p.symbols.resolve(token).to_owned()
-        if text.starts_with("en-bind-") || text.starts_with("ex-bind-") { p.symbols.intern(text[8..]) }
+        intern_bound_drawing(mut p.symbols, text)
     }
     KernCell { rune, stance, entry, exit, adjustments }
 }

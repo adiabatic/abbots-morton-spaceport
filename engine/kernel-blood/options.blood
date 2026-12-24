@@ -138,7 +138,7 @@ priv fn Options.add_pair(mut o: Options, index: Index, lead: u32, trail: u32) {
 priv fn Options.keep_map(mut o: Options, index: Index, lead: u32, trail: u32, move map: FollowerMap) {
     if map.named.is_empty() { return }
     o.maps.push(move map)
-    let id = o.maps.len().to_u16()
+    let id = two_bytes(o.maps.len().to_u32())
     for first in copy_codes(index, lead) {
         for second in copy_codes(index, trail) { o.unformed[first.to_u64() * CODES + second.to_u64()] = id }
     }

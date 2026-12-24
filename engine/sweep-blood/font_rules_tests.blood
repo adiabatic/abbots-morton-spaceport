@@ -1,0 +1,17 @@
+// Reads at places that a damaged font names.
+namespace ams_sweep
+
+test "a slice or a number that no table holds is refused, however large its place" {
+    let table: [u8; 4] = [1, 2, 3, 4]
+    assert raw_slice(table, 1, 3)? == [2, 3, 4] && raw_slice(table, 4, 0)?.is_empty() && raw16(table, 2)? == 0x0304
+    assert refusal_of(try raw_slice(table, 3, std.u64.MAX - 21)) == "it ends before byte 3 and the 18446744073709551594 after it"
+    assert refusal_of(try raw_slice(table, std.u64.MAX, 1)) == "it ends before byte 18446744073709551615 and the 1 after it"
+    assert refusal_of(try raw16(table, 3)) == "it ends before byte 4"
+    assert refusal_of(try raw16(table, std.u64.MAX)) == "it ends before byte 18446744073709551615"
+}
+
+test "the lookups run in their own order, each once for each feature that has it" {
+    // `kern` twice, over lookups 1 and 0 and over lookup 0, as two languages have it, and then `mark` over lookups 0 and 2.
+    let table = hex_bytes("00010000 0000 000A 0000 0003 6B65726E 0014 6B65726E 001C 6D61726B 0022 0000 0002 0001 0000 0000 0001 0000 0000 0002 0000 0002")
+    assert running_order(table)? == ["kern", "mark", "kern", "mark"]
+}

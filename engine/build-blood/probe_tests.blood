@@ -1,0 +1,26 @@
+// The tests of the `probe` answer.
+namespace ams_build
+
+test "the probed configurations read as their features and carry no note" {
+    let index = overlay_index(false)
+    for config in PROBE_CONFIGS {
+        assert config_token(features_for_config(config)) == config && config_note(index, features_for_config(config)).is_none()
+    }
+}
+
+test "a cosmetic set is noted" {
+    let index = chain_index()
+    assert (config_note(index, ["ss09", "ss04", "ss06"]) ?? "") == "ss06+ss09 only redraws unjoined letters, which is not shown here."
+}
+
+test "a window's block lists each configuration's cells and junctions" {
+    let index = overlay_index(true)
+    let configs: Vec<Vec<str>> = [[], ["ss10"]]
+    let requests: Vec<SettleRequest> = []
+    for config in configs { requests.push(settle_request([0xE652, 0xE674, 0xE670, 0x20], config)) }
+    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let answers = settler.settle(index, requests) catch { BuildError { .. } => { assert false } }
+    let block = ""
+    push_window(mut block, index, "W", configs, answers)
+    assert block == "=== window W ===\n\n[default]\n  cells : qsTea_qsOy.sole/en=None/ex=baseline/ | qsIt.sole/en=baseline/ex=None/ | space.boundary/en=None/ex=None/\n  junctions : y0,break\n\n[ss10]\n  cells : qsTea.full/en=None/ex=None/ | qsOy.sole/en=None/ex=None/ | qsIt.sole/en=None/ex=None/ | space.boundary/en=None/ex=None/\n  junctions : break,break,break\n"
+}

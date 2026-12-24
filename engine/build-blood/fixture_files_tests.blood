@@ -1,0 +1,8 @@
+// Where the tests of this package find its `fixtures/`.
+namespace ams_build
+
+/// Where a file of this package is, by its path from the package's folder. A test runs in the folder of whichever package of the workspace asked for it, or in the workspace's own.
+priv fn package_file(path: str) -> str needs { std.sys.Fs } {
+    for place in [path.clone(), "../build-blood/$path", "build-blood/$path"] { if (std.sys.Fs.exists(place) catch { std.sys.IoError { .. } => false }) { return place.clone() } }
+    path.clone()
+}

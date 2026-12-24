@@ -1,0 +1,23 @@
+{
+  "format": "ams-behavior-classes/1",
+  "classes": [
+    "cosmetic-substitution",
+    "kern:adjacent",
+    "kern:one-zwnj",
+    "marker-rename:ss02",
+    "marker-rename:ss03",
+    "marker-rename:ss04",
+    "marker-rename:ss05",
+    "namer-dot",
+    "namer-dot:midword-backtrack",
+    "namer-dot:zwnj-in-backtrack",
+    "settle:bk0-la0",
+    "settle:bk0-la1",
+    "settle:bk1-la0",
+    "settle:bk1-la1",
+    "settle:cross-subtable",
+    "settle:locked-input",
+    "settle:zwnj-in-lookahead",
+    "ss10-input"
+  ]
+}

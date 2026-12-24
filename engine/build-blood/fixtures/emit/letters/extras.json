@@ -1,0 +1,155 @@
+{
+ "kern": {
+  "narrowed": false,
+  "runes": {
+   "qsPea": {
+    "records": [],
+    "inherits": {}
+   },
+   "qsTea": {
+    "records": [
+     {
+      "rune": "qsTea",
+      "right": {
+       "family": [
+        "qsPea"
+       ],
+       "klass": null,
+       "stance": null,
+       "exit": null,
+       "bitmap": null,
+       "except_": [],
+       "glyph": []
+      },
+      "by": 1,
+      "stance": "full",
+      "entry": null,
+      "bitmap": null,
+      "why": null,
+      "provenance": [
+       "glyph_data/runes/qsTea.yaml",
+       "kern[0]"
+      ]
+     }
+    ],
+    "inherits": {}
+   },
+   "qsIt": {
+    "records": [],
+    "inherits": {}
+   }
+  },
+  "kern_glyphs": {
+   "period": {
+    "name": "period",
+    "record": {
+     "name": "period",
+     "bitmap": [
+      "#"
+     ],
+     "y_offset": 0,
+     "entry": null,
+     "exit": null,
+     "entry_curs_only": null,
+     "advance_width": 3,
+     "exit_ink_y": null,
+     "convention_exempt": [],
+     "safety_checks": [],
+     "provenance": "glyph_data/punctuation.yaml:glyphs.period.prop"
+    },
+    "kern": {
+     "records": [
+      {
+       "rune": "period",
+       "right": {
+        "family": [
+         "qsIt"
+        ],
+        "klass": null,
+        "stance": null,
+        "exit": null,
+        "bitmap": null,
+        "except_": [],
+        "glyph": []
+       },
+       "by": -1,
+       "stance": null,
+       "entry": null,
+       "bitmap": null,
+       "why": null,
+       "provenance": [
+        "glyph_data/punctuation.yaml",
+        "kern[0]"
+       ]
+      }
+     ],
+     "inherits": {}
+    }
+   }
+  },
+  "kern_groups": {
+   "stops": {
+    "name": "stops",
+    "glyphs": [
+     "period"
+    ],
+    "kern": {
+     "records": [],
+     "inherits": {}
+    }
+   }
+  }
+ },
+ "cosmetic": {
+  "qsIt": [
+   {
+    "feature": "ss06",
+    "stance": "sole",
+    "bitmap": [
+     " ",
+     "#",
+     "#",
+     "#",
+     "#",
+     "#"
+    ],
+    "y_offset": 0
+   }
+  ]
+ },
+ "variation_sequences": [
+  {
+   "selector": 65024,
+   "fonts": [
+    "senior"
+   ],
+   "runes": {
+    "qsTea": "half",
+    "qsPea": "half",
+    "qsIt": "sole"
+   }
+  }
+ ],
+ "namer_dots": [
+  {
+   "name": "periodcentered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 3
+  },
+  {
+   "name": "periodcentered.lowered",
+   "bitmap": [
+    "#",
+    "#"
+   ],
+   "y_offset": 2
+  }
+ ],
+ "allow": [
+  "contact:qsPea.half.en-y6.ex-y6:qsPea.full.en-y6:y7",
+  "contact:qsPea.half.en-y6.ex-y6:qsPea.half.en-y6.ex-y5:y7"
+ ]
+}

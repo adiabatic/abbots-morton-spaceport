@@ -18,9 +18,9 @@ priv fn replay_of(index: Index, longest: u64) -> Replay { Replay.new(index, [], 
 /// The table with the outcome of its first rule for a letter replaced by a label no cell has.
 priv fn wrong_table(index: Index, letter: str, longest: u64) -> RuleTable {
     let table = table_of_every_window(index, longest)
-    let wrong = table.labels.intern("$letter.wrong")
+    let wrong = table.labels.intern_rule("$letter.wrong")
     for at in 0..table.rules.len() {
-        if table.labels.text(table.rules[at].input) != letter { continue }
+        if table.labels.rule_text(table.rules[at].input) != letter { continue }
         table.rules[at].outcome = wrong
         break
     }

@@ -1,0 +1,33 @@
+// What the changed table rows are counted as: each rune's rows, their labels and the buckets they are in.
+namespace ams_sweep
+
+/// A row of ·Tea in a bucket whose five slots, between spaces, are `slots`, a `-` for one that is not constrained.
+priv fn slotted_entry(bucket: DiffBucket, slots: str) -> SettlementEntry {
+    SettlementEntry { bucket, key: SettlementKey { input: "qsTea.half", slots: slots.split(" ") }, old: .None, new: .Some(SettlementValue { outcome: "qsTea.full", joint: false, provenance: "" }), paired: [] }
+}
+
+/// What ·Tea's span says of some rows: how many there are, how many labels they have and what buckets they are in.
+priv fn rows_said(move entries: Vec<SettlementEntry>) -> str {
+    let book = ReviewBook.new()
+    let rows = ChangedRows.new()
+    let found = try rows.add(mut book, TableChange { config: "ss05", state: .Changed, settlement: move entries, joins: [], old: [], new: [] })
+    assert found.is_ok()
+    let config = book.id("ss05")
+    let rune = book.id("qsTea")
+    let .Some(at) = rows.span(config, rune) else { return "none" }
+    let span = rows.spans[at]
+    let kinds = rows.kinds(mut book, [rune], [config])
+    "${span.end - span.from} rows, ${span.labels} labels, ${book.joined(kinds, ",")}"
+}
+
+test "rows whose slots read alike have one label, and any constrained slot makes another" {
+    let entries: Vec<SettlementEntry> = []
+    for slots in ["- - - - -", "- - - qsPea -", "- - - - qsPea", "- - - qsIt -", "- - - qsPea qsIt", "- - qsPea - -", "- qsPea - - -", "qsPea - - - -"] { entries.push(slotted_entry(.Added, slots)) }
+    // The lone ·Pea among the last two slots reads alike in either place.
+    assert rows_said(move entries) == "8 rows, 7 labels, added"
+}
+
+test "a rune's buckets leave out a row whose provenance alone changed" {
+    assert rows_said([slotted_entry(.ProvenanceOnly, "- - - - -"), slotted_entry(.Removed, "qsPea - - - -"), slotted_entry(.Changed, "qsIt - - - -")]) == "3 rows, 3 labels, changed,removed"
+    assert rows_said([slotted_entry(.ProvenanceOnly, "- - - - -")]) == "1 rows, 1 labels, context"
+}

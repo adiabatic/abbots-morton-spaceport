@@ -1,0 +1,64 @@
+// The tests of the cells a stance offers and the plans they are drawn by.
+namespace ams_build
+
+/// The sides of the cells a stance of ·May offers, over every pair of the two heights and none.
+pub fn Chain.offered_sides(mut c: Chain, stance: str, features: [ams_kernel.Sym]) -> str {
+    let out: Vec<str> = []
+    for entry in ["b", "x", "-"] {
+        for exit in ["b", "x", "-"] {
+            let cell = c.cell("qsMay", stance, entry, exit, [])
+            let .Some(held) = cell_stance(c.index, cell) else { assert false }
+            let rows = effective_rows(c.index, held, features) catch { BuildError { .. } => { assert false } }
+            if offers(c.index, held, rows, features, cell.entry, cell.exit) { out.push("$entry$exit") }
+        }
+    }
+    std.text.join(out, " ")
+}
+
+test "a stance offers its rows less the pairs it refuses, and more under a set" {
+    let c = chain()
+    let sets = registered_features(c.index)
+    assert c.offered_sides("loop", []) == "bx b- xb x- -b -x --" && c.offered_sides("loop", sets) == "bx b- xb xx x- -b -x --"
+    assert c.offered_sides("flat", []) == "bb b- -b --" && c.offered_sides("flat", sets) == "bb bx b- xb xx x- -b -x --"
+}
+
+/// A plan as its drawing, its two anchors' x and its safety heights, or why there is none.
+pub fn Chain.plan_told(mut c: Chain, stance: str, entry: str, exit: str, adjustments: [str]) -> str {
+    let cell = c.cell(if stance == "bare" { "qsNo" } else { "qsMay" }, stance, entry, exit, adjustments)
+    let plan = resolve_cell(c.index, c.pool, cell) catch { BuildError { message } => { return message.clone() } }
+    let bitmap = if plan.bitmap is .Some(name) { c.pool.resolve(name).to_owned() } else { "base" }
+    "$bitmap ${plan.entry_x ?? -1} ${plan.exit_x ?? -1} ${std.text.join(pool_texts(c.pool, plan.safety_checks), ",")}"
+}
+
+test "a row outside a drawing has no index, at the ends of 64 bits too" {
+    assert row_index(3, 0, 0) == .Some(2) && row_index(3, 2, 0) == .Some(0) && row_index(3, 3, 0).is_none() && row_index(3, -1, 0).is_none()
+    assert row_index(2, std.i64.MIN, std.i64.MAX) == .Some(0) && row_index(2, std.i64.MAX, std.i64.MIN).is_none()
+}
+
+test "a plan binds what its sides name" {
+    let c = chain()
+    assert c.plan_told("loop", "-", "-", []) == "base -1 -1 baseline" && c.plan_told("loop", "x", "-", []) == "open 1 -1 baseline"
+    assert c.plan_told("loop", "-", "-", ["ex-bind-cut"]) == "cut -1 -1 baseline" && c.plan_told("loop", "b", "x", []) == "base 0 3 baseline"
+    assert c.plan_told("flat", "x", "-", []) == "base 0 -1 baseline,x-height" && c.plan_told("flat", "x", "x", []) == "base 0 2 baseline"
+    let plan = resolve_cell(c.index, c.pool, c.cell("qsMay", "flat", "b", "b", []))?
+    assert plan.exit_stub == .Some(StubPlan { cols: [3], joined: true }) && plan.entry_stub.is_none()
+}
+
+test "a cell with no plan is refused" {
+    let c = chain()
+    assert c.plan_told("loop", "x", "b", []) == "qsMay at stances.loop.surface.cells: cell CellId(rune='qsMay', stance='loop', entry='x-height', exit='baseline', adjustments=()) has disagreeing side bindings ('cut' from the exit x-height unjoined: binding; 'open' from the entry x-height joined: binding) and no explicit cells: row; name the composition explicitly"
+    assert c.plan_told("loop", "b", "b", ["locked"]) == "qsMay: cell CellId(rune='qsMay', stance='loop', entry='baseline', exit='baseline', adjustments=()) exists under no feature configuration; it cannot be resolved"
+    assert c.plan_told("spiral", "-", "-", []) == "qsMay: unknown stance 'spiral' on qsMay"
+    assert c.plan_told("flat", "-", "top", []) == "qsMay: CellId(rune='qsMay', stance='flat', entry=None, exit='top', adjustments=()) names exit 'top', which 'flat' never offers"
+    assert c.plan_told("bare", "-", "-", []) == "unit-fixture.yaml at unlocks[0]: unlock adds a exit at 'x-height' but the base bitmap has no ink at y=5, so no anchor x can be derived by convention"
+}
+
+test "a variation cell falls back on the base drawing, and a raw glyph has the exit its drawing carries" {
+    let c = chain()
+    let may = c.cell("qsMay", "loop", "-", "-", [])
+    let no = c.cell("qsNo", "bare", "-", "-", [])
+    assert variation_plan(c.index, c.pool, may).1 == UNJOINED_CELL
+    let planned = variation_plan(c.index, c.pool, no)
+    assert planned.1 == BASE_DRAWING && planned.0 == base_plan()
+    assert isolated_cell(c.index, may.rune)? == c.cell("qsMay", "loop", "-", "x", []) && isolated_cell(c.index, no.rune)? == no
+}

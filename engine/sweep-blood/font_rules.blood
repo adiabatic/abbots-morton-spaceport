@@ -24,7 +24,7 @@ pub fn raw8(table: [u8], at: u64) -> u64 fails { SweepError } {
 
 @inline
 pub fn raw16(table: [u8], at: u64) -> u64 fails { SweepError } {
-    if at + 2 > table.len() { fail ends_before(std.num.max(at, table.len())) }
+    if at >= table.len() || table.len() - at < 2 { fail ends_before(std.num.max(at, table.len())) }
     be16(table, at)
 }
 
@@ -48,7 +48,7 @@ pub fn raw_from(table: [u8], at: u64) -> [u8] from { table } fails { SweepError 
 
 /// Some bytes of a table.
 pub fn raw_slice(table: [u8], at: u64, length: u64) -> [u8] from { table } fails { SweepError } {
-    if at + length > table.len() { fail sweep_failure("it ends before byte $at and the $length after it") }
+    if at > table.len() || length > table.len() - at { fail sweep_failure("it ends before byte $at and the $length after it") }
     table[at..at + length]
 }
 

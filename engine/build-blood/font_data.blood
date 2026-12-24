@@ -1,0 +1,548 @@
+// The font's non-Quikscript data as the compile reads it: the glyph files, which are every YAML file under `glyph_data/` but the registry, and the glyph-name map, `postscript_glyph_names.yaml`.
+//
+// A glyph file holds documents, each a mapping whose keys are among `metadata`, `glyphs`, `kerning` and `kern_groups`. A document that is empty, null or an empty mapping holds nothing. Any other document that is not a mapping is refused, since the glyphs written under a stray `- ` would be lost from the font without a word. The last document that holds a `metadata` key decides its file's metadata, and the last file with metadata decides the font's. The `glyphs` and the Latin `kerning` rules merge by name across documents and files: a later record replaces an earlier one in the earlier one's place. `kern_groups`, and a glyph record's `kern`, are the kern glyphs' records, which the spec loader reads and checks and no font assembly reads, so they are passed over here.
+//
+// A bitmap keeps the identity of the YAML node it was read from, so an alias is the same bitmap as its anchor: a composite finds a combining mark's adjustments through the spacing accent whose bitmap the mark aliases.
+//
+// Whatever else a file holds that no build reads is refused at its line: an unknown key, a key held twice, a key that is not a string, a value of another type than its key's, and a value out of the range its field has.
+namespace ams_build
+
+/// The top-level keys a glyph file's document may hold, sorted.
+pub const GLYPH_FILE_KEYS: [str; 4] = ["glyphs", "kern_groups", "kerning", "metadata"]
+
+/// The kinds of thing a bitmap is read from.
+@derive(Copy, Eq, Hash)
+pub enum BitmapOrigin { File, Request, Departure }
+
+/// Where a bitmap came from: the YAML node of a glyph file, by the file's index among those read and the node's first character, which an alias shares with its anchor; a record the request carries, by its index; or a Departure Mono glyph, by its index among those drawn. No two records share either of the last two.
+@derive(Copy, Eq, Hash)
+pub struct BitmapId { pub origin: BitmapOrigin, pub file: u32, pub at: u32 }
+
+/// A bitmap's rows as written, top first, with the identity of what it was read from.
+pub struct Bitmap { pub id: BitmapId, pub rows: Vec<str> }
+
+/// How far an accent or a mark moves, in pixels, on the base glyph of a name.
+pub struct Adjustment { pub base: str, pub by: i64 }
+
+/// An adjustment by a number of pixels that need not be whole.
+pub struct FineAdjustment { pub base: str, pub by: f64 }
+
+/// One glyph record: a key the record leaves out is None, false for `is_mark` and empty for `kerning`. The glyph assembly reads what a glyph draws and a composite's anchors; the Latin `mark` and `kern` features read the rest beside them.
+pub struct GlyphDef {
+    pub bitmap: Option<Bitmap> = .None,
+    pub y_offset: Option<i64> = .None,
+    pub advance_width: Option<i64> = .None,
+    pub top_mark_y: Option<i64> = .None,
+    pub bottom_mark_y: Option<i64> = .None,
+    pub top_mark_x: Option<i64> = .None,
+    pub bottom_mark_x: Option<i64> = .None,
+    pub base: Option<str> = .None,
+    pub top: Option<str> = .None,
+    pub bottom: Option<str> = .None,
+    pub is_mark: bool = false,
+    pub base_x_adjust: Option<Vec<Adjustment>> = .None,
+    pub base_y_adjust: Option<Vec<Adjustment>> = .None,
+    pub mark_base_x_adjust: Option<Vec<FineAdjustment>> = .None,
+    pub mark_base_y_adjust: Option<Vec<FineAdjustment>> = .None,
+    pub kerning: Vec<str> = [],
+}
+
+/// The record's bitmap rows, empty when it has none.
+pub fn GlyphDef.rows(glyph: GlyphDef) -> [str] from { glyph } {
+    match glyph.bitmap {
+        .Some(bitmap) => bitmap.rows.view_of(),
+        .None => glyph.kerning.view_of()[0..0],
+    }
+}
+
+/// One Latin kern rule: a selector the rule leaves out is None.
+pub struct KernRule {
+    pub left: Option<Vec<str>> = .None,
+    pub right: Option<Vec<str>> = .None,
+    pub left_family: Option<Vec<str>> = .None,
+    pub right_family: Option<Vec<str>> = .None,
+    pub left_stance: Option<Vec<str>> = .None,
+    pub right_stance: Option<Vec<str>> = .None,
+    pub except_left: Option<Vec<str>> = .None,
+    pub except_right: Option<Vec<str>> = .None,
+    pub right_group: Option<str> = .None,
+    pub value: i64 = 0,
+}
+
+/// Whether a selector names a Quikscript glyph or glyph family.
+priv fn font_data_names_rune(selector: Option<Vec<str>>) -> bool {
+    let .Some(names) = selector else { return false }
+    for name in names {
+        if name.starts_with("qs") { return true }
+    }
+    false
+}
+
+/// Whether the rule kerns a Quikscript glyph by name.
+priv fn KernRule.names_a_rune(rule: KernRule) -> bool {
+    font_data_names_rune(rule.left) || font_data_names_rune(rule.right) || font_data_names_rune(rule.left_family) || font_data_names_rune(rule.right_family) || font_data_names_rune(rule.left_stance) || font_data_names_rune(rule.right_stance)
+}
+
+/// The font's metadata: `glyph_data/metadata.yaml`'s, or `Metadata.senior_default` for a compile of runes alone.
+pub struct Metadata {
+    pub font_name: str,
+    /// The version as YAML reads it, which the name table writes to three decimals and `head` as a 16.16 number.
+    pub version: f64,
+    pub units_per_em: i64,
+    pub pixel_size: i64,
+    pub ascender: i64,
+    pub descender: i64,
+    pub cap_height: i64,
+    pub x_height: i64,
+    pub copyright: Option<str> = .None,
+    /// The year the copyright notice names, which the compile writes after its first `© `.
+    pub copyright_year: Option<i64> = .None,
+    pub license: Option<str> = .None,
+    pub license_url: Option<str> = .None,
+    pub sample_text: Option<str> = .None,
+    pub vendor_url: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub designer: Option<str> = .None,
+    pub manufacturer: Option<str> = .None,
+}
+
+/// The metadata of a compile of runes alone.
+pub fn Metadata.senior_default() -> Metadata { Metadata { font_name: "AbbotsMortonSpaceportSenior", version: 1.0, units_per_em: 550, pixel_size: 50, ascender: 550, descender: -150, cap_height: 400, x_height: 300 } }
+
+/// The non-Quikscript part of the font: its metadata, its glyph records under the names the files key them by (`<name>.prop` for a proportional record), and the Latin kern rules, each in the files' order.
+pub struct FontSources { pub metadata: Metadata, pub glyphs: Map<str, GlyphDef>, pub kerning: Map<str, KernRule> }
+
+/// The texts with a text between each two.
+priv fn font_data_joined(names: [str], between: str) -> str {
+    let out: str = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(between) }
+        out.push(names[i])
+    }
+    out
+}
+
+/// The Latin kern rules that name a Quikscript glyph in a selector that names glyphs, sorted.
+pub fn FontSources.rules_naming_a_rune(sources: FontSources) -> Vec<str> {
+    let naming: Vec<str> = []
+    let names = sources.kerning.keys_view()
+    let rules = sources.kerning.values_view()
+    for i in 0..names.len() {
+        if rules[i].names_a_rune() { naming.push(names[i].clone()) }
+    }
+    naming.sort()
+    naming
+}
+
+/// Refuses a path that names no file because it holds a NUL.
+pub fn check_path(path: str) fails { BuildError } {
+    if path.contains("\0") { fail build_failure("$path: file name contained an unexpected NUL byte") }
+}
+
+/// Reads a text file.
+priv fn font_data_text(path: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    check_path(path)?
+    ams_kernel.read_file(path) catch { ams_kernel.RunError { message, .. } => fail build_failure(message) }
+}
+
+/// Reads the glyph-name map at a path.
+pub fn read_glyph_names(path: str) -> Map<str, u32> needs { std.sys.Fs } fails { BuildError } {
+    let text = font_data_text(path)?
+    parse_glyph_names(text) catch { BuildError { message } => fail build_failure("$path:$message") }
+}
+
+/// The glyph-name map in a text: a glyph name to its code point. A failure is `<line>: <message>`.
+pub fn parse_glyph_names(text: str) -> Map<str, u32> fails { BuildError } {
+    let doc = font_data_compose(text, true)?
+    let names: Map<str, u32> = Map.new()
+    if doc.roots.is_empty() { return names }
+    let .Some(root) = doc.roots[0] else { return names }
+    let entries = font_data_pairs(doc, root, "the glyph-name map")?
+    names.reserve(entries.len())
+    for entry in entries {
+        let codepoint = font_data_integer(doc, entry.value, "a code point")?
+        if codepoint < 0 || codepoint > 0x10FFFF { fail font_data_at(doc, entry.value, "$codepoint is not a code point") }
+        names.insert(doc.text(doc.node(entry.key)).to_owned(), codepoint.to_u32())
+    }
+    names
+}
+
+/// The glyph name less what follows its first `.`.
+priv fn font_data_stem(name: str) -> view str from { name } { name[0..name.find(".") ?? name.len()] }
+
+/// Reads the glyph files in order and merges them, checking each file's glyph names against the glyph-name map.
+pub fn read_sources(paths: [str], names: Map<str, u32>) -> FontSources needs { std.sys.Fs } fails { BuildError } {
+    let metadata: Option<Metadata> = .None
+    let glyphs: Map<str, GlyphDef> = Map.new()
+    let kerning: Map<str, KernRule> = Map.new()
+    for index in 0..paths.len() {
+        let path = paths[index].clone()
+        let text = font_data_text(path)?
+        let file = parse_glyph_file(text, index.to_u32()) catch { BuildError { message } => fail build_failure("$path:$message") }
+        let unnamed: Vec<str> = []
+        for key in file.glyphs.keys_view() {
+            let name = base_glyph_name(key)
+            if resolve_codepoint(font_data_stem(name), names).is_none() { unnamed.push(key.clone()) }
+        }
+        if !unnamed.is_empty() { fail build_failure("$path: the glyph names ${font_data_joined(unnamed, ", ")} reach no code point: each name, less `.prop` and any other suffix, is `uniXXXX`, `uXXXXX`, one character, or a name postscript_glyph_names.yaml maps to its code point, so add the name there or rename the glyph `uniXXXX`") }
+        let GlyphFile { metadata: told, glyphs: records, kerning: rules } = file
+        if told.is_some() { metadata = told }
+        for (key, glyph) in move records.into_entries() { glyphs.insert(key, glyph) }
+        for (key, rule) in move rules.into_entries() { kerning.insert(key, rule) }
+    }
+    let .Some(found) = metadata else { fail build_failure("no glyph file holds the font's metadata") }
+    let sources = FontSources { metadata: found, glyphs, kerning }
+    let naming = sources.rules_naming_a_rune()
+    if !naming.is_empty() { fail build_failure("the Latin kern rules ${font_data_joined(naming, ", ")} name a Quikscript glyph; the runes' `kern:` blocks own every kern between rune glyphs") }
+    sources
+}
+
+/// One glyph file's documents, decoded and merged.
+pub struct GlyphFile {
+    /// The file's metadata, None when no document holds any or the last `metadata` key is null or empty.
+    pub metadata: Option<Metadata> = .None,
+    pub glyphs: Map<str, GlyphDef>,
+    pub kerning: Map<str, KernRule>,
+}
+
+/// Decodes the text of the glyph file of an index. A failure is `<line>: <message>`, or a space and the message for one that names no line, so a caller writes either after the file's path and a colon.
+pub fn parse_glyph_file(text: str, index: u32) -> GlyphFile fails { BuildError } {
+    let doc = font_data_compose(text, false)?
+    let metadata: Option<Metadata> = .None
+    let glyphs: Map<str, GlyphDef> = Map.new()
+    let kerning: Map<str, KernRule> = Map.new()
+    for held in doc.roots {
+        let .Some(root) = held else { continue }
+        if font_data_is_empty(doc, root) { continue }
+        let node = doc.node(root)
+        if node.kind != .Dict { fail build_failure(" a document is not a mapping of ${font_data_joined(GLYPH_FILE_KEYS, ", ")}") }
+        let entries = font_data_pairs(doc, root, "a glyph file's document")?
+        let unknown: Vec<str> = []
+        for entry in entries {
+            let key = doc.text(doc.node(entry.key))
+            if !font_data_holds(GLYPH_FILE_KEYS, key) { unknown.push(key.to_owned()) }
+        }
+        if !unknown.is_empty() {
+            unknown.sort()
+            fail build_failure("${node.line}: has top-level keys no build reads: ${font_data_joined(unknown, ", ")}")
+        }
+        for entry in entries {
+            let key = doc.text(doc.node(entry.key))
+            if key == "metadata" {
+                metadata = if font_data_is_empty(doc, entry.value) { .None } else { .Some(font_data_metadata(doc, entry.value)?) }
+            } else if key == "glyphs" {
+                for record in font_data_nullable_pairs(doc, entry.value, "`glyphs`")? {
+                    let name = doc.text(doc.node(record.key))
+                    glyphs.insert(name.to_owned(), font_data_glyph(doc, record.value, index, name)?)
+                }
+            } else if key == "kerning" {
+                for record in font_data_nullable_pairs(doc, entry.value, "`kerning`")? {
+                    let name = doc.text(doc.node(record.key))
+                    kerning.insert(name.to_owned(), font_data_kern_rule(doc, record.value, name)?)
+                }
+            }
+        }
+    }
+    GlyphFile { metadata, glyphs, kerning }
+}
+
+/// Whether a version's text is of the X.YYY form `engine/tools/bump_version.py` writes: digits, a point and three digits.
+pub fn is_version_form(text: str) -> bool {
+    let point = text.find(".") catch { NotFound { .. } => return false }
+    if point == 0 || text.len() != point + 4 { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if i != point && (b < '0' || b > '9') { return false }
+    }
+    true
+}
+
+priv fn font_data_holds(names: [str], name: str) -> bool {
+    for held in names {
+        if held == name { return true }
+    }
+    false
+}
+
+/// Composes a text's documents, a failure as `<line>: <message>`.
+priv fn font_data_compose(text: str, single: bool) -> ams_spec.Composed fails { BuildError } {
+    ams_spec.compose(text, single) catch {
+        ams_spec.YamlError { message, line, .. } => match line {
+            .Some(at) => fail build_failure("$at: $message"),
+            .None => fail build_failure(" $message"),
+        },
+    }
+}
+
+/// A failure at a node: `<line>: <message>`.
+priv fn font_data_at(doc: ams_spec.Composed, node: u32, message: str) -> BuildError { build_failure("${doc.node(node).line}: $message") }
+
+/// Whether a node is null or an empty mapping.
+priv fn font_data_is_empty(doc: ams_spec.Composed, id: u32) -> bool {
+    let node = doc.node(id)
+    node.kind == .None || (node.kind == .Dict && doc.kids_of(node).is_empty())
+}
+
+/// What a node is, for a message.
+priv fn font_data_kind(doc: ams_spec.Composed, node: u32) -> str {
+    match doc.node(node).kind {
+        .Bool => "a boolean",
+        .Int => "an integer",
+        .Float => "a float",
+        .Str => "a string",
+        .List => "a list",
+        .Dict => "a mapping",
+        _ => "null",
+    }
+}
+
+/// A mapping's key and its value, each by its node.
+@derive(Copy)
+priv struct FontDataPair { key: u32, value: u32 }
+
+/// A mapping's keys with their values, in the document's order. A key that is not a string, or that the mapping holds twice, is refused.
+priv fn font_data_pairs(doc: ams_spec.Composed, id: u32, what: str) -> Vec<FontDataPair> fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Dict { fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a mapping") }
+    let kids = doc.kids_of(node)
+    let seen: Map<str, i64> = Map.with_capacity(kids.len() / 2)
+    let out: Vec<FontDataPair> = Vec.with_capacity(kids.len() / 2)
+    for i in 0..kids.len() / 2 {
+        let key = kids[i * 2]
+        let held = doc.node(key)
+        if held.kind != .Str { fail font_data_at(doc, key, "a key of $what is ${font_data_kind(doc, key)}, not a string") }
+        let name = doc.text(held)
+        if seen.get_view(name) is .Some(first) { fail font_data_at(doc, key, "the key ${ams_kernel.debug_str(name)} is already in $what, at line $first") }
+        seen.insert(name.to_owned(), held.line)
+        out.push(FontDataPair { key, value: kids[i * 2 + 1] })
+    }
+    out
+}
+
+/// The pairs of a mapping that may be written as null, which holds none.
+priv fn font_data_nullable_pairs(doc: ams_spec.Composed, id: u32, what: str) -> Vec<FontDataPair> fails { BuildError } {
+    if doc.node(id).kind == .None { return [] }
+    font_data_pairs(doc, id, what)?
+}
+
+priv fn font_data_string(doc: ams_spec.Composed, id: u32, what: str) -> str fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Str { fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a string") }
+    doc.text(node).clone()
+}
+
+priv fn font_data_integer(doc: ams_spec.Composed, id: u32, what: str) -> i64 fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Int { fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not an integer") }
+    node.int
+}
+
+priv fn font_data_number(doc: ams_spec.Composed, id: u32, what: str) -> f64 fails { BuildError } {
+    let node = doc.node(id)
+    match node.kind {
+        .Int => node.int.to_f64(),
+        .Float => node.float,
+        _ => fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a number"),
+    }
+}
+
+priv fn font_data_boolean(doc: ams_spec.Composed, id: u32, what: str) -> bool fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Bool { fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a boolean") }
+    node.int != 0
+}
+
+priv fn font_data_strings(doc: ams_spec.Composed, id: u32, what: str) -> Vec<str> fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .List { fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a list") }
+    let out: Vec<str> = Vec.with_capacity(doc.kids_of(node).len())
+    for item in doc.kids_of(node) { out.push(font_data_string(doc, item, "an item of $what")?) }
+    out
+}
+
+/// The metadata fields a file must give, in the order they are asked for.
+priv const FONT_DATA_REQUIRED: [str; 8] = ["font_name", "version", "units_per_em", "pixel_size", "ascender", "descender", "cap_height", "x_height"]
+
+priv fn font_data_version(doc: ams_spec.Composed, id: u32, what: str) -> f64 fails { BuildError } {
+    let node = doc.node(id)
+    if node.kind != .Float || !node.float.is_finite() { fail font_data_at(doc, id, "$what is ${font_data_kind(doc, id)}, not a float") }
+    let text = doc.text(node)
+    if !is_version_form(text) { fail font_data_at(doc, id, "$what is written $text, not in the X.YYY form engine/tools/bump_version.py writes (`17.009`)") }
+    node.float
+}
+
+priv fn font_data_metadata(doc: ams_spec.Composed, id: u32) -> Metadata fails { BuildError } {
+    let found = Metadata { font_name: "", version: 0.0, units_per_em: 0, pixel_size: 0, ascender: 0, descender: 0, cap_height: 0, x_height: 0 }
+    let given: Vec<str> = []
+    for entry in font_data_pairs(doc, id, "`metadata`")? {
+        let key = doc.text(doc.node(entry.key))
+        let value = entry.value
+        let what = "`metadata.$key`"
+        given.push(key.to_owned())
+        match key {
+            "font_name" => { found.font_name = font_data_string(doc, value, what)? },
+            "version" => { found.version = font_data_version(doc, value, what)? },
+            "units_per_em" => {
+                found.units_per_em = font_data_integer(doc, value, what)?
+                if found.units_per_em < 16 || found.units_per_em > 16384 { fail font_data_at(doc, value, "$what is ${found.units_per_em}, and a font has 16 to 16,384 units per em") }
+            },
+            "pixel_size" => {
+                found.pixel_size = font_data_integer(doc, value, what)?
+                if found.pixel_size <= 0 { fail font_data_at(doc, value, "$what is ${found.pixel_size}, and a pixel is at least one unit wide") }
+            },
+            "ascender" => { found.ascender = font_data_integer(doc, value, what)? },
+            "descender" => { found.descender = font_data_integer(doc, value, what)? },
+            "cap_height" => { found.cap_height = font_data_integer(doc, value, what)? },
+            "x_height" => { found.x_height = font_data_integer(doc, value, what)? },
+            "copyright" => { found.copyright = .Some(font_data_string(doc, value, what)?) },
+            "copyright_year" => { found.copyright_year = .Some(font_data_integer(doc, value, what)?) },
+            "license" => { found.license = .Some(font_data_string(doc, value, what)?) },
+            "license_url" => { found.license_url = .Some(font_data_string(doc, value, what)?) },
+            "sample_text" => { found.sample_text = .Some(font_data_string(doc, value, what)?) },
+            "vendor_url" => { found.vendor_url = .Some(font_data_string(doc, value, what)?) },
+            "description" => { found.description = .Some(font_data_string(doc, value, what)?) },
+            "designer" => { found.designer = .Some(font_data_string(doc, value, what)?) },
+            "manufacturer" => { found.manufacturer = .Some(font_data_string(doc, value, what)?) },
+            _ => fail font_data_at(doc, value, "`metadata` has no field ${ams_kernel.debug_str(key)}"),
+        }
+    }
+    for name in FONT_DATA_REQUIRED {
+        if !font_data_holds(given, name) { fail font_data_at(doc, id, "`metadata` has no `$name`") }
+    }
+    let marked = if found.copyright is .Some(copyright) { copyright.contains("© ") } else { false }
+    if marked && found.copyright_year.is_none() { fail font_data_at(doc, id, "`metadata.copyright` holds `© `, which the year goes after, and `metadata` has no `copyright_year`") }
+    if !marked && found.copyright_year.is_some() { fail font_data_at(doc, id, "`metadata.copyright_year` names a year for no `© ` in `metadata.copyright`") }
+    found
+}
+
+/// A mapping of base glyph names to whole numbers of pixels.
+priv fn font_data_adjustments(doc: ams_spec.Composed, id: u32, what: str) -> Vec<Adjustment> fails { BuildError } {
+    let out: Vec<Adjustment> = []
+    for entry in font_data_pairs(doc, id, what)? {
+        let base = doc.text(doc.node(entry.key))
+        out.push(Adjustment { base: base.to_owned(), by: font_data_integer(doc, entry.value, "$what[${ams_kernel.debug_str(base)}]")? })
+    }
+    out
+}
+
+/// A mapping of base glyph names to numbers of pixels.
+priv fn font_data_fine_adjustments(doc: ams_spec.Composed, id: u32, what: str) -> Vec<FineAdjustment> fails { BuildError } {
+    let out: Vec<FineAdjustment> = []
+    for entry in font_data_pairs(doc, id, what)? {
+        let base = doc.text(doc.node(entry.key))
+        out.push(FineAdjustment { base: base.to_owned(), by: font_data_number(doc, entry.value, "$what[${ams_kernel.debug_str(base)}]")? })
+    }
+    out
+}
+
+/// A glyph record's `bitmap`, from the file of an index.
+priv fn font_data_bitmap(doc: ams_spec.Composed, id: u32, file: u32, what: str) -> Bitmap fails { BuildError } {
+    let rows = font_data_strings(doc, id, what)?
+    let node = doc.node(id)
+    if stray_pixel(rows) is .Some(stray) { fail font_data_at(doc, doc.kids_of(node)[stray.row], "$what ${stray.problem}") }
+    Bitmap { id: BitmapId { origin: .File, file, at: node.start.to_u32() }, rows }
+}
+
+priv fn font_data_glyph(doc: ams_spec.Composed, id: u32, file: u32, name: str) -> GlyphDef fails { BuildError } {
+    let glyph = GlyphDef {}
+    let named = ams_kernel.debug_str(name)
+    for entry in font_data_pairs(doc, id, "glyph $named")? {
+        let key = doc.text(doc.node(entry.key))
+        let value = entry.value
+        let what = "glyph $named's `$key`"
+        match key {
+            "bitmap" => { glyph.bitmap = .Some(font_data_bitmap(doc, value, file, what)?) },
+            "y_offset" => { glyph.y_offset = .Some(font_data_integer(doc, value, what)?) },
+            "advance_width" => { glyph.advance_width = .Some(font_data_integer(doc, value, what)?) },
+            "top_mark_y" => { glyph.top_mark_y = .Some(font_data_integer(doc, value, what)?) },
+            "bottom_mark_y" => { glyph.bottom_mark_y = .Some(font_data_integer(doc, value, what)?) },
+            "top_mark_x" => { glyph.top_mark_x = .Some(font_data_integer(doc, value, what)?) },
+            "bottom_mark_x" => { glyph.bottom_mark_x = .Some(font_data_integer(doc, value, what)?) },
+            "base" => { glyph.base = .Some(font_data_string(doc, value, what)?) },
+            "top" => { glyph.top = .Some(font_data_string(doc, value, what)?) },
+            "bottom" => { glyph.bottom = .Some(font_data_string(doc, value, what)?) },
+            "is_mark" => { glyph.is_mark = font_data_boolean(doc, value, what)? },
+            "base_x_adjust" => { glyph.base_x_adjust = .Some(font_data_adjustments(doc, value, what)?) },
+            "base_y_adjust" => { glyph.base_y_adjust = .Some(font_data_adjustments(doc, value, what)?) },
+            "mark_base_x_adjust" => { glyph.mark_base_x_adjust = .Some(font_data_fine_adjustments(doc, value, what)?) },
+            "mark_base_y_adjust" => { glyph.mark_base_y_adjust = .Some(font_data_fine_adjustments(doc, value, what)?) },
+            "kerning" => { glyph.kerning = font_data_strings(doc, value, what)? },
+            "kern" => {},
+            _ => fail font_data_at(doc, value, "glyph $named has no field ${ams_kernel.debug_str(key)}"),
+        }
+    }
+    glyph
+}
+
+priv fn font_data_kern_rule(doc: ams_spec.Composed, id: u32, name: str) -> KernRule fails { BuildError } {
+    let rule = KernRule {}
+    let named = ams_kernel.debug_str(name)
+    let valued = false
+    for entry in font_data_pairs(doc, id, "kern rule $named")? {
+        let key = doc.text(doc.node(entry.key))
+        let value = entry.value
+        let what = "kern rule $named's `$key`"
+        match key {
+            "left" => { rule.left = .Some(font_data_strings(doc, value, what)?) },
+            "right" => { rule.right = .Some(font_data_strings(doc, value, what)?) },
+            "left_family" => { rule.left_family = .Some(font_data_strings(doc, value, what)?) },
+            "right_family" => { rule.right_family = .Some(font_data_strings(doc, value, what)?) },
+            "left_stance" => { rule.left_stance = .Some(font_data_strings(doc, value, what)?) },
+            "right_stance" => { rule.right_stance = .Some(font_data_strings(doc, value, what)?) },
+            "except_left" => { rule.except_left = .Some(font_data_strings(doc, value, what)?) },
+            "except_right" => { rule.except_right = .Some(font_data_strings(doc, value, what)?) },
+            "right_group" => { rule.right_group = .Some(font_data_string(doc, value, what)?) },
+            "value" => {
+                rule.value = font_data_integer(doc, value, what)?
+                valued = true
+            },
+            _ => fail font_data_at(doc, value, "kern rule $named has no field ${ams_kernel.debug_str(key)}"),
+        }
+    }
+    if !valued { fail font_data_at(doc, id, "kern rule $named has no `value`") }
+    rule
+}
+
+/// The glyph name a proportional record draws: `a.prop` draws `a`, `a.prop.sc` draws `a.sc`, and any other name draws itself.
+pub fn base_glyph_name(name: str) -> str {
+    if name.ends_with(".prop") { return name[0..name.len() - 5].clone() }
+    let at = name.find(".prop.") catch { NotFound { .. } => return name.clone() }
+    "${name[0..at]}${name[at + 5..]}"
+}
+
+/// Whether a record's name is a proportional record's.
+pub fn is_proportional_glyph(name: str) -> bool { name.ends_with(".prop") || name.contains(".prop.") }
+
+/// The value of a text of hexadecimal digits alone, or None for any other text.
+priv fn font_data_hex(text: str) -> Option<u32> {
+    let value: u32 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let digit = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return .None }
+        value = value * 16 + digit.to_u32()
+    }
+    .Some(value)
+}
+
+/// The code point a glyph name stands for: a name of one character is that character, `uniXXXX` is its four hexadecimal digits, `uXXXXX` is its five when they are past U+FFFF, and any other name is what the glyph-name map gives it, if anything.
+pub fn resolve_codepoint(name: str, names: Map<str, u32>) -> Option<u32> {
+    let count: u64 = 0
+    let first: u32 = 0
+    for ch in name.chars() {
+        if count == 0 { first = 0 + ch }
+        count += 1
+    }
+    if count == 1 { return .Some(first) }
+    if count == 7 && name.starts_with("uni") { return font_data_hex(name[3..]) }
+    if count == 6 && name.starts_with("u") && !name.starts_with("uni") && font_data_hex(name[1..]) is .Some(codepoint) {
+        return if codepoint > 0xFFFF { .Some(codepoint) } else { .None }
+    }
+    names.get_cloned_str(name)
+}
+
+/// A code point as `U+XXXX`, with more digits where it needs them.
+priv fn font_data_codepoint(codepoint: u32) -> str {
+    let digits: u64 = 4
+    while digits < 8 && codepoint >> (digits.to_u32() * 4) != 0 { digits += 1 }
+    "U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), digits)}"
+}

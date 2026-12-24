@@ -221,12 +221,12 @@ priv fn Emission.rule(e: Emission, g: Grain, imports: [ImportedRow], index: Inde
     let slots: Vec<RuleSlot> = Vec.with_capacity(5)
     slots.push(place.backtrack.clone())
     for look in looks {
-        let members: Vec<u16> = Vec.with_capacity(look.len())
-        for rank in look { members.push(g.order.label[rank.to_u64()]) }
+        let members: Vec<u32> = Vec.with_capacity(look.len())
+        for rank in look { members.push(rule_label(g.order.label[rank.to_u64()])) }
         slots.push(RuleSlot { constrained: true, members })
     }
     while slots.len() < 5 { slots.push(NO_SLOT.clone()) }
-    Rule { input: g.order.label[e.input.to_u64()], slots, outcome: g.order.label[outcome.to_u64()], provenance: provenance_of(g, imports, index, group.rows[sample.to_u64()]), joint }
+    Rule { input: rule_label(g.order.label[e.input.to_u64()]), slots, outcome: rule_label(g.order.label[outcome.to_u64()]), provenance: provenance_of(g, imports, index, group.rows[sample.to_u64()]), joint }
 }
 
 priv fn provenance_of(g: Grain, imports: [ImportedRow], index: Index, row: u32) -> Vec<str> {
@@ -331,7 +331,7 @@ priv fn Emission.boundary_rules(mut e: Emission, g: Grain, imports: [ImportedRow
 /// Adds a block's rules without the ones its fallback makes needless: one with the fallback's own outcome, and one that writes the input where no fallback around it writes anything else.
 priv fn Emission.screen(mut e: Emission, g: Grain, move rules: Vec<Rule>, fallback: Option<u16>, nearest: Option<u16>, mut out: Vec<Rule>) {
     for rule in rules {
-        let outcome = g.order.rank_of(rule.outcome)
+        let outcome = g.order.rank_of(row_label(rule.outcome))
         if outcome == e.input {
             if !e.guarded_by(nearest) { continue }
             e.identity_guards += 1
@@ -511,12 +511,12 @@ priv fn InputRows.group(r: InputRows, block: [Part]) -> (LeftRows, Part, Vec<u16
 }
 
 /// The labels of a row, own or imported.
-priv fn row_labels(g: Grain, imports: [ImportedRow], row: u32) -> Vec<u16> {
-    if (row & FOREIGN) != 0 { imports[(row & (FOREIGN - 1)).to_u64()].key.list() } else { g.key(row).list() }
+priv fn row_labels(g: Grain, imports: [ImportedRow], row: u32) -> Vec<u32> {
+    if (row & FOREIGN) != 0 { imports[(row & (FOREIGN - 1)).to_u64()].key.rule_list() } else { g.key(row).rule_list() }
 }
 
-priv fn first_outcome(rules: [Rule], key: [u16]) -> Option<u16> {
-    for rule in rules { if rule.admits(key) { return .Some(rule.outcome) } }
+priv fn first_outcome(rules: [Rule], key: [u32]) -> Option<u16> {
+    for rule in rules { if rule.admits(key) { return .Some(row_label(rule.outcome)) } }
     .None
 }
 
@@ -559,8 +559,8 @@ pub fn InputRows.fold(r: InputRows, g: Grain, imports: [ImportedRow], index: Ind
             ranks.push(n.rank_of(n.zwnj))
             ranks.sort()
         }
-        let members: Vec<u16> = []
-        for rank in ranks { members.push(n.label[rank.to_u64()]) }
+        let members: Vec<u32> = []
+        for rank in ranks { members.push(rule_label(n.label[rank.to_u64()])) }
         let place = Place { backtrack: RuleSlot { constrained: true, members } }
         let read = r.group(block)
         replay_lefts.push(n.label[read.1.value.to_u64()])
@@ -593,7 +593,7 @@ pub fn InputRows.fold(r: InputRows, g: Grain, imports: [ImportedRow], index: Ind
             let provenance = provenance_of(g, imports, index, row)
             provenance.push("identity catch-all")
             e.identity_guards += 1
-            groups[at].push(Rule { input, slots: [places[at].backtrack.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: input, provenance, joint: false })
+            groups[at].push(Rule { input: rule_label(input), slots: [places[at].backtrack.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone(), NO_SLOT.clone()], outcome: rule_label(input), provenance, joint: false })
             break
         }
         for rule in groups[at] { rules.push(rule.clone()) }

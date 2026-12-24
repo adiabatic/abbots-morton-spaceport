@@ -1,0 +1,357 @@
+// Tests of the index's lookups, over the small spec of four letters: names and codes, the rows and orders of stances, what a class resolves to, and which letters tell the boundaries on their left apart.
+namespace ams_kernel
+
+priv fn known_code(index: Index, name: str) -> u32 { letter_named(index, name).code() }
+
+/// The position among every rune's stances of a stance the fixture declares.
+priv fn place_of_stance(index: Index, rune: str, stance: str) -> u64 {
+    let .Some(at) = index.stance_at(known_code(index, rune), index.names.stance(known_sym(index, stance))) else { assert false }
+    at
+}
+
+/// A side's row at a height and its place among the side's rows, as text, or nothing for a height it lacks.
+priv fn place_of_row(index: Index, stance: u64, entry: bool, height: str) -> str {
+    let form = index.forms.stances[stance]
+    let from = if entry { form.entries_from } else { form.exits_from }
+    let to = if entry { form.entries_to } else { form.exits_to }
+    let wanted = index.names.height(known_sym(index, height))
+    for at in from..to {
+        let row = index.forms.rows[at.to_u64()]
+        if row.height.to_u32() != wanted { continue }
+        assert index.row(from, to, wanted).is_some()
+        let stroke = if row.stroke == 0 { "-" } else { index.resolve(Sym { id: row.stroke }).to_owned() }
+        return "${at - from} $stroke${if row.selectable { "" } else { " unselectable" }}"
+    }
+    assert index.row(from, to, wanted).is_none()
+    ""
+}
+
+priv fn resolved(index: Index, names: [Sym]) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names { out.push(index.resolve(name).to_owned()) }
+    out
+}
+
+/// The families a class resolves to, or nothing for a class no one declares.
+priv fn class_texts(index: Index, class: str, owner: u32) -> Vec<str> {
+    if index.class_syms(known_sym(index, class), owner) is .Some(found) { resolved(index, found.view_of()) } else { [] }
+}
+
+priv fn is_kind(kind: str) -> str { condition_json([("is_token", json_str(kind))]) }
+priv fn excepting(inner: str) -> str { condition_json([("except_", "[$inner]")]) }
+
+/// Whether ·Pea, alone in a spec with one stance, tells its left boundaries apart.
+priv fn pea_tells(policy: str, surface: [(str, str)]) -> bool {
+    let index = spec_of([rune_json("qsPea", [stance_json("half", surface, [])], [("policy", policy.clone())])])
+    index.tells_left_boundaries_apart(known_code(index, "qsPea"))
+}
+
+/// Which records and entry scopes tell the boundaries on a letter's left apart: a kind named on the left, itself or under an `except`, or a `word:`, in each kind of record, in an unlock, in an entry's scope and in a resolve another rune holds against the letter, and neither `is: boundary`, nor the ZWNJ, nor anything a right condition names.
+test "a kind named on the left or a word tells left boundaries apart" {
+    let conditions: Vec<(str, bool)> = [
+        (is_kind("namer-dot"), true), (is_kind("space"), true), (is_kind("edge"), true), (excepting(is_kind("namer-dot")), true),
+        (excepting(excepting(is_kind("space"))), true), (is_kind("boundary"), false), (is_kind("letter"), false), (is_kind("zwnj"), false),
+        (excepting(is_kind("boundary")), false),
+    ]
+    let whens: Vec<(str, bool)> = [(when_json([]), false), (when_json([("word", "\"initial\"")]), true), (when_json([("right", is_kind("namer-dot"))]), false)]
+    for item in conditions { whens.push((when_json([("left", item.0.clone())]), item.1)) }
+    for item in whens {
+        for kind in ["refuse", "prefer", "extend", "contract", "resolve"] {
+            let record = record_json([("kind", json_str(kind)), ("when", item.0.clone())])
+            assert pea_tells(policy_json([(kind.clone(), "[$record]")]), []) == item.1
+        }
+        let unlock = unlock_json("null", "\"baseline\"", "null", item.0)
+        assert pea_tells(policy_json([]), [("unlocks", "[$unlock]")]) == item.1
+    }
+    for item in conditions {
+        let rows = mapping([row_json("baseline", [("scope", "[${item.0}]")])])
+        assert pea_tells(policy_json([]), [("entries", rows.clone())]) == item.1
+        assert !pea_tells(policy_json([]), [("exits", rows.clone())])
+    }
+    for item in whens {
+        let resolve = record_json([("kind", "\"resolve\""), ("against", "[\"qsPea\",null]"), ("when", item.0.clone())])
+        let index = spec_of([rune_json("qsPea", [], []), rune_json("qsTea", [], [("policy", policy_json([("resolve", "[$resolve]")]))]), rune_json("qsMay", [], [])])
+        assert index.tells_left_boundaries_apart(known_code(index, "qsPea")) == item.1
+        assert !index.tells_left_boundaries_apart(known_code(index, "qsMay"))
+    }
+}
+
+test "a rune and its stances are found by name in declaration order" {
+    let index = mini_index()
+    let tea = known_code(index, "qsTea")
+    assert index.is_modeled(tea)
+    assert index.rune_count() == 4
+    let .Some(rune) = index.rune(known_sym(index, "qsTea")) else { assert false }
+    assert rune.name == known_sym(index, "qsTea")
+    assert index.rune_text(tea) == "qsTea"
+    let names: Vec<Sym> = []
+    for held in rune.stances { names.push(held.0) }
+    assert resolved(index, names) == ["half", "full"]
+    let half = place_of_stance(index, "qsTea", "half")
+    assert half == index.form(tea).stances_from.to_u64()
+    assert index.stance_text(index.forms.stances[half].ordinal.to_u32()) == "half"
+    assert index.resolve(index.stance(half).motion) == "flat"
+    assert index.stance_at(tea, index.names.stance(known_sym(index, "solo"))).is_none()
+    assert index.rune(known_sym(index, "boundary")).is_none()
+}
+
+test "a surface row carries the position the enumeration numbers it by" {
+    let index = mini_index()
+    let half = place_of_stance(index, "qsTea", "half")
+    assert place_of_row(index, half, true, "baseline") == "0 horizontal"
+    assert place_of_row(index, half, true, "x-height") == "1 rising unselectable"
+    assert place_of_row(index, half, false, "x-height") == "0 -"
+    assert place_of_row(index, half, false, "baseline") == "1 -"
+    assert index.sym_of("top").is_none()
+    let full = place_of_stance(index, "qsTea", "full")
+    assert place_of_row(index, full, true, "baseline") == ""
+    assert place_of_row(index, full, false, "baseline") == ""
+}
+
+/// ·Tea's order is `ghost`, `full`: `ghost` takes the first place without being a stance, `full` takes the second, and `half` follows the order.
+test "the order index keeps the position a name that is not a stance occupies" {
+    let index = mini_index()
+    assert index.forms.stances[place_of_stance(index, "qsTea", "full")].order == 1
+    assert index.forms.stances[place_of_stance(index, "qsTea", "half")].order == 2
+    assert index.default_stance(known_code(index, "qsTea")) == .Some(known_sym(index, "ghost"))
+}
+
+test "a rune with no declared order ranks its stances in declaration order" {
+    let index = mini_index()
+    assert index.forms.stances[place_of_stance(index, "qsMay", "bare")].order == 0
+    assert index.forms.stances[place_of_stance(index, "qsMay", "alt")].order == 1
+    assert index.default_stance(known_code(index, "qsMay")) == .Some(known_sym(index, "bare"))
+}
+
+/// ·It declares a group with the predicate class's own name, and the registry still wins. A group the owner declares resolves through the owner, and with no owner, or one that does not declare it, the first rune that does.
+test "a class resolves registry first then the owner then any rune" {
+    let index = mini_index()
+    let it = known_code(index, "qsIt") - LETTER_BASE - 1
+    let tea = known_code(index, "qsTea") - LETTER_BASE - 1
+    let no_one = index.names.modeled
+    assert class_texts(index, "halves-that-exit-at-x-height", it) == ["qsPea", "qsTea"]
+    let shadowed: view (Sym, Vec<Sym>) = index.rune_at(known_code(index, "qsIt")).policy.groups[1]
+    assert index.resolve(shadowed.0) == "halves-that-exit-at-x-height"
+    assert resolved(index, shadowed.1) == ["qsMay"]
+    assert class_texts(index, "utter-both-sides-baseline-vetoes", it) == ["qsMay", "qsPea"]
+    assert class_texts(index, "utter-both-sides-baseline-vetoes", no_one) == ["qsMay", "qsPea"]
+    assert class_texts(index, "utter-both-sides-baseline-vetoes", tea) == ["qsMay", "qsPea"]
+    assert index.names.class(known_sym(index, "utter-both-sides-baseline-vetoes")) == 0
+}
+
+/// Two runes declare a group of one name: a rune that declares it reads its own, whichever comes first, and any other reads the first one, both where the class is looked up by name and in a compiled condition.
+test "a group two runes declare is each one's own" {
+    let record = record_json([("when", when_json([("left", condition_json([("klass", "[\"few\"]")]))]))])
+    let runes: Vec<(str, str)> = []
+    for item in [("qsPea", ""), ("qsTea", "qsMay"), ("qsMay", "qsPea")] {
+        let groups = if item.1.is_empty() { "{}" } else { mapping([("few", name_list([item.1.clone()]))]) }
+        runes.push(rune_json(item.0, [], [("policy", policy_json([("extend", "[$record]"), ("groups", groups)]))]))
+    }
+    let index = spec_of(runes)
+    let wanted = ["qsMay", "qsMay", "qsPea"]
+    for at in 0..3 {
+        assert class_texts(index, "few", at.to_u32()) == [wanted[at].clone()]
+        let compiled = NO_BITS
+        compiled.add(known_code(index, wanted[at]))
+        assert index.forms.lefts[at].codes == compiled
+    }
+}
+
+test "an unresolvable class names itself in the error" {
+    let index = mini_index()
+    assert index.class_syms(known_sym(index, "half"), index.names.modeled).is_none()
+    let when = when_json([("left", condition_json([("klass", "[\"half\"]")]))])
+    let flawed = spec_of([rune_json("qsPea", [stance_json("half", [], [])], [("policy", policy_json([("extend", "[${record_json([("when", when)])}]")]))])])
+    assert flawed.forms.flaws == ["unknown class or group: 'half'"]
+}
+
+test "the registry answers heights families and boundary tokens" {
+    let index = mini_index()
+    assert index.y_of(index.names.height(known_sym(index, "baseline"))) == 0
+    assert index.y_of(index.names.height(known_sym(index, "x-height"))) == 5
+    assert index.names.height(known_sym(index, "half")) == 0
+    let registry: view ScriptRegistry = index.spec.root.registry
+    let families: Vec<Sym> = []
+    for item in registry.families { families.push(item.0) }
+    assert families.len() == 4
+    assert families.contains(known_sym(index, "qsMay"))
+    let kinds: Vec<str> = []
+    for item in registry.boundary_tokens { kinds.push("${index.resolve(item.0)} ${item.1.codepoint} ${item.1.splits_runs}") }
+    assert kinds == ["space 32 true", "zwnj 8204 false"]
+}
+
+test "an unjoined state is the height plus the suffix" {
+    let index = mini_index()
+    let .Some(state) = index.unjoined_state(known_sym(index, "baseline")) else { assert false }
+    assert index.resolve(state) == "baseline-unjoined"
+    assert index.resolve(state) == "baseline$UNJOINED_SUFFIX"
+    assert index.unjoined_state(known_sym(index, "half")).is_none()
+}
+
+/// The dump names the space and the ZWNJ as boundary tokens, so the vocabulary has those same symbols. Nothing in the dump says `live`, and the vocabulary has it anyway.
+test "the vocabulary is interned against the spec's own pool" {
+    let index = mini_index()
+    let vocab = index.names.vocab
+    assert index.sym_of("space") == .Some(vocab.space)
+    assert index.sym_of("zwnj") == .Some(vocab.zwnj)
+    assert index.sym_of("live") == .Some(vocab.live)
+    assert index.resolve(vocab.none) == "none"
+    assert index.sym_of("qsOoze").is_none()
+}
+
+/// ·Pea has a selectable entry, ·May only an entry unlock beside a row that cannot be selected, and ·It no entry surface at all.
+test "entry bearing reads selectable rows and entry unlocks" {
+    let index = mini_index()
+    assert index.form(known_code(index, "qsPea")).entry_bearing
+    assert index.form(known_code(index, "qsMay")).entry_bearing
+    assert !index.form(known_code(index, "qsIt")).entry_bearing
+    assert index.names.code(known_sym(index, "half")) == 0
+}
+
+test "entry strokes gather only the selectable rows" {
+    let index = mini_index()
+    let offered: Vec<str> = []
+    for held in index.names.strokes {
+        for at in 0..index.names.modeled {
+            if held.1.has(at + LETTER_BASE + 1) { offered.push("${index.rune_text(at + LETTER_BASE + 1)} ${index.resolve(Sym { id: held.0 })}") }
+        }
+    }
+    assert offered == ["qsTea horizontal"]
+}
+
+/// Codes tell apart every symbol a memo key's field can hold: every registered family, every stance name a rune declares, and every height the registry and the surfaces name. Every code reads back as its symbol, and a symbol outside a field's table has none.
+test "each key field mints an injective ordinal that reads back" {
+    let index = mini_index()
+    let stances: Set<u32> = Set.new()
+    let names: Set<Sym> = Set.new()
+    let declared: u64 = 0
+    for at in 0..index.rune_count() {
+        let name = index.spec.root.runes[at].0
+        let code = at.to_u32() + LETTER_BASE + 1
+        assert index.names.code(name) == code
+        assert index.rune_sym(code) == name
+        assert index.letter(name) == .Some(Token { bits: code })
+        for held in index.spec.root.runes[at].1.stances {
+            let ordinal = index.names.stance(held.0)
+            assert ordinal != 0
+            assert index.stance_text(ordinal) == index.resolve(held.0)
+            stances.insert(ordinal)
+            names.insert(held.0)
+            declared += 1
+        }
+    }
+    assert stances.len() == names.len()
+    assert stances.len() < declared
+    for height in ["baseline", "x-height"] {
+        let code = index.names.height(known_sym(index, height))
+        assert code != 0
+        assert index.height_sym(code) == known_sym(index, height)
+    }
+    assert index.names.height(known_sym(index, "baseline")) != index.names.height(known_sym(index, "x-height"))
+    let half = known_sym(index, "half")
+    assert index.letter(half).is_none()
+    let pea_alone = spec_of([rune_json("qsPea", [], [])])
+    let tea_there = known_sym(pea_alone, "qsTea")
+    let .Some(token) = pea_alone.letter(tea_there) else { assert false }
+    assert !pea_alone.is_modeled(token.code())
+    assert pea_alone.rune_sym(token.code()) == tea_there
+    assert pea_alone.names.stance(tea_there) == 0
+    let codes: Set<u32> = Set.new()
+    for item in pea_alone.spec.root.registry.families { codes.insert(pea_alone.names.code(item.0)) }
+    assert codes.len() == 4
+    assert !codes.contains(0)
+    assert index.names.stance(known_sym(index, "qsTea")) == 0
+    assert index.names.stance(half) != 0
+    assert index.names.height(half) == 0
+    assert index.names.height(known_sym(index, "qsTea")) == 0
+}
+
+test "the index hands back the spec it was built over" {
+    let index = mini_index()
+    assert index.spec.root.runes.len() == 4
+    assert index.spec.root.registry.heights.len() == 2
+}
+
+/// Neither letter's first group is the one named, and ·Tea names one that only ·Pea has. The letters are read from the lookup by name and from a compiled condition.
+test "a group is found by its name among all that a rune declares" {
+    let groups = [mapping([("low", name_list(["qsPea"])), ("high", name_list(["qsTea"]))]), mapping([("round", name_list(["qsPea", "qsTea"])), ("high", name_list(["qsPea"]))])]
+    for item in [("high", 0u32, "qsTea"), ("high", 1, "qsPea"), ("low", 1, "qsPea"), ("round", 0, "qsPea qsTea")] {
+        let record = record_json([("when", when_json([("left", condition_json([("klass", "[${json_str(item.0)}]")]))]))])
+        let runes: Vec<(str, str)> = []
+        for at in 0..2u32 { runes.push(rune_json(if at == 0 { "qsPea" } else { "qsTea" }, [], [("policy", policy_json([("extend", if at == item.1 { "[$record]" } else { "[]" }), ("groups", groups[at.to_u64()].clone())]))])) }
+        let index = spec_of(runes)
+        assert std.text.join(class_texts(index, item.0, item.1), " ") == item.2
+        let codes = NO_BITS
+        for name in item.2.split(" ") { codes.add(known_code(index, name)) }
+        assert index.forms.lefts[0].codes == codes
+    }
+}
+
+/// Pairs that name the top height, which no side of the spec is at, forbid nothing where they are forbidden and permit nothing where only they are permitted.
+test "a pairing at a height that no side holds changes no other" {
+    let low = "{\"entry\":\"baseline\",\"exit\":\"baseline\"}"
+    let high = "{\"entry\":\"baseline\",\"exit\":\"top\"}"
+    let stances: Vec<(str, str)> = []
+    for item in [("open", "[]", "null"), ("barred", "[$high,${high.replace("baseline", "none")}]", "null"), ("one", "[]", "[$low]"), ("two", "[]", "[$high,$low]")] {
+        let sides = [("entries", exits_at(["baseline"])), ("exits", exits_at(["baseline", "x-height"])), ("pairings", "{\"never\":${item.1},\"only\":${item.2}}")]
+        stances.push(stance_json(item.0, sides, []))
+    }
+    let index = spec_of([rune_json("qsPea", stances, [])])
+    // Each stance has one set of exits for each code of an entry.
+    let codes = index.forms.allowed.len() / index.forms.stances.len()
+    for pair in [("open", "barred"), ("one", "two")] {
+        let one = place_of_stance(index, "qsPea", pair.0) * codes
+        let two = place_of_stance(index, "qsPea", pair.1) * codes
+        for at in 0..codes { assert index.forms.allowed[one + at] == index.forms.allowed[two + at] }
+    }
+    let shut = place_of_stance(index, "qsPea", "one") * codes
+    let bare = place_of_stance(index, "qsPea", "open") * codes
+    assert index.forms.allowed[shut] != index.forms.allowed[bare]
+}
+
+/// Three conditions of ·Pea's: the first predicate class, the second, and a group that only ·Tea declares.
+test "a compiled condition says which classes and whose groups it read" {
+    let records: Vec<str> = []
+    for class in ["odd", "even", "few"] { records.push(record_json([("when", when_json([("left", condition_json([("klass", "[${json_str(class)}]")]))]))])) }
+    let pea = rune_json("qsPea", [], [("policy", policy_json([("extend", list_of(records))]))])
+    let tea = rune_json("qsTea", [], [("policy", policy_json([("groups", mapping([("few", name_list(["qsPea"]))]))]))])
+    let index = index_of_dump(dump_json([pea, tea], true, []).replace("\"predicate_classes\":{}", "\"predicate_classes\":{\"odd\":[\"qsPea\"],\"even\":[\"qsTea\"]}"))
+    for at in 0..3u32 {
+        let wanted = NO_READS
+        if at < 2 { wanted.classes.add(at) } else { wanted.runes.add(known_code(index, "qsTea")) }
+        assert index.forms.lefts[at.to_u64()].reads == wanted
+    }
+}
+
+/// ·Pea's extends each hold a right condition: a stroke, a family, everything but a stroke, and everything but a family.
+test "a right condition is marked where it reads the letter's strokes" {
+    let stroke = condition_json([("stroke", "\"rising\"")])
+    let family = family_json(["qsPea"])
+    let records: Vec<str> = []
+    for condition in [stroke.clone(), family.clone(), condition_json([("except_", list_of([stroke.clone()]))]), condition_json([("except_", list_of([family.clone()]))])] { records.push(record_json([("when", when_json([("right", condition.clone())]))])) }
+    let index = spec_of([rune_json("qsPea", [], [("policy", policy_json([("extend", list_of(records))]))])])
+    for at in 0..4u32 {
+        let when = index.forms.records[(index.form(known_code(index, "qsPea")).extend + at).to_u64()].when
+        let id = index.forms.whens[(when - 1).to_u64()].right
+        assert index.forms.rights[(id - 1).to_u64()].stroked == (at == 0 || at == 2)
+    }
+}
+
+/// ·Tea is entered only under `ss03`. Its form without the set has no entry left, and is locked after a ZWNJ all the same, as ·Tea is in the spec for one configuration.
+test "a copy bears an entry where the letter it stands for does" {
+    let index = spec_of([sole_letter("qsTea", [], ["baseline"], [set_unlock("ss03", "\"baseline\"", "null")], []), sole_letter("qsMay", [], ["baseline"], [set_unlock("ss03", "null", "\"x-height\"")], [])]).every_set()?
+    for item in [("qsTea", true), ("qsTea@ss03", true), ("qsMay", false), ("qsMay@ss03", false)] { assert index.form(known_code(index, item.0)).entry_bearing == item.1 }
+}
+
+/// ·Pea's extends name `nope`, which nothing defines, or a group that ·Pea declares, on either side, in an exception and in a later slot.
+test "a record that names an unknown class anywhere is marked" {
+    for class in ["nope", "few"] {
+        let inner = condition_json([("klass", name_list([class.clone()]))])
+        let shapes = [("left", inner.clone()), ("right", inner.clone()), ("left", condition_json([("except_", list_of([inner.clone()]))])), ("right", condition_json([("family", name_list(["qsPea"])), ("then", condition_json([("family", name_list(["qsPea"])), ("then", inner.clone())]))]))]
+        let records: Vec<str> = []
+        for shape in shapes { records.push(record_json([("when", when_json([(shape.0.clone(), shape.1.clone())]))])) }
+        let index = spec_of([rune_json("qsPea", [], [("policy", policy_json([("extend", list_of(records)), ("groups", mapping([("few", name_list(["qsPea"]))]))]))])])
+        let from = index.form(known_code(index, "qsPea")).extend
+        for at in 0..4u32 { assert index.forms.records[(from + at).to_u64()].unclassed == (class == "nope") }
+    }
+}

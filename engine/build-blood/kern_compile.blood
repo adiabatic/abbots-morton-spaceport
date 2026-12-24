@@ -1,0 +1,504 @@
+// The kern recompile: a font this program wrote, with its rune kern lookups replaced by those a new rune kern text compiles to, and every other table as its bytes stand. It serves an edit that moves only runes' `kern:` blocks, such as one the review app's kerning view shows before a build makes it. The command `compile` runs it for a request whose format is `KERN_REQUEST_FORMAT`.
+//
+// A whole compile writes the rune kern text last in the feature file, after the Latin features, the substitution text and the `curs` feature. Its lookups are thus the GPOS lookups after the last one that the `curs` feature names, the `kern` feature names them after its Latin lookups, and nothing before them names them. The recompile holds the font's GPOS to that shape and refuses any other. It compiles the new text alone against the font's own glyph order, and refuses a text with a statement that the splice would lose (`fea_kern_alone`). Then it puts the new lookups in the place of the old ones, with the lookup indices in them moved past the kept lookups, and names them in each `kern` feature. `head` takes the checksum adjustment the new bytes call for, and `OS/2` a new `usMaxContext` where the longest context changes. A font it writes is thus the font a whole compile of the same inputs writes.
+//
+// Regular and Bold carry one layout, so the GPOS is compiled once and goes into both, which must hold the same glyph order and the same GPOS. Nothing here checks that the kept tables are current: the caller decides that an edit moved only kern blocks.
+//
+// The request's `kern` is null for no kerned pair, the path of the kern text, or the resolution of the kern records that the text is written from: `classes`, the document `kern-classes.json` holds, and `anchors`, the entry and the exit in pixels of each settled cell's glyph that has one.
+namespace ams_build
+
+/// The value of a kern request's `format`.
+pub const KERN_REQUEST_FORMAT: str = "ams-compile-kern-request/1"
+
+/// Where `usMaxContext` lies in `OS/2`.
+priv const KERN_CONTEXT_AT: u64 = 94
+
+/// Where a kern request's new rune kern text comes from.
+pub enum KernSource {
+    /// No kerned pair.
+    None,
+    /// The text's path.
+    Text(str),
+    /// The sides and the values the text is written from, and the anchors of the glyphs that have one.
+    Resolution(KernSides, Map<str, KernEnds>),
+}
+
+/// A font to recompile: its style, the path it is read at and the path it is written at.
+@derive(Eq)
+pub struct KernFont { pub style: str, pub source: str, pub output: str }
+
+/// A kern request: its fonts, Regular first, and the kern.
+pub struct KernRequest { pub fonts: Vec<KernFont>, pub kern: KernSource }
+
+/// What a recompile makes: each font's bytes, in the order given, and its count of glyphs, the feature compiler's warnings, each one line, and the nanoseconds of the feature compiler and of the splice.
+pub struct Recompiled { pub fonts: Vec<Written>, pub glyphs: Vec<u64>, pub warnings: Vec<str>, pub features: u64, pub splice: u64 }
+
+/// The document of a kern request, or none when the text is another request's. A text that is no JSON is another's, which refuses it.
+pub fn kern_request_document(text: str) -> Option<ams_kernel.Json> fails { BuildError } {
+    // A string can spell the format with escapes, so a text that lacks the format is another's only when it holds no escape.
+    if !text.contains(KERN_REQUEST_FORMAT) && !text.contains("\\") { return .None }
+    let read: Option<ams_kernel.Json> = try ams_kernel.parse_json(text)
+    let .Some(doc) = read else { return .None }
+    if doc.kind(doc.root) != .Object { return .None }
+    let .Some(format) = doc.field(doc.root, "format") else { return .None }
+    if !ams_sweep.is_the_text(doc, format, KERN_REQUEST_FORMAT) { return .None }
+    .Some(parse_request_json(text, KERN_REQUEST_FORMAT)?)
+}
+
+/// Reads the request a document holds.
+pub fn parse_kern_request(doc: ams_kernel.Json) -> KernRequest fails { BuildError } {
+    let top = doc.root
+    check_fields(doc, top, "the request", ["format", "fonts", "kern"])?
+    let named = request_field(doc, top, "fonts")
+    check_fields(doc, named, "fonts", ["regular", "bold"])?
+    let fonts: Vec<KernFont> = []
+    for (key, style) in [("regular", "Regular"), ("bold", "Bold")] {
+        let pair = request_field(doc, named, key)
+        if key == "bold" && doc.kind(pair) == .Null { continue }
+        check_fields(doc, pair, "fonts.$key", ["source", "output"])?
+        let source = request_text(doc, request_field(doc, pair, "source"), "fonts.$key.source")?
+        let output = request_text(doc, request_field(doc, pair, "output"), "fonts.$key.output")?
+        fonts.push(KernFont { style: style.clone(), source, output })
+    }
+    if fonts.len() == 2 && fonts[0].output == fonts[1].output { fail build_failure("fonts.regular.output and fonts.bold.output name one path") }
+    let kern = request_field(doc, top, "kern")
+    let source: KernSource = match doc.kind(kern) {
+        .Null => .None,
+        .String => .Text(doc.text(kern).to_owned()),
+        .Object => kern_resolution(doc, kern)?,
+        _ => fail build_failure("kern is ${ams_sweep.shape_of(doc, kern)}, not null, a path or a resolution"),
+    }
+    KernRequest { fonts, kern: source }
+}
+
+/// The index of a face's side of a name, a new one the first time the face names it.
+priv fn kern_side(mut sides: KernSides, mut held: Map<str, u32>, leads: bool, name: str) -> u32 {
+    if (try held.get(name)) is .Ok(index) { return index }
+    let index = sides.names.len().to_u32()
+    sides.names.push(name.clone())
+    sides.leading_face.push(leads)
+    let _ = held.insert(name.clone(), index)
+    index
+}
+
+/// Reads a request's resolution. A side is named by its text on each face, so the leading and the following sides of one name are two.
+priv fn kern_resolution(doc: ams_kernel.Json, node: u32) -> KernSource fails { BuildError } {
+    check_fields(doc, node, "kern", ["classes", "anchors"])?
+    let classes = request_field(doc, node, "classes")
+    check_fields(doc, classes, "kern.classes", ["format", "leading", "following", "values"])?
+    let format = request_field(doc, classes, "format")
+    if !ams_sweep.is_the_text(doc, format, CLASSES_FORMAT) {
+        fail build_failure("kern.classes is not an $CLASSES_FORMAT document: its format is ${ams_sweep.json_value_text_of_build(doc, format)}")
+    }
+    let sides = no_kern_sides()
+    let leading: Map<str, u32> = Map.new()
+    let following: Map<str, u32> = Map.new()
+    let lead_names = request_field(doc, classes, "leading")
+    check_mapping(doc, lead_names, "kern.classes.leading")?
+    for at in 0..doc.len(lead_names) {
+        let glyph = doc.key(lead_names, at).to_owned()
+        let name = request_text(doc, doc.value(lead_names, at), "kern.classes.leading.$glyph")?
+        let side = kern_side(mut sides, mut leading, true, name)
+        sides.leading.push((move glyph, side))
+    }
+    let follow_names = request_field(doc, classes, "following")
+    check_mapping(doc, follow_names, "kern.classes.following")?
+    for at in 0..doc.len(follow_names) {
+        let glyph = doc.key(follow_names, at).to_owned()
+        let name = request_text(doc, doc.value(follow_names, at), "kern.classes.following.$glyph")?
+        let side = kern_side(mut sides, mut following, false, name)
+        sides.following.push((move glyph, side))
+    }
+    let values = request_field(doc, classes, "values")
+    check_items(doc, values, "kern.classes.values")?
+    for at in 0..doc.len(values) {
+        let item = doc.item(values, at)
+        let what = "kern.classes.values[$at]"
+        check_items(doc, item, what)?
+        if doc.len(item) != 3 { fail build_failure("$what is not a leading side, a following side and a value") }
+        let lead = kern_side(mut sides, mut leading, true, request_text(doc, doc.item(item, 0), what)?)
+        let follow = kern_side(mut sides, mut following, false, request_text(doc, doc.item(item, 1), what)?)
+        sides.pairs.push((lead, follow, request_integer(doc, doc.item(item, 2), what)?))
+    }
+    let ends: Map<str, KernEnds> = Map.new()
+    let anchors = request_field(doc, node, "anchors")
+    check_mapping(doc, anchors, "kern.anchors")?
+    for at in 0..doc.len(anchors) {
+        let glyph = doc.key(anchors, at).to_owned()
+        let what = "kern.anchors.$glyph"
+        let pair = doc.value(anchors, at)
+        check_items(doc, pair, what)?
+        if doc.len(pair) != 2 { fail build_failure("$what is not an entry and an exit") }
+        let entry = kern_anchor(doc, doc.item(pair, 0), "$what[0]")?
+        let exit = kern_anchor(doc, doc.item(pair, 1), "$what[1]")?
+        let _ = ends.insert(move glyph, KernEnds { entry, exit })
+    }
+    .Resolution(sides, ends)
+}
+
+/// An anchor, `[x, y]` in pixels or null.
+priv fn kern_anchor(doc: ams_kernel.Json, node: u32, what: str) -> Option<(i64, i64)> fails { BuildError } {
+    if doc.kind(node) == .Null { return .None }
+    check_items(doc, node, what)?
+    if doc.len(node) != 2 { fail build_failure("$what holds ${doc.len(node)} items, not an x and a y") }
+    let x = request_integer(doc, doc.item(node, 0), "$what[0]")?
+    .Some((x, request_integer(doc, doc.item(node, 1), "$what[1]")?))
+}
+
+/// The rune kern text a build writes for a resolution. A resolution whose lookup could move a join is refused with the plan's message.
+pub fn resolved_kern_text(sides: KernSides, ends: Map<str, KernEnds>) -> str fails { BuildError } { emit_kern(kern_plan(sides, ends)?) }
+
+/// The bytes of a table that a font holds.
+priv fn kern_bytes(font: ams_sweep.FontFile, span: ams_sweep.TableSpan) -> [u8] from { font } { font.data.view_of()[span.start..span.end] }
+
+/// Whether two fonts hold the same bytes for a table, or both lack it.
+priv fn kern_same_table(a: ams_sweep.FontFile, b: ams_sweep.FontFile, tag: str) -> bool {
+    let first = a.find_table(tag)
+    let second = b.find_table(tag)
+    if first is .Some(x) && second is .Some(y) { return kern_bytes(a, x) == kern_bytes(b, y) }
+    first.is_none() && second.is_none()
+}
+
+/// The lookup indices that a rule's or a subtable's records name.
+priv fn kern_record_lookups(table: OtTable, records: OtRun, mut found: Vec<u64>) {
+    let words = table.pool.words_of(records)
+    for at in 0..words.len() / 2 { found.push(words[2 * at + 1].to_u64()) }
+}
+
+/// The lookup indices that a lookup's contextual rules name.
+priv fn kern_named_lookups(table: OtTable, index: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for subtable in table.subtables_of(index) {
+        let sets = match subtable {
+            .ContextGlyphs { sets, .. } => sets,
+            .ContextClasses { sets, .. } => sets,
+            .ChainGlyphs { sets, .. } => sets,
+            .ChainClasses { sets, .. } => sets,
+            .ContextCoverages { records, .. } => {
+                kern_record_lookups(table, records, mut found)
+                OtRun.empty()
+            },
+            .ChainCoverages { records, .. } => {
+                kern_record_lookups(table, records, mut found)
+                OtRun.empty()
+            },
+            _ => OtRun.empty(),
+        }
+        for set in sets.start()..sets.end() {
+            let rules = table.runs[set]
+            if rules.is_none() { continue }
+            for rule in rules.start()..rules.end() { kern_record_lookups(table, table.rules[rule].records_run(), mut found) }
+        }
+    }
+    found
+}
+
+/// The lookup indices of a feature.
+priv fn kern_feature_lookups(table: OtTable, feature: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for word in table.pool.words_of(table.features[feature].lookups) { out.push(word.to_u64()) }
+    out
+}
+
+/// The index of the first rune kern lookup, the one after the last that the `curs` feature names. A GPOS of another shape than a whole compile's is refused.
+priv fn kern_cut(gpos: OtTable) -> u64 fails { BuildError } {
+    let kern = ot_tag("kern")
+    let cut: u64 = 0
+    for feature in 0..gpos.features.len() {
+        if gpos.features[feature].tag != ot_tag("curs") { continue }
+        for index in kern_feature_lookups(gpos, feature) { cut = std.num.max(cut, index + 1) }
+    }
+    if cut == 0 { fail build_failure("the source font's GPOS has no `curs` feature, after whose lookups the rune kern lookups sit") }
+    if cut > gpos.lookups.len() { fail build_failure("the source font's `curs` feature names a lookup past its lookup list") }
+    for index in 0..cut {
+        for named in kern_named_lookups(gpos, index) {
+            if named >= cut { fail build_failure("the source font's GPOS lookup $index names a lookup after the `curs` lookups, where only the rune kern lookups sit") }
+        }
+    }
+    let kerned = false
+    let queue: Vec<u64> = []
+    for feature in 0..gpos.features.len() {
+        let tag = gpos.features[feature].tag
+        if tag == kern { kerned = true }
+        for index in kern_feature_lookups(gpos, feature) {
+            if index < cut { continue }
+            if tag != kern { fail build_failure("the source font's `${ot_tag_text(tag)}` feature names a lookup after the `curs` lookups, where only the rune kern lookups sit") }
+            queue.push(index)
+        }
+    }
+    if !kerned { fail build_failure("the source font's GPOS has no `kern` feature for the rune kern lookups to join") }
+    let reached: Vec<bool> = Vec.with_capacity(gpos.lookups.len())
+    for _ in 0..gpos.lookups.len() { reached.push(false) }
+    while !queue.is_empty() {
+        let index = queue[queue.len() - 1]
+        queue.truncate(queue.len() - 1)
+        if index >= reached.len() || reached[index] { continue }
+        reached[index] = true
+        for named in kern_named_lookups(gpos, index) { if named >= cut { queue.push(named) } }
+    }
+    for index in cut..reached.len() {
+        if !reached[index] { fail build_failure("the source font's GPOS lookup $index sits after the `curs` lookups, where only the rune kern lookups sit, and neither the `kern` feature nor a kern lookup names it") }
+    }
+    cut
+}
+
+/// The longest context that the tables read outside the old kern lookups: the font's `usMaxContext` when those read less, and otherwise the longest of the kept GPOS lookups and of the GSUB, which is read only then.
+priv fn kern_kept_context(font: ams_sweep.FontFile, gpos: OtTable, cut: u64, held: u64) -> u64 fails { BuildError } {
+    let old: u64 = 0
+    for index in cut..gpos.lookups.len() { old = std.num.max(old, layout_lookup_context(gpos, index)) }
+    if old < held { return held }
+    let longest: u64 = 0
+    for index in 0..cut { longest = std.num.max(longest, layout_lookup_context(gpos, index)) }
+    if font.find_table("GSUB") is .Some(span) {
+        // A table too short for its header counts as none.
+        if span.end - span.start < 10 { return longest }
+        let gsub = ot_read_table(kern_bytes(font, span), false) catch { BuildError { message } => fail build_failure("the source font's GSUB does not read: $message") }
+        longest = std.num.max(longest, layout_table_context(gsub))
+    }
+    longest
+}
+
+/// What moves when one table's parts are appended to another's: where the first table's words, coverages and class definitions begin in the second, and the count of lookups in front of the first table's.
+@derive(Copy)
+priv struct KernShift { words: u32, coverages: u32, classes: u32, lookups: u64 }
+
+priv fn KernShift.run(by: KernShift, run: OtRun) -> OtRun { OtRun { at: run.at + by.words, len: run.len } }
+
+priv fn KernShift.coverage_run(by: KernShift, run: OtRun) -> OtRun { OtRun { at: run.at + by.coverages, len: run.len } }
+
+/// Records of a contextual rule, with each lookup index moved.
+priv fn KernShift.records(by: KernShift, words: [u16]) -> Vec<u16> {
+    let out = words.to_vec()
+    for at in 0..out.len() / 2 { out[2 * at + 1] = ((out[2 * at + 1].to_u64() + by.lookups) & 0xFFFF).to_u16() }
+    out
+}
+
+/// Appends rule sets, with their lookup indices moved, and answers their run.
+priv fn KernShift.rule_sets(by: KernShift, mut into: OtTable, from: OtTable, sets: OtRun) -> OtRun {
+    let runs: Vec<OtRun> = []
+    for set in sets.start()..sets.end() {
+        let rules = from.runs[set]
+        if rules.is_none() {
+            runs.push(OtRun.none())
+            continue
+        }
+        let first = into.rules.len()
+        for at in rules.start()..rules.end() {
+            let rule = from.rules[at]
+            let _ = into.add_rule(from.pool.words_of(rule.backtrack_run()), from.pool.words_of(rule.input_run()), from.pool.words_of(rule.lookahead_run()), by.records(from.pool.words_of(rule.records_run())))
+        }
+        runs.push(OtRun.new(first, into.rules.len() - first))
+    }
+    into.push_runs(runs)
+}
+
+/// Appends the values of a subtable, which hold no device, and answers where they start.
+priv fn kern_values(mut into: OtTable, from: OtTable, at: u32, count: u64) -> u32 {
+    let start = ot_index(into.values.len())
+    for i in 0..count { into.values.push(from.values[at.to_u64() + i]) }
+    start
+}
+
+/// Appends the pair sets of a subtable whose pairs have `fields` values each, and answers their run.
+priv fn kern_pair_sets(mut into: OtTable, from: OtTable, sets: OtRun, fields: u64) -> OtRun {
+    let runs: Vec<OtRun> = []
+    for set in sets.start()..sets.end() {
+        let pairs = from.runs[set]
+        let start = into.pairs.len()
+        for at in pairs.start()..pairs.end() {
+            let pair = from.pairs[at]
+            let values = kern_values(mut into, from, pair.values, fields)
+            into.pairs.push(OtPair { second: pair.second, values })
+        }
+        runs.push(OtRun.new(start, into.pairs.len() - start))
+    }
+    into.push_runs(runs)
+}
+
+/// Appends the lookups of a kern text's own GPOS to a table, with the lookup indices in them moved past the lookups before them. A lookup kind that a kern text cannot hold is refused.
+priv fn kern_append(mut into: OtTable, from: OtTable) fails { BuildError } {
+    let by = KernShift { words: ot_index(into.pool.words.len()), coverages: ot_index(into.pool.coverages.len()), classes: ot_index(into.pool.class_defs.len()), lookups: into.lookups.len() }
+    ot_append(mut into.pool.words, from.pool.words)
+    for coverage in from.pool.coverages { into.pool.coverages.push(OtCoverage { ranges: coverage.ranges, words: by.run(coverage.words) }) }
+    for classes in from.pool.class_defs { into.pool.class_defs.push(OtClassDef { ranges: classes.ranges, start: classes.start, words: by.run(classes.words) }) }
+    for index in 0..from.lookups.len() {
+        let lookup = from.lookups[index]
+        if lookup.extension { fail kern_unspliced() }
+        let first = into.subtables.len()
+        for subtable in from.subtables_of(index) {
+            let moved: OtSubtable = match subtable {
+                .SingleValue { coverage, format, value } => {
+                    let value = kern_values(mut into, from, value, ot_value_fields(format))
+                    .SingleValue { coverage: coverage + by.coverages, format, value }
+                },
+                .SingleValues { coverage, format, count, values } => {
+                    let values = kern_values(mut into, from, values, count.to_u64() * ot_value_fields(format))
+                    .SingleValues { coverage: coverage + by.coverages, format, count, values }
+                },
+                .PairGlyphs { coverage, first_format, second_format, sets } => {
+                    let sets = kern_pair_sets(mut into, from, sets, ot_value_fields(first_format) + ot_value_fields(second_format))
+                    .PairGlyphs { coverage: coverage + by.coverages, first_format, second_format, sets }
+                },
+                .PairClasses { coverage, first_format, second_format, first_classes, second_classes, rows, columns, values } => {
+                    let count = rows.to_u64() * columns.to_u64() * (ot_value_fields(first_format) + ot_value_fields(second_format))
+                    let values = kern_values(mut into, from, values, count)
+                    .PairClasses { coverage: coverage + by.coverages, first_format, second_format, first_classes: first_classes + by.classes, second_classes: second_classes + by.classes, rows, columns, values }
+                },
+                .ChainGlyphs { coverage, sets } => {
+                    let sets = by.rule_sets(mut into, from, sets)
+                    .ChainGlyphs { coverage: coverage + by.coverages, sets }
+                },
+                .ChainClasses { coverage, backtrack_classes, input_classes, lookahead_classes, sets } => {
+                    let sets = by.rule_sets(mut into, from, sets)
+                    .ChainClasses { coverage: coverage + by.coverages, backtrack_classes: backtrack_classes + by.classes, input_classes: input_classes + by.classes, lookahead_classes: lookahead_classes + by.classes, sets }
+                },
+                .ChainCoverages { backtrack, input, lookahead, records } => {
+                    let records = into.pool.add_words(by.records(from.pool.words_of(records)))
+                    .ChainCoverages { backtrack: by.coverage_run(backtrack), input: by.coverage_run(input), lookahead: by.coverage_run(lookahead), records }
+                },
+                _ => fail kern_unspliced(),
+            }
+            into.subtables.push(moved)
+        }
+        into.lookups.push(OtLookup { kind: lookup.kind, extension: lookup.extension, flag: lookup.flag, mark_filtering_set: lookup.mark_filtering_set, subtables: OtRun.new(first, into.subtables.len() - first) })
+    }
+}
+
+priv fn kern_unspliced() -> BuildError { build_failure("the kern text compiles to a lookup other than a single, pair or chained positioning, which a kern recompile does not splice") }
+
+/// The lookups that the `kern` feature of a kern text's own GPOS names, each once. A text that registers another feature is refused, as is one whose lookups name a mark set or class.
+priv fn kern_roots(made: OtTable) -> Vec<u64> fails { BuildError } {
+    let roots: Vec<u64> = []
+    for feature in 0..made.features.len() {
+        let tag = made.features[feature].tag
+        if tag != ot_tag("kern") { fail build_failure("the kern text registers the feature `${ot_tag_text(tag)}`, and a kern recompile splices the `kern` feature alone") }
+        for index in kern_feature_lookups(made, feature) { if !roots.contains(index) { roots.push(index) } }
+    }
+    for lookup in made.lookups {
+        if lookup.flag & 0xFF10 != 0 { fail build_failure("the kern text compiles to a lookup that uses a mark filtering set or a mark attachment class, which name GDEF's as the whole feature text numbers them") }
+    }
+    roots
+}
+
+/// Recompiles the rune kern lookups of `sources`, the bytes of Regular and then of Bold if there is one, from a rune kern text.
+pub fn recompile_kern(move sources: Vec<Vec<u8>>, kern: str) -> Recompiled needs { std.sys.Clock } fails { BuildError } {
+    let fonts: Vec<ams_sweep.FontFile> = []
+    for data in move sources { fonts.push(ams_sweep.FontFile.open(move data) catch { ams_sweep.FontFault { message } => fail build_failure("a source font does not read: $message") }) }
+    if fonts.is_empty() { fail build_failure("a kern recompile takes a font") }
+    let names = font_glyph_names(fonts[0])?
+    for at in 1..fonts.len() {
+        if font_glyph_names(fonts[at])? != names || !kern_same_table(fonts[at], fonts[0], "GPOS") {
+            fail build_failure("source font $at does not hold the first's glyph order and GPOS, and a kern recompile splices one GPOS into every font")
+        }
+    }
+
+    let start = std.sys.Clock.now()
+    let warnings: Vec<str> = []
+    let compiled: Option<OtTable> = .None
+    if !layout_trim(kern).is_empty() {
+        let FeaTables { gpos, .. } = layout_front_end(names, kern, true, mut warnings)?
+        compiled = gpos
+    }
+    let splicing = std.sys.Clock.now()
+    let KernSplice { gpos, held, max_context } = kern_spliced(fonts[0], compiled)?
+    let splice = std.sys.Clock.now() - splicing
+
+    let more: [FontTable; 1] = [FontTable { tag: "GPOS", data: std.bytes.Bytes.into_vec(move gpos) }]
+    let out: Vec<Written> = []
+    let glyphs: Vec<u64> = []
+    for font in fonts {
+        out.push(font_file(kern_kept_tables(font, held, max_context)?, more))
+        glyphs.push(kern_glyph_count(font))
+    }
+    Recompiled { fonts: out, glyphs, warnings, features: splicing - start, splice }
+}
+
+/// The bytes of the new GPOS, the `usMaxContext` a font holds and the one it takes.
+priv struct KernSplice { gpos: std.bytes.Bytes, held: u64, max_context: u64 }
+
+/// Replaces the rune kern lookups of a font's GPOS by those of `compiled`.
+priv fn kern_spliced(font: ams_sweep.FontFile, compiled: Option<OtTable>) -> KernSplice fails { BuildError } {
+    let .Some(span) = font.find_table("GPOS") else { fail build_failure("the source font has no GPOS, whose rune kern lookups a kern recompile replaces") }
+    let gpos = ot_read_table(kern_bytes(font, span), true) catch { BuildError { message } => fail build_failure("the source font's GPOS does not read: $message") }
+    let cut = kern_cut(gpos)?
+    let .Some(place) = font.find_table("OS/2") else { fail build_failure("the source font's OS/2 does not read: the OS/2 table is missing") }
+    let os2 = kern_bytes(font, place)
+    if os2.len() < 78 { fail build_failure("the source font's OS/2 does not read: An offset was out of bounds") }
+    if ams_sweep.be16(os2, 0) < 2 || os2.len() < KERN_CONTEXT_AT + 2 { fail build_failure("the source font's OS/2 has no usMaxContext") }
+    let held = ams_sweep.be16(os2, KERN_CONTEXT_AT)
+    let longest = kern_kept_context(font, gpos, cut, held)?
+
+    let roots: Vec<u64> = []
+    gpos.lookups.truncate(cut)
+    if compiled is .Some(made) {
+        roots = kern_roots(made)?
+        kern_append(mut gpos, made)?
+        longest = std.num.max(longest, layout_table_context(made))
+    }
+    if longest > 0xFFFF { fail build_failure("a lookup reads a context of $longest glyphs") }
+    for feature in 0..gpos.features.len() {
+        if gpos.features[feature].tag != ot_tag("kern") { continue }
+        let indices: Vec<u16> = []
+        for index in kern_feature_lookups(gpos, feature) { if index < cut { indices.push(index.to_u16()) } }
+        for root in roots { indices.push(((root + cut) & 0xFFFF).to_u16()) }
+        if indices.is_empty() { fail build_failure("the recompile would leave the `kern` feature with no lookup, which a whole compile leaves out") }
+        gpos.features[feature].lookups = gpos.pool.add_words(indices)
+    }
+    KernSplice { gpos: layout_written("GPOS", gpos)?.bytes, held, max_context: longest }
+}
+
+/// Every table of a font but its GPOS, with `usMaxContext` set where it changes. A tag that the font's directory lists twice is one table, the first record's.
+priv fn kern_kept_tables(font: ams_sweep.FontFile, held: u64, max_context: u64) -> Vec<FontTable> fails { BuildError } {
+    let out: Vec<FontTable> = Vec.with_capacity(font.records)
+    let kept: Set<u64> = Set.new()
+    for at in 0..font.records {
+        let number = ams_sweep.be32(font.data, 12 + 16 * at)
+        let tag = ot_tag_text(number.to_u32())
+        if tag == "GPOS" || !kept.insert(number) { continue }
+        let .Some(span) = font.find_table(tag) else { fail build_failure("the source font's $tag does not read") }
+        let data = kern_bytes(font, span).to_vec()
+        if tag == "OS/2" && max_context != held {
+            data[KERN_CONTEXT_AT] = (max_context >> 8).to_u8()
+            data[KERN_CONTEXT_AT + 1] = (max_context & 0xFF).to_u8()
+        }
+        out.push(FontTable { tag, data })
+    }
+    out
+}
+
+/// The count of glyphs a font's `maxp` says, or 0 when the font has none.
+priv fn kern_glyph_count(font: ams_sweep.FontFile) -> u64 {
+    if font.find_table("maxp") is .Some(span) { if span.end - span.start >= 6 { return ams_sweep.be16(font.data, span.start + 4) } }
+    0
+}
+
+/// Runs a kern request: recompiles its fonts, and writes them as a compile writes its own. `start` is when the run began.
+pub fn run_kern_request(doc: ams_kernel.Json, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let request = parse_kern_request(doc)?
+    let sources: Vec<Vec<u8>> = []
+    for font in request.fonts {
+        check_path(font.source)?
+        sources.push(std.sys.Fs.read(font.source) catch { std.sys.IoError { kind, .. } => fail build_failure("${font.source}: ${ams_kernel.io_text(kind)}") })
+    }
+    let kern: str = match request.kern {
+        .None => "",
+        .Text(path) => font_data_text(path)?,
+        .Resolution(sides, ends) => resolved_kern_text(sides, ends)?,
+    }
+    timings.record("compile_kern_read", start)
+    let Recompiled { fonts, glyphs, warnings, features, splice } = recompile_kern(move sources, kern)?
+    timings.push("compile_kern_features", features, "")
+    timings.push("compile_kern_splice", splice, "")
+    let writing = std.sys.Clock.now()
+    let made = Compiled { files: [], fonts: [], warnings }
+    let at: u64 = 0
+    for Written { bytes, tables } in move fonts {
+        made.fonts.push(FontEntry { style: request.fonts[at].style.clone(), path: request.fonts[at].output.clone(), glyphs: glyphs[at], bytes: bytes.len(), tables })
+        made.files.push(OutputFile { path: request.fonts[at].output.clone(), bytes })
+        at += 1
+    }
+    write_files(made.files)?
+    timings.record("compile_kern_write", writing)
+    timings.record("compile_total", start)
+    made
+}

@@ -1,0 +1,8 @@
+// Which glyph a set's glyph is a copy of.
+namespace ams_sweep
+
+test "a set's glyph is a copy of the one whose name lacks the set" {
+    assert copy_source("qsTea.ss10", "ss10") == .Some("qsTea") && copy_source("qsTea.half.ss10", "ss10") == .Some("qsTea.half")
+    assert copy_source("qsTea.half", "ss10").is_none() && copy_source("qsTea.half.ss03", "ss10").is_none()
+    assert copy_source("qsTeass10", "ss10").is_none() && copy_source("ss10", "ss10").is_none()
+}

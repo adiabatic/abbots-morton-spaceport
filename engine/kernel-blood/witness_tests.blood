@@ -4,9 +4,9 @@ namespace ams_kernel
 /// A rule over an input and at most its first right slot, with an outcome no cell has: the check reads only which rule fires.
 priv fn rule_before(mut labels: LabelPool, input: str, right: str) -> Rule {
     let slots: Vec<RuleSlot> = [NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT, NO_SLOT]
-    if !right.is_empty() { slots[1] = RuleSlot { constrained: true, members: [labels.intern(right)] } }
-    let written = labels.intern(input)
-    Rule { input: written, slots, outcome: labels.intern("$input.fired"), provenance: [], joint: false }
+    if !right.is_empty() { slots[1] = RuleSlot { constrained: true, members: [labels.intern_rule(right)] } }
+    let written = labels.intern_rule(input)
+    Rule { input: written, slots, outcome: labels.intern_rule("$input.fired"), provenance: [], joint: false }
 }
 
 /// The check of a table under `default` or, for a receiver of one, `ss03`, which unlocks an entry of ·May.

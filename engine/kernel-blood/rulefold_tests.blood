@@ -28,7 +28,7 @@ priv fn rules_of_rows(index: Index, rows: Vec<HandRow>) -> FoldedRules fails { S
 
 /// The first rule of a window's input that admits its labels.
 priv fn plain_match(table: RuleTable, key: Key) -> Option<u64> {
-    for at in 0..table.rules.len() { if table.rules[at].input == key.input && table.rules[at].admits(key.list()) { return .Some(at) } }
+    for at in 0..table.rules.len() { if table.rules[at].input == rule_label(key.input) && table.rules[at].admits(key.rule_list()) { return .Some(at) } }
     .None
 }
 
@@ -36,20 +36,20 @@ priv fn plain_match(table: RuleTable, key: Key) -> Option<u64> {
 priv fn check_answers(g: Grain, table: RuleTable) {
     for row in 0..g.len().to_u32() {
         let key = g.key(row)
-        let outcome = if plain_match(table, key) is .Some(at) { table.rules[at].outcome } else { key.input }
+        let outcome = if plain_match(table, key) is .Some(at) { row_label(table.rules[at].outcome) } else { key.input }
         if outcome != g.outcome(row) { dbg("${row_line(g, row)}, and the rules say ${table.labels.text(outcome)}") }
         assert outcome == g.outcome(row)
     }
 }
 
 /// A rule's class at a slot as one text, or `-` where it has none.
-priv fn class_text(table: RuleTable, slot: RuleSlot) -> str { if slot.constrained { std.text.join(table.labels.spelled(slot.members), " ") } else { "-" } }
+priv fn class_text(table: RuleTable, slot: RuleSlot) -> str { if slot.constrained { std.text.join(table.labels.rule_spelled(slot.members), " ") } else { "-" } }
 
 /// A rule as one line: its five classes and its outcome.
 priv fn rule_line(table: RuleTable, rule: Rule) -> str {
     let parts: Vec<str> = []
     for slot in rule.slots { parts.push(class_text(table, slot)) }
-    "${std.text.join(parts, " | ")} > ${table.labels.text(rule.outcome)}"
+    "${std.text.join(parts, " | ")} > ${table.labels.rule_text(rule.outcome)}"
 }
 
 /// The lines of the rules with a backtrack, or of those without one.
@@ -175,7 +175,7 @@ test "boundaries that settle apart in a slot have a rule for each run of them, a
             let got: Vec<str> = []
             for rule in table.rules {
                 let named = class_text(table, rule.slots[depth + 1])
-                if rule.slots[0].constrained && named != "d" { got.push("$named > ${table.labels.text(rule.outcome)}") }
+                if rule.slots[0].constrained && named != "d" { got.push("$named > ${table.labels.rule_text(rule.outcome)}") }
             }
             let wanted: Vec<str> = []
             for item in case.1 { wanted.push("${if item.0 == 0 { "-" } else { std.text.join(BOUNDARY_LOOKAHEAD[0..item.0].to_vec(), " ") }} > ${item.1}") }
@@ -303,9 +303,9 @@ test "a letter that stays itself before a boundary has a rule only under a fallb
         let guarded = rules_of_rows(mini_index(), identity_boundary_rows(depth, "qsPea.f"))?
         let open = rules_of_rows(mini_index(), identity_boundary_rows(depth, "qsPea"))?
         let kept: Vec<str> = []
-        for rule in guarded.table.rules { if class_text(guarded.table, rule.slots[depth]) == std.text.join(BOUNDARY_LOOKAHEAD.to_vec(), " ") { kept.push(guarded.table.labels.text(rule.outcome).to_owned()) } }
+        for rule in guarded.table.rules { if class_text(guarded.table, rule.slots[depth]) == std.text.join(BOUNDARY_LOOKAHEAD.to_vec(), " ") { kept.push(guarded.table.labels.rule_text(rule.outcome).to_owned()) } }
         assert kept == ["qsPea"]
-        for rule in open.table.rules { assert open.table.labels.text(rule.outcome) != "qsPea" }
+        for rule in open.table.rules { assert open.table.labels.rule_text(rule.outcome) != "qsPea" }
         // The boundary rule and the slot's own fallback are the guards.
         assert guarded.guards == 2 && open.guards == 0
     }

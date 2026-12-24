@@ -12,12 +12,12 @@ pub fn font_select_at(data: [u8], cff: TableSpan, offset: u64) -> TableSpan fail
     out
 }
 
-/// The font dictionary a table of [`font_select_at`] chooses for a glyph, or 0 where it chooses none.
-priv fn chosen_font(data: [u8], select: TableSpan, glyph: u64) -> u64 {
+/// The font dictionary a table of [`font_select_at`] chooses for a glyph, or None where it chooses none.
+priv fn chosen_font(data: [u8], select: TableSpan, glyph: u64) -> Option<u64> {
     let format = data[select.start]
     if format == 0 {
         let place = select.start + 1 + glyph
-        return if place < select.end { data[place].to_u64() } else { 0 }
+        return if place < select.end { .Some(data[place].to_u64()) } else { .None }
     }
     // Ranges of glyphs, each its first glyph and its dictionary, with the glyph after the last range behind them.
     let wide = format == 4
@@ -25,7 +25,7 @@ priv fn chosen_font(data: [u8], select: TableSpan, glyph: u64) -> u64 {
     let size: u64 = if wide { 6 } else { 3 }
     let count = if wide { be32(data, select.start + 1) } else { be16(data, select.start + 1) }
     let sentinel = first + count * size
-    if count == 0 || sentinel + (if wide { 4 } else { 2 }) > select.end { return 0 }
+    if count == 0 || sentinel + (if wide { 4 } else { 2 }) > select.end { return .None }
     let base: u64 = 0
     let left = count
     while left > 1 {
@@ -37,15 +37,22 @@ priv fn chosen_font(data: [u8], select: TableSpan, glyph: u64) -> u64 {
     let place = first + base * size
     let starts = if wide { be32(data, place) } else { be16(data, place) }
     let ends = if wide { be32(data, sentinel) } else { be16(data, sentinel) }
-    if glyph < starts || glyph >= ends { return 0 }
-    if wide { be16(data, place + 4) } else { data[place + 2].to_u64() }
+    if glyph < starts || glyph >= ends { return .None }
+    .Some(if wide { be16(data, place + 4) } else { data[place + 2].to_u64() })
+}
+
+/// Whether a glyph draws from the font's first font dictionary, as every glyph does in a font without such dictionaries or without a table that chooses among them.
+pub fn FontFile.is_in_first_font(f: FontFile, o: CffOutlines, glyph: u64) -> bool {
+    if o.font_dicts.is_none() { return true }
+    let .Some(select) = o.font_select else { return true }
+    chosen_font(f.data, select, glyph) == .Some(0)
 }
 
 /// What a glyph draws from: the font's outlines, with the parts of the glyph's own font dictionary in a CID-keyed font.
 pub fn FontFile.glyph_outlines(f: FontFile, o: CffOutlines, glyph: u64) -> CffOutlines fails { FontFault } {
     let .Some(fonts) = o.font_dicts else { return o.clone() }
     let data: [u8] = f.data.view_of()
-    let chosen = if o.font_select is .Some(select) { chosen_font(data, select, glyph) } else { 0 }
+    let chosen = if o.font_select is .Some(select) { chosen_font(data, select, glyph) ?? 0 } else { 0 }
     let .Some(dict) = fonts.object(data, chosen) else { fail cff_malformed() }
     let read = read_font_dict(data, dict)?
     let out = o.clone()

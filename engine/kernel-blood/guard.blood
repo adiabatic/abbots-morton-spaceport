@@ -110,7 +110,7 @@ priv fn blocked_under(mut e: Engine, index: Index, liga: Token, right1: Token, r
     let lead = index.names.code(sequence[sequence.len() - 2])
     let trail = Token { bits: index.names.code(sequence[sequence.len() - 1]) }
     let .Some(stance) = index.default_stance(lead) else { assert false }
-    let left = Left { bits: lead | (index.names.stance(stance) << 7), extension: 0 }
+    let left = (Candidate { bits: cell_bits(lead, index.names.stance(stance), 0, 0) }).as_left()
     let theirs = e.cells(cx, left, trail, right1, right2)?
     if !joins_any(e.list(theirs.list)) { return false }
     let settled = e.trace(cx, left, trail, Slots.new(right1, right2, EDGE, EDGE))?

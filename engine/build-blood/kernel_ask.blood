@@ -1,0 +1,102 @@
+// One question put to the kernel ([`ask_kernel`]): a process of it that reads what it is given through pipes, writes its answer on standard output, and writes no payload, run as a table build's kernel is, with its limits, its stops and its order of failures. The table gates and the ligature outgoing check ask theirs through it.
+namespace ams_build
+
+/// What is asked, but for its inputs and its arguments.
+pub struct KernelQuestion {
+    pub verb: str,
+    pub kernel: str,
+    pub relink_lock: str,
+    pub limits: RunLimits,
+    /// Whether the kernel gives the memory it frees back to the system.
+    pub allocator: bool,
+    /// Whether the arguments ask for `[t]` lines on standard error. Without them a clean exit writes nothing there.
+    pub timings: bool,
+    /// Whether an exit with the status [`KERNEL_FOUND`] is an answer, a finding.
+    pub finds: bool,
+}
+
+/// An input with the label it goes by in a message.
+pub struct LabeledInput {
+    pub label: str,
+    pub input: KernelInput,
+}
+
+/// A process's peaks in bytes, each None where it was not read.
+@derive(Copy, Eq)
+pub struct RunPeaks {
+    pub resident: Option<u64>,
+    pub footprint: Option<u64>,
+}
+
+/// What the kernel answered.
+pub struct KernelAnswer {
+    /// What it found, its standard error, trimmed, where it exited with the status [`KERNEL_FOUND`] on a question that may find something. Nothing else is told then.
+    pub finding: Option<str>,
+    pub stdout: str,
+    pub lines: Vec<str>,
+    pub peaks: RunPeaks,
+}
+
+/// Asks the kernel a question. `arguments` is given the path of each of `inputs`, in order, as the kernel opens it (`/dev/fd/<number>`), and answers the words after the verb. `stdin`, where there is one, is fed to its standard input.
+pub fn ask_kernel(question: KernelQuestion, move inputs: Vec<LabeledInput>, move stdin: Option<LabeledInput>, arguments: ([str]) -> Vec<str> from { arguments }, watch: RunWatch) -> KernelAnswer needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.tasks.Tasks } fails { RunFailure } {
+    let wake = Wake.open() catch { std.os.Errno { code } => fail pipes_failure(code) }
+    defer wake.close()
+    let verb = question.verb
+    let child = KernelChild {
+        verb: verb.clone(), kernel: question.kernel.clone(), relink_lock: question.relink_lock.clone(), binary: .None, arguments: [verb.clone()], allocator: question.allocator, stdin: -1, theirs: [], feeds: [], limits: question.limits, finds: question.finds, withdrawn: [],
+    }
+    let none = KernelPayloads.none()
+    let paths: Vec<str> = []
+    let given = try give_inputs(mut child, mut paths, move inputs, move stdin)
+    if given is .Err(failure) {
+        close_child(mut child, mut none)
+        fail failure
+    }
+    for word in arguments(paths) { child.arguments.push(word.clone()) }
+    let ended = execute_kernel(move child, mut none, mut wake, watch)?
+    let peaks = RunPeaks { resident: .Some(ended.resident), footprint: ended.footprint }
+    if ended.found { return KernelAnswer { finding: .Some(ended.errors.clone()), stdout: "", lines: [], peaks } }
+    let lines: Vec<str> = []
+    if question.timings {
+        lines = timing_lines(verb, ended.errors) catch { BuildError { message } => fail run_failure(message) }
+    } else if !ended.errors.is_empty() {
+        fail run_failure("the kernel wrote to stderr on a clean $verb exit: ${ended.errors}")
+    }
+    if ams_kernel.utf8_flaw(ended.stdout) is .Some(flaw) { fail run_failure("the kernel wrote non-UTF-8 $verb output: $flaw") }
+    KernelAnswer { finding: .None, stdout: std.text.from_utf8_lossy(ended.stdout), lines, peaks }
+}
+
+/// Makes the pipe of each input, and then of the standard input.
+priv fn give_inputs(mut child: KernelChild, mut paths: Vec<str>, move inputs: Vec<LabeledInput>, move stdin: Option<LabeledInput>) needs { ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    for one in move inputs {
+        let LabeledInput { label, input } = one
+        paths.push(child.feed(label, move input)?)
+    }
+    if move stdin is .Some(one) {
+        let LabeledInput { label, input } = one
+        let _ = child.feed(label, move input)?
+        child.stdin = child.theirs.pop() ?? -1
+    }
+}
+
+/// The lines of `stdout`, each a JSON object that holds exactly `fields` and no key twice, as a document whose root it is. The last must end in its newline, so an answer cut short is refused.
+pub fn json_lines(verb: str, stdout: str, fields: [str]) -> Vec<ams_kernel.Json> fails { BuildError } {
+    if !stdout.is_empty() && !stdout.ends_with("\n") { fail build_failure("$verb's last line has no end") }
+    let docs: Vec<ams_kernel.Json> = []
+    for line in stdout.lines() {
+        let number = docs.len() + 1
+        let doc = unique_json(std.bytes.of_str(line)) catch { ams_kernel.JsonError { message } => fail build_failure("$verb line $number is not JSON: $message") }
+        let whole = doc.kind(doc.root) == .Object && doc.len(doc.root) == fields.len()
+        if whole { for field in fields { whole = whole && doc.field(doc.root, field).is_some() } }
+        if !whole { fail build_failure("$verb line $number is not a {${std.text.join(fields.to_vec(), ", ")}} answer") }
+        docs.push(move doc)
+    }
+    docs
+}
+
+/// The count that an answer holds at `field`, an integer that is not negative.
+pub fn count_at(verb: str, doc: ams_kernel.Json, field: str) -> u64 fails { BuildError } {
+    let node = ams_sweep.field_of(doc, doc.root, field)
+    let .Some(count) = ams_sweep.as_count(doc, node) else { fail build_failure("$verb answered $field=${ams_sweep.json_value_text_of_build(doc, node)}, which is no count") }
+    count
+}

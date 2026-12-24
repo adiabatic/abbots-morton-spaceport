@@ -185,7 +185,7 @@ priv fn resolve_mapping(index: Index, declared: OutgoingDeclaration, earlier: Ve
 // The windows.
 
 /// The right-hand windows of the check, in order: the pairs, then the windows of every record's chains, each of these the first time a chain gives it, even when it equals a pair.
-priv fn right_windows(index: Index) -> Vec<u32> fails { OutgoingError } {
+pub fn right_windows(index: Index) -> Vec<u32> fails { OutgoingError } {
     let count = index.names.modeled + LEFTS.to_u32()
     let edge = index.names.modeled
     let out: Vec<u32> = []
@@ -498,7 +498,7 @@ priv fn OutgoingCheck.projected(check: OutgoingCheck, index: Index, mapping: u64
     let spec = parse_spec(projection_text(check, index, mapping, projection)) catch {
         IngestError { message } => fail OutgoingError { message: "a projection of $ligature does not parse back: $message" },
     }
-    let own = Index.new(move spec)
+    let own = Index.within(move spec) catch { IngestError { message } => fail OutgoingError { message: "a projection of $ligature: $message" } }
     let tokens: Vec<Token> = Vec.with_capacity(runes.len() + LEFTS)
     for i in 0..runes.len() { tokens.push(family_token(own, index.resolve(runes[i].0), ligature)?) }
     for kind in CHECK_BOUNDARIES { tokens.push(token_of_kind(kind) ?? UNKNOWN) }

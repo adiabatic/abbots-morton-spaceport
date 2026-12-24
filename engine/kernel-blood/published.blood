@@ -89,7 +89,7 @@ pub fn Published.publish(mut p: Published, labels: CommonLabels, config: u64, in
             if slot > 0 && p.class_early[(slots[slot] - 1).to_u64()] { early = true }
         }
         let key = p.keys.intern([common.to_u32(), slots[0], slots[1], slots[2], slots[3], slots[4]])
-        let outcome = labels.outcome(config, input, rule.outcome)
+        let outcome = labels.outcome(config, input, row_label(rule.outcome))
         while p.outcomes[config].len() <= key.to_u64() { p.outcomes[config].push(NO_LABEL) }
         if p.outcomes[config][key.to_u64()] == NO_LABEL { p.outcomes[config][key.to_u64()] = outcome }
         out.push(SharedRule { slots, key, outcome, bucket: rule_bucket(!rule.slots[0].members.is_empty(), early) })

@@ -1,0 +1,356 @@
+// The emission's plan as read-back reads it back from its text: what the font has to hold, with every glyph by its place among the glyphs and every class by the id of its set.
+namespace ams_build
+
+/// The plan's `format`.
+pub const PLAN_FORMAT: str = "ams-emit-plan/1"
+
+priv const PLAN_FIELDS: [str; 5] = ["classes", "cursive", "format", "gsub", "kern"]
+
+/// The fields of the plan's `gsub`, each of which is read but `marker_glyphs`, which gives by copy what `marker_lines` gives by set.
+priv const PLAN_GSUB_FIELDS: [str; 13] = [
+    "calt_stages",
+    "cosmetic_lines",
+    "formation_guarded_rows",
+    "formation_plain",
+    "locked_glyphs",
+    "marker_glyphs",
+    "marker_lines",
+    "named_glyphs",
+    "namer_dot_stage",
+    "namer_midword",
+    "rule_count",
+    "settle_rules",
+    "ss10_input",
+]
+
+/// The place that stands for no glyph.
+pub const NO_GLYPH: u32 = 0xFFFF_FFFF
+
+/// A row of the guarded formation. Its sequence and the sets of its lookahead slots are runs of [`ReadPlan.items`]; a guard has no ligature.
+@derive(Copy)
+pub struct PlanGuarded {
+    pub sequence: OtfRun,
+    pub lookahead: OtfRun,
+    pub ligature: u32,
+}
+
+@derive(Copy)
+pub struct PlanLigature {
+    pub sequence: OtfRun,
+    pub ligature: u32,
+}
+
+/// A stylistic set and its substitutions.
+pub struct PlanFeature {
+    pub feature: str,
+    pub pairs: Vec<(u32, u32)>,
+}
+
+/// A settlement rule. A rule with no backtrack has the set of no glyph there.
+@derive(Copy)
+pub struct PlanSettle {
+    pub input: u32,
+    pub backtrack: u32,
+    pub lookahead: OtfRun,
+    pub outcome: u32,
+}
+
+/// The namer dot, the glyph it is lowered to, and the set of the glyphs it is lowered before.
+@derive(Copy)
+pub struct PlanNamer {
+    pub dot: u32,
+    pub lowered: u32,
+    pub followers: u32,
+}
+
+/// An anchor in font units, or its absence.
+@derive(Copy, Eq)
+pub struct PlanAnchor {
+    pub held: bool,
+    pub x: i64,
+    pub y: i64,
+}
+
+/// A glyph's entry and exit anchors at one height.
+@derive(Copy, Eq)
+pub struct PlanRegistration {
+    pub glyph: u32,
+    pub entry: PlanAnchor,
+    pub exit: PlanAnchor,
+}
+
+pub struct PlanHeight {
+    pub y: i64,
+    pub registrations: Vec<PlanRegistration>,
+}
+
+@derive(Copy)
+pub struct PlanKern {
+    pub lead: OtfRun,
+    pub follow: OtfRun,
+    pub value: i64,
+}
+
+pub struct ReadPlan {
+    pub rule_count: i64,
+    /// Each locked glyph with the glyph it locks.
+    pub locked_glyphs: Vec<(u32, u32)>,
+    /// In ascending order.
+    pub named_glyphs: Vec<u32>,
+    pub ss10_input: Vec<(u32, u32)>,
+    pub guarded: Vec<PlanGuarded>,
+    pub plain: Vec<PlanLigature>,
+    /// The sets in name order.
+    pub marker_lines: Vec<PlanFeature>,
+    pub cosmetic_lines: Vec<PlanFeature>,
+    pub settle_rules: Vec<PlanSettle>,
+    pub namer_dot: Option<PlanNamer>,
+    /// The set of the glyphs the namer dot keeps its place after.
+    pub namer_midword: u32,
+    pub calt_stages: Vec<str>,
+    pub cursive: Vec<PlanHeight>,
+    pub kern: Vec<PlanKern>,
+    /// Glyphs and sets, which the rows above hold runs of.
+    pub items: Vec<u32>,
+}
+
+/// Puts a pair in the place an earlier one with its key has, or at the end, as a Python dict keeps a key that is given twice.
+pub fn keep_last<V: std.Copy + std.Storable>(pairs: [(u32, V)]) -> Vec<(u32, V)> {
+    let places: Map<u32, u64> = Map.new()
+    let kept: Vec<(u32, V)> = Vec.with_capacity(pairs.len())
+    for pair in pairs {
+        if places.get_cloned(pair.0) is .Some(at) {
+            kept[at] = pair.clone()
+        } else {
+            places.insert(pair.0, kept.len())
+            kept.push(pair.clone())
+        }
+    }
+    kept
+}
+
+priv struct PlanReader {
+    glyphs: OtfGlyphs,
+    sets: ReadSets,
+    /// The sets of the plan's classes.
+    classes: Vec<u32>,
+    items: Vec<u32>,
+}
+
+priv fn PlanReader.glyph(mut r: PlanReader, doc: ams_kernel.Json, node: u32, what: str) -> u32 fails { BuildError } { held_glyph(doc, node, what, mut r.glyphs)? }
+
+priv fn PlanReader.glyph_set(mut r: PlanReader, doc: ams_kernel.Json, node: u32, what: str) -> u32 fails { BuildError } {
+    let members: Vec<u32> = []
+    push_held_glyphs(doc, node, what, mut r.glyphs, mut members)?
+    r.sets.set_of(members)
+}
+
+/// Adds a list of glyphs to the items.
+priv fn PlanReader.glyph_run(mut r: PlanReader, doc: ams_kernel.Json, node: u32, what: str) -> OtfRun fails { BuildError } {
+    let from = list_place(r.items.len())
+    push_held_glyphs(doc, node, what, mut r.glyphs, mut r.items)?
+    OtfRun { from, to: list_place(r.items.len()) }
+}
+
+/// The set of a class that a value gives the number of.
+priv fn PlanReader.class(r: PlanReader, doc: ams_kernel.Json, node: u32, what: str) -> u32 fails { BuildError } {
+    let at = held_integer(doc, node, what)?
+    if at < 0 || at.to_u64() >= r.classes.len() { fail build_failure("$what names class $at, which the plan does not list") }
+    r.classes[at.to_u64()]
+}
+
+priv fn PlanReader.glyph_map(mut r: PlanReader, doc: ams_kernel.Json, node: u32, what: str) -> Vec<(u32, u32)> fails { BuildError } {
+    check_mapping(doc, node, what)?
+    let pairs: Vec<(u32, u32)> = []
+    for at in 0..doc.len(node) {
+        let key = doc.key(node, at).to_owned()
+        let from = named_glyph(key, what, mut r.glyphs)?
+        pairs.push((from, r.glyph(doc, doc.value(node, at), "$what[${ams_kernel.debug_str(key)}]")?))
+    }
+    pairs
+}
+
+priv fn PlanReader.feature_maps(mut r: PlanReader, doc: ams_kernel.Json, node: u32, what: str) -> Vec<PlanFeature> fails { BuildError } {
+    check_mapping(doc, node, what)?
+    let found: Vec<PlanFeature> = []
+    for at in 0..doc.len(node) {
+        let feature = doc.key(node, at).to_owned()
+        let pairs = r.glyph_map(doc, doc.value(node, at), "$what[${ams_kernel.debug_str(feature)}]")?
+        found.push(PlanFeature { feature, pairs })
+    }
+    found.sort_by() { a, b => a.feature.cmp(b.feature) }
+    found
+}
+
+/// Refuses a row that is not a list of `count` values, which `parts` names.
+priv fn check_row(doc: ams_kernel.Json, node: u32, what: str, count: u64, parts: str) fails { BuildError } {
+    check_items(doc, node, what)?
+    if doc.len(node) != count { fail build_failure("$what is not $parts") }
+}
+
+priv fn PlanReader.guarded_row(mut r: PlanReader, doc: ams_kernel.Json, row: u32, what: str) -> PlanGuarded fails { BuildError } {
+    check_row(doc, row, what, 3, "[sequence, lookahead, ligature]")?
+    let sequence = r.glyph_run(doc, doc.item(row, 0), what)?
+    if sequence.len() == 0 { fail build_failure("$what forms an empty sequence") }
+    let slots = doc.item(row, 1)
+    check_items(doc, slots, what)?
+    let from = list_place(r.items.len())
+    for slot in 0..doc.len(slots) {
+        let set = r.glyph_set(doc, doc.item(slots, slot), what)?
+        r.items.push(set)
+    }
+    let lookahead = OtfRun { from, to: list_place(r.items.len()) }
+    let ligature = if doc.kind(doc.item(row, 2)) == .Null { NO_GLYPH } else { r.glyph(doc, doc.item(row, 2), what)? }
+    PlanGuarded { sequence, lookahead, ligature }
+}
+
+priv fn PlanReader.settle_rule(mut r: PlanReader, doc: ams_kernel.Json, row: u32, what: str) -> PlanSettle fails { BuildError } {
+    check_row(doc, row, what, 5, "[input, backtrack, lookahead, outcome, sources]")?
+    check_items(doc, doc.item(row, 4), what)?
+    let input = r.glyph(doc, doc.item(row, 0), what)?
+    let backtrack: u32 = if doc.kind(doc.item(row, 1)) == .Null { 0 } else { r.class(doc, doc.item(row, 1), what)? }
+    let slots = doc.item(row, 2)
+    check_items(doc, slots, what)?
+    let from = list_place(r.items.len())
+    for slot in 0..doc.len(slots) {
+        let set = r.class(doc, doc.item(slots, slot), what)?
+        r.items.push(set)
+    }
+    let lookahead = OtfRun { from, to: list_place(r.items.len()) }
+    PlanSettle { input, backtrack, lookahead, outcome: r.glyph(doc, doc.item(row, 3), what)? }
+}
+
+priv fn plan_anchor(doc: ams_kernel.Json, node: u32, what: str) -> PlanAnchor fails { BuildError } {
+    if doc.kind(node) == .Null { return PlanAnchor { held: false, x: 0, y: 0 } }
+    check_items(doc, node, what)?
+    if doc.len(node) != 2 { fail build_failure("$what is not an anchor [x, y]") }
+    let x = held_integer(doc, doc.item(node, 0), what)?
+    PlanAnchor { held: true, x, y: held_integer(doc, doc.item(node, 1), what)? }
+}
+
+priv fn PlanReader.height(mut r: PlanReader, doc: ams_kernel.Json, row: u32, what: str) -> PlanHeight fails { BuildError } {
+    check_row(doc, row, what, 2, "[y, registrations]")?
+    let y = held_integer(doc, doc.item(row, 0), what)?
+    let listed = doc.item(row, 1)
+    check_items(doc, listed, what)?
+    let found: Vec<(u32, PlanRegistration)> = []
+    for at in 0..doc.len(listed) {
+        let registration = doc.item(listed, at)
+        check_items(doc, registration, what)?
+        if doc.len(registration) != 3 { fail build_failure("$what holds a registration other than [glyph, entry, exit]") }
+        let glyph = r.glyph(doc, doc.item(registration, 0), what)?
+        let entry = plan_anchor(doc, doc.item(registration, 1), what)?
+        let exit = plan_anchor(doc, doc.item(registration, 2), what)?
+        found.push((glyph, PlanRegistration { glyph, entry, exit }))
+    }
+    let registrations: Vec<PlanRegistration> = []
+    for pair in keep_last(found) { registrations.push(pair.1) }
+    PlanHeight { y, registrations }
+}
+
+priv fn PlanReader.kern_rule(mut r: PlanReader, doc: ams_kernel.Json, row: u32, what: str) -> PlanKern fails { BuildError } {
+    check_row(doc, row, what, 5, "[lead class, lead, follow class, follow, value]")?
+    request_text(doc, doc.item(row, 0), what)?
+    request_text(doc, doc.item(row, 2), what)?
+    let lead = r.glyph_run(doc, doc.item(row, 1), what)?
+    let follow = r.glyph_run(doc, doc.item(row, 3), what)?
+    PlanKern { lead, follow, value: held_integer(doc, doc.item(row, 4), what)? }
+}
+
+/// How a message names an item of one of the plan's lists.
+priv fn plan_place(list: str, at: u64) -> str { "$list[$at]" }
+
+priv fn PlanReader.read(mut r: PlanReader, doc: ams_kernel.Json) -> ReadPlan fails { BuildError } {
+    let top = doc.root
+    check_fields(doc, top, "the plan", PLAN_FIELDS)?
+    let format = request_field(doc, top, "format")
+    if doc.kind(format) != .String || doc.text(format) != PLAN_FORMAT { fail build_failure("a plan of format ${ams_sweep.json_value_text_of_build(doc, format)}") }
+    let classes = request_field(doc, top, "classes")
+    check_items(doc, classes, "the plan's classes")?
+    for at in 0..doc.len(classes) {
+        let set = r.glyph_set(doc, doc.item(classes, at), plan_place("classes", at))?
+        r.classes.push(set)
+    }
+    let gsub = request_field(doc, top, "gsub")
+    check_fields(doc, gsub, "the plan's gsub", PLAN_GSUB_FIELDS)?
+    let rule_count = held_integer(doc, request_field(doc, gsub, "rule_count"), "rule_count")?
+    let locked_glyphs = r.glyph_map(doc, request_field(doc, gsub, "locked_glyphs"), "locked_glyphs")?
+    let named: Vec<u32> = []
+    push_held_glyphs(doc, request_field(doc, gsub, "named_glyphs"), "named_glyphs", mut r.glyphs, mut named)?
+    let ss10_input = r.glyph_map(doc, request_field(doc, gsub, "ss10_input"), "ss10_input")?
+    let marker_lines = r.feature_maps(doc, request_field(doc, gsub, "marker_lines"), "marker_lines")?
+    let cosmetic_lines = r.feature_maps(doc, request_field(doc, gsub, "cosmetic_lines"), "cosmetic_lines")?
+    let plan = ReadPlan { rule_count, locked_glyphs, named_glyphs: ordered(named), ss10_input, guarded: [], plain: [], marker_lines, cosmetic_lines, settle_rules: [], namer_dot: .None, namer_midword: 0, calt_stages: [], cursive: [], kern: [], items: [] }
+    let rows = request_field(doc, gsub, "formation_guarded_rows")
+    check_items(doc, rows, "formation_guarded_rows")?
+    for at in 0..doc.len(rows) { plan.guarded.push(r.guarded_row(doc, doc.item(rows, at), plan_place("formation_guarded_rows", at))?) }
+    let formed = request_field(doc, gsub, "formation_plain")
+    check_items(doc, formed, "formation_plain")?
+    for at in 0..doc.len(formed) {
+        let what = plan_place("formation_plain", at)
+        let row = doc.item(formed, at)
+        check_row(doc, row, what, 2, "[components, ligature]")?
+        let sequence = r.glyph_run(doc, doc.item(row, 0), what)?
+        plan.plain.push(PlanLigature { sequence, ligature: r.glyph(doc, doc.item(row, 1), what)? })
+    }
+    let rules = request_field(doc, gsub, "settle_rules")
+    check_items(doc, rules, "settle_rules")?
+    plan.settle_rules.reserve(doc.len(rules))
+    for at in 0..doc.len(rules) { plan.settle_rules.push(r.settle_rule(doc, doc.item(rules, at), plan_place("settle_rules", at))?) }
+    let stage = request_field(doc, gsub, "namer_dot_stage")
+    if doc.kind(stage) != .Null {
+        let what = "namer_dot_stage"
+        check_row(doc, stage, what, 3, "[dot, lowered, followers]")?
+        let dot = r.glyph(doc, doc.item(stage, 0), what)?
+        let lowered = r.glyph(doc, doc.item(stage, 1), what)?
+        plan.namer_dot = .Some(PlanNamer { dot, lowered, followers: r.glyph_set(doc, doc.item(stage, 2), what)? })
+    }
+    plan.namer_midword = r.glyph_set(doc, request_field(doc, gsub, "namer_midword"), "namer_midword")?
+    let stages = request_field(doc, gsub, "calt_stages")
+    check_items(doc, stages, "calt_stages")?
+    for at in 0..doc.len(stages) { plan.calt_stages.push(request_text(doc, doc.item(stages, at), "calt_stages")?) }
+    let heights = request_field(doc, top, "cursive")
+    check_items(doc, heights, "the plan's cursive")?
+    for at in 0..doc.len(heights) {
+        let height = r.height(doc, doc.item(heights, at), plan_place("cursive", at))?
+        let held: Option<u64> = .None
+        for place in 0..plan.cursive.len() { if plan.cursive[place].y == height.y { held = .Some(place) } }
+        if held is .Some(place) { plan.cursive[place] = height } else { plan.cursive.push(height) }
+    }
+    let kern = request_field(doc, top, "kern")
+    check_items(doc, kern, "the plan's kern")?
+    for at in 0..doc.len(kern) { plan.kern.push(r.kern_rule(doc, doc.item(kern, at), plan_place("kern", at))?) }
+    plan
+}
+
+/// Reads a plan's text, adding its glyphs and sets to those that are known, and refuses a text of another shape.
+pub fn read_plan(text: str, mut glyphs: OtfGlyphs, mut sets: ReadSets) -> ReadPlan fails { BuildError } {
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("not an emission plan: $message") }
+    settle_numbers(mut doc)
+    let reader = PlanReader { glyphs: std.mem.replace(mut glyphs, OtfGlyphs.none()), sets: std.mem.replace(mut sets, ReadSets.new()), classes: [], items: [] }
+    let plan = reader.read(doc)?
+    plan.items = std.mem.take(mut reader.items)
+    glyphs = reader.glyphs
+    sets = reader.sets
+    plan
+}
+
+/// The kern each pair of glyphs has, that of the first rule that holds the pair.
+pub fn ReadPlan.kern_relation(p: ReadPlan) -> ams_kernel.WordMap<i64> {
+    let pairs = ams_kernel.WordMap.new<i64>(0)
+    for rule in p.kern { for lead in rule.lead.of(p.items) { for follow in rule.follow.of(p.items) { if pairs.get(glyph_pair(lead, follow)).is_none() { pairs.put(glyph_pair(lead, follow), rule.value) } } } }
+    pairs
+}
+
+/// A pair of glyphs as a word that is not zero.
+@inline
+pub fn glyph_pair(lead: u32, follow: u32) -> u64 { ((lead.to_u64() + 1) << 32) | follow.to_u64() }
+
+/// The distinct values of the kern rules, in ascending order.
+pub fn ReadPlan.kern_values(p: ReadPlan) -> Vec<i64> {
+    let values: Vec<i64> = []
+    for rule in p.kern { values.push(rule.value) }
+    values.sort()
+    values.dedup()
+    values
+}

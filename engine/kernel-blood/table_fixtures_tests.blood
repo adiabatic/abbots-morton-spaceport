@@ -23,7 +23,7 @@ priv fn product_of(index: Index, given: Vec<HandRow>) -> Product {
     p.settled.intern([])
     p.notes.intern([])
     p.outcomes.push(p.labels.intern(NA_LABEL))
-    let base = letter_named(index, "qsPea").code().to_u64() | (1u64 << 7)
+    let base = cell_bits(letter_named(index, "qsPea").code(), 1, 0, 0)
     for at in 0..rows.len() {
         let row: view HandRow = rows[at]
         let ids: Vec<u16> = []

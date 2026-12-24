@@ -1,0 +1,197 @@
+// The tests of what read-back reads of a CFF table, and the table that they and the tests of the sweep facts' reader build.
+namespace ams_build
+
+/// An INDEX of these items, with two-byte offsets.
+priv fn cff_index_of(items: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u16_be(items.len().to_u16())
+    if items.is_empty() { return out }
+    out.push(2)
+    let offset: u16 = 1
+    out.push_u16_be(offset)
+    for item in items {
+        offset += item.len().to_u16()
+        out.push_u16_be(offset)
+    }
+    for item in items { out.push_bytes(item) }
+    out
+}
+
+priv fn text_bytes(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str(text)
+    out
+}
+
+/// A DICT's integer in its five-byte form.
+priv fn cff_long(value: u64) -> Vec<u8> {
+    let out: Vec<u8> = [29]
+    out.push_u32_be(value.to_u32())
+    out
+}
+
+/// What a CFF table is made of. The top DICT gives the charset, the CharStrings and the Private DICT, then `extra`.
+priv struct CffRecipe {
+    names: Vec<Vec<u8>>,
+    strings: Vec<Vec<u8>>,
+    globals: Vec<Vec<u8>>,
+    private: Vec<u8>,
+    extra: Vec<u8>,
+    /// The string ids that name the glyphs after `.notdef`.
+    ids: Vec<u16>,
+    charstrings: Vec<Vec<u8>>,
+}
+
+priv fn cff_recipe(ids: [u16], move charstrings: Vec<Vec<u8>>) -> CffRecipe { CffRecipe { names: [[0x54]], strings: [], globals: [], private: [], extra: [], ids: ids.to_vec(), charstrings } }
+
+/// The place of the charset's offset in the top DICT of a table of one name of one byte.
+priv const CFF_CHARSET_FIELD: u64 = 20
+
+/// The bytes of the table.
+priv fn cff_bytes(r: CffRecipe) -> Vec<u8> {
+    let out: Vec<u8> = [1, 0, 4, 2]
+    out.push_bytes(cff_index_of(r.names))
+    let strings = cff_index_of(r.strings)
+    let globals = cff_index_of(r.globals)
+    let charstrings = cff_index_of(r.charstrings)
+    // The top DICT's INDEX is its count, its offset size, two offsets and the DICT: four integers of five bytes, three operators and the rest.
+    let charset_at = out.len() + 7 + 23 + r.extra.len() + strings.len() + globals.len()
+    let charstrings_at = charset_at + 1 + 2 * r.ids.len()
+    let top = cff_long(charset_at)
+    top.push(15)
+    top.push_bytes(cff_long(charstrings_at))
+    top.push(17)
+    top.push_bytes(cff_long(r.private.len()))
+    top.push_bytes(cff_long(charstrings_at + charstrings.len()))
+    top.push(18)
+    top.push_bytes(r.extra)
+    out.push_bytes(cff_index_of([top]))
+    out.push_bytes(strings)
+    out.push_bytes(globals)
+    out.push(0)
+    for id in r.ids { out.push_u16_be(id) }
+    out.push_bytes(charstrings)
+    out.push_bytes(r.private)
+    out
+}
+
+/// What the refusal of a table says, or its glyphs' names.
+priv fn cff_told(bytes: [u8]) -> str {
+    let read = read_cff(bytes, otf_whole(bytes)) catch { BuildError { message } => { return message.clone() } }
+    std.text.join(read.1, " ")
+}
+
+/// The bytes of a charstring that is given as small integers and operators, an operator as 1000 and its number.
+priv fn cff_program(items: [i32]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for item in items { out.push((if item >= 1000 { item - 1000 } else { item + 139 }).to_u8()) }
+    out
+}
+
+priv const RMOVE: i32 = 1021
+priv const END: i32 = 1014
+
+priv fn two_charstrings() -> Vec<Vec<u8>> { [cff_program([END]), cff_program([0, 0, RMOVE, END])] }
+
+test "a table's glyphs are named by its own strings and the standard ones" {
+    assert cff_told(cff_bytes(cff_recipe([1], two_charstrings()))) == ".notdef space"
+    let custom = cff_recipe([391], two_charstrings())
+    custom.strings.push(text_bytes("qsPea"))
+    assert cff_told(cff_bytes(custom)) == ".notdef qsPea"
+}
+
+test "a table the font compile does not write is refused" {
+    let twice = cff_recipe([1], two_charstrings())
+    twice.names.push([0x55])
+    assert cff_told(cff_bytes(twice)).contains("2 names")
+    assert cff_told(cff_bytes(cff_recipe([392], two_charstrings()))).contains("no string for glyph 1")
+    let accented = cff_recipe([391], two_charstrings())
+    accented.strings.push([0x71, 0x73, 0xC9])
+    assert cff_told(cff_bytes(accented)).contains("printable ASCII")
+    let predefined = cff_bytes(cff_recipe([1], two_charstrings()))
+    assert predefined[CFF_CHARSET_FIELD - 1] == 29
+    for at in 0..4 { predefined[CFF_CHARSET_FIELD + at] = 0 }
+    assert cff_told(predefined).contains("predefined charset")
+    let varied = cff_bytes(cff_recipe([1], two_charstrings()))
+    let last = CFF_CHARSET_FIELD - 1 + 22
+    assert varied[last] == 18
+    varied[last] = 24
+    assert cff_told(varied).contains("variable font's operator")
+    let later = cff_bytes(cff_recipe([1], two_charstrings()))
+    later[0] = 2
+    assert cff_told(later).contains("major version 2")
+    assert cff_told([]) == "its CFF table is empty"
+}
+
+/// A drawing as its pen calls: each kind's letter and its points.
+priv fn cff_drawn(program: [i32]) -> str {
+    let bytes = cff_bytes(cff_recipe([1], [cff_program([END]), cff_program(program)]))
+    let ops: Vec<CffOp> = []
+    let (cff, _names) = read_cff(bytes, otf_whole(bytes)) catch { BuildError { message } => { return message.clone() } }
+    let _width = cff.draw(bytes, "space", 1, mut ops) catch { BuildError { message } => { return message.clone() } }
+    let out = ""
+    for op in ops {
+        out.push(match op.kind {
+            .MoveTo => "M ${op.x},${op.y} ",
+            .LineTo => "L ${op.x},${op.y} ",
+            .CurveTo => "C ${op.x1},${op.y1} ${op.x2},${op.y2} ${op.x},${op.y} ",
+            .ClosePath => "Z ",
+        })
+    }
+    out
+}
+
+test "each operator draws what fontTools' pen records" {
+    assert cff_drawn([10, 20, RMOVE, 1, 2, 3, 4, 5, 6, 1008, END]) == "M 10,20 C 11,22 14,26 19,32 Z "
+    assert cff_drawn([0, 0, RMOVE, 5, 10, 20, 30, 40, 1027, END]) == "M 0,0 C 10,5 30,35 70,35 Z "
+    assert cff_drawn([0, 0, RMOVE, 10, 20, 30, 40, 1026, END]) == "M 0,0 C 0,10 20,40 20,80 Z "
+    assert cff_drawn([0, 0, RMOVE, 10, 20, 30, 40, 50, 1031, END]) == "M 0,0 C 10,0 30,30 80,70 Z "
+    assert cff_drawn([0, 0, RMOVE, 1, 2, 3, 4, 5, 6, 7, 8, 1030, END]) == "M 0,0 C 0,1 2,4 6,4 C 11,4 17,11 17,19 Z "
+    assert cff_drawn([0, 0, RMOVE, 1, 2, 3, 4, 5, 6, 7, 8, 1024, END]) == "M 0,0 C 1,2 4,6 9,12 L 16,20 Z "
+    assert cff_drawn([0, 0, RMOVE, 1, 2, 3, 4, 5, 6, 7, 8, 1025, END]) == "M 0,0 L 1,2 C 4,6 9,12 16,20 Z "
+    // A line before any move opens a contour at the origin.
+    assert cff_drawn([5, 1006, 10, 20, RMOVE, 5, 1006, 30, 40, RMOVE, 6, 1007, END]) == "M 0,0 L 5,0 Z M 15,20 L 20,20 Z M 50,60 L 50,66 Z "
+}
+
+test "a charstring's width is its own over the nominal one, or the default" {
+    let recipe = cff_recipe([1], [cff_program([END]), cff_program([7, 0, 0, RMOVE, END])])
+    // The default width 100 and the nominal width 40.
+    recipe.private = [239, 20, 179, 21]
+    let bytes = cff_bytes(recipe)
+    let (cff, _names) = read_cff(bytes, otf_whole(bytes))?
+    let ops: Vec<CffOp> = []
+    assert cff.draw(bytes, ".notdef", 0, mut ops)? == 100 && ops.is_empty()
+    assert cff.draw(bytes, "space", 1, mut ops)? == 47 && ops.len() == 2
+}
+
+priv fn walked(items: [u8]) -> str { walk_charstring(items) ?? "it reads" }
+
+/// Zeros as a charstring's operands.
+priv fn zeros(count: u64) -> Vec<u8> { Vec.filled(count, 139) }
+
+test "a charstring of what the compile writes passes the walk" {
+    // A width before the operands of a move, and the lines of both directions.
+    assert walked([239, 149, 159, 21, 169, 6, 179, 7, 14]) == "it reads" && walked([239, 149, 22, 14]) == "it reads"
+    let curves: [(u64, u8)] = [(6, 8), (5, 27), (4, 26), (5, 31), (4, 30), (8, 24), (8, 25)]
+    for (operands, operator) in curves {
+        let program: Vec<u8> = [139, 139, 21]
+        for _ in 0..operands { program.push(140) }
+        program.push(operator)
+        program.push(14)
+        assert walked(program) == "it reads"
+    }
+}
+
+test "a charstring of what the compile does not write is refused by name" {
+    assert walked([255, 0, 1, 0, 0, 14]).contains("a fixed-point operand")
+    assert walked([139, 139, 1, 14]).contains("a hint operator")
+    assert walked([139, 10]).contains("a subroutine call")
+    assert walked([12, 35]).contains("the operator 12 35")
+    assert walked([139, 139, 139, 139, 14]).contains("seac")
+    assert walked([14, 139]).contains("after its endchar")
+    assert walked([139, 139, 139, 5]).contains("rlineto whose operands")
+    assert walked([139, 139, 139, 139, 139, 8]).contains("rrcurveto whose operands")
+    assert walked([139, 2]).contains("reserves")
+    assert walked([28, 1]).contains("cut short") && walked([247]).contains("cut short")
+    assert walked(zeros(49)).contains("stack") && walked(zeros(48)) == "it reads"
+}

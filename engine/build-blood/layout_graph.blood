@@ -1,0 +1,741 @@
+// The object graph a layout table is written through. Every table and subtable is an object, its bytes with a list of links, each a place in the bytes where the offset of another object goes. Equal objects are one object. Packing finds an order of the objects in which every offset fits its width: first a topological order, then the order of shortest distance, and when both overflow, large positioning subtables are split (`layout_split.blood`), lookups are made extension lookups, and the subgraphs behind 32-bit offsets are separated from one another. The steps, their order and their tie breaks are those of the packer in write-fonts, which follows HarfBuzz's repacker, so that the bytes are the same.
+//
+// An object's index says when it was finished: a table after everything it points to. The order of indices breaks ties everywhere, so an object that packing adds always takes the next index.
+namespace ams_build
+
+/// An offset to be written: its place in the object that holds it, the object it points to, and whether it has 32 bits or 16.
+@derive(Copy)
+pub struct OtLink {
+    pos: u32
+    child: u32
+    wide: bool
+}
+
+/// What packing must know of an object: nothing, or the lookup type of a lookup, with `OT_KIND_GSUB` or `OT_KIND_GPOS` added.
+priv const OT_KIND_OTHER: u16 = 0
+priv const OT_KIND_GSUB: u16 = 0x100
+priv const OT_KIND_GPOS: u16 = 0x200
+
+priv const OT_GSUB_EXTENSION: u16 = 7
+priv const OT_GPOS_EXTENSION: u16 = 9
+
+/// The largest 16-bit offset.
+priv const OT_REACH: u64 = 65535
+
+/// The space of the objects that 16-bit offsets reach from the root, the space of an object that has none yet, and the space the separated ones are numbered after.
+priv const OT_SPACE_NEAR: u32 = 0
+priv const OT_SPACE_ANY: u32 = 1
+priv const OT_SPACE_FIRST: u32 = 2
+
+pub struct OtGraph {
+    /// The objects' bytes; an object's are `starts[i]` and `sizes[i]` long.
+    bytes: std.bytes.Bytes
+    starts: Vec<u32>
+    sizes: Vec<u32>
+    /// The objects' links; an object's are from `link_starts[i]` to `link_ends[i]`, in the order of their places.
+    links: Vec<OtLink>
+    link_starts: Vec<u32>
+    link_ends: Vec<u32>
+    kinds: Vec<u16>
+    /// False for an object that nothing points to after a split.
+    alive: Vec<bool>
+    spaces: Vec<u32>
+    root: u32
+    /// The packed order, and each object's position in it.
+    order: Vec<u32>
+    positions: Vec<u32>
+    /// The links to each object as they were at the last `update_parents`: `parents[parent_starts[i]..parent_starts[i + 1]]`, by the index of the object that holds the link, twice that index plus one for a 32-bit link. An object added since has none.
+    parents: Vec<u64>
+    parent_starts: Vec<u32>
+    parents_stale: bool
+    next_space: u32
+    /// The count of separated roots in each space.
+    space_roots: Vec<u64>
+    /// What `isolate` works in, clear between its calls: for each object of the subgraph one more than the count of links to it from inside, and the copy of each object copied.
+    inner: Vec<u32>
+    copies: Vec<u32>
+}
+
+/// A place in a sort by distance, so held that the greatest is the one to come first: every field is its complement.
+@derive(Copy, Eq, Ord)
+pub struct OtRank {
+    space: u32
+    distance: u64
+    order: u32
+    object: u32
+}
+
+@derive(Copy, Eq, Ord)
+pub struct OtReached {
+    distance: u64
+    object: u32
+}
+
+pub fn OtGraph.new() -> OtGraph {
+    OtGraph { bytes: std.bytes.Bytes.new(), starts: [], sizes: [], links: [], link_starts: [], link_ends: [], kinds: [], alive: [], spaces: [], root: 0, order: [], positions: [], parents: [], parent_starts: [], parents_stale: true, next_space: OT_SPACE_FIRST, space_roots: [], inner: [], copies: [] }
+}
+
+pub fn OtGraph.len(g: OtGraph) -> u64 { g.sizes.len() }
+
+pub fn OtGraph.bytes_of(g: OtGraph, object: u32) -> [u8] from { g } {
+    let start = g.starts[object.to_u64()].to_u64()
+    g.bytes.view_range(start, start + g.sizes[object.to_u64()].to_u64())
+}
+
+pub fn OtGraph.links_of(g: OtGraph, object: u32) -> [OtLink] from { g } {
+    g.links.view_of()[g.link_starts[object.to_u64()].to_u64()..g.link_ends[object.to_u64()].to_u64()]
+}
+
+/// The 16-bit number at `at` of an object's bytes.
+pub fn OtGraph.word(g: OtGraph, object: u32, at: u64) -> u16 {
+    std.bytes.load_u16_be(g.bytes.view_of(), g.starts[object.to_u64()].to_u64() + at)
+}
+
+/// Adds an object, and answers its index.
+pub fn OtGraph.add(mut g: OtGraph, bytes: [u8], links: [OtLink], kind: u16) -> u32 {
+    g.starts.push(ot_index(g.bytes.len()))
+    g.sizes.push(ot_index(bytes.len()))
+    g.bytes.push_bytes(bytes)
+    g.link_starts.push(ot_index(g.links.len()))
+    for link in links { g.links.push(link) }
+    g.link_ends.push(ot_index(g.links.len()))
+    g.kinds.push(kind)
+    g.alive.push(true)
+    g.spaces.push(OT_SPACE_ANY)
+    g.positions.push(0)
+    g.parents_stale = true
+    ot_index(g.sizes.len() - 1)
+}
+
+/// Gives an object other bytes and links.
+pub fn OtGraph.replace(mut g: OtGraph, object: u32, bytes: [u8], links: [OtLink]) {
+    let i = object.to_u64()
+    g.starts[i] = ot_index(g.bytes.len())
+    g.sizes[i] = ot_index(bytes.len())
+    g.bytes.push_bytes(bytes)
+    g.link_starts[i] = ot_index(g.links.len())
+    for link in links { g.links.push(link) }
+    g.link_ends[i] = ot_index(g.links.len())
+    g.parents_stale = true
+}
+
+/// Adds the extension subtable of a subtable of lookup type `kind`.
+pub fn OtGraph.add_extension(mut g: OtGraph, kind: u16, subtable: u32) -> u32 {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u16_be(1)
+    bytes.push_u16_be(kind)
+    bytes.push_u32_be(0xFFFFFFFF)
+    let links: Vec<OtLink> = [OtLink { pos: 4, child: subtable, wide: true }]
+    g.add(bytes, links, OT_KIND_OTHER)
+}
+
+pub fn OtGraph.parents_of(g: OtGraph, object: u32) -> [u64] from { g } {
+    let i = object.to_u64()
+    if i + 1 >= g.parent_starts.len() { return g.parents.view_of()[0..0] }
+    g.parents.view_of()[g.parent_starts[i].to_u64()..g.parent_starts[i + 1].to_u64()]
+}
+
+pub fn OtGraph.update_parents(mut g: OtGraph) {
+    if !g.parents_stale { return }
+    let n = g.len()
+    let starts: Vec<u32> = Vec.filled(n + 1, 0)
+    for i in 0..n {
+        if !g.alive[i] { continue }
+        for l in g.link_starts[i].to_u64()..g.link_ends[i].to_u64() { starts[g.links[l].child.to_u64() + 1] += 1 }
+    }
+    for i in 0..n { starts[i + 1] += starts[i] }
+    let next = starts.clone()
+    let parents: Vec<u64> = Vec.filled(starts[n].to_u64(), 0)
+    for i in 0..n {
+        if !g.alive[i] { continue }
+        for l in g.link_starts[i].to_u64()..g.link_ends[i].to_u64() {
+            let link = g.links[l]
+            let child = link.child.to_u64()
+            parents[next[child].to_u64()] = 2 * i + (if link.wide { 1 } else { 0 })
+            next[child] += 1
+        }
+    }
+    g.parent_starts = starts
+    g.parents = parents
+    g.parents_stale = false
+}
+
+/// Orders the objects topologically, always taking the lowest index whose holders have all been taken.
+pub fn OtGraph.sort_topologically(mut g: OtGraph) {
+    let n = g.len()
+    g.order.clear()
+    if n <= 1 {
+        if n == 1 { g.order.push(0) }
+        return
+    }
+    g.update_parents()
+    let seen: Vec<u32> = Vec.filled(n, 0)
+    // The queue holds complements, since its greatest comes first.
+    let queue: std.BinaryHeap<u32> = std.BinaryHeap.new()
+    queue.push(~g.root)
+    let position: u32 = 0
+    while queue.pop() is .Some(turned) {
+        let object = (~turned).to_u64()
+        g.order.push(object.to_u32())
+        g.positions[object] = position
+        position += g.sizes[object]
+        for l in g.link_starts[object].to_u64()..g.link_ends[object].to_u64() {
+            let child = g.links[l].child.to_u64()
+            seen[child] += 1
+            if seen[child] == g.parent_starts[child + 1] - g.parent_starts[child] { queue.push(~child.to_u32()) }
+        }
+    }
+}
+
+/// Orders the objects topologically by space and then by distance from the root, of equal distances the one reached first.
+pub fn OtGraph.sort_by_distance(mut g: OtGraph) {
+    let n = g.len()
+    g.update_parents()
+    let distances = g.distances()
+    g.mark_near()
+    g.order.clear()
+    let seen: Vec<u32> = Vec.filled(n, 0)
+    let queue: std.BinaryHeap<OtRank> = std.BinaryHeap.new()
+    queue.push(OtRank { space: std.u32.MAX, distance: std.u64.MAX, order: std.u32.MAX, object: g.root })
+    let position: u32 = 0
+    let reached: u32 = 1
+    while queue.pop() is .Some(rank) {
+        let object = rank.object.to_u64()
+        g.order.push(rank.object)
+        g.positions[object] = position
+        position += g.sizes[object]
+        for l in g.link_starts[object].to_u64()..g.link_ends[object].to_u64() {
+            let child = g.links[l].child.to_u64()
+            seen[child] += 1
+            if seen[child] == g.parent_starts[child + 1] - g.parent_starts[child] {
+                queue.push(OtRank { space: ~g.spaces[child], distance: ~distances[child], order: ~reached, object: child.to_u32() })
+                reached += 1
+            }
+        }
+    }
+}
+
+/// Each object's shortest distance from the root, where a link costs the size of the object it points to and the reach of its width, so that what a narrow offset points to is near.
+pub fn OtGraph.distances(g: OtGraph) -> Vec<u64> {
+    let n = g.len()
+    let distances: Vec<u64> = Vec.filled(n, std.u64.MAX)
+    distances[g.root.to_u64()] = 0
+    let done: Vec<bool> = Vec.filled(n, false)
+    let queue: std.BinaryHeap<OtReached> = std.BinaryHeap.new()
+    queue.push(OtReached { distance: std.u64.MAX, object: g.root })
+    while queue.pop() is .Some(next) {
+        let object = next.object.to_u64()
+        if done[object] { continue }
+        done[object] = true
+        let distance = distances[object]
+        for l in g.link_starts[object].to_u64()..g.link_ends[object].to_u64() {
+            let link = g.links[l]
+            let child = link.child.to_u64()
+            if done[child] { continue }
+            let reach: u64 = if link.wide { 0x1_0000_0000 } else { 0x1_0000 }
+            let through = distance + g.sizes[child].to_u64() + reach
+            if through < distances[child] {
+                distances[child] = through
+                queue.push(OtReached { distance: ~through, object: link.child })
+            }
+        }
+    }
+    distances
+}
+
+/// Puts the objects that 16-bit offsets reach from the root in the space of the near ones.
+pub fn OtGraph.mark_near(mut g: OtGraph) {
+    let stack: Vec<u32> = [g.root]
+    let at: u64 = 0
+    while at < stack.len() {
+        let object = stack[at].to_u64()
+        at += 1
+        if g.spaces[object] == OT_SPACE_NEAR { continue }
+        g.spaces[object] = OT_SPACE_NEAR
+        for l in g.link_starts[object].to_u64()..g.link_ends[object].to_u64() {
+            if !g.links[l].wide { stack.push(g.links[l].child) }
+        }
+    }
+}
+
+/// The links whose offsets do not fit, by the index of the object that holds them.
+pub fn OtGraph.overflows(g: OtGraph) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for i in 0..g.len() {
+        if !g.alive[i] { continue }
+        for l in g.link_starts[i].to_u64()..g.link_ends[i].to_u64() {
+            let link = g.links[l]
+            if !link.wide && g.positions[link.child.to_u64()].wrapping_sub(g.positions[i]).to_u64() > OT_REACH { out.push((i.to_u32(), link.child)) }
+        }
+    }
+    out
+}
+
+pub fn OtGraph.fits(g: OtGraph) -> bool {
+    for i in 0..g.len() {
+        if !g.alive[i] { continue }
+        let position = g.positions[i]
+        for l in g.link_starts[i].to_u64()..g.link_ends[i].to_u64() {
+            let link = g.links[l]
+            if !link.wide && g.positions[link.child.to_u64()].wrapping_sub(position).to_u64() > OT_REACH { return false }
+        }
+    }
+    true
+}
+
+/// Finds an order in which every offset fits, and answers the count of offsets that do not when it finds none.
+pub fn OtGraph.pack(mut g: OtGraph) -> u64 {
+    g.sort_topologically()
+    if g.fits() { return 0 }
+    g.sort_by_distance()
+    if g.fits() { return 0 }
+    g.split_subtables()
+    g.promote_lookups()
+    g.separate_spaces()
+    g.sort_by_distance()
+    loop {
+        let overflows = g.overflows()
+        if overflows.is_empty() { return 0 }
+        if !g.separate_overflowing(overflows) { return overflows.len() }
+        g.sort_by_distance()
+    }
+}
+
+/// The objects one after another in the packed order, their offsets filled in.
+pub fn OtGraph.written(g: OtGraph) -> std.bytes.Bytes {
+    let total: u64 = 0
+    for object in g.order { total += g.sizes[object.to_u64()].to_u64() }
+    let out = std.bytes.Bytes.with_capacity(total)
+    for object in g.order { out.push_bytes(g.bytes_of(object)) }
+    let head: u32 = 0
+    for object in g.order {
+        let i = object.to_u64()
+        for l in g.link_starts[i].to_u64()..g.link_ends[i].to_u64() {
+            let link = g.links[l]
+            let offset = g.positions[link.child.to_u64()] - head
+            let at = (head + link.pos).to_u64()
+            if link.wide { out.put_u32_be(at, offset) } else { out.put_u16_be(at, ot_short(offset.to_u64())) }
+        }
+        head += g.sizes[i]
+    }
+    out
+}
+
+/// Marks the objects reachable from `object`, itself among them.
+pub fn OtGraph.mark_subgraph(g: OtGraph, object: u32, mut marks: Vec<bool>) {
+    let stack: Vec<u32> = [object]
+    let at: u64 = 0
+    while at < stack.len() {
+        let i = stack[at].to_u64()
+        at += 1
+        if marks[i] { continue }
+        marks[i] = true
+        for l in g.link_starts[i].to_u64()..g.link_ends[i].to_u64() {
+            if !marks[g.links[l].child.to_u64()] { stack.push(g.links[l].child) }
+        }
+    }
+}
+
+/// Drops the objects that the root does not reach.
+pub fn OtGraph.drop_orphans(mut g: OtGraph) {
+    let marks: Vec<bool> = Vec.filled(g.len(), false)
+    g.mark_subgraph(g.root, mut marks)
+    g.alive = marks
+}
+
+/// The lookup type in a lookup's kind.
+priv fn ot_kind_type(kind: u16) -> u16 { kind & 0xFF }
+
+/// Makes extension lookups of the lookups that do not fit in the reach of 16-bit offsets, the ones with the fewest subtables for their bytes first.
+pub fn OtGraph.promote_lookups(mut g: OtGraph) {
+    let candidates: Vec<u32> = []
+    for i in 0..g.len() {
+        let kind = g.kinds[i]
+        if g.alive[i] && kind != OT_KIND_OTHER && kind != OT_KIND_GSUB + OT_GSUB_EXTENSION && kind != OT_KIND_GPOS + OT_GPOS_EXTENSION { candidates.push(i.to_u32()) }
+    }
+    if candidates.is_empty() { return }
+    let holder: Option<u32> = .None
+    for lookup in candidates {
+        for parent in g.parents_of(lookup) {
+            let held = (parent >> 1).to_u32()
+            if holder is .Some(other) && other != held { return }
+            holder = .Some(held)
+        }
+    }
+    let .Some(list) = holder else { return }
+    let promoted = g.lookups_to_promote(candidates, list)
+    for lookup in promoted {
+        let i = lookup.to_u64()
+        let kind = g.kinds[i]
+        for l in g.link_starts[i].to_u64()..g.link_ends[i].to_u64() {
+            let subtable = g.links[l].child
+            let extension = g.add_extension(ot_kind_type(kind), subtable)
+            g.links[l] = OtLink { child: extension, ..g.links[l] }
+        }
+        let wrapped: u16 = if kind & OT_KIND_GPOS != 0 { OT_GPOS_EXTENSION } else { OT_GSUB_EXTENSION }
+        g.bytes.put_u16_be(g.starts[i].to_u64(), wrapped)
+        g.kinds[i] = (kind & 0xFF00) + wrapped
+    }
+    g.parents_stale = true
+}
+
+pub struct OtLookupSize {
+    lookup: u32
+    subgraph: u64
+    subtables: u64
+    density: u64
+}
+
+/// The lookups to make extension lookups: taken by their subtables for each byte, the densest first, a lookup keeps its type as long as the layers of the table it adds to stay in reach.
+pub fn OtGraph.lookups_to_promote(g: OtGraph, candidates: Vec<u32>, list: u32) -> Vec<u32> {
+    let sizes: Vec<OtLookupSize> = []
+    // An object is met in the round of the lookup that last reached it.
+    let met: Vec<u32> = Vec.filled(g.len(), 0)
+    let round: u32 = 0
+    let stack: Vec<u32> = []
+    for lookup in candidates {
+        round += 1
+        let subgraph: u64 = 0
+        stack.push(lookup)
+        met[lookup.to_u64()] = round
+        while (try stack.pop()).ok() is .Some(object) {
+            subgraph += g.sizes[object.to_u64()].to_u64()
+            for l in g.link_starts[object.to_u64()].to_u64()..g.link_ends[object.to_u64()].to_u64() {
+                let child = g.links[l].child
+                if met[child.to_u64()] == round { continue }
+                met[child.to_u64()] = round
+                stack.push(child)
+            }
+        }
+        let subtables = g.links_of(lookup).len()
+        let density = (subtables.to_f64() / subgraph.to_f64() * 1e9).to_u64()
+        sizes.push(OtLookupSize { lookup, subgraph, subtables, density })
+    }
+    sizes.sort_by() { a, b => b.density.cmp(a.density) }
+    // An extension subtable's bytes.
+    let extension: u64 = 8
+    // The bytes of the lookup list and its lookups, of the lookups and their subtables, and of the subtables and all below them, first as if every lookup were an extension lookup.
+    let upper = g.sizes[list.to_u64()].to_u64()
+    let middle: u64 = 0
+    let lower: u64 = 0
+    for size in sizes {
+        middle += size.subtables * extension
+        lower += size.subtables * extension
+    }
+    let full = false
+    let out: Vec<u32> = []
+    for size in sizes {
+        if !full {
+            let own = g.sizes[size.lookup.to_u64()].to_u64()
+            let below: u64 = 0
+            for link in g.links_of(size.lookup) { below += g.sizes[link.child.to_u64()].to_u64() }
+            upper += own
+            middle += own + below
+            middle -= size.subtables * extension
+            // The subtables count once for each link to them, and once in the subgraph.
+            lower += size.subgraph - own
+            if upper < OT_REACH && middle < OT_REACH && lower < OT_REACH { continue }
+            full = true
+        }
+        out.push(size.lookup)
+    }
+    out
+}
+
+/// Gives each connected group of the subgraphs behind 32-bit offsets a space of its own.
+pub fn OtGraph.separate_spaces(mut g: OtGraph) {
+    g.update_parents()
+    let n = g.len()
+    let inside: Vec<bool> = Vec.filled(n, false)
+    let is_root: Vec<bool> = Vec.filled(n, false)
+    let queued: Vec<bool> = Vec.filled(n, false)
+    let queue: Vec<u32> = [g.root]
+    let at: u64 = 0
+    while at < queue.len() {
+        let object = queue[at].to_u64()
+        at += 1
+        if inside[object] { continue }
+        for l in g.link_starts[object].to_u64()..g.link_ends[object].to_u64() {
+            let link = g.links[l]
+            if link.wide {
+                is_root[link.child.to_u64()] = true
+                g.mark_subgraph(link.child, mut inside)
+            } else if !queued[link.child.to_u64()] {
+                queued[link.child.to_u64()] = true
+                queue.push(link.child)
+            }
+        }
+    }
+    // The search for what is connected stops at the objects outside the subgraphs, as far as the last order holds them: an object that splitting or promotion has added is not in it, and the search goes through that one.
+    let visited: Vec<bool> = Vec.filled(n, false)
+    for object in g.order { visited[object.to_u64()] = !inside[object.to_u64()] }
+    for root in 0..n {
+        if !is_root[root] { continue }
+        let connected: Vec<u32> = []
+        while visited.len() < g.len() { visited.push(false) }
+        let stack: Vec<u32> = [root.to_u32()]
+        while (try stack.pop()).ok() is .Some(object) {
+            let i = object.to_u64()
+            if visited[i] { continue }
+            visited[i] = true
+            if i < n && is_root[i] {
+                is_root[i] = false
+                connected.push(object)
+            }
+            for parent in g.parents_of(object) { stack.push((parent >> 1).to_u32()) }
+            for link in g.links_of(object) { stack.push(link.child) }
+        }
+        connected.sort()
+        g.isolate(mut connected)
+    }
+}
+
+/// Moves the subgraph of `roots`, which ascend, to a new space. An object that something outside the subgraph points to as well is copied with all below it, and the links of the subgraph go to the copy. The roots become the copies of those that were copied. The cost follows the subgraph and what holds its roots, not the graph, since a table of many extension subtables is separated one by one.
+pub fn OtGraph.isolate(mut g: OtGraph, mut roots: Vec<u32>) {
+    g.update_parents()
+    while g.inner.len() < g.len() {
+        g.inner.push(0)
+        g.copies.push(OT_NONE)
+    }
+    // The 32-bit links to a root are inside.
+    let wide_holders: Vec<u32> = []
+    let members: Vec<u32> = []
+    for root in roots {
+        let wide: u32 = 0
+        for parent in g.parents_of(root) {
+            if parent & 1 == 1 {
+                wide_holders.push(ot_index(parent >> 1))
+                wide += 1
+            }
+        }
+        g.inner[root.to_u64()] = 1 + wide
+        members.push(root)
+    }
+    let at: u64 = 0
+    while at < members.len() {
+        let object = members[at].to_u64()
+        at += 1
+        for l in g.link_starts[object].to_u64()..g.link_ends[object].to_u64() {
+            let child = g.links[l].child.to_u64()
+            if g.inner[child] == 0 {
+                g.inner[child] = 1
+                members.push(g.links[l].child)
+            }
+            g.inner[child] += 1
+        }
+    }
+    // Copies are numbered in the order of what they copy.
+    members.sort()
+    g.next_space += 1
+    let space = g.next_space
+    g.set_space_roots(space, roots.len())
+    let copied = false
+    for object in members {
+        if (g.inner[object.to_u64()] - 1).to_u64() < g.parents_of(object).len() {
+            let _ = g.duplicate(object, space)
+            copied = true
+        }
+    }
+    for object in members {
+        if g.copies[object.to_u64()] != OT_NONE { continue }
+        g.spaces[object.to_u64()] = space
+        if copied { g.follow_copies(object.to_u64(), false) }
+    }
+    if copied {
+        for holder in wide_holders { g.follow_copies(holder.to_u64(), true) }
+        for i in 0..roots.len() {
+            let copy = g.copies[roots[i].to_u64()]
+            if copy != OT_NONE { roots[i] = copy }
+        }
+        g.parents_stale = true
+    }
+    for object in members {
+        g.inner[object.to_u64()] = 0
+        g.copies[object.to_u64()] = OT_NONE
+    }
+}
+
+/// Points an object's links, or only its 32-bit links, to the copies of what they point to.
+pub fn OtGraph.follow_copies(mut g: OtGraph, object: u64, wide_only: bool) {
+    for l in g.link_starts[object].to_u64()..g.link_ends[object].to_u64() {
+        let link = g.links[l]
+        if wide_only && !link.wide { continue }
+        if link.child.to_u64() < g.copies.len() && g.copies[link.child.to_u64()] != OT_NONE {
+            g.links[l] = OtLink { child: g.copies[link.child.to_u64()], ..link }
+        }
+    }
+}
+
+pub fn OtGraph.set_space_roots(mut g: OtGraph, space: u32, count: u64) {
+    while g.space_roots.len() <= space.to_u64() { g.space_roots.push(0) }
+    g.space_roots[space.to_u64()] = count
+}
+
+/// Copies an object with all below it into a space, each once, and answers the copy. A copy takes its index before the copies below it.
+pub fn OtGraph.duplicate(mut g: OtGraph, object: u32, space: u32) -> u32 {
+    let i = object.to_u64()
+    if g.copies[i] != OT_NONE { return g.copies[i] }
+    let copy = g.len()
+    g.starts.push(g.starts[i])
+    g.sizes.push(g.sizes[i])
+    let first = g.links.len()
+    let count = (g.link_ends[i] - g.link_starts[i]).to_u64()
+    for l in 0..count { g.links.push(g.links[g.link_starts[i].to_u64() + l]) }
+    g.link_starts.push(ot_index(first))
+    g.link_ends.push(ot_index(first + count))
+    g.kinds.push(g.kinds[i])
+    g.alive.push(true)
+    g.spaces.push(space)
+    g.positions.push(0)
+    g.parents_stale = true
+    for l in first..first + count {
+        let child = g.duplicate(g.links[l].child, space)
+        g.links[l] = OtLink { child, ..g.links[l] }
+    }
+    g.copies[i] = ot_index(copy)
+    ot_index(copy)
+}
+
+/// Moves up to half of the roots of each separated space that overflows, those whose subgraphs overflow, to a new space. Answers false when no space can be divided further.
+pub fn OtGraph.separate_overflowing(mut g: OtGraph, overflows: Vec<(u32, u32)>) -> bool {
+    // Space and root in one number.
+    let moved: Vec<u64> = []
+    for overflow in overflows {
+        let space = g.spaces[overflow.0.to_u64()]
+        if space < OT_SPACE_FIRST || g.space_roots[space.to_u64()] < 2 { continue }
+        let root = overflow.0
+        loop {
+            let parent = (g.parents_of(root)[0] >> 1).to_u32()
+            if g.spaces[parent.to_u64()] != space { break }
+            root = parent
+        }
+        moved.push((space.to_u64() << 32) | root.to_u64())
+    }
+    if moved.is_empty() { return false }
+    moved.sort_u64()
+    let at: u64 = 0
+    while at < moved.len() {
+        let space = moved[at] >> 32
+        let roots: Vec<u32> = []
+        while at < moved.len() && moved[at] >> 32 == space {
+            let root = (moved[at] & 0xFFFFFFFF).to_u32()
+            if roots.is_empty() || roots[roots.len() - 1] != root { roots.push(root) }
+            at += 1
+        }
+        roots.truncate(g.space_roots[space] / 2)
+        g.isolate(mut roots)
+        g.space_roots[space] -= roots.len()
+    }
+    true
+}
+
+/// Builds a graph object by object. Objects nest: what is written while one is open goes to the innermost.
+pub struct OtStore {
+    graph: OtGraph
+    /// The bytes and links of the open objects, the outermost first.
+    open: std.bytes.Bytes
+    open_links: Vec<OtLink>
+    /// Where each open object starts in `open` and in `open_links`, in one number.
+    frames: Vec<u64>
+    /// Each object's hash, and a table from hash to index plus one, 0 for an empty place.
+    hashes: Vec<u64>
+    table: Vec<u32>
+}
+
+pub fn OtStore.new() -> OtStore {
+    OtStore { graph: OtGraph.new(), open: std.bytes.Bytes.new(), open_links: [], frames: [], hashes: [], table: Vec.filled(1024, 0) }
+}
+
+/// Opens an object.
+pub fn OtStore.begin(mut s: OtStore) { s.frames.push((s.open.len() << 32) | s.open_links.len()) }
+
+pub fn OtStore.word(mut s: OtStore, word: u16) { s.open.push_u16_be(word) }
+
+pub fn OtStore.words(mut s: OtStore, words: [u16]) {
+    for word in words { s.open.push_u16_be(word) }
+}
+
+/// Writes a 16-bit offset to an object into the innermost open object.
+pub fn OtStore.link(mut s: OtStore, child: u32) {
+    let start = s.frames[s.frames.len() - 1] >> 32
+    s.open_links.push(OtLink { pos: ot_index(s.open.len() - start), child, wide: false })
+    s.open.push_u16_be(0xFFFF)
+}
+
+/// Writes a 32-bit offset to an object into the innermost open object.
+pub fn OtStore.wide_link(mut s: OtStore, child: u32) {
+    let start = s.frames[s.frames.len() - 1] >> 32
+    s.open_links.push(OtLink { pos: ot_index(s.open.len() - start), child, wide: true })
+    s.open.push_u32_be(0xFFFFFFFF)
+}
+
+@overflow(wrap)
+priv fn ot_mix(hash: u64, word: u64) -> u64 {
+    let mixed = (hash ^ word) * 0x9E3779B97F4A7C15
+    mixed ^ (mixed >> 32)
+}
+
+priv fn ot_object_hash(bytes: [u8], links: [OtLink]) -> u64 {
+    let hash = ot_mix(bytes.len(), links.len())
+    let at: u64 = 0
+    while at + 8 <= bytes.len() {
+        hash = ot_mix(hash, std.bytes.load_u64_le(bytes, at))
+        at += 8
+    }
+    let tail: u64 = 0
+    while at < bytes.len() {
+        tail = (tail << 8) | bytes[at].to_u64()
+        at += 1
+    }
+    hash = ot_mix(hash, tail)
+    for link in links { hash = ot_mix(hash, (link.pos.to_u64() << 32) | link.child.to_u64()) }
+    hash
+}
+
+priv fn ot_same_links(a: [OtLink], b: [OtLink]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].pos != b[i].pos || a[i].child != b[i].child || a[i].wide != b[i].wide { return false }
+    }
+    true
+}
+
+/// Closes the innermost open object, and answers its index: that of an equal object when there is one, whose kind then stands.
+pub fn OtStore.end(mut s: OtStore, kind: u16) -> u32 {
+    let frame = s.frames[s.frames.len() - 1]
+    s.frames.truncate(s.frames.len() - 1)
+    let start = frame >> 32
+    let link_start = frame & 0xFFFFFFFF
+    let hash = ot_object_hash(s.open.view_range(start, s.open.len()), s.open_links.view_of()[link_start..])
+    let mask = s.table.len() - 1
+    let slot = hash & mask
+    let found = OT_NONE
+    while s.table[slot] != 0 {
+        let other = s.table[slot] - 1
+        if s.hashes[other.to_u64()] == hash && std.bytes.eq(s.graph.bytes_of(other), s.open.view_range(start, s.open.len())) && ot_same_links(s.graph.links_of(other), s.open_links.view_of()[link_start..]) {
+            found = other
+            break
+        }
+        slot = (slot + 1) & mask
+    }
+    if found == OT_NONE {
+        found = s.graph.add(s.open.view_range(start, s.open.len()), s.open_links.view_of()[link_start..], kind)
+        s.hashes.push(hash)
+        s.table[slot] = found + 1
+        if s.hashes.len() * 2 > s.table.len() { s.grow() }
+    }
+    s.open.truncate(start)
+    s.open_links.truncate(link_start)
+    found
+}
+
+pub fn OtStore.grow(mut s: OtStore) {
+    let table: Vec<u32> = Vec.filled(s.table.len() * 4, 0)
+    let mask = table.len() - 1
+    for i in 0..s.hashes.len() {
+        let slot = s.hashes[i] & mask
+        while table[slot] != 0 { slot = (slot + 1) & mask }
+        table[slot] = (i + 1).to_u32()
+    }
+    s.table = table
+}

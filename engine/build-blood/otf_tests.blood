@@ -1,0 +1,388 @@
+// The tests of what read-back reads of a layout table, a character map and GDEF. A table is given as its 16-bit words; each fixture's comment gives the offsets it is laid out by.
+namespace ams_build
+
+/// The bytes of 16-bit words.
+priv fn otf_words(words: [u16]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(2 * words.len())
+    for word in words {
+        out.push((word >> 8).to_u8())
+        out.push((word & 0xFF).to_u8())
+    }
+    out
+}
+
+priv fn otf_tag_words(tag: str) -> Vec<u16> { [tag.byte(0).to_u16() << 8 | tag.byte(1).to_u16(), tag.byte(2).to_u16() << 8 | tag.byte(3).to_u16()] }
+
+/// These lists of words, one after another.
+priv fn otf_joined(parts: [Vec<u16>]) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for part in parts { for word in part { out.push(word) } }
+    out
+}
+
+priv fn otf_whole(bytes: [u8]) -> ams_sweep.TableSpan { ams_sweep.TableSpan { start: 0, end: bytes.len() } }
+
+priv fn otf_order(names: [str]) -> OtfGlyphs { OtfGlyphs.new(names) catch { BuildError { .. } => OtfGlyphs.none() } }
+
+priv fn otf_letters() -> OtfGlyphs { otf_order(["n", "a", "b"]) }
+
+/// One subtable, in the layout it is read into.
+priv fn otf_one(table: OtfTable, kind: u64, words: [u16]) -> (OtfLayout, OtfSubtable) fails { BuildError } {
+    let bytes = otf_words(words)
+    let t = OtfLayout.new()
+    let read = t.read_subtable(table, kind, bytes, otf_whole(bytes), otf_letters())?
+    (t, read)
+}
+
+/// What the refusal of a subtable says, or that it reads.
+priv fn otf_refusal(table: OtfTable, kind: u64, words: [u16]) -> str {
+    let _read = otf_one(table, kind, words) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+/// What the refusal of a GSUB says, or that it reads.
+priv fn otf_gsub_refusal(words: [u16]) -> str {
+    let bytes = otf_words(words)
+    let _read = otf_layout(.Gsub, bytes, otf_whole(bytes), otf_letters()) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+/// A GSUB of one lookup of a type, with no script and no feature: the script list at 10, the feature list at 12, the lookup list at 14, the lookup at 18 and its subtables after its offsets.
+priv fn otf_one_lookup(kind: u16, subtables: [Vec<u16>]) -> Vec<u16> {
+    let count = subtables.len().to_u16()
+    let out: Vec<u16> = [1, 0, 10, 12, 14, 0, 0, 1, 4, kind, 0, count]
+    let at = 6 + 2 * count
+    for subtable in subtables {
+        out.push(at)
+        at += 2 * subtable.len().to_u16()
+    }
+    for subtable in subtables { for word in subtable { out.push(word) } }
+    out
+}
+
+test "a glyph order that names a glyph twice is refused" {
+    let told = ""
+    let _none = OtfGlyphs.new(["a", "a"]) catch { BuildError { message } => {
+        told = message.clone()
+        OtfGlyphs.none()
+    } }
+    assert told == "the glyph order names a twice, which no font compile writes"
+    let glyphs = otf_letters()
+    assert glyphs.intern("b") == 2 && glyphs.intern("other") == 3 && glyphs.in_font("other") == .None && glyphs.find("other") == .Some(3) && glyphs.name(3) == "other"
+    assert glyphs.ranks() == [2, 0, 1, 3]
+}
+
+priv fn shown_glyphs(glyphs: [u32]) -> str {
+    let out = ""
+    for glyph in glyphs { out.push("$glyph ") }
+    out
+}
+
+/// A coverage read at the offset 2, since an offset of 0 names no table.
+priv fn otf_covered(words: [u16]) -> str {
+    let bytes = otf_words(otf_joined([[0], words.to_vec()]))
+    let pool = OtfPool.new()
+    let run = otf_coverage(bytes, otf_whole(bytes), 2, 5, mut pool) catch { BuildError { message } => { return message.clone() } }
+    shown_glyphs(run.of(pool.glyphs))
+}
+
+/// A class definition read at the offset 2.
+priv fn otf_classes_read(words: [u16]) -> str {
+    let bytes = otf_words(otf_joined([[0], words.to_vec()]))
+    let pool = OtfPool.new()
+    let run = otf_class_def(bytes, otf_whole(bytes), 2, 5, mut pool) catch { BuildError { message } => { return message.clone() } }
+    let out = "top ${pool.top_class(run)}"
+    for entry in run.of(pool.classed) { out.push(" ${otf_classed_glyph(entry)}:${otf_class(entry)}") }
+    out
+}
+
+test "a coverage reads its glyphs in coverage order" {
+    assert otf_covered([2, 2, 1, 1, 0, 3, 4, 1]) == "1 3 4 " && otf_covered([2, 2, 1, 1, 2, 3, 4, 0]) == "3 4 1 " && otf_covered([1, 2, 1, 4]) == "1 4 "
+}
+
+test "a coverage out of order, out of range or miscounted is refused" {
+    assert otf_covered([2, 1, 2, 9, 0]).contains("past the 5 glyphs")
+    assert otf_covered([2, 1, 3, 2, 0]).contains("ends before it starts")
+    assert otf_covered([2, 2, 1, 1, 0, 3, 4, 5]).contains("coverage indices")
+    assert otf_covered([2, 2, 3, 4, 0, 1, 1, 2]).contains("not in ascending glyph order")
+    assert otf_covered([2, 2, 1, 2, 0, 2, 4, 2]).contains("overlap")
+    assert otf_covered([1, 2, 4, 1]).contains("not in ascending glyph order") && otf_covered([1, 2, 1, 1]).contains("not in ascending glyph order")
+    assert otf_covered([3, 9, 9]).contains("format 3")
+}
+
+test "a class definition leaves out class 0 and is refused where it overlaps or passes the font" {
+    assert otf_classes_read([2, 2, 1, 2, 5, 3, 3, 0]) == "top 5 1:5 2:5"
+    assert otf_classes_read([2, 1, 1, 1, 6]).contains("class 6")
+    assert otf_classes_read([1, 4, 2, 1, 1]).contains("past the font")
+    assert otf_classes_read([2, 2, 1, 2, 1, 2, 3, 2]).contains("over the range before it")
+    assert otf_classes_read([7, 9]).contains("format 7")
+}
+
+test "a single adjustment of format 2 reads one value for each covered glyph" {
+    // The coverage at 16, the values an x placement and an x advance.
+    let words: Vec<u16> = [2, 16, 0x0005, 2, 10, 0xFFCE, 0, 20, 1, 2, 1, 2]
+    let (t, read) = otf_one(.Gpos, 1, words)?
+    assert read.kind == .SinglePos && read.format == 2 && read.value_format == 5 && t.glyphs_of(read.covered) == [1, 2]
+    let values = read.items.of(t.values)
+    assert values.len() == 2 && values[0] == OtfValue { held: true, x_placement: 10, y_placement: 0, x_advance: -50, y_advance: 0 } && values[1].x_advance == 20
+    words[2] = 0x0044
+    assert otf_refusal(.Gpos, 1, words).contains("device")
+    assert otf_refusal(.Gpos, 1, [2, 10, 4, 1, 20, 1, 2, 1, 2]).contains("1 for its 2 covered glyphs")
+}
+
+test "a pair adjustment of format 1 reads each first glyph's pairs" {
+    // The coverage at 12, one pair set at 18.
+    let words: Vec<u16> = [1, 12, 4, 0, 1, 18, 1, 1, 1, 1, 2, 0xFFE2]
+    let (t, read) = otf_one(.Gpos, 2, words)?
+    let sets = read.items.of(t.runs)
+    assert read.kind == .PairPos && t.glyphs_of(read.covered) == [1] && sets.len() == 1
+    let pairs = sets[0].of(t.pairs)
+    assert pairs.len() == 1 && pairs[0].second == 2 && pairs[0].one.x_advance == -30 && !pairs[0].two.held
+    words[5] = 0
+    assert otf_refusal(.Gpos, 2, words).contains("NULL")
+    assert otf_refusal(.Gpos, 2, [1, 12, 4, 0, 1, 18, 1, 1, 1, 2, 2, 5, 1, 5]).contains("ascending")
+}
+
+test "a pair adjustment with more classes than its class definitions give is refused" {
+    assert otf_refusal(.Gpos, 2, [2, 16, 0, 0, 22, 26, 0xFFFF, 0xFFFF, 1, 1, 1, 2, 0, 2, 0]).contains("counts 65535 and 65535 classes where its ClassDefs define 1 and 1")
+}
+
+/// A mark-to-ligature attachment of one class: the mark coverage at 12, the ligature coverage at 18, the mark array at 24 and the ligature array at 36, whose one ligature has one component.
+priv fn otf_ligature_marks(class: u16, attaches: u16) -> Vec<u16> { [1, 12, 18, 1, 24, 36, 1, 1, 1, 1, 1, 2, 1, class, 6, 1, 100, 200, attaches, 4, 1, 4, 1, 50, 60] }
+
+test "a mark-to-ligature attachment reads its marks, its bases and every anchor" {
+    let (t, read) = otf_one(.Gpos, 5, otf_ligature_marks(0, 1))?
+    assert read.kind == .MarkLigPos && t.glyphs_of(read.covered) == [1] && t.glyphs_of(read.bases) == [2]
+    let marks = read.items.of(t.marks)
+    assert marks.len() == 1 && marks[0] == OtfMark { class: 0, anchor: OtfAnchor { held: true, x: 100, y: 200 } }
+    let device = otf_ligature_marks(0, 1)
+    device[22] = 3
+    device.push(30)
+    device.push(0)
+    assert otf_refusal(.Gpos, 5, device).contains("device")
+    assert otf_refusal(.Gpos, 5, otf_ligature_marks(1, 1)).contains("past its attachment's 1 classes")
+    assert otf_refusal(.Gpos, 5, otf_ligature_marks(0, 2)).contains("2 for its 1 covered glyphs")
+}
+
+/// A GSUB of a version whose feature list holds `ss01`, with no script and no lookup.
+priv fn otf_versioned(minor: u16, variations: u16) -> Vec<u16> {
+    let at: u16 = if minor == 1 { 14 } else { 10 }
+    let extra: Vec<u16> = if minor == 1 { [0, variations] } else { [] }
+    otf_joined([[1, minor, at, at + 2, at + 14], extra, [0, 1], otf_tag_words("ss01"), [8, 0, 0, 0, 0, 0]])
+}
+
+test "feature variations and scripts out of order are refused" {
+    assert otf_gsub_refusal(otf_versioned(0, 0)) == "it reads" && otf_gsub_refusal(otf_versioned(1, 0)) == "it reads"
+    assert otf_gsub_refusal(otf_versioned(1, 40)).contains("FeatureVariations")
+    assert otf_gsub_refusal(otf_joined([[1, 0, 10, 30, 32, 2], otf_tag_words("latn"), [14], otf_tag_words("DFLT"), [14, 0, 0, 0, 0]])).contains("not in ascending order")
+}
+
+test "a language system that registers two features of one tag is refused" {
+    // The default language system at 22 registers both features, the feature list at 32, the empty lookup list at 50.
+    let words = otf_joined([[1, 0, 10, 32, 50, 1], otf_tag_words("DFLT"), [8, 4, 0, 0, 0xFFFF, 2, 0, 1, 2], otf_tag_words("kern"), [14], otf_tag_words("kern"), [14, 0, 0, 0]])
+    assert otf_gsub_refusal(words).contains("its GSUB script DFLT's default language system registers two kern features")
+}
+
+test "a rule of no input glyph is refused" {
+    // The coverage at 8, one rule set at 14 holding one rule at 4.
+    assert otf_refusal(.Gsub, 6, [1, 8, 1, 14, 1, 1, 1, 1, 4, 0, 0, 0, 0]).contains("no input glyph")
+    assert otf_refusal(.Gsub, 5, [3, 0, 0]).contains("a contextual rule has no input glyph")
+}
+
+test "a table that runs past its data or counts wrong is refused" {
+    // A feature list that counts two records and holds one.
+    let feature = otf_words(otf_joined([[2], otf_tag_words("ss01"), [8]]))
+    let told = ""
+    otf_through(otf_whole(feature), 2 + 6 * ams_sweep.be16(feature, 0), "a feature list") catch { BuildError { message } => { told = message.clone() } }
+    assert told == "a feature list runs past the end of its data"
+    assert otf_refusal(.Gpos, 3, [2, 6, 0, 1, 1, 1]).contains("cursive attachment of format 2")
+    assert otf_refusal(.Gsub, 1, [1, 0, 1]).contains("NULL offset")
+    assert otf_refusal(.Gsub, 1, [2, 8, 2, 1, 1, 1, 1, 1]).contains("2 for its 1 covered glyphs")
+    assert otf_gsub_refusal([1, 0, 10, 12, 14, 0, 0, 1, 4, 9, 0, 0]).contains("lookup type 9")
+}
+
+test "a wide format is refused by its size before its format" {
+    // Format 4 of a single substitution, whose fixed part is longer than the table.
+    assert otf_refusal(.Gsub, 1, [4, 0]).contains("An offset was out of bounds")
+    assert otf_refusal(.Gsub, 1, [4, 0, 0, 0, 0, 0]).contains("format 4")
+    assert otf_refusal(.Gsub, 1, [5]).starts_with("a single substitution does not read: Invalid")
+}
+
+test "a reverse chaining lookup and an extension of another format are named" {
+    assert otf_gsub_refusal(otf_one_lookup(8, [[1]])).ends_with("a GSUB lookup of type 8 (reverse chaining), which read-back does not read")
+    assert otf_gsub_refusal(otf_one_lookup(7, [[2, 1, 0, 8]])).ends_with("an extension subtable of format 2, which the specification does not define")
+    assert otf_gsub_refusal(otf_one_lookup(7, [[1, 9, 0, 8]])).ends_with("a GSUB lookup type 9, which the specification does not define")
+}
+
+test "a multiple substitution reads its sequences" {
+    let (t, read) = otf_one(.Gsub, 2, [1, 8, 1, 14, 1, 1, 1, 2, 2, 1])?
+    let sequences = read.items.of(t.runs)
+    assert read.kind == .MultipleSubst && t.glyphs_of(read.covered) == [1] && sequences.len() == 1 && t.glyphs_of(sequences[0]) == [2, 1]
+}
+
+test "each format of a contextual subtable reads as rules of no backtrack and no lookahead" {
+    // Format 1: the coverage at 8, one rule set at 14 holding one rule at 4, the input `a b` and one record.
+    let (glyphs, one) = otf_one(.Gsub, 5, [1, 8, 1, 14, 1, 1, 1, 1, 4, 2, 1, 2, 0, 3])?
+    assert one.kind == .ContextSubst && one.format == 1 && one.is_chain() && glyphs.glyphs_of(one.covered) == [1]
+    let rule = glyphs.rules_of(one)[0]
+    assert rule.backtrack.len() == 0 && rule.lookahead.len() == 0 && glyphs.glyphs_of(rule.input) == [2] && rule.records.of(glyphs.records)[0] == OtfRecord { sequence: 0, lookup: 3 }
+    // Format 2: the coverage at 12, the class definition at 18, the second of two rule sets at 26.
+    let (classes, two) = otf_one(.Gsub, 5, [2, 12, 18, 2, 0, 26, 1, 1, 1, 1, 2, 1, 1, 1, 4, 2, 0, 1])?
+    let sets = two.items.of(classes.runs)
+    assert two.format == 2 && two.input.len() == 1 && classes.pool.classed[two.input.from.to_u64()] == 2 << 16 | 1 && two.backtrack.len() == 0 && two.lookahead.len() == 0
+    assert sets.len() == 2 && sets[0].is_absent() && classes.glyphs_of(sets[1].of(classes.rules)[0].input) == [1]
+    // Format 3: two input coverages at 14 and 20, one record.
+    let (coverages, three) = otf_one(.Gsub, 5, [3, 2, 1, 14, 20, 1, 0, 1, 1, 1, 1, 1, 2])?
+    let input = coverages.rules_of(three)[0].input.of(coverages.runs)
+    assert three.format == 3 && input.len() == 2 && coverages.glyphs_of(input[0]) == [1] && coverages.glyphs_of(input[1]) == [2]
+    assert coverages.rules_of(three)[0].records.of(coverages.records)[0] == OtfRecord { sequence: 1, lookup: 0 }
+    assert otf_one(.Gpos, 7, [3, 1, 0, 8, 1, 1, 1])?.1.kind == .ContextPos
+}
+
+/// A ligature substitution of `a`, whose one set holds these ligatures, each a glyph and its components after the first.
+priv fn otf_ligatures(ligatures: [(u16, Vec<u16>)]) -> Vec<u16> {
+    let out: Vec<u16> = [1, 8, 1, 14, 1, 1, 1, ligatures.len().to_u16()]
+    let at = 2 + 2 * ligatures.len().to_u16()
+    for (_glyph, components) in ligatures {
+        out.push(at)
+        at += 4 + 2 * components.len().to_u16()
+    }
+    for (glyph, components) in ligatures {
+        out.push(glyph)
+        out.push(components.len().to_u16() + 1)
+        for component in components { out.push(component) }
+    }
+    out
+}
+
+test "a ligature that a shaper never reaches is refused" {
+    assert otf_refusal(.Gsub, 4, otf_ligatures([(2, [2]), (2, [2])])).contains("one component sequence twice")
+    assert otf_refusal(.Gsub, 4, otf_ligatures([(2, [2]), (2, [2, 1])])).contains("the ligature set of a lists a ligature after one whose components are a prefix of its own")
+    assert otf_refusal(.Gsub, 4, otf_ligatures([(2, [2, 1]), (2, [2])])) == "it reads"
+    // The prefix need not stand beside the ligature it shadows, in the set or in sorted order.
+    assert otf_refusal(.Gsub, 4, otf_ligatures([(2, [2]), (2, [2, 1]), (2, [2, 0])])).contains("a prefix of its own")
+    assert otf_refusal(.Gsub, 4, otf_ligatures([(2, [2, 0]), (2, [2]), (2, [1]), (2, [2, 1])])).contains("a prefix of its own")
+    assert otf_refusal(.Gsub, 4, otf_ligatures([(2, [2]), (2, [1, 1]), (2, [1])])) == "it reads"
+}
+
+priv fn across(move first: Vec<u16>, move second: Vec<u16>) -> str { otf_gsub_refusal(otf_one_lookup(4, [first, second])) }
+
+test "the ligatures of one glyph are held to one another across subtables" {
+    assert across(otf_ligatures([(2, [2])]), otf_ligatures([(2, [1])])) == "it reads"
+    assert across(otf_ligatures([(2, [2, 1])]), otf_ligatures([(2, [2])])) == "it reads"
+    assert across(otf_ligatures([(2, [2])]), otf_ligatures([(2, [2, 1])])).contains("GSUB lookup 0: the ligatures of a, joined across its subtables in the order a shaper tries them, list a ligature after one whose components are a prefix of its own")
+    assert across(otf_ligatures([(2, [2])]), otf_ligatures([(1, [2])])).contains("the ligatures of a, joined across its subtables in the order a shaper tries them, hold one component sequence twice")
+}
+
+test "a glyph that two subtables of a single substitution cover is refused" {
+    let single: Vec<u16> = [1, 6, 1, 1, 1, 1]
+    assert otf_gsub_refusal(otf_one_lookup(1, [single.clone(), single.clone()])).contains("subtables 0 and 1 both cover a")
+    assert otf_gsub_refusal(otf_one_lookup(1, [single.clone()])) == "it reads"
+}
+
+/// A character map read alone, its pairs of code point and glyph, or its refusal.
+priv fn otf_mapped(format: u16, words: [u16], order: u64) -> str {
+    let bytes = otf_words(words)
+    let read = if format == 4 { try cmap_format_4(bytes, otf_whole(bytes), order) } else { try cmap_format_12(bytes, otf_whole(bytes), order) }
+    match read {
+        .Ok(found) => {
+            let out = ""
+            for one in found { out.push("${one.code}:${one.glyph} ") }
+            out
+        },
+        .Err(BuildError { message }) => message.clone(),
+    }
+}
+
+/// A format-4 map of these segments, each its start, its end and its range offset, all of delta 0, then the final segment and the glyph index array.
+priv fn otf_segments(segments: [(u16, u16, u16)], array: [u16]) -> str {
+    let count = segments.len().to_u16() + 1
+    let words: Vec<u16> = [4, 16 + 8 * count + 2 * array.len().to_u16(), 0, 2 * count, 0, 0, 0]
+    for (_start, end, _offset) in segments { words.push(end) }
+    words.push(0xFFFF)
+    words.push(0)
+    for (start, _end, _offset) in segments { words.push(start) }
+    words.push(0xFFFF)
+    for _ in segments { words.push(0) }
+    words.push(1)
+    for (_start, _end, offset) in segments { words.push(offset) }
+    words.push(0)
+    for word in array { words.push(word) }
+    otf_mapped(4, words, 4)
+}
+
+test "a format-4 character map reads through its deltas and its glyph index array" {
+    assert otf_segments([(3, 3, 0)], []) == "3:3 "
+    // The second character maps through the array to glyph 0.
+    assert otf_segments([(1, 2, 4)], [2, 0]) == "1:2 "
+    assert otf_segments([(2, 3, 0), (1, 1, 0)], []).contains("ascending order")
+    assert otf_segments([(1, 2, 0), (2, 3, 0)], []).contains("overlap")
+    assert otf_segments([(2, 1, 0)], []).contains("backwards")
+    assert otf_segments([(1, 2, 4)], [1]).contains("glyph index array")
+    assert otf_segments([(5, 5, 0)], []).contains("past the glyph order")
+}
+
+/// A format-12 map of these groups, whose length counts `extra` words more.
+priv fn otf_groups(groups: [(u32, u32, u32)], extra: u64) -> str {
+    let words: Vec<u16> = [12, 0, 0, 16 + 12 * groups.len().to_u16() + 2 * extra.to_u16(), 0, 0, 0, groups.len().to_u16()]
+    for (start, end, glyph) in groups { for field in [start, end, glyph] { for word in [field >> 16, field & 0xFFFF] { words.push(word.to_u16()) } } }
+    for _ in 0..extra { words.push(0) }
+    otf_mapped(12, words, 3)
+}
+
+test "a format-12 character map is held to its groups" {
+    assert otf_groups([(0x41, 0x42, 1)], 0) == "65:1 66:2 "
+    assert otf_groups([(0x20, 0xFFFF_FFFF, 1)], 0).contains("past U+10FFFF")
+    assert otf_groups([(0x20, 0x1F, 1)], 0).contains("ends before it starts")
+    assert otf_groups([(0x41, 0x42, 1), (0x42, 0x42, 1)], 0).contains("over the group before it")
+    assert otf_groups([(0x41, 0x43, 1)], 0).contains("past the glyph order")
+    assert otf_groups([(0x41, 0x42, 1)], 2).contains("length")
+}
+
+/// A format-14 map of the selector U+FE00: its default table at 21 holds one character, its other table at 29 maps U+0061 to glyph 1.
+priv fn otf_selector(default: u8) -> str {
+    let bytes: Vec<u8> = [0, 14, 0, 0, 0, 39, 0, 0, 0, 1, 0, 0xFE, 0, 0, 0, 0, 21, 0, 0, 0, 29, 0, 0, 0, 1, 0, 0, default, 0, 0, 0, 0, 1, 0, 0, 0x61, 0, 1]
+    let map = OtfCmap.new()
+    map.read_sequences(bytes, otf_whole(bytes), 2) catch { BuildError { message } => { return message.clone() } }
+    assert map.selectors.len() == 1 && map.selectors[0].code == 0xFE00 && map.default_selectors.len() == 1 && map.default_selectors[0].code == 0xFE00
+    assert map.sequences.len() == 1 && map.sequences[0] == OtfMapped { code: 0x61, glyph: 1 }
+    std.text.show(map.defaults)
+}
+
+test "a base character in both tables of a variation selector is refused" {
+    assert otf_selector(0x62) == "[(98, 98)]"
+    assert otf_selector(0x61).contains("holds U+0061 with selector U+FE00 in both its default and its non-default table")
+}
+
+/// A GDEF of version 1.2 that gives glyph 2 the class 3, the mark class 1 and a place in the one mark glyph set: the glyph classes at 14, the mark classes at 24 and the sets at 34.
+priv fn otf_gdef_words() -> Vec<u16> { [1, 2, 14, 0, 0, 24, 34, 2, 1, 2, 2, 3, 2, 1, 2, 2, 1, 1, 1, 0, 8, 1, 1, 2] }
+
+priv fn otf_gdef_refusal(words: [u16]) -> str {
+    let bytes = otf_words(words)
+    let _read = otf_gdef(bytes, otf_whole(bytes), 3) catch { BuildError { message } => { return message.clone() } }
+    "it reads"
+}
+
+test "GDEF reads its classes and its mark glyph sets" {
+    let bytes = otf_words(otf_gdef_words())
+    let read = otf_gdef(bytes, otf_whole(bytes), 3)?
+    let classes = read.glyph_classes ?? OTF_EMPTY
+    assert classes.of(read.pool.classed) == [2 << 16 | 3] && read.mark_attachment.of(read.pool.classed) == [2 << 16 | 1]
+    assert read.mark_sets.len() == 1 && read.mark_sets[0].of(read.pool.glyphs) == [2]
+    let plain = otf_words([1, 0, 0, 0, 0, 0])
+    let bare = otf_gdef(plain, otf_whole(plain), 3)?
+    assert bare.glyph_classes.is_none() && bare.mark_sets.is_empty()
+}
+
+test "a GDEF the compile does not write is refused" {
+    let edits: Vec<(u64, u16, str)> = [
+        (1, 3, "its GDEF is of version 1.3"), (3, 40, "holds an attachment point list"), (4, 40, "holds a ligature caret list"),
+        (18, 4, "count 4 sets, more than the font's 3 glyphs"), (2, 200, "lies past the end of its table"),
+    ]
+    for (at, word, phrase) in edits {
+        let words = otf_gdef_words()
+        words[at] = word
+        assert otf_gdef_refusal(words).contains(phrase)
+    }
+    assert otf_gdef_refusal([1, 0, 0]).contains("runs past the end")
+}

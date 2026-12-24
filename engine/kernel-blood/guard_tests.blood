@@ -1,0 +1,217 @@
+// Tests of the late-formation guard's verdicts, over a small alphabet: ·Pea and ·Tea join at the baseline on both sides, ·May only enters there, and the ligature of ·Pea and ·Tea has no entry. Whether that ligature has an exit is what the tests vary.
+namespace ams_kernel
+
+priv fn guard_letter(name: str, enters: bool, exits: bool, given: [(str, str)]) -> (str, str) {
+    let surface = [("entries", if enters { exits_at(["baseline"]) } else { "{}" }), ("exits", if exits { exits_at(["baseline"]) } else { "{}" })]
+    rune_json(name, [stance_json("plain", surface, [])], given)
+}
+
+/// The ligature of ·Pea and ·Tea with these fields of its surface.
+priv fn guard_ligature(surface: [(str, str)]) -> (str, str) { rune_json("qsPea_qsTea", [stance_json("joined", surface, [])], [("sequence", "[\"qsPea\",\"qsTea\"]")]) }
+
+/// The four runes, with the ligature's surface and more fields of ·Tea.
+priv fn guard_runes(ligature: [(str, str)], tea: [(str, str)]) -> Vec<(str, str)> {
+    [guard_letter("qsPea", true, true, []), guard_letter("qsTea", true, true, tea), guard_letter("qsMay", true, false, []), guard_ligature(ligature)]
+}
+
+priv fn yielding_index() -> Index { spec_of(guard_runes([], [])) }
+
+/// The ligature's baseline exit is granted by an `ss03` unlock, so it yields with no set on and forms under that one.
+priv fn unlocking_index() -> Index { spec_of(guard_runes([("unlocks", "[${unlock_json("null", "\"baseline\"", "null", "null")}]")], [])) }
+
+priv fn yields(mut g: Guard, index: Index, right1: Token, right2: Token) -> bool {
+    g.blocks(index, letter_named(index, "qsPea_qsTea"), right1, right2) catch { SettleError { .. } => { assert false } }
+}
+
+priv fn swept_lines(mut g: Guard, index: Index) -> Vec<str> {
+    let text = sweep_guard(mut g, index) catch { SettleError { .. } => { assert false } }
+    text.lines()
+}
+
+/// How many of a sweep's lines have a verdict. Every line has one of the two.
+priv fn count_blocked(lines: Vec<str>) -> u64 {
+    let blocked: u64 = 0
+    for line in lines {
+        assert line.ends_with("\tblocked") != line.ends_with("\tfree")
+        if line.ends_with("\tblocked") { blocked += 1 }
+    }
+    blocked
+}
+
+/// ·Pea with a baseline exit and an unlock of a baseline entry for each of these sets, before ·Tea.
+priv fn unlocked_pea_index(sets: [str]) -> Index {
+    let unlocks: Vec<str> = []
+    for set in sets { unlocks.push(set_unlock(set, "\"baseline\"", "null")) }
+    let pea = rune_json("qsPea", [stance_json("half", [("exits", exits_at(["baseline"])), ("unlocks", list_of(unlocks))], [])], [])
+    spec_of([pea, guard_letter("qsTea", true, false, [])])
+}
+
+/// With nothing on, the ligature has no exit and yields to its trail. Under `ss03` its unlocked exit reaches the follower. The shipped verdict blocks only where both do.
+test "one configuration answers alone and the quantified verdict needs every one to block" {
+    let index = unlocking_index()
+    let may = letter_named(index, "qsMay")
+    let locked = Guard.under(index, [])
+    let unlocked = Guard.under(index, [known_sym(index, "ss03")])
+    let quantified = Guard.new(index)
+    assert locked.engines.len() == 1
+    assert unlocked.engines.len() == 1
+    assert quantified.engines.len() == 2
+    assert yields(mut locked, index, may, UNKNOWN)
+    assert !yields(mut unlocked, index, may, UNKNOWN)
+    assert !yields(mut quantified, index, may, UNKNOWN)
+}
+
+/// A set that only a refuse names, and no unlock, decides the verdict as an unlock's set does: under it the trail refuses the follower the ligature cannot reach either, so the ligature forms.
+test "a set only a policy record names is quantified over" {
+    let refuse = record_json([("kind", "\"refuse\""), ("exit", "\"baseline\""), ("when", when_json([("feature", "\"ss03\"")]))])
+    let index = spec_of(guard_runes([], [("policy", policy_json([("refuse", "[$refuse]")]))]))
+    let may = letter_named(index, "qsMay")
+    assert resolved(index, capability_features(index)) == ["ss03"]
+    let locked = Guard.under(index, [])
+    let unlocked = Guard.under(index, [known_sym(index, "ss03")])
+    let quantified = Guard.new(index)
+    assert yields(mut locked, index, may, UNKNOWN)
+    assert !yields(mut unlocked, index, may, UNKNOWN)
+    assert !yields(mut quantified, index, may, UNKNOWN)
+}
+
+test "the quantified sweep blocks exactly where every configuration sweep blocks" {
+    let index = unlocking_index()
+    let quantified = Guard.new(index)
+    let off = Guard.under(index, [])
+    let on = Guard.under(index, [known_sym(index, "ss03")])
+    let shipped = swept_lines(mut quantified, index)
+    let without = swept_lines(mut off, index)
+    let with = swept_lines(mut on, index)
+    assert shipped.len() == without.len() && shipped.len() == with.len()
+    let disagreements: u64 = 0
+    for at in 0..shipped.len() {
+        let key = shipped[at].replace("\tblocked", "").replace("\tfree", "")
+        assert without[at].starts_with(key) && with[at].starts_with(key)
+        let each = [without[at].ends_with("\tblocked"), with[at].ends_with("\tblocked")]
+        assert shipped[at].ends_with("\tblocked") == (each[0] && each[1])
+        if each[0] != each[1] { disagreements += 1 }
+    }
+    assert disagreements > 0
+}
+
+test "a ligature yields when its trail could reach a follower it cannot" {
+    let index = yielding_index()
+    let g = Guard.new(index)
+    assert yields(mut g, index, letter_named(index, "qsMay"), UNKNOWN)
+}
+
+test "a ligature that can reach the follower itself forms" {
+    let index = spec_of(guard_runes([("exits", exits_at(["baseline"]))], []))
+    let g = Guard.new(index)
+    assert !yields(mut g, index, letter_named(index, "qsMay"), UNKNOWN)
+}
+
+test "a non-letter first slot is free without consulting an engine" {
+    let index = yielding_index()
+    let g = Guard.new(index)
+    for right1 in TAIL { assert !yields(mut g, index, right1, UNKNOWN) }
+    assert g.verdicts.len() == 0
+}
+
+/// A bare ·Pea gives the trail an entry to reach, so the ligature yields. With ·Tea behind it the two are faced as their ligature, which has no entry, so the trail has nothing to reach.
+test "a follower that is itself a forming pair is faced as the pair" {
+    let index = yielding_index()
+    let g = Guard.new(index)
+    let pea = letter_named(index, "qsPea")
+    let tea = letter_named(index, "qsTea")
+    assert yields(mut g, index, pea, UNKNOWN)
+    assert !yields(mut g, index, pea, tea)
+    assert forms(index, pea, tea) == .Some(letter_named(index, "qsPea_qsTea"))
+    assert forms(index, tea, pea).is_none()
+}
+
+/// The follower, the ligature of ·Tea and ·May, prefers a stance with no entry where ·May follows it. With an unknown slot after it the prefer could fire, and the trail would decline the join; at the end of the text it cannot, so the trail joins and the first ligature yields.
+test "a formed follower faces the window edge after it" {
+    let given: Vec<(str, str)> = [("mode", "\"absolute\""), ("stance", "\"free\"")]
+    given.push(when_right(family_json(["qsMay"])))
+    let follower = rune_json(
+        "qsTea_qsMay",
+        [stance_json("joined", [("entries", exits_at(["baseline"]))], []), stance_json("free", [], [])],
+        [("sequence", "[\"qsTea\",\"qsMay\"]"), ("policy", policy_json([("prefer", "[${prefer_json("qsTea_qsMay", 0, given)}]")]))],
+    )
+    let runes = guard_runes([], [])
+    runes.push(follower)
+    let index = spec_of(runes)
+    let g = Guard.new(index)
+    let tea = letter_named(index, "qsTea")
+    let may = letter_named(index, "qsMay")
+    let formed = letter_named(index, "qsTea_qsMay")
+    assert forms(index, tea, may) == .Some(formed)
+    assert yields(mut g, index, tea, may)
+    assert yields(mut g, index, formed, EDGE)
+}
+
+/// The kernel's plain modes simulate the follower and read its prefers' slots shifted. The guard's do neither, take every slot past the window for the end of the text, and keep no record of what a verdict read.
+test "the guard engines pin the modes the defaults leave on" {
+    assert PLAIN_MODES.simulated
+    assert PLAIN_MODES.follower_slots
+    let g = Guard.new(unlocked_pea_index(["ss03", "ss05"]))
+    assert g.engines.len() == 4
+    for engine in g.engines {
+        assert !engine.modes.simulated
+        assert !engine.modes.follower_slots
+        assert engine.modes.deep_slot == EDGE
+        assert !engine.modes.trace_memo
+        assert !engine.modes.journal
+    }
+}
+
+/// Subsets of one size stand in the order of the positions of their sets, which is their name order, whatever order the spec names them in.
+test "the powerset runs size-ascending and by position within a size" {
+    let three = unlocked_pea_index(["ss07", "ss03", "ss11"])
+    let g = Guard.new(three)
+    let subsets: Vec<str> = []
+    for engine in g.engines { subsets.push(std.text.join(resolved(three, engine.feature_names), "+")) }
+    assert subsets == ["", "ss03", "ss07", "ss11", "ss03+ss07", "ss03+ss11", "ss07+ss11", "ss03+ss07+ss11"]
+    let four = unlocked_pea_index(["ss01", "ss02", "ss03", "ss04"])
+    let larger = Guard.new(four)
+    let pairs: Vec<str> = []
+    for engine in larger.engines { if engine.feature_names.len() == 2 { pairs.push(std.text.join(resolved(four, engine.feature_names), "+")) } }
+    assert pairs == ["ss01+ss02", "ss01+ss03", "ss01+ss04", "ss02+ss03", "ss02+ss04", "ss03+ss04"]
+    assert larger.engines.len() == 16
+}
+
+test "the quantified features are the ones settlement reads in sorted-name order" {
+    let index = unlocked_pea_index(["ss05", "ss03"])
+    assert resolved(index, capability_features(index)) == ["ss03", "ss05"]
+    assert Guard.new(index).engines.len() == 4
+}
+
+test "the sweep walks every ligature and every letter then the boundary tail" {
+    let index = yielding_index()
+    let g = Guard.new(index)
+    let lines = swept_lines(mut g, index)
+    assert lines.len() == 4 * (4 + 5)
+    assert lines[0] == "qsPea_qsTea\tqsMay\tqsMay\tblocked"
+    assert lines[lines.len() - 1] == "qsPea_qsTea\tqsTea\tunknown\tblocked"
+    assert count_blocked(lines) == 26
+    let seconds: Vec<str> = []
+    for at in 0..9 { seconds.push(lines[at].split("\t")[2].clone()) }
+    assert seconds == ["qsMay", "qsPea", "qsPea_qsTea", "qsTea", "edge", "space", "zwnj", "namer-dot", "unknown"]
+    let firsts: Vec<str> = []
+    for at in 0..4 { firsts.push(lines[at * 9].split("\t")[1].clone()) }
+    assert firsts == ["qsMay", "qsPea", "qsPea_qsTea", "qsTea"]
+}
+
+test "a ligature whose exit reaches the follower is free across the whole sweep" {
+    let index = spec_of(guard_runes([("exits", exits_at(["baseline"]))], []))
+    let g = Guard.new(index)
+    let lines = swept_lines(mut g, index)
+    assert !lines.is_empty()
+    assert count_blocked(lines) == 0
+}
+
+/// ·Tea can join ·May and prefers to end before it, so forming the ligature loses no join there, and does before ·Pea.
+test "a ligature forms before a follower its trail would not join" {
+    let ends = prefer_json("qsTea", 0, [when_right(family_json(["qsMay"])), ("cell", mapping([("exit", "\"none\"")])), ("mode", "\"absolute\"")])
+    let index = spec_of(guard_runes([], [("policy", policy_json([("prefer", "[$ends]")]))]))
+    let g = Guard.new(index)
+    assert !yields(mut g, index, letter_named(index, "qsMay"), UNKNOWN)
+    assert yields(mut g, index, letter_named(index, "qsPea"), UNKNOWN)
+}

@@ -239,3 +239,19 @@ test "the kern schema takes the documented forms and nothing a kern record canno
         }
     }
 }
+
+test "a schema that is not JSON is refused with the reason and its place" {
+    let cases: Vec<(str, str)> = [
+        ("{\"a\":1,}", "x.json: trailing comma at line 1 column 8"), ("", "x.json: EOF while parsing a value at line 1 column 0"),
+        ("{\n\"title\": \"\\ud800\"}", "x.json: unexpected end of hex escape at line 2 column 17"), ("{\"minItems\": 1e999}", "x.json: number out of range"),
+    ]
+    for case in cases {
+        let said = if (try Schema.parse(case.0, "x.json")).err() is .Some(error) { "${error.kind}: ${error.message}" } else { "" }
+        assert said == "JSONDecodeError: ${case.1}"
+    }
+}
+
+test "a pattern that does not compile is shown with what is wrong with it" {
+    let said = if (try Schema.parse("{\"type\": \"string\", \"pattern\": \"é[\"}", "x.json")).err() is .Some(error) { error.message.clone() } else { "" }
+    assert said.starts_with("x.json: unsupported pattern 'é[': regex parse error:\n    é[\n     ^\nerror: ")
+}

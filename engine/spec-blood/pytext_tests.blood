@@ -11,6 +11,9 @@ test "a float prints as Python prints it" {
         (-0.0, "-0.0"),
         (2.5, "2.5"),
         (1500.0, "1500.0"),
+        // A value halfway between two shortest texts goes away from 0, where Python takes the even one.
+        (18181.8179931640625, "18181.817993164063"),
+        (-18181.8179931640625, "-18181.817993164063"),
     ] {
         std.test.assert_eq_str(text, float_repr(value), text)
     }

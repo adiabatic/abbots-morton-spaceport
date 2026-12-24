@@ -447,7 +447,8 @@ priv fn install_snapshot_checked(life: Lifeline, directory: str, home: str, chec
         }
     }
     let moves = !same && kept.is_none()
-    life.commit() { mut commit => try commit_install(mut commit, if moves { .Some(directory.clone()) } else { .None }, home, name, previous) }?
+    let moved = life.commit() { mut commit => try commit_install(mut commit, if moves { .Some(directory.clone()) } else { .None }, home, name, previous) }
+    if moved is .Err(error) { fail sweep_failure(error.message) }
     if kept is .Some(found) {
         remove_directory(directory) catch { SweepError { message } => write_err("snapshot: $message, which is not deleted; the home already holds the snapshot it holds\n") }
         return Snapshot { directory: installed, record: found.record.clone() }
@@ -521,7 +522,7 @@ pub fn parse_take_request(text: str) -> TakeRequest fails { SweepError } {
 
 /// The input of the row on a settlement table's line, which has its line end: its first field, or the whole line where it has no tab. None for a comment, the column line and a blank line.
 priv fn rule_input(line: str) -> Option<view str> from { line } {
-    if line.starts_with("#") || line.starts_with("input\t") || line.trim_view().is_empty() { return .None }
+    if line.starts_with("#") || line.starts_with("input\t") || trim_text(line).is_empty() { return .None }
     .Some(line[0..std.bytes.find_byte(line, 0, line.len(), '\t')])
 }
 

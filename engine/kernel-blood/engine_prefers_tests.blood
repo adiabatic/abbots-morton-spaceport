@@ -1,0 +1,323 @@
+// Tests of how the engine chooses among a letter's cells: the stages of the ranking, and the prefers of the letter and of the one after it. The specs and helpers here are the ones the tests of resolves and of adjustments share.
+namespace ams_kernel
+
+/// How one window settled: the settled record's label, the pixels at its junction, the junction past it, the stage that decided and whether it chose between joining and not, the notes, the runner-up, and every ranked cell with its count of joins.
+priv struct Settling {
+    cell: str,
+    extension: i32,
+    prospect: u32,
+    stage: DecidedStage,
+    joint: bool,
+    notes: Vec<str>,
+    runner_up: str,
+    ranked: Vec<str>,
+    eliminated: u64,
+}
+
+priv fn settling_in(mut e: Engine, index: Index, left: Left, rune: Token, slots: Slots) -> Settling fails { SettleError } {
+    e.ranking = Ranking { ranked: [], eliminated: 0, runner_up: NO_CANDIDATE }
+    let trace = e.explain(Cx { index }, left, rune, slots)?
+    let settled = settled_of(e.settled_words(trace.settled()))
+    let ranked: Vec<str> = []
+    for item in e.ranking.ranked { ranked.push("${candidate_text(index, item.candidate)}: ${item.join_count}") }
+    let runner_up = if e.ranking.runner_up == NO_CANDIDATE { "" } else { candidate_text(index, e.ranking.runner_up) }
+    let eliminated = e.eliminated(e.ranking.eliminated).len()
+    Settling { cell: cell_label(index, settled), extension: settled.extension(), prospect: trace.prospect(), stage: trace.stage(), joint: trace.joint_tiebreak(), notes: note_texts(e, index, trace), runner_up, ranked, eliminated }
+}
+
+/// How a letter settles in a window under no sets.
+priv fn settling_of(index: Index, left: Left, rune: str, slots: Slots) -> Settling {
+    let e = plain_engine(index, [])
+    settling_in(mut e, index, left, letter_named(index, rune), slots) catch { SettleError { message, .. } => {
+        dbg(message.clone())
+        assert false
+    } }
+}
+
+/// How ·Pea settles at the start of a text before these letters, with the end of the text after them.
+priv fn pea_settling(index: Index, after: [str]) -> Settling { settling_of(index, edge_left(), "qsPea", ending_after(index, after)) }
+
+/// The error of ·Pea in the same place.
+priv fn pea_refusal(index: Index, after: [str]) -> SettleError {
+    let e = plain_engine(index, [])
+    let tried = try e.trace(Cx { index }, edge_left(), letter_named(index, "qsPea"), ending_after(index, after))
+    match tried {
+        .Ok(_) => { assert false },
+        .Err(error) => error.clone(),
+    }
+}
+
+/// These letters and then the end of the text.
+priv fn ending_after(index: Index, letters: [str]) -> Slots {
+    let all: Vec<Token> = []
+    for name in letters { all.push(letter_named(index, name)) }
+    while all.len() < 4 { all.push(EDGE) }
+    Slots.new(all[0], all[1], all[2], all[3])
+}
+
+/// One of the cells a letter is offered in a window at the start of a text, by its text.
+priv fn offered_cell(mut e: Engine, index: Index, rune: str, slots: Slots, text: str) -> Candidate {
+    let found = e.cells(Cx { index }, edge_left(), letter_named(index, rune), slots.at(0), slots.at(1)) catch { SettleError { .. } => { assert false } }
+    for cell in e.list(found.list) { if candidate_text(index, cell) == text { return cell } }
+    dbg(text.clone())
+    assert false
+}
+
+/// A record of a letter's policy with the pointer it would have in the letter's file.
+priv fn pointed(kind: str, rune: str, at: u64, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("kind", json_str(kind)), file_place(rune, "policy.$kind[$at]")]
+    for item in given { all.push(item.clone()) }
+    record_json(all)
+}
+
+/// An absolute prefer with its pointer.
+priv fn absolute_json(rune: str, at: u64, given: [(str, str)]) -> str {
+    let all: Vec<(str, str)> = [("mode", "\"absolute\"")]
+    for item in given { all.push(item.clone()) }
+    pointed("prefer", rune, at, all)
+}
+
+/// One field of a record that is a mapping of a side to a state, such as `cell:` or `pick:`.
+priv fn sided(field: str, side: str, state: str) -> (str, str) { (field.clone(), mapping([(side.clone(), json_str(state))])) }
+
+/// ·Pea declares `stroke`, which exits at the x-height, and then `flourish`, which has no sides. ·Tea enters at the x-height and exits at the baseline but not both at once, and ·May enters at the baseline. Whichever way the join of ·Pea and ·Tea goes before ·May, the window makes one join, so the later stages decide.
+priv fn ranking_index(pea: [(str, str)], tea: [(str, str)]) -> Index {
+    spec_of([
+        ruled("qsPea", [shape("stroke", [], ["x-height"], []), shape("flourish", [], [], [])], pea),
+        ruled("qsTea", [shape("hook", ["x-height"], ["baseline"], [never_both("x-height", "baseline")])], tea),
+        ruled("qsMay", [shape("base", ["baseline"], [], [])], []),
+    ])
+}
+
+/// ·Pea's policy with a prefer for its `flourish` stance, in a mode written as JSON.
+priv fn flourish_policy(mode: str) -> Vec<(str, str)> { [("prefer", list_of([pointed("prefer", "qsPea", 0, [("stance", "\"flourish\""), ("mode", mode.clone())])]))] }
+
+/// ·Pea's policy with a prefer for each of its two stances, neither with a condition.
+priv fn torn_policy() -> Vec<(str, str)> { [("prefer", list_of([pointed("prefer", "qsPea", 0, [("stance", "\"stroke\"")]), pointed("prefer", "qsPea", 1, [("stance", "\"flourish\"")])]))] }
+
+test "a boundary input settles without ranking anything" {
+    let index = ranking_index([], [])
+    let e = memo_engine(index, [], PLAIN_MODES)
+    let settled = settling_in(mut e, index, edge_left(), SPACE, Slots.pair(EDGE, EDGE))?
+    assert settled.stage == .Boundary
+    assert settled.cell == "space"
+    assert settled.prospect == 0
+    assert !settled.joint
+    assert settled.ranked.is_empty()
+    assert settled.eliminated == 0
+    assert settled.notes.is_empty()
+    assert settled.runner_up == ""
+}
+
+/// Every cell is worth one join, so the ranked list falls back to declared order.
+test "the final tiebreak breaks a realization tie toward the join and flags it joint" {
+    let settled = pea_settling(ranking_index([], []), ["qsTea", "qsMay"])
+    assert settled.stage == .Tiebreak
+    assert settled.joint
+    assert settled.cell == "qsPea.stroke.ex-y5"
+    assert settled.runner_up == "stroke none>none 0 9999"
+    assert settled.prospect == 0
+    assert settled.ranked == ["stroke none>x-height 0 0: 1", "stroke none>none 0 9999: 1", "flourish none>none 1 9999: 1"]
+}
+
+/// Where the join count decides, the yielding stage never runs, and nothing is noted as applied.
+test "the join count decides before a yielding prefer and after an absolute one" {
+    let plain = pea_settling(ranking_index([], []), ["qsTea"])
+    assert plain.stage == .JoinCount
+    assert plain.cell == "qsPea.stroke.ex-y5"
+    assert plain.runner_up == "stroke none>none 0 9999"
+    let yielding = pea_settling(ranking_index(flourish_policy("null"), []), ["qsTea"])
+    assert yielding.stage == .JoinCount
+    assert yielding.cell == "qsPea.stroke.ex-y5"
+    assert yielding.notes.is_empty()
+    let absolute = pea_settling(ranking_index(flourish_policy("\"absolute\""), []), ["qsTea"])
+    assert absolute.stage == .AbsolutePrefer
+    assert absolute.cell == "qsPea.flourish"
+    assert absolute.notes == ["prefer applied: qsPea.yaml:policy.prefer[0]"]
+}
+
+/// The runner-up is the first cell the stage displaced, in the order it read them.
+test "a yielding prefer decides a join count tie and names the loser it displaced" {
+    let settled = pea_settling(ranking_index(flourish_policy("null"), []), ["qsTea", "qsMay"])
+    assert settled.stage == .YieldingPrefer
+    assert settled.cell == "qsPea.flourish"
+    assert settled.runner_up == "stroke none>x-height 0 0"
+    assert settled.notes == ["prefer applied: qsPea.yaml:policy.prefer[0]"]
+}
+
+/// Each record narrows only the cells of the stance it names. A third stance keeps its join, and without one the two named ones both give theirs up and nothing chooses between them but the order.
+test "per-stance cell preferences do not choose a stance or conflict with each other" {
+    let records: Vec<str> = []
+    for name in ["full", "half"] {
+        let given: Vec<(str, str)> = [("stance", json_str(name)), ("mode", "\"absolute\"")]
+        for item in exit_over("none", "baseline") { given.push(item.clone()) }
+        records.push(pointed("prefer", "qsPea", records.len(), given))
+    }
+    for unnamed in [false, true] {
+        let stances = [shape("full", [], ["baseline"], []), shape("half", [], ["baseline"], [])].to_vec()
+        if unnamed { stances.push(shape("unmapped", [], ["baseline"], [])) }
+        let index = spec_of([ruled("qsPea", stances, [("prefer", list_of(records))]), ruled("qsTea", [shape("hook", ["baseline"], [], [])], [])])
+        let settled = pea_settling(index, ["qsTea"])
+        assert settled.cell == (if unnamed { "qsPea.unmapped.ex-y0" } else { "qsPea.full" })
+        assert settled.notes == ["prefer applied: qsPea.yaml:policy.prefer[0]", "prefer applied: qsPea.yaml:policy.prefer[1]"]
+    }
+}
+
+/// An entered `full` cannot exit, and the exit of an entered `half` is not one that the record, which names `full`, favors.
+test "a follower cell preference reads only its mapped stance" {
+    let given: Vec<(str, str)> = [("stance", "\"full\"")]
+    for item in exit_over("baseline", "none") { given.push(item.clone()) }
+    let index = spec_of([
+        ruled("qsPea", [shape("stroke", [], ["x-height"], [])], []),
+        ruled("qsTea", [shape("full", ["x-height"], ["baseline"], [never_both("x-height", "baseline")]), shape("half", ["x-height"], ["baseline"], [])], [("prefer", list_of([pointed("prefer", "qsTea", 0, given)]))]),
+        ruled("qsMay", [shape("base", ["baseline"], [], [])], []),
+    ])
+    let e = plain_engine(index, [])
+    let slots = ending_after(index, ["qsTea", "qsMay"])
+    let apart = offered_cell(mut e, index, "qsPea", slots, "stroke none>none 0 9999")
+    let joined = offered_cell(mut e, index, "qsPea", slots, "stroke none>x-height 0 0")
+    assert follower_answer(mut e, index, apart, slots) == FAVORS
+    assert follower_answer(mut e, index, joined, slots) == DISFAVORS
+}
+
+/// What ·Tea's first prefer says of one of ·Pea's cells before it.
+priv fn follower_answer(mut e: Engine, index: Index, cell: Candidate, slots: Slots) -> u32 {
+    let record: view RecordForm = index.forms.records[index.form(known_code(index, "qsTea")).prefer.to_u64()]
+    e.follower_favor(Cx { index }, record, cell, slots) catch { SettleError { .. } => { assert false } }
+}
+
+/// The record speaks only against the baseline exit, so the x-height one, which is neither what it favors nor what it gives up, survives it and wins on the join count.
+test "over leaves a candidate matching neither pattern neutral with or without a stance" {
+    for named in [false, true] {
+        let given = exit_over("none", "baseline")
+        if named { given.push(("stance", "\"stroke\"")) }
+        let index = spec_of([
+            ruled("qsPea", [shape("stroke", [], ["x-height", "baseline"], [])], [("prefer", list_of([absolute_json("qsPea", 0, given)]))]),
+            ruled("qsTea", [shape("hook", ["x-height", "baseline"], [], [])], []),
+        ])
+        let settled = pea_settling(index, ["qsTea"])
+        assert settled.cell == "qsPea.stroke.ex-y5"
+        assert settled.stage == .JoinCount
+        assert settled.notes == ["prefer applied: qsPea.yaml:policy.prefer[0]"]
+    }
+}
+
+/// ·Tea unentered is what the record favors, entered at the baseline it is what the record gives up, and entered at the x-height it is neither.
+test "follower over skips a continuation matching neither pattern with or without a stance" {
+    for named in [false, true] {
+        let given: Vec<(str, str)> = [sided("cell", "entry", "none"), sided("over", "entry", "baseline")]
+        if named { given.push(("stance", "\"hook\"")) }
+        let index = spec_of([
+            ruled("qsPea", [shape("stroke", [], ["x-height", "baseline"], [])], []),
+            ruled("qsTea", [shape("hook", ["x-height", "baseline"], [], [])], [("prefer", list_of([absolute_json("qsTea", 0, given)]))]),
+        ])
+        let e = plain_engine(index, [])
+        let slots = ending_after(index, ["qsTea"])
+        for item in [("stroke none>none 0 9999", FAVORS), ("stroke none>baseline 0 1", DISFAVORS), ("stroke none>x-height 0 0", ABSTAINS)] {
+            let cell = offered_cell(mut e, index, "qsPea", slots, item.0)
+            assert follower_answer(mut e, index, cell, slots) == item.1
+        }
+        let settled = pea_settling(index, ["qsTea"])
+        assert settled.cell == "qsPea.stroke.ex-y5"
+        assert settled.stage == .JoinCount
+        assert settled.notes == ["prefer applied: qsTea.yaml:policy.prefer[0]"]
+    }
+}
+
+/// The `when:` leaves out every cell the `over:` could match, so the record decides nothing, and the final tiebreak takes the lower join.
+test "over leaves a candidate its when excludes neutral with or without a stance" {
+    for named in [false, true] {
+        let given: Vec<(str, str)> = [sided("cell", "entry", "x-height"), sided("over", "entry", "baseline"), when_left(condition_json([("joined_at", "\"x-height\"")]))]
+        if named { given.push(("stance", "\"hook\"")) }
+        let index = spec_of([
+            ruled("qsPea", [shape("stroke", [], ["x-height", "baseline"], [])], []),
+            ruled("qsTea", [shape("hook", ["x-height", "baseline"], [], [])], [("prefer", list_of([absolute_json("qsTea", 0, given)]))]),
+        ])
+        let settled = pea_settling(index, ["qsTea"])
+        assert settled.cell == "qsPea.stroke.ex-y0"
+        assert settled.stage == .Tiebreak
+        assert settled.notes.is_empty()
+    }
+}
+
+/// Before the end of the text the exit was never declined, so the drawing stands as it is.
+test "the declared order decides when nothing can join" {
+    let settled = pea_settling(ranking_index([], []), [])
+    assert settled.stage == .Order
+    assert settled.cell == "qsPea.stroke"
+    assert settled.runner_up == "flourish none>none 1 9999"
+}
+
+/// ·Pea before ·Pea has its own two records read a second time for the letter after, whose left is ·Pea. There both apply, one for the cells that leave the second ·Pea free to be `flourish` and the other for the one it can be entered from. Both are the same letter's in one position, so no resolve is looked for.
+test "two prefers at one position demanding different outcomes are ambiguous" {
+    let error = pea_refusal(ranking_index(torn_policy(), []), ["qsTea", "qsMay"])
+    assert error.kind == .Ambiguous
+    assert error.message == "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] vs qsPea.yaml:policy.prefer[1]; example window: qsPea qsTea qsMay; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
+    let doubled = doubled_pea_index([absolute_json("qsPea", 0, [("stance", "\"flourish\""), pea_on("left")]), absolute_json("qsPea", 1, [sided("cell", "entry", "baseline"), pea_on("left")])], [])
+    let error = pea_refusal(doubled, ["qsPea"])
+    assert error.kind == .Ambiguous
+    assert error.message == "E-AMBIGUOUS: prefer records demand different outcomes at non-nested specificity: qsPea.yaml:policy.prefer[0] (at the follower's position) vs qsPea.yaml:policy.prefer[1] (at the follower's position); example window: qsPea qsPea; narrow one record's when: so that the conditions nest or no longer overlap, make the records favor a common cell, or remove one"
+}
+
+/// ·Pea with a `stroke` that enters and may exit at the baseline and a `flourish` with no sides, beside a ·May that enters there. The first of two ·Peas joins the second only through `stroke`, and the second can be `flourish` only where the first does not join it.
+priv fn doubled_pea_index(prefers: [str], resolves: [str]) -> Index {
+    spec_of([
+        ruled("qsPea", [shape("stroke", ["baseline"], ["baseline"], []), shape("flourish", [], [], [])], [("prefer", list_of(prefers)), ("resolve", list_of(resolves))]),
+        ruled("qsMay", [shape("base", ["baseline"], [], [])], []),
+    ])
+}
+
+/// The `when:` of a record that holds where ·Pea is the neighbor on a side.
+priv fn pea_on(side: str) -> (str, str) { ("when", when_json([(side.clone(), family_json(["qsPea"]))])) }
+
+/// ·Pea's record favors `stroke` before ·Tea, ·May and ·Pea, and ·Tea's favors `hook` before ·May and ·Pea: a record of the letter after is read from that letter's own place, so its chain is one letter shorter.
+priv fn follower_prefer_slot_index() -> Index {
+    let pea = pointed("prefer", "qsPea", 0, [("stance", "\"stroke\""), when_right(letters_after(["qsTea", "qsMay", "qsPea"]))])
+    let tea = pointed("prefer", "qsTea", 0, [("stance", "\"hook\""), when_right(letters_after(["qsMay", "qsPea"]))])
+    ranking_index([("prefer", list_of([pea]))], [("prefer", list_of([tea]))])
+}
+
+/// A letter's own record reads the window's own third slot in both modes, seen here in whether its note stands. With the follower's slots off, all that its record reads past the pair is unknown, so its chain is never refuted.
+test "the prefer branches read their own deep slots and the follower prefer reads them shifted" {
+    let index = follower_prefer_slot_index()
+    let cx = Cx { index }
+    let pea = letter_named(index, "qsPea")
+    let tea = letter_named(index, "qsTea")
+    let may = letter_named(index, "qsMay")
+    let own = "prefer applied: qsPea.yaml:policy.prefer[0]"
+    for follows in [true, false] {
+        let e = plain_engine(index, [])
+        e.modes.follower_slots = follows
+        let matched = e.trace(cx, edge_left(), pea, Slots.new(tea, may, pea, UNKNOWN))?
+        assert note_texts(e, index, matched).contains(own)
+        let refuted = e.trace(cx, edge_left(), pea, Slots.new(tea, may, may, UNKNOWN))?
+        assert !note_texts(e, index, refuted).contains(own)
+    }
+    let pinned = plain_engine(index, [])
+    pinned.modes.follower_slots = false
+    let joined = offered_cell(mut pinned, index, "qsPea", Slots.pair(tea, may), "stroke none>x-height 0 0")
+    assert follower_answer(mut pinned, index, joined, Slots.pair(tea, may)) == FAVORS
+    assert follower_answer(mut pinned, index, joined, Slots.new(tea, may, pea, pea)) == FAVORS
+    assert follower_answer(mut pinned, index, joined, Slots.new(tea, may, may, may)) == FAVORS
+    let shifted = plain_engine(index, [])
+    assert follower_answer(mut shifted, index, joined, Slots.new(tea, may, pea, UNKNOWN)) == FAVORS
+    assert follower_answer(mut shifted, index, joined, Slots.new(tea, may, may, UNKNOWN)) == ABSTAINS
+    assert follower_answer(mut shifted, index, joined, Slots.pair(tea, may)) == FAVORS
+}
+
+/// ·Pea before ·Pea: the record favoring `flourish` after ·Pea does not apply to the first, which has nothing before it. Read again for the second, it favors the cells that leave that one free, so the first declines the join the join count would take.
+test "a doubled letter's record at the follower position is read one position over" {
+    let settled = pea_settling(doubled_pea_index([absolute_json("qsPea", 0, [("stance", "\"flourish\""), pea_on("left")])], []), ["qsPea"])
+    assert settled.cell == "qsPea.stroke"
+    assert settled.notes == ["prefer applied: qsPea.yaml:policy.prefer[0] (at the follower's position)"]
+}
+
+/// ·May has one stance, so the record rules nothing out, and what its condition matches is never asked.
+test "a prefer that favors every survivor is not refused for a class that nothing defines" {
+    let except = condition_json([("family", name_list(["qsTea"])), ("klass", name_list(["nope"]))])
+    let when = when_json([("right", condition_json([("family", name_list(["qsPea"])), ("except_", "[$except]")]))])
+    let wanted = may_before_pea(may_spec(1, [], [], []))?
+    assert may_before_pea(may_spec(1, [], [prefer_of([("stance", "\"loop-0\""), ("when", when.clone())])], []))? == wanted
+    let refused = may_before_pea(may_spec(1, [], [prefer_of([("cell", mapping([("exit", "\"none\"")])), ("when", when.clone())])], [])).err()
+    assert refused.is_some()
+}

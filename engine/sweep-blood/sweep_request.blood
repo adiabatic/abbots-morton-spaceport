@@ -349,22 +349,10 @@ priv fn is_settlement_flag(text: str) -> bool {
     false
 }
 
-/// How many texts hold the same trigger groups, each group a bit.
-@derive(Copy)
-priv struct HeldCount {
-    held: u64,
-    count: u64,
-}
-
-/// Adds to the count of the texts that hold these groups, or answers None past 64 bits.
-priv fn add_held(mut counts: Vec<HeldCount>, held: u64, count: u64) -> Option<()> {
-    for at in 0..counts.len() {
-        if counts[at].held != held { continue }
-        let .Some(sum) = sum_of(counts[at].count, count) else { return .None }
-        counts[at].count = sum
-        return .Some(())
-    }
-    counts.push(HeldCount { held, count })
+/// Adds to the count of the texts that hold these groups, each group a bit, or answers None past 64 bits.
+priv fn add_held(mut counts: Map<u64, u64>, held: u64, count: u64) -> Option<()> {
+    let .Some(sum) = sum_of(counts.lookup(held) ?? 0, count) else { return .None }
+    counts.insert(held, sum)
     .Some(())
 }
 
@@ -376,32 +364,31 @@ pub fn texts_holding(alphabet: [u32], groups: [Vec<u32>], last: Option<u32>, lea
         whole = whole | (1u64 << at)
         if last is .Some(symbol) && groups[at].contains(symbol) { met = met | (1u64 << at) }
     }
-    let symbols: Vec<HeldCount> = []
+    let symbols: Map<u64, u64> = Map.new()
     for symbol in alphabet {
         let held = met
         for at in 0..groups.len() { if groups[at].contains(symbol) { held = held | (1u64 << at) } }
         if add_held(mut symbols, held, 1).is_none() { return .None }
     }
-    let texts: Vec<HeldCount> = [HeldCount { held: met, count: 1 }]
+    let texts: Map<u64, u64> = Map.new()
+    texts.insert(met, 1)
     let total: u64 = 0
     for length in 0..=most {
         if length > 0 {
-            let longer: Vec<HeldCount> = []
-            for text in texts {
-                for symbol in symbols {
-                    let product: Option<u64> = try text.count.checked_mul(symbol.count)
+            let longer: Map<u64, u64> = Map.new()
+            for text in texts.keys_view() {
+                let held = texts.lookup(text) ?? 0
+                for symbol in symbols.keys_view() {
+                    let product: Option<u64> = try held.checked_mul(symbols.lookup(symbol) ?? 0)
                     let .Some(count) = product else { return .None }
-                    if add_held(mut longer, text.held | symbol.held, count).is_none() { return .None }
+                    if add_held(mut longer, text | symbol, count).is_none() { return .None }
                 }
             }
             texts = move longer
         }
         if length < least { continue }
-        for text in texts {
-            if text.held != whole { continue }
-            let .Some(sum) = sum_of(total, text.count) else { return .None }
-            total = sum
-        }
+        let .Some(sum) = sum_of(total, texts.lookup(whole) ?? 0) else { return .None }
+        total = sum
     }
     .Some(total)
 }

@@ -1,0 +1,93 @@
+// The tests of what a part's reader hands on, and when.
+namespace ams_build
+
+/// What a reader hands on of the member in `packed`, piece by piece, and the refusal that ends it, if one does.
+priv fn handed_on(directory: str, packed: [u8], most: u64) -> (Vec<u64>, str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, PartsError } {
+    let path = ams_sweep.path_in(directory, "part")
+    std.sys.Fs.write(path, packed.to_vec())?
+    let (fd, _) = open_part_file(path)?
+    let reader = GzipPartReader.handing(fd, most)
+    let pieces: Vec<u64> = []
+    let told = ""
+    loop {
+        let filled = try reader.fill()
+        match filled {
+            .Ok(more) => { if !more { break } },
+            .Err(error) => {
+                told = error.message.clone()
+                break
+            },
+        }
+        pieces.push(reader.held().len())
+        reader.consume(reader.held().len())
+    }
+    close_file(fd)
+    (pieces, told)
+}
+
+test "a part's last bytes wait for its trailer" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-windows-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let text = ""
+        for number in 0..5000 { text.push("row $number\n") }
+        let packed = packed_text(dir.path(), text, "")
+        let (pieces, told) = handed_on(dir.path(), packed, GZIP_HANDED)?
+        let sum: u64 = 0
+        for piece in pieces {
+            assert piece > 0 && piece <= GZIP_HANDED
+            sum += piece
+        }
+        assert told == "" && sum == text.len()
+        // A trailer that does not agree takes the last piece with it, and only that one.
+        for at in [packed.len() - 1, packed.len() - 8] {
+            let damaged = packed.clone()
+            damaged[at] = damaged[at] ^ 1
+            let (fewer, refused) = handed_on(dir.path(), damaged, GZIP_HANDED)?
+            assert refused != "" && fewer.len() == pieces.len() - 1
+        }
+        assert handed_on(dir.path(), packed[..packed.len() - 3], GZIP_HANDED)?.1 == PART_CUT_IN_TRAILER
+    }
+}
+
+test "a member no longer than a pipe's piece hands on nothing before its damaged trailer" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-windows-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for (rows, whole, handed) in [(5000u64, 1u64, 0u64), (9000, 2, 1)] {
+            let text = ""
+            for number in 0..rows { text.push("row $number\n") }
+            let packed = packed_text(dir.path(), text, "")
+            assert handed_on(dir.path(), packed, PIPE_PIECE)?.0.len() == whole
+            packed[packed.len() - 8] = packed[packed.len() - 8] ^ 1
+            let (pieces, told) = handed_on(dir.path(), packed, PIPE_PIECE)?
+            assert told != "" && pieces.len() == handed
+        }
+    }
+}
+
+test "a member is read whole wherever a read of the file ends in it" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-windows-gzip")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let packed = packed_text(dir.path(), "row 1\n", "")
+        assert packed[3] & 0x08 == 0
+        let bare = packed.len()
+        // A name in the header moves the end of the first read through the deflate stream, the trailer and past it.
+        for past in 0..bare - 8 {
+            let named: Vec<u8> = packed[..10].to_vec()
+            named[3] = named[3] | 0x08
+            while named.len() + 1 + (bare - 10) < GZIP_PIECE + past { named.push('n') }
+            named.push(0)
+            for byte in packed[10..] { named.push(byte) }
+            assert named.len() == GZIP_PIECE + past
+            let (pieces, told) = handed_on(dir.path(), named, GZIP_HANDED)?
+            let sum: u64 = 0
+            for piece in pieces { sum += piece }
+            assert told == "" && sum == 6
+            // A byte after the member is refused, in the same read or in the next.
+            named.push(0)
+            assert handed_on(dir.path(), named, GZIP_HANDED)?.1.starts_with("bytes follow the gzip member")
+        }
+    }
+}

@@ -17,7 +17,7 @@ pub struct TableSpan {
 pub struct FontFile {
     pub data: Vec<u8>,
     /// How many table records the directory holds.
-    priv records: u64,
+    pub records: u64,
 }
 
 pub fn font_fault(message: str) -> FontFault { FontFault { message: message.clone() } }
@@ -79,9 +79,14 @@ pub fn FontFile.open(move data: Vec<u8>) -> FontFile fails { FontFault } {
     FontFile { data, records }
 }
 
-/// The bytes of the table with a tag, or None when the font lacks it or its bytes run past the file.
-pub fn FontFile.find_table(f: FontFile, tag: str) -> Option<TableSpan> {
-    let wanted = tag_number(tag)
+/// The tag of one record of the directory, as the number its bytes spell.
+pub fn FontFile.record_tag(f: FontFile, at: u64) -> u64 { be32(f.data, 12 + 16 * at) }
+
+/// The bytes of the table with a tag, or None when the font lacks it, its bytes run past the file, or its offset is 0. Of two records with one tag the first counts.
+pub fn FontFile.find_table(f: FontFile, tag: str) -> Option<TableSpan> { f.tagged_table(tag_number(tag)) }
+
+/// The same for a tag as the number its bytes spell.
+pub fn FontFile.tagged_table(f: FontFile, wanted: u64) -> Option<TableSpan> {
     for at in 0..f.records {
         let record = 12 + 16 * at
         if be32(f.data, record) != wanted { continue }
@@ -139,7 +144,7 @@ pub fn FontFile.side_bearing(f: FontFile, m: HorizontalMetrics, glyph: u64) -> O
 pub struct CmapRecord {
     pub platform: u64,
     pub encoding: u64,
-    priv offset: u64,
+    pub offset: u64,
 }
 
 /// One character map: its format and its bytes.
@@ -193,7 +198,58 @@ priv fn cmap_code_text(code: u32) -> str {
     "U+${std.text.ascii_upper_str(digits)}"
 }
 
-/// Every pair of a format 4 or 12 character map, by code point, as fontTools decodes it: a format 4 map's last segment is left out, a code point its glyph array sends to 0 is kept, and of two pairs for one code point the later counts. A map in another format and a glyph at or past `glyph_count` are refused.
+/// Some code points in a row, from `first` to before `end`, and the glyph of the first, which the others count on from.
+@derive(Copy)
+priv struct CmapGroup {
+    first: u64,
+    end: u64,
+    glyph: u64,
+}
+
+priv fn glyph_past_order(code: u64, glyph: u64) -> FontFault { FontFault { message: "the cmap maps ${cmap_code_text(code.to_u32())} to glyph $glyph, past the glyph order" } }
+
+/// The groups of a map as ones that share no code point, ascending, where of two groups that hold one the later counts.
+priv fn disjoint_groups(groups: [CmapGroup]) -> Vec<CmapGroup> {
+    let edges: Vec<u64> = []
+    for group in groups {
+        edges.push(group.first)
+        edges.push(group.end)
+    }
+    edges.sort()
+    edges.dedup()
+    // The last group first, each takes the stretches between edges that none has taken. `next` leads from a stretch toward the first at or after it that is free.
+    let owner: Vec<u64> = Vec.filled(edges.len(), std.u64.MAX)
+    let next: Vec<u64> = []
+    for at in 0..=edges.len() { next.push(at) }
+    for back in 0..groups.len() {
+        let group = groups.len() - 1 - back
+        let at = free_stretch(mut next, std.slice.partition_point(edges) { edge => edge < groups[group].first })
+        while at < edges.len() && edges[at] < groups[group].end {
+            owner[at] = group
+            next[at] = at + 1
+            at = free_stretch(mut next, at)
+        }
+    }
+    let out: Vec<CmapGroup> = []
+    for at in 0..edges.len() {
+        if owner[at] == std.u64.MAX { continue }
+        let group = groups[owner[at]]
+        out.push(CmapGroup { first: edges[at], end: edges[at + 1], glyph: group.glyph + edges[at] - group.first })
+    }
+    out
+}
+
+/// Follows `next` from a stretch to one that leads to itself, and leaves the way shorter.
+priv fn free_stretch(mut next: Vec<u64>, from: u64) -> u64 {
+    let at = from
+    while next[at] != at {
+        next[at] = next[next[at]]
+        at = next[at]
+    }
+    at
+}
+
+/// Every pair of a format 4 or 12 character map, by code point, as fontTools decodes it: a format 4 map's last segment is left out, a code point its glyph array sends to 0 is kept, and of two pairs for one code point the later counts. A map in another format and a glyph at or past `glyph_count` are refused, the lowest such code point named, and no pair past it is made: a damaged map can name billions of code points.
 pub fn FontFile.cmap_pairs(f: FontFile, map: CmapSubtable, glyph_count: u64) -> Vec<CmapPair> fails { FontFault } {
     let out: Vec<CmapPair> = []
     let start = map.span.start
@@ -208,6 +264,8 @@ pub fn FontFile.cmap_pairs(f: FontFile, map: CmapSubtable, glyph_count: u64) -> 
         let segments = map.span.items(starts, declared, 2)
         if segments > 1 { map.span.need(glyphs - start)? }
         let glyph_items = if glyphs < map.span.end { (map.span.end - glyphs) / 2 } else { 0 }
+        // The glyph of each code point plus one, and 0 where the map names none.
+        let named: Vec<u32> = Vec.filled(0x10000, 0)
         for at in 1..segments {
             let segment = at - 1
             let first = be16(f.data, starts + 2 * segment)
@@ -223,31 +281,36 @@ pub fn FontFile.cmap_pairs(f: FontFile, map: CmapSubtable, glyph_count: u64) -> 
                     let held = be16(f.data, glyphs + 2 * (place - segments))
                     glyph = if held == 0 { 0 } else { (held + delta) & 0xFFFF }
                 }
-                out.push(CmapPair { code: code.to_u32(), glyph: glyph.to_u32() })
+                named[code] = glyph.to_u32() + 1
             }
         }
+        for code in 0..named.len() {
+            if named[code] == 0 { continue }
+            let glyph = named[code] - 1
+            if glyph.to_u64() >= glyph_count { fail glyph_past_order(code, glyph.to_u64()) }
+            out.push(CmapPair { code: code.to_u32(), glyph })
+        }
     } else if map.format == 12 {
+        let groups: Vec<CmapGroup> = []
+        let ordered = true
         for at in 0..map.span.items(start + 16, be32(f.data, start + 12), 12) {
-            let group = start + 16 + 12 * at
-            let first = be32(f.data, group)
-            let glyph = be32(f.data, group + 8)
-            for code in first..be32(f.data, group + 4) + 1 { out.push(CmapPair { code: code.to_u32(), glyph: ((glyph + code - first) & 0xFFFF_FFFF).to_u32() }) }
+            let place = start + 16 + 12 * at
+            let group = CmapGroup { first: be32(f.data, place), end: be32(f.data, place + 4) + 1, glyph: be32(f.data, place + 8) }
+            if group.first >= group.end { continue }
+            if !groups.is_empty() && groups[groups.len() - 1].end > group.first { ordered = false }
+            groups.push(group)
+        }
+        if !ordered { groups = disjoint_groups(groups) }
+        for group in groups {
+            for code in group.first..group.end {
+                let glyph = (group.glyph + code - group.first) & 0xFFFF_FFFF
+                if glyph >= glyph_count { fail glyph_past_order(code, glyph) }
+                out.push(CmapPair { code: code.to_u32(), glyph: glyph.to_u32() })
+            }
         }
     } else {
         fail font_fault("a cmap subtable the review corpus reads is in a format it does not read")
     }
-    let ordered = true
-    for at in 1..out.len() { if out[at - 1].code >= out[at].code { ordered = false } }
-    if !ordered {
-        // Two pairs of one code point keep their order here, so the later is the last of them.
-        let keys: Vec<u64> = []
-        for at in 0..out.len() { keys.push((out[at].code.to_u64() << 32) | at) }
-        keys.sort()
-        let kept: Vec<CmapPair> = []
-        for at in 0..keys.len() { if at + 1 == keys.len() || keys[at + 1] >> 32 != keys[at] >> 32 { kept.push(out[keys[at] & 0xFFFF_FFFF]) } }
-        out = kept
-    }
-    for pair in out { if pair.glyph.to_u64() >= glyph_count { fail FontFault { message: "the cmap maps ${cmap_code_text(pair.code)} to glyph ${pair.glyph}, past the glyph order" } } }
     out
 }
 

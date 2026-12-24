@@ -1,0 +1,720 @@
+// Checks a feature file that parses (fea-rs ends the process at a rule that lacks its glyph, its alternates or its lookup's name; here each is an error): the names it uses are defined before, its glyphs are the font's, and its statements stand where they may. It says what is wrong in the tree's diagnostics and changes nothing else, so the compile (`fea_compile.blood`) may rest on it.
+namespace ams_build
+
+// What a word is defined as, by the bits of `FeaCheck.defined`.
+priv const FEA_IS_CLASS: u8 = 1
+priv const FEA_IS_MARK_CLASS: u8 = 2
+priv const FEA_IS_LOOKUP: u8 = 4
+priv const FEA_IS_ANCHOR: u8 = 8
+priv const FEA_IS_VALUE: u8 = 16
+
+pub const FEA_DFLT_SCRIPT: u32 = 0x44464C54
+pub const FEA_DFLT_LANGUAGE: u32 = 0x64666C74
+pub const FEA_AALT: u32 = 0x61616C74
+pub const FEA_SIZE: u32 = 0x73697A65
+
+priv struct FeaCheck {
+    /// The bits of each word's definitions so far, by the word's number.
+    defined: Vec<u8>
+    /// The language systems declared, each its script and its language in one number.
+    systems: Vec<u64>
+    /// Whether a script other than `DFLT` is declared.
+    scripted: bool
+    /// The script in force in the feature read, and the languages it has named under each script.
+    script: u32
+    languages: Vec<u64>
+    /// The features `aalt` names, each with the last place that names it, and the features there are.
+    named: Vec<u32>
+    places: Vec<u32>
+    features: Vec<u32>
+}
+
+/// Checks the tree, and says what is wrong in its diagnostics.
+pub fn fea_validate(mut tree: FeaTree) {
+    let words = tree.words.len()
+    let defined = Vec.with_capacity<u8>(words)
+    for _ in 0..words { defined.push(0) }
+    let c = FeaCheck { defined, systems: [], scripted: false, script: FEA_DFLT_SCRIPT, languages: [], named: [], places: [], features: [] }
+    for item in fea_items(tree, tree.root) {
+        match tree.kind(item) {
+            FK_LANGUAGE_SYSTEM_NODE => c.language_system(mut tree, item),
+            FK_GLYPH_CLASS_DEF_NODE => c.class_def(mut tree, item),
+            FK_MARK_CLASS_NODE => c.mark_class(mut tree, item),
+            FK_ANCHOR_DEF_NODE => c.define(mut tree, tree.find(item, FK_IDENT), FEA_IS_ANCHOR, "duplicate anchor name"),
+            FK_VALUE_RECORD_DEF_NODE => c.value_def(mut tree, item),
+            FK_FEATURE_NODE => c.feature(mut tree, item),
+            FK_LOOKUP_BLOCK_NODE => c.lookup(mut tree, item, .None),
+            FK_TABLE_NODE => fea_check_table(mut tree, item),
+            _ => {},
+        }
+    }
+    for i in 0..c.named.len() {
+        if !c.features.contains(c.named[i]) { tree.item_warning(c.places[i], "Referenced feature not found.") }
+    }
+}
+
+/// The ids of a node's items without blanks, comments and backslashes.
+pub fn fea_items(tree: FeaTree, node: u32) -> Vec<u32> {
+    let items: Vec<u32> = []
+    for item in tree.items_of(node) {
+        if !fea_trivia(tree.kind(item)) { items.push(item) }
+    }
+    items
+}
+
+/// The statements of a feature or lookup block.
+pub fn fea_statements(tree: FeaTree, node: u32) -> Vec<u32> {
+    let items: Vec<u32> = []
+    let inside = false
+    for item in tree.items_of(node) {
+        let kind = tree.kind(item)
+        if fea_trivia(kind) { continue }
+        if inside && kind == FK_R_BRACE { break }
+        if inside { items.push(item) }
+        if kind == FK_L_BRACE { inside = true }
+    }
+    items
+}
+
+/// The tag a node holds first.
+pub fn fea_tag_of(tree: FeaTree, node: u32) -> u32 { ot_tag(tree.text_of(tree.find(node, FK_TAG))) }
+
+/// Whether an item stands for glyphs: a glyph, a class, or `NULL` for none.
+pub fn fea_glyphs_kind(kind: u16) -> bool { kind == FK_GLYPH_NAME || kind == FK_CID || kind == FK_NAMED_GLYPH_CLASS || kind == FK_GLYPH_CLASS || kind == FK_NULL_KW }
+
+pub fn fea_class_kind(kind: u16) -> bool { kind == FK_NAMED_GLYPH_CLASS || kind == FK_GLYPH_CLASS }
+
+/// Whether an item is a rule.
+pub fn fea_rule_kind(kind: u16) -> bool {
+    match kind {
+        FK_GSUB_TYPE1 | FK_GSUB_TYPE2 | FK_GSUB_TYPE3 | FK_GSUB_TYPE4 | FK_GSUB_TYPE6 | FK_GSUB_TYPE8 => true,
+        FK_GPOS_TYPE1 | FK_GPOS_TYPE2 | FK_GPOS_TYPE3 | FK_GPOS_TYPE4 | FK_GPOS_TYPE5 | FK_GPOS_TYPE6 | FK_GPOS_TYPE8 => true,
+        _ => false,
+    }
+}
+
+/// Whether a tag is `prefix` and a number from 1 to `last` in two digits.
+priv fn fea_numbered(tag: u32, prefix: str, last: u8) -> bool {
+    let text = ot_tag_text(tag)
+    if !text.starts_with(prefix) { return false }
+    let number = std.num.parse_u64(text[2..]) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    number >= 1 && number <= last.to_u64()
+}
+
+/// The glyphs of a range of a class, `FEA_NOTHING` for each member the font lacks, whose names go to `missing`. Answers why the range is none, when it is none.
+///
+/// A range of numbers in names leaves its last member out, as fea-rs does; a range of letters does not.
+pub fn fea_range_glyphs(tree: FeaTree, node: u32, mut glyphs: Vec<u32>, mut missing: Vec<str>) -> Option<str> {
+    let ends: Vec<u32> = []
+    for item in tree.items_of(node) {
+        let kind = tree.kind(item)
+        if kind == FK_CID || kind == FK_GLYPH_NAME { ends.push(item) }
+    }
+    if ends.len() != 2 || tree.kind(ends[0]) != tree.kind(ends[1]) { return .Some("Invalid types in glyph range") }
+    let one = tree.text_of(ends[0]).to_owned()
+    let two = tree.text_of(ends[1]).to_owned()
+    if tree.kind(ends[0]) == FK_CID {
+        let from = fea_short(one) ?? 0xFFFF
+        let to = fea_short(two) ?? 0xFFFF
+        if from >= to { return .Some("Range end must be greater than start") }
+        for number in from..=to {
+            glyphs.push(FEA_NOTHING)
+            missing.push("$number")
+        }
+        return .None
+    }
+    if one.len() != two.len() { return .Some("glyph range components must have equal length") }
+    let length = one.len()
+    let front: u64 = 0
+    while front < length && one.byte(front) == two.byte(front) { front += 1 }
+    let back = length
+    while back > 0 && one.byte(back - 1) == two.byte(back - 1) { back -= 1 }
+    if back < front {
+        front = 0
+        back = 0
+    } else {
+        // The digits beside the difference are of the same number.
+        while front > 0 && fea_is_digit(one.byte(front - 1)) { front -= 1 }
+        while back < length && fea_is_digit(one.byte(back)) { back += 1 }
+    }
+    let head = one[0..front].clone()
+    let tail = one[back..].clone()
+    if back - front == 1 {
+        let first = one.byte(front)
+        let last = two.byte(front)
+        if first >= last { return .Some("glyph range end must be greater than start") }
+        if fea_is_letter(first) && fea_is_letter(last) && (first > 'Z') == (last > 'Z') {
+            for letter in first..=last {
+                let name = std.bytes.Bytes.new()
+                name.push_str(head)
+                name.push_byte(letter)
+                name.push_str(tail)
+                fea_member(tree, std.text.from_utf8_lossy(name), mut glyphs, mut missing)
+            }
+            return .None
+        }
+    }
+    let from = fea_short(one[front..back])
+    let to = fea_short(two[front..back])
+    if from is .Some(first) {
+        if to is .Some(last) {
+            if first < last {
+                for number in first..last {
+                    let digits = "$number"
+                    while digits.len() < back - front { digits = "0$digits" }
+                    fea_member(tree, "$head$digits$tail", mut glyphs, mut missing)
+                }
+                return .None
+            }
+        }
+    }
+    .Some("range glyphs must differ by a single letter a-Z or A-Z, or by a run of up to three decimal digits")
+}
+
+priv fn fea_member(tree: FeaTree, name: str, mut glyphs: Vec<u32>, mut missing: Vec<str>) {
+    let glyph = tree.glyphs.find(name)
+    glyphs.push(glyph)
+    if glyph == FEA_NOTHING { missing.push(name.clone()) }
+}
+
+fn fea_is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+fn fea_is_letter(byte: u8) -> bool { (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') }
+
+/// The number from 0 to 65,535 a text of digits writes.
+pub fn fea_short(text: str) -> Option<u64> {
+    if text.len() == 0 { return .None }
+    let number: u64 = 0
+    for i in 0..text.len() {
+        if !fea_is_digit(text.byte(i)) { return .None }
+        number = number * 10 + (text.byte(i) - '0').to_u64()
+        if number > 0xFFFF { return .None }
+    }
+    .Some(number)
+}
+
+priv fn FeaCheck.is(c: FeaCheck, word: u32, bit: u8) -> bool { word != FEA_NOTHING && c.defined[word.to_u64()] & bit != 0 }
+
+/// Defines the word an item names, and warns when it is defined before.
+priv fn FeaCheck.define(mut c: FeaCheck, mut tree: FeaTree, name: u32, bit: u8, message: str) {
+    let word = tree.item(name).at
+    if c.is(word, bit) { tree.item_warning(name, message) }
+    c.defined[word.to_u64()] |= bit
+}
+
+priv fn FeaCheck.language_system(mut c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let tags: Vec<u32> = []
+    for item in tree.items_of(node) {
+        if tree.kind(item) == FK_TAG { tags.push(item) }
+    }
+    let script = ot_tag(tree.text_of(tags[0]))
+    let language = ot_tag(tree.text_of(tags[1]))
+    if script == FEA_DFLT_SCRIPT && language == FEA_DFLT_LANGUAGE && !c.systems.is_empty() {
+        tree.item_error(node, "'DFLT dftl' must be first languagesystem statement")
+        return
+    }
+    if script != FEA_DFLT_SCRIPT {
+        c.scripted = true
+    } else if c.scripted {
+        tree.item_error(tags[0], "languagesystem with 'DFLT' script tag must precede non-'DFLT' languagesystems")
+        return
+    }
+    let system = fea_system(script, language)
+    if c.systems.contains(system) { tree.item_warning(node, "Duplicate languagesystem definition") } else { c.systems.push(system) }
+}
+
+/// A script and a language as one number, which sorts as they do.
+pub fn fea_system(script: u32, language: u32) -> u64 { (script.to_u64() << 32) | language.to_u64() }
+
+priv fn FeaCheck.class_def(mut c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let named = false
+    for item in fea_items(tree, node) {
+        let kind = tree.kind(item)
+        if kind == FK_NAMED_GLYPH_CLASS && !named {
+            named = true
+            c.define(mut tree, item, FEA_IS_CLASS, "duplicate glyph class definition")
+        } else {
+            c.glyphs(mut tree, item)
+        }
+    }
+}
+
+priv fn FeaCheck.mark_class(mut c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let anchor = FEA_NOTHING
+    for item in fea_items(tree, node) {
+        let kind = tree.kind(item)
+        if kind == FK_ANCHOR_NODE {
+            anchor = item
+        } else if anchor == FEA_NOTHING {
+            c.glyphs(mut tree, item)
+        } else if kind == FK_NAMED_GLYPH_CLASS {
+            c.defined[tree.item(item).at.to_u64()] |= FEA_IS_MARK_CLASS
+            c.anchor(mut tree, anchor)
+            return
+        }
+    }
+}
+
+priv fn FeaCheck.value_def(mut c: FeaCheck, mut tree: FeaTree, node: u32) {
+    c.value(mut tree, tree.find(node, FK_VALUE_RECORD_NODE))
+    c.define(mut tree, tree.find(node, FK_IDENT), FEA_IS_VALUE, "duplicate value record name")
+}
+
+/// Checks the name an anchor or a value is given by.
+priv fn FeaCheck.anchor(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let name = tree.find(node, FK_IDENT)
+    if name != FEA_NOTHING && !c.is(tree.item(name).at, FEA_IS_ANCHOR) { tree.item_error(name, "undefined anchor name") }
+}
+
+priv fn FeaCheck.value(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let name = tree.find(node, FK_IDENT)
+    if name != FEA_NOTHING && !c.is(tree.item(name).at, FEA_IS_VALUE) { tree.item_error(name, "undefined value record name") }
+}
+
+/// Checks an item that may stand for glyphs.
+priv fn FeaCheck.glyphs(c: FeaCheck, mut tree: FeaTree, id: u32) {
+    let item = tree.item(id)
+    match item.kind {
+        FK_GLYPH_NAME => {
+            if item.at == FEA_NOTHING { tree.item_error(id, "glyph not in font") }
+            if item.end - item.start == 5 && tree.text_of(id) == ".null" { tree.item_warning(id, "'.null' is not a valid glyph name, and may not be supported on all compilers. You should prefer the name 'NULL', and escape it with a backslash ('\\NULL') in FEA.") }
+        },
+        FK_CID => tree.item_error(id, "CID not in font"),
+        FK_NAMED_GLYPH_CLASS => {
+            if !c.is(item.at, FEA_IS_CLASS | FEA_IS_MARK_CLASS) { tree.item_error(id, "undefined glyph class") }
+        },
+        FK_GLYPH_CLASS => {
+            for i in item.at.to_u64()..item.at.to_u64() + item.len.to_u64() {
+                let member = tree.links[i]
+                if tree.kind(member) == FK_GLYPH_RANGE { fea_check_range(mut tree, member) } else { c.glyphs(mut tree, member) }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn fea_check_range(mut tree: FeaTree, node: u32) {
+    let glyphs: Vec<u32> = []
+    let missing: Vec<str> = []
+    let wrong = fea_range_glyphs(tree, node, mut glyphs, mut missing)
+    for name in missing { tree.item_warning(node, "Range member '$name' does not exist in font") }
+    if wrong is .Some(message) { tree.item_error(node, message) }
+}
+
+priv fn FeaCheck.feature(mut c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let tag = fea_tag_of(tree, node)
+    c.features.push(tag)
+    if tag == FEA_SIZE {
+        // The statements this feature may hold are refused by the parser.
+        for item in fea_statements(tree, node) { tree.item_error(item, "size can only contain feature names and single or alternate sub rules.") }
+        tree.item_error(tree.find(node, FK_TAG), "size feature must include a 'parameters' statement")
+        return
+    }
+    if tag == FEA_AALT {
+        c.aalt(mut tree, node)
+        return
+    }
+    let ruled = false
+    c.script = FEA_DFLT_SCRIPT
+    if c.systems.len() > 0 {
+        let least = c.systems[0]
+        for system in c.systems { least = std.num.min(least, system) }
+        c.script = (least >> 32).to_u32()
+    }
+    c.languages.clear()
+    for item in fea_statements(tree, node) {
+        let kind = tree.kind(item)
+        match kind {
+            FK_SUBTABLE_NODE | FK_SEMI => {},
+            FK_SCRIPT_NODE => c.script = fea_tag_of(tree, item),
+            FK_LANGUAGE_NODE => {
+                let tags = c.language_tags(tree, item)
+                if tags.len() > 1 {
+                    for place in tags {
+                        if ot_tag(tree.text_of(place)) != FEA_DFLT_LANGUAGE { continue }
+                        tree.item_error(place, "'dflt' can only be used alone in a language statement")
+                        break
+                    }
+                }
+                c.language(mut tree, item)
+            },
+            FK_CV_PARAMETERS_KW => {
+                let keyword = tree.find(item, FK_CV_PARAMETERS_KW)
+                if !fea_numbered(tag, "cv", 99) {
+                    tree.item_error(keyword, "cvParameters block only valid in cv01-cv99 features")
+                } else if ruled {
+                    tree.item_error(keyword, "cvParameters must precede any rules")
+                } else {
+                    fea_check_cv(mut tree, item)
+                }
+            },
+            FK_FEATURE_NAMES_KW => {
+                let keyword = tree.find(item, FK_FEATURE_NAMES_KW)
+                if !fea_numbered(tag, "ss", 20) {
+                    tree.item_error(keyword, "featureNames block only valid in ss01-ss20 features")
+                } else if ruled {
+                    tree.item_error(keyword, "featureNames must precede any rules")
+                } else {
+                    for name in fea_nodes(tree, item, FK_NAME_SPEC_NODE) { fea_check_name(mut tree, name) }
+                }
+            },
+            FK_AALT_FEATURE_NODE => tree.item_error(tree.find(item, FK_FEATURE_KW), "feature reference only valid in 'aalt' feature"),
+            _ => {
+                if kind == FK_LOOKUP_BLOCK_NODE { c.lookup(mut tree, item, .Some(tag)) } else if !c.statement(mut tree, item) { tree.item_error(item, "unhandled item '${fea_kind_name(kind)}' in feature") }
+                if kind == FK_LOOKUP_BLOCK_NODE || kind == FK_LOOKUP_REF_NODE || fea_rule_kind(kind) || kind == FK_GSUB_IGNORE || kind == FK_GPOS_IGNORE { ruled = true }
+            },
+        }
+    }
+}
+
+/// Warns of each name a `cvParameters` block lacks.
+priv fn fea_check_cv(mut tree: FeaTree, node: u32) {
+    let keyword = tree.find(node, FK_CV_PARAMETERS_KW)
+    for kind in [FK_FEAT_UI_LABEL_NAME_ID_KW, FK_FEAT_UI_TOOLTIP_TEXT_NAME_ID_KW, FK_SAMPLE_TEXT_NAME_ID_KW, FK_PARAM_UI_LABEL_NAME_ID_KW] {
+        let found = false
+        for item in tree.items_of(node) {
+            if tree.kind(item) == FK_CV_PARAMS_NAME_NODE && tree.find(item, kind) != FEA_NOTHING { found = true }
+        }
+        if !found { tree.item_warning(keyword, "missing '${fea_kind_name(kind)}' node") }
+    }
+}
+
+/// Checks a statement that means the same in every block, and answers whether it is one.
+priv fn FeaCheck.statement(mut c: FeaCheck, mut tree: FeaTree, item: u32) -> bool {
+    let kind = tree.kind(item)
+    match kind {
+        FK_LOOKUP_REF_NODE => c.lookup_ref(mut tree, item),
+        FK_LOOKUP_FLAG_NODE => c.lookup_flag(mut tree, item),
+        FK_GLYPH_CLASS_DEF_NODE => c.class_def(mut tree, item),
+        FK_MARK_CLASS_NODE => c.mark_class(mut tree, item),
+        FK_VALUE_RECORD_DEF_NODE => c.value_def(mut tree, item),
+        FK_GSUB_IGNORE | FK_GPOS_IGNORE => c.ignored(mut tree, item),
+        FK_GSUB_TYPE1 | FK_GSUB_TYPE2 | FK_GSUB_TYPE3 | FK_GSUB_TYPE4 | FK_GPOS_TYPE1 | FK_GPOS_TYPE2 => c.plain_rule(mut tree, item),
+        FK_GSUB_TYPE6 => c.contextual_sub(mut tree, item),
+        FK_GSUB_TYPE8 => c.reverse_sub(mut tree, item),
+        FK_GPOS_TYPE3 | FK_GPOS_TYPE4 | FK_GPOS_TYPE5 | FK_GPOS_TYPE6 => c.attachment(mut tree, item),
+        FK_GPOS_TYPE8 => c.contextual_pos(mut tree, item),
+        _ => return false,
+    }
+    true
+}
+
+priv fn FeaCheck.language_tags(c: FeaCheck, tree: FeaTree, node: u32) -> Vec<u32> {
+    let tags: Vec<u32> = []
+    for item in tree.items_of(node) {
+        if tree.kind(item) == FK_TAG { tags.push(item) }
+    }
+    tags
+}
+
+/// Warns of each language a `language` statement names a second time under the script in force.
+priv fn FeaCheck.language(mut c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let here: Vec<u32> = []
+    for place in c.language_tags(tree, node) {
+        let language = ot_tag(tree.text_of(place))
+        if language == FEA_DFLT_LANGUAGE || here.contains(language) { continue }
+        here.push(language)
+        let system = fea_system(c.script, language)
+        if c.languages.contains(system) { tree.item_warning(node, "duplicate language statement: this is handled differently by different tools, and is probably a mistake") } else { c.languages.push(system) }
+    }
+}
+
+priv fn FeaCheck.aalt(mut c: FeaCheck, mut tree: FeaTree, node: u32) {
+    for item in fea_statements(tree, node) {
+        match tree.kind(item) {
+            FK_GSUB_TYPE1 | FK_GSUB_TYPE3 => c.plain_rule(mut tree, item),
+            FK_GSUB_TYPE2 | FK_GSUB_TYPE4 | FK_GSUB_TYPE6 | FK_GSUB_TYPE8 | FK_GSUB_IGNORE => tree.item_error(item, "only Single and Alternate rules allowed in aalt feature"),
+            FK_AALT_FEATURE_NODE => {
+                let place = tree.find(item, FK_TAG)
+                let tag = ot_tag(tree.text_of(place))
+                let known = false
+                for i in 0..c.named.len() {
+                    if c.named[i] == tag {
+                        known = true
+                        c.places[i] = place
+                    }
+                }
+                if known {
+                    tree.item_warning(place, "feature already declared")
+                } else {
+                    c.named.push(tag)
+                    c.places.push(place)
+                }
+            },
+            _ => tree.item_error(item, "aalt can only contain feature names and single or alternate sub rules."),
+        }
+    }
+}
+
+priv fn FeaCheck.lookup(mut c: FeaCheck, mut tree: FeaTree, node: u32, feature: Option<u32>) {
+    let label = tree.find(node, FK_LABEL)
+    if c.is(tree.item(label).at, FEA_IS_LOOKUP) {
+        let message = "A lookup named '${tree.text_of(label)}' has already been defined"
+        tree.item_error(label, message)
+    }
+    c.defined[tree.item(label).at.to_u64()] |= FEA_IS_LOOKUP
+    // The kind of the block's rules, and a `lookupflag` after one of them.
+    let kind: u16 = 0
+    let flagged = FEA_NOTHING
+    for item in fea_statements(tree, node) {
+        let next = tree.kind(item)
+        if fea_rule_kind(next) {
+            if flagged != FEA_NOTHING { tree.item_error(flagged, "all rules in named lookup must have same lookup flags") }
+            flagged = FEA_NOTHING
+            let single = kind == FK_GSUB_TYPE1
+            let mixed = (single || kind == FK_GSUB_TYPE2) && (next == FK_GSUB_TYPE1 || next == FK_GSUB_TYPE2) || (single || kind == FK_GSUB_TYPE4) && (next == FK_GSUB_TYPE1 || next == FK_GSUB_TYPE4)
+            if kind != 0 && kind != next && !mixed {
+                tree.item_error(item, "multiple rule types in lookup block (saw '${fea_kind_name(next)}' after '${fea_kind_name(kind)}')")
+            } else if kind == 0 {
+                kind = next
+            }
+        }
+        match next {
+            FK_SCRIPT_NODE | FK_LANGUAGE_NODE => {
+                if feature is .None {
+                    tree.item_error(item, "script and language statements not allowed in standalone lookup blocks")
+                } else if next == FK_SCRIPT_NODE {
+                    c.script = fea_tag_of(tree, item)
+                } else {
+                    c.language(mut tree, item)
+                }
+            },
+            FK_SUBTABLE_NODE | FK_SEMI => {},
+            FK_LOOKUP_REF_NODE => {
+                if feature is .None { tree.item_warning(item, "lookup reference outside of feature is ignored") }
+                c.lookup_ref(mut tree, item)
+            },
+            FK_LOOKUP_FLAG_NODE => {
+                if kind != 0 { flagged = item }
+                c.lookup_flag(mut tree, item)
+            },
+            _ => {
+                if !c.statement(mut tree, item) { tree.item_error(item, "unhandled item '${fea_kind_name(next)}' in lookup block") }
+            },
+        }
+    }
+}
+
+priv fn FeaCheck.lookup_ref(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let label = tree.find(node, FK_IDENT)
+    if label == FEA_NOTHING {
+        tree.item_error(node, "the statement names no lookup")
+        return
+    }
+    if !c.is(tree.item(label).at, FEA_IS_LOOKUP) { tree.item_error(label, "lookup is not defined") }
+}
+
+priv fn FeaCheck.lookup_flag(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let number = tree.find(node, FK_NUMBER)
+    if number != FEA_NOTHING {
+        let value = fea_short(tree.text_of(number))
+        if value is .Some(flag) {
+            if flag > 0xFF { tree.item_warning(number, "the high byte of lookupflag literals is not portable and will be ignored.") }
+        } else {
+            tree.item_error(number, "value must be a positive 16 bit integer")
+        }
+        return
+    }
+    let seen: Vec<u16> = []
+    let items = fea_items(tree, node)
+    let i: u64 = 1
+    while i < items.len() && tree.kind(items[i]) != FK_SEMI {
+        let item = items[i]
+        let kind = tree.kind(item)
+        i += 1
+        match kind {
+            FK_RIGHT_TO_LEFT_KW | FK_IGNORE_BASE_GLYPHS_KW | FK_IGNORE_LIGATURES_KW | FK_IGNORE_MARKS_KW | FK_MARK_ATTACHMENT_TYPE_KW | FK_USE_MARK_FILTERING_SET_KW => {
+                if seen.contains(kind) {
+                    tree.item_error(item, "duplicate value in lookupflag")
+                    continue
+                }
+                seen.push(kind)
+                if kind == FK_MARK_ATTACHMENT_TYPE_KW || kind == FK_USE_MARK_FILTERING_SET_KW {
+                    c.glyphs(mut tree, items[i])
+                    i += 1
+                }
+            },
+            _ => tree.item_error(item, "invalid lookupflag value"),
+        }
+    }
+}
+
+/// Checks a rule's glyphs and then its values.
+priv fn FeaCheck.plain_rule(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let item = tree.item(node)
+    let ends = item.at.to_u64() + item.len.to_u64()
+    // A range outside a class stands for no glyphs, so a rule may name fewer than its form asks for.
+    let named: u64 = 0
+    let before: u64 = 0
+    let first = FEA_NOTHING
+    let last = FEA_NOTHING
+    let by = ends
+    for i in item.at.to_u64()..ends {
+        let kind = tree.kind(tree.links[i])
+        if kind == FK_BY_KW || kind == FK_FROM_KW {
+            before = named
+            by = i
+        }
+        if !fea_glyphs_kind(kind) { continue }
+        named += 1
+        // The sequence of a multiple substitution is what follows `by`, that of a ligature what stands before it.
+        if (by < ends) != (item.kind == FK_GSUB_TYPE2) { continue }
+        if first == FEA_NOTHING { first = tree.links[i] }
+        last = tree.links[i]
+    }
+    let needed: u64 = if item.kind == FK_GSUB_TYPE1 || item.kind == FK_GPOS_TYPE1 { 1 } else { 2 }
+    let sequence: u64 = if item.kind == FK_GSUB_TYPE2 { named - before } else { before }
+    let short = (item.kind == FK_GSUB_TYPE2 || item.kind == FK_GSUB_TYPE4) && sequence < 2
+    if named < needed && !short || item.kind == FK_GSUB_TYPE3 && before == 0 {
+        tree.item_error(node, "the rule names too few glyphs")
+        return
+    }
+    let whole = if item.kind == FK_GSUB_TYPE4 { by } else { ends }
+    for i in item.at.to_u64()..whole { c.glyphs(mut tree, tree.links[i]) }
+    if short {
+        let at = if first == FEA_NOTHING { node } else { first }
+        let to = if first == FEA_NOTHING { node } else { last }
+        tree.say(tree.item(at).start.to_u64(), tree.item(to).end.to_u64(), true, "sequence must contain at least two items")
+    }
+    for i in whole..ends { c.glyphs(mut tree, tree.links[i]) }
+    for i in item.at.to_u64()..ends {
+        if tree.kind(tree.links[i]) == FK_VALUE_RECORD_NODE { c.value(mut tree, tree.links[i]) }
+    }
+}
+
+/// Checks the glyphs of the node of `kind` in a rule.
+priv fn FeaCheck.sequence(c: FeaCheck, mut tree: FeaTree, node: u32, kind: u16) {
+    let item = tree.item(tree.find(node, kind))
+    for i in item.at.to_u64()..item.at.to_u64() + item.len.to_u64() { c.glyphs(mut tree, tree.links[i]) }
+}
+
+/// The marked glyphs of a rule, each with what belongs to it.
+pub fn fea_inputs(tree: FeaTree, node: u32) -> Vec<u32> {
+    let inputs: Vec<u32> = []
+    for item in tree.items_of(tree.find(node, FK_CONTEXT_SEQUENCE)) {
+        if tree.kind(item) == FK_CONTEXT_GLYPH_NODE { inputs.push(item) }
+    }
+    inputs
+}
+
+/// The first item of a node that stands for glyphs.
+pub fn fea_target(tree: FeaTree, node: u32) -> u32 {
+    for item in tree.items_of(node) {
+        if fea_glyphs_kind(tree.kind(item)) { return item }
+    }
+    FEA_NOTHING
+}
+
+priv fn FeaCheck.ignored(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    for pattern in fea_items(tree, node) {
+        if tree.kind(pattern) != FK_IGNORE_RULE_STATEMENT_NODE { continue }
+        c.sequence(mut tree, pattern, FK_BACKTRACK_SEQUENCE)
+        c.sequence(mut tree, pattern, FK_LOOKAHEAD_SEQUENCE)
+        for input in fea_inputs(tree, pattern) { c.glyphs(mut tree, fea_target(tree, input)) }
+    }
+}
+
+priv fn FeaCheck.contextual_sub(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    c.sequence(mut tree, node, FK_BACKTRACK_SEQUENCE)
+    c.sequence(mut tree, node, FK_LOOKAHEAD_SEQUENCE)
+    let inline = tree.find(node, FK_INLINE_SUB_NODE)
+    let by_class = false
+    if inline != FEA_NOTHING {
+        for item in fea_items(tree, inline) {
+            c.glyphs(mut tree, item)
+            if fea_class_kind(tree.kind(item)) { by_class = true }
+        }
+    }
+    let inputs = fea_inputs(tree, node)
+    for i in 0..inputs.len() {
+        let target = fea_target(tree, inputs[i])
+        if i == 0 && by_class && !fea_class_kind(tree.kind(target)) { tree.item_error(tree.find(node, FK_CONTEXT_SEQUENCE), "if replacing by glyph class, input sequence must be a single glyph class") }
+        c.glyphs(mut tree, target)
+        for item in fea_items(tree, inputs[i]) {
+            if tree.kind(item) != FK_LOOKUP_REF_NODE { continue }
+            if inline != FEA_NOTHING { tree.item_error(item, "named lookup not allowed in statement that includes inline rule") }
+            c.lookup_ref(mut tree, item)
+        }
+    }
+}
+
+priv fn FeaCheck.reverse_sub(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    c.sequence(mut tree, node, FK_BACKTRACK_SEQUENCE)
+    c.sequence(mut tree, node, FK_LOOKAHEAD_SEQUENCE)
+    let inputs = fea_inputs(tree, node)
+    let class = false
+    for i in 0..inputs.len() {
+        if i > 0 {
+            tree.item_error(inputs[i], "rsub rules can have only one item in the input sequence")
+            continue
+        }
+        let target = fea_target(tree, inputs[i])
+        c.glyphs(mut tree, target)
+        class = fea_class_kind(tree.kind(target))
+        let lookup = tree.find(inputs[i], FK_LOOKUP_REF_NODE)
+        if lookup != FEA_NOTHING { tree.item_error(lookup, "explicit lookups in rsub rules are not supported, although they should be. Please file an issue at https://github.com/cmyr/fea-rs/issues") }
+    }
+    let inline = tree.find(node, FK_INLINE_SUB_NODE)
+    if inline == FEA_NOTHING { return }
+    let target = fea_target(tree, inline)
+    c.glyphs(mut tree, target)
+    if fea_class_kind(tree.kind(target)) && !class { tree.item_error(target, "class can only substitute another class") }
+}
+
+priv fn FeaCheck.contextual_pos(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    c.sequence(mut tree, node, FK_BACKTRACK_SEQUENCE)
+    c.sequence(mut tree, node, FK_LOOKAHEAD_SEQUENCE)
+    let looked = false
+    let valued = false
+    for input in fea_inputs(tree, node) {
+        c.glyphs(mut tree, fea_target(tree, input))
+        for item in fea_items(tree, input) {
+            if tree.kind(item) != FK_LOOKUP_REF_NODE { continue }
+            c.lookup_ref(mut tree, item)
+            if valued { tree.item_error(item, "rule cannot have both explicit lookups and inline position values") }
+            looked = true
+        }
+        let value = tree.find(input, FK_VALUE_RECORD_NODE)
+        if value == FEA_NOTHING { continue }
+        if looked { tree.item_error(value, "rule cannot have both inline rules and explicit lookups") }
+        valued = true
+        c.value(mut tree, value)
+    }
+}
+
+/// Checks a cursive or mark attachment.
+priv fn FeaCheck.attachment(c: FeaCheck, mut tree: FeaTree, node: u32) {
+    let kind = tree.kind(node)
+    let target = fea_items(tree, node)[2]
+    if !fea_glyphs_kind(tree.kind(target)) {
+        tree.item_error(node, "the rule names no glyph")
+        return
+    }
+    c.glyphs(mut tree, target)
+    for item in fea_items(tree, node) {
+        match tree.kind(item) {
+            FK_ANCHOR_NODE => c.anchor(mut tree, item),
+            FK_ANCHOR_MARK_NODE => {
+                c.anchor(mut tree, tree.find(item, FK_ANCHOR_NODE))
+                if !c.mark_name(mut tree, item) { tree.item_error(item, if kind == FK_GPOS_TYPE4 { "mark-to-base attachments should not be null" } else { "mark-to-mark attachments should not be null" }) }
+            },
+            FK_LIGATURE_COMPONENT_NODE => {
+                for mark in fea_items(tree, item) {
+                    if tree.kind(mark) != FK_ANCHOR_MARK_NODE { continue }
+                    let anchor = tree.find(mark, FK_ANCHOR_NODE)
+                    if !c.mark_name(mut tree, mark) && tree.find(anchor, FK_NULL_KW) == FEA_NOTHING { tree.item_error(anchor, "non-NULL anchor must specify mark class") }
+                    c.anchor(mut tree, anchor)
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Checks the mark class an anchor is for, and answers whether there is one.
+priv fn FeaCheck.mark_name(c: FeaCheck, mut tree: FeaTree, mark: u32) -> bool {
+    let name = tree.find(mark, FK_NAMED_GLYPH_CLASS)
+    if name == FEA_NOTHING { return false }
+    if !c.is(tree.item(name).at, FEA_IS_MARK_CLASS) { tree.item_error(name, "undefined mark class") }
+    true
+}

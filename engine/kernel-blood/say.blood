@@ -92,8 +92,8 @@ pub fn Note.text(n: Note, index: Index) -> str {
 /// Why a candidate was eliminated.
 pub fn Elimination.text(gone: Elimination, index: Index) -> str {
     let cell = "${index.rune_text(gone.rune.to_u32())}.${index.stance_text(gone.stance.to_u32())}"
-    let entry = (gone.heights >> 4).to_u32()
-    let exit = (gone.heights & 15).to_u32()
+    let entry = (gone.heights >> 8).to_u32()
+    let exit = (gone.heights & 0xFF).to_u32()
     match gone.stage {
         .EntryBinding => "$cell: no available entry row at ${index.height_text(entry)} against the committed junction",
         .Require => "$cell: requires a live entry",

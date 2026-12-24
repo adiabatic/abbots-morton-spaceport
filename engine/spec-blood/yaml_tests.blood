@@ -144,6 +144,14 @@ test "a mapping of many keys is read in one pass" {
     assert document_refusal("${numbers}5.0: y\n").starts_with(":60001: ")
 }
 
+test "a comment moves the places after it by its characters" {
+    let texts: Vec<(str, i64)> = [("# plain\na\n", 8), ("# ·Pea\tand é\na\n", 13), ("#\u{1F600}\r\na\n", 4), ("#\u{85}\na\n", 3)]
+    for (text, start) in texts {
+        let composed = compose(text, true)?
+        assert composed.roots[0] is .Some(root) && composed.node(root).start == start && composed.node(root).line == 2
+    }
+}
+
 test "a text reads to its documents" {
     for (text, documents) in [
         ("", "[]"),

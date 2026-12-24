@@ -1,0 +1,31 @@
+feature curs {
+    lookup qs_cursive_y0 {
+        pos cursive qsDay.noentry <anchor NULL> <anchor NULL>;
+        pos cursive qsDay.sole.en-y0 <anchor 50 0> <anchor NULL>;
+        pos cursive qsDay.sole.en-y0.ex-y0 <anchor 50 0> <anchor 100 0>;
+        pos cursive qsDay.sole.ex-y0 <anchor NULL> <anchor 100 0>;
+        pos cursive qsDay.sole.ex-y0.locked <anchor NULL> <anchor 100 0>;
+        pos cursive qsDay.sole.locked <anchor NULL> <anchor NULL>;
+        pos cursive qsIt.noentry <anchor NULL> <anchor NULL>;
+        pos cursive qsIt.sole.en-y0 <anchor 50 0> <anchor NULL>;
+        pos cursive qsIt.sole.en-y0.ex-y0 <anchor 50 0> <anchor 100 0>;
+        pos cursive qsIt.sole.ex-y0 <anchor NULL> <anchor 100 0>;
+        pos cursive qsIt.sole.ex-y0.locked <anchor NULL> <anchor 100 0>;
+        pos cursive qsIt.sole.locked <anchor NULL> <anchor NULL>;
+        pos cursive qsNo.loop.en-y0 <anchor 150 0> <anchor NULL>;
+        pos cursive qsNo.loop.en-y0.ex-y0 <anchor 150 0> <anchor 200 0>;
+        pos cursive qsNo.loop.ex-y0 <anchor NULL> <anchor 200 0>;
+        pos cursive qsNo.loop.ex-y0.locked <anchor NULL> <anchor 200 0>;
+        pos cursive qsNo.loop.locked <anchor NULL> <anchor NULL>;
+        pos cursive qsNo.noentry <anchor NULL> <anchor NULL>;
+        pos cursive qsTea.full.en-y0 <anchor 50 0> <anchor NULL>;
+        pos cursive qsTea.full.en-y0.ex-y0 <anchor 50 0> <anchor 100 0>;
+        pos cursive qsTea.full.ex-y0 <anchor NULL> <anchor 100 0>;
+        pos cursive qsTea.full.ex-y0.locked <anchor NULL> <anchor 100 0>;
+        pos cursive qsTea.full.locked <anchor NULL> <anchor NULL>;
+        pos cursive qsTea.noentry <anchor NULL> <anchor NULL>;
+        pos cursive qsUtter.noentry <anchor NULL> <anchor NULL>;
+        pos cursive qsUtter.sole.en-y0 <anchor 50 0> <anchor NULL>;
+        pos cursive qsUtter.sole.locked <anchor NULL> <anchor NULL>;
+    } qs_cursive_y0;
+} curs;

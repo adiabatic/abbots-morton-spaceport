@@ -1,4 +1,4 @@
-"""Put the HarfBuzz source where the Blood sweep package (`engine/sweep-blood`) compiles it from: `engine/sweep-blood/harfbuzz/src`, which git ignores.
+"""Put the HarfBuzz source where the Blood sweep package (`engine/sweep-blood`) compiles it from: the `harfbuzz` folder inside the package, which git ignores.
 
 A Blood package names the C sources it compiles in its `package.blood`, and they have to lie inside the package. So the tree that `harfbuzz_source.ensure_source` keeps for the Rust crate, the one `uv.lock` pins, is copied into the package, with the pin's hash in a stamp beside it. A call that finds a tree with the lock's hash copies nothing. The stamp is written last, so a copy that is interrupted is made again.
 

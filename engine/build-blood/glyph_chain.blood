@@ -1,0 +1,757 @@
+// The glyph chain: everything between a build's tables and its fonts, run in one process. It mints the glyphs over the tables a request names, runs the kern stage, the defect gates and the glyph facts, and, where the request asks for them, emits the rune feature text and compiles Senior from it.
+//
+// The command `glyph-chain <spec> <request> [--timings]` writes the files the request names and answers with one line of JSON. `after-tables` and `run` take the same steps for themselves: [`begin_chain_read`], [`ChainSources.read_next`] for each table, once its files are there, and [`run_chain_stages`].
+//
+// **The request** is one JSON object: the shared fields ([`read_chain_request`]), `emit` where the chain is to emit ([`read_emit_request`]), and `compile`, null or `{"glyph_files", "glyph_names", "outputs": {"regular", "bold"}, "fea"}`, which needs an emission. No two outputs name one path. A mid-word list that is null comes from the compile's glyph files, so without them it is refused.
+//
+// **The answer** holds every glyph by its cell, the copies' sources, the summary, the gates' findings, the texts asked for, the kern stage's resolution as the kernel answers it, the emission's counts and texts or its refusal, and the compile's fonts and warnings, its refusal, or null where the emission refused. A kern stage that refuses answers with `kern_issues` or `kern_internal` alone, and no file is written. Any other failure is a message on standard error and exit status 1, before any file is written unless writing is what failed.
+namespace ams_build
+
+priv const CHAIN_ANSWER_FORMAT: str = "ams-glyph-chain/1"
+
+/// The fonts a request compiles.
+pub struct ChainCompile {
+    pub glyph_files: Option<Vec<str>>,
+    pub glyph_names: str,
+    pub regular: str,
+    pub bold: Option<str>,
+    pub fea: Option<str>,
+}
+
+/// A parsed request.
+pub struct ChainAsk {
+    pub chain: ChainRequest,
+    pub emit: Option<EmitRequest>,
+    pub compile: Option<ChainCompile>,
+}
+
+/// Parses a request's text.
+pub fn parse_chain_ask(text: str) -> ChainAsk fails { BuildError } {
+    let doc = parse_request_json(text, CHAIN_REQUEST_FORMAT)?
+    read_chain_ask(doc, doc.root)?
+}
+
+/// Reads the request that a value of a document holds.
+pub fn read_chain_ask(doc: ams_kernel.Json, top: u32) -> ChainAsk fails { BuildError } {
+    check_mapping(doc, top, "the request")?
+    check_request_format(doc, top, CHAIN_REQUEST_FORMAT)?
+    let chain = read_chain_request(doc, top, ["emit", "compile"], [])?
+    let taken = chain.outputs.named()
+    let emit: Option<EmitRequest> = .None
+    if doc.field(top, "emit") is .Some(node) { emit = read_emit_request(doc, node, taken)? }
+    let compile: Option<ChainCompile> = .None
+    if doc.field(top, "compile") is .Some(node) && doc.kind(node) != .Null {
+        let .Some(asked) = emit else { fail build_failure("compile is not null, and the request asks for no emission, whose rune feature text it compiles") }
+        let named: Vec<(str, str)> = []
+        for output in taken { if output.1 is .Some(path) { named.push(("outputs.${output.0}", path.clone())) } }
+        for at in 0..EMITTED_TEXTS.len() { if asked.outputs[at] is .Some(path) { named.push(("emit.outputs.${EMITTED_TEXTS[at]}", path.clone())) } }
+        compile = .Some(read_chain_compile(doc, node, move named)?)
+    }
+    if emit is .Some(asked) && asked.midword.is_none() {
+        let listed = false
+        if compile is .Some(field) { listed = field.glyph_files.is_some() }
+        if !listed { fail build_failure("emit.midword is null, which takes the mid-word glyphs from the glyph files compile names, and compile names none") }
+    }
+    ChainAsk { chain, emit, compile }
+}
+
+/// Reads a request's `compile`. `named` holds the paths the request names already, each after its field.
+priv fn read_chain_compile(doc: ams_kernel.Json, node: u32, move named: Vec<(str, str)>) -> ChainCompile fails { BuildError } {
+    check_fields(doc, node, "compile", ["glyph_files", "glyph_names", "outputs", "fea"])?
+    let files = request_field(doc, node, "glyph_files")
+    let glyph_files: Option<Vec<str>> = if doc.kind(files) == .Null { .None } else { .Some(request_texts(doc, files, "compile.glyph_files")?) }
+    let outputs = request_field(doc, node, "outputs")
+    check_fields(doc, outputs, "compile.outputs", ["regular", "bold"])?
+    let glyph_names = request_name(doc, request_field(doc, node, "glyph_names"), "compile.glyph_names")?
+    let regular = request_name(doc, request_field(doc, outputs, "regular"), "compile.outputs.regular")?
+    let bold = request_opt_name(doc, request_field(doc, outputs, "bold"), "compile.outputs.bold")?
+    let fea = request_opt_name(doc, request_field(doc, node, "fea"), "compile.fea")?
+    for output in [("compile.outputs.regular", Option.Some(regular.clone())), ("compile.outputs.bold", bold.clone()), ("compile.fea", fea.clone())] {
+        let .Some(path) = output.1 else { continue }
+        for earlier in named { if earlier.1 == path { fail build_failure("${output.0} names the path ${earlier.0} names, $path") } }
+        named.push((output.0.clone(), path.clone()))
+    }
+    ChainCompile { glyph_files, glyph_names, regular, bold, fea }
+}
+
+/// The lines of the stages' times.
+pub struct ChainTimings { lines: str }
+
+pub fn ChainTimings.new() -> ChainTimings { ChainTimings { lines: "" } }
+
+/// Records a stage that began at `since` and ends now.
+pub fn ChainTimings.record(mut timings: ChainTimings, label: str, since: u64) needs { std.sys.Clock } { timings.lines.push("${ams_kernel.timing_line(label, std.sys.Clock.now() - since)}\n") }
+
+/// Records the time of the whole run, which began at `started`.
+pub fn ChainTimings.total(mut timings: ChainTimings, started: u64) needs { std.sys.Clock } { timings.record("glyph_chain_total", started) }
+
+pub fn ChainTimings.text(timings: ChainTimings) -> str { timings.lines.clone() }
+
+/// The files of a font that a request names, read.
+struct ChainFontData {
+    names: Map<str, u32>,
+    sources: Option<FontSources>,
+}
+
+/// What the stages read of the files a request names.
+pub struct ChainSources {
+    font_data: Option<ChainFontData>,
+    midword: Vec<str>,
+    pub tables: Vec<Table>,
+    pub joins: Vec<ams_kernel.JoinTable>,
+    labels: Labels,
+    /// What the emission reads of each table.
+    shipping: Vec<GsubTable>,
+}
+
+/// Checks a request against the spec and reads the compile's glyph files. `request_name` names the request in a refusal.
+pub fn begin_chain_read(index: ams_kernel.Index, request_name: str, ask: ChainAsk) -> ChainSources needs { std.sys.Fs } fails { BuildError } {
+    for entry in ask.chain.extras.cosmetic {
+        let known = false
+        if index.sym_of(entry.0) is .Some(name) { known = index.rune(name).is_some() }
+        if !known { fail build_failure("$request_name: cosmetic.${entry.0} names a rune the spec does not model") }
+    }
+    let out = ChainSources { font_data: .None, midword: [], tables: [], joins: [], labels: Labels.new(), shipping: [] }
+    let derived: Vec<str> = []
+    if ask.compile is .Some(field) {
+        let names = read_glyph_names(field.glyph_names)?
+        let sources: Option<FontSources> = .None
+        if field.glyph_files is .Some(files) {
+            let read = read_sources(files, names)?
+            if ask.emit is .Some(asked) && asked.midword.is_none() { derived = midword_glyphs(read, names) }
+            sources = .Some(read)
+        }
+        out.font_data = .Some(ChainFontData { names, sources })
+    }
+    if ask.emit is .Some(asked) { out.midword = if asked.midword is .Some(listed) { listed.clone() } else { derived } }
+    out
+}
+
+/// Reads one of the request's tables, which are read in their order. Where the table `every-set` ships, no other table's rules are kept.
+pub fn ChainSources.read_next(mut sources: ChainSources, ask: ChainAsk, at: u64) needs { std.sys.Fs } fails { BuildError } {
+    let paths: view TablePaths = ask.chain.tables[at]
+    let inputs = ask.chain.inputs
+    let emits = ask.emit.is_some()
+    let every_set = if ask.emit is .Some(asked) { asked.every_set } else { false }
+    let read = if !emits { read_table(paths, inputs)? } else if every_set && paths.config != ams_kernel.EVERY_SET { read_context_table(paths, inputs)? } else { read_shipping_table(paths, inputs, mut sources.labels)? }
+    sources.tables.push(std.mem.replace(mut read.table, no_table()))
+    sources.joins.push(std.mem.replace(mut read.joins, ams_kernel.JoinTable { config: "", rows: [] }))
+    if emits { sources.shipping.push(GsubTable { config: paths.config.clone(), shipping: std.mem.replace(mut read.shipping, Shipping.empty()) }) }
+}
+
+/// What a compile came to.
+pub enum ChainCompiled {
+    /// The emission refused, so there was nothing to compile.
+    Skipped,
+    Refused(str),
+    /// The fonts as a compile's answer lists them, and the feature compiler's warnings.
+    Written(str, Vec<str>),
+}
+
+/// One variation sequence of the summary, by its names.
+pub struct SummarySequence {
+    pub selector: i64,
+    pub rune: str,
+    pub stance: str,
+    pub glyph: str,
+    pub drawn: str,
+}
+
+/// What `pipeline_summary.json` holds.
+pub struct ChainSummary {
+    /// Each configuration's name with the count of its table's rules.
+    pub configs: Vec<(str, u64)>,
+    pub every_set_rules: Option<u64>,
+    pub settled_cells: u64,
+    pub total_glyphs: u64,
+    pub facing_pairs: u64,
+    pub gates: GateSummary,
+    pub sequences: Vec<SummarySequence>,
+    /// What a run that wrote the fonts adds, or None for the chain's own summary.
+    pub built: Option<SummaryBuilt>,
+}
+
+/// What a summary says once the emission and the compile have run: the emission's two counts and the fonts' paths.
+pub struct SummaryBuilt {
+    pub gsub_rule_count: u64,
+    pub kern_rules: u64,
+    pub font: str,
+    pub bold_font: str,
+}
+
+/// Every stage's result.
+pub struct ChainRan {
+    pub pool: ams_kernel.Interner,
+    pub minted: Minted,
+    pub resolved: KernResolved,
+    pub report: DefectReport,
+    pub facts: str,
+    pub summary: ChainSummary,
+    pub emission: Option<Emission>,
+    pub compiled: Option<ChainCompiled>,
+    pub compiled_files: Vec<OutputFile>,
+    /// The tables and the join tables, for a caller that keeps them, and otherwise none.
+    pub tables: Vec<Table>,
+    pub joins: Vec<ams_kernel.JoinTable>,
+}
+
+/// What the stages come to.
+pub enum Chained {
+    /// The kern stage's authoring errors.
+    KernIssues(Vec<ams_kernel.KernIssue>),
+    /// The message of an invariant of the kern stage that fails.
+    KernInternal(str),
+    Ran(ChainRan),
+}
+
+/// Runs every stage over what was read, and writes nothing. It takes the request's kern records. `keep_tables` returns the tables, which are otherwise dropped before the compile. `reading` is when the caller began to read.
+pub fn run_chain_stages(index: ams_kernel.Index, mut ask: ChainAsk, move sources: ChainSources, keep_tables: bool, mut timings: ChainTimings, reading: u64) -> Chained needs { std.sys.Clock, std.sys.Fs } fails { BuildError } {
+    timings.record("glyph_chain_read", reading)
+
+    let since = std.sys.Clock.now()
+    let pool = glyph_pool(index)
+    let extras = ask.chain.extras.pooled(mut pool)
+    let reachable: Vec<Vec<ams_kernel.KernCell>> = []
+    for table in sources.tables { reachable.push(table_cells(mut pool, table)) }
+    let minted = mint_all(index, mut pool, extras, reachable)?
+    reachable = []
+    timings.record("glyph_minting", since)
+
+    since = std.sys.Clock.now()
+    let payload = std.mem.replace(mut ask.chain.kern, ams_kernel.empty_kern_request())
+    let kern_records: Vec<ams_kernel.GlyphRecord> = []
+    for glyph in payload.glyphs { kern_records.push(recast_record(payload.symbols, mut pool, glyph.record)) }
+    let stage = run_kern_stage(index, mut pool, move payload, minted, ask.chain.tables, sources.tables, sources.joins)?
+    let resolved: KernResolved = match move stage {
+        .Issues(issues) => { return .KernIssues(move issues) },
+        .Internal(message) => { return .KernInternal(move message) },
+        .Resolved(found) => move found,
+    }
+    timings.record("kern", since)
+
+    since = std.sys.Clock.now()
+    let report = gate_chain(index, mut pool, ask, sources, minted, resolved, move kern_records)?
+    timings.record("defect_gates", since)
+
+    since = std.sys.Clock.now()
+    let facts = glyph_facts_document(index, pool, minted)?
+    timings.record("glyph_facts", since)
+
+    let emission: Option<Emission> = .None
+    let rune: Option<RuneFeatureTexts> = .None
+    if ask.emit is .Some(asked) {
+        since = std.sys.Clock.now()
+        let came = run_emission(index, pool, mut sources.labels, asked, sources.shipping, minted, resolved.sides, sources.midword, ask.compile.is_some())?
+        match move came {
+            .Refused(error, message) => { emission = .Some(.Refused(move error, move message)) },
+            .Emitted(emitted) => {
+                rune = std.mem.replace(mut emitted.rune, .None)
+                emission = .Some(.Emitted(move emitted))
+            },
+        }
+        timings.record("emission", since)
+    }
+    sources.shipping = []
+    sources.labels = Labels.new()
+    let summary = chain_summary(pool, sources.tables, minted, resolved.facing_pairs, report)
+    let tables = std.mem.take(mut sources.tables)
+    let joins = std.mem.take(mut sources.joins)
+    if !keep_tables {
+        tables = []
+        joins = []
+    }
+
+    let compiled: Option<ChainCompiled> = .None
+    let compiled_files: Vec<OutputFile> = []
+    if ask.compile is .Some(field) {
+        compiled = .Some(.Skipped)
+        if rune.is_some() {
+            let texts = std.mem.replace(mut rune, .None) ?? RuneFeatureTexts { substitution: "", cursive: "", kern: "" }
+            since = std.sys.Clock.now()
+            let .Some(font_data) = sources.font_data else { assert false }
+            let made = try compile_chain(pool, minted, field, font_data, move texts, since)
+            timings.record("compile_font", since)
+            match move made {
+                .Err(error) => { compiled = .Some(.Refused(error.message.clone())) },
+                .Ok(fonts) => {
+                    compiled = .Some(.Written(font_entries(fonts.fonts), fonts.warnings.clone()))
+                    compiled_files = std.mem.take(mut fonts.files)
+                },
+            }
+        }
+    }
+    .Ran(ChainRan { pool, minted, resolved, report, facts, summary, emission, compiled, compiled_files, tables, joins })
+}
+
+/// Runs the defect gates over the minted glyphs and the kern stage's resolution. `kern_records` holds the kern glyphs' drawings, whose cells are the last the stage counts through.
+priv fn gate_chain(index: ams_kernel.Index, mut pool: ams_kernel.Interner, ask: ChainAsk, sources: ChainSources, minted: Minted, resolved: KernResolved, move kern_records: Vec<ams_kernel.GlyphRecord>) -> DefectReport fails { BuildError } {
+    let configs: Vec<str> = []
+    let cited: Set<str> = Set.new()
+    for at in 0..sources.tables.len() {
+        configs.push(sources.tables[at].config.clone())
+        let listed = sources.tables[at].cited.items_view()
+        // The tables cite mostly the same records in the same order, so most of a table's are the ones at the same places of the table before it.
+        let before: [str] = if at == 0 { [] } else { sources.tables[at - 1].cited.items_view() }
+        if at == 0 { cited.reserve(listed.len()) }
+        for place in 0..listed.len() { if place >= before.len() || listed[place] != before[place] { cited.insert(listed[place].clone()) } }
+    }
+    let allow: Set<str> = Set.new()
+    for signature in ask.chain.allow { allow.insert(signature.clone()) }
+    let member_values: Vec<MemberValue> = Vec.with_capacity(resolved.member_values.len())
+    for member in resolved.member_values { member_values.push(MemberValue { left: member.0.0.to_u64(), right: member.0.1.to_u64(), by: member.1 }) }
+    let extra_records: Vec<ChainGlyph> = []
+    for glyph in resolved.realized { extra_records.push(ChainGlyph { cell: glyph.cell.clone(), record: glyph.record.clone() }) }
+    let first = resolved.cells.len() - kern_records.len()
+    for at in 0..kern_records.len() { extra_records.push(ChainGlyph { cell: resolved.cells[first + at].clone(), record: kern_records[at].clone() }) }
+    let copies: Map<ams_kernel.Sym, u64> = Map.new()
+    for at in 0..minted.cosmetic.glyphs.len() { copies.insert(minted.cosmetic.glyphs[at].record.name, at) }
+    let cosmetic: Vec<ChainGlyph> = []
+    for source in minted.cosmetic.sources {
+        let .Some(at) = copies.lookup(source.0) else { assert false }
+        cosmetic.push(ChainGlyph { cell: source.1.clone(), record: minted.cosmetic.glyphs[at].record.clone() })
+    }
+    run_gates(GateInputs { index, configs, cited, joins: sources.joins, glyphs: minted.cells, allow, kern_cells: resolved.cells, member_values, extra_records, cosmetic }, mut pool)?
+}
+
+priv fn chain_code_point(value: i64) -> u32 fails { BuildError } {
+    if value < 0 || value > 0xFFFF_FFFF { fail build_failure("the minted code point $value is no code point") }
+    value.to_u32()
+}
+
+/// Compiles Senior from the minted glyphs and the emission's feature text.
+priv fn compile_chain(pool: ams_kernel.Interner, minted: Minted, field: ChainCompile, font_data: ChainFontData, move rune: RuneFeatureTexts, start: u64) -> Compiled needs { std.sys.Clock, std.sys.Fs } fails { BuildError } {
+    let glyphs: Vec<RuneGlyph> = []
+    for place in minted_places(minted, 6) {
+        let record: view ams_kernel.GlyphRecord = minted_group(minted, place.0)[place.1].record
+        glyphs.push(RuneGlyph { name: pool.resolve(record.name).to_owned(), bitmap: pool_texts(pool, record.bitmap), y_offset: record.y_offset, advance_width: record.advance_width })
+    }
+    let sequences: Vec<VariationSequences> = []
+    for entry in minted.variation.sequences {
+        let bases: Vec<VariationBase> = []
+        for base in entry.1 { bases.push(VariationBase { codepoint: chain_code_point(base.0)?, glyph: pool.resolve(base.1).to_owned() }) }
+        sequences.push(VariationSequences { selector: chain_code_point(entry.0)?, bases })
+    }
+    let request = CompileRequest {
+        variant: .Senior, glyphs, sequences, glyph_files: field.glyph_files.clone(), glyph_names: field.glyph_names.clone(),
+        layout: .Compile(.None, field.fea.clone()), regular: field.regular.clone(), bold: field.bold.clone(),
+    }
+    let unused = CompileTimings.new()
+    compile_from(request, font_data.names, font_data.sources, .Rune(move rune), mut unused, start)?
+}
+
+priv fn chain_summary(pool: ams_kernel.Interner, tables: [Table], minted: Minted, facing_pairs: u64, report: DefectReport) -> ChainSummary {
+    let configs: Vec<(str, u64)> = []
+    let every_set_rules: Option<u64> = .None
+    for table in tables { if table.config == ams_kernel.EVERY_SET { every_set_rules = .Some(table.rules) } else { configs.push((table.config.clone(), table.rules)) } }
+    let sequences: Vec<SummarySequence> = []
+    for entry in minted.variation.report {
+        sequences.push(SummarySequence { selector: entry.selector, rune: pool.resolve(entry.rune).to_owned(), stance: pool.resolve(entry.stance).to_owned(), glyph: pool.resolve(entry.glyph).to_owned(), drawn: entry.drawn.clone() })
+    }
+    ChainSummary { configs, every_set_rules, settled_cells: minted.cells.len(), total_glyphs: minted_places(minted, 6).len(), facing_pairs, gates: report.summary(), sequences, built: .None }
+}
+
+priv fn pen_named_count(mut pen: ams_sweep.JsonPen, name: str, value: u64) {
+    pen.key(name)
+    pen.count(value)
+}
+
+/// Writes the summary as an object.
+pub fn ChainSummary.pen(summary: ChainSummary, mut pen: ams_sweep.JsonPen) {
+    pen.begin_map()
+    pen.key("configs")
+    pen.begin_list()
+    for config in summary.configs { pen.text(config.0) }
+    pen.end_list()
+    pen.key("rules_per_config")
+    pen.begin_map()
+    for config in summary.configs {
+        pen.key(config.0)
+        pen.count(config.1)
+    }
+    pen.end_map()
+    if summary.every_set_rules is .Some(rules) {
+        pen.key("every_set_rules")
+        pen.count(rules)
+    }
+    pen_named_count(mut pen, "settled_cell_glyphs", summary.settled_cells)
+    pen_named_count(mut pen, "total_glyphs", summary.total_glyphs)
+    if summary.built is .Some(built) { pen_named_count(mut pen, "gsub_rule_count", built.gsub_rule_count) }
+    pen_named_count(mut pen, "kern_facing_pairs", summary.facing_pairs)
+    if summary.built is .Some(built) { pen_named_count(mut pen, "kern_rules", built.kern_rules) }
+    pen.key("defect_errors")
+    pen.texts(summary.gates.errors)
+    pen.key("defect_flags")
+    pen.texts(summary.gates.flags)
+    pen.key("unused_records")
+    pen.texts(summary.gates.unused_records)
+    pen.key("waiting_on_absent_family")
+    pen.texts(summary.gates.waiting_on_absent_family)
+    pen.key("unmatched_allows")
+    pen.texts(summary.gates.unmatched_allows)
+    pen.key("notes")
+    pen.texts(summary.gates.notes)
+    pen.key("variation_sequences")
+    pen.begin_list()
+    for sequence in summary.sequences {
+        // A request's selector is a code point ([`read_chain_request`]).
+        let selector = "U+"
+        std.text.push_hex_u64_upper(mut selector, sequence.selector.to_u64(), 4)
+        pen.begin_map()
+        pen.key("selector")
+        pen.text(selector)
+        pen.key("rune")
+        pen.text(sequence.rune)
+        pen.key("stance")
+        pen.text(sequence.stance)
+        pen.key("glyph")
+        pen.text(sequence.glyph)
+        pen.key("drawn")
+        pen.text(sequence.drawn)
+        pen.end_map()
+    }
+    pen.end_list()
+    if summary.built is .Some(built) {
+        pen.key("font")
+        pen.text(built.font)
+        pen.key("bold_font")
+        pen.text(built.bold_font)
+    }
+    pen.end_map()
+}
+
+/// The text of `pipeline_summary.json`.
+pub fn ChainSummary.text(summary: ChainSummary) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    summary.pen(mut pen)
+    let out = pen.take()
+    out.push("\n")
+    out
+}
+
+priv fn pen_cell(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, cell: ams_kernel.KernCell) {
+    pen.begin_list()
+    pen.text(pool.resolve(cell.rune))
+    pen.text(pool.resolve(cell.stance))
+    if cell.entry is .Some(entry) { pen.text(pool.resolve(entry)) } else { pen.null() }
+    if cell.exit is .Some(exit) { pen.text(pool.resolve(exit)) } else { pen.null() }
+    pen_syms(mut pen, pool, cell.adjustments)
+    pen.end_list()
+}
+
+priv fn pen_syms(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, names: [ams_kernel.Sym]) {
+    pen.begin_list()
+    for name in names { pen.text(pool.resolve(name)) }
+    pen.end_list()
+}
+
+priv fn pen_opt_int(mut pen: ams_sweep.JsonPen, value: Option<i64>) { if value is .Some(held) { pen.int(held) } else { pen.null() } }
+
+/// Writes glyphs as a list of cells with their records.
+priv fn pen_glyphs(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, name: str, glyphs: [ChainGlyph]) {
+    pen.key(name)
+    pen.begin_list()
+    for glyph in glyphs {
+        let record: view ams_kernel.GlyphRecord = glyph.record
+        pen.begin_map()
+        pen.key("cell")
+        pen_cell(mut pen, pool, glyph.cell)
+        pen.key("record")
+        pen.begin_map()
+        pen.key("name")
+        pen.text(pool.resolve(record.name))
+        pen.key("bitmap")
+        pen_syms(mut pen, pool, record.bitmap)
+        pen.key("y_offset")
+        pen.int(record.y_offset)
+        pen.key("entry")
+        pen_anchor(mut pen, record.entry)
+        pen.key("exit")
+        pen_anchor(mut pen, record.exit)
+        pen.key("entry_curs_only")
+        pen_anchor(mut pen, record.entry_curs_only)
+        pen.key("advance_width")
+        pen_opt_int(mut pen, record.advance_width)
+        pen.key("exit_ink_y")
+        pen_opt_int(mut pen, record.exit_ink_y)
+        pen.key("convention_exempt")
+        pen_syms(mut pen, pool, record.convention_exempt)
+        pen.key("safety_checks")
+        pen.begin_list()
+        for check in record.safety_checks { pen_syms(mut pen, pool, [check.0, check.1]) }
+        pen.end_list()
+        pen.key("provenance")
+        pen.text(record.provenance)
+        pen.end_map()
+        pen.end_map()
+    }
+    pen.end_list()
+}
+
+/// Writes pairs of names as a mapping.
+priv fn pen_sym_pairs(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, pairs: [(ams_kernel.Sym, ams_kernel.Sym)]) {
+    pen.begin_map()
+    for pair in pairs {
+        pen.key(pool.resolve(pair.0))
+        pen.text(pool.resolve(pair.1))
+    }
+    pen.end_map()
+}
+
+/// Writes copies with the cells they copy as a mapping.
+priv fn pen_copy_sources(mut pen: ams_sweep.JsonPen, pool: ams_kernel.Interner, sources: [(ams_kernel.Sym, ams_kernel.KernCell)]) {
+    pen.begin_map()
+    for source in sources {
+        pen.key(pool.resolve(source.0))
+        pen_cell(mut pen, pool, source.1)
+    }
+    pen.end_map()
+}
+
+priv fn pen_defects(mut pen: ams_sweep.JsonPen, name: str, defects: [Defect]) {
+    pen.key(name)
+    pen.begin_list()
+    for defect in defects { pen.texts([defect.code.clone(), defect.signature.clone(), defect.message.clone()]) }
+    pen.end_list()
+}
+
+priv fn write_answer_part(answer: i32, part: str) needs { ams_sweep.Posix } fails { BuildError } {
+    ams_sweep.write_whole(answer, std.bytes.of_str(part)) catch { std.os.Errno { code } => fail build_failure("stdout: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+}
+
+/// How many bytes of a text go out at a time.
+priv const ANSWER_PART: u64 = 0x4_0000
+
+/// Writes a text as the pen's next value, and with it what the pen holds, to the answer's descriptor.
+priv fn write_answer_text(answer: i32, mut pen: ams_sweep.JsonPen, text: str) needs { ams_sweep.Posix } fails { BuildError } {
+    pen.raw("\"")
+    let from: u64 = 0
+    let part = ""
+    while from < text.len() {
+        let to = text.floor_char_boundary(std.num.min(from + ANSWER_PART, text.len()))
+        part.clear()
+        ams_kernel.push_json_str(mut part, text[from..to])
+        // Each part comes with quotation marks of its own.
+        pen.out.push(part[1..part.len() - 1])
+        write_answer_part(answer, pen.out)?
+        pen.out.clear()
+        from = to
+    }
+    pen.out.push("\"")
+}
+
+/// Writes texts under their names as a mapping, in their order.
+priv fn write_answer_texts(answer: i32, mut pen: ams_sweep.JsonPen, texts: [(str, str)]) needs { ams_sweep.Posix } fails { BuildError } {
+    pen.begin_map()
+    for text in texts {
+        pen.key(text.0)
+        write_answer_text(answer, mut pen, text.1)?
+    }
+    pen.end_map()
+}
+
+/// Writes the answer to a request whose stages ran to a descriptor. Its texts go out a part at a time, since the whole answer can be as large as everything `ran` holds.
+pub fn write_chain_answer(answer: i32, ask: ChainAsk, ran: ChainRan) needs { ams_sweep.Posix } fails { BuildError } {
+    let pool: view ams_kernel.Interner = ran.pool
+    let minted: view Minted = ran.minted
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(CHAIN_ANSWER_FORMAT)
+    pen.key("glyphs")
+    pen.begin_map()
+    pen_glyphs(mut pen, pool, "cells", minted.cells)
+    pen_glyphs(mut pen, pool, "bare", minted.raw.bare)
+    pen_glyphs(mut pen, pool, "copies", minted.raw.copies)
+    pen_glyphs(mut pen, pool, "cosmetic", minted.cosmetic.glyphs)
+    pen_glyphs(mut pen, pool, "variation", minted.variation.glyphs)
+    pen_glyphs(mut pen, pool, "dots", minted.dots)
+    pen_glyphs(mut pen, pool, "realized", ran.resolved.realized)
+    pen.end_map()
+    pen.key("ss10_copies")
+    pen_sym_pairs(mut pen, pool, minted.raw.ss10_copies)
+    pen.key("ss10_sources")
+    pen_copy_sources(mut pen, pool, ran.resolved.ss10_sources)
+    pen.key("cosmetic_substitutions")
+    pen.begin_map()
+    for set in minted.cosmetic.substitutions {
+        pen.key(pool.resolve(set.0))
+        pen_sym_pairs(mut pen, pool, set.1)
+    }
+    pen.end_map()
+    pen.key("cosmetic_sources")
+    pen_copy_sources(mut pen, pool, minted.cosmetic.sources)
+    pen.key("variation_sequences")
+    pen.begin_list()
+    for entry in minted.variation.sequences {
+        pen.begin_list()
+        pen.int(entry.0)
+        pen.begin_list()
+        for base in entry.1 {
+            pen.begin_list()
+            pen.int(base.0)
+            pen.text(pool.resolve(base.1))
+            pen.end_list()
+        }
+        pen.end_list()
+        pen.end_list()
+    }
+    pen.end_list()
+    pen.key("summary")
+    ran.summary.pen(mut pen)
+    pen.key("defects")
+    pen.begin_map()
+    pen_defects(mut pen, "errors", ran.report.errors)
+    pen_defects(mut pen, "flags", ran.report.flags)
+    pen_defects(mut pen, "blessed", ran.report.blessed)
+    pen.key("unused_records")
+    pen.texts(ran.report.unused_records)
+    pen.key("waiting_on_absent_family")
+    pen.texts(ran.report.waiting_on_absent_family)
+    pen.end_map()
+    pen.key("texts")
+    pen.begin_map()
+    for file in ask.chain.answered {
+        pen.key(file)
+        match file {
+            "kern_tsv" => write_answer_text(answer, mut pen, ran.resolved.tsv)?,
+            "kern_classes" => write_answer_text(answer, mut pen, ran.resolved.classes)?,
+            _ => write_answer_text(answer, mut pen, ran.facts)?,
+        }
+    }
+    pen.end_map()
+    pen.key("resolution")
+    pen.raw(ran.resolved.answer)
+    if ran.emission is .Some(emission) {
+        pen.key("emission")
+        match emission {
+            .Refused(error, message) => pen_refused_emission(mut pen, error, message),
+            .Emitted(emitted) => {
+                pen.begin_map()
+                pen.key("gsub_rule_count")
+                pen.count(emitted.gsub_rule_count)
+                pen.key("kern_rules")
+                pen.count(emitted.kern_rules)
+                pen.key("texts")
+                write_answer_texts(answer, mut pen, emitted.answered)?
+                pen.key("contexts")
+                write_answer_texts(answer, mut pen, emitted.contexts)?
+                pen.end_map()
+            },
+        }
+    }
+    if ran.compiled is .Some(compiled) {
+        pen.key("compile")
+        pen_compiled(mut pen, compiled)
+    }
+    pen.end_map()
+    pen.out.push("\n")
+    write_answer_part(answer, pen.out)?
+}
+
+/// Writes what the compile came to. Its texts keep the characters outside ASCII.
+priv fn pen_compiled(mut pen: ams_sweep.JsonPen, compiled: ChainCompiled) {
+    match compiled {
+        .Skipped => pen.null(),
+        .Refused(message) => {
+            let out = "{\"refused\":"
+            ams_kernel.push_json_raw_str(mut out, message)
+            out.push("}")
+            pen.raw(out)
+        },
+        .Written(fonts, warnings) => {
+            let out = "{\"fonts\":$fonts,\"warnings\":["
+            for at in 0..warnings.len() {
+                if at > 0 { out.push(",") }
+                ams_kernel.push_json_raw_str(mut out, warnings[at])
+            }
+            out.push("]}")
+            pen.raw(out)
+        },
+    }
+}
+
+/// The answer to a request whose kern stage refused.
+priv fn kern_refusal_answer(chained: Chained) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(CHAIN_ANSWER_FORMAT)
+    match chained {
+        .KernIssues(issues) => {
+            pen.key("kern_issues")
+            pen.begin_list()
+            for issue in issues { pen.texts([issue.code.clone(), issue.message.clone()]) }
+            pen.end_list()
+        },
+        .KernInternal(message) => {
+            pen.key("kern_internal")
+            pen.text(message)
+        },
+        .Ran(_ran) => { assert false },
+    }
+    pen.end_map()
+    let out = pen.take()
+    out.push("\n")
+    out
+}
+
+/// Writes a text at a path unless a regular file there already holds it.
+pub fn write_chain_output(path: str, text: str) needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    check_path(path)?
+    let bytes = std.bytes.of_str(text)
+    if output_outcome(path, bytes) == .Kept { return }
+    let opened = ams_sweep.open_file(path, std.os.O_WRONLY | std.os.O_CREAT | std.os.O_TRUNC, 0o666) catch { std.os.Errno { code } => fail put_failure(path, std.os.Errno { code }) }
+    let wrote = try ams_sweep.write_whole(opened, bytes)
+    let _ = ams_sweep.Posix.close(opened)
+    if wrote is .Err(error) { fail put_failure(path, error) }
+}
+
+/// Writes the files of a run: the kern stage's, the sidecar and the summary, the emission's, then the fonts and their feature file.
+priv fn write_chain_files(ask: ChainAsk, ran: ChainRan) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let outputs: view ChainOutputs = ask.chain.outputs
+    if outputs.kern_tsv is .Some(path) { write_chain_output(path, ran.resolved.tsv)? }
+    if outputs.kern_classes is .Some(path) { write_chain_output(path, ran.resolved.classes)? }
+    if outputs.glyph_facts is .Some(path) { write_chain_output(path, ran.facts)? }
+    if outputs.summary is .Some(path) { write_chain_output(path, ran.summary.text())? }
+    if ran.emission is .Some(.Emitted(emitted)) { for file in emitted.files { write_chain_output(file.0, file.1)? } }
+    write_files(ran.compiled_files)?
+}
+
+/// Runs the chain over the spec and the request at two paths, writes the files the request names, and then the answer to a descriptor.
+priv fn answer_chain(spec: str, request: str, mut timings: ChainTimings, answer: i32) needs { ams_sweep.Posix, std.sys.Clock, std.sys.Fs } fails { BuildError } {
+    let started = std.sys.Clock.now()
+    let index = read_spec_index(spec)?
+    let text = read_run_file(request)?
+    let ask = parse_chain_ask(text) catch { BuildError { message } => fail build_failure("$request: $message") }
+    text = ""
+    let sources = begin_chain_read(index, request, ask)?
+    for at in 0..ask.chain.tables.len() { sources.read_next(ask, at)? }
+    let chained = run_chain_stages(index, mut ask, move sources, false, mut timings, started)?
+    if chained is .Ran(ran) {
+        timings.total(started)
+        write_chain_files(ask, ran)?
+        write_chain_answer(answer, ask, ran)?
+    } else {
+        write_answer_part(answer, kern_refusal_answer(chained))?
+    }
+}
+
+/// Runs `glyph-chain` over the arguments after its name.
+pub fn glyph_chain_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+    let timed = false
+    let named: Vec<str> = []
+    for argument in rest {
+        if argument == "--timings" {
+            timed = true
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
+            named.push(argument.clone())
+        }
+    }
+    if named.len() != 2 { fail bad_usage() }
+    let timings = ChainTimings.new()
+    answer_chain(named[0], named[1], mut timings, 1)?
+    if timed { ams_sweep.write_whole(2, std.bytes.of_str(timings.text())) catch { std.os.Errno { code } => fail build_failure("stderr: ${ams_sweep.errno_text(std.os.Errno { code })}") } }
+    0
+}

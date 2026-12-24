@@ -93,5 +93,13 @@ test "a head file that its head does not record, and a part of another size, are
         let head_again = read_windows_head("$at/windows-default.tsv.gz.head")?
         let read = try read_head_file(at, "default", head_again)
         assert read.is_err() && (try live_rows(at)).is_err()
+        // Another run's head file of the same length.
+        write_windows(at, PLAIN_LINE, "a|b|c|d|e|f|1\n", "")?
+        let recorded = read_whole("$at/windows-default.head.json.gz")?
+        let head_now = read_windows_head("$at/windows-default.tsv.gz.head")?
+        assert read_head_file(at, "default", head_now)? == recorded
+        recorded[recorded.len() - 1] = recorded[recorded.len() - 1] ^ 1
+        write_file("$at/windows-default.head.json.gz", recorded)?
+        assert (try read_head_file(at, "default", head_now)).is_err()
     }
 }

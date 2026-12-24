@@ -120,16 +120,21 @@ test "kern tables differ by side pair, and a pair a table lacks counts as 0" {
     ]
 }
 
-test "a pair whose witness in the inventory is the empty text has no text, and does not fall back on its letters" {
+test "pairs whose witness in the inventory is one text merge, the empty text too, which is not the text of a unit without one" {
     let b = ReviewBook.new()
-    let old = b.read_kern_table(kern_line("qsPea", "1", "", "default"), "old")?
-    let new = b.read_kern_table(kern_line("qsPea", "2", "", "default"), "new")?
+    let old = b.read_kern_table("${kern_line("qsPea", "1", "", "default")}${kern_line("qsTea", "1", "", "default")}", "old")?
+    let new = b.read_kern_table("${kern_line("qsPea", "2", "", "default")}${kern_line("qsTea", "2", "", "default")}", "new")?
     let moves = b.kern_moves(old, new)
     for (points, shown) in [("", ""), ("58994", "E672")] {
-        let doc = parse_py(std.bytes.of_str("{\"sides\":[{\"name\":\"qsIt\"},{\"name\":\"qsPea\"}],\"configs\":[\"default\"],\"glyphs\":[],\"texts\":[{\"cp\":[$points],\"config\":0,\"glyphs\":[]}],\"pairs\":[{\"lead\":0,\"follow\":1,\"witness\":0}]}"), .LastWins)?
+        let doc = parse_py(std.bytes.of_str("{\"sides\":[{\"name\":\"qsIt\"},{\"name\":\"qsPea\"},{\"name\":\"qsTea\"}],\"configs\":[\"default\"],\"glyphs\":[],\"texts\":[{\"cp\":[$points],\"config\":0,\"glyphs\":[]}],\"pairs\":[{\"lead\":0,\"follow\":1,\"witness\":0},{\"lead\":0,\"follow\":2,\"witness\":0}]}"), .LastWins)?
         let inventory = KernInventory.read(mut b, doc)?
         let units = b.kern_units(moves, .Some(move inventory), new)
-        assert codepoints_text(b.texts.get(units[0].text)) == shown && b.name(units[0].found_by) == "the kerning inventory's witness of the pair"
+        assert units.len() == 2 && units[0].text != 0
+        let merged = b.merge(units)
+        assert merged.len() == 1 && codepoints_text(b.texts.get(merged[0].text)) == shown && b.name(units[0].found_by) == "the kerning inventory's witness of the pair"
+        // A unit that merges with no other shows an empty text as none.
+        let alone = b.merge([units[0]])
+        assert alone.len() == 1 && (alone[0].text == 0) == shown.is_empty() && (shown.is_empty() || alone[0].text == units[0].text)
     }
 }
 

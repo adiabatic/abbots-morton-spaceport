@@ -136,7 +136,19 @@ pub fn index_of_dump(text: str) -> Index {
     Index.new(move spec)
 }
 
-/// Four letters, two boundaries and no ligature. ·Pea enters at the baseline and exits at the x-height. ·Tea has two stances with an order between them, and refuses its non-joining cells. ·May can be entered only under `ss03`. ·It has no side at all.
+/// The predicate class of ·Pea and ·Tea that the small specs share, set in a dump's registry in place of none.
+pub fn classed(text: str) -> str { text.replace("\"predicate_classes\":{}", "\"predicate_classes\":{\"halves-that-exit-at-x-height\":[\"qsPea\",\"qsTea\"]}") }
+
+/// The registry's entry for the ligature of ·Pea and ·Tea.
+pub fn pea_tea_family() -> (str, str) { ("qsPea_qsTea", "{\"codepoint\":null,\"sequence\":[\"qsPea\",\"qsTea\"]}") }
+
+/// The index of some runes over the four letters' registry with its class.
+pub fn spec_of(runes: [(str, str)]) -> Index { index_of_dump(classed(dump_json(runes, false, []))) }
+
+/// The same over a registry that also has the ligature of ·Pea and ·Tea.
+pub fn ligature_spec_of(runes: [(str, str)]) -> Index { index_of_dump(classed(dump_json(runes, false, [pea_tea_family()]))) }
+
+/// Four letters, two boundaries and no ligature. ·Pea enters at the baseline and exits at the x-height. ·Tea has two stances under an order that also names a stance it does not have, and refuses its non-joining cells. ·May can be entered only under `ss03`. ·It has no side at all, and declares two groups, one of them under the name of the registry's class.
 pub fn mini_index() -> Index {
     let pea = rune_json("qsPea", [stance_json("half", [("entries", mapping([row_json("baseline", [])])), ("exits", mapping([row_json("x-height", [])]))], [])], [])
     let half = stance_json(
@@ -152,8 +164,23 @@ pub fn mini_index() -> Index {
     let unlock = "{\"feature\":\"ss03\",\"entry\":\"x-height\",\"exit\":null,\"pairing\":null,\"when\":null,\"why\":null,\"provenance\":[\"qsMay.yaml\",\"stances.alt.unlocks[0]\"]}"
     let alt = stance_json("alt", [("entries", mapping([row_json("x-height", [("selectable", "false")])])), ("unlocks", "[$unlock]")], [])
     let may = rune_json("qsMay", [stance_json("bare", [("exits", mapping([row_json("baseline", [])]))], []), alt], [])
-    let it = rune_json("qsIt", [stance_json("solo", [], [])], [])
-    index_of_dump(dump_json([pea, tea, may, it], false, []))
+    let groups = mapping([("utter-both-sides-baseline-vetoes", name_list(["qsMay", "qsPea"])), ("halves-that-exit-at-x-height", name_list(["qsMay"]))])
+    let it = rune_json("qsIt", [stance_json("solo", [], [])], [("policy", policy_json([("groups", groups)]))])
+    spec_of([pea, tea, may, it])
+}
+
+/// A condition on one slot that lists some families.
+pub fn family_json(families: [str]) -> str { condition_json([("family", name_list(families))]) }
+
+/// The `when:` of a record with a condition on its left alone, as a field of the record.
+pub fn when_left(left: str) -> (str, str) { ("when", when_json([("left", left.clone())])) }
+
+/// The id of the one record a fixture gave this `id:`.
+pub fn record_named(index: Index, id: str) -> u32 {
+    let found: Vec<u32> = []
+    for at in 0..index.forms.records.len().to_u32() { if index.record(at).id is .Some(name) { if index.resolve(name) == id { found.push(at) } } }
+    assert found.len() == 1
+    found[0]
 }
 
 /// The token of a letter the fixture models.
@@ -201,9 +228,19 @@ pub fn table_of_every_window(index: Index, longest: u64) -> RuleTable {
         for window in fresh {
             let labels = w.window_labels(index, window.key)
             let slots: Vec<RuleSlot> = []
-            for at in 1..6 { slots.push(RuleSlot { constrained: true, members: [labels[at]] }) }
-            rules.push(Rule { input: labels[0], slots, outcome: w.id_labels[window.id.to_u64()], provenance: [], joint: false })
+            for at in 1..6 { slots.push(RuleSlot { constrained: true, members: [rule_label(labels[at])] }) }
+            rules.push(Rule { input: rule_label(labels[0]), slots, outcome: rule_label(w.id_labels[window.id.to_u64()]), provenance: [], joint: false })
         }
     }
     RuleTable { labels: std.mem.replace(mut w.labels, LabelPool.new()), rules }
+}
+
+/// The bits of a cell: its rune's code, its stance's ordinal, and the heights of its entry and its junction, as [`Candidate`] packs them. No other test spells the layout out.
+pub fn packed_cell(code: u32, stance: u32, entry: u32, junction: u32) -> u64 { cell_bits(code, stance, entry, junction) }
+
+/// The left a cell with no adjustments makes, with this many pixels of connector.
+pub fn left_of_cell(cell: u64, junction: u32, extension: i32) -> Left {
+    let left = Left.of(Settled { head: settled_head(cell, junction, 0), adjustments: [] })
+    left.extension = extension
+    left
 }

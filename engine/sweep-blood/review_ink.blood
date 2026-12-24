@@ -425,6 +425,9 @@ pub fn InkFonts.close(move f: InkFonts) needs { Harfbuzz } { for side in move f.
 
 pub fn InkFonts.path(f: InkFonts, side: u64) -> view str from { f } { f.sides[side].path }
 
+/// One font file.
+pub fn InkFonts.font(f: InkFonts, side: u64) -> view FontFile from { f } { f.sides[side].font }
+
 /// One font file's bytes.
 pub fn InkFonts.data(f: InkFonts, side: u64) -> [u8] from { f } { f.sides[side].font.data }
 

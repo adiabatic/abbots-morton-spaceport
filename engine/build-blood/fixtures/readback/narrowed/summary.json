@@ -1,0 +1,92 @@
+{
+  "pass": true,
+  "font": "font.otf",
+  "checked": {
+    "gsub_budget": {
+      "gsub_bytes": 5380,
+      "lookups": 25,
+      "subtables": 52,
+      "lookuplist_offset_headroom": 65249,
+      "subtable_offset_headroom": 64645,
+      "tightest_lookup_index": 5,
+      "floor": 16384,
+      "largest_group_rule_bytes": 886,
+      "largest_group_lookup_index": 21,
+      "largest_group_subtable_index": 3,
+      "group_rule_bytes_ceiling": 49151
+    },
+    "gsub_features": 5,
+    "gsub_lookups_flag_checked": 25,
+    "boundary_glyphs": {
+      "substituted_positions": 286,
+      "uni200C": {
+        "advance": 0,
+        "inked": false
+      },
+      "space": {
+        "advance": 350,
+        "inked": false
+      }
+    },
+    "ss10_substitutions": 5,
+    "isolation": {
+      "cmap_letters": 5,
+      "copies": 5,
+      "positions_checked": 289
+    },
+    "marker_substitutions": 2,
+    "guarded_rows": 7,
+    "zwnj_lock_members": 8,
+    "settle_rules": 107,
+    "settle_input_glyphs": 15,
+    "settle_font_rules": 184,
+    "settle_bucketed_rules": 127,
+    "settle_nested_lookups": 5,
+    "settle_dispatched": true,
+    "settle_subtable_formats": {
+      "format2": 24,
+      "format3": 0
+    },
+    "namer_rows": 4,
+    "gpos_features": 3,
+    "gpos_lookups_flag_checked": 7,
+    "cursive_anchors": {
+      "y0": 30,
+      "y5": 17
+    },
+    "kern": {},
+    "anchorless_copies": 5,
+    "foreign_lookups": {
+      "gsub_lookups": 4,
+      "ccmp": 2,
+      "gpos_lookups": 5,
+      "kern": 2,
+      "mark": 3
+    },
+    "variation_sequences": {
+      "sequences": 1,
+      "glyphs": 1
+    },
+    "advances": 73,
+    "cmap": 21,
+    "glyph_classes": 8,
+    "ink": 73,
+    "latin": {
+      "kern_pairs": 74,
+      "ccmp_letters": 2,
+      "mark_attachments": 11
+    },
+    "table_values": {
+      "regular": 73,
+      "bold": 73
+    },
+    "intent_divergences": 0,
+    "bold": {
+      "glyphs": 73,
+      "overstruck": 71,
+      "overstrike": 25
+    }
+  },
+  "divergences": [],
+  "divergence_count": 0
+}

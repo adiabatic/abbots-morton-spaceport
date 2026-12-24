@@ -1,0 +1,72 @@
+// The tests of settling a batch of texts.
+namespace ams_build
+
+priv fn settle_request(values: [i64], features: [str]) -> SettleRequest {
+    let codepoints: Vec<Codepoint> = []
+    for value in values { codepoints.push(Codepoint.of(value)) }
+    SettleRequest.new(codepoints, features)
+}
+
+/// The labels of each text of a batch, a line for each, or the batch's error.
+priv fn batch_lines(index: ams_kernel.Index, requests: [SettleRequest]) -> Vec<str> {
+    let settler = Settler.new(index, "spec.json", SHIPPED_MODES, false)
+    let answers = settler.settle(index, requests) catch { BuildError { message } => { return [message.clone()] } }
+    let out: Vec<str> = []
+    for outcomes in answers {
+        let labels: Vec<str> = []
+        for outcome in outcomes { labels.push(outcome_label(index, outcome)) }
+        out.push(std.text.join(labels, " "))
+    }
+    out
+}
+
+test "a batch settles each text as it settles alone" {
+    let index = chain_index()
+    let requests: Vec<SettleRequest> = [
+        settle_request([0xE666, 0xE665, 0xE665], []), settle_request([0xE666, 0xE665], ["ss04"]), settle_request([], ["ss04"]), settle_request([0xE665], []), settle_request([0xE665, 0xE666, 0xE665, 0xE665], ["ss06", "ss04"]),
+    ]
+    let together = batch_lines(index, requests)
+    assert together.len() == 5 && together[1] == "qsNo.bare.ex-y5 qsMay.loop.en-y5" && together[2] == ""
+    for at in 0..requests.len() { assert batch_lines(index, [requests[at].clone()]) == [together[at].clone()] }
+}
+
+test "an isolated overlay settles nothing and forms no ligature" {
+    let index = overlay_index(true)
+    assert batch_lines(index, [settle_request([0xE670, 0xB7, 0xE652, 0xE674], ["ss10", "ss99"])]) == ["qsIt.sole periodcentered qsTea.full qsOy.sole"]
+    assert batch_lines(index, [settle_request([0xE652, 0xE674, 0xE670], [])]) == ["qsTea_qsOy.sole.ex-y0 qsIt.sole.en-y0"]
+    assert isolated_overlay_active(index, ["ss12"]) && !isolated_overlay_active(index, ["ss03"])
+}
+
+test "an unknown feature fails a batch only where a letter settles under it" {
+    let index = overlay_index(false)
+    assert batch_lines(index, [settle_request([0x20, 0x200C], ["zz", "ss99"])]) == ["space uni200C"]
+    assert batch_lines(index, [settle_request([0xE670], ["zz", "ss99"])]) == ["spec.json: ss99 is a feature this spec never mentions"]
+}
+
+test "tokens fail before anything settles and overlay texts first" {
+    let index = overlay_index(false)
+    let bad = settle_request([0x41], [])
+    let overlaid = settle_request([0x42], ["ss10"])
+    let unknown = settle_request([0xE670], ["zz"])
+    assert batch_lines(index, [unknown.clone(), bad.clone(), overlaid]) == ["U+0042 is not in the registry"]
+    assert batch_lines(index, [unknown, bad]) == ["U+0041 is not in the registry"]
+}
+
+priv fn line_told(arguments: [str]) -> str {
+    let line = settle_line(arguments) catch { BadUsage { line } => { return line ?? "usage" } }
+    let features = if line.features is .Some(names) { std.text.join(names, ",") } else { "none" }
+    "${line.spec} ${std.text.join(line.texts, ",")} $features ${line.modes.simulated} ${line.modes.follower_slots}"
+}
+
+test "a command line names its spec, its texts, its features and its modes" {
+    assert line_told(["spec.json", "qsMay:qsIt", "--features=ss03,,ss05", "U+E650", "--features", "ss02", "--candidacy-prospect", "--candidacy-prospect"]) == "spec.json qsMay:qsIt,U+E650 ss03,ss05,ss02 false true"
+    assert line_told(["spec.json", "--follower-prefer-slots-off", "E650", "--features="]) == "spec.json E650  true false"
+    assert line_told(["spec.json", "E650"]) == "spec.json E650 none true true"
+    for stray in ["--bogus", "-x", "-", "-1", "-h", "--feat=ss03"] { assert line_told(["spec.json", "E650", stray.clone()]) == "unknown flag $stray" }
+    let wanting = "--features takes a list of feature names after it"
+    assert line_told(["spec.json", "--features"]) == wanting && line_told(["spec.json", "--features", "-1x"]) == wanting
+}
+
+test "a configuration is named by its features in name order" {
+    assert config_token([]) == "default" && config_token(["ss07", "ss03", "ss07"]) == "ss03+ss07"
+}
