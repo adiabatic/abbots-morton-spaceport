@@ -1,6 +1,6 @@
-"""The accepted build that the review corpus's table-diff mode compares an edit against: a directory named for its content under `var/keep/review-snapshot/`, holding one build's tables, rule certificates, windows rows, Regular font and kern table, which the `current` file beside it names. The sweep binary takes, checks and installs one (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`), and the module doc of `engine/sweep-rs/src/snapshot.rs` is the specification of the snapshot format and of each step; `take`, `load` and `install` here write the request, run the binary and return what it answered. `load` refuses a snapshot in another format, or with a file that is not the one its `snapshot.json` records.
+"""The accepted build that the review corpus's table-diff mode compares an edit against: a directory named for its content under `var/keep/review-snapshot/`, holding one build's tables, rule certificates, windows rows, Regular font and kern table, which the `current` file beside it names. The sweep binary takes, checks and installs one (`ams-sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`), and the module doc of `engine/sweep-rs/src/snapshot.rs` is the specification of the snapshot format and of each step; `take`, `load` and `install` here write the request, run the binary and return what it answered. `load` refuses a snapshot in a format `READABLE_FORMATS` does not list, or with a file that is not the one its `snapshot.json` records.
 
-A snapshot directory holds, for each configuration it covers (the settled configurations, `SETTLED_CONFIGS`, for every snapshot `take` writes):
+A snapshot directory holds, for each configuration it covers (`taken_configs`: the settled configurations, `SETTLED_CONFIGS`, and the table for every combination of the stylistic sets, `EVERY_SET`, which a take refuses a build without; a snapshot whose record does not list that table, as none in the earlier of `READABLE_FORMATS` does, reads, and the review says that the combinations are not checked against it):
 
 - `settlement-<config>.tsv.gz` and `joins-<config>.tsv.gz`, the build's two tables, gzipped;
 - `certificates-<config>.ndjson.gz`, one line per settlement rule in rule order, `{"rule": i, "text": [code points], "under": null}`: the text of the certificate the crate wrote beside the rule in the configuration's windows head, spelled out over the spec the build was loaded from, as the witness stage spells it (`witness._token_text`). A guard rule's certificate settles under another configuration, which `under` names;
@@ -46,7 +46,9 @@ DEFAULT_HOME = REPO_ROOT / "var" / "keep" / "review-snapshot"
 POINTER_RELATIVE = "engine/review-snapshot.json"
 POINTER_PATH = REPO_ROOT / POINTER_RELATIVE
 
-SNAPSHOT_FORMAT = "ams-review-snapshot/6"
+SNAPSHOT_FORMAT = "ams-review-snapshot/7"
+# The formats this checkout reads, the one a take writes last. A snapshot in the first holds the settled configurations alone, so the review says of it that the combinations of the stylistic sets are not checked.
+READABLE_FORMATS = ("ams-review-snapshot/6", SNAPSHOT_FORMAT)
 POINTER_FORMAT = "ams-review-snapshot-pointer/1"
 RECORD_NAME = "snapshot.json"
 # A one-line file beside the snapshot directories naming the current one; a plain file, written by rename, so a reader never sees half a name and the home copies or archives as ordinary files.
@@ -58,6 +60,10 @@ DIGEST_NAME_LENGTH = 12
 _SNAPSHOT_DIR = re.compile(rf"[0-9a-f]{{{DIGEST_NAME_LENGTH}}}")
 # Restates `conform.SETTLEMENT_CONFIGS`, the configurations the build settles and writes tables for, because importing conform would pull the conformance sweep into the corpus build's import closure; `engine/test_review_snapshot.py` ties the two. Every snapshot `take` writes covers them, and the corpus covers them (`build.check_manifest`).
 SETTLED_CONFIGS = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07")
+# Restates `every_set.TABLE`, the table that settles a text under every combination of the stylistic sets and is no configuration, for the same reason; the same test ties the two.
+EVERY_SET = "every-set"
+# Restates `every_set.ASKED`, whether a build of the whole settlement set makes that table, likewise.
+EVERY_SET_ASKED = True
 
 
 class SnapshotError(ValueError):
@@ -98,9 +104,9 @@ class Snapshot:
 
 
 def _record(value: object, command: str) -> dict:
-    if not isinstance(value, dict) or value.get("format") != SNAPSHOT_FORMAT:
+    if not isinstance(value, dict) or value.get("format") not in READABLE_FORMATS:
         raise snapshot_exec.SnapshotAnswerError(
-            f"{command} answered a record that is not an {SNAPSHOT_FORMAT} record"
+            f"{command} answered a record that is not an {' or '.join(READABLE_FORMATS)} record"
         )
     return value
 
@@ -114,7 +120,7 @@ def _installed(stdout: bytes, command: str, format_: str) -> Snapshot:
 
 
 def load(directory: Path, *, build: bool = True) -> Snapshot:
-    """Check the snapshot in `directory` in the binary (`ams-sweep snapshot-load`): the record is in `SNAPSHOT_FORMAT`, every file it names is there and its content has the sha256 and length recorded, every configuration it lists has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own. Raises `SnapshotError` naming what is wrong. With `build` unset the binary is not built, and must be current already (`snapshot_exec.run`), for a caller that must build nothing."""
+    """Check the snapshot in `directory` in the binary (`ams-sweep snapshot-load`): the record is in one of `READABLE_FORMATS`, every file it names is there and its content has the sha256 and length recorded, every configuration it lists has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own. Raises `SnapshotError` naming what is wrong. With `build` unset the binary is not built, and must be current already (`snapshot_exec.run`), for a caller that must build nothing."""
     directory = Path(directory)
     try:
         ran = snapshot_exec.run(["snapshot-load", str(directory)], None, lifeline=False, build=build)
@@ -177,19 +183,37 @@ def current(home: Path = DEFAULT_HOME) -> Path | None:
     return read_current(home).directory
 
 
+def taken_configs(tables_dir: Path) -> tuple[str, ...]:
+    """The configurations a snapshot of the build in `tables_dir` covers: `SETTLED_CONFIGS`, and `EVERY_SET` last where the build has that table."""
+    every = table.windows_head_path(Path(tables_dir), EVERY_SET).is_file()
+    return (*SETTLED_CONFIGS, EVERY_SET) if every else SETTLED_CONFIGS
+
+
+def lacks_every_set(tables_dir: Path) -> str | None:
+    """Why no snapshot is taken of the build in `tables_dir`: builds make the table for every combination of the stylistic sets (`EVERY_SET_ASKED`) and this one lacks it, so a snapshot of it would leave every later review unable to compare a change that only a combination shows. None where the build has it."""
+    if not EVERY_SET_ASKED or EVERY_SET in taken_configs(tables_dir):
+        return None
+    return (
+        f"{tables_dir} has no {EVERY_SET} table, which every build makes, so a snapshot of it would leave what only "
+        "two or more stylistic sets on together change unchecked; run `uv run python -m engine.pipeline.run_build`"
+    )
+
+
 def take(
     tables_dir: Path = BUILD_DIR,
     home: Path = DEFAULT_HOME,
     *,
     spec=None,
     repo_root: Path = REPO_ROOT,
-    configs: Sequence[str] = SETTLED_CONFIGS,
+    configs: Sequence[str] | None = None,
 ) -> Snapshot:
-    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams-sweep snapshot-take`, with a lifeline) and make it the current one. Every configuration in `configs` must have its settlement and join tables and a windows head that reads, every head must carry the same tables' stamp, each head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. `spec` spells the certificates out and defaults to the spec of the store under `repo_root` (`snapshot_exec.write_spec`), which must be the one the build was loaded from; one that does not load is a refusal.
+    """Take a snapshot of the build in `tables_dir` into `home` in the binary (`ams-sweep snapshot-take`, with a lifeline) and make it the current one. A build that lacks a table it should have made is refused when `configs` is None (`lacks_every_set`). Every configuration in `configs`, `taken_configs` when None, must have its settlement and join tables and a windows head that reads, every head must carry the same tables' stamp, each head's rules must be the settlement table's rules, input for input, and every part of its windows rows must be the one its head records; `Senior-Regular.otf` and `kern.tsv` must be there, and `current` under `home`, when there is one, must name a snapshot directory there. A refusal raises `SnapshotError` and leaves `home` as it was. `spec` spells the certificates out and defaults to the spec of the store under `repo_root` (`snapshot_exec.write_spec`), which must be the one the build was loaded from; one that does not load is a refusal.
 
     The files are written into a staging directory under `home` and renamed into place under the digest's first `DIGEST_NAME_LENGTH` hex digits, so a reader never sees a half-written snapshot; a directory already holding that digest is left as it is. `current` is then pointed at it, and, when `current` named a snapshot that is there, every other snapshot directory but that one is deleted (`Current.prunes`). Two takes into one home at once are kept apart by their staging directories, but two of one build can still refuse one of them, its rename meeting the other's directory: the accept's pass and store locks, not the take, rule that out.
     """
     tables_dir, home = Path(tables_dir), Path(home)
+    if configs is None and (lacking := lacks_every_set(tables_dir)) is not None:
+        raise SnapshotError(lacking)
     with tempfile.TemporaryDirectory(prefix="snapshot-take-spec-") as scratch:
         try:
             spec_path = snapshot_exec.write_spec(spec, repo_root, Path(scratch) / "spec.json")
@@ -198,7 +222,7 @@ def take(
                 "tables": str(tables_dir),
                 "home": str(home),
                 "spec": str(spec_path),
-                "configs": list(configs),
+                "configs": list(taken_configs(tables_dir) if configs is None else configs),
                 "source": _relative(tables_dir, repo_root),
                 "python": platform.python_version(),
             }
@@ -344,10 +368,10 @@ def reading(tables_dir: Path) -> AbstractContextManager[None]:
     return build_lock.reading(tables_dir)
 
 
-def tables_stamp(tables_dir: Path, configs: Sequence[str] = SETTLED_CONFIGS) -> str | None:
-    """The tables' stamp of the build in `tables_dir`: the `inputs` stamp every configuration's windows head records, or None when a head or the head file it records does not read (`table.read_head_line`), as after a table build that stopped once its kernel had started, when two disagree, or when it is the stamp of sources no fingerprint names (`table.UNNAMED_INPUTS`). The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
+def tables_stamp(tables_dir: Path, configs: Sequence[str] | None = None) -> str | None:
+    """The tables' stamp of the build in `tables_dir`: the `inputs` stamp the windows head of each of `configs`, its `taken_configs` when None, records, or None when a head or the head file it records does not read (`table.read_head_line`), as after a table build that stopped once its kernel had started, when two disagree, or when it is the stamp of sources no fingerprint names (`table.UNNAMED_INPUTS`). The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
     stamps: set[object] = set()
-    for config in configs:
+    for config in taken_configs(tables_dir) if configs is None else configs:
         try:
             head, _line = table.read_head_line(Path(tables_dir), config)
         except OSError, ValueError:

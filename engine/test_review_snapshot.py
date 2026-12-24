@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, fixtures, table_build_exec, witness
+from engine.pipeline import conform, every_set, fixtures, table_build_exec, witness
 from engine.pipeline import table as table_module
 from engine.review import snapshot, snapshot_exec
 from engine.tools import sweep_binary
@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
 SPEC = fixtures.mini_spec()
 CONFIGS = snapshot.SETTLED_CONFIGS
+TAKEN = (*CONFIGS, snapshot.EVERY_SET)
 # What a home's `current` names, case by case, which the crate's `snapshot::current` reads too (its unit tests in `engine/sweep-rs/src/snapshot.rs`).
 CURRENT_CASES = REPO_ROOT / "engine" / "sweep-rs" / "tests" / "fixtures" / "current-cases.json"
 
@@ -76,14 +77,14 @@ def taken(built, tmp_path):
 def test_take_writes_every_configurations_tables_and_certificates_and_the_record_checks_them(taken, built):
     record = taken.record
     assert record["format"] == snapshot.SNAPSHOT_FORMAT
-    assert taken.configs == CONFIGS
+    assert taken.configs == TAKEN
     assert taken.directory.name == taken.digest[: snapshot.DIGEST_NAME_LENGTH]
     assert taken.tables_stamp == "fp-snapshot"
     assert record["source"] == str(built)
     assert taken.python == platform.python_version()
     expected = {snapshot.FONT_NAME, snapshot.KERN_NAME} | {
         f"{kind}-{config}.{suffix}.gz"
-        for config in CONFIGS
+        for config in TAKEN
         for kind, suffix in (("settlement", "tsv"), ("joins", "tsv"), ("certificates", "ndjson"))
     }
     assert set(record["files"]) == expected
@@ -98,7 +99,7 @@ def test_take_writes_every_configurations_tables_and_certificates_and_the_record
         config: {
             "table_digest": table_module.windows_head(built, config).stamps[table_module.TABLE_DIGEST_STAMP]
         }
-        for config in CONFIGS
+        for config in TAKEN
     }
     assert snapshot.current(taken.directory.parent) == taken.directory
     assert snapshot.load(taken.directory).record == record
@@ -107,7 +108,7 @@ def test_take_writes_every_configurations_tables_and_certificates_and_the_record
 
 def test_the_windows_rows_are_the_builds_placed_as_links(taken, built):
     """Every configuration's windows output reads back from the snapshot as the build's, row for row, and each part is a hard link to the build's file, so it costs no space beside it."""
-    for config in CONFIGS:
+    for config in TAKEN:
         assert list(table_module.materialized_windows(taken.windows, config)) == list(
             table_module.materialized_windows(built, config)
         )
@@ -129,7 +130,7 @@ def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(buil
 
 def test_the_snapshot_tables_are_the_builds_gzipped(taken, built):
     """The snapshot holds each configuration's settlement and join tables as the build wrote them, gzipped."""
-    for config in CONFIGS:
+    for config in TAKEN:
         for kind in ("settlement", "joins"):
             held = taken.directory / f"{kind}-{config}.tsv.gz"
             assert (
@@ -144,14 +145,17 @@ def _rules(build: Path, config: str) -> list[str]:
 
 
 def _spelled(tokens) -> list[int] | None:
-    """The code points the witness stage spells a certificate's token stream as, a guard certificate's after its marker and configuration, or None for one with no tokens."""
-    stream = list(tokens[2:] if tokens and tokens[0] == witness.GUARD_MARKER else tokens)
+    """The code points the witness stage spells a certificate's token stream as, a guard certificate's after its marker and configuration, each letter without the sets the table for every combination names it with, or None for one with no tokens."""
+    stream = [
+        token.split("@", 1)[0]
+        for token in (tokens[2:] if tokens and tokens[0] == witness.GUARD_MARKER else tokens)
+    ]
     return [ord(point) for point in witness._token_text(SPEC, stream)] if stream else None
 
 
 def test_the_certificates_spell_what_the_witness_stage_settles(taken, built):
     """Every certificate the binary writes is `witness._token_text` of the token stream its windows head holds for the rule, with the configuration a guard certificate settles under, and the snapshot holds one certificate per rule in rule order."""
-    for config in CONFIGS:
+    for config in TAKEN:
         _stamp, decision = table_module.read_windows_head(built, config)
         held = certificates(taken.directory, config)
         assert [entry["rule"] for entry in held] == list(range(len(decision.rules)))
@@ -247,7 +251,7 @@ def test_take_refuses_a_build_missing_a_head_or_holding_two_builds_heads_or_a_ho
     shutil.copytree(built, mixed)
     table_build_exec.build_tables(SPEC, mixed, inputs="fp-other", configs=["ss04"])
     with pytest.raises(snapshot.SnapshotError, match="2 tables' stamps"):
-        snapshot.take(mixed, home, spec=SPEC)
+        snapshot.take(mixed, home, spec=SPEC, configs=CONFIGS)
     unnamed = tmp_path / "unnamed"
     shutil.copytree(built, unnamed)
     table_build_exec.build_tables(SPEC, unnamed)
@@ -363,7 +367,7 @@ def test_load_refuses_another_format_a_changed_file_and_a_digest_that_is_not_its
 
         return edit
 
-    with pytest.raises(snapshot.SnapshotError, match=f"reads only {snapshot.SNAPSHOT_FORMAT}"):
+    with pytest.raises(snapshot.SnapshotError, match=f"reads only {' and '.join(snapshot.READABLE_FORMATS)}"):
         snapshot.load(broken(record_edit(lambda record: record.update(format="ams-review-snapshot/2"))))
     with pytest.raises(snapshot.SnapshotError, match="is not the file"):
         snapshot.load(broken(lambda directory: (directory / snapshot.KERN_NAME).write_bytes(b"other")))
@@ -455,10 +459,10 @@ def test_show_describes_the_current_snapshot(taken, capsys):
 
 
 def test_the_tracked_pointer_names_a_snapshot_in_the_readers_format():
-    """`engine/review-snapshot.json` names the accepted snapshot; a change to `SNAPSHOT_FORMAT` leaves every snapshot unreadable to the new reader, so the commit that bumps it takes the snapshot again (`make review-accept ARGS='--apply --retake'`) and writes the pointer beside the bump."""
+    """`engine/review-snapshot.json` names the accepted snapshot in a format this checkout reads (`READABLE_FORMATS`); a commit that stops reading a format takes the snapshot again (`make review-accept ARGS='--apply --retake'`) and writes the pointer beside the change."""
     pointer = snapshot.read_pointer(REPO_ROOT / snapshot.POINTER_RELATIVE)
     assert pointer is not None
-    assert pointer["snapshot_format"] == snapshot.SNAPSHOT_FORMAT
+    assert pointer["snapshot_format"] in snapshot.READABLE_FORMATS
     required = {"format", "snapshot_format", "digest", "taken_at"}
     assert required <= set(pointer) <= required | {"python"}
 
@@ -558,8 +562,28 @@ def test_tables_stamp_is_the_stamp_every_head_records_or_none(built, tmp_path):
 
 
 def test_the_settled_configurations_match_the_builds():
-    """The review package cannot import `conform`, so `snapshot.SETTLED_CONFIGS` restates the build's settled configurations; this ties the two lists together."""
+    """The review package cannot import `conform`, so `snapshot.SETTLED_CONFIGS` restates the build's settled configurations, `snapshot.EVERY_SET` the name of its table for every combination of the stylistic sets, and `snapshot.EVERY_SET_ASKED` whether a build makes it; this ties them together."""
     assert snapshot.SETTLED_CONFIGS == conform.SETTLEMENT_CONFIGS
+    assert snapshot.EVERY_SET == every_set.TABLE
+    assert snapshot.EVERY_SET_ASKED == every_set.asked(conform.SETTLEMENT_CONFIGS)
+
+
+def test_a_take_covers_the_table_for_every_combination_where_the_build_has_it(built, taken, tmp_path):
+    """The mini build has the table, so the snapshot does, with its rules' certificates spelled as a configuration's are, the sets a letter is under being no part of a text; a build without it, which a build that makes every table never is, is refused with the build that makes it, and gives a snapshot of the settled configurations alone, which loads, to a caller that names them."""
+    assert taken.configs == (*CONFIGS, snapshot.EVERY_SET)
+    letters = {rune.codepoint for rune in SPEC.runes.values()}
+    texts = [record["text"] for record in certificates(taken.directory, snapshot.EVERY_SET) if record["text"]]
+    assert texts and all(letters & set(text) for text in texts)
+    bare = Path(shutil.copytree(built, tmp_path / "bare"))
+    for path in bare.glob(f"*{snapshot.EVERY_SET}*"):
+        path.unlink()
+    with pytest.raises(snapshot.SnapshotError, match="has no every-set table.*engine.pipeline.run_build"):
+        snapshot.take(bare, tmp_path / "bare-home", spec=SPEC)
+    assert not (tmp_path / "bare-home").exists()
+    without = snapshot.take(bare, tmp_path / "bare-home", spec=SPEC, configs=CONFIGS)
+    assert without.configs == CONFIGS
+    assert snapshot.load(without.directory).configs == CONFIGS
+    assert snapshot.tables_stamp(bare) == snapshot.tables_stamp(built) == "fp-snapshot"
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -649,7 +673,7 @@ def test_an_answer_the_binary_does_not_write_and_a_failure_of_the_binary_are_its
         ("printf '{}\\n{}\\n'\n", "answered other than one line"),
         (
             'echo \'{"format":"ams-snapshot-load/1","record":{"format":"other"}}\'\n',
-            "not an ams-review-snapshot/6 record",
+            "not an ams-review-snapshot/6 or ams-review-snapshot/7 record",
         ),
         ('echo \'{"format":"ams-snapshot-load/1"}\'\n', "snapshot-load answered"),
     ):

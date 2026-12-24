@@ -644,7 +644,7 @@ fn the_snapshot_row_fails_unless_the_current_snapshot_is_the_one_the_pointer_nam
                 retake.clone(),
             ),
             "other-format" => (
-                "The pointer names an 'ams-review-snapshot/1' snapshot, and this checkout reads only ams-review-snapshot/6.".to_owned(),
+                "The pointer names an 'ams-review-snapshot/1' snapshot, and this checkout reads only ams-review-snapshot/6 and ams-review-snapshot/7.".to_owned(),
                 retake.clone(),
             ),
             _ => {
@@ -977,7 +977,7 @@ fn the_diff_row_counts_each_kind_of_change_and_names_the_accept_once_every_unit_
             "level": "ok",
             "detail": "7 unaccepted changes since the snapshot taken at 2026-11-26T00:00:00Z: 3 need a verdict (1 blank, 1 rejected), 2 machine-approved, 2 need none.",
             "remedy": null, "count": 7, "human": 3, "blank": 1, "rejected": 1, "machine": 2, "none": 2,
-            "since": "the snapshot taken at 2026-11-26T00:00:00Z",
+            "since": "the snapshot taken at 2026-11-26T00:00:00Z", "unshown": 0, "unchecked": false,
         })
     );
     checkout.write_store(STAMP, &HUMAN.map(|unit| verdict(unit, "either")));
@@ -1008,6 +1008,46 @@ fn the_diff_row_counts_each_kind_of_change_and_names_the_accept_once_every_unit_
         row(&status_of(&request), "diff")["since"],
         "the snapshot taken at 2026-11-26T00:00:00Z"
     );
+}
+
+/// A corpus that says the combinations of the stylistic sets were not checked makes the diff row warn with what mends it, whatever its changes and verdicts, and leaves the page ready: with no change at all, the accept; with a verdict still owed, the accept after it; and where the build lacks the table, the build.
+#[test]
+fn the_diff_row_warns_while_the_combinations_were_not_checked() {
+    let accept = "make review-accept ARGS=--apply";
+    let build = "uv run python -m engine.pipeline.run_build";
+    for (units, humans, mends, remedy) in [
+        (0, &[][..], accept, accept.to_owned()),
+        (
+            7,
+            &HUMAN[..],
+            accept,
+            format!("settle every verdict, then {accept}"),
+        ),
+        (7, &HUMAN[..], build, build.to_owned()),
+    ] {
+        let checkout = Checkout::new(&format!("unchecked-{units}-{}", mends.len()));
+        let mut manifest = checkout.manifest(units, humans);
+        let line = format!("NOT CHECKED: a reason; mend it with `{mends}`");
+        manifest["font_changes"] =
+            json!({"glyphs": {}, "kern": {}, "unshown": ["the gasp table is gone", line]});
+        checkout.write_manifest(&manifest);
+        checkout.write_store(STAMP, &[]);
+        let status = checkout.status();
+        let diff = row(&status, "diff");
+        assert_eq!(diff["level"], "warn");
+        assert_eq!(diff["remedy"], json!(remedy));
+        assert_eq!(
+            (&diff["unchecked"], &diff["unshown"]),
+            (&json!(true), &json!(1))
+        );
+        let detail = diff["detail"].as_str().expect("a detail");
+        assert!(
+            detail.contains(&line)
+                && detail.contains(" 1 difference between the fonts that no unit shows"),
+            "{detail}"
+        );
+        assert_eq!(status["ready"], true);
+    }
 }
 
 /// A corpus with no change counts none and stays ready.

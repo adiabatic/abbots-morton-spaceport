@@ -12,8 +12,8 @@ use std::fmt::Write as _;
 use crate::pyform::{Json, Py, sha1_hex, sha256_hex};
 use crate::review_ink::{Fonts, Run};
 use crate::review_units::{
-    CellChange, EDGE, Entry, Kind, SettlementEntry, SettlementKey, Shown, Subject, Text, Unit,
-    base_label, cluster_starts, join_value_py, spelling_text, substitutions,
+    CellChange, EDGE, Entry, Kind, SETTLED_CONFIGS, SettlementEntry, SettlementKey, Shown, Subject,
+    Text, Unit, base_label, cluster_starts, join_value_py, spelling_text, substitutions,
 };
 
 /// Each Quikscript letter's code point and family (`enrich.LETTERS`), in code point order.
@@ -165,8 +165,11 @@ pub fn unit_id_for(content_key: &str) -> Result<String, String> {
 
 // ---------------------------------------------------------------- the configuration badge
 
-/// The most constraints a badge's gate holds.
+/// The most constraints a badge's gate holds over the settled configurations.
 const GATE_CONSTRAINT_CAP: usize = 3;
+
+/// The most constraints a badge's gate holds over a universe with combinations of the stylistic sets in it, whose largest has every set on.
+const COMBINED_CONSTRAINT_CAP: usize = 4;
 
 /// A configuration's features: none for `default`, else its `+`-joined tags.
 fn config_features(config: &str) -> BTreeSet<&str> {
@@ -219,7 +222,7 @@ fn gate_clauses(constraints: &[(&str, bool)]) -> Vec<(String, &'static str, Stri
         .collect()
 }
 
-/// A unit's configuration badge as (gate, note): none when the unit covers every configuration of the universe; else the smallest conjunction of at most three feature constraints, most-on first and then in tag order, that selects exactly its configurations, as clauses and their texts joined; else no gate and `only under:` its configurations.
+/// A unit's configuration badge as (gate, note): none when the unit covers every configuration of the universe; else the smallest conjunction of at most [`GATE_CONSTRAINT_CAP`] feature constraints, or [`COMBINED_CONSTRAINT_CAP`] over a universe with a combination in it, most-on first and then in tag order, that selects exactly its configurations, as clauses and their texts joined; else no gate and `only under:` its configurations.
 pub fn config_badge(unit_configs: &[String], universe: &[String]) -> (Json, Json) {
     let covered: BTreeSet<&str> = unit_configs.iter().map(String::as_str).collect();
     if universe
@@ -234,7 +237,15 @@ pub fn config_badge(unit_configs: &[String], universe: &[String]) -> (Json, Json
         .collect::<BTreeSet<&str>>()
         .into_iter()
         .collect();
-    for size in 1..=GATE_CONSTRAINT_CAP.min(tags.len()) {
+    let cap = if universe
+        .iter()
+        .all(|config| SETTLED_CONFIGS.contains(&config.as_str()))
+    {
+        GATE_CONSTRAINT_CAP
+    } else {
+        COMBINED_CONSTRAINT_CAP
+    };
+    for size in 1..=cap.min(tags.len()) {
         for on_count in (0..=size).rev() {
             for combination in combinations(tags.len(), size) {
                 for on in combinations(size, on_count) {
@@ -1590,6 +1601,39 @@ mod tests {
         assert_eq!(
             badge(&["default", "ss03"]).1,
             Json::str("only when ss04 is off and ss05 is off and ss07 is off")
+        );
+    }
+
+    /// Over a universe with the combinations in it, a unit under every set at once has a clause for each, and one under a pair of sets with any others has the pair's two.
+    #[test]
+    fn a_combinations_badge_names_every_set_it_needs() {
+        let sets = ["ss03", "ss04", "ss05", "ss07"];
+        let universe: Vec<String> = (0u32..16)
+            .map(|on| {
+                let on: Vec<&str> = (0..4)
+                    .filter(|at| on >> at & 1 == 1)
+                    .map(|at| sets[at])
+                    .collect();
+                if on.is_empty() {
+                    "default".to_owned()
+                } else {
+                    on.join("+")
+                }
+            })
+            .collect();
+        let badge = |configs: &[&str]| config_badge(&strings(configs), &universe).1;
+        assert_eq!(
+            badge(&["ss03+ss04+ss05+ss07"]),
+            Json::str("only when ss03 is on and ss04 is on and ss05 is on and ss07 is on")
+        );
+        assert_eq!(
+            badge(&[
+                "ss03+ss07",
+                "ss03+ss04+ss07",
+                "ss03+ss05+ss07",
+                "ss03+ss04+ss05+ss07"
+            ]),
+            Json::str("only when ss03 is on and ss07 is on")
         );
     }
 

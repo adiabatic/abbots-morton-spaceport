@@ -183,6 +183,12 @@ summary:focus-visible {
     margin-left: auto;
     display: flex;
     gap: 0.5rem;
+
+    /* A long readiness line takes a row of its own here instead of a column as narrow as its longest word. */
+    @media (width < 75em) {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
   }
 }
 

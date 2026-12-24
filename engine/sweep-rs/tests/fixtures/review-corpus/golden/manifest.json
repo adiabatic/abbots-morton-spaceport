@@ -49,6 +49,7 @@
   "ss03+ss05",
   "ss07"
  ],
+ "combinations": [],
  "feature_descriptions": {
   "ss03": "let letters join to a full-size \u00b7Tea at the x-height",
   "ss04": "allow \u00b7It to join at the baseline on both sides",
@@ -98,7 +99,9 @@
    "changed": 1,
    "removed": 1
   },
-  "unshown": []
+  "unshown": [
+   "NOT CHECKED: what changes only with two or more stylistic sets on together that have no table of their own, such as ss03+ss04, because neither the accepted snapshot nor the build has an every-set table; make the build's with `uv run python -m engine.pipeline.run_build`"
+  ]
  },
  "classes": [
   {

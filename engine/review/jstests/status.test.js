@@ -195,6 +195,33 @@ test('a ready corpus with an unknown blank count omits the number', () => {
   assert.equal(model.remedy, null);
 });
 
+test('a corpus whose combinations of stylistic sets were not checked warns, says what to run and still counts the blanks', () => {
+  const remedy = 'make review-accept ARGS=--apply';
+  const diff = { level: 'warn', detail: '0 unaccepted changes', count: 0, unchecked: true, remedy };
+  const blanks = { level: 'ok', detail: '484 blanks', count: 484 };
+  const model = bannerModel(withChecks({ blanks, diff }), 'gen-1');
+  assert.equal(model.level, 'warn');
+  assert.match(model.text, /^Ready — 484 blanks left\. NOT CHECKED: .*several stylistic sets/u);
+  assert.equal(model.remedy, remedy);
+  assert.equal(model.command, remedy);
+  assert.match(withLocalBlanks(model, 12).text, /^Ready — 12 blanks left\. NOT CHECKED: /u);
+  const checked = bannerModel(withChecks({ blanks, diff: { ...diff, unchecked: false } }), 'gen-1');
+  assert.equal(checked.level, 'ready');
+});
+
+test('a warning also says that the combinations of stylistic sets were not checked, and a failure stands alone', () => {
+  const diff = { level: 'warn', detail: '0 unaccepted changes', count: 0, unchecked: true, remedy: 'make review-accept ARGS=--apply' };
+  const verdict_store = { level: 'warn', detail: 'There is no autosave yet.', remedy: null };
+  const unsaved = bannerModel(withChecks({ verdict_store, diff }), 'gen-1');
+  assert.match(unsaved.text, /^There is no autosave yet\. NOT CHECKED: .*several stylistic sets/u);
+  assert.equal(unsaved.command, diff.remedy);
+  const own = bannerModel(withChecks({ gates: { level: 'warn', detail: 'gates stale', remedy: 'make artifact-cycle' }, diff }), 'gen-1');
+  assert.match(own.text, /^gates stale\. NOT CHECKED: /u);
+  assert.equal(own.command, 'make artifact-cycle');
+  const failed = bannerModel(withChecks({ gates: { level: 'fail', detail: 'gates failed', remedy: null }, diff }), 'gen-1');
+  assert.equal(failed.text, 'gates failed');
+});
+
 test('a ready banner counts the blanks left in this page, unless /status could not count them', () => {
   const ready = bannerModel(withChecks({ blanks: { level: 'ok', detail: '484 blanks', count: 484 } }), 'gen-1');
   assert.equal(withLocalBlanks(ready, 1203).text, 'Ready — 1,203 blanks left');

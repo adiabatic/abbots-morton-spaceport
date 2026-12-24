@@ -1,6 +1,6 @@
 {
- "format": "ams-review-snapshot/6",
- "digest": "de2b384405568aac8e14150cfd5476f6c89b0f5dcb814e4e8a623d4a226cf093",
+ "format": "ams-review-snapshot/7",
+ "digest": "0eb1c2753b8d474366becf2f1ed06143035aa94e47b01f4fd3550e216681341d",
  "taken_at": "2026-12-13T00:00:00Z",
  "python": "3.15.2",
  "tables_stamp": "fp-fixture",

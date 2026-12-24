@@ -33,14 +33,16 @@ TEA = "\ue652"
 JUNCTION_TEXT = "\ue653\ue67a\ue652"
 CHANGE = "settlement qsTea: qsTea.half.en-y5.en-ext-1 -> qsTea.half.en-y5"
 CHANGED = ("default", "ss04", "ss05", "ss07")
+# The configurations a sweep of the edit scans, one letter under each: `CHANGED`, and ss04 with ss05, the one combination of the stylistic sets the edit changes a window of.
+SCANNED = (*CHANGED, "ss04+ss05")
 STAMP = "2026-11-26T09:00:00Z"
 # The record of the whole sweep of the bare builds at a context of 0, with what depends on the fonts' and tables' bytes left out (`_golden_form`); `engine/review/fixtures/README.md` says how a rewrite is checked.
 GOLDEN = REPO_ROOT / "engine" / "review" / "fixtures" / "accept-sweep" / "finds.json"
 
 
 def _without_certificates(build: Path) -> Path:
-    """Empty every rule's certificate in each configuration's head file of `build`, and record the new head file in its head, as a build commits a head file."""
-    for config in snapshot.SETTLED_CONFIGS:
+    """Empty every rule's certificate in each configuration's head file of `build`, and in that of the table for every combination of the stylistic sets, and record the new head file in its head, as a build commits a head file."""
+    for config in snapshot.taken_configs(build):
         head_file = table_module.windows_head_file(build, config)
         marker, document = gzip.decompress(head_file.read_bytes()).rstrip(b"\n").split(b"\t", 1)
         payload = json.loads(document)
@@ -148,7 +150,7 @@ def test_the_corpus_build_at_its_own_context_with_no_record_is_the_build_it_was(
     write_record(
         stray,
         sweep_record.SweepKey(
-            "0" * 64, "fp-edited", "0" * 64, sweep_record.SWEEP_CONTEXT, sweep_record.METHOD
+            "0" * 64, "fp-edited", "0" * 64, sweep_record.SWEEP_CONTEXT, sweep_record.METHOD, True
         ),
         ran_at=STAMP,
         cost={},
@@ -233,7 +235,7 @@ def test_a_sweep_finds_a_change_only_a_witness_shows_and_writes_its_golden_recor
     assert (again.swept, again.record) == (False, record)
     wide = _quiet(store=tmp_path / "wide.json", tables=edited, home=home, spec=EDITED_SPEC)
     assert wide.swept and wide.record is not None and not sweep_record.has_finds(wide.record)
-    assert wide.record["cost"]["letters"] == len(CHANGED)
+    assert wide.record["cost"]["letters"] == len(SCANNED)
 
 
 def test_a_certificate_that_shows_the_change_makes_it_no_find(builds, tmp_path):
@@ -241,7 +243,7 @@ def test_a_certificate_that_shows_the_change_makes_it_no_find(builds, tmp_path):
     _accepted, edited, _taken, home = builds
     found = _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC, ordinary_context=0)
     assert found.swept and found.record is not None and not sweep_record.has_finds(found.record)
-    assert found.record["cost"]["letters"] == len(CHANGED) and found.record["cost"]["witnesses"] > 0
+    assert found.record["cost"]["letters"] == len(SCANNED) and found.record["cost"]["witnesses"] > 0
     assert sweep_record.unwitnessed(found.record) == []
 
 
@@ -421,7 +423,7 @@ def _key(**changes) -> sweep_record.SweepKey:
     import dataclasses
 
     return dataclasses.replace(
-        sweep_record.SweepKey("d" * 64, "tables", "f" * 64, 0, sweep_record.METHOD), **changes
+        sweep_record.SweepKey("d" * 64, "tables", "f" * 64, 0, sweep_record.METHOD, True), **changes
     )
 
 
@@ -449,11 +451,12 @@ def test_a_record_applies_only_to_the_inputs_it_was_swept_for(tmp_path):
         {"font": "0" * 64},
         {"method": "another-method"},
         {"ordinary_context": 1},
+        {"combinations": False},
     ):
         assert sweep_record.applicable(path, _key(**moved)) is None, moved
-    assert sweep_record.key_for(None, "tables", "f" * 64, 0) is None
-    assert sweep_record.key_for("d" * 64, None, "f" * 64, 0) is None
-    assert sweep_record.key_for("d" * 64, "tables", "f" * 64, 0) == _key()
+    assert sweep_record.key_for(None, "tables", "f" * 64, 0, combinations=True) is None
+    assert sweep_record.key_for("d" * 64, None, "f" * 64, 0, combinations=True) is None
+    assert sweep_record.key_for("d" * 64, "tables", "f" * 64, 0, combinations=True) == _key()
 
 
 def test_the_component_is_the_records_finds_and_the_fixed_value_for_none(tmp_path):
@@ -520,6 +523,8 @@ def _record_for(path: Path, taken, edited, finds, ordinary=0, method=sweep_recor
         fingerprint.file_sha256(edited / "Senior-Regular.otf"),
         ordinary,
         method,
+        combinations=snapshot.EVERY_SET in taken.configs
+        and table_module.windows_head_path(edited, snapshot.EVERY_SET).is_file(),
     )
     assert key is not None
     return write_record(path, key, ran_at=STAMP, cost={}, configs=CHANGED, finds=finds)
@@ -712,7 +717,7 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
     assert _accept(repo, edited) == 1
     out = capsys.readouterr().out
     assert (
-        f"scanning the corpus build's candidates for {len(CHANGED)} letters under {len(CHANGED)} configurations"
+        f"scanning the corpus build's candidates for {len(SCANNED)} letters under {len(SCANNED)} configurations"
         in out
         and "found 1 change" in out
     )
@@ -725,8 +730,8 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
     assert {config: values for config, values in record["configs"].items() if values} == {
         config: ["E653:E67A:E652"] for config in CHANGED
     }
-    assert record["cost"]["letters"] == len(CHANGED) and record["cost"]["threads_asked"] == 1
-    assert record["cost"]["configs"] == len(CHANGED) and record["cost"]["windows"] > 0
+    assert record["cost"]["letters"] == len(SCANNED) and record["cost"]["threads_asked"] == 1
+    assert record["cost"]["configs"] == len(CHANGED) + 1 and record["cost"]["windows"] > 0
     assert sweep_record.unwitnessed(record) == []
     written = path.read_bytes()
     assert _accept(repo, edited) == 1
@@ -760,7 +765,7 @@ def test_the_apply_sweeps_before_it_takes_the_snapshot(repo, bare, capsys):
     assert _accept(repo, edited, apply=True) == 1
     out = capsys.readouterr().out
     assert (
-        f"for {len(CHANGED)} letters under {len(CHANGED)} configurations" in out
+        f"for {len(SCANNED)} letters under {len(SCANNED)} configurations" in out
         and "the Queue does not show" in out
     )
     assert "Nothing was written but the accept sweep's record" in out

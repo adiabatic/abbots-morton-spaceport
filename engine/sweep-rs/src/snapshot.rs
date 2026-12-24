@@ -2,11 +2,11 @@
 //!
 //! **Packed bytes.** A gzipped file of a snapshot this crate takes is packed by `miniz_oxide` ([`crate::gzip::pack_best`]); the snapshots under `var/keep/review-snapshot/` that Python took are packed by the zlib Python links, and their unpacked bytes are the same. The record and the digest cover each file's unpacked content and record no packed byte, so a snapshot Python took loads, installs and is swept against as one this crate took, and takes the same directory name.
 //!
-//! **The take request.** One JSON object, [`TAKE_REQUEST_FORMAT`], with exactly these fields: `tables`, the build directory, and `home`, the snapshots' home, each as Python's `str(Path)` writes it; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes of the spec the build was loaded from, which spells the certificates; `configs`, the configurations to take, distinct and none empty (`snapshot.SETTLED_CONFIGS` for every snapshot the accept takes); `source`, the record's `source`, the build directory relative to the checkout as `snapshot._relative` writes it; and `python`, the record's `python` (`platform.python_version()` of the caller). The crate resolves no path of its own.
+//! **The take request.** One JSON object, [`TAKE_REQUEST_FORMAT`], with exactly these fields: `tables`, the build directory, and `home`, the snapshots' home, each as Python's `str(Path)` writes it; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes of the spec the build was loaded from, which spells the certificates; `configs`, the configurations to take, distinct and none empty (`snapshot.taken_configs` for every snapshot the accept takes: `SETTLED_CONFIGS`, and `every-set`, the table for every combination of the stylistic sets, whose labels name a letter with the sets it is under and whose certificates are spelled without them); `source`, the record's `source`, the build directory relative to the checkout as `snapshot._relative` writes it; and `python`, the record's `python` (`platform.python_version()` of the caller). The crate resolves no path of its own.
 //!
 //! **The take.** Every configuration's settlement and join tables, the font and `kern.tsv` must be in the build directory, and the spec must read, before anything is written. The home is made, its `current` read and refused unless it is missing, names a snapshot, or names one that is gone ([`current`]), the staging directories takes killed outright left removed ([`remove_stale_staging`]), and a staging directory `.taking-<suffix>` (mode 0700) made under it beside its lock file, which the take holds locked until it ends ([`staging_directory`]). For each configuration in order: its windows head and head file are read as the table diff reads a build's ([`crate::table_diff`]), and the head line's rules must be the settlement table's rules, input for input (the first field of every line that is no comment, no column line and not blank); its certificates are spelled over the spec as the witness stage spells a certificate's tokens (`witness._token_text`, [`crate::spelling::Spelling::certificate`]) and written gzipped, one `{"rule", "text", "under"}` line a rule, `text` null for a certificate with no tokens, a guard certificate's marker and configuration dropped and the configuration kept as `under`; its two tables are gzipped ([`crate::gzip::pack_best`]); and its windows output is placed under `windows/`, the head file and every part as a hard link to the build's file, or a copy where no link can be made, and the head's own bytes as they were read, then checked as [`load`] checks it. Every head must carry one tables' stamp. Then the font is copied, `kern.tsv` gzipped, the record written, `json.dumps(record, indent=1)` and a newline, with each file's content's SHA-256 and length read back from the staging directory, and the staging directory installed ([`install`]): checked as [`load`] checks a snapshot, and a directory already under the name its digest gives read, all before anything is moved; then renamed to the first [`DIGEST_NAME_LENGTH`] hex digits of its digest (mode 0755), or left for deletion where a directory there already reads as that snapshot, its digest the staged one's, one there that does not read being deleted first and one that reads as another snapshot refused; `current` pointed at it through `.current.partial`; and, when `current` named a snapshot that is there, every other snapshot directory deleted but that one ([`Current::prunes`]); with `current` missing or naming a snapshot that is gone, none is deleted, since nothing says what a lost name kept, and the next install over a `current` that names a snapshot prunes as usual, so the home does not grow without bound. An install of a directory the home holds under its own name only makes it current. A refusal anywhere before the rename deletes the staging directory and leaves the home as it was. With `--lifeline`, the caller's end, SIGINT, SIGTERM or SIGHUP deletes the staging directory and its lock file and ends the process at once, except inside the install's rename, `current` and deletions, which finish first ([`crate::lifeline`]); an install's `--lifeline` does the same around its own rename, `current` and deletions.
 //!
-//! **The record** is `{"format", "digest", "taken_at", "python", "tables_stamp", "configs", "source", "files", "windows"}`: [`SNAPSHOT_FORMAT`], the digest, the time of the take to the second in UTC ([`utc_now`]), and the request's `python`, the heads' tables' stamp, the request's `configs` and `source`; `files`, each file of the directory but the record, by name, as `{"sha256", "bytes"}` of its content; and `windows`, each configuration's `{"table_digest"}`, the stamp its windows head records.
+//! **The record** is `{"format", "digest", "taken_at", "python", "tables_stamp", "configs", "source", "files", "windows"}`: [`SNAPSHOT_FORMAT`] (or, in a snapshot that lists no table for the combinations of the stylistic sets, the earlier of [`READABLE_FORMATS`]), the digest, the time of the take to the second in UTC ([`utc_now`]), and the request's `python`, the heads' tables' stamp, the request's `configs` and `source`; `files`, each file of the directory but the record, by name, as `{"sha256", "bytes"}` of its content; and `windows`, each configuration's `{"table_digest"}`, the stamp its windows head records.
 //!
 //! **The answer** to a take is one JSON line, [`TAKE_ANSWER_FORMAT`]: `{"format", "directory", "record"}`, the installed directory, as the home joined with its name, and its record as [`load`] read it. A load's is [`LOAD_ANSWER_FORMAT`]: `{"format", "record"}`, and an install's is a take's with [`INSTALL_ANSWER_FORMAT`].
 //!
@@ -30,8 +30,16 @@ use crate::reading::{record, string_of};
 use crate::spelling::Spelling;
 use crate::windows;
 
-/// The snapshot format, `snapshot.SNAPSHOT_FORMAT`.
-pub const SNAPSHOT_FORMAT: &str = "ams-review-snapshot/6";
+/// The format a take writes, `snapshot.SNAPSHOT_FORMAT`: a snapshot in it may list the table for every combination of the stylistic sets ([`crate::sweep_targeted::EVERY_SET`]) among its configurations.
+pub const SNAPSHOT_FORMAT: &str = "ams-review-snapshot/7";
+
+/// The formats [`read_record`] reads, `snapshot.READABLE_FORMATS`. A snapshot in the first holds the settled configurations alone, so the review says of it that the combinations are not checked.
+pub const READABLE_FORMATS: [&str; 2] = ["ams-review-snapshot/6", SNAPSHOT_FORMAT];
+
+/// Whether `found`, a record's or a pointer's format, is one this crate reads.
+pub fn reads_format(found: Option<&str>) -> bool {
+    found.is_some_and(|found| READABLE_FORMATS.contains(&found))
+}
 
 /// The value of a take request's `format` key.
 pub const TAKE_REQUEST_FORMAT: &str = "ams-snapshot-take-request/1";
@@ -245,7 +253,7 @@ pub fn read_record(directory: &Path) -> Result<Snapshot, String> {
         Value::Object(record) => record.get("format"),
         _ => None,
     };
-    if found.and_then(Value::as_str) != Some(SNAPSHOT_FORMAT) {
+    if !reads_format(found.and_then(Value::as_str)) {
         return Err(wrong_format(directory, found));
     }
     let Value::Object(record) = value else {
@@ -267,7 +275,7 @@ pub fn read_record(directory: &Path) -> Result<Snapshot, String> {
     })
 }
 
-/// Reads the snapshot in `directory` and checks it: the record is in [`SNAPSHOT_FORMAT`], every file it names is there with the content it records, every configuration it lists has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own.
+/// Reads the snapshot in `directory` and checks it: the record is in one of [`READABLE_FORMATS`], every file it names is there with the content it records, every configuration it lists has its three files and windows rows whose head records the `table_digest` and tables' stamp the record does, the font and the kern table are there, and the digest is the record's own.
 pub fn load(directory: &Path) -> Result<Snapshot, String> {
     let read = read_record(directory)?;
     let record = read.record;
@@ -362,7 +370,7 @@ pub fn load(directory: &Path) -> Result<Snapshot, String> {
     })
 }
 
-/// The refusal of a record in another format than [`SNAPSHOT_FORMAT`], which names the format it is in as Python's `repr` writes it.
+/// The refusal of a record in a format [`READABLE_FORMATS`] does not list, which names the format it is in as Python's `repr` writes it.
 fn wrong_format(directory: &Path, found: Option<&Value>) -> String {
     let found = match found {
         None | Some(Value::Null) => "None".to_owned(),
@@ -370,8 +378,9 @@ fn wrong_format(directory: &Path, found: Option<&Value>) -> String {
         Some(other) => other.to_string(),
     };
     format!(
-        "{} is a {found} snapshot, and this reader reads only {SNAPSHOT_FORMAT}; {TAKE_REMEDY}",
-        display(directory)
+        "{} is a {found} snapshot, and this reader reads only {}; {TAKE_REMEDY}",
+        display(directory),
+        READABLE_FORMATS.join(" and ")
     )
 }
 
@@ -614,22 +623,39 @@ pub fn parse_take_request(text: &str) -> Result<TakeRequest, String> {
     })
 }
 
-/// The input of each rule of a settlement table in rule order: the first field of every line that is no comment, no column line and not blank, the line's newline included where it holds no tab.
+/// The settlement table of `config` that the snapshot in `directory` holds.
+pub fn table_text(directory: &Path, config: &str) -> Result<String, String> {
+    let path = display(&directory.join(settlement_name(config)));
+    whole_lines(&path, crate::reading::unpacked(&path)?)
+}
+
+/// The input of each rule of a build's settlement table in rule order, as [`inputs_of`] reads them.
 fn rule_inputs(path: &Path) -> Result<Vec<String>, String> {
     let shown = display(path);
     let bytes = fs::read(path).map_err(|error| format!("{shown}: {error}"))?;
+    Ok(inputs_of(&whole_lines(&shown, bytes)?))
+}
+
+fn whole_lines(shown: &str, bytes: Vec<u8>) -> Result<String, String> {
     let text = String::from_utf8(bytes).map_err(|error| format!("{shown}: not UTF-8 ({error})"))?;
     if text.contains('\r') {
         return Err(format!("{shown}: a line holds a carriage return"));
     }
-    let mut inputs = Vec::new();
-    for line in text.split_inclusive('\n') {
-        if line.starts_with('#') || line.starts_with("input\t") || line.trim().is_empty() {
-            continue;
-        }
-        inputs.push(line.split('\t').next().unwrap_or(line).to_owned());
-    }
-    Ok(inputs)
+    Ok(text)
+}
+
+/// The rows of a settlement table in rule order: every line that is no comment, no column line and not blank, its newline included.
+pub fn table_rows(text: &str) -> impl Iterator<Item = &str> {
+    text.split_inclusive('\n').filter(|line| {
+        !(line.starts_with('#') || line.starts_with("input\t") || line.trim().is_empty())
+    })
+}
+
+/// The input of each rule of a settlement table's text in rule order: the first field of each row, its newline included where it holds no tab.
+pub fn inputs_of(text: &str) -> Vec<String> {
+    table_rows(text)
+        .map(|line| line.split('\t').next().unwrap_or(line).to_owned())
+        .collect()
 }
 
 /// One configuration's certificates file's text: a line a rule, the certificate's tokens spelled over the spec, a guard certificate's marker and configuration dropped and the configuration kept as `under`.
@@ -1408,7 +1434,7 @@ mod tests {
         let directory = Path::new("home/abc");
         assert_eq!(
             wrong_format(directory, Some(&Value::from("ams-review-snapshot/5"))),
-            "home/abc is a 'ams-review-snapshot/5' snapshot, and this reader reads only ams-review-snapshot/6; take a new one with `uv run python -m engine.review.snapshot take`"
+            "home/abc is a 'ams-review-snapshot/5' snapshot, and this reader reads only ams-review-snapshot/6 and ams-review-snapshot/7; take a new one with `uv run python -m engine.review.snapshot take`"
         );
         assert!(wrong_format(directory, None).starts_with("home/abc is a None snapshot"));
     }

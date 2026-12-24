@@ -11,11 +11,13 @@
 //!
 //! **Input.** Each configuration whose rows changed comes from the table diff ([`crate::table_diff`]) as its settlement and join entries and both tables' certificates ([`ConfigDiff`], read by [`config_diff`]). [`Finder::add_config`] counts its rows, keeps its settlement entries by letter (an input's base label, the label up to its first dot) and each letter's buckets, and queues its part of the candidate scan: its changed letters in the order their first entry lists them, each with its spelling ([`SpecView::spelled`]) and its rules' certificate texts in either table, shortest first; the accept's sweep's texts under it; and its join rows, each with its cells' spellings and the kerning inventory's shortest text whose run in the new font holds the pair, where the new table holds it. [`Finder::scan`] writes one request (the document [`crate::review_scan`] specifies), reads it as the scan reads every request ([`review_scan::parse_request`]), and runs it in this process ([`review_scan::run`]), its fonts' glyphs drawing alike or not as [`Fonts::unlike`] reads them.
 //!
-//! **The fold** ([`Finder::units`]). The cell changes, in (rune, old, new) order, each folded over the configurations whose candidates showed it ([`cover`]: of the texts the remaining configurations found, the first sixteen by (length, code points), the one that shows the change under the most remaining configurations, the first on a tie; a configuration whose own shortest texts do not hold a text is asked whether the text's two runs show the change); then the quiet letters, by rune, grouped by their text (the unattributed text, or else the first of the quiet certificate, the quiet text, the least certificate and the spelling), the attributed first; then the letters whose rows changed only in the records they credit, by rune, grouped by their shortest new certificate or spelling; then the join rows, by (left, right, `repr` of the old value, `repr` of the new), each folded over the configurations its text holds the pair under, then a unit with no text for the configurations no text was found for. A unit's configurations are listed in the settled configurations' order.
+//! **Combinations** ([`Finder::add_combined`]). The table for every combination of the stylistic sets at once ([`crate::sweep_targeted::EVERY_SET`]) comes after every configuration, and its diff queues one part of the scan for each combination with no table of its own ([`crate::combined`], which says which letters and texts), less a combination it changes nothing for, unless a larger one it changes something for has it beneath: its letters, the accept's sweep's texts under it, and the table's changed join rows, of which the ones in a settled configuration's diff are looked for among the candidates alone. A row of that table is where to look and never a unit. The scan gives only what is a combination's own: a change that some text shows under it and that no configuration beneath it shows at the same place in the same text. So a cell change or a join row that a settled configuration shows in one text is a second unit where another text shows it under a combination alone. No letter of a combination makes a quiet or a provenance unit: a glyph drawn differently is a glyph unit, whichever text shows it, and rows that change no cell and no join draw as they did. A join row that no combination has a text for makes nothing here: a window that mixes a letter with a set on and one with it off gives such rows, and where a text does make the pair, a cell of it changed, which the accept's sweep looks for over every window of the table ([`crate::accept_sweep`]). So the settled configurations' units are the same with the table and without it. A changed rule of the table whose letter's change no unit shows is said ([`Finder::unseen`]), so that a corpus whose texts are too short for it does not read as one with no change.
+//!
+//! **The fold** ([`Finder::units`]). The cell changes, in (rune, old, new) order, each folded over the configurations whose candidates showed it ([`cover`]: of the texts the remaining configurations found, the first sixteen by (length, code points), the one that shows the change under the most remaining configurations, the first on a tie; a configuration whose own shortest texts do not hold a text is asked whether the text's two runs show the change); then the quiet letters, by rune, grouped by their text (the unattributed text, or else the first of the quiet certificate, the quiet text, the least certificate and the spelling), the attributed first; then the letters whose rows changed only in the records they credit, by rune, grouped by their shortest new certificate or spelling; then the join rows, by (left, right, `repr` of the old value, `repr` of the new), each folded over the configurations its text holds the pair under, then a unit with no text for the settled configurations no text was found for. What the combinations found of a cell change or a join row is folded apart from what the settled configurations did and after it, over the combinations that found it, a text showing the change under a combination where it is that combination's own ([`Finder::fold_combined`]). Its unit is listed under every combination that shows the change at one of the places where it is some covered combination's own, so under the larger ones too. A unit's configurations are listed in the settled configurations' order, and then the combinations', the fewest sets first.
 //!
 //! **Merge** ([`merge`]). Join, settlement and glyph units with one text under one configuration set become one unit, and kern units with one text and configuration set become one among themselves; a quiet or provenance unit and a unit with no text stay as they are. A merged unit's members are ordered by kind (join, settlement, glyph, kern) and then by what each is ([`Subject::key`]); it takes the first member's kind, subject, configurations, text and how its text was found, the union of the members' kinds, sorted, each configuration's rows once each by (table, bucket, label) in the members' order, the first left glyph a member names, and every member's records once each, and no machine check approves it where none may approve a member ([`Unit::unattributed`]).
 //!
-//! **Glyph units** ([`glyph_units`]), over each glyph [`crate::review_ink::Fonts::glyph_changes`] lists: the first of its side's eight shortest certificates (by length, code points, configuration and side) whose run in its side's font holds the glyph; else a code point either font's character map maps to it, alone, the lowest first, whose run holds it under some configuration, written twice where the glyph's advance or bearing differs, so the text shows where the next one lands; else the first of the kerning inventory's eight shortest texts holding it whose run holds it; listed under every configuration whose run of the text holds it in either font. Else, under each set that settles nothing ([`crate::review_corpus::rest::Rest::sets`]), its rune's letters alone, then after a ZWNJ, then the eight shortest certificates of the glyph it is a copy of, its name less the set's suffix, the first whose run under the set holds it; else a unit with no text under every configuration.
+//! **Glyph units** ([`glyph_units`]), over each glyph [`crate::review_ink::Fonts::glyph_changes`] lists: the first of its side's eight shortest certificates (by length, code points, configuration and side) whose run in its side's font holds the glyph; else a code point either font's character map maps to it, alone, the lowest first, whose run holds it under some configuration, written twice where the glyph's advance or bearing differs, so the text shows where the next one lands; else the first of the kerning inventory's eight shortest texts holding it whose run holds it; listed under every configuration whose run of the text holds it in either font. Else, under each set that settles nothing ([`crate::review_corpus::rest::Rest::sets`]), its rune's letters alone, then after a ZWNJ, then the eight shortest certificates of the glyph it is a copy of, its name less the set's suffix, the first whose run under the set holds it. Else the first of the eight shortest certificates of the table for every combination, in either build, that settle to it whose run under some combination holds it, listed under every combination whose run of the text does; else a unit with no text under every configuration.
 //!
 //! **Kern units** ([`kern_changes`], [`kern_units`]). Two `kern.tsv` tables are diffed by (leading side, following side): every pair whose value differs, a pair one table lacks counting as 0. A changed pair's text is the kerning inventory's witness of its pair where the inventory's pairs are the new table's rows side for side, else its two runes' letters; its configurations are the settled ones its row names, or `default`.
 //!
@@ -25,12 +27,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use ams_kernel::every_set::COPY_SEPARATOR;
 use serde_json::Value;
 
+use crate::combined::{Combination, letters_under};
 use crate::pyform::{Json, Py};
 use crate::review_fragment::LETTERS;
 use crate::review_ink::{Fonts, GlyphChange, Run, features_for};
 use crate::review_scan;
+use crate::sweep_targeted::EVERY_SET;
 
 /// The configurations the build settles, in the order a unit lists its configurations (`snapshot.SETTLED_CONFIGS`).
 pub const SETTLED_CONFIGS: [&str; 6] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"];
@@ -55,9 +60,10 @@ pub fn text_order(left: &[u32], right: &[u32]) -> std::cmp::Ordering {
     left.len().cmp(&right.len()).then_with(|| left.cmp(right))
 }
 
-/// A glyph or label's rune part: the name up to its first dot.
+/// A glyph or label's rune part: the name up to its first dot, or up to the sets the table for every combination names a letter with ([`COPY_SEPARATOR`]).
 pub fn base_label(name: &str) -> &str {
-    name.split_once('.').map_or(name, |(head, _)| head)
+    name.split_once(['.', COPY_SEPARATOR])
+        .map_or(name, |(head, _)| head)
 }
 
 // ---------------------------------------------------------------- the table diff's entries
@@ -546,6 +552,16 @@ fn pairs(run: &Run) -> HashSet<(u32, u32)> {
         .collect()
 }
 
+/// The code point positions where a run has a pair of glyphs side by side, each its left glyph's cluster.
+fn pair_places(run: &Run, pair: (u32, u32)) -> BTreeSet<u32> {
+    run.names
+        .windows(2)
+        .zip(&run.clusters)
+        .filter(|(adjacent, _)| (adjacent[0], adjacent[1]) == pair)
+        .map(|(_, cluster)| *cluster)
+        .collect()
+}
+
 // ---------------------------------------------------------------- units
 
 /// A unit's kind, as the module doc's **Kinds** paragraph says.
@@ -609,6 +625,16 @@ pub struct JoinChange {
 }
 
 impl JoinChange {
+    /// The change a diff's join entry makes.
+    pub fn of(entry: &JoinEntry) -> Self {
+        Self {
+            left: entry.left.clone(),
+            right: entry.right.clone(),
+            old: entry.old.clone(),
+            new: entry.new.clone(),
+        }
+    }
+
     pub fn bucket(&self) -> &'static str {
         match (&self.old, &self.new) {
             (None, _) => "added",
@@ -879,7 +905,46 @@ struct Shortest {
     texts: BTreeSet<Text>,
 }
 
-/// What [`Finder::add_config`] keeps of a configuration until the scan answers.
+/// One letter of a scan's request.
+fn letter_json(
+    config: &str,
+    rune: &str,
+    word: Option<&Text>,
+    certificates: &[&Text],
+) -> Result<Json, String> {
+    let refused = |text: String| surrogate(config, &text);
+    Ok(Json::Map(vec![
+        ("rune".into(), Json::str(rune)),
+        ("word".into(), json_optional(word).map_err(refused)?),
+        (
+            "certificates".into(),
+            texts_json(config, certificates.iter().copied())?,
+        ),
+        ("witnesses".into(), Json::List(Vec::new())),
+    ]))
+}
+
+fn texts_json<'t>(config: &str, texts: impl IntoIterator<Item = &'t Text>) -> Result<Json, String> {
+    texts
+        .into_iter()
+        .map(|text| json_text(text))
+        .collect::<Result<_, _>>()
+        .map(Json::List)
+        .map_err(|text| surrogate(config, &text))
+}
+
+/// The accept's sweep's texts for a scan's request, each once, shortest first.
+fn extras_json(config: &str, texts: &[Text]) -> Result<Json, String> {
+    let mut extras: Vec<&Text> = texts
+        .iter()
+        .collect::<BTreeSet<&Text>>()
+        .into_iter()
+        .collect();
+    extras.sort_by(|left, right| text_order(left, right));
+    texts_json(config, extras)
+}
+
+/// What [`Finder::add_config`] and [`Finder::add_combined`] keep of a configuration until the scan answers.
 struct Queued {
     config: String,
     request: Json,
@@ -927,10 +992,15 @@ pub struct Finder<'a> {
     universe: Vec<String>,
     inventory: &'a InventoryTexts,
     context: usize,
+    combinations: Vec<Combination>,
     pub counts: Vec<(String, ConfigCounts)>,
     queued: Vec<Queued>,
     substitutions: BTreeMap<CellChange, Vec<(String, Shortest)>>,
     lefts: HashMap<CellChange, BTreeSet<(String, String)>>,
+    combined_substitutions: BTreeMap<CellChange, Vec<(String, Shortest)>>,
+    combined_lefts: HashMap<CellChange, BTreeSet<(String, String)>>,
+    /// Each letter with a changed rule of the table for every combination that some combination reads, records alone aside, with its old and new cells where both sides hold the row.
+    combined_changes: BTreeSet<(String, Option<(String, String)>)>,
     quiet: BTreeMap<String, Vec<(String, QuietRecord)>>,
     provenance: BTreeMap<String, Vec<(String, Option<Text>)>>,
     joins: Vec<(JoinChange, JoinFinds)>,
@@ -954,10 +1024,14 @@ impl<'a> Finder<'a> {
             universe: universe.iter().map(|config| (*config).to_owned()).collect(),
             inventory,
             context,
+            combinations: Vec::new(),
             counts: Vec::new(),
             queued: Vec::new(),
             substitutions: BTreeMap::new(),
             lefts: HashMap::new(),
+            combined_substitutions: BTreeMap::new(),
+            combined_lefts: HashMap::new(),
+            combined_changes: BTreeSet::new(),
             quiet: BTreeMap::new(),
             provenance: BTreeMap::new(),
             joins: Vec::new(),
@@ -968,12 +1042,12 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// Takes one configuration's diff and queues its part of the candidate scan, as the module doc's **Input** paragraph says.
-    pub fn add_config(&mut self, diff: &ConfigDiff, extra_texts: &[Text]) -> Result<(), String> {
-        let config = diff.config.clone();
-        if self.counts.iter().any(|(known, _)| *known == config) {
+    /// A diff's rows counted by bucket, refusing one the finder has added.
+    fn counted(&self, diff: &ConfigDiff) -> Result<ConfigCounts, String> {
+        if self.counts.iter().any(|(known, _)| *known == diff.config) {
             return Err(format!(
-                "{config} is added already: a finder takes each configuration's diff once"
+                "{} is added already: a finder takes each configuration's diff once",
+                diff.config
             ));
         }
         let mut counts = ConfigCounts::default();
@@ -983,6 +1057,230 @@ impl<'a> Finder<'a> {
         for entry in &diff.joins {
             *counts.joins.entry(entry.bucket.name()).or_default() += 1;
         }
+        Ok(counts)
+    }
+
+    /// Takes the diff of the table for every combination, after every settled configuration's, with `extra` the accept's sweep's texts by combination, and queues each combination's part of the candidate scan, as the module doc's **Combinations** paragraph says.
+    pub fn add_combined<'t>(
+        &mut self,
+        diff: &ConfigDiff,
+        combinations: Vec<Combination>,
+        extra: impl Fn(&str) -> &'t [Text],
+    ) -> Result<(), String> {
+        let mut counts = self.counted(diff)?;
+        let settled: HashSet<JoinChange> = self
+            .queued
+            .iter()
+            .flat_map(|item| item.joins.iter().map(|entry| JoinChange::of(entry)))
+            .collect();
+        let unsettled = diff
+            .joins
+            .iter()
+            .any(|entry| !settled.contains(&JoinChange::of(entry)));
+        let mut changed: BTreeSet<String> = BTreeSet::new();
+        let mut asked_under = HashMap::new();
+        for combination in &combinations {
+            let rules = combination.changed_rules(diff)?;
+            for entry in &rules {
+                let cell = match (&entry.old, &entry.new) {
+                    (Some(old), Some(new)) => Some((old.outcome.clone(), new.outcome.clone())),
+                    _ => None,
+                };
+                self.combined_changes
+                    .insert((base_label(&entry.key.input).to_owned(), cell));
+            }
+            asked_under.insert(
+                combination.config.as_str(),
+                letters_under(self.spec, diff, combination, &rules)?,
+            );
+        }
+        for combination in Combination::with_smaller(&combinations, |known| {
+            let config = known.config.as_str();
+            unsettled || !asked_under[config].is_empty() || !extra(config).is_empty()
+        }) {
+            let config = &combination.config;
+            let letters = &asked_under[config.as_str()];
+            let extra = extra(config);
+            for entry in &diff.settlement {
+                if !combination.holds_row(entry) {
+                    continue;
+                }
+                let rune = base_label(&entry.key.input);
+                self.rows
+                    .entry(rune.to_owned())
+                    .or_default()
+                    .entry(config.clone())
+                    .or_default()
+                    .push(Entry::Settlement(Arc::clone(entry)));
+                if entry.bucket != Bucket::ProvenanceOnly {
+                    self.bucket_kinds
+                        .entry(rune.to_owned())
+                        .or_default()
+                        .entry(config.clone())
+                        .or_default()
+                        .insert(entry.bucket.name());
+                }
+            }
+            let mut asked = Vec::with_capacity(letters.len());
+            for letter in letters {
+                let texts: Vec<&Text> = letter.certificates.iter().collect();
+                asked.push(letter_json(
+                    config,
+                    &letter.rune,
+                    letter.word.as_ref(),
+                    &texts,
+                )?);
+                changed.insert(letter.rune.clone());
+            }
+            let groups = combination
+                .groups
+                .iter()
+                .map(|group| {
+                    Json::List(
+                        group
+                            .iter()
+                            .map(|point| Json::Int(i64::from(*point)))
+                            .collect(),
+                    )
+                })
+                .collect();
+            let request = Json::Map(vec![
+                ("config".into(), Json::str(config)),
+                ("features".into(), Json::strs(&features_for(config))),
+                ("groups".into(), Json::List(groups)),
+                (
+                    "beneath".into(),
+                    Json::List(
+                        combination
+                            .beneath
+                            .iter()
+                            .map(|config| Json::strs(&features_for(config)))
+                            .collect(),
+                    ),
+                ),
+                ("letters".into(), Json::List(asked)),
+                ("extra_texts".into(), extras_json(config, extra)?),
+                (
+                    "joins".into(),
+                    self.joins_json(config, &diff.joins, &HashMap::new(), |entry| {
+                        !settled.contains(&JoinChange::of(entry))
+                    })?,
+                ),
+            ]);
+            self.queued.push(Queued {
+                config: config.clone(),
+                request,
+                joins: diff.joins.clone(),
+                changed: BTreeSet::new(),
+                provenance: BTreeSet::new(),
+                new_shortest: HashMap::new(),
+            });
+        }
+        counts.letters = changed.len();
+        self.counts.push((diff.config.clone(), counts));
+        self.universe
+            .extend(combinations.iter().map(|known| known.config.clone()));
+        self.combinations = combinations;
+        Ok(())
+    }
+
+    /// The combination a configuration's name names, or none for a settled configuration.
+    fn combination(&self, config: &str) -> Option<&Combination> {
+        self.combinations
+            .iter()
+            .find(|combination| combination.config == config)
+    }
+
+    /// Where a text shows a change under a combination and no configuration beneath it does, given where it shows it under one: nowhere in a text without a letter of one of the combination's groups, which shapes as it does under the combination without that group's sets.
+    fn own_places(
+        &self,
+        text: &[u32],
+        config: &str,
+        places: &impl Fn(&[u32], &str) -> Result<BTreeSet<u32>, String>,
+    ) -> Result<BTreeSet<u32>, String> {
+        let combination = self
+            .combination(config)
+            .ok_or_else(|| format!("{config} is no combination"))?;
+        let mut own = places(text, config)?;
+        for beneath in &combination.beneath {
+            if own.is_empty() {
+                break;
+            }
+            let shown = places(text, beneath)?;
+            own.retain(|place| !shown.contains(place));
+        }
+        Ok(own)
+    }
+
+    /// A change's texts under the combinations, folded: each text with the configurations its unit is of, every one that shows the change where the text's combinations show it and nothing beneath them does, and the first of those places.
+    fn fold_combined(
+        &self,
+        per_config: &[(String, BTreeSet<Text>)],
+        places: impl Fn(&[u32], &str) -> Result<BTreeSet<u32>, String>,
+    ) -> Result<Vec<(Text, Vec<String>, u32)>, String> {
+        let mut folded = Vec::new();
+        for (text, covered) in cover(per_config, |text, config| {
+            Ok(!self.own_places(text, config, &places)?.is_empty())
+        })? {
+            let mut own = BTreeSet::new();
+            for config in &covered {
+                own.extend(self.own_places(&text, config, &places)?);
+            }
+            let first = *own
+                .first()
+                .ok_or("a combination's text does not show its change")?;
+            let mut configs = Vec::new();
+            for combination in &self.combinations {
+                let config = &combination.config;
+                if places(&text, config)?
+                    .iter()
+                    .any(|place| own.contains(place))
+                {
+                    configs.push(config.clone());
+                }
+            }
+            folded.push((text, configs, first));
+        }
+        Ok(folded)
+    }
+
+    fn joins_json(
+        &self,
+        config: &str,
+        entries: &[Arc<JoinEntry>],
+        inventory: &HashMap<(String, String), Text>,
+        searched: impl Fn(&JoinEntry) -> bool,
+    ) -> Result<Json, String> {
+        let refused = |text: String| surrogate(config, &text);
+        let word = |entry: &JoinEntry, cell: &str| -> Result<Json, String> {
+            if !searched(entry) {
+                return Ok(Json::Null);
+            }
+            json_optional(self.spec.spelled(cell)?.as_ref()).map_err(refused)
+        };
+        let mut joins = Vec::with_capacity(entries.len());
+        for entry in entries {
+            joins.push(Json::Map(vec![
+                ("left".into(), Json::str(&entry.left)),
+                ("right".into(), Json::str(&entry.right)),
+                ("old".into(), Json::Bool(entry.old.is_some())),
+                ("new".into(), Json::Bool(entry.new.is_some())),
+                ("left_word".into(), word(entry, &entry.left)?),
+                ("right_word".into(), word(entry, &entry.right)?),
+                (
+                    "inventory".into(),
+                    json_optional(inventory.get(&(entry.left.clone(), entry.right.clone())))
+                        .map_err(refused)?,
+                ),
+            ]));
+        }
+        Ok(Json::List(joins))
+    }
+
+    /// Takes one configuration's diff and queues its part of the candidate scan, as the module doc's **Input** paragraph says.
+    pub fn add_config(&mut self, diff: &ConfigDiff, extra_texts: &[Text]) -> Result<(), String> {
+        let config = diff.config.clone();
+        let mut counts = self.counted(diff)?;
         let mut changed: Vec<(String, BTreeSet<&'static str>)> = Vec::new();
         let mut provenance: BTreeSet<String> = BTreeSet::new();
         for entry in &diff.settlement {
@@ -1052,71 +1350,24 @@ impl<'a> Finder<'a> {
                 .map(|set| set.iter().collect())
                 .unwrap_or_default();
             texts.sort_by(|left, right| text_order(left, right));
-            letters.push(Json::Map(vec![
-                ("rune".into(), Json::str(rune)),
-                (
-                    "word".into(),
-                    json_optional(self.spec.spelled(rune)?.as_ref())
-                        .map_err(|text| surrogate(&config, &text))?,
-                ),
-                (
-                    "certificates".into(),
-                    Json::List(
-                        texts
-                            .into_iter()
-                            .map(|text| json_text(text))
-                            .collect::<Result<_, _>>()
-                            .map_err(|text| surrogate(&config, &text))?,
-                    ),
-                ),
-                ("witnesses".into(), Json::List(Vec::new())),
-            ]));
-        }
-        let mut extras: Vec<&Text> = extra_texts
-            .iter()
-            .collect::<BTreeSet<&Text>>()
-            .into_iter()
-            .collect();
-        extras.sort_by(|left, right| text_order(left, right));
-        let mut joins = Vec::with_capacity(diff.joins.len());
-        for entry in &diff.joins {
-            joins.push(Json::Map(vec![
-                ("left".into(), Json::str(&entry.left)),
-                ("right".into(), Json::str(&entry.right)),
-                ("old".into(), Json::Bool(entry.old.is_some())),
-                ("new".into(), Json::Bool(entry.new.is_some())),
-                (
-                    "left_word".into(),
-                    json_optional(self.spec.spelled(&entry.left)?.as_ref())
-                        .map_err(|text| surrogate(&config, &text))?,
-                ),
-                (
-                    "right_word".into(),
-                    json_optional(self.spec.spelled(&entry.right)?.as_ref())
-                        .map_err(|text| surrogate(&config, &text))?,
-                ),
-                (
-                    "inventory".into(),
-                    json_optional(inventory.get(&(entry.left.clone(), entry.right.clone())))
-                        .map_err(|text| surrogate(&config, &text))?,
-                ),
-            ]));
+            letters.push(letter_json(
+                &config,
+                rune,
+                self.spec.spelled(rune)?.as_ref(),
+                &texts,
+            )?);
         }
         let request = Json::Map(vec![
             ("config".into(), Json::str(&config)),
             ("features".into(), Json::strs(&features_for(&config))),
+            ("groups".into(), Json::List(Vec::new())),
+            ("beneath".into(), Json::List(Vec::new())),
             ("letters".into(), Json::List(letters)),
+            ("extra_texts".into(), extras_json(&config, extra_texts)?),
             (
-                "extra_texts".into(),
-                Json::List(
-                    extras
-                        .into_iter()
-                        .map(|text| json_text(text))
-                        .collect::<Result<_, _>>()
-                        .map_err(|text| surrogate(&config, &text))?,
-                ),
+                "joins".into(),
+                self.joins_json(&config, &diff.joins, &inventory, |_| true)?,
             ),
-            ("joins".into(), Json::List(joins)),
         ]);
         self.queued.push(Queued {
             config: config.clone(),
@@ -1211,17 +1462,20 @@ impl<'a> Finder<'a> {
                 answer.config
             ));
         }
+        let combined = self.combination(&config).is_some();
         for cell in answer.substitutions {
             let change = CellChange {
                 rune: cell.rune,
                 old: cell.old,
                 new: cell.new,
             };
-            self.lefts
-                .entry(change.clone())
-                .or_default()
-                .extend(cell.lefts);
-            self.substitutions.entry(change).or_default().push((
+            let (lefts, substitutions) = if combined {
+                (&mut self.combined_lefts, &mut self.combined_substitutions)
+            } else {
+                (&mut self.lefts, &mut self.substitutions)
+            };
+            lefts.entry(change.clone()).or_default().extend(cell.lefts);
+            substitutions.entry(change).or_default().push((
                 config.clone(),
                 Shortest {
                     texts: cell.texts.into_iter().collect(),
@@ -1229,6 +1483,9 @@ impl<'a> Finder<'a> {
             ));
         }
         for record in answer.quiet {
+            if combined {
+                break;
+            }
             self.quiet.entry(record.rune).or_default().push((
                 config.clone(),
                 QuietRecord {
@@ -1250,12 +1507,7 @@ impl<'a> Finder<'a> {
                 .push((config.clone(), text));
         }
         for (entry, found) in item.joins.iter().zip(answer.joins) {
-            let change = JoinChange {
-                left: entry.left.clone(),
-                right: entry.right.clone(),
-                old: entry.old.clone(),
-                new: entry.new.clone(),
-            };
+            let change = JoinChange::of(entry);
             self.join_rows
                 .entry(change.clone())
                 .or_default()
@@ -1272,7 +1524,8 @@ impl<'a> Finder<'a> {
                 .1
                 .push((config.clone(), found.text, join_source(found.source)));
         }
-        if let Some((_, counts)) = self.counts.iter_mut().find(|(known, _)| *known == config) {
+        let counted = if combined { EVERY_SET } else { &config };
+        if let Some((_, counts)) = self.counts.iter_mut().find(|(known, _)| known == counted) {
             counts.texts += answer.texts;
         }
         Ok(())
@@ -1284,6 +1537,38 @@ impl<'a> Finder<'a> {
             .into_iter()
             .map(|(_, substitution)| substitution)
             .collect())
+    }
+
+    /// The cell changes a text's two runs show under a configuration, each with the code point position it is at.
+    fn placed_substitutions(
+        &self,
+        text: &[u32],
+        config: &str,
+    ) -> Result<Vec<(u32, Substitution)>, String> {
+        let runs = self.fonts.runs(text, config, false)?;
+        Ok(substitutions(self.fonts, text.len(), &runs[0], &runs[1]))
+    }
+
+    /// The code point positions where a text's runs show a join row under a configuration: where the before run has its pair for a row only the old table holds, the after run for one only the new table holds, and both for one both hold.
+    fn join_places(
+        &self,
+        text: &[u32],
+        config: &str,
+        change: &JoinChange,
+    ) -> Result<BTreeSet<u32>, String> {
+        let runs = self.fonts.runs(text, config, false)?;
+        let (Some(left), Some(right)) = (
+            self.fonts.names.id(&change.left),
+            self.fonts.names.id(&change.right),
+        ) else {
+            return Ok(BTreeSet::new());
+        };
+        let [before, after] = [0, 1].map(|side| pair_places(&runs[side], (left, right)));
+        Ok(match (&change.old, &change.new) {
+            (Some(_), Some(_)) => before.intersection(&after).copied().collect(),
+            (Some(_), None) => before,
+            _ => after,
+        })
     }
 
     fn pair_holds(&self, text: &[u32], config: &str, change: &JoinChange) -> Result<bool, String> {
@@ -1362,15 +1647,63 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// Every glyph a unit of a cell change or a join row names, on either side.
+    /// Whether the table for every combination has a changed rule that some combination reads and that is more than a change in the records it credits or in how the table names its letters.
+    pub fn combined_rows(&self) -> bool {
+        !self.combined_changes.is_empty()
+    }
+
+    /// The line that names the letters whose changed rules in the table for every combination no unit shows, or none where the units show them all. A rule both sides hold with two outcomes is shown by a unit of that cell change, and a rule one side alone holds by any unit that names the letter.
+    pub fn unseen(&self, units: &[Unit]) -> Option<String> {
+        let mut letters: BTreeSet<&str> = BTreeSet::new();
+        let mut cells: HashSet<(&str, &str)> = HashSet::new();
+        for unit in units.iter().flat_map(Unit::parts) {
+            match &unit.subject {
+                Subject::Cell(cell) => {
+                    cells.insert((&cell.old, &cell.new));
+                    letters.extend([base_label(&cell.old), base_label(&cell.new)]);
+                }
+                Subject::Join(join) => {
+                    letters.extend([base_label(&join.left), base_label(&join.right)]);
+                }
+                Subject::Letter(rune) => {
+                    letters.insert(rune);
+                }
+                _ => {}
+            }
+        }
+        let unseen: BTreeSet<&str> = self
+            .combined_changes
+            .iter()
+            .filter(|(rune, cell)| match cell {
+                Some((old, new)) => !cells.contains(&(old.as_str(), new.as_str())),
+                None => !letters.contains(rune.as_str()),
+            })
+            .map(|(rune, _)| rune.as_str())
+            .collect();
+        if unseen.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "the rules for two or more stylistic sets on together changed for {}, and no text of this corpus shows it; `make review-accept` looks for a longer text that does",
+            unseen.into_iter().collect::<Vec<_>>().join(", ")
+        ))
+    }
+
+    /// Every glyph a unit of a cell change or a join row names, on either side. A join row of the table for every combination that no text shows makes no unit, so its glyphs are not among them.
     pub fn named(&self) -> HashSet<String> {
         let cells = self
             .substitutions
             .keys()
+            .chain(self.combined_substitutions.keys())
             .flat_map(|cell| [cell.old.clone(), cell.new.clone()]);
         let joins = self
             .joins
             .iter()
+            .filter(|(_, found)| {
+                found
+                    .iter()
+                    .any(|(config, text, _)| text.is_some() || self.combination(config).is_none())
+            })
             .flat_map(|(join, _)| [join.left.clone(), join.right.clone()]);
         cells.chain(joins).collect()
     }
@@ -1385,9 +1718,9 @@ impl<'a> Finder<'a> {
         }
         let mut units = Vec::new();
         for (cell, per_config) in &self.substitutions {
-            let per_config: Vec<(String, &BTreeSet<Text>)> = per_config
+            let per_config: Vec<(String, BTreeSet<Text>)> = per_config
                 .iter()
-                .map(|(config, shortest)| (config.clone(), &shortest.texts))
+                .map(|(config, shortest)| (config.clone(), shortest.texts.clone()))
                 .collect();
             let runes = [base_label(&cell.old), base_label(&cell.new)];
             let shows = |text: &[u32], config: &str| -> Result<bool, String> {
@@ -1424,6 +1757,48 @@ impl<'a> Finder<'a> {
                     .map(|lefts| lefts.iter().cloned().collect())
                     .unwrap_or_default();
                 unit.left = Some(left);
+                units.push(unit);
+            }
+        }
+        for (cell, per_config) in &self.combined_substitutions {
+            let per_config: Vec<(String, BTreeSet<Text>)> = per_config
+                .iter()
+                .map(|(config, shortest)| (config.clone(), shortest.texts.clone()))
+                .collect();
+            let runes = [base_label(&cell.old), base_label(&cell.new)];
+            let shown = |text: &[u32], config: &str| self.placed_substitutions(text, config);
+            let places = |text: &[u32], config: &str| -> Result<BTreeSet<u32>, String> {
+                Ok(shown(text, config)?
+                    .into_iter()
+                    .filter(|(_, substitution)| cell.shown_by(substitution))
+                    .map(|(place, _)| place)
+                    .collect())
+            };
+            for (text, configs, place) in self.fold_combined(&per_config, places)? {
+                let mut left = None;
+                for config in &configs {
+                    if left.is_none() {
+                        left = shown(&text, config)?
+                            .into_iter()
+                            .find(|(at, substitution)| *at == place && cell.shown_by(substitution))
+                            .map(|(_, substitution)| substitution.left_after);
+                    }
+                }
+                let mut unit = Unit::new(
+                    Kind::Settlement,
+                    Subject::Cell(cell.clone()),
+                    configs.clone(),
+                    Some(text),
+                    self.kinds_of(&runes, &configs),
+                    "the shortest candidate text that shows it",
+                );
+                unit.rows = self.rows_of(&runes, &configs);
+                unit.lefts = self
+                    .combined_lefts
+                    .get(cell)
+                    .map(|lefts| lefts.iter().cloned().collect())
+                    .unwrap_or_default();
+                unit.left = left;
                 units.push(unit);
             }
         }
@@ -1517,13 +1892,13 @@ impl<'a> Finder<'a> {
         }
         changes.sort_by(|left, right| left.0.cmp(&right.0));
         for (_, (change, found)) in changes {
-            let with_text: Vec<(String, BTreeSet<Text>)> = found
+            let (combined, with_text): (Vec<_>, Vec<_>) = found
                 .iter()
                 .filter_map(|(config, text, _)| {
                     text.as_ref()
                         .map(|text| (config.clone(), BTreeSet::from([text.clone()])))
                 })
-                .collect();
+                .partition(|(config, _)| self.combination(config).is_some());
             let mut sources: HashMap<&Text, &'static str> = HashMap::new();
             for (_, text, source) in found {
                 if let Some(text) = text {
@@ -1531,13 +1906,19 @@ impl<'a> Finder<'a> {
                 }
             }
             let entries = &self.join_rows[change];
-            let with_text: Vec<(String, &BTreeSet<Text>)> = with_text
-                .iter()
-                .map(|(config, texts)| (config.clone(), texts))
-                .collect();
             let shows = |text: &[u32], config: &str| self.pair_holds(text, config, change);
-            for (text, covered) in cover(&with_text, shows)? {
-                let configs = self.ordered(&covered);
+            let mut folded: Vec<(Text, Vec<String>)> = cover(&with_text, shows)?
+                .into_iter()
+                .map(|(text, covered)| (text, self.ordered(&covered)))
+                .collect();
+            folded.extend(
+                self.fold_combined(&combined, |text, config| {
+                    self.join_places(text, config, change)
+                })?
+                .into_iter()
+                .map(|(text, configs, _)| (text, configs)),
+            );
+            for (text, configs) in folded {
                 let found_by = sources.get(&text).copied().unwrap_or("a candidate text");
                 let mut unit = Unit::new(
                     Kind::Join,
@@ -1549,18 +1930,16 @@ impl<'a> Finder<'a> {
                 );
                 unit.rows = configs
                     .iter()
-                    .map(|config| {
-                        (
-                            config.clone(),
-                            vec![Entry::Join(Arc::clone(&entries[config]))],
-                        )
+                    .filter_map(|config| {
+                        let entry = entries.get(config)?;
+                        Some((config.clone(), vec![Entry::Join(Arc::clone(entry))]))
                     })
                     .collect();
                 units.push(unit);
             }
             let missing: BTreeSet<String> = found
                 .iter()
-                .filter(|(_, text, _)| text.is_none())
+                .filter(|(config, text, _)| text.is_none() && self.combination(config).is_none())
                 .map(|(config, _, _)| config.clone())
                 .collect();
             if !missing.is_empty() {
@@ -1598,7 +1977,7 @@ fn surrogate(config: &str, spelled: &str) -> String {
 
 /// Folds one change's texts across configurations: (text, the configurations it shows the change under) until every configuration is covered.
 fn cover(
-    per_config: &[(String, &BTreeSet<Text>)],
+    per_config: &[(String, BTreeSet<Text>)],
     shows: impl Fn(&[u32], &str) -> Result<bool, String>,
 ) -> Result<Vec<(Text, BTreeSet<String>)>, String> {
     let mut remaining: BTreeSet<&str> = per_config
@@ -1607,7 +1986,7 @@ fn cover(
         .collect();
     let texts_of: HashMap<&str, &BTreeSet<Text>> = per_config
         .iter()
-        .map(|(config, texts)| (config.as_str(), *texts))
+        .map(|(config, texts)| (config.as_str(), texts))
         .collect();
     let mut folded = Vec::new();
     while !remaining.is_empty() {
@@ -1761,6 +2140,34 @@ fn set_text(
     Ok(None)
 }
 
+/// What the glyph units read of the table for every combination: the combinations' names, and both builds' certificates of its rules by outcome, each as its rule's outcome and its text. Empty where a side has no such table.
+#[derive(Default)]
+pub struct CombinedTexts {
+    pub configs: Vec<String>,
+    pub certificates: Vec<Certificate>,
+}
+
+impl CombinedTexts {
+    /// The first of the shortest certificates that settle to a glyph whose run under a combination holds it, with every combination whose run does.
+    fn text(&self, fonts: &Fonts, name: &str) -> Result<Option<(Vec<String>, Text)>, String> {
+        let mut texts: Vec<&Text> = self
+            .certificates
+            .iter()
+            .filter(|(outcome, _)| outcome == name)
+            .filter_map(|(_, text)| text.as_ref())
+            .collect();
+        texts.sort_by(|left, right| text_order(left, right));
+        texts.dedup();
+        for text in texts.into_iter().take(GLYPH_TRIES) {
+            let configs = glyph_configs(fonts, text, name, &self.configs)?;
+            if !configs.is_empty() {
+                return Ok(Some((configs, text.clone())));
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// One unit for each changed glyph, as the module doc's **Glyph units** paragraph says.
 pub fn glyph_units(
     changes: &[GlyphChange],
@@ -1768,6 +2175,7 @@ pub fn glyph_units(
     universe: &[String],
     sets: &[String],
     certificates: &[OutcomeText],
+    combined: &CombinedTexts,
     inventory: &InventoryTexts,
 ) -> Result<Vec<Unit>, String> {
     let wanted: HashSet<&str> = changes
@@ -1891,6 +2299,17 @@ pub fn glyph_units(
                     Some(text),
                     differs,
                     found_by,
+                ));
+                continue;
+            }
+            if let Some((configs, text)) = combined.text(fonts, name)? {
+                units.push(Unit::new(
+                    Kind::Glyph,
+                    Subject::Glyph(change.clone()),
+                    configs,
+                    Some(text),
+                    differs,
+                    "the shortest certificate of the table for every combination that settles to it",
                 ));
                 continue;
             }
@@ -2597,7 +3016,7 @@ mod tests {
     /// The fold takes, of the texts the remaining configurations found, the one that shows the change under the most of them, asking a configuration whose own texts do not hold a text whether its runs show the change, until every configuration is covered: `cd` covers ss03 and ss04, which found it, and `default`, where it shows the change, so it is taken before `ab`, which covers `default` and ss05; `abc` then covers ss05.
     #[test]
     fn the_fold_takes_the_text_that_shows_the_change_under_the_most_configurations() {
-        let found: Vec<(String, BTreeSet<Text>)> = [
+        let per_config: Vec<(String, BTreeSet<Text>)> = [
             ("default", "ab"),
             ("ss03", "cd"),
             ("ss04", "cd"),
@@ -2606,10 +3025,6 @@ mod tests {
         .iter()
         .map(|(config, spelled)| ((*config).to_owned(), BTreeSet::from([text(spelled)])))
         .collect();
-        let per_config: Vec<(String, &BTreeSet<Text>)> = found
-            .iter()
-            .map(|(config, texts)| (config.clone(), texts))
-            .collect();
         let shows = |shown: &[u32], config: &str| -> Result<bool, String> {
             Ok([("ab", "ss05"), ("cd", "default")]
                 .iter()
@@ -2960,6 +3375,8 @@ mod tests {
                 serde_json::json!({
                     "config": "default",
                     "features": [],
+                    "groups": [],
+                    "beneath": [],
                     "letters": [
                         letter("qsMay", Some(&[MAY]), &[&[PEA, MAY], &[DAY, UTTER]]),
                         letter("qsNothing", None, &[]),
@@ -2975,6 +3392,8 @@ mod tests {
                 serde_json::json!({
                     "config": "ss04",
                     "features": ["ss04"],
+                    "groups": [],
+                    "beneath": [],
                     "letters": [],
                     "extra_texts": [],
                     "joins": [
@@ -2985,6 +3404,8 @@ mod tests {
                 serde_json::json!({
                     "config": "ss05",
                     "features": ["ss05"],
+                    "groups": [],
+                    "beneath": [],
                     "letters": [letter("qsTea", Some(&[TEA]), &[&[PEA, TEA], &[TEA, PEA]])],
                     "extra_texts": [],
                     "joins": [],

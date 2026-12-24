@@ -169,7 +169,7 @@ def test_this_checkouts_store_goes_on_the_first_request_as_the_loader_dumps_it(b
         static_dir=build.STATIC_DIR,
         sweep_path=None,
         context=2,
-        accept_method="window-diff/2",
+        accept_method="window-diff/3",
         threads=1,
     )
     with warnings.catch_warnings():

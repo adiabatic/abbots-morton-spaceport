@@ -83,7 +83,7 @@ fn request(root: &Path, snapshot: bool) -> serde_json::Value {
         "repo_root": word(root),
         "static_dir": word(&root.join("static")),
         "sweep_record": null,
-        "accept_method": "window-diff/2",
+        "accept_method": "window-diff/3",
         "context": 2,
         "batch_size": 300,
         "alphabet": ALPHABET.as_slice(),

@@ -1,4 +1,4 @@
-//! The review corpus's table diff: for each settled configuration, the rows a build's settlement and join tables add, remove and change against the accepted snapshot's ([`crate::snapshot`]), and the certificates of both tables' rules. The corpus build ([`crate::review_corpus`]) and the accept's sweep ([`crate::accept_sweep`]) each run it in their own process ([`answer_lines`]) and read its answer, the corpus build finding its units in it ([`crate::review_units`]) and the sweep its changed letters. This docstring is the specification of the diff.
+//! The review corpus's table diff: for each settled configuration, and for the table for every combination of the stylistic sets ([`crate::sweep_targeted::EVERY_SET`]) where the snapshot and the build both hold it, the rows a build's settlement and join tables add, remove and change against the accepted snapshot's ([`crate::snapshot`]), and the certificates of both tables' rules. The corpus build ([`crate::review_corpus`]) and the accept's sweep ([`crate::accept_sweep`]) each run it in their own process ([`answer_lines`]) and read its answer, the corpus build finding its units in it ([`crate::review_units`]) and the sweep its changed letters. This docstring is the specification of the diff.
 //!
 //! # The request
 //!
@@ -64,6 +64,7 @@ use serde_json::{Map, Value};
 use crate::gzip;
 use crate::reading::{file_name, list_of, record, string_of, unpacked, utf8};
 use crate::spelling::{MAX_CODE_POINT, Spelling};
+use crate::sweep_targeted::EVERY_SET;
 use crate::windows::HEAD_LINE_KEYS;
 
 /// The value of every request's `format` key.
@@ -99,11 +100,21 @@ pub(crate) fn answer_lines(
     Ok(())
 }
 
-/// The request over every settled configuration between the snapshot in `snapshot`, which holds the configurations `held`, and the build in `new`: the snapshot's three files of each configuration it holds, and the build's two tables, windows head and head file. The corpus build and the accept's sweep both ask the diff this way.
+/// Whether a snapshot that holds the configurations `held`, and then whether the build in `new`, holds the table for every combination of the stylistic sets.
+pub(crate) fn hold_combined(held: &[String], new: &Path) -> [bool; 2] {
+    [
+        held.iter().any(|config| config == EVERY_SET),
+        new.join(crate::windows::head_name(EVERY_SET)).exists(),
+    ]
+}
+
+/// The request over every settled configuration between the snapshot in `snapshot`, which holds the configurations `held`, and the build in `new`, and last over the table for every combination of the stylistic sets where both hold one: the snapshot's three files of each configuration it holds, and the build's two tables, windows head and head file. The corpus build and the accept's sweep both ask the diff this way.
 pub(crate) fn request_for(snapshot: &Path, held: &[String], new: &Path) -> String {
     let path = |path: std::path::PathBuf| crate::pyform::Json::str(path.to_string_lossy());
+    let combined = hold_combined(held, new) == [true, true];
     let configs = crate::review_units::SETTLED_CONFIGS
         .iter()
+        .chain(combined.then_some(&EVERY_SET))
         .map(|config| {
             let old = if held.iter().any(|known| known == config) {
                 crate::pyform::Json::Map(vec![

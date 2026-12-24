@@ -2,7 +2,9 @@
 //!
 //! **Request.** One JSON object, [`REQUEST_FORMAT`], with exactly these fields: `out`, the output directory; `snapshot`, the accepted snapshot's directory, which `snapshot.load` has checked, or null; `new`, the build directory; `after_font`, the new font; `spec`, the `ams-spec/1` dump `kernel_io.write_spec` writes, or null; `repo_root`, which the manifest's paths are relative to; `static_dir`, the app's files; `sweep_record`, where the accept's sweep writes its record, or null; `accept_method`, the sweep method a record must name; `context`, the letters of context the candidate scan puts around a changed letter; `batch_size`, a positive count; `alphabet`, the build alphabet's code points (`alphabet.ALPHABET`), each once; `repo_head`, the manifest's `repo_head`; `commit`, the commit the snapshot stands for, which the caller finds with `git log` (`snapshot.pointer_commit`), or null, which it is when `snapshot` is; `inputs_fingerprint`, exactly the `font_inputs`, `review_code` and `static` components of `fingerprint.table_diff_values`, which hash Python sources and the rune store; and `resolved`, the snapshot's directory (null exactly when `snapshot` is), the build's directory and the before and after fonts as the caller resolved them (`Path.resolve()`). Every path is written as Python's `str(Path)` writes it. The manifest names each of those four paths relative to `repo_root` when its resolved form lies under `repo_root`, the two compared component by component as given, and otherwise as the request names it; the crate resolves no path of its own, since its file system's spelling of a path, its case on macOS among others, need not be the one Python keeps.
 //!
-//! **What this computes.** The manifest's other components: `snapshot`, the SHA-256 of the snapshot's `snapshot.json`; `tables`, the `inputs` stamp every settled configuration's windows head records, or null when one does not read or two differ (`snapshot.tables_stamp`); and `accept_sweep`, which is the record's digest when the record at `sweep_record` applies to these inputs and found texts, and `sweep_record.NO_FINDS` otherwise ([`SweepRecord`]). The table diff runs in this process ([`crate::table_diff::answer_lines`]), and so does the candidate scan ([`crate::review_units::Finder::scan`], the only fan-out, `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism). `generated_at` is the latest modification time of the build's inputs ([`generated_at`]): the after font, the build's `kern.tsv` and kerning inventory, the accept sweep's record when one with finds applies, the snapshot's `snapshot.json`, and each settled configuration's settlement and join tables and windows head, read as `datetime.fromtimestamp` reads a float timestamp, to the second, and after it `-` and the first eight hexadecimal digits of the SHA-256 of what those files hold, the `font_inputs` and the `review_code`. `baseline.commit` is the request's `commit`; the build runs no git.
+//! **What this computes.** The manifest's other components: `snapshot`, the SHA-256 of the snapshot's `snapshot.json`; `tables`, the `inputs` stamp every settled configuration's windows head records, and the head of the table for every combination of the stylistic sets where the build has one, or null when one does not read or two differ (`snapshot.tables_stamp`); and `accept_sweep`, which is the record's digest when the record at `sweep_record` applies to these inputs and found texts, and `sweep_record.NO_FINDS` otherwise ([`SweepRecord`]). The table diff runs in this process ([`crate::table_diff::answer_lines`]), and so does the candidate scan ([`crate::review_units::Finder::scan`], the only fan-out, `--threads` wide, one thread when the flag is absent and never more than the machine's available parallelism). `generated_at` is the latest modification time of the build's inputs ([`generated_at`]): the after font, the build's `kern.tsv` and kerning inventory, the accept sweep's record when one with finds applies, the snapshot's `snapshot.json`, and the settlement and join tables and windows head of each settled configuration and of the table for every combination, read as `datetime.fromtimestamp` reads a float timestamp, to the second, and after it `-` and the first eight hexadecimal digits of the SHA-256 of what those files hold, the `font_inputs` and the `review_code`. `baseline.commit` is the request's `commit`; the build runs no git.
+//!
+//! **Combinations of stylistic sets.** Where the snapshot and the build both hold the table for every combination ([`crate::sweep_targeted::EVERY_SET`]), the table diff and the scan read it too, for the units that no settled configuration shows ([`crate::combined`], [`crate::review_units`]). The manifest's `combinations` names the ones some unit is shown under, the fewest sets first, and its `table_rows` counts that table's changed rows under its own name. A unit shown under a combination has its badge worked out over the settled configurations and every combination, and any other unit over the settled configurations alone, so the badge says no more than was read. Where the fonts differ and the combinations are not compared, because a side lacks the table or the snapshot's does not say how it names each letter ([`crate::combined::Compared`]), a line of `font_changes.unshown` says that they are not checked and what mends it; and where they are compared and a changed rule of the table is shown by no unit, a line names its letters ([`crate::review_units::Finder::unseen`]).
 //!
 //! **Output.** The shards (`units/<class>.json`, each `json.dumps(list, indent=1)` and a newline, staged to `.partial` and renamed), both fonts under `fonts/`, the static app files and, last, `manifest.json`, once every fragment and the manifest's records of them pass the contract check ([`crate::review_check`]); then the `units/*.json` files no class lists are deleted. A corpus that fails the check ends the build with the check's errors, leaving the files written before it and no new manifest. A font or static file already holding the bytes it would get is left in place, and each font and static copy appends what it did to the artifact cycle's counts file for its pass when [`OUTPUT_COUNTS_ENV`] names one, as `output_sink` counts a copy.
 //!
@@ -18,15 +20,17 @@ use std::time::{Instant, UNIX_EPOCH};
 use serde_json::{Map, Value};
 use sha2::Digest as _;
 
+use crate::combined::{Combination, Compared};
 use crate::pyform::{Json, hex, sha256_hex};
 use crate::review_check::{self, Check};
 use crate::review_fragment::{FragmentMeta, LETTERS, fragment, named_glyphs};
 use crate::review_ink::{Fonts, GlyphChange};
 use crate::review_units::{
-    Certificate, ConfigCounts, ConfigDiff, Finder, Inventory, InventoryTexts, SETTLED_CONFIGS,
-    SpecView, Subject, Text, Unit, certificate_witnesses, config_diff, glyph_units, kern_changes,
-    kern_units, merge, read_kern,
+    Certificate, CombinedTexts, ConfigCounts, ConfigDiff, Finder, Inventory, InventoryTexts,
+    SETTLED_CONFIGS, SpecView, Subject, Text, Unit, certificate_witnesses, config_diff,
+    glyph_units, kern_changes, kern_units, merge, read_kern,
 };
+use crate::sweep_targeted::EVERY_SET;
 
 mod rest;
 use rest::{Already, GlyphPairs, Rest, code_units, context_units, pair_units, set_units};
@@ -676,12 +680,15 @@ fn windows_head(new: &str, config: &str) -> PathBuf {
     Path::new(new).join(format!("windows-{config}.tsv.gz.head"))
 }
 
-/// The build's tables' stamp (`snapshot.tables_stamp`): the `inputs` stamp every configuration's windows head records, or none when a head is missing, when the head file it records is, as after a table build that stopped once its kernel had started, when two heads differ, or when the stamp is that of sources no fingerprint names ([`crate::windows::UNNAMED_INPUTS`]). A head that is there and does not read ([`crate::windows::read_head`]) is refused, where `snapshot.tables_stamp` reads some such heads and takes others as no stamp.
+/// The build's tables' stamp (`snapshot.tables_stamp`): the `inputs` stamp every settled configuration's windows head records, and the head of the table for every combination where the build has one, or none when a settled configuration's head is missing, when the head file it records is, as after a table build that stopped once its kernel had started, when two heads differ, or when the stamp is that of sources no fingerprint names ([`crate::windows::UNNAMED_INPUTS`]). A head that is there and does not read ([`crate::windows::read_head`]) is refused, where `snapshot.tables_stamp` reads some such heads and takes others as no stamp.
 pub(crate) fn tables_stamp(new: &str) -> Result<Option<String>, String> {
     let mut stamps: BTreeSet<String> = BTreeSet::new();
-    for config in SETTLED_CONFIGS {
+    for config in SETTLED_CONFIGS.into_iter().chain([EVERY_SET]) {
         let head = windows_head(new, config);
         if !head.exists() {
+            if config == EVERY_SET {
+                continue;
+            }
             return Ok(None);
         }
         let read = crate::windows::read_head(&head.to_string_lossy())?;
@@ -804,7 +811,7 @@ impl SweepRecord {
     /// The record at `path` when its key is the key of these inputs, as `sweep_record.read` and `applicable` read it: none for no file, a file that does not read as an `ams-review-accept-sweep/2` document, or another key.
     pub(crate) fn applicable(
         path: Option<&str>,
-        key: Option<[(&str, Value); 5]>,
+        key: Option<crate::accept_sweep::Key<'_>>,
     ) -> Result<Option<Self>, String> {
         let (Some(path), Some(key)) = (path, key) else {
             return Ok(None);
@@ -957,10 +964,11 @@ pub(crate) fn sorted_json(value: &Value, out: &mut String) -> Result<(), String>
 
 // ---------------------------------------------------------------- the units
 
-/// What the units' build found beside its units: each configuration's counts, the glyphs that differ and moved kern pairs by kind, what no unit shows ([`Rest::lines`]), the sets that settle nothing and a unit is shown under, with their labels, and the scan's texts and time.
+/// What the units' build found beside its units: the combinations of stylistic sets with no table of their own, none where a side has no table for them, each configuration's counts, the glyphs that differ and moved kern pairs by kind, what no unit shows ([`Rest::lines`]), the sets that settle nothing and a unit is shown under, with their labels, and the scan's texts and time.
 #[derive(Default)]
 struct Found {
     units: Vec<Unit>,
+    combinations: Vec<String>,
     counts: Vec<(String, ConfigCounts)>,
     glyphs: BTreeMap<String, usize>,
     kern: BTreeMap<String, usize>,
@@ -1000,7 +1008,15 @@ fn find_units(
             let text = crate::read_input(path)?;
             let spec =
                 ams_kernel::parse::parse_spec(&text).map_err(|error| format!("{path}: {error}"))?;
-            Some(SpecView::of(&spec))
+            let view = SpecView::of(&spec);
+            let compared = Compared::between(
+                Path::new(&snapshot.directory),
+                &snapshot.configs,
+                Path::new(&request.new),
+                spec,
+                &view,
+            )?;
+            Some((view, compared))
         }
         None => {
             let mut unspelled = false;
@@ -1029,7 +1045,21 @@ fn find_units(
     let mut found = Found::default();
     let mut new_outcomes: Vec<(String, Vec<Certificate>)> = Vec::new();
     let mut finder: Option<Finder<'_>> = None;
-    if let Some(spec) = &spec {
+    let mut combined = CombinedTexts::default();
+    let holds = crate::table_diff::hold_combined(&snapshot.configs, Path::new(&request.new));
+    let unchecked = match &spec {
+        Some((_, compared)) => compared.unchecked().map(str::to_owned),
+        None => crate::combined::unchecked(holds),
+    };
+    let combinations: &[Combination] = spec
+        .as_ref()
+        .map_or(&[], |(_, compared)| compared.combinations());
+    combined.configs = combinations
+        .iter()
+        .map(|combination| combination.config.clone())
+        .collect();
+    found.combinations.clone_from(&combined.configs);
+    if let Some((spec, _)) = &spec {
         let mut failure: Option<String> = None;
         crate::table_diff::answer_lines(&diff_request, request.spec.as_deref(), |line| {
             let record: Value = serde_json::from_slice(line)
@@ -1048,12 +1078,22 @@ fn find_units(
                     request.context,
                 )
             });
-            let extra = sweep.map_or(&[][..], |sweep| sweep.texts_of(&diff.config));
-            if let Err(error) = finder.add_config(&diff, extra) {
+            let extra = |config: &str| sweep.map_or(&[][..], |sweep| sweep.texts_of(config));
+            let every = diff.config == EVERY_SET;
+            let added = if !every {
+                finder.add_config(&diff, extra(&diff.config))
+            } else if unchecked.is_none() {
+                finder.add_combined(&diff, combinations.to_vec(), extra)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = added {
                 failure = Some(error);
                 return Ok(false);
             }
-            if !diff.new_outcomes.is_empty() {
+            if every {
+                combined.certificates.extend(diff.new_outcomes);
+            } else if !diff.new_outcomes.is_empty() {
                 new_outcomes.push((diff.config.clone(), diff.new_outcomes));
             }
             Ok(true)
@@ -1100,7 +1140,13 @@ fn find_units(
     if !changed_glyphs.is_empty() {
         let mut before: Vec<(String, Vec<Certificate>)> = Vec::new();
         for config in &snapshot.configs {
-            before.push((config.clone(), snapshot.outcome_texts(config)?));
+            if config == EVERY_SET {
+                combined
+                    .certificates
+                    .extend(snapshot.outcome_texts(config)?);
+            } else {
+                before.push((config.clone(), snapshot.outcome_texts(config)?));
+            }
         }
         let mut certificates = certificate_witnesses(&before, "before");
         certificates.extend(certificate_witnesses(&new_outcomes, "after"));
@@ -1110,6 +1156,7 @@ fn find_units(
             &universe,
             &sets,
             &certificates,
+            &combined,
             &inventory_texts,
         )?;
         let (units, pairs) = without_renames(units);
@@ -1153,9 +1200,13 @@ fn find_units(
     for (change, _, _) in &changed_kern {
         *found.kern.entry(change.bucket().to_owned()).or_default() += 1;
     }
+    let mut unseen = None;
+    let mut every_rows = false;
     match finder {
         Some(finder) => {
             found.units = finder.units(extra)?;
+            every_rows = finder.combined_rows();
+            unseen = finder.unseen(&found.units);
             found.texts = finder.counts.iter().map(|(_, counts)| counts.texts).sum();
             found.counts = finder.counts;
         }
@@ -1164,10 +1215,11 @@ fn find_units(
     if let Some(rest) = &rest {
         groups.extend(shown_glyphs(&found.units, &fonts)?);
         let already = Already {
-            rows: found
-                .counts
-                .iter()
-                .any(|(_, counts)| !counts.settlement.is_empty() || !counts.joins.is_empty()),
+            rows: every_rows
+                || found.counts.iter().any(|(config, counts)| {
+                    config != EVERY_SET
+                        && (!counts.settlement.is_empty() || !counts.joins.is_empty())
+                }),
             kern_rows: !changed_kern.is_empty(),
             redrawn: redrawn || lone || recoded,
             anchors,
@@ -1175,7 +1227,9 @@ fn find_units(
             pairs: kerned,
             renamed,
         };
-        found.unshown = rest.lines(&already, &universe)?;
+        found.unshown.extend(unchecked);
+        found.unshown.extend(unseen);
+        found.unshown.extend(rest.lines(&already, &universe)?);
         let used: Vec<String> = sets
             .into_iter()
             .filter(|set| found.units.iter().any(|unit| unit.configs.contains(set)))
@@ -1233,7 +1287,7 @@ fn shown_glyphs(units: &[Unit], fonts: &Fonts) -> Result<Vec<HashSet<String>>, S
         let mut distinct: BTreeSet<BTreeSet<String>> = BTreeSet::new();
         for config in &unit.configs {
             let mut held: BTreeSet<String> = BTreeSet::new();
-            let settles = SETTLED_CONFIGS.contains(&config.as_str());
+            let settles = config.split('+').all(|set| SETTLED_CONFIGS.contains(&set));
             let shaped = [config.as_str(), "default"];
             for config in &shaped[..if settles { 1 } else { 2 }] {
                 let runs = fonts.runs(text, config, unit.kerning())?;
@@ -1345,6 +1399,15 @@ fn build(request: &Request, workers: usize) -> Result<Json, String> {
                 ("font", Value::String(after_digest.clone())),
                 ("ordinary_context", Value::from(request.context)),
                 ("method", Value::String(request.accept_method.clone())),
+                (
+                    "combinations",
+                    Value::Bool(
+                        crate::table_diff::hold_combined(
+                            &snapshot.configs,
+                            Path::new(&request.new),
+                        ) == [true, true],
+                    ),
+                ),
             ])
         }
         _ => None,
@@ -1395,6 +1458,18 @@ fn write_corpus(
         .iter()
         .map(|config| (*config).to_owned())
         .collect();
+    let is_combination = |config: &String| found.combinations.contains(config);
+    let every: Vec<String> = universe
+        .iter()
+        .chain(&found.combinations)
+        .cloned()
+        .collect();
+    let combinations: Vec<String> = found
+        .combinations
+        .iter()
+        .filter(|config| found.units.iter().any(|unit| unit.configs.contains(config)))
+        .cloned()
+        .collect();
     let mut by_class: Vec<Vec<(Json, FragmentMeta)>> = CLASSES.iter().map(|_| Vec::new()).collect();
     let mut rows_by_class: Vec<HashSet<(String, &'static str, String)>> =
         CLASSES.iter().map(|_| HashSet::new()).collect();
@@ -1402,7 +1477,12 @@ fn write_corpus(
     let unit_count = found.units.len();
     if let Some(fonts) = fonts {
         for unit in &found.units {
-            let (json, meta) = fragment(unit, fonts, &universe)?;
+            let badged = if unit.configs.iter().any(is_combination) {
+                &every
+            } else {
+                &universe
+            };
+            let (json, meta) = fragment(unit, fonts, badged)?;
             if !ids_seen.insert(meta.id.clone()) {
                 return Err(format!(
                     "two table-diff units share the id {}: {}",
@@ -1574,7 +1654,7 @@ fn write_corpus(
     if let Some(snapshot) = snapshot {
         inputs.push(snapshot.record_path.clone());
     }
-    for config in SETTLED_CONFIGS {
+    for config in SETTLED_CONFIGS.into_iter().chain([EVERY_SET]) {
         let new = Path::new(&request.new);
         inputs.push(new.join(format!("settlement-{config}.tsv")));
         inputs.push(new.join(format!("joins-{config}.tsv")));
@@ -1672,6 +1752,7 @@ fn write_corpus(
             ]),
         ),
         ("configs".into(), Json::strs(&universe)),
+        ("combinations".into(), Json::strs(&combinations)),
         ("feature_descriptions".into(), descriptions.clone()),
         ("batch_size".into(), Json::int(batch_size)),
         ("human_unit_ids".into(), Json::strs(&human_unit_ids)),
@@ -1727,6 +1808,7 @@ fn write_corpus(
             Json::Map(
                 universe
                     .iter()
+                    .chain([&EVERY_SET.to_owned()])
                     .filter_map(|config| {
                         found
                             .counts
@@ -1910,21 +1992,22 @@ mod tests {
                 ("tables", Value::from("t")),
                 ("font", Value::from("f")),
                 ("ordinary_context", Value::from(context)),
-                ("method", Value::from("window-diff/2")),
+                ("method", Value::from("window-diff/3")),
+                ("combinations", Value::from(true)),
             ])
         };
         let record = |context: Value, method: &str| {
             let path = directory.join(format!("{}-{context}.json", method.replace('/', "-")));
             let document = serde_json::json!({
                 "format": SWEEP_FORMAT,
-                "key": {"snapshot": "s", "tables": "t", "font": "f", "ordinary_context": context, "method": method},
+                "key": {"snapshot": "s", "tables": "t", "font": "f", "ordinary_context": context, "method": method, "combinations": true},
                 "configs": {"default": ["E650:E652"]},
             });
             std::fs::write(&path, document.to_string()).expect("a record");
             path.to_string_lossy().into_owned()
         };
         let applies =
-            SweepRecord::applicable(Some(&record(Value::from(2u64), "window-diff/2")), key(2))
+            SweepRecord::applicable(Some(&record(Value::from(2u64), "window-diff/3")), key(2))
                 .expect("a record that reads");
         assert!(applies.is_some_and(|record| record.has_finds()));
         let other = record(serde_json::json!(2.0), "window-diff/1");
@@ -1933,17 +2016,17 @@ mod tests {
             Ok(None)
         ));
         for (context, wanted) in [(serde_json::json!(2.0), 2), (serde_json::json!(true), 1)] {
-            let path = record(context, "window-diff/2");
+            let path = record(context, "window-diff/3");
             assert!(SweepRecord::applicable(Some(&path), key(wanted)).is_err());
         }
         assert!(matches!(
-            SweepRecord::applicable(Some(&record(Value::from(3u64), "window-diff/2")), key(2)),
+            SweepRecord::applicable(Some(&record(Value::from(3u64), "window-diff/3")), key(2)),
             Ok(None)
         ));
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    /// The stamp is the one every head records. It is none once one head file is gone, as a table build deletes them just before its kernel starts, none when two heads differ, and none for a scratch build's.
+    /// The stamp is the one every head records, the head of the table for every combination of the stylistic sets where there is one among them. It is none once one head file is gone, as a table build deletes them just before its kernel starts, none when two heads differ, and none for a scratch build's.
     #[test]
     fn a_stamp_is_given_only_for_whole_heads_of_named_sources() {
         let directory = scratch("stamps");
@@ -1961,6 +2044,12 @@ mod tests {
         stamp_all("stamp-1");
         crate::table_diff::tests::head(&directory, SETTLED_CONFIGS[1], "stamp-2", "\"rules\":[]");
         assert_eq!(tables_stamp(&new), Ok(None));
+        stamp_all("stamp-1");
+        crate::table_diff::tests::head(&directory, EVERY_SET, "stamp-1", "\"rules\":[]");
+        assert_eq!(tables_stamp(&new), Ok(Some("stamp-1".to_owned())));
+        crate::table_diff::tests::head(&directory, EVERY_SET, "stamp-2", "\"rules\":[]");
+        assert_eq!(tables_stamp(&new), Ok(None));
+        std::fs::remove_file(windows_head(&new, EVERY_SET)).expect("a head");
         stamp_all(crate::windows::UNNAMED_INPUTS);
         assert_eq!(tables_stamp(&new), Ok(None));
         let _ = std::fs::remove_dir_all(&directory);
@@ -2105,7 +2194,7 @@ mod tests {
         let document = serde_json::json!({
             "format": REQUEST_FORMAT, "out": "o", "snapshot": null, "new": "n", "after_font": "n/f.otf",
             "spec": null, "repo_root": "/r", "static_dir": "s", "sweep_record": null,
-            "accept_method": "window-diff/2", "context": 2, "batch_size": 300, "alphabet": [32, 58960],
+            "accept_method": "window-diff/3", "context": 2, "batch_size": 300, "alphabet": [32, 58960],
             "repo_head": "abc", "commit": null,
             "inputs_fingerprint": {"font_inputs": "f", "review_code": "c", "static": "s"},
             "resolved": {"snapshot": null, "new": "/r/n", "before_font": "/r/n/f.otf", "after_font": "/r/n/f.otf"}

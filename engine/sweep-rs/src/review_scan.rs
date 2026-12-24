@@ -6,16 +6,16 @@
 //! - `glyphs`: `[before, after]`, each font's glyph order, so a glyph id names the glyph at its index in the order rather than by HarfBuzz's own name, which is cut at 63 bytes.
 //! - `unlike`: the glyph names both orders hold whose outline or origin differs in the two fonts ([`crate::review_ink::Fonts::unlike`]), and nothing else. Every other name draws alike. It is not the glyphs [`crate::review_ink::Fonts::glyph_changes`] lists, which also counts a moved advance, sidebearing or cursive anchor: a glyph whose anchors alone move draws alike, and a text that holds it is quiet wherever its two runs' placements are equal.
 //! - `alphabet`: the alphabet's code points (`labels.spec_alphabet`), in the order the bounded pair search tries them.
-//! - `context`: how many symbols of context the input sweep puts around a changed letter (`sweep_record.SWEEP_CONTEXT`).
-//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on ([`crate::review_ink::features_for`]); `letters`, the letters whose rows changed in the order the settlement entries first name them ([`crate::review_units::Finder::add_config`], and the accept's sweep's own reading of its table diff), each `{"rune", "word", "certificates", "witnesses"}`: the rune, its spelling ([`crate::review_units::SpecView::spelling`]) or null, the certificate texts of its rules in either table, and the witnesses the accept's sweep shapes for it, which the corpus build's request leaves empty; `extra_texts`, the texts the accept's sweep found under it (`engine/review/sweep_record.py`), which the accept's sweep's own request leaves empty; and `joins`, its changed join rows in diff order, which the accept's sweep's request leaves empty, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font or null.
+//! - `context`: how many symbols of context the input sweep puts around a changed letter (`sweep_record.SWEEP_CONTEXT`), one more for each group of a configuration past its first ([`sweep_context`]).
+//! - `configs`: one object a configuration, in the order the corpus build visits them, each with exactly `config`, its name; `features`, the features it turns on ([`crate::review_ink::features_for`]); `groups`, empty for a settled configuration and for a combination of the stylistic sets the code points of each of its groups of letters ([`crate::combined::Combination`]), of each of which every text of its input sweep holds one; `beneath`, empty for a settled configuration and for a combination the features of each configuration beneath it, one list each ([`crate::combined::Combination::beneath`]); `letters`, the letters whose rows changed in the order the settlement entries first name them ([`crate::review_units::Finder::add_config`], and the accept's sweep's own reading of its table diff), each `{"rune", "word", "certificates", "witnesses"}`: the rune, its spelling ([`crate::review_units::SpecView::spelling`]) or null, the certificate texts of its rules in either table, and the witnesses the accept's sweep shapes for it, which the corpus build's request leaves empty; `extra_texts`, the texts the accept's sweep found under it (`engine/review/sweep_record.py`), which the accept's sweep's own request leaves empty; and `joins`, its changed join rows in diff order, which the accept's sweep's request leaves empty, each `{"left", "right", "old", "new", "left_word", "right_word", "inventory"}`: the row's two cells, whether the old and the new table hold the row, each cell's spelling or null, and the kerning inventory's shortest text whose run holds the pair in the new font or null.
 //!
 //! A text is a JSON string, read as its code points. JSON can carry no lone surrogate, so a text holding one cannot be written as a request, and each writer of a request ([`crate::review_units::Finder::add_config`], and the accept's sweep's) refuses it, naming the configuration and the text.
 //!
 //! A writer owes two things the parser checks: a row's `inventory` is null unless the new table holds the row, since the inventory's texts are runs of the new font; and a configuration's extra texts and each letter's witnesses are distinct and none is empty, since an empty text shapes to no glyphs.
 //!
-//! The parser refuses a field missing or unknown, a value of the wrong type, an empty name, spelling, extra text, witness or inventory text, an empty certificate, a glyph named twice in one order, an `unlike` name either order lacks or given twice, an alphabet symbol, configuration, feature, letter, certificate or witness of one letter, extra text, or join pair given twice in its list, a join row that neither table holds, and an inventory text for a row the new table does not hold. [`Scan::new`] refuses a feature HarfBuzz cannot read and a sweep too large to index; [`answer`] refuses a font whose glyph count is not the length of its order.
+//! The parser refuses a field missing or unknown, a value of the wrong type, an empty name, spelling, extra text, witness or inventory text, an empty certificate, a glyph named twice in one order, an `unlike` name either order lacks or given twice, an alphabet symbol, configuration, feature, letter, certificate or witness of one letter, extra text, or join pair given twice in its list, a group that is empty or of more than 32, a join row that neither table holds, and an inventory text for a row the new table does not hold. [`Scan::new`] refuses a feature HarfBuzz cannot read and a sweep too large to index; [`answer`] refuses a font whose glyph count is not the length of its order.
 //!
-//! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most `context` alphabet symbols around it ([`sweep_texts`]), each once, in (length, code points) order, the order a `(len(text), text)` key gives Python's `str`. "First" below means least in that order.
+//! **Candidates.** A configuration's candidates are its extra texts, its letters' certificates, and for each letter with a spelling every text that holds the spelling with at most [`sweep_context`] alphabet symbols around it ([`sweep_texts`]) and a code point of each of the configuration's groups, the symbols and the spelling counted alike, each once, in (length, code points) order, the order a `(len(text), text)` key gives Python's `str`. "First" below means least in that order.
 //!
 //! **Shaping.** A text is shaped in each font through [`hb::Shaper`] at HarfBuzz's default cluster level ([`hb::ClusterLevel::MonotoneGraphemes`]), with the configuration's features on and `kern` off. A run is its glyph names, its clusters and each glyph's (x offset, y offset, x advance). A glyph id outside its font's order, a nonzero y advance and a cluster below the one before it are errors ([`glyph_fault`]). A text's two runs draw alike when their glyph names are equal, their placements are equal, and every glyph draws alike; its ink differs with every glyph name alike when the names are equal and the runs do not draw alike.
 //!
@@ -27,6 +27,8 @@
 //! - Each join row's pair, as two adjacent glyph names, is seen in the first candidate whose runs hold it: the before run for a row only the old table holds, the after run for one only the new table holds, and both runs for one both tables hold.
 //!
 //! Every reduction is a least candidate, a least prefix, or a union, so the candidates can be cut into runs of [`CHUNK_TEXTS`] and their reductions merged in candidate order ([`Finds::absorb`]) to the same result.
+//!
+//! **Combinations.** Under a configuration with others beneath it, a text's cell changes and join rows count only where they are its own ([`crate::combined`]): the text is shaped under each configuration beneath that can still take a change from it, in the request's order, the fewest sets first, and a cell change or a row that one of them shows at the same code point position is not the combination's. It goes to the smaller combination that shows it, where that one is in the request and nothing beneath it shows the change there ([`owned`]), and its answer takes the text as it does its own candidates' ([`receive`]), since a combination with more groups is asked for longer texts. A change that a settled configuration shows, with only larger sets beneath the combination showing it too, is dropped. A row is shown at a position where its left glyph's cluster starts there and its right glyph is next, in the before run for a row the old table alone holds, in the after run for one the new table alone holds, and in both runs, at one position, for one both hold ([`row_places`]). This goes for the candidates, the witnesses and the join search alike. The prefixes and the letters' quiet records are not asked of a combination's smaller ones: a prefix is a run's own, and a combination makes no quiet unit.
 //!
 //! **Witnesses.** A configuration's witnesses are its letters' witnesses, each once, in candidate order, whichever letters list them. Each is shaped as a candidate is. Its substitutions, found as the main scan finds them, give each cell change its first witness, and where its ink differs with every glyph name alike it is the `quiet` witness of each letter that lists it, the letter's first such. Nothing else is kept of a witness: it gives no letter a quiet record, no join row a prefix or a pair, and a cell change it shows is a witness cell whether or not a candidate shows the change too, which the answer's `substitutions` tell. Each reduction is a first witness, so the witnesses can be cut into runs as the candidates are ([`WitnessFinds::absorb`]).
 //!
@@ -40,6 +42,7 @@
 //!
 //! **Failures.** Where texts fail to shape, the scan names the first of them in this order: every configuration's candidates, in configuration order and candidate order; then every configuration's witnesses, in the same order; then each configuration's row groups, in the order above, each group's rows in order, and each row's texts in the order its search tries them, skipping a text its group has already shaped. A text is shaped in the before font, then the after.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -50,7 +53,7 @@ use serde_json::{Map, Value};
 use crate::hb::{self, ClusterLevel, Glyph};
 
 /// The value of every scan request's `format` key.
-pub const REQUEST_FORMAT: &str = "ams-review-scan-request/2";
+pub const REQUEST_FORMAT: &str = "ams-review-scan-request/3";
 
 /// How many candidates, or witnesses, of one configuration make one item of the main scan or of the witnesses' scan. A configuration's candidates (which `ConfigAnswer::texts` counts with its witnesses and the join search's texts) are many times this, so every worker stays busy to the end of the list while an item's reductions stay small beside its shaping.
 pub const CHUNK_TEXTS: usize = 2048;
@@ -64,7 +67,15 @@ const WRITER: &str = "its writer writes";
 const REQUEST_FIELDS: &[&str] = &[
     "format", "glyphs", "unlike", "alphabet", "context", "configs",
 ];
-const CONFIG_FIELDS: &[&str] = &["config", "features", "letters", "extra_texts", "joins"];
+const CONFIG_FIELDS: &[&str] = &[
+    "config",
+    "features",
+    "groups",
+    "beneath",
+    "letters",
+    "extra_texts",
+    "joins",
+];
 const LETTER_FIELDS: &[&str] = &["rune", "word", "certificates", "witnesses"];
 const JOIN_FIELDS: &[&str] = &[
     "left",
@@ -91,6 +102,8 @@ pub struct Request {
 pub struct ConfigRequest {
     pub config: String,
     pub features: Vec<String>,
+    pub groups: Vec<Vec<u32>>,
+    pub beneath: Vec<Vec<String>>,
     pub letters: Vec<Letter>,
     pub extra_texts: Vec<Vec<u32>>,
     pub joins: Vec<JoinRow>,
@@ -340,6 +353,28 @@ fn config_request(value: &Value) -> Result<ConfigRequest, IngestError> {
     let features = record.take("features", |value| list(value, name))?;
     unique(&features, |feature| format!("the feature {feature}"))
         .map_err(|error| error.at("features"))?;
+    let groups = record.take("groups", |value| {
+        list(value, |group| list(group, codepoint))
+    })?;
+    if groups.len() > MOST_GROUPS || groups.iter().any(Vec::is_empty) {
+        return Err(IngestError::new(format!(
+            "expected at most {MOST_GROUPS} groups of code points, none empty"
+        ))
+        .at("groups"));
+    }
+    let beneath = record.take("beneath", |value| {
+        list(value, |features| list(features, name))
+    })?;
+    unique(&beneath, |features| {
+        format!("the features {}", features.join("+"))
+    })
+    .map_err(|error| error.at("beneath"))?;
+    if beneath.len() > MOST_BENEATH {
+        return Err(
+            IngestError::new(format!("expected at most {MOST_BENEATH} lists of features"))
+                .at("beneath"),
+        );
+    }
     let letters = record.take("letters", |value| list(value, letter))?;
     let runes: Vec<&str> = letters.iter().map(|letter| letter.rune.as_str()).collect();
     unique(&runes, |rune| format!("the letter {rune}")).map_err(|error| error.at("letters"))?;
@@ -358,6 +393,8 @@ fn config_request(value: &Value) -> Result<ConfigRequest, IngestError> {
     Ok(ConfigRequest {
         config: record.take("config", name)?,
         features,
+        groups,
+        beneath,
         letters,
         extra_texts,
         joins,
@@ -522,7 +559,27 @@ fn holds_word(text: &[u32], word: &[u32]) -> bool {
     text.windows(word.len()).any(|window| window == word)
 }
 
-/// How many texts the input sweep makes of one spelling: `total + 1` placements of each of the `symbols ** total` contexts of each size up to `context`, or None past `usize`.
+/// The most groups a configuration names: a text's groups are bits of a `u32`.
+const MOST_GROUPS: usize = 32;
+
+/// How many configurations a request's configuration may have beneath it, a bit each beside its own ([`Beneath`]).
+const MOST_BENEATH: usize = 31;
+
+/// How many symbols the input sweep puts around a letter under a configuration of `groups` groups: `context`, and one more for each group past the first, since a text of the configuration's own spends a symbol on each.
+pub fn sweep_context(context: usize, groups: usize) -> usize {
+    context.saturating_add(groups.saturating_sub(1))
+}
+
+/// Which of `groups` the code point `point` is in, a bit a group.
+fn groups_of(groups: &[Vec<u32>], point: u32) -> u32 {
+    groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.contains(&point))
+        .fold(0, |bits, (at, _)| bits | 1 << at)
+}
+
+/// How many texts the input sweep makes of one spelling with no group to hold: `total + 1` placements of each of the `symbols ** total` contexts of each size up to `context`, or None past `usize`.
 fn sweep_size(symbols: usize, context: usize) -> Option<usize> {
     let mut size: usize = 0;
     let mut contexts: usize = 1;
@@ -533,6 +590,69 @@ fn sweep_size(symbols: usize, context: usize) -> Option<usize> {
         }
     }
     Some(size)
+}
+
+/// Appends to `out` every text that holds `word` with at most `context` symbols of `alphabet` around it and a code point of each of `groups`, in no particular order. The symbols are chosen one after another, and a choice that leaves fewer places than groups no symbol yet is in is not followed, two groups that share a code point being taken as one place, so the work is in proportion to the texts made.
+fn grouped_sweep_texts(
+    alphabet: &[u32],
+    word: &[u32],
+    context: usize,
+    groups: &[Vec<u32>],
+    out: &mut Vec<Vec<u32>>,
+) {
+    struct Sweep<'a> {
+        symbols: Vec<(u32, u32)>,
+        word: &'a [u32],
+        apart: bool,
+        out: &'a mut Vec<Vec<u32>>,
+    }
+    impl Sweep<'_> {
+        fn choose(&mut self, around: &mut Vec<u32>, places: usize, wanted: u32) {
+            let needed = if self.apart {
+                wanted.count_ones() as usize
+            } else {
+                usize::from(wanted != 0)
+            };
+            if needed > places {
+                return;
+            }
+            if places == 0 {
+                for left in 0..=around.len() {
+                    let mut text = Vec::with_capacity(around.len() + self.word.len());
+                    text.extend_from_slice(&around[..left]);
+                    text.extend_from_slice(self.word);
+                    text.extend_from_slice(&around[left..]);
+                    self.out.push(text);
+                }
+                return;
+            }
+            for at in 0..self.symbols.len() {
+                let (symbol, held) = self.symbols[at];
+                around.push(symbol);
+                self.choose(around, places - 1, wanted & !held);
+                around.pop();
+            }
+        }
+    }
+    let every = (0..groups.len()).fold(0u32, |bits, at| bits | 1 << at);
+    let wanted = word
+        .iter()
+        .fold(every, |bits, point| bits & !groups_of(groups, *point));
+    let mut sweep = Sweep {
+        symbols: alphabet
+            .iter()
+            .map(|point| (*point, groups_of(groups, *point)))
+            .collect(),
+        word,
+        apart: groups
+            .iter()
+            .flatten()
+            .all(|point| groups_of(groups, *point).count_ones() == 1),
+        out,
+    };
+    for total in 0..=context {
+        sweep.choose(&mut Vec::with_capacity(total), total, wanted);
+    }
 }
 
 /// Appends to `out` every text that holds `word` with at most `context` symbols of `alphabet` around it, in no particular order.
@@ -603,10 +723,18 @@ impl RowScan {
     }
 }
 
-/// One configuration, prepared: its features, its candidates, its letters and the candidates each owns as a certificate, its witnesses and the letters that list each, and its join rows, by pair and by the left cell each side's prefixes are kept for.
+/// One configuration beneath a combination, prepared: its features; where it is in the request, for one that has others beneath it too; and what it takes a change from when it shows it, one bit for each configuration that has it beneath, bit 0 for the combination itself and bit `at + 1` for the one at `at` in the combination's list.
+struct Beneath {
+    features: hb::Features,
+    config: Option<usize>,
+    takes: u32,
+}
+
+/// One configuration, prepared: its features, those beneath it, its candidates, its letters and the candidates each owns as a certificate, its witnesses and the letters that list each, and its join rows, by pair and by the left cell each side's prefixes are kept for.
 struct ConfigScan {
     name: String,
     features: hb::Features,
+    beneath: Vec<Beneath>,
     texts: Texts,
     letters: Vec<LetterScan>,
     owners: HashMap<u32, Vec<usize>>,
@@ -662,10 +790,34 @@ impl Scan {
         request: &Request,
         config: &ConfigRequest,
     ) -> Result<ConfigScan, String> {
-        let on: Vec<&str> = config.features.iter().map(String::as_str).collect();
-        let features = hb::Features::new(&on, &["kern"])
-            .map_err(|error| format!("{}: {error}", config.config))?;
-        let sweep = sweep_size(request.alphabet.len(), request.context);
+        let features = |on: &[String]| {
+            let on: Vec<&str> = on.iter().map(String::as_str).collect();
+            hb::Features::new(&on, &["kern"]).map_err(|error| format!("{}: {error}", config.config))
+        };
+        let within = |some: &[String], all: &[String]| {
+            some.len() < all.len() && some.iter().all(|feature| all.contains(feature))
+        };
+        let beneath = config
+            .beneath
+            .iter()
+            .map(|on| {
+                let above = config.beneath.iter().enumerate();
+                let takes = above
+                    .filter(|(_, other)| within(on, other))
+                    .fold(1, |bits, (at, _)| bits | 2 << at);
+                Ok(Beneath {
+                    features: features(on)?,
+                    config: request
+                        .configs
+                        .iter()
+                        .position(|other| other.features == *on && !other.beneath.is_empty()),
+                    takes,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let features = features(&config.features)?;
+        let context = sweep_context(request.context, config.groups.len());
+        let sweep = sweep_size(request.alphabet.len(), context);
         let mut candidates: Vec<Vec<u32>> = config.extra_texts.clone();
         for letter in &config.letters {
             candidates.extend(letter.certificates.iter().cloned());
@@ -674,11 +826,21 @@ impl Scan {
                     return Err(format!(
                         "{}: the sweep of {} symbols of context over {} symbols is too large to index",
                         config.config,
-                        request.context,
+                        context,
                         request.alphabet.len()
                     ));
                 }
-                sweep_texts(&request.alphabet, word, request.context, &mut candidates);
+                if config.groups.is_empty() {
+                    sweep_texts(&request.alphabet, word, context, &mut candidates);
+                } else {
+                    grouped_sweep_texts(
+                        &request.alphabet,
+                        word,
+                        context,
+                        &config.groups,
+                        &mut candidates,
+                    );
+                }
             }
         }
         candidates.sort_unstable_by(|left, right| text_order(left, right));
@@ -763,6 +925,7 @@ impl Scan {
         Ok(ConfigScan {
             name: config.config.clone(),
             features,
+            beneath,
             texts,
             letters,
             owners,
@@ -870,9 +1033,20 @@ impl<S: Shape> Worker<S> {
 
     /// Shapes `text` in both fonts under the configuration's features, refusing a glyph [`glyph_fault`] faults.
     fn shape(&mut self, scan: &Scan, config: &ConfigScan, text: &[u32]) -> Result<(), String> {
+        self.shape_under(scan, config, &config.features, text)
+    }
+
+    /// [`Worker::shape`] under `features`, the configuration's own or those of one beneath it.
+    fn shape_under(
+        &mut self,
+        scan: &Scan,
+        config: &ConfigScan,
+        features: &hb::Features,
+        text: &[u32],
+    ) -> Result<(), String> {
         for side in 0..2 {
             self.shaper
-                .shape(side, &config.features, text, &mut self.glyphs)
+                .shape(side, features, text, &mut self.glyphs)
                 .map_err(|error| {
                     format!(
                         "{}: shaping {} in the {} font: {error}",
@@ -938,35 +1112,16 @@ struct CellFinds {
     lefts: HashSet<(u32, u32)>,
 }
 
-/// What the main scan keeps of a run of one configuration's candidates, or of all of them once merged ([`Finds::absorb`]): the cell changes in the order first met, the substituted base labels, each letter's first quiet certificate, first quiet text and first unattributed text, each side's least prefix by left cell, and each join row's first candidate.
-#[derive(Debug)]
-struct Finds {
+/// Cell changes in the order first met, each with its shortest candidates and the left glyphs it is seen after.
+#[derive(Debug, Default)]
+struct CellTable {
     cells: Vec<CellFinds>,
-    cell_at: HashMap<Cell, usize>,
-    substituted: HashSet<u32>,
-    quiet_certificate: Vec<Option<u32>>,
-    quiet: Vec<Option<u32>>,
-    unattributed: Vec<Option<u32>>,
-    prefixes: [HashMap<u32, Vec<u32>>; 2],
-    seen: Vec<Option<u32>>,
+    at: HashMap<Cell, usize>,
 }
 
-impl Finds {
-    fn new(config: &ConfigScan) -> Self {
-        Self {
-            cells: Vec::new(),
-            cell_at: HashMap::default(),
-            substituted: HashSet::default(),
-            quiet_certificate: vec![None; config.letters.len()],
-            quiet: vec![None; config.letters.len()],
-            unattributed: vec![None; config.letters.len()],
-            prefixes: Default::default(),
-            seen: vec![None; config.rows.len()],
-        }
-    }
-
+impl CellTable {
     fn offer(&mut self, cell: Cell, index: u32, length: usize, lefts: (u32, u32)) {
-        let at = *self.cell_at.entry(cell).or_insert_with(|| {
+        let at = *self.at.entry(cell).or_insert_with(|| {
             self.cells.push(CellFinds {
                 cell,
                 length,
@@ -986,6 +1141,63 @@ impl Finds {
         finds.lefts.insert(lefts);
     }
 
+    /// Merges the finds of a later run of the same candidates into these, as one scan over both runs in order would have found them.
+    fn absorb(&mut self, later: Self) {
+        for finds in later.cells {
+            match self.at.get(&finds.cell) {
+                Some(&at) => {
+                    let known = &mut self.cells[at];
+                    if finds.length < known.length {
+                        known.length = finds.length;
+                        known.texts = finds.texts;
+                    } else if finds.length == known.length {
+                        known.texts.extend(finds.texts);
+                    }
+                    known.lefts.extend(finds.lefts);
+                }
+                None => {
+                    self.at.insert(finds.cell, self.cells.len());
+                    self.cells.push(finds);
+                }
+            }
+        }
+    }
+}
+
+/// What a combination's candidates show that is a smaller combination's own, for that one's answer: its cell changes, and the first candidate for each of its join rows, a row by its place in the combination's own list.
+#[derive(Debug, Default)]
+struct Given {
+    cells: CellTable,
+    rows: BTreeMap<usize, u32>,
+}
+
+/// What the main scan keeps of a run of one configuration's candidates, or of all of them once merged ([`Finds::absorb`]): the cell changes in the order first met, the substituted base labels, each letter's first quiet certificate, first quiet text and first unattributed text, each side's least prefix by left cell, each join row's first candidate, and what goes to smaller combinations, by their place in the request.
+#[derive(Debug)]
+struct Finds {
+    cells: CellTable,
+    substituted: HashSet<u32>,
+    quiet_certificate: Vec<Option<u32>>,
+    quiet: Vec<Option<u32>>,
+    unattributed: Vec<Option<u32>>,
+    prefixes: [HashMap<u32, Vec<u32>>; 2],
+    seen: Vec<Option<u32>>,
+    given: BTreeMap<usize, Given>,
+}
+
+impl Finds {
+    fn new(config: &ConfigScan) -> Self {
+        Self {
+            cells: CellTable::default(),
+            substituted: HashSet::default(),
+            quiet_certificate: vec![None; config.letters.len()],
+            quiet: vec![None; config.letters.len()],
+            unattributed: vec![None; config.letters.len()],
+            prefixes: Default::default(),
+            seen: vec![None; config.rows.len()],
+            given: BTreeMap::new(),
+        }
+    }
+
     fn offer_prefix(&mut self, side: usize, left: u32, prefix: &[u32]) {
         match self.prefixes[side].get_mut(&left) {
             Some(known) => {
@@ -1002,22 +1214,12 @@ impl Finds {
 
     /// Merges the finds of a later run of the same configuration's candidates into these, as one scan over both runs in order would have found them.
     fn absorb(&mut self, later: Self) {
-        for finds in later.cells {
-            match self.cell_at.get(&finds.cell) {
-                Some(&at) => {
-                    let known = &mut self.cells[at];
-                    if finds.length < known.length {
-                        known.length = finds.length;
-                        known.texts = finds.texts;
-                    } else if finds.length == known.length {
-                        known.texts.extend(finds.texts);
-                    }
-                    known.lefts.extend(finds.lefts);
-                }
-                None => {
-                    self.cell_at.insert(finds.cell, self.cells.len());
-                    self.cells.push(finds);
-                }
+        self.cells.absorb(later.cells);
+        for (config, given) in later.given {
+            let known = self.given.entry(config).or_default();
+            known.cells.absorb(given.cells);
+            for (row, index) in given.rows {
+                known.rows.entry(row).or_insert(index);
             }
         }
         self.substituted.extend(later.substituted);
@@ -1041,13 +1243,13 @@ impl Finds {
     }
 }
 
-/// Calls `found` with each substitution of a text's two runs, whose glyph names differ, in position order: each code point position that starts a cluster in both runs where the two clusters' first glyphs differ or cover different spans, as its cell change and the (before, after) left glyph pair it is seen after. `starts` is scratch.
+/// Calls `found` with each substitution of a text's two runs, whose glyph names differ, in position order: each code point position that starts a cluster in both runs where the two clusters' first glyphs differ or cover different spans, as the position, its cell change and the (before, after) left glyph pair it is seen after. `starts` is scratch.
 fn substitutions(
     scan: &Scan,
     runs: &[Run; 2],
     length: usize,
     starts: &mut [Vec<(u32, usize, usize)>; 2],
-    mut found: impl FnMut(Cell, (u32, u32)),
+    mut found: impl FnMut(u32, Cell, (u32, u32)),
 ) {
     let [before, after] = runs;
     cluster_starts(&before.clusters, length, &mut starts[0]);
@@ -1078,7 +1280,11 @@ fn substitutions(
         let left_after = glyph_after
             .checked_sub(1)
             .map_or(scan.edge, |left| after.names[left]);
-        found(Cell { rune, old, new }, (left_before, left_after));
+        found(
+            position_before,
+            Cell { rune, old, new },
+            (left_before, left_after),
+        );
     }
 }
 
@@ -1087,6 +1293,103 @@ fn draws_alike(scan: &Scan, runs: &[Run; 2]) -> bool {
     let [before, after] = runs;
     before.positions == after.positions
         && before.names.iter().all(|&name| scan.alike[name as usize])
+}
+
+/// The code point positions where a run has `pair` as two adjacent glyphs, each its left glyph's cluster.
+fn pair_places<'r>(
+    names: &'r [u32],
+    clusters: &'r [u32],
+    pair: (u32, u32),
+) -> impl Iterator<Item = u32> + 'r {
+    names
+        .windows(2)
+        .zip(clusters)
+        .filter(move |(adjacent, _)| (adjacent[0], adjacent[1]) == pair)
+        .map(|(_, cluster)| *cluster)
+}
+
+/// The places where a text's two runs show a join row: where the before run has its pair for a row only the old table holds, the after run for one only the new table holds, and both runs for one both hold.
+fn row_places(row: &RowScan, runs: [(&[u32], &[u32]); 2]) -> Vec<u32> {
+    let pair = (row.left, row.right);
+    let [before, after] = runs;
+    match row.held {
+        Held::Old => pair_places(before.0, before.1, pair).collect(),
+        Held::New => pair_places(after.0, after.1, pair).collect(),
+        Held::Both => pair_places(before.0, before.1, pair)
+            .filter(|place| pair_places(after.0, after.1, pair).any(|other| other == *place))
+            .collect(),
+    }
+}
+
+/// What a combination's text shows, each at its place: its cell changes, with the left glyph pair each is seen after, and its join rows. Each has the configurations it can still be the own change of, in [`Beneath`]'s bits.
+#[derive(Debug, Default)]
+struct Shown {
+    cells: Vec<(u32, Cell, (u32, u32), u32)>,
+    rows: Vec<(u32, usize, u32)>,
+}
+
+/// Leaves of `shown`, what `text` shows under a combination, what is the combination's own or that of a combination beneath it, with the bits of those it is the own change of, as the module doc's **Combinations** paragraph says. The worker's runs are those of the last configuration shaped.
+fn owned<S: Shape>(
+    scan: &Scan,
+    config: &ConfigScan,
+    text: &[u32],
+    worker: &mut Worker<S>,
+    starts: &mut [Vec<(u32, usize, usize)>; 2],
+    shown: &mut Shown,
+) -> Result<(), String> {
+    let receivers = config
+        .beneath
+        .iter()
+        .enumerate()
+        .filter(|(_, beneath)| beneath.config.is_some())
+        .fold(1, |bits, (at, _)| bits | 2u32 << at);
+    let bits = shown
+        .cells
+        .iter_mut()
+        .map(|(.., bits)| bits)
+        .chain(shown.rows.iter_mut().map(|(.., bits)| bits));
+    for bits in bits {
+        *bits = receivers;
+    }
+    for (at, beneath) in config.beneath.iter().enumerate() {
+        let own = 2u32 << at;
+        let asked = own | beneath.takes;
+        if !shown.cells.iter().any(|(.., bits)| bits & asked != 0)
+            && !shown.rows.iter().any(|(.., bits)| bits & asked != 0)
+        {
+            continue;
+        }
+        worker.shape_under(scan, config, &beneath.features, text)?;
+        let [before, after] = &worker.runs;
+        let mut cells: Vec<(u32, Cell)> = Vec::new();
+        if !shown.cells.is_empty() && before.names != after.names {
+            substitutions(scan, &worker.runs, text.len(), starts, |place, cell, _| {
+                cells.push((place, cell));
+            });
+        }
+        let left = |bits: &mut u32, too: bool| {
+            *bits &= if too { !beneath.takes } else { !own };
+            *bits != 0
+        };
+        shown
+            .cells
+            .retain_mut(|(place, cell, _, bits)| left(bits, cells.contains(&(*place, *cell))));
+        let runs = [before, after].map(|run| (run.names.as_slice(), run.clusters.as_slice()));
+        shown.rows.retain_mut(|(place, row, bits)| {
+            left(bits, row_places(&config.rows[*row], runs).contains(place))
+        });
+    }
+    Ok(())
+}
+
+/// The places in the request of the combinations beneath a configuration that `bits` names ([`Beneath`]).
+fn receivers(config: &ConfigScan, bits: u32) -> impl Iterator<Item = usize> {
+    config
+        .beneath
+        .iter()
+        .enumerate()
+        .filter(move |(at, _)| bits & 2 << at != 0)
+        .filter_map(|(_, beneath)| beneath.config)
 }
 
 /// The main scan over the candidates `start..end` of one configuration.
@@ -1103,6 +1406,10 @@ fn scan_texts<S: Shape>(
     for index in start..end {
         let text = config.texts.get(index);
         worker.shape(scan, config, text)?;
+        if !config.beneath.is_empty() {
+            scan_combined(scan, config, index, worker, &mut starts, &mut finds)?;
+            continue;
+        }
         let [before, after] = &worker.runs;
         if before.names != after.names {
             substitutions(
@@ -1110,8 +1417,8 @@ fn scan_texts<S: Shape>(
                 &worker.runs,
                 text.len(),
                 &mut starts,
-                |cell, lefts| {
-                    finds.offer(cell, index, text.len(), lefts);
+                |_, cell, lefts| {
+                    finds.cells.offer(cell, index, text.len(), lefts);
                     finds.substituted.insert(scan.names.base[cell.old as usize]);
                     finds.substituted.insert(scan.names.base[cell.new as usize]);
                 },
@@ -1183,12 +1490,88 @@ fn scan_texts<S: Shape>(
     Ok(finds)
 }
 
-/// What the witnesses' scan keeps of a run of one configuration's witnesses, or of all of them once merged ([`WitnessFinds::absorb`]): each cell change a witness shows with its first witness, in the order first met, and each letter's first quiet witness.
+/// The main scan of one candidate of a combination, whose runs the worker holds.
+fn scan_combined<S: Shape>(
+    scan: &Scan,
+    config: &ConfigScan,
+    index: u32,
+    worker: &mut Worker<S>,
+    starts: &mut [Vec<(u32, usize, usize)>; 2],
+    finds: &mut Finds,
+) -> Result<(), String> {
+    let text = config.texts.get(index);
+    let mut shown = Shown::default();
+    if worker.runs[0].names != worker.runs[1].names {
+        substitutions(
+            scan,
+            &worker.runs,
+            text.len(),
+            starts,
+            |place, cell, lefts| shown.cells.push((place, cell, lefts, 0)),
+        );
+    }
+    if !config.rows.is_empty() {
+        for (side, run) in worker.runs.iter().enumerate() {
+            for (at, name) in run.names.iter().enumerate() {
+                if config.lefts[side].contains(name) {
+                    let end = run.cluster_end(at, text.len());
+                    finds.offer_prefix(side, *name, &text[..end]);
+                }
+            }
+        }
+        let runs = [0, 1].map(|side| {
+            let run = &worker.runs[side];
+            (run.names.as_slice(), run.clusters.as_slice())
+        });
+        let mut touched: Vec<usize> = runs
+            .iter()
+            .flat_map(|(names, _)| names.windows(2))
+            .filter_map(|adjacent| config.row_of.get(&(adjacent[0], adjacent[1])).copied())
+            .collect();
+        touched.sort_unstable();
+        touched.dedup();
+        for row in touched {
+            shown.rows.extend(
+                row_places(&config.rows[row], runs)
+                    .into_iter()
+                    .map(|place| (place, row, 0)),
+            );
+        }
+    }
+    owned(scan, config, text, worker, starts, &mut shown)?;
+    for (_, cell, lefts, bits) in shown.cells {
+        if bits & 1 != 0 {
+            finds.cells.offer(cell, index, text.len(), lefts);
+            finds.substituted.insert(scan.names.base[cell.old as usize]);
+            finds.substituted.insert(scan.names.base[cell.new as usize]);
+        }
+        for smaller in receivers(config, bits) {
+            let given = finds.given.entry(smaller).or_default();
+            given.cells.offer(cell, index, text.len(), lefts);
+        }
+    }
+    for (_, row, bits) in shown.rows {
+        if bits & 1 != 0 {
+            finds.seen[row].get_or_insert(index);
+        }
+        for smaller in receivers(config, bits) {
+            let given = finds.given.entry(smaller).or_default();
+            given.rows.entry(row).or_insert(index);
+        }
+    }
+    Ok(())
+}
+
+/// Cell changes, each once with its first witness, in the order first met.
+type FirstWitnesses = Vec<(Cell, u32)>;
+
+/// What the witnesses' scan keeps of a run of one configuration's witnesses, or of all of them once merged ([`WitnessFinds::absorb`]): each cell change a witness shows with its first witness, in the order first met, each letter's first quiet witness, and the cell changes that are smaller combinations' own, by their place in the request.
 #[derive(Debug)]
 struct WitnessFinds {
-    cells: Vec<(Cell, u32)>,
+    cells: FirstWitnesses,
     met: HashSet<Cell>,
     quiet: Vec<Option<u32>>,
+    given: BTreeMap<usize, FirstWitnesses>,
 }
 
 impl WitnessFinds {
@@ -1197,6 +1580,7 @@ impl WitnessFinds {
             cells: Vec::new(),
             met: HashSet::default(),
             quiet: vec![None; config.letters.len()],
+            given: BTreeMap::new(),
         }
     }
 
@@ -1206,10 +1590,22 @@ impl WitnessFinds {
         }
     }
 
+    fn give(&mut self, config: usize, cell: Cell, index: u32) {
+        let given = self.given.entry(config).or_default();
+        if given.iter().all(|(known, _)| *known != cell) {
+            given.push((cell, index));
+        }
+    }
+
     /// Merges the finds of a later run of the same configuration's witnesses into these, as one scan over both runs in order would have found them.
     fn absorb(&mut self, later: Self) {
         for (cell, index) in later.cells {
             self.offer(cell, index);
+        }
+        for (config, given) in later.given {
+            for (cell, index) in given {
+                self.give(config, cell, index);
+            }
         }
         for (slot, found) in self.quiet.iter_mut().zip(later.quiet) {
             if slot.is_none() {
@@ -1234,15 +1630,23 @@ fn scan_witnesses<S: Shape>(
         worker.shape(scan, config, text)?;
         let [before, after] = &worker.runs;
         if before.names != after.names {
+            let mut shown = Shown::default();
             substitutions(
                 scan,
                 &worker.runs,
                 text.len(),
                 &mut starts,
-                |cell, _lefts| {
-                    finds.offer(cell, index);
-                },
+                |place, cell, lefts| shown.cells.push((place, cell, lefts, 0)),
             );
+            owned(scan, config, text, worker, &mut starts, &mut shown)?;
+            for (_, cell, _, bits) in shown.cells {
+                if bits & 1 != 0 {
+                    finds.offer(cell, index);
+                }
+                for smaller in receivers(config, bits) {
+                    finds.give(smaller, cell, index);
+                }
+            }
         } else if !draws_alike(scan, &worker.runs) {
             for &letter in config
                 .witness_owners
@@ -1275,10 +1679,13 @@ struct GroupFinds {
     shaped: Vec<Vec<u32>>,
 }
 
-/// The glyph names of each text a group's search shaped, before and after, so a text two rows of the group try is shaped once.
-type Shaped = HashMap<Vec<u32>, [Vec<u32>; 2]>;
+/// A run's glyph names and their clusters.
+type Named = (Vec<u32>, Vec<u32>);
 
-/// Whether `text`'s runs hold the row's pair where its tables hold the row, shaping the text the first time the group tries it.
+/// The runs of each text a group's search shaped, before and after, under the configuration and then under each one beneath it that a row has needed, so a text two rows of the group try is shaped once.
+type Shaped = HashMap<Vec<u32>, Vec<[Named; 2]>>;
+
+/// Whether `text`'s runs hold the row's pair where its tables hold the row, and under a combination in a place where no configuration beneath it shows the row, shaping the text the first time the group tries it.
 fn row_holds<S: Shape>(
     scan: &Scan,
     config: &ConfigScan,
@@ -1287,15 +1694,40 @@ fn row_holds<S: Shape>(
     worker: &mut Worker<S>,
     shaped: &mut Shaped,
 ) -> Result<bool, String> {
+    let named = |worker: &Worker<S>| {
+        [0, 1].map(|side| {
+            let run = &worker.runs[side];
+            (run.names.clone(), run.clusters.clone())
+        })
+    };
     if !shaped.contains_key(text) {
         worker.shape(scan, config, text)?;
-        let names = [0, 1].map(|side| worker.runs[side].names.clone());
-        shaped.insert(text.to_vec(), names);
+        shaped.insert(text.to_vec(), vec![named(worker)]);
     }
-    let [before, after] = &shaped[text];
-    let pair = [row.left, row.right];
-    let holds = |names: &[u32]| names.windows(2).any(|adjacent| adjacent == pair);
-    Ok((!row.in_old() || holds(before)) && (!row.in_new() || holds(after)))
+    let known = shaped.get_mut(text).expect("a text just shaped");
+    let places = |runs: &[Named; 2]| {
+        let [before, after] = runs;
+        row_places(row, [(&before.0, &before.1), (&after.0, &after.1)])
+    };
+    if config.beneath.is_empty() {
+        let [before, after] = &known[0];
+        let pair = [row.left, row.right];
+        let holds = |run: &Named| run.0.windows(2).any(|adjacent| adjacent == pair);
+        return Ok((!row.in_old() || holds(before)) && (!row.in_new() || holds(after)));
+    }
+    let mut own = places(&known[0]);
+    for (at, beneath) in config.beneath.iter().enumerate() {
+        if own.is_empty() {
+            break;
+        }
+        if known.len() == at + 1 {
+            worker.shape_under(scan, config, &beneath.features, text)?;
+            known.push(named(worker));
+        }
+        let shown = places(&known[at + 1]);
+        own.retain(|place| !shown.contains(place));
+    }
+    Ok(!own.is_empty())
 }
 
 /// The extended texts of a row: each of its left cell's prefixes on the sides whose table holds it, followed by its right cell's spelling and nothing or one alphabet symbol, each once, in candidate order.
@@ -1653,7 +2085,15 @@ fn run_chunked<S: Shape>(
         }
         shaped[*config].extend(found.shaped);
     }
-    Ok(scan
+    let mut given: Vec<(usize, usize, Given)> = Vec::new();
+    let mut witnesses_given: Vec<(usize, usize, FirstWitnesses)> = Vec::new();
+    for (from, (found, witnessed)) in finds.iter_mut().zip(&mut witness_finds).enumerate() {
+        let own = std::mem::take(&mut found.given).into_iter();
+        given.extend(own.map(|(to, given)| (from, to, given)));
+        let own = std::mem::take(&mut witnessed.given).into_iter();
+        witnesses_given.extend(own.map(|(to, given)| (from, to, given)));
+    }
+    let mut answers: Vec<ConfigAnswer> = scan
         .configs
         .iter()
         .zip(finds)
@@ -1667,7 +2107,116 @@ fn run_chunked<S: Shape>(
                 .collect();
             config_answer(scan, config, found, witnessed, rows, shaped.len())
         })
-        .collect())
+        .collect();
+    for (from, to, given) in given {
+        receive(scan, [from, to], &given, &mut answers[to]);
+    }
+    for (from, to, given) in witnesses_given {
+        for witness in witness_answers(scan, &scan.configs[from], &given) {
+            let known = answers[to].witness_cells.iter_mut().find(|known| {
+                (&known.rune, &known.old, &known.new) == (&witness.rune, &witness.old, &witness.new)
+            });
+            match known {
+                Some(known) if text_order(&witness.text, &known.text).is_lt() => *known = witness,
+                Some(_) => {}
+                None => answers[to].witness_cells.push(witness),
+            }
+        }
+    }
+    Ok(answers)
+}
+
+/// Adds to a smaller combination's answer what a larger one's candidates showed of its own: `at` is the larger one's place in the request and the smaller one's. A cell change takes the larger one's texts where they are shorter, and both where they are as long; a join row takes the text only where the smaller one's own search found none.
+fn receive(scan: &Scan, at: [usize; 2], given: &Given, answer: &mut ConfigAnswer) {
+    let [from, to] = at.map(|at| &scan.configs[at]);
+    for found in cell_answers(scan, from, &given.cells) {
+        let known = answer.substitutions.iter_mut().find(|known| {
+            (&known.rune, &known.old, &known.new) == (&found.rune, &found.old, &found.new)
+        });
+        let Some(known) = known else {
+            answer.substitutions.push(found);
+            continue;
+        };
+        match found.length.cmp(&known.length) {
+            std::cmp::Ordering::Less => {
+                known.length = found.length;
+                known.texts = found.texts;
+            }
+            std::cmp::Ordering::Equal => {
+                known.texts.extend(found.texts);
+                known
+                    .texts
+                    .sort_unstable_by(|left, right| text_order(left, right));
+                known.texts.dedup();
+            }
+            std::cmp::Ordering::Greater => {}
+        }
+        known.lefts.extend(found.lefts);
+        known.lefts.sort_unstable();
+        known.lefts.dedup();
+    }
+    for (&row, &index) in &given.rows {
+        let row = &from.rows[row];
+        let Some(&row) = to.row_of.get(&(row.left, row.right)) else {
+            continue;
+        };
+        let join = &mut answer.joins[row];
+        if join.text.is_none() {
+            *join = JoinAnswer {
+                text: Some(from.texts.get(index).to_vec()),
+                source: Source::Candidate,
+            };
+        }
+    }
+}
+
+/// A configuration's cell changes, as its answer lists them.
+fn cell_answers(scan: &Scan, config: &ConfigScan, found: &CellTable) -> Vec<CellAnswer> {
+    let names = &scan.names;
+    found
+        .cells
+        .iter()
+        .map(|found| {
+            let mut lefts: Vec<(String, String)> = found
+                .lefts
+                .iter()
+                .map(|&(before, after)| {
+                    (names.name(before).to_owned(), names.name(after).to_owned())
+                })
+                .collect();
+            lefts.sort_unstable();
+            CellAnswer {
+                rune: names.name(found.cell.rune).to_owned(),
+                old: names.name(found.cell.old).to_owned(),
+                new: names.name(found.cell.new).to_owned(),
+                length: found.length,
+                texts: found
+                    .texts
+                    .iter()
+                    .map(|&index| config.texts.get(index).to_vec())
+                    .collect(),
+                lefts,
+            }
+        })
+        .collect()
+}
+
+/// Cell changes with their witnesses, as an answer lists them, the witnesses `config`'s.
+fn witness_answers(
+    scan: &Scan,
+    config: &ConfigScan,
+    cells: &[(Cell, u32)],
+) -> Vec<WitnessCellAnswer> {
+    let names = &scan.names;
+    cells
+        .iter()
+        .map(|&(cell, index)| WitnessCellAnswer {
+            rune: names.name(cell.rune).to_owned(),
+            old: names.name(cell.old).to_owned(),
+            new: names.name(cell.new).to_owned(),
+            text: config.witnesses.get(index).to_vec(),
+        })
+        .collect()
 }
 
 /// A join row's two cells' spellings, which group the rows of one configuration.
@@ -1699,32 +2248,7 @@ fn config_answer(
     let names = &scan.names;
     let text = |index: Option<u32>| index.map(|index| config.texts.get(index).to_vec());
     let texts = config.texts.len() + config.witnesses.len() + shaped;
-    let substitutions = finds
-        .cells
-        .iter()
-        .map(|found| {
-            let mut lefts: Vec<(String, String)> = found
-                .lefts
-                .iter()
-                .map(|&(before, after)| {
-                    (names.name(before).to_owned(), names.name(after).to_owned())
-                })
-                .collect();
-            lefts.sort_unstable();
-            CellAnswer {
-                rune: names.name(found.cell.rune).to_owned(),
-                old: names.name(found.cell.old).to_owned(),
-                new: names.name(found.cell.new).to_owned(),
-                length: found.length,
-                texts: found
-                    .texts
-                    .iter()
-                    .map(|&index| config.texts.get(index).to_vec())
-                    .collect(),
-                lefts,
-            }
-        })
-        .collect();
+    let substitutions = cell_answers(scan, config, &finds.cells);
     let quiet = config
         .letters
         .iter()
@@ -1742,16 +2266,7 @@ fn config_answer(
         .into_iter()
         .map(|(text, source)| JoinAnswer { text, source })
         .collect();
-    let witness_cells = witnessed
-        .cells
-        .iter()
-        .map(|&(cell, index)| WitnessCellAnswer {
-            rune: names.name(cell.rune).to_owned(),
-            old: names.name(cell.old).to_owned(),
-            new: names.name(cell.new).to_owned(),
-            text: config.witnesses.get(index).to_vec(),
-        })
-        .collect();
+    let witness_cells = witness_answers(scan, config, &witnessed.cells);
     let witness_quiet = config
         .letters
         .iter()
@@ -1911,6 +2426,8 @@ mod tests {
             } else {
                 vec![name.to_owned()]
             },
+            groups: Vec::new(),
+            beneath: Vec::new(),
             letters,
             extra_texts: extra_texts.iter().map(|spelled| text(spelled)).collect(),
             joins,
@@ -2403,6 +2920,38 @@ mod tests {
         assert_eq!(sweep_size(47, usize::MAX), None);
     }
 
+    /// A combination's sweep makes exactly the texts of the plain sweep that hold a code point of each group, whether the spelling, the symbols around it or one symbol in two groups gives it, and a group past the first widens the context by one symbol.
+    #[test]
+    fn a_grouped_sweep_makes_the_plain_sweeps_texts_that_hold_every_group() {
+        let alphabet = [10, 11, 12];
+        let cases: [(&[u32], Vec<Vec<u32>>); 5] = [
+            (&[7, 8], vec![vec![10], vec![11]]),
+            (&[10], vec![vec![10], vec![11]]),
+            (&[7], vec![vec![10, 11], vec![11, 12]]),
+            (&[10, 11], vec![vec![10], vec![11]]),
+            (&[7], vec![vec![10], vec![11], vec![12], vec![13]]),
+        ];
+        for (word, groups) in cases {
+            let sorted = |mut texts: Vec<Vec<u32>>| {
+                texts.sort_unstable();
+                texts
+            };
+            let (mut every, mut made) = (Vec::new(), Vec::new());
+            sweep_texts(&alphabet, word, 3, &mut every);
+            grouped_sweep_texts(&alphabet, word, 3, &groups, &mut made);
+            every.retain(|text| {
+                groups
+                    .iter()
+                    .all(|group| text.iter().any(|point| group.contains(point)))
+            });
+            assert_eq!(sorted(made), sorted(every), "{word:?} {groups:?}");
+        }
+        assert_eq!(
+            [0, 1, 2, 3].map(|groups| sweep_context(2, groups)),
+            [2, 2, 3, 4]
+        );
+    }
+
     /// A text's substitutions are its positions where both runs start a cluster and the two glyphs differ, each as its cell change and the left glyph it is seen after in each run: ·Tea losing its entry extension after ·Day is one, and two runs that are one have none. Where the after font forms the ·Day+Utter ligature at the text's start, the rune is the ligature's, whose cluster covers more, and the left glyph is the run's edge on both sides.
     #[test]
     fn substitutions_name_every_position_whose_glyph_differs() {
@@ -2431,7 +2980,7 @@ mod tests {
         let found = |runs: [Run; 2]| {
             let mut starts = Default::default();
             let mut cells = Vec::new();
-            substitutions(&scan, &runs, 3, &mut starts, |cell, (before, after)| {
+            substitutions(&scan, &runs, 3, &mut starts, |_, cell, (before, after)| {
                 cells.push(
                     [cell.rune, before, after, cell.old, cell.new]
                         .map(|id| scan.names.name(id).to_owned()),
@@ -2487,6 +3036,8 @@ mod tests {
             "configs": [{
                 "config": "default",
                 "features": ["ss03"],
+                "groups": [[97], [98, 99]],
+                "beneath": [[], ["ss04"]],
                 "letters": [{"rune": "qsPea", "word": "a", "certificates": ["ab", "b"], "witnesses": ["bab"]}],
                 "extra_texts": ["ba", "a"],
                 "joins": [{
@@ -2495,6 +3046,122 @@ mod tests {
                 }],
             }],
         })
+    }
+
+    /// A stand-in whose after font draws `b` after `a` as `g1.after`: everywhere with two features on, and with fewer at the text's second symbol alone.
+    struct Sets(Stand);
+
+    impl Shape for Sets {
+        fn shape(
+            &mut self,
+            side: usize,
+            features: &hb::Features,
+            text: &[u32],
+            out: &mut Vec<Glyph>,
+        ) -> Result<(), String> {
+            self.0.shape(side, features, text, out)?;
+            if features.on() < 2 {
+                for glyph in out.iter_mut().filter(|glyph| glyph.cluster > 1) {
+                    glyph.id = text[glyph.cluster as usize] - FIRST;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Under a combination a text shows only what no configuration beneath it shows at the same place in the same text: `ab` changes `b` with fewer sets on too, so nothing is found in it, and `abab` changes its second `b` under the combination alone, so the cell change and the join row are found there, among the candidates and among the witnesses, and the bounded search passes `ab` over for `aab`. With nothing beneath it, all three find `ab`.
+    #[test]
+    fn a_combinations_find_is_what_nothing_beneath_it_shows_in_the_same_place() {
+        let found = |beneath: Vec<Vec<String>>| {
+            let join = |words| row(("g0", "g1.after"), (false, true), words, None);
+            let combination = |letters, extra: &[&str], joins| ConfigRequest {
+                features: vec!["ss03".to_owned(), "ss04".to_owned()],
+                beneath: beneath.clone(),
+                ..config("ss03+ss04", letters, extra, joins)
+            };
+            let scan = Scan::new(&request(
+                6,
+                0,
+                vec![
+                    combination(
+                        vec![witnessed(letter("g1", None, &[]), &["ab", "abab"])],
+                        &["ab", "abab"],
+                        vec![join((None, None))],
+                    ),
+                    combination(Vec::new(), &[], vec![join((Some("a"), Some("b")))]),
+                ],
+            ))
+            .expect("a prepared request");
+            let answers = run_chunked(&scan, 1, 8, &|| {
+                Ok(Sets(Stand {
+                    symbols: 6,
+                    refused: Vec::new(),
+                }))
+            })
+            .expect("a scan");
+            let joined = |answer: &ConfigAnswer| answer.joins[0].text.clone();
+            let [listed, searched] = &answers[..] else {
+                panic!("two configurations");
+            };
+            (
+                listed.substitutions[0].texts.clone(),
+                listed.witness_cells[0].text.clone(),
+                joined(listed),
+                joined(searched),
+            )
+        };
+        let (candidates, witness, join, searched) = found(Vec::new());
+        assert_eq!(candidates[0], text("ab"));
+        assert_eq!((witness, join), (text("ab"), Some(text("ab"))));
+        assert_eq!(searched, Some(text("ab")));
+        let (candidates, witness, join, searched) =
+            found(vec![vec!["ss03".to_owned()], Vec::new()]);
+        assert_eq!(candidates, [text("abab")]);
+        assert_eq!((witness, join), (text("abab"), Some(text("abab"))));
+        assert_eq!(searched, Some(text("aab")));
+    }
+
+    /// What a larger combination's texts show of a smaller one's own goes to the smaller one: the larger one lists the texts, and with two of its sets on the after font draws `abab` alike, so the cell change, the join row and the witness are in the smaller one's answer and none is in the larger one's.
+    #[test]
+    fn a_larger_combinations_texts_give_a_smaller_one_its_own() {
+        let sets = |on: &[&str]| on.iter().map(|set| (*set).to_owned()).collect::<Vec<_>>();
+        let join = || row(("g0", "g1.after"), (false, true), (None, None), None);
+        let smaller = ConfigRequest {
+            features: sets(&["ss03", "ss04"]),
+            beneath: vec![sets(&[]), sets(&["ss03"]), sets(&["ss04"])],
+            ..config("ss03+ss04", Vec::new(), &[], vec![join()])
+        };
+        let larger = ConfigRequest {
+            features: sets(&["ss03", "ss04", "ss07"]),
+            beneath: vec![
+                sets(&[]),
+                sets(&["ss03"]),
+                sets(&["ss04"]),
+                sets(&["ss03", "ss04"]),
+            ],
+            ..config(
+                "ss03+ss04+ss07",
+                vec![witnessed(letter("g1", None, &[]), &["abab"])],
+                &["ab", "abab"],
+                vec![join()],
+            )
+        };
+        let scan = Scan::new(&request(6, 0, vec![smaller, larger])).expect("a prepared request");
+        let answers = run_chunked(&scan, 1, 1, &|| {
+            Ok(Sets(Stand {
+                symbols: 6,
+                refused: Vec::new(),
+            }))
+        })
+        .expect("a scan");
+        let [smaller, larger] = &answers[..] else {
+            panic!("two configurations");
+        };
+        assert_eq!(smaller.substitutions[0].texts, [text("abab")]);
+        assert_eq!(smaller.joins[0].text, Some(text("abab")));
+        assert_eq!(smaller.witness_cells[0].text, text("abab"));
+        assert!(larger.substitutions.is_empty() && larger.witness_cells.is_empty());
+        assert_eq!(larger.joins[0].text, None);
     }
 
     /// A whole request parses to what it says.
@@ -2508,6 +3175,8 @@ mod tests {
         assert_eq!((parsed.alphabet, parsed.context), (vec![97, 98], 2));
         let config = &parsed.configs[0];
         assert_eq!(config.features, ["ss03"]);
+        assert_eq!(config.groups, [vec![97], vec![98, 99]]);
+        assert_eq!(config.beneath, [vec![], vec!["ss04".to_owned()]]);
         assert_eq!(
             config.letters,
             [witnessed(
@@ -2600,6 +3269,11 @@ mod tests {
                 "an empty feature",
                 Box::new(|value| value["configs"][0]["features"] = serde_json::json!([""])),
                 "at configs.0.features.0: expected a name",
+            ),
+            (
+                "an empty group",
+                Box::new(|value| value["configs"][0]["groups"] = serde_json::json!([[97], []])),
+                "at configs.0.groups: expected at most 32 groups of code points, none empty",
             ),
             (
                 "a letter twice",
@@ -2717,7 +3391,7 @@ mod tests {
             parse_request("not json")
                 .expect_err("not JSON")
                 .to_string()
-                .starts_with("not an ams-review-scan-request/2 request")
+                .starts_with("not an ams-review-scan-request/3 request")
         );
     }
 

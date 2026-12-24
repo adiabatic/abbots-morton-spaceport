@@ -1,6 +1,7 @@
-//! How a certificate's tokens and a window diff's witness labels spell out as text over the spec ([`Spelling`]): a boundary label is its boundary token's code point, labeled as [`BOUNDARY_LABELS`] labels the registry's boundary tokens, and any other token names a rune, whose sequence's members, or the rune itself, give their code points. The table diff's module doc specifies the spelling of a certificate ([`crate::table_diff`]). The table diff, the snapshot's take ([`crate::snapshot`]), the accept's sweep ([`crate::accept_sweep`]) and the targeted sweep ([`crate::sweep_targeted`]) spell with it.
+//! How a certificate's tokens and a window diff's witness labels spell out as text over the spec ([`Spelling`]): a boundary label is its boundary token's code point, labeled as [`BOUNDARY_LABELS`] labels the registry's boundary tokens, and any other token names a rune, whose sequence's members, or the rune itself, give their code points. A letter the table for every combination names with its sets ([`ams_kernel::every_set`]) spells as the letter does, since a set changes no code point. The table diff's module doc specifies the spelling of a certificate ([`crate::table_diff`]). The table diff, the snapshot's take ([`crate::snapshot`]), the accept's sweep ([`crate::accept_sweep`]) and the targeted sweep ([`crate::sweep_targeted`]) spell with it.
 
 use ams_kernel::certificate::GUARD_MARKER;
+use ams_kernel::every_set::COPY_SEPARATOR;
 use ams_kernel::hash::HashMap;
 
 /// The label a certificate spells each registry boundary token with.
@@ -70,10 +71,11 @@ impl Spelling {
                 values.push(point(*value)?);
                 continue;
             }
-            let Some((_, sequence)) = self.runes.get(token) else {
+            let rune = token.split(COPY_SEPARATOR).next().unwrap_or(token);
+            let Some((_, sequence)) = self.runes.get(rune) else {
                 return Err(format!("{token:?} names no rune"));
             };
-            let own = [token.clone()];
+            let own = [rune.to_owned()];
             let parts: &[String] = if sequence.is_empty() { &own } else { sequence };
             for part in parts {
                 let Some((codepoint, _)) = self.runes.get(part) else {
@@ -99,7 +101,7 @@ impl Spelling {
                 values.push(*value);
                 continue;
             }
-            let base = label.split('.').next().unwrap_or(label);
+            let base = label.split(['.', COPY_SEPARATOR]).next().unwrap_or(label);
             let Some((_, sequence)) = self.runes.get(base) else {
                 return Ok(None);
             };
@@ -136,5 +138,32 @@ impl Spelling {
         } else {
             self.spell(tokens).map(Some)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A letter named with the sets it is under spells as the letter does, in a certificate and in a witness, whose labels may name a cell of it too; the sets are no part of a rune's name, so a name before them that no rune has spells nothing.
+    #[test]
+    fn a_letter_named_with_its_sets_spells_as_the_letter() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/review-units/spec.json");
+        let text = std::fs::read_to_string(path).expect("a fixture of make_review_units.py");
+        let spelling = Spelling::of(&ams_kernel::parse::parse_spec(&text).expect("a spec"));
+        let labels = |labels: &[&str]| -> Vec<String> {
+            labels.iter().map(|label| (*label).to_owned()).collect()
+        };
+        assert_eq!(
+            spelling.spell(&labels(&["qsTea@ss03_ss05", "space", "qsIt@ss04"])),
+            Ok(vec![0xE652, 0x20, 0xE670])
+        );
+        assert!(spelling.spell(&labels(&["qsNothing@ss03"])).is_err());
+        assert_eq!(
+            spelling.witness(&labels(&["qsTea@ss03.noentry", "qsIt"])),
+            Ok(Some(vec![0xE652, 0xE670]))
+        );
+        assert_eq!(spelling.witness(&labels(&["qsNothing@ss03"])), Ok(None));
     }
 }
