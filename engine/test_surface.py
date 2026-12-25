@@ -1,4 +1,4 @@
-"""Tests for engine/pipeline/surface.py: cell enumeration under feature configurations, bitmap binding resolution in the order explicit `cells:` row, then side bindings, then the base drawing, and the error for disagreeing side bindings. Most tests use the checked-in spec; the tests built on DISAGREEING_RUNE use a synthetic rune."""
+"""Tests for engine/pipeline/surface.py: cell enumeration under feature configurations, bitmap binding resolution in the order explicit `cells:` row, then side bindings, then the base drawing, and the error for disagreeing side bindings. Most tests use the checked-in spec; the tests that load a rune text of their own use a synthetic rune."""
 
 import textwrap
 import warnings
@@ -265,3 +265,34 @@ def test_real_cell_bindings_all_match(spec):
     with warnings.catch_warnings():
         warnings.simplefilter("error", SpecWarning)
         surface.check_cell_bindings(spec)
+
+
+@pytest.mark.parametrize(
+    ("entry", "exit", "exempt"),
+    [
+        ("x: 0, x_off_convention: true", "x: 3, unjoined: safe", ("entry",)),
+        ("x: 0", "x: 3, unjoined: safe, x_off_convention: true", ("exit",)),
+    ],
+)
+def test_x_off_convention_exempts_only_its_own_side(tmp_path, entry, exit, exempt):
+    """The plan names the side whose row sets the flag, and the record drawn from it carries the same side."""
+    text = textwrap.dedent("""\
+        rune: qsIt
+        codepoint: 0xE670
+        ductus:
+          sole: |
+            A vertical stroke.
+        stances:
+          sole:
+            motion: sole
+            bitmap: [" #", " #", " #", " #", " #", " #"]
+            surface:
+              entries:
+                baseline: {ENTRY}
+              exits:
+                baseline: {EXIT}
+        """)
+    spec = load_tmp_spec(tmp_path, {"qsIt": text.replace("ENTRY", entry).replace("EXIT", exit)})
+    plan = surface.resolve_cell(spec, CellId("qsIt", "sole", "baseline", "baseline", ()))
+    assert plan.convention_exempt == exempt
+    assert geometry.realize(spec, plan).convention_exempt == exempt

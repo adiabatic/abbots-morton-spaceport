@@ -301,6 +301,109 @@ test "a coverage-only entry at an undeclared height is refused" {
     }
 }
 
+test "an extend record with no band allows its own length alone" {
+    let t = three_glyphs()
+    t.chain.index = ams_kernel.index_of_dump(chain_dump("[${ams_kernel.record_json([("exit", "\"x-height\""), ("by", "2")])}]", "baseline"))
+    t.table("default", ["$LEFT $RIGHT x-height 1", "$LEFT $RIGHT x-height 2", "$LEFT $RIGHT x-height 3"])
+    let report = t.run()?
+    let told: Vec<str> = []
+    for defect in report.errors { if defect.code == "E-EXTENSION-BAND" { told.push(defect.signature.clone()) } }
+    assert told == ["band:$LEFT_CELL:$RIGHT_CELL:x-height:1"]
+    assert defect_lines(report.flags) == ["E-EXTENSION-BAND band:$LEFT_CELL:$RIGHT_CELL:x-height:3: $LEFT_CELL -> $RIGHT_CELL: extension 3 outside every authored band [(2, 2)]"]
+}
+
+/// The anchor findings of ·May's loop between the baseline and the x-height, both of whose anchors are one pixel right of their places, and whose rows say so in `x_off_convention` as these two do.
+priv fn excused_told(entry: str, exit: str) -> Vec<str> {
+    let dump = chain_dump("[]", "baseline")
+    let rows = [
+        (ams_kernel.row_json("baseline", []).1, ams_kernel.row_json("baseline", [("x", "1"), ("x_off_convention", entry.clone())]).1),
+        (ams_kernel.row_json("x-height", [("x", "3"), ("unjoined", "\"cut\"")]).1, ams_kernel.row_json("x-height", [("x", "4"), ("unjoined", "\"cut\""), ("x_off_convention", exit.clone())]).1),
+    ]
+    for (plain, moved) in rows {
+        assert dump.contains(plain)
+        dump = dump.replace(plain, moved)
+    }
+    let t = gated(move chain_of(move ams_kernel.index_of_dump(dump)))
+    let cell = t.chain.cell("qsMay", "loop", "b", "x", [])
+    let record = loop_record(mut t.chain, "b", "x") catch { BuildError { message } => { return [message.clone()] } }
+    t.glyphs.push(ChainGlyph { cell, record })
+    let report = t.run() catch { BuildError { message } => { return [message.clone()] } }
+    let told: Vec<str> = []
+    for defect in report.errors { if defect.signature.starts_with("anchor:glyph:") { told.push(defect.signature.clone()) } }
+    told
+}
+
+test "a row that is off its convention excuses its own side's anchor alone" {
+    assert excused_told("false", "false") == ["anchor:glyph:entry:off+1", "anchor:glyph:exit:off+1"]
+    assert excused_told("true", "false") == ["anchor:glyph:exit:off+1"] && excused_told("false", "true") == ["anchor:glyph:entry:off+1"]
+}
+
+test "a coverage-only entry is excused by its row or blessed by its signature" {
+    let found = "anchor:qsNo.bare.en-baseline:coverage-only:off+1"
+    let t = gated(move chain())
+    assert t.run()?.errors[0].signature == found
+    t.bless([found.clone()])
+    let blessed = t.run()?
+    assert blessed.errors.is_empty() && blessed.blessed.len() == 1 && blessed.blessed[0].signature == found
+    let plain = ams_kernel.row_json("baseline", [("x", "1"), ("selectable", "false")]).1
+    let dump = chain_dump("[]", "baseline")
+    assert dump.contains(plain)
+    let excused = gated(move chain_of(move ams_kernel.index_of_dump(dump.replace(plain, ams_kernel.row_json("baseline", [("x", "1"), ("selectable", "false"), ("x_off_convention", "true")]).1))))
+    assert excused.run()?.errors.is_empty()
+}
+
+test "each row that touches off the junction is a finding of its own" {
+    let t = gated(move chain())
+    let one = t.chain.cell("qsMay", "loop", "-", "b", [])
+    let two = t.chain.cell("qsMay", "loop", "b", "-", [])
+    t.glyphs.push(t.glyph(one, "l", ["#", "#", "#"], .None, .Some((1, 0))))
+    t.glyphs.push(t.glyph(two, "r", ["#", "#", "#"], .Some((0, 0)), .None))
+    t.table("default", ["l r baseline 0"])
+    t.bless(["contact:l:r:y1"])
+    let report = t.run()?
+    assert contacts(report.errors, false) == ["contact:l:r:y2"] && contacts(report.blessed, false) == ["contact:l:r:y1"]
+    t.glyphs[1] = t.glyph(two, "r", [" #", " #", "##"], .Some((0, 0)), .None)
+    let clear = t.run()?
+    assert contacts(clear.errors, false).is_empty() && contacts(clear.blessed, false).is_empty()
+}
+
+/// A record of ·May's at this place in its list, with these conditions on its left and its right letter.
+priv fn waiting_json(at: u64, left: str, right: str) -> str {
+    ams_kernel.record_json([("exit", "\"baseline\""), ("by", "1"), ("when", ams_kernel.when_json([("left", left.clone()), ("right", right.clone())])), ("provenance", "[\"unit-fixture.yaml\",\"policy.extend[$at]\"]")])
+}
+
+test "a record no table cites is unused, or waits for a letter the spec lacks" {
+    let absent = ams_kernel.condition_json([("family", "[\"qsZoo\",\"qsFee\"]")])
+    let either = ams_kernel.condition_json([("family", "[\"qsZoo\",\"qsNo\"]")])
+    let after = ams_kernel.condition_json([("family", "[\"qsNo\"]"), ("then", absent.clone())])
+    let records = [waiting_json(0, absent, "null"), waiting_json(1, "null", after), waiting_json(2, either, "null"), waiting_json(3, "null", "null"), waiting_json(4, absent, "null")]
+    let t = gated(move chain_of(move ams_kernel.index_of_dump(chain_dump("[${std.text.join(records.to_vec(), ",")}]", "baseline"))))
+    for cited in ["unlocks[0]", "policy.extend[4]"] { t.cited.insert("unit-fixture.yaml:$cited") }
+    let report = t.run()?
+    assert report.waiting_on_absent_family == ["unit-fixture.yaml:policy.extend[0] (partners: qsFee, qsZoo)", "unit-fixture.yaml:policy.extend[1] (partners: qsFee, qsZoo)"]
+    assert report.unused_records == ["unit-fixture.yaml:policy.extend[2]", "unit-fixture.yaml:policy.extend[3]"]
+}
+
+/// What the gates list of ·No's coverage-only entry under a scope of these conditions, one for each list of families: the unused records and then the ones that wait.
+priv fn scope_told(families: [str], cited: str) -> (Vec<str>, Vec<str>) {
+    let conditions: Vec<str> = []
+    for family in families { conditions.push(ams_kernel.condition_json([("family", "[$family]")])) }
+    let plain = ams_kernel.row_json("baseline", [("x", "1"), ("selectable", "false")]).1
+    let scoped = ams_kernel.row_json("baseline", [("x", "1"), ("selectable", "false"), ("scope", "[${std.text.join(conditions, ",")}]"), ("provenance", "[\"unit-fixture.yaml\",\"scoped\"]")]).1
+    let t = gated(move chain_of(move ams_kernel.index_of_dump(chain_dump("[]", "baseline").replace(plain, scoped))))
+    t.cited.insert("unit-fixture.yaml:unlocks[0]")
+    t.cited.insert(cited.clone())
+    let report = t.run() catch { BuildError { message } => { return ([message.clone()], []) } }
+    (report.unused_records.clone(), report.waiting_on_absent_family.clone())
+}
+
+test "a scoped row waits only where each of its conditions does" {
+    let label = "qsNo.bare.entries.baseline.scope"
+    assert scope_told(["\"qsZoo\"", "\"qsFee\""], "") == ([], ["$label (partners: qsFee, qsZoo)"])
+    assert scope_told(["\"qsZoo\"", "\"qsMay\""], "") == ([label.clone()], []) && scope_told(["\"qsZoo\"", ""], "") == ([label.clone()], [])
+    for cited in ["unit-fixture.yaml:scoped", label] { assert scope_told(["\"qsMay\""], cited) == ([], []) }
+}
+
 /// ·May's and ·No's unjoined cells, `may` and `no`, drawn with these rows.
 priv fn two_bars(left: [str], right: [str]) -> Gated {
     let t = gated(move chain())
@@ -342,6 +445,7 @@ priv fn past_line(px: i64, by: str, rows: str) -> str { "contact:may:no:past:px$
 test "a kern that makes unjoined letters touch or pass is an error" {
     let bar = ["#", "#", "#"]
     let middle = [" ", "#", " "]
+    assert kern_told(["#"], ["#"], .None, 0).is_empty() && kern_told(["#"], ["#"], .None, 1).is_empty() && kern_told(["#"], ["#"], .None, -2) == ["contact:may:no:overlap:px1:kern-2: may + no: ink overlap at [(0, 0)]"]
     assert kern_told(bar, bar, .None, -1) == [touch_line(3, "-1", "[0, 1, 2]")] && kern_told(bar, ["#", " ", "#"], .None, -1) == [touch_line(2, "-1", "[0, 2]")]
     assert kern_told(middle, ["#", " ", " "], .None, -1).is_empty() && kern_told(middle, ["#", " ", " "], .Some(1), -1) == [touch_line(1, "-1", "[1, 2]")]
     assert kern_told(middle, [" ", " ", "#"], .None, -1).is_empty() && kern_told(middle, [" ", " ", "#"], .Some(1), -1) == [touch_line(1, "-1", "[0, 1]")]
@@ -399,8 +503,9 @@ test "a signature that matches no finding is listed and is no error" {
     assert t.run()?.notes.len() == 1
 }
 
-test "a bless of a touch or a pass holds one kern and one size" {
+test "a bless of a kerned break's contact holds one kern and one size" {
     for (by, found, others) in [
+        (-2i64, "contact:may:no:overlap:px3:kern-2", ["contact:may:no:overlap:px2:kern-2", "contact:may:no:overlap:px3:kern-3"]),
         (-1i64, "contact:may:no:touch:edges3:kern-1", ["contact:may:no:touch:edges2:kern-1", "contact:may:no:touch:edges3:kern-2"]),
         (-4i64, "contact:may:no:past:px6:kern-4", ["contact:may:no:past:px5:kern-4", "contact:may:no:past:px6:kern-5"]),
     ] {

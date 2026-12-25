@@ -476,7 +476,7 @@ CONTACT_ALLOW_LABEL = "engine/contact-allow.yaml"
 
 
 def _projected_allow_list(document: object) -> object:
-    """Return the parsed contact allow-list with each entry's `why` set to None; the signature stays. A document `defects.run_gates` would reject passes through unchanged, so its load failure stays visible in the digest."""
+    """Return the parsed contact allow-list with each entry's `why` set to None; the signature stays. A document `defects.read_allow` would reject passes through unchanged, so its load failure stays visible in the digest."""
     if not isinstance(document, list):
         return document
     return [_without_why(entry) for entry in document]

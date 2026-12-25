@@ -2,7 +2,7 @@
 
 `realize` turns a CellPlan and its adjustments into a GlyphRecord in this order. The starting drawing is the plan's bitmap binding, which `surface.resolve_cell` takes from an explicit `cells:` row first, then from a side binding, and otherwise leaves as the base bitmap. Stubs are then inked or blanked on each live side. The anchors start at the plan's override x or the stance's declared row x. The adjustment tokens (grammar in `model.parse_adjustment`) then apply, `locked` and `bind` first and then the rest, each group in token order, so an extension, a contraction or a trim on either side redraws the bound bitmap and is not lost to it: `ext` and `con` add or remove connector ink and shift the anchors to match, `trim` removes ink and leaves the anchor where it was, `bind` swaps in another bitmap and re-places both anchors by convention (`entry.x = min_ink_x_at_entry_y`, `exit.x = max_ink_x_at_exit_y + 1`), and `locked` drops the entry anchor. Binds of two different bitmaps on one cell are refused. A row's `x_off_convention` flag exempts its own side of E-ANCHOR and no other. A `trim` adjustment exempts the side it trims, because its anchor stays where the pre-trim ink put it.
 
-`junction_gap` is the gap arithmetic of the E-UNREALIZED defect gate over two realized records. `verify_unjoined_safe` checks an `unjoined: safe` claim, `reaching_ink` counts the pixels that break one and `reach_apart` says how far they stand from the rest of the letter. `nearest_gap` measures a join whose junction gap cannot be read.
+`junction_gap` measures the join of two realized records at one height, and `ink_cells` gives a record's pixels.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from engine.pipeline.model import (
 
 MAX_GLYPH_NAME_BYTES = 63
 
-# A copy of the height table in glyph_data/script.yaml, so junction_gap and verify_unjoined_safe can take height names without a registry.
+# A copy of the height table in glyph_data/script.yaml, so `realize` and `junction_gap` can take height names without a registry.
 HEIGHT_Y = {"baseline": 0, "x-height": 5, "y6": 6, "top": 8}
 
 
@@ -312,63 +312,8 @@ def junction_gap(left: GlyphRecord, right: GlyphRecord, height: Height | int) ->
     return (left.exit[0] - 1 - left_span[1]) + (right_span[0] - right.entry[0])
 
 
-def verify_unjoined_safe(record: GlyphRecord, side: str, height: Height | int) -> bool:
-    """True when the declined side's row has no connector ink reaching toward the missing neighbor. That holds when the row is empty, or when its outermost ink pixel (rightmost for an exit, leftmost for an entry) has ink directly above or below it, which makes it part of a stroke."""
-    return reaching_ink(record, side, height) == 0
-
-
-def reaching_ink(record: GlyphRecord, side: str, height: Height | int) -> int:
-    """How many pixels of the declined side's row reach toward the missing neighbor: from the outermost ink pixel (rightmost for an exit, leftmost for an entry) inward, the ink pixels before the first that has ink directly above or below it, or before a blank. 0 for an empty row."""
-    y = _height_y(height)
-    ink = ink_cells(record)
-    row = [x for x, at in ink if at == y]
-    if not row:
-        return 0
-    x, inward = (max(row), -1) if side == "exit" else (min(row), 1)
-    reach = 0
-    while (x, y) in ink and (x, y - 1) not in ink and (x, y + 1) not in ink:
-        x += inward
-        reach += 1
-    return reach
-
-
-def reach_apart(record: GlyphRecord, side: str, height: Height | int) -> int:
-    """How far the declined side's reaching pixels (`reaching_ink`) stand from the rest of the letter: with every pixel they are joined to, side by side or corner to corner, they are one piece of the drawing, and this is the smallest number of blank columns and blank rows, added, between a pixel of that piece and one of the others. 0 when the drawing is all one piece, and when no pixel reaches out."""
-    if verify_unjoined_safe(record, side, height):
-        return 0
-    y = _height_y(height)
-    rest = set(ink_cells(record))
-    row = [x for x, at in rest if at == y]
-    piece = [(max(row) if side == "exit" else min(row), y)]
-    rest.remove(piece[0])
-    for x, y in piece:
-        for beside in [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]:
-            if beside in rest:
-                rest.remove(beside)
-                piece.append(beside)
-    return min(
-        (max(abs(x - u) - 1, 0) + max(abs(y - v) - 1, 0) for x, y in piece for u, v in rest),
-        default=0,
-    )
-
-
-def nearest_gap(left: GlyphRecord, right: GlyphRecord) -> int | None:
-    """The smallest number of blank pixels between the left record's last ink and the right record's first ink on any one row, anchors aligned: negative where the right's first ink is on or left of the left's last. With no row inked on both sides it is the blank columns between the two drawings' ink. None without a live exit on the left and a live entry on the right, or when a drawing has no ink."""
-    if left.exit is None or right.entry is None:
-        return None
-    left_ink = ink_cells(left)
-    right_ink = ink_cells(right, x_origin=left.exit[0] - right.entry[0])
-    if not left_ink or not right_ink:
-        return None
-    rows = {y for _x, y in left_ink} & {y for _x, y in right_ink}
-    gaps = [
-        min(x for x, y in right_ink if y == row) - max(x for x, y in left_ink if y == row) for row in rows
-    ]
-    return min(gaps or [min(x for x, _y in right_ink) - max(x for x, _y in left_ink)]) - 1
-
-
 def ink_cells(record: GlyphRecord, x_origin: int = 0) -> frozenset[tuple[int, int]]:
-    """All (x, y) ink pixels in glyph space, shifted right by x_origin. The E-CONTACT gate overlays two glyphs with it."""
+    """All (x, y) ink pixels in glyph space, shifted right by x_origin. `defects.check_kerned_breaks` overlays two glyphs with it."""
     cells: set[tuple[int, int]] = set()
     for row_index, row in enumerate(record.bitmap):
         y = record.y_offset + (len(record.bitmap) - 1 - row_index)

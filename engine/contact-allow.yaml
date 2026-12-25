@@ -220,7 +220,7 @@
 - signature: contact:qsLow.sole.ex-y5.locked:qsIt.sole.en-y5.ex-y0:y4
 - signature: contact:qsLow.sole.ex-y5.locked:qsIt.sole.en-y5.ex-y0.ex-ext-1:y4
 
-# Declined-exit terminals for ·Utter, ·I, ·No, ·Day, ·Day·Utter, ·May, and ·Ah (E-DANGLE, "declined side has reaching ink and no unjoined binding"). The old font draws each of these exit terminals whether or not the exit joins, glyph_data/quikscript.yaml has no exit-side unjoined shape for them, and their runes declare no exit `unjoined:`. The terminal pixel has no ink directly above or below it, so `geometry.verify_unjoined_safe` does not accept it. These entries record the terminal as part of the letter. There is one signature per stance, entry, lock, and extension variant because the gate checks each cell separately; all show the same terminal.
+# Declined-exit terminals for ·Utter, ·I, ·No, ·Day, ·Day·Utter, ·May, and ·Ah (E-DANGLE, "declined side has reaching ink and no unjoined binding"). The old font draws each of these exit terminals whether or not the exit joins, glyph_data/quikscript.yaml has no exit-side unjoined shape for them, and their runes declare no exit `unjoined:`. The terminal pixel has no ink directly above or below it, so it does not pass the `unjoined: safe` check. These entries record the terminal as part of the letter. There is one signature per stance, entry, lock, and extension variant because the gate checks each cell separately; all show the same terminal.
 - signature: dangle:qsUtter.mono:exit:x-height:reach2
   why: ·Utter's mono x-height terminal (top-right nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsUtter.mono.en-y0:exit:x-height:reach2
@@ -438,7 +438,7 @@
   why: The ZWNJ-locked copy of ·Ah's x-height terminal; identical drawing.
 
 - signature: dangle:qsRoe.sole:exit:baseline:reach3
-  why: ·Roe is one stroke whose two arms both end on the left. The rightmost ink on each arm's row is where the arm meets the bowl, three or four columns short of that row's exit anchor, and the bowl continues from it diagonally. That pixel has no ink directly above or below it, so `verify_unjoined_safe` reports it as reaching ink. The arms are part of the letter, and the old font has no unjoined form of ·Roe. Every `dangle:qsRoe.*` signature here is one of these two arms on a different cell.
+  why: ·Roe is one stroke whose two arms both end on the left. The rightmost ink on each arm's row is where the arm meets the bowl, three or four columns short of that row's exit anchor, and the bowl continues from it diagonally. That pixel has no ink directly above or below it, so the dangle gate reports it as reaching ink. The arms are part of the letter, and the old font has no unjoined form of ·Roe. Every `dangle:qsRoe.*` signature here is one of these two arms on a different cell.
 - signature: dangle:qsRoe.sole:exit:x-height:reach3
   why: The upper arm on the isolated drawing.
 - signature: dangle:qsRoe.sole.en-y0:exit:baseline:reach3
@@ -1380,7 +1380,7 @@
 - signature: contact:qsOoze.sole.ex-y0:qsUtter.mono.en-y0:y1
   why: ·Ooze·Utter joins at the baseline in the old font (baseline row E67E:E67A); ·Ooze's right leg abuts ·Utter's left downstroke at y1, the same off-junction contact as the blessed ·Ooze·It.
 
-# ·Bay's baseline closing bar is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsBay with the full below-baseline loop and its closing bar at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The bar's last pixel sits one column right of the stem with no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
+# ·Bay's baseline closing bar is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsBay with the full below-baseline loop and its closing bar at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The bar's last pixel sits one column right of the stem with no ink above or below it, so it fails the automatic `unjoined: safe` check. The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
 - signature: dangle:qsBay.sole:exit:baseline:reach1
   why: ·Bay's closing-bar terminal, drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsBay.sole.en-y5:exit:baseline:reach1
@@ -1388,7 +1388,7 @@
 - signature: dangle:qsBay.sole.locked:exit:baseline:reach1
   why: The ZWNJ-locked copy of ·Bay's closing-bar terminal; identical drawing.
 
-# ·Key's baseline foot is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsKey with the full angle and its foot at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The foot's last pixel has no ink above it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
+# ·Key's baseline foot is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsKey with the full angle and its foot at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The foot's last pixel has no ink above it, so it fails the automatic `unjoined: safe` check. The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
 - signature: dangle:qsKey.sole:exit:baseline:reach3
   why: ·Key's foot terminal, drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsKey.sole.en-y8:exit:baseline:reach3
@@ -1397,7 +1397,7 @@
   why: The ZWNJ-locked copy of ·Key's foot terminal; identical drawing.
 
 - signature: dangle:qsShe.sole:exit:baseline:reach3
-  why: ·She's curved foot is the old font's isolated drawing (baseline row E65C). Its rightmost baseline pixel continues diagonally into the upturned tip at y1, not vertically, so `geometry.verify_unjoined_safe` does not accept it; the declined exit keeps this ink as part of the letter.
+  why: ·She's curved foot is the old font's isolated drawing (baseline row E65C). Its rightmost baseline pixel continues diagonally into the upturned tip at y1, not vertically, so the dangle gate reports it; the declined exit keeps this ink as part of the letter.
 
 - signature: dangle:qsCheer.sole:exit:baseline:reach3
   why: ·Cheer's horizontal baseline foot is part of its isolated drawing in the old font, as in baseline row E65E. A declined exit keeps that foot intact.
@@ -1406,7 +1406,7 @@
 - signature: dangle:qsCheer.sole.locked:exit:baseline:reach3
   why: The ZWNJ-locked copy keeps ·Cheer's baseline foot from the old font, as in baseline row 200C:E65E.
 
-# ·Jay's baseline tick and the ·Jay·Utter ligature's crown are unconditional letterform ink with the same shape whether or not the exit joins. The old font draws bare qsJay and bare qsJay_qsUtter with the full tick and crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. Neither the tick's last pixel nor the crown's continues vertically, so both fail the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry, adjustment, and lock variant separately, so each has its own signature; all show the same terminal.
+# ·Jay's baseline tick and the ·Jay·Utter ligature's crown are unconditional letterform ink with the same shape whether or not the exit joins. The old font draws bare qsJay and bare qsJay_qsUtter with the full tick and crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. Neither the tick's last pixel nor the crown's continues vertically, so both fail the automatic `unjoined: safe` check. The gate checks each entry, adjustment, and lock variant separately, so each has its own signature; all show the same terminal.
 - signature: dangle:qsJay.sole:exit:baseline:reach2
   why: ·Jay's baseline tick terminal, drawn unconditionally in the old font (baseline row E65F); the declined exit keeps it.
 - signature: dangle:qsJay.sole.en-y5:exit:baseline:reach2
@@ -1445,7 +1445,7 @@
 - signature: contact:qsIt.sole.en-y0.ex-y0.en-ext-1:qsUtter.mono.en-y0.ex-y5:y1
 - signature: contact:qsIt.sole.en-y0.ex-y0.en-ext-1:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
-# ·Gay's crown bar is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsGay with the full crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). ·Gay's baseline foot passes that check because its terminal continues down into the loop. The gate checks each entry, exit, and lock variant separately, so each has its own signature; all show the same terminal.
+# ·Gay's crown bar is unconditional letterform ink, like ·Awe's tail above: it has the same shape whether or not the exit joins. The old font draws bare qsGay with the full crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check. ·Gay's baseline foot passes that check because its terminal continues down into the loop. The gate checks each entry, exit, and lock variant separately, so each has its own signature; all show the same terminal.
 - signature: dangle:qsGay.sole:exit:x-height:reach2
   why: ·Gay's crown terminal, drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsGay.sole.en-y0:exit:x-height:reach2
@@ -1490,7 +1490,7 @@
 - signature: contact:qsThey.sole.en-y5.ex-y0:qsDay_qsUtter.half.en-y0.ex-y5:y-1
 - signature: contact:qsThey.sole.en-y5.ex-y0:qsDay_qsUtter.half.en-y0.ex-y5.ex-ext-1:y-1
 
-# The ·They+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·J'ai+Utter crown above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
+# The ·They+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·J'ai+Utter crown above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower, and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check. The gate checks each entry and lock variant separately, so each has its own signature; all show the same terminal.
 - signature: dangle:qsThey_qsUtter.sole:exit:x-height:reach2
   why: The ·They·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsThey_qsUtter.sole.en-y5:exit:x-height:reach2
@@ -1706,7 +1706,7 @@
 - signature: contact:qsYe.loop.ex-y0.locked:qsUtter.mono.en-y0.ex-y5:y1
 - signature: contact:qsYe.loop.ex-y0.locked:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
-# The ·Way+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·J'ai+Utter and ·They+Utter crowns above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower (baseline rows E661:E67A and E661:E67A:E654), and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The ligature has no entry, so the ZWNJ lock mints no locked copy of it, and this one cell is the only one the gate checks.
+# The ·Way+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·J'ai+Utter and ·They+Utter crowns above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower (baseline rows E661:E67A and E661:E67A:E654), and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check. The ligature has no entry, so the ZWNJ lock mints no locked copy of it, and this one cell is the only one the gate checks.
 - signature: dangle:qsWay_qsUtter.sole:exit:x-height:reach2
   why: The ·Way·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 
@@ -1785,11 +1785,11 @@
 - signature: contact:qsHe.full.ex-y0.locked:qsUtter.mono.en-y0.ex-y5:y1
 - signature: contact:qsHe.full.ex-y0.locked:qsUtter.mono.en-y0.ex-y5.ex-ext-1:y1
 
-# The ·Why+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·Way+Utter crown above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower (baseline rows E663:E67A and E663:E67A:E654), and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check (`geometry.verify_unjoined_safe`). The ligature has no entry, so the ZWNJ lock mints no locked copy of it, and this one cell is the only one the gate checks.
+# The ·Why+Utter ligature's crown is ·Utter's nub, unconditional letterform ink like the ·Way+Utter crown above. The old font draws the bare ligature with the full crown at every word edge and before every non-joining follower (baseline rows E663:E67A and E663:E67A:E654), and quikscript.yaml has no unjoined form. The crown's terminal pixel has no ink above or below it, so it fails the automatic `unjoined: safe` check. The ligature has no entry, so the ZWNJ lock mints no locked copy of it, and this one cell is the only one the gate checks.
 - signature: dangle:qsWhy_qsUtter.sole:exit:x-height:reach2
   why: The ·Why·Utter ligature's crown terminal (·Utter's nub at y5), drawn unconditionally in the old font; the declined exit keeps it.
 
-# ·Llan's baseline tail is part of the letter whether or not the exit joins. The old font draws bare qsLlan with the full three-pixel tail at every word edge and before every non-joining follower (baseline rows E66A and E66A:E654), and quikscript.yaml has no unjoined form. The tail ends horizontally and its last pixel has no ink directly above or below it, so it does not pass the `unjoined: safe` check (`geometry.verify_unjoined_safe`). There is one signature per entry, extension, and lock variant; all show the same terminal.
+# ·Llan's baseline tail is part of the letter whether or not the exit joins. The old font draws bare qsLlan with the full three-pixel tail at every word edge and before every non-joining follower (baseline rows E66A and E66A:E654), and quikscript.yaml has no unjoined form. The tail ends horizontally and its last pixel has no ink directly above or below it, so it does not pass the `unjoined: safe` check. There is one signature per entry, extension, and lock variant; all show the same terminal.
 - signature: dangle:qsLlan.sole:exit:baseline:reach3
   why: ·Llan's baseline tail terminal, drawn unconditionally in the old font; the declined exit keeps it.
 - signature: dangle:qsLlan.sole.en-y5:exit:baseline:reach3
@@ -2376,7 +2376,7 @@
 - signature: contact:qsMay.grounded-loop.ex-y0.locked:qsExam.sole.en-y0:y5
 - signature: contact:qsMay.grounded-loop.ex-y0:qsExam.sole.en-y0:y5
 
-# ·Owe's declined x-height exit (E-DANGLE, "declined side has reaching ink and no unjoined binding"). The top of the closed ring and of the ring entered at the x-height ends at x=3 on y5, and the ring's right side continues diagonally to x=4 on y4, so the terminal has no ink directly below it and `geometry.verify_unjoined_safe` does not accept it. That pixel is the ring itself, not a connector: the old font draws `qsOwe` and `qsOwe.en-y5` with the same rows whether or not ·Owe's exit joins, and glyph_data/quikscript.yaml has no exit-side unjoined shape for ·Owe. There is one signature per entry and lock variant because the gate checks each cell separately; all show the same ring.
+# ·Owe's declined x-height exit (E-DANGLE, "declined side has reaching ink and no unjoined binding"). The top of the closed ring and of the ring entered at the x-height ends at x=3 on y5, and the ring's right side continues diagonally to x=4 on y4, so the terminal has no ink directly below it and does not pass the `unjoined: safe` check. That pixel is the ring itself, not a connector: the old font draws `qsOwe` and `qsOwe.en-y5` with the same rows whether or not ·Owe's exit joins, and glyph_data/quikscript.yaml has no exit-side unjoined shape for ·Owe. There is one signature per entry and lock variant because the gate checks each cell separately; all show the same ring.
 - signature: dangle:qsOwe.sole.en-y5:exit:x-height:reach1
   why: ·Owe entered at the x-height keeps the same ring top on a declined exit.
 - signature: dangle:qsOwe.sole.locked:exit:x-height:reach3

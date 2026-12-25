@@ -1,4 +1,4 @@
-"""Tests for the boundary between the build and the build binary's glyph chain (`engine/pipeline/glyph_chain_exec.py`, which `run_build.glyph_chain_alone` runs): the request the build writes, the answer it decodes into the records, texts and summary fields the build writes and compiles, the kern stage's resolution decoded as the review server's kern stage decodes `resolve-kern`'s (`kern.resolve`), and each way the chain refuses, raised as the build raises it: the kern stage's authoring errors (`kern.KernError`) and broken invariants (`kern.KernInternalError`), the binary's refusal of its input (`GlyphChainError`) and an answer outside the specification (`GlyphChainAnswerError`), with each defect gate's findings in the answer. What the binary mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The Python stages that run beside a build's are held to the binary's answer over the same builds: the minting and the kern resolution the review server's kern routes run (`engine/pipeline/minting.py`, `kern.resolve`), and the defect gates as the tests state them a second time (`defects.run_gates`), so none of them describes a font other than the one the build compiles.
+"""Tests for the boundary between the build and the build binary's glyph chain (`engine/pipeline/glyph_chain_exec.py`, which `run_build.glyph_chain_alone` runs): the request the build writes, the answer it decodes into the records, texts and summary fields the build writes and compiles, the kern stage's resolution decoded as the review server's kern stage decodes `resolve-kern`'s (`kern.resolve`), and each way the chain refuses, raised as the build raises it: the kern stage's authoring errors (`kern.KernError`) and broken invariants (`kern.KernInternalError`), the binary's refusal of its input (`GlyphChainError`) and an answer outside the specification (`GlyphChainAnswerError`), with each defect gate's findings in the answer. What the binary mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The Python stages that run beside a build's are held to the binary's answer over the same builds: the minting and the kern resolution the review server's kern routes run (`engine/pipeline/minting.py`, `kern.resolve`), and that server's check of the breaks a kern edit moves (`defects.check_kerned_breaks`), so none of them describes a font other than the one the build compiles.
 
 The builds are kernel builds of the pipeline's mini fixture and of `engine/test_kern_glyphs.py`'s marked alphabet. The mini fixture's ·May draws its x-height exit's ink in its base drawing, so its isolated cell exits live and the kern stage refuses its ss10 copy; the other cases build the fixture with that exit declined `safe`. A case that varies what the dump leaves out (kern records, cosmetic records, variation sequences, the allow-list) or what the gates alone read (drawings, anchors, bands) reads the build it varies.
 """
@@ -173,33 +173,21 @@ def _mints_as_python_does(spec: ResolvedSpec, build: Path, chain: glyph_chain_ex
     assert chain.summary["variation_sequences"] == list(variation.report)
 
 
-def _gates_as_python_does(
-    spec: ResolvedSpec,
-    build: Path,
-    chain: glyph_chain_exec.GlyphChain,
-    resolution: kern.KernResolution,
-    allow: Collection[str] = (),
+def _kerned_breaks_as_the_review_server_checks_them(
+    spec: ResolvedSpec, chain: glyph_chain_exec.GlyphChain, allow: Collection[str] = ()
 ) -> None:
-    """The answer's findings, in report order, are the ones the Python defect gates find over the same tables, records and kerned breaks (`defects.run_gates`)."""
-    report = defects.run_gates(
-        spec,
-        _tables(build),
-        chain.glyphs["cells"],
-        allow=frozenset(allow),
-        kern=resolution.member_values(),
-        extra_records=resolution.realized,
+    """The findings the answer has at kerned breaks are the ones the review server's check gives over the same records and kerned breaks (`defects.check_kerned_breaks`). The binary reports a break that a join row records before the others, so the two are compared sorted."""
+    resolution = fixtures.kern_resolution(spec, chain)
+    cells = chain.glyphs["cells"]
+    report = defects.check_kerned_breaks(
+        frozenset(allow),
+        {**resolution.realized, **cells},
+        resolution.member_values(),
+        defects.cosmetic_glyphs(spec, cells),
     )
-    assert (chain.errors, chain.flags, chain.blessed) == (
-        tuple(report.errors),
-        tuple(report.flags),
-        tuple(report.blessed),
-    )
-    assert (chain.unused_records, chain.waiting_on_absent_family) == (
-        tuple(report.unused_records),
-        tuple(report.waiting_on_absent_family),
-    )
-    assert chain.summary["unmatched_allows"] == report.unmatched_allows
-    assert chain.summary["notes"] == report.notes
+    for answered, checked in ((chain.errors, report.errors), (chain.blessed, report.blessed)):
+        kerned = [defect for defect in answered if re.search(r":kern[+-]\d+$", defect.signature)]
+        assert sorted(_lines(kerned)) == sorted(_lines(checked))
 
 
 def _codes(chain: glyph_chain_exec.GlyphChain, kind: str = "errors") -> set[str]:
@@ -219,8 +207,7 @@ def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findin
     assert chain.texts["kern_tsv"].startswith(kern.TSV_COMMENT)
     assert json.loads(chain.texts["glyph_facts"])["format"] == "ams-glyph-facts/1"
     _mints_as_python_does(spec, builds["kernable"], chain)
-    resolution = _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
-    _gates_as_python_does(spec, builds["kernable"], chain, resolution)
+    _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
     assert {"E-CONTACT", "E-DANGLE"} <= _codes(chain)
     assert chain.summary["defect_errors"] == _lines(chain.errors)
     assert chain.summary["defect_flags"] == _lines(chain.flags)
@@ -243,7 +230,6 @@ def test_an_allow_list_blesses_what_it_names(builds):
     assert chain.summary["notes"][1:] == [
         f"{len(allow - blessed)} of {len(allow)} allow-list signatures match no finding"
     ]
-    _gates_as_python_does(spec, builds["kernable"], chain, fixtures.kern_resolution(spec, chain), allow)
 
 
 def test_the_mini_fixture_s_live_isolated_exit_refuses_the_kern_stage(builds):
@@ -295,7 +281,11 @@ def test_cosmetic_sets_variation_sequences_and_kern_records_reach_the_answer(bui
     assert any(".ss06" not in signature for signature in overlaps)
     _mints_as_python_does(spec, builds["kernable"], chain)
     resolution = _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
-    _gates_as_python_does(spec, builds["kernable"], chain, resolution)
+    _kerned_breaks_as_the_review_server_checks_them(spec, chain)
+    allow = overlaps | {defect.signature for defect in chain.errors if ":touch:" in defect.signature}
+    _kerned_breaks_as_the_review_server_checks_them(
+        spec, _chain(spec, builds["kernable"], allow=allow), allow
+    )
     assert {pair.by for pair in resolution.pairs} >= {-2, -1, 1}
 
 
@@ -371,8 +361,6 @@ def test_each_defect_gate_s_findings_reach_the_summary_and_a_bless_moves_them(bu
     assert f"{first.code} {first.signature}: {first.message}" in chain.summary[field]
     blessed = _chain(spec, builds["kernable"], allow={first.signature})
     assert first in blessed.blessed and first not in getattr(blessed, kind)
-    for found, allow in ((chain, ()), (blessed, {first.signature})):
-        _gates_as_python_does(spec, builds["kernable"], found, fixtures.kern_resolution(spec, found), allow)
 
 
 REFUSALS = {

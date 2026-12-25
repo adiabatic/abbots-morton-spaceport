@@ -369,7 +369,7 @@ class ResolvedSpec:  # spec_load's output; the input to everything else
 
 @dataclass(frozen=True)
 class CellPlan:
-    """`surface.resolve_cell`'s output: the resolved bindings for one cell. It names a bitmap but holds no ink. `bitmap` is the named sibling the cell is drawn with (None means the stance's base drawing). Anchor x values already include overrides. `safety_checks` lists the (side, height) pairs whose `unjoined: safe` claim `defects.py` must verify. `convention_exempt` names the sides ("entry", "exit") whose declared row sets `x_off_convention`, so E-ANCHOR skips those sides only."""
+    """`surface.resolve_cell`'s output: the resolved bindings for one cell. It names a bitmap but holds no ink. `bitmap` is the named sibling the cell is drawn with (None means the stance's base drawing). Anchor x values already include overrides. `safety_checks` lists the (side, height) pairs whose `unjoined: safe` claim the build's defect gates check (`engine/build-blood/defects.blood`). `convention_exempt` names the sides ("entry", "exit") whose declared row sets `x_off_convention`, so E-ANCHOR skips those sides only."""
 
     cell: CellId
     bitmap: str | None = None

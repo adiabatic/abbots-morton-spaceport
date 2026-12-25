@@ -420,7 +420,7 @@ export function shiftedPositions(text, valueOfPair) {
   return positions;
 }
 
-// The closest ink across a junction, from each side's squares ({x, y}): the blank pixels between the left side's rightmost ink and the right side's leftmost ink on the row where they are closest, or, with no row inked on both sides, between their boxes, with `overlap` set when the two sides ink one pixel, the kern stage's own measure of a collision (`defects._check_contact`). A negative gap with no shared pixel means strokes that pass each other. Null when a side has no ink.
+// The closest ink across a junction, from each side's squares ({x, y}): the blank pixels between the left side's rightmost ink and the right side's leftmost ink on the row where they are closest, or, with no row inked on both sides, between their boxes, with `overlap` set when the two sides ink one pixel, the kern stage's own measure of a collision (`defects._check_break`). A negative gap with no shared pixel means strokes that pass each other. Null when a side has no ink.
 export function closestInk(left, right) {
   const rightmost = new Map();
   const leftmost = new Map();

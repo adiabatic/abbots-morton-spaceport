@@ -355,7 +355,7 @@ def test_wording_a_bless_or_reformatting_the_allow_list_moves_nothing(tmp_path):
 
 
 def test_contact_allow_digest_ignores_prose_and_falls_back_to_bytes(tmp_path):
-    """A signature change moves the digest and a `why` change does not. A malformed allow-list digests to its raw bytes, so two different broken drafts get different values; `defects.run_gates` rejects either one."""
+    """A signature change moves the digest and a `why` change does not. A malformed allow-list digests to its raw bytes, so two different broken drafts get different values; `defects.read_allow` rejects either one."""
     path = tmp_path / "contact-allow.yaml"
     path.write_text(ALLOW_LIST)
     parsed = fingerprint.contact_allow_digest(path)
