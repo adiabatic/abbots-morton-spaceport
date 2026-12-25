@@ -263,9 +263,8 @@ priv fn make_outdir(path: str) needs { std.sys.Fs } fails { RunError } {
     make_dirs(path) catch { std.sys.IoError { kind, .. } => fail failed("$path: ${io_text(kind)}") }
 }
 
-priv const TABLES_FLAGS: [str; 22] = [
-    "configs", "inputs", "threads", "no-default-memo-sharing", "no-verdict-sharing", "scratch-beside-default", "prospect-memo-buckets", "candidates-memo-buckets", "trace-memo-buckets",
-    "no-trace-memo-skip", "snapshot-cache-blocks", "no-snapshot-filter", "no-grouped-sweeps", "check-grouped-sweeps", "previous", "windows", "every-set", "candidacy-prospect",
+priv const TABLES_FLAGS: [str; 15] = [
+    "configs", "inputs", "threads", "prospect-memo-buckets", "candidates-memo-buckets", "trace-memo-buckets", "no-trace-memo-skip", "previous", "windows", "every-set", "candidacy-prospect",
     "follower-prefer-slots-off", "deep-classes-off", "timings", "cache-stats",
 ]
 
@@ -302,7 +301,7 @@ priv fn table_modes(flags: Flags) -> TableModes {
     modes
 }
 
-/// Runs `build-tables`. The flags for sharing memos between configurations are accepted and change nothing: this build enumerates each configuration by itself, and with `--cache-stats` it says that no window came from another's memo.
+/// Runs `build-tables`, which enumerates each configuration by itself.
 pub fn build_tables(flags: Flags) needs { std.sys.Host, std.tasks.Tasks } fails { RunError } {
     let spec = flags.positionals[0].clone()
     let clock = Timings.new(flags.has("timings"))

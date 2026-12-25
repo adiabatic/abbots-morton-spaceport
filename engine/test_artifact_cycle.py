@@ -36,7 +36,7 @@ from engine.tools.peak_rss import format_gb
 from engine.tools.cycle_timings import CycleTimings, PassWrites
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-# Width assertions use stated machine sizes, not the host running the suite. With DEFAULT_MEMO_BYTES at 1.1 GB, a parked fold product per settlement configuration at PARKED_FOLD_BYTES (0.3 GB), DELTA_SLOT_BYTES at 1.4 GB, FOLD_PREPARATION_BYTES at 1.2 GB and the table `every-set` at EVERY_SET_BYTES (2.3 GB), the whole wave is booked at 13.4 GB, above `default`'s own start at UNCAPPED_SCRATCH_PEAK_BYTES (4.0 GB) and the rendezvous at RENDEZVOUS_FOLD_BYTES (0.6 GB) a configuration, 6.3 GB and 5.9 GB with that table. 32 GB, which leaves 24.0 GB after `memory_budget`'s reserve, fits the whole wave; and 44 GB is `_plan`'s default machine, which the plan and width tests share. Changing a kernel term changes these expectations and can require a different size to keep the memory set aside for the pool visible in a width.
+# Width assertions use stated machine sizes, not the host running the suite. The whole table build is booked at `kernel_exec.TABLE_BUILD_PEAK_BYTES`, which 32 GB, 24.0 GB after `memory_budget`'s reserve, fits at the configuration count; 44 GB is `_plan`'s default machine, which the plan and width tests share. Changing a kernel term changes these expectations and can require a different size to keep the memory set aside for the pool visible in a width.
 MACHINE_44_GB = 44_000_000_000
 MACHINE_33_6_GB = 33_600_000_000
 MACHINE_32_GB = 32_000_000_000
@@ -310,8 +310,6 @@ def test_dry_run_plan_default():
         "engine.pipeline.run_build",
         "--kernel-threads",
         str(plan.kernel_threads),
-        "--scratch-beside-default",
-        str(plan.scratch_beside_default),
         "--replay-threads",
         str(plan.replay_threads),
     ]
@@ -2044,44 +2042,13 @@ def test_a_stated_pool_width_is_the_width_the_cycle_reserves_by(monkeypatch):
     assert ac._make_test_pool_bytes(skip_make_test=False, ncores=12) == 64 * ac._font_suite_worker_bytes()
 
 
-def test_the_kernel_runs_the_whole_wave_with_every_delta_from_scratch_on_both_fleet_machines(monkeypatch):
-    """The kernel terms (`kernel_exec.table_build_booking_bytes`) are chosen so that on both 48 GiB machines, at eighteen and at twelve cores, the cycle's width equals the configuration count, every delta and `default`'s fold preparation in a slot of its own, so the wave runs in one round, and every delta starts from scratch beside `default`. `AMS_KERNEL_THREADS` is cleared first, because an exported width would pass these assertions whatever the constants are."""
+def test_the_kernel_runs_every_configuration_at_once_on_both_fleet_machines(monkeypatch):
+    """The kernel terms (`kernel_exec.table_build_booking_bytes`) are chosen so that on both 48 GiB machines, at eighteen and at twelve cores, the cycle's width equals the configuration count, so the build runs every configuration at once. `AMS_KERNEL_THREADS` is cleared first, because an exported width would pass these assertions whatever the constants are."""
     from engine.pipeline.conform import SETTLEMENT_CONFIGS
 
     monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
     for ncores in (18, 12):
-        width = ac.kernel_threads_budget(ncores=ncores, total_bytes=MACHINE_48_GIB)
-        assert width == len(SETTLEMENT_CONFIGS)
-        assert (
-            ac.scratch_beside_default_budget(width, total_bytes=MACHINE_48_GIB) == len(SETTLEMENT_CONFIGS) - 1
-        )
-
-
-def test_the_deltas_from_scratch_fit_what_the_width_leaves_over(monkeypatch):
-    """`scratch_beside_default_budget` decides how many deltas start from scratch beside `default` at the width the table build takes. The terms as they stand book a slot from scratch at a delta's slot, so wherever the whole wave fits every delta fits from scratch too; the test raises `SCRATCH_PEAK_BYTES` by 1 GB so a slot from scratch books more than a delta's. On an invented machine just large enough for the whole wave and no delta from scratch, the width is the whole wave and no delta starts from scratch, and on one just large enough for every delta from scratch, every one does; the plan passes the count the budget gives."""
-    from engine.pipeline import kernel_exec
-    from engine.pipeline.conform import SETTLEMENT_CONFIGS
-    from engine.pipeline.kernel_exec import table_build_booking_bytes
-    from engine.tools import memory_budget
-
-    monkeypatch.setattr(kernel_exec, "SCRATCH_PEAK_BYTES", kernel_exec.SCRATCH_PEAK_BYTES + 1_000_000_000)
-    count = len(SETTLEMENT_CONFIGS)
-
-    def machine_for(booking: int) -> int:
-        return next(
-            total
-            for total in range(booking, 2 * booking, 10_000_000)
-            if total - memory_budget.os_reserve_bytes(total_bytes=total) >= booking
-        )
-
-    wave = machine_for(table_build_booking_bytes(count, configs=count))
-    every = machine_for(table_build_booking_bytes(count, configs=count, scratch_beside_default=count - 1))
-    assert ac.scratch_beside_default_budget(count, total_bytes=wave) < count - 1
-    assert ac.scratch_beside_default_budget(count, total_bytes=every) == count - 1
-    plan = _plan(ncores=8, total_bytes=every)
-    assert plan.kernel_threads == count
-    argv = plan.argv("build")
-    assert int(argv[argv.index("--scratch-beside-default") + 1]) == plan.scratch_beside_default == count - 1
+        assert ac.kernel_threads_budget(ncores=ncores, total_bytes=MACHINE_48_GIB) == len(SETTLEMENT_CONFIGS)
 
 
 def test_replay_threads_budget_divides_the_machine_and_caps_at_the_configurations_and_the_cores():
@@ -2462,7 +2429,6 @@ def test_cycle_summary_payload_plan_block_and_argv():
     assert payload["plan"] == {
         "conform_max_length": ac.CONFORM_MAX_LENGTH_DEFAULT,
         "kernel_threads": plan.kernel_threads,
-        "scratch_beside_default": plan.scratch_beside_default,
         "replay_threads": plan.replay_threads,
         "make_test_workers": plan.make_test_workers,
         "contracts_workers": plan.contracts_workers,
@@ -2516,7 +2482,6 @@ def test_cycle_summary_payload_names_the_gates_only_rerun_and_passes_no_kernel_w
     assert payload["plan"]["rerun_gates_only"] is True
     assert payload["plan"]["skip_run_build"] is False
     assert payload["plan"]["kernel_threads"] is None
-    assert payload["plan"]["scratch_beside_default"] is None
     assert payload["plan"]["replay_threads"] is None
 
 
@@ -4653,10 +4618,10 @@ def test_main_forces_the_engine_suite_under_fresh(tmp_path, monkeypatch, capsys)
 
 
 def _full_build_step(out: str):
-    """Return the match for the rendered build step of a plan that builds, so the negative cases can show a build was planned instead of the gates-only argv. The count of deltas started beside `default` and then `--replay-threads` always follow `--kernel-threads`, and `--fresh-tables` appears only under `--fresh`."""
+    """Return the match for the rendered build step of a plan that builds, so the negative cases can show a build was planned instead of the gates-only argv. `--replay-threads` always follows `--kernel-threads`, and `--fresh-tables` appears only under `--fresh`."""
     return re.search(
         r"^ +\$ uv run python -m engine\.pipeline\.run_build"
-        r" --kernel-threads \d+ --scratch-beside-default \d+"
+        r" --kernel-threads \d+"
         r" --replay-threads \d+( --fresh-tables)?$",
         _step_lines(out, "build"),
         re.MULTILINE,

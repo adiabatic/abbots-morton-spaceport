@@ -6,10 +6,6 @@ ignores:
   - ".uv-cache/**"
   - "tmp/**"
   - "var/**"
-  - "engine/kernel-rs/target/**"
-  - "engine/sweep-rs/target/**"
-  - "engine/build-rs/target/**"
-  - "engine/spec-rs/target/**"
 
 config:
   line-length: false

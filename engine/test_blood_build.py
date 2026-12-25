@@ -979,18 +979,3 @@ def test_the_leaves_import_only_the_standard_library_and_leaves():
             elif isinstance(node, ast.ImportFrom):
                 top = (node.module or "").split(".")[0]
                 assert top in sys.stdlib_module_names or {alias.name for alias in node.names} <= leaves
-
-
-def test_the_job_costs_name_the_kernels_extra():
-    """The kernel-build row's width clause names `BLOOD_EXTRA_BYTES`, which every booking of a table build holds."""
-    rows = calibrate_budgets.build_rows(
-        [],
-        {},
-        constants=calibrate_budgets.read_constants(REPO_ROOT),
-        host="h",
-        recent=20,
-        tolerance=0.0,
-        constant_commit_times={},
-    )
-    lines = calibrate_budgets.render_rows(rows, host="h", total_bytes=48 * 1024**3, cores=12, root=REPO_ROOT)
-    assert calibrate_budgets.KERNEL_BLOOD_NAME in "\n".join(lines)

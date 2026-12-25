@@ -145,7 +145,7 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         raise pytest.UsageError(refusal)
 
 
-# What one font-suite worker holds at its peak. Nothing here divides by it, because the cores limit this pool before memory does (see the hook below). The artifact cycle reads it to estimate `make test`'s pool as a co-resident term when another step shares the machine. Its measurement set is the peak-RSS summary line below, which measured these workers at 0.08–0.10 GB each across runs. Each worker also waits on an `ams-sweep` child of about 0.01 GB while it checks pins or shapes texts (`pins_exec`), which the line, a worker's own peak, leaves out. The constant is the highest worker reading plus the child's, rounded up to the tenth of a gigabyte, for the reason kernel_exec.DELTA_SLOT_BYTES errs high: a per-unit cost that errs low can put the machine into swap, while one that errs high only narrows a pool.
+# What one font-suite worker holds at its peak. Nothing here divides by it, because the cores limit this pool before memory does (see the hook below). The artifact cycle reads it to estimate `make test`'s pool as a co-resident term when another step shares the machine. Its measurement set is the peak-RSS summary line below, which measured these workers at 0.08–0.10 GB each across runs. Each worker also waits on an `ams-sweep` child of about 0.01 GB while it checks pins or shapes texts (`pins_exec`), which the line, a worker's own peak, leaves out. The constant is the highest worker reading plus the child's, rounded up to the tenth of a gigabyte, because a per-unit cost that errs low can put the machine into swap, while one that errs high only narrows a pool.
 FONT_SUITE_WORKER_BYTES = 200_000_000
 
 

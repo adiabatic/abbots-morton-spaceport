@@ -12,7 +12,7 @@ pub const UNSTAMPED: str = "unstamped"
 /// The field a request may leave out: whether the table for every combination of the stylistic sets is built, checked or walked beside the configurations'.
 pub const EVERY_SET_FIELD: str = "every_set"
 
-priv const BUILD_FIELDS: [str; 15] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "configs", "settlement_configs", "inputs", "threads", "scratch_beside_default", "modes", "seconds", "record", "reuse"]
+priv const BUILD_FIELDS: [str; 14] = ["format", "kernel", "relink_lock", "spec", "directory", "claims", "configs", "settlement_configs", "inputs", "threads", "modes", "seconds", "record", "reuse"]
 priv const RECORD_FIELDS: [str; 4] = ["structure", "code", "width", "runes"]
 /// The lines of the table-reuse key.
 priv const KEY_LINES: [str; 7] = ["format", "spec", "binary", "structure", "driver", "configs", "modes"]
@@ -80,7 +80,6 @@ pub struct TableRequest {
     pub tables: Vec<str>,
     pub inputs: Option<str>,
     pub threads: u64,
-    pub scratch_beside_default: u64,
     pub modes: Vec<str>,
     pub limits: RunLimits,
     pub record: Option<BuildRecord>,
@@ -352,9 +351,8 @@ pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
     let kernel = asked_kernel(doc, ams_sweep.field_of(doc, top, "kernel"))?
     let paths: Vec<str> = []
     for name in ["relink_lock", "spec", "directory", "claims"] { paths.push(asked_path(doc, ams_sweep.field_of(doc, top, name), name)?) }
-    let scratch = asked_count(doc, ams_sweep.field_of(doc, top, "scratch_beside_default"), "scratch_beside_default", 0, MOST_THREADS)?
     TableRequest {
-        kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), configs, settlement_configs, tables, inputs, threads, scratch_beside_default: scratch, modes, limits, record, reuse,
+        kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), configs, settlement_configs, tables, inputs, threads, modes, limits, record, reuse,
     }
 }
 

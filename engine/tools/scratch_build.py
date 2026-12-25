@@ -3,7 +3,7 @@
 Usage:
     uv run python engine/tools/scratch_build.py <runes_dir> <out_dir> [--configs a,b]
 
-`--configs` narrows the table build to that list, in the order given (`request_configs`). Its names are the settlement configurations `configs_from` accepts, checked before the spec is resolved and dumped. Without it, the build covers the settlement set. A run whose search reads only `default`'s rows can pass `--configs default` and pay for one configuration's enumeration. A narrowed build writes the same window enumerations and join tables as the whole set, but its settlement tables can differ, because the whole set's fold takes in the windows each configuration keeps live that another's rules would answer wrongly in the shipped order (`engine/kernel-blood/crossconfig.blood`), and a narrowed build has fewer configurations to take them from. The Blood kernel enumerates every configuration from scratch, so a narrowed build saves the enumerations of the ones it leaves out, whether or not it includes `default`.
+`--configs` narrows the table build to that list, in the order given (`request_configs`). Its names are the settlement configurations `configs_from` accepts, checked before the spec is resolved and dumped. Without it, the build covers the settlement set. A run whose search reads only `default`'s rows can pass `--configs default` and pay for one configuration's enumeration. A narrowed build writes the same window enumerations and join tables as the whole set, but its settlement tables can differ, because the whole set's fold takes in the windows each configuration keeps live that another's rules would answer wrongly in the shipped order (`engine/kernel-blood/crossconfig.blood`), and a narrowed build has fewer configurations to take them from. The kernel enumerates every configuration by itself, so a narrowed build saves the enumerations of the ones it leaves out, whether or not it includes `default`.
 
 The out dir may not resolve under engine/out/build (`scratch_out_dir`), whether or not the run is narrowed. A narrowed build there would rewrite the settlement and join files of the configurations it names and leave the others as the last whole build wrote them, because a table build deletes no file of a configuration it was not asked for. The directory's readers (the snapshot take and the review corpus's table diff read it as one build) cannot tell that mixed set from a whole one. A whole-set build there would rewrite every table and `Senior-Regular.otf` from the candidate's runes under a stamp no fingerprint gives. The artifact cycle's run_build skip key hashes the repo's inputs and only checks that those files exist, so the next pass would build the review corpus over the candidate's font.
 
@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument(
         "--configs",
         default="",
-        help=f"comma-separated settlement configurations to build, from {', '.join(conform.SETTLEMENT_CONFIGS)}; the default builds the settlement set; a set that does not name default enumerates from scratch and saves far less than `default` alone",
+        help=f"comma-separated settlement configurations to build, from {', '.join(conform.SETTLEMENT_CONFIGS)}; the default builds the settlement set",
     )
     args = ap.parse_args(argv)
     build_configs = request_configs(args.configs)

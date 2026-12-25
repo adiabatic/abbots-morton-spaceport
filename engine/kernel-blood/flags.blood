@@ -35,8 +35,8 @@ priv fn kind_of_flag(name: str) -> FlagKind {
     match name {
         "features" | "configs" | "config" | "inputs" | "families" | "table" | "order" | "context" | "settle-answers" => .Text,
         "segments" => .Any,
-        "snapshot-cache-blocks" | "order-rules" | "base-rows" => .Count,
-        "threads" | "max-length" | "memo-windows" | "scratch-beside-default" | "prospect-memo-buckets" | "candidates-memo-buckets" | "trace-memo-buckets" => .Positive,
+        "order-rules" | "base-rows" => .Count,
+        "threads" | "max-length" | "memo-windows" | "prospect-memo-buckets" | "candidates-memo-buckets" | "trace-memo-buckets" => .Positive,
         "previous" => .Named,
         "windows" | "certificates" => .NamedPath,
         "settlement-sha256" => .Hash,
@@ -149,7 +149,6 @@ pub fn scan_flags(rest: [str], allowed: [str], stdin: bool) -> Option<Flags> {
         if !fits { return .None }
         flags.given.push((name.clone(), text.clone()))
     }
-    if flags.has("no-grouped-sweeps") && flags.has("check-grouped-sweeps") { return .None }
     .Some(flags)
 }
 

@@ -264,12 +264,11 @@ def test_main_runs_the_build_then_the_gates_that_stay_its_own(monkeypatch, tmp_p
         ([], {}),
         (["--kernel-threads", "1"], {"kernel": 1}),
         (["--replay-threads", "1"], {"replay": 1}),
-        (["--kernel-threads", "2", "--scratch-beside-default", "0"], {"kernel": 2, "beside": 0}),
         (["--fresh-tables"], {"force": True}),
     ],
 )
 def test_each_flag_reaches_its_own_field_of_the_request(monkeypatch, tmp_path, argv, stated):
-    """`--kernel-threads`, `--replay-threads`, `--scratch-beside-default` and `--fresh-tables` each state one field of the request the run is started with, and one left out leaves its field to this machine. If one arrived as another, every later test would still pass while the cycle sized the wrong stage."""
+    """`--kernel-threads`, `--replay-threads` and `--fresh-tables` each state one field of the request the run is started with, and one left out leaves its field to this machine. If one arrived as another, every later test would still pass while the cycle sized the wrong stage."""
     request_of = run_build.run_request
     asked = []
 
@@ -285,16 +284,14 @@ def test_each_flag_reaches_its_own_field_of_the_request(monkeypatch, tmp_path, a
         monkeypatch.setattr(module, "usable_cores", lambda: 40)
     monkeypatch.setattr(kernel_exec, "kernel_threads_default", lambda **_terms: 3)
     monkeypatch.setattr(kernel_exec, "replay_threads_default", lambda **_terms: 4)
-    monkeypatch.setattr(kernel_exec, "deltas_from_scratch", lambda *_width, **_terms: 1)
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
     monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     run_build_gates.main(argv)
     (request,) = asked
-    derived = {"kernel": 3, "replay": 4, "beside": 1, "force": False}
+    derived = {"kernel": 3, "replay": 4, "force": False}
     assert {
         "kernel": request["tables"]["threads"],
         "replay": request["gates"]["threads"]["replay"],
-        "beside": request["tables"]["scratch_beside_default"],
         "force": request["tables"]["reuse"]["force"],
     } == {**derived, **stated}
 

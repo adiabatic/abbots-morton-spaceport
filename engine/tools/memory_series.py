@@ -1,16 +1,16 @@
 """The memory series: measure what the table build holds in memory, takes in CPU time and writes to disk on the whole alphabet, the spec `spec_load.load_default_spec` loads, once a run.
 
-The step is one `build-tables` over the configurations named (every settlement configuration unless `--configs` narrows them) on the whole alphabet, at the flags a bare run_build derives on this machine (`bare_flags`, as `table_build_exec.request_document` derives them with nothing beside the build: the width and how many deltas start from scratch beside `default`), unless `--kernel-threads` or `--scratch-beside-default` states one.
+The step is one `build-tables` over the configurations named (every settlement configuration unless `--configs` narrows them) on the whole alphabet, at the width a bare run_build derives on this machine (`table_build_exec.table_build_threads`), unless `--kernel-threads` states one, which is capped at the configuration count and the cores as run_build caps it.
 
 The step's build writes no file. Each configuration's windows payload goes through a pipe the kernel inherits, named to it as `--windows=<config>=/dev/fd/<number>`, and is counted as it arrives (`scan`, through `kernel_exec.stream_payloads`, in `run_piped`), so it stands at no path; the bytes counted must be the bytes the kernel answers it wrote (`counts`). The settlement and joins paths are symbolic links to the null device, which the kernel writes through, since it puts a new file only in the place of a regular one (`write_table` in `engine/kernel-blood/table_files.blood`). The kernel's stdout and stderr come back through pipes. The `--inputs` stamp is `STAMP_PREFIX` and the rune count, so the same alphabet hashes the same from run to run.
 
-A line holds, beside `step` (`tables`), the alphabet's size (`runes`, and of them `letters` and `ligs`), `configs`, the two flags and `modes`, the settlement modes `kernel_exec.mode_flags` passes:
+A line holds, beside `step` (`tables`), the alphabet's size (`runes`, and of them `letters` and `ligs`), `configs`, the width (`threads`) and `modes`, the settlement modes `kernel_exec.mode_flags` passes:
 
 - `programs`: `blood` and the version of the compiler that built the kernel. A line without it was measured over another kernel, so read two lines against each other only when both hold it.
 - `wall_s` and `cpu_s`: the child's wall time and its own user and system time, from the rusage `os.wait4` reaps it with.
 - `peak_resident` and `peak_footprint`: the child's resident peak from that rusage and its lifetime peak footprint, read between its exit and its reap as `peak_rss.reap_peaks_bytes` reads it. This module reaps the child itself, because that function discards the rusage the CPU figure comes from.
 - `start`, `peak` and `end`: a sampler thread reads the child's resident set and footprint (`peak_rss.resident_bytes`, `peak_rss.footprint_bytes`) and the machine (`read_machine`: swap in use, `peak_rss.swap_used_bytes`; the compressor's occupancy, `peak_rss.parse_compressor_bytes`, and the swapout count, `peak_rss.parse_swapouts`, both over `vm_stat`; and the internal SSD's write counter, as the write meter reads it) every `--interval` seconds. `start` is the machine just before the spawn, `peak` the sample whose footprint was highest, and `end` the machine once the child is reaped beside the last sample's child figures, whose footprint reads None when that sample caught the child exiting (`peak_rss.footprint_bytes`). `compressor_max` and `swap_used_max` are the highest of every reading, and `samples` how many the sampler took.
-- `rendezvous`: the moment every configuration had parked its fold product, which the kernel names in wall-clock time on its `[c] <config> rendezvous unix_ms=` line (`tell_rendezvous` in `engine/kernel-blood/table_build.blood`): `at_s`, that moment in seconds since the spawn, and the highest `resident` and `footprint` among the samples from it on, which is what the build holds through the cross-configuration exchange and the finishes (`kernel_exec.RENDEZVOUS_FOLD_BYTES`). It is None for a child that prints no such line.
+- `rendezvous`: the moment every configuration had parked its fold product, which the kernel names in wall-clock time on its `[c] <config> rendezvous unix_ms=` line (`tell_rendezvous` in `engine/kernel-blood/table_build.blood`): `at_s`, that moment in seconds since the spawn, and the highest `resident` and `footprint` among the samples from it on, which is what the build holds through the cross-configuration exchange and the finishes. It is None for a child that prints no such line.
 - `windows`: each configuration's `[windows, rules, cells]`, counted from its payload as `counts` counts them. `digests`: each configuration's table digest from the child's stdout.
 - `phases`: the child's `[t]` lines, label to seconds. `tables`: the `[c]` lines that give a collection's length and capacity, as `[len, cap, load]` by configuration and collection, the load being length over capacity. `resident`: the `[c]` lines that give a resident size, in bytes. `stats`: every other `[c]` line's fields (`cache_lines` says how a line is keyed).
 - `written`: the write meter's fields (`engine/tools/write_meter.py`). The meter is read with the device `--idle-seconds` before the step and again just before the child's spawn, which gives the device's idle rate (`idle_rate`); then once the child is reaped and every payload's pipe drained (`end`), and again `--after-seconds` after that (`after`), since a write the kernel defers and the swap the pressure leaves reach the device late. Each of the two blocks reads from the reading just before the spawn: `basis`, `written` (the coalition's logical writes, `WriteDelta.bytes`), `diskio`, `device`, `device_net` (the device's delta less the idle rate over the same seconds), `swap` (the VM volume's writes), `swapouts` (the `vm_stat` swapout delta from `start`), `seconds`, and the meter's `warning` when it has one. `vm.swapusage` lags and does not fall back once the pressure ends, so the swapout delta is the swap reading a step owns. The window from that reading to `end` holds the build and the machine reading before its spawn, and nothing on the disk for the payloads, whose pipes have no path; it holds neither the step directory's making, with its links, nor its removal. Before the step's idle reading the run flushes its own setup's writes (the kernel's build, the binary's copy, the spec dump, the index refresh `git describe` makes and the record's rewrite) with `os.sync` and waits `SETTLE_S` for them to reach the device, so the idle rate holds none of them. A basis other than `own` or a warning also prints a `[warn]` line.
@@ -22,7 +22,7 @@ The series works in its own tree, `TREE_PATH` under this checkout's `var/perf/`,
 
 The line prints to stdout once measured and goes to `--out`, `OUT_PATH` by default, under `var/keep/`, which git does not track and which holds what outlives a run; the run makes the record's directory when it is missing. The record holds the last run's line: a run empties it before it measures and writes its line once measured (`Record`). The readings a constant's comment argues from are kept under `var/keep/` too, in the files the comment cites.
 
-Run as: make memory-series ARGS='[--configs a,b] [--kernel-threads N] [--scratch-beside-default N] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]'.
+Run as: make memory-series ARGS='[--configs a,b] [--kernel-threads N] [--idle-seconds S] [--after-seconds S] [--interval S] [--out FILE]'.
 """
 
 from __future__ import annotations
@@ -62,19 +62,9 @@ INTERVAL_S = 0.5
 STAMP_PREFIX = "memory-series-r"
 VM_STAT = "/usr/bin/vm_stat"
 READ_CHUNK_BYTES = 1 << 20
-# A `[c]` line's fields that say which instance of a collection it reports, such as `shared_memo_hits id=0`, rather than a figure.
-CACHE_QUALIFIERS = ("id",)
 _CACHE_LINE = re.compile(r"^\[c\] (\S+) (.+)$", re.MULTILINE)
 
 TABLES = "tables"
-
-
-@dataclass(frozen=True)
-class Flags:
-    """The table build's width and how many deltas it starts from scratch beside `default`."""
-
-    threads: int
-    scratch_beside_default: int
 
 
 @dataclass(frozen=True)
@@ -114,39 +104,22 @@ class ChildRun:
     spawned_at: float = 0.0
 
 
-def bare_flags(
-    configs: Sequence[str],
-    *,
-    threads: int | None = None,
-    scratch: int | None = None,
-) -> Flags:
-    """The flags a bare run_build builds `configs` at on this machine, derived as `table_build_exec.request_document` derives them with nothing beside the build, each replaced by the one stated. A stated width is capped at the configuration count and the cores, as run_build caps it."""
-    from_scratch = "default" not in configs
-    width = table_build_exec.table_build_threads(threads, len(configs), from_scratch=from_scratch)
-    if scratch is None:
-        scratch = kernel_exec.deltas_from_scratch(width, configs=len(configs), from_scratch=from_scratch)
-    return Flags(width, scratch)
-
-
 def step_arguments(
-    binary: Path, spec_path: Path, out_dir: Path, configs: Sequence[str], stamp: str, flags: Flags
+    binary: Path, spec_path: Path, out_dir: Path, configs: Sequence[str], stamp: str, threads: int
 ) -> list[str]:
     """The `build-tables` command line of one step, with its cache stats and timings on and its windows stamped `stamp`."""
-    arguments = [
+    return [
         str(binary),
         "build-tables",
         str(spec_path),
         str(out_dir),
         f"--configs={','.join(configs)}",
         f"--inputs={stamp}",
-        f"--threads={flags.threads}",
+        f"--threads={threads}",
         *kernel_exec.mode_flags(),
         "--cache-stats",
         "--timings",
     ]
-    if flags.scratch_beside_default:
-        arguments.append(f"--scratch-beside-default={flags.scratch_beside_default}")
-    return arguments
 
 
 def route(out_dir: Path, configs: Sequence[str]) -> None:
@@ -369,13 +342,12 @@ def run_piped[T](
 
 
 def cache_lines(stderr: str) -> dict[str, dict[str, dict[str, object]]]:
-    """Return the child's `[c]` lines by kind, each keyed by configuration and then by name: `tables` holds `[len, cap, load]` for a line whose fields are `len` and `cap`, the load being length over capacity (None at a capacity of 0), `resident` holds bytes for a line whose one field is `kb`, and `stats` holds every other line's fields. A line's name is its words that are not fields, followed by its `CACHE_QUALIFIERS` fields, so `shared_memo_hits id=0 count=130` is `stats`' `shared_memo_hits id=0` with `{"count": 130}`. A field that is not an integer stays a string."""
+    """Return the child's `[c]` lines by kind, each keyed by configuration and then by name: `tables` holds `[len, cap, load]` for a line whose fields are `len` and `cap`, the load being length over capacity (None at a capacity of 0), `resident` holds bytes for a line whose one field is `kb`, and `stats` holds every other line's fields. A line's name is its words that are not fields. A field that is not an integer stays a string."""
     kinds: dict[str, dict[str, dict[str, object]]] = {"tables": {}, "resident": {}, "stats": {}}
     for config, rest in _CACHE_LINE.findall(stderr):
         words = rest.split()
         fields = dict(word.split("=", 1) for word in words if "=" in word)
-        qualifiers = [f"{key}={fields.pop(key)}" for key in CACHE_QUALIFIERS if key in fields]
-        name = " ".join([*(word for word in words if "=" not in word), *qualifiers])
+        name = " ".join(word for word in words if "=" not in word)
         values: dict[str, object] = {
             key: int(value) if value.isdecimal() else value for key, value in fields.items()
         }
@@ -476,7 +448,7 @@ def measure_step(
     spec_path: Path,
     step_dir: Path,
     configs: Sequence[str],
-    flags: Flags,
+    threads: int,
     stamp: str,
     *,
     idle_s: float = IDLE_S,
@@ -488,7 +460,7 @@ def measure_step(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Run one step in `step_dir`, which must not exist and is removed once the meter has read the step's end, so the window from the meter's reading just before the child's spawn to its reading at the end holds the machine reading before the spawn and the build, whose payloads go through pipes with no path (`run_piped`), and neither the directory's making, with its links (`route`), nor its removal, and return its measured fields, everything a line holds but the alphabet, the flags and the provenance (the module docstring lists them). A payload whose bytes received differ from the bytes the kernel answers it wrote stops the run (`counts`). `meter`, `machine` and `sleep` are the write meter, the machine reading and the wait, which a test replaces."""
-    arguments = step_arguments(binary, spec_path, step_dir, configs, stamp, flags)
+    arguments = step_arguments(binary, spec_path, step_dir, configs, stamp, threads)
     try:
         route(step_dir, configs)
         idle = None
@@ -616,11 +588,6 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
         help="the table build's width; by default the one a bare run_build derives",
     )
     parser.add_argument(
-        "--scratch-beside-default",
-        type=int,
-        help="at most how many deltas start from scratch beside default; by default as a bare run_build decides",
-    )
-    parser.add_argument(
         "--idle-seconds",
         type=float,
         default=IDLE_S,
@@ -647,8 +614,6 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.kernel_threads is not None and args.kernel_threads < 1:
         parser.error("--kernel-threads must be at least 1")
-    if args.scratch_beside_default is not None and args.scratch_beside_default < 0:
-        parser.error("--scratch-beside-default must be zero or more")
     if args.idle_seconds < 0 or args.after_seconds < 0:
         parser.error("--idle-seconds and --after-seconds must be zero or more")
     if args.interval <= 0:
@@ -697,11 +662,7 @@ def run_series(args: argparse.Namespace) -> int:
         binary = prepare_tree(tree, kernel_exec.BINARY)
         spec_path = tree / SPEC_DUMP
         kernel_io.write_spec(spec, spec_path)
-        flags = bare_flags(
-            configs,
-            threads=args.kernel_threads,
-            scratch=args.scratch_beside_default,
-        )
+        threads = table_build_exec.table_build_threads(args.kernel_threads, len(configs))
         env = {**os.environ, **kernel_exec.KERNEL_ALLOCATOR_ENVIRONMENT} if sys.platform == "darwin" else None
         head = _head()
         built_with = {
@@ -718,7 +679,7 @@ def run_series(args: argparse.Namespace) -> int:
             spec_path,
             tree / TABLES,
             configs,
-            flags,
+            threads,
             f"{STAMP_PREFIX}{size['runes']}",
             idle_s=args.idle_seconds,
             after_s=args.after_seconds,
@@ -731,7 +692,7 @@ def run_series(args: argparse.Namespace) -> int:
             **built_with,
             **size,
             "configs": list(configs),
-            **asdict(flags),
+            "threads": threads,
             "modes": " ".join(kernel_exec.mode_flags()) or "default modes",
             **measured,
             "alphabet": sorted(spec.runes),

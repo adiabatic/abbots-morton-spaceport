@@ -149,7 +149,7 @@ test "the command tells what each build did, over a base, a head, a segment and 
         stand.write("counts", "")?
         let counts = "export AMS_OUTPUT_COUNTS=\"$$1/counts\""
         let plain = asked_with(asked_with(stand.request_text("stamp-1", false)?, "\"modes\":[]", "\"modes\":[\"--candidacy-prospect\"]"), "\"modes\":\"\"", "\"modes\":\"--candidacy-prospect\"")
-        let first = stand.runs(asked_with(plain, "\"scratch_beside_default\":0", "\"scratch_beside_default\":1"), "--timings", counts)?
+        let first = stand.runs(plain, "--timings", counts)?
         assert first.status == 0
         let base = "${"5".repeat(64)} code=c0de width=2 runes=7"
         let packed: Vec<str> = []
@@ -163,7 +163,7 @@ test "the command tells what each build did, over a base, a head, a segment and 
         assert first.said.contains("\"lines\":[\"[t] stand_in 0.0s\",\"[t] kernel_build_tables ") && !first.said.contains("\"resident\":null") && !first.said.contains("\"resident\":0,") && first.said.contains("\"driver\":{\"resident\":")
         assert stand.text("spec.seen") == stand.text("spec.json")
         let arguments = stand.text("arguments").lines()
-        assert arguments[0] == "build-tables" && arguments[2..7] == [stand.tables.clone(), "--configs=default,ss03", "--inputs=stamp-1", "--threads=2", "--candidacy-prospect"] && arguments[9..] == ["--scratch-beside-default=1", "--timings"]
+        assert arguments[0] == "build-tables" && arguments[2..7] == [stand.tables.clone(), "--configs=default,ss03", "--inputs=stamp-1", "--threads=2", "--candidacy-prospect"] && arguments[9..] == ["--timings"]
         assert stand.text("environment") == (if std.os.linux() { "MallocLargeCache=\n" } else { "MallocLargeCache=0\n" })
         // What is on disk is what the kernel wrote.
         assert std.bytes.eq(ams_sweep.gunzip(std.sys.Fs.read("${stand.tables}/windows-ss03.tsv.gz.0.base")?)?, std.bytes.of_str(served))

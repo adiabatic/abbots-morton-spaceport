@@ -11,9 +11,8 @@ pub fn Engine.build_lines(e: Engine, config: str) -> Vec<str> {
     let lines: Vec<str> = []
     for size in e.cache_stats() { if is_kept(size.name) { lines.push(cache_line(config, size.name, size.len, size.capacity)) } }
     lines.push("[c] $config memo_clears prospect=${e.prospect_clears} candidates=${e.candidate_clears} trace=${e.trace_evictions}")
-    // The engine of a build spells out no elimination, and takes no window from another configuration's memo.
+    // The engine of a build spells out no elimination.
     lines.push("[c] $config elimination_text bytes=0")
-    lines.push("[c] $config shared_memo_hits count=0")
     lines
 }
 

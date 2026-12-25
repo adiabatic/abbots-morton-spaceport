@@ -12,13 +12,8 @@ __pycache__/
 /site/DepartureMono-Regular.otf
 /site/*.woff2
 /site/print.pdf
-/engine/kernel-rs/target/
-/engine/sweep-rs/target/
-/engine/build-rs/target/
-/engine/spec-rs/target/
 /engine/blood-target/
 /engine/harfbuzz/
-/engine/kernel-rs/proofs/.lake/
 
 # Scratch files, wiped freely between change sets
 tmp/

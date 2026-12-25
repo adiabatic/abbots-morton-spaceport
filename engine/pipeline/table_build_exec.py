@@ -60,14 +60,12 @@ class Answer:
     pending: Any
 
 
-def table_build_threads(
-    kernel_threads: int | None, configs: int = len(conform.SETTLEMENT_CONFIGS), from_scratch: bool = False
-) -> int:
-    """Return the table build's width for a build of `configs` configurations: `kernel_threads`, or the memory-derived `kernel_exec.kernel_threads_default`, which parks one fold product per configuration and books each slot from scratch when `from_scratch` says no configuration shares `default`'s memo, capped at the settlement configuration count and the cores this process may run on. The string replay has a width of its own (`run_build_exec.replay_threads`)."""
+def table_build_threads(kernel_threads: int | None, configs: int = len(conform.SETTLEMENT_CONFIGS)) -> int:
+    """Return the table build's width for a build of `configs` configurations: `kernel_threads`, or the memory-derived `kernel_exec.kernel_threads_default`, capped at the settlement configuration count and the cores this process may run on. The string replay has a width of its own (`run_build_exec.replay_threads`)."""
     return max(
         1,
         min(
-            kernel_threads or kernel_exec.kernel_threads_default(configs=configs, from_scratch=from_scratch),
+            kernel_threads or kernel_exec.kernel_threads_default(configs=configs),
             len(conform.SETTLEMENT_CONFIGS),
             usable_cores(),
         ),
@@ -87,18 +85,11 @@ def request_document(
     *,
     configs: Sequence[str] = conform.SETTLEMENT_CONFIGS,
     kernel_threads: int | None = None,
-    scratch_beside_default: int | None = None,
     record: Mapping[str, Any] | None = None,
     reuse: Reuse | None = None,
 ) -> dict[str, Any]:
-    """The request for the tables of `configs` over the dump of `spec` at `spec_path`, into `directory`, stamped `inputs`. `kernel_threads` and `scratch_beside_default` stand in place of the width and the count of deltas enumerated from scratch beside `default` that this machine's memory gives (`table_build_threads`, `kernel_exec.deltas_from_scratch`). `record` is the build's record for the timings journal, and `reuse` the table-reuse key; a build with none runs the kernel and leaves nothing to settle."""
+    """The request for the tables of `configs` over the dump of `spec` at `spec_path`, into `directory`, stamped `inputs`. `kernel_threads` stands in place of the width that this machine's memory gives (`table_build_threads`). `record` is the build's record for the timings journal, and `reuse` the table-reuse key; a build with none runs the kernel and leaves nothing to settle."""
     configs = tuple(configs)
-    from_scratch = "default" not in configs
-    threads = table_build_threads(kernel_threads, len(configs), from_scratch=from_scratch)
-    if scratch_beside_default is None:
-        scratch_beside_default = kernel_exec.deltas_from_scratch(
-            threads, configs=len(configs), from_scratch=from_scratch
-        )
     return {
         "format": REQUEST_FORMAT,
         "kernel": str(kernel_exec.BINARY),
@@ -110,8 +101,7 @@ def request_document(
         "settlement_configs": list(conform.SETTLEMENT_CONFIGS),
         **every_set.field(configs),
         "inputs": inputs,
-        "threads": threads,
-        "scratch_beside_default": scratch_beside_default,
+        "threads": table_build_threads(kernel_threads, len(configs)),
         "modes": list(kernel_exec.mode_flags()),
         "seconds": limits(kernel=kernel_exec.build_tables_timeout(len(conform.spec_alphabet(spec)))),
         "record": None if record is None else dict(record),

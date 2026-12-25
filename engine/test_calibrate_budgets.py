@@ -394,13 +394,13 @@ def test_a_constant_moves_only_when_its_value_differs_from_heads(tmp_path):
     text = kernel.read_text(encoding="utf-8")
     kernel.write_text('"""A rewritten docstring."""\n' + text, encoding="utf-8")
     assert cb.moved_constants(tree) == []
-    delta = cb._module_assignment(text, cb.KERNEL_DELTA_NAME)
+    delta = cb._module_assignment(text, cb.KERNEL_SLOT_NAME)
     assert delta is not None
     value, lineno = delta
     lines = text.splitlines(keepends=True)
-    lines[lineno - 1] = f"{cb.KERNEL_DELTA_NAME} = {value + 1_000_000_000}\n"
+    lines[lineno - 1] = f"{cb.KERNEL_SLOT_NAME} = {value + 1_000_000_000}\n"
     kernel.write_text("".join(lines), encoding="utf-8")
-    assert cb.moved_constants(tree) == [(cb.KERNEL_DELTA_NAME, value, value + 1_000_000_000)]
+    assert cb.moved_constants(tree) == [(cb.KERNEL_SLOT_NAME, value, value + 1_000_000_000)]
 
 
 def test_the_moved_listing_names_each_constant_where_the_cycle_reads_it(capsys, monkeypatch):
@@ -505,7 +505,7 @@ def test_the_report_states_the_width_each_constant_implies_here(tmp_path, capsys
 
 
 def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tmp_path, capsys):
-    """`render_rows` takes the machine's memory, its cores, and the source tree as arguments, so this test checks the width arithmetic against a stated machine and a fixture tree instead of the machine and checkout running the test. The conformance sweep's second width is beside the corpus build's one process, 10 GB in the tree, which keeps its core, so on twelve cores the sweep is capped at 11 beside 10 GB, and on six cores at 5. Every booking of a table build holds the tree's 1 GB `BLOOD_EXTRA_BYTES`. The kernel's whole wave, the memo, the tree's 3 settlement configurations' parked products, 2 delta slots and default's fold preparation, comes to 30 GB with it, above `default`'s own start at 29 GB, the tree's 28 GB uncapped peak with it, and below the rendezvous, which books 10 GB for each of the 3 configurations, so the build books 31 GB, which fits the 40 GB the reserve leaves of 48 GB, so all three run at once; of 36 GB the reserve leaves 28 GB, so the wave divides the 17 GB left beside the memo, the parked products and the extra by a delta slot, capped at the 2 deltas, for 27 GB. The tree's 13 GB from-scratch peak, less a parked product in place of a delta's slot, leaves the 48 GB machine room for both deltas beside `default`, where the start, 40 GB for `default` and both of them, binds over the wave's 36 GB, so both start, booked at 40 GB, though one alone would book 42 GB, its start holding the tree's 28 GB uncapped peak for `default`, whose memo the other delta reads, beside its own 13 GB: the count is the largest that fits, not the last before the first that misses. On the 36 GB machine, whose width leaves room to start only one, that one would book 42 GB where the reserve leaves 28 GB, so none starts."""
+    """`render_rows` takes the machine's memory, its cores, and the source tree as arguments, so this test checks the width arithmetic against a stated machine and a fixture tree instead of the machine and checkout running the test. The conformance sweep's second width is beside the corpus build's one process, 10 GB in the tree, which keeps its core, so on twelve cores the sweep is capped at 11 beside 10 GB, and on six cores at 5. The kernel's build divides by the tree's 8 GB slot after its 10 GB base, capped at the tree's 3 settlement configurations. Of 48 GB the reserve leaves 40 GB, which holds all three, booked at 34 GB; of 36 GB it leaves 28 GB, which holds two, booked at 26 GB. A tree whose builds make the table `every-set` takes its 5 GB off first too."""
     tree = tmp_path / "tree"
     (tree / "engine" / "tools").mkdir(parents=True)
     (tree / "engine" / "tools" / "artifact_cycle.py").write_text(
@@ -514,11 +514,8 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
     )
     (tree / "engine" / "pipeline").mkdir(parents=True)
     (tree / "engine" / "pipeline" / "kernel_exec.py").write_text(
-        f"{cb.KERNEL_DELTA_NAME} = 8_000_000_000\n{cb.KERNEL_MEMO_NAME} = 4_000_000_000\n"
-        f"{cb.KERNEL_PARKED_NAME} = 2_000_000_000\n{cb.KERNEL_PREPARATION_NAME} = 3_000_000_000\n"
-        f"{cb.KERNEL_SCRATCH_NAME} = 13_000_000_000\n{cb.KERNEL_UNCAPPED_NAME} = 28_000_000_000\n"
-        f"{cb.KERNEL_RENDEZVOUS_NAME} = 10_000_000_000\n{cb.KERNEL_EVERY_SET_NAME} = 5_000_000_000\n"
-        f"{cb.KERNEL_BLOOD_NAME} = 1_000_000_000\n",
+        f"{cb.KERNEL_BASE_NAME} = 10_000_000_000\n{cb.KERNEL_SLOT_NAME} = 8_000_000_000\n"
+        f"{cb.KERNEL_EVERY_SET_NAME} = 5_000_000_000\n",
         encoding="utf-8",
     )
 
@@ -535,30 +532,22 @@ def test_the_width_clauses_answer_for_the_machine_and_the_tree_they_are_given(tm
     out = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=48_000_000_000, cores=12, root=tree))
     assert "48.00 GB total" in out
     assert (
-        "its delta wave runs all 3 settlement configurations at once, booked at 31.00 GB of the 40.00 GB the reserve leaves of 48.00 GB ("
+        "its settlement configurations run 3 at 8.00 GB each out of 48.00 GB total, less a reserve of 8.00 GB, less 10.00 GB co-resident, capped at 3 ("
         in out
     )
-    assert (
-        "every width is booked at no less than default's own start, 29.00 GB (UNCAPPED_SCRATCH_PEAK_BYTES), and the rendezvous, 31.00 GB (RENDEZVOUS_FOLD_BYTES"
-        in out
-    )
-    assert (
-        "it starts at most 2 of the heaviest deltas from scratch beside default, in whole tiers, booked at 40.00 GB"
-        in out
-    )
+    assert "booked at 34.00 GB" in out
     assert cb.KERNEL_EVERY_SET_NAME not in out
     every_set_asked(True)
     asked = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=48_000_000_000, cores=12, root=tree))
-    assert "settlement configurations at once, booked at 36.00 GB of the 40.00 GB" in asked
-    assert "default's own start, 34.00 GB" in asked and "the rendezvous, 36.00 GB" in asked
-    assert "EVERY_SET_BYTES, 5.00 GB for the table every-set, is in each figure" in asked
+    assert "less 15.00 GB co-resident, capped at 3 (" in asked
+    assert "EVERY_SET_BYTES, 5.00 GB for the table every-set" in asked and "booked at 39.00 GB" in asked
     every_set_asked(False)
     narrow = "\n".join(cb.render_rows(rows, host=HOST, total_bytes=36_000_000_000, cores=12, root=tree))
     assert (
-        "its delta wave runs 2 at 8.00 GB each out of 36.00 GB total, less a reserve of 8.00 GB, less 11.00 GB co-resident, capped at 2 ("
+        "run 2 at 8.00 GB each out of 36.00 GB total, less a reserve of 8.00 GB, less 10.00 GB co-resident, capped at 3 ("
         in narrow
     )
-    assert "it starts no delta from scratch beside default" in narrow
+    assert "booked at 26.00 GB" in narrow
     assert (
         "the font suite takes the cores this process may run on (12) by hand and the gate lane's share (6) under a cycle whose build lane runs, not the division"
         in out
@@ -693,8 +682,8 @@ def test_the_kernel_build_row_proposes_no_value_and_names_the_constants_to_re_me
     assert code == 1
     proposal = _proposal(_block(out, "kernel-build"))
     assert proposal.startswith("  proposal  : no value — ")
-    assert cb.KERNEL_DELTA_NAME in proposal and "DEFAULT_MEMO_BYTES" in proposal
-    assert f"{cb.KERNEL_PARKED_NAME} and {cb.KERNEL_RENDEZVOUS_NAME} together" in proposal
+    assert f"re-measure {cb.KERNEL_BASE_NAME} and {cb.KERNEL_SLOT_NAME} together" in proposal
+    assert cb.KERNEL_EVERY_SET_NAME in proposal
     assert " GB" not in proposal
 
 

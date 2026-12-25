@@ -526,7 +526,7 @@ class TestWidths:
         assert [run_build_exec.core_bound_threads(count) for count in (6, 1, 0)] == [2, 1, 1]
 
     def test_the_table_builds_width_is_the_kernels(self, monkeypatch):
-        """A stated width is capped at the configurations and the cores; otherwise the kernel's memory-derived one is asked for the configurations built, and for whether each is enumerated from scratch."""
+        """A stated width is capped at the configurations and the cores; otherwise the kernel's memory-derived one is asked for the configurations built."""
         asked = []
 
         def derived(**given):
@@ -536,15 +536,15 @@ class TestWidths:
         monkeypatch.setattr(kernel_exec, "kernel_threads_default", derived)
         count = len(conform.SETTLEMENT_CONFIGS)
         assert table_build_exec.table_build_threads(None) == 3
-        assert table_build_exec.table_build_threads(None, 2, from_scratch=True) == 3
-        assert asked == [{"configs": count, "from_scratch": False}, {"configs": 2, "from_scratch": True}]
+        assert table_build_exec.table_build_threads(None, 2) == 3
+        assert asked == [{"configs": count}, {"configs": 2}]
         assert table_build_exec.table_build_threads(99) == count
         monkeypatch.setattr(table_build_exec, "usable_cores", lambda: 2)
         assert table_build_exec.table_build_threads(99) == 2
 
     def test_the_request_states_the_widths(self, request_over_the_mini):
-        request = request_over_the_mini(kernel_threads=1, replay_width=2, scratch_beside_default=1)
-        assert (request["tables"]["threads"], request["tables"]["scratch_beside_default"]) == (1, 1)
+        request = request_over_the_mini(kernel_threads=1, replay_width=2)
+        assert request["tables"]["threads"] == 1
         tables = len(every_set.tables(conform.SETTLEMENT_CONFIGS))
         assert request["gates"]["threads"] == {"replay": 2, "witnesses": tables, "walks": tables}
 

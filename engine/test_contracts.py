@@ -207,7 +207,6 @@ class TestCollectionModes:
 
 
 def test_the_collection_walk_leaves_the_built_programs_and_the_build_output_alone():
-    """Collection under engine/ skips the built programs (`blood_build.TARGET`), the HarfBuzz source (`harfbuzz_source.STORE`) the build output, and the crates' folders, where a checkout of a commit that holds them leaves its build output. Every other subtree is still walked, so a test file in a new subtree is found."""
-    crates = {"kernel-rs", "sweep-rs", "build-rs", "spec-rs"}
-    assert set(collect_ignore) == {blood_build.TARGET.name, harfbuzz_source.STORE.name, "out", *crates}
+    """Collection under engine/ skips the built programs (`blood_build.TARGET`), the HarfBuzz source (`harfbuzz_source.STORE`) and the build output. Every other subtree is still walked, so a test file in a new subtree is found."""
+    assert set(collect_ignore) == {blood_build.TARGET.name, harfbuzz_source.STORE.name, "out"}
     assert all("/" not in name for name in collect_ignore)

@@ -589,17 +589,8 @@ def main(argv: list[str] | None = None) -> None:
         type=int,
         default=None,
         help=(
-            "how many worker slots the kernel's table build runs at once beside default's memo, each holding a delta configuration or default's fold preparation, capped at the configuration count and the cores this process may actually run on; the ceiling is memory rather than CPU, so the default is derived from this machine rather than checked in — on this one "
-            f"{kernel_exec.describe_kernel_threads(configs=len(conform.SETTLEMENT_CONFIGS))}, the booking being default's retained memo, every configuration's parked fold product, what each delta in flight adds beyond its own, and default's fold preparation in a slot of its own once every delta has one, and no less than what every configuration holds from the rendezvous on, each with the table every-set beside it in a build that makes it — which AMS_KERNEL_THREADS short-circuits and this flag beats in turn; the string replay after the build has its own width, --replay-threads"
-        ),
-    )
-    parser.add_argument(
-        "--scratch-beside-default",
-        type=int,
-        default=None,
-        help=(
-            "at most how many of the heaviest delta configurations the kernel's table build enumerates from scratch beside default instead of over default's memo once it has enumerated (the same tables, for more memory and CPU; the comment on kernel_exec.SCRATCH_PEAK_BYTES gives what it does to the wall time), taken in whole tiers of equal unlocking-rune count and capped at the delta count and one less than --kernel-threads; the default is derived from this machine at the build's width: as many as fit the memory with each booked at kernel_exec.SCRATCH_PEAK_BYTES — "
-            f"{kernel_exec.deltas_from_scratch(len(conform.SETTLEMENT_CONFIGS), configs=len(conform.SETTLEMENT_CONFIGS))} on this one at the whole wave's width; the artifact cycle passes the count it derives beside gate:make-test's pool"
+            "how many settlement configurations the kernel's table build runs at once, capped at the configuration count and the cores this process may actually run on; the ceiling is memory rather than CPU, so the default is derived from this machine rather than checked in — on this one "
+            f"{kernel_exec.describe_kernel_threads(configs=len(conform.SETTLEMENT_CONFIGS))}, the co-resident part being what a build holds at any width with the table every-set — which AMS_KERNEL_THREADS short-circuits and this flag beats in turn; the string replay after the build has its own width, --replay-threads"
         ),
     )
     parser.add_argument(
@@ -612,8 +603,6 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     args = parser.parse_args(argv)
-    if args.scratch_beside_default is not None and args.scratch_beside_default < 0:
-        parser.error("--scratch-beside-default must be zero or more")
     stated = args.jobs if args.jobs is not None else conform_jobs
     jobs = max(1, stated)
     run_build._build_phase_lines.clear()
@@ -648,7 +637,6 @@ def main(argv: list[str] | None = None) -> None:
                 lock=lock,
                 kernel_threads=args.kernel_threads,
                 replay_threads=args.replay_threads,
-                scratch_beside_default=args.scratch_beside_default,
                 fresh_tables=args.fresh_tables,
             )
 

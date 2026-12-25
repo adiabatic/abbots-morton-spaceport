@@ -15,7 +15,7 @@ from engine.tools import write_meter
 from engine.tools.write_meter import Member, WriteReading
 
 CONFIGS = list(conform.SETTLEMENT_CONFIGS)
-FLAGS = ms.Flags(threads=2, scratch_beside_default=1)
+THREADS = 2
 STAMP = "memory-series-test"
 QUIET = ms.Machine(swap_used=None, compressor=None, swapouts=None, device=None)
 
@@ -59,7 +59,7 @@ def test_a_step_reads_through_pipes_what_a_build_on_files_writes_and_leaves_only
     """A step's windows counts and digests are what the same build writes as files, counted and hashed after it exits, and each payload's byte count the kernel answers is its file's size. The step's kernel takes each payload's pipe as `--windows=<config>=/dev/fd/<number>`, inheriting its write end, and its directory holds the settlement and joins links to the null device and nothing else at the spawn and while the kernel writes the payloads, so the build writes no file and no payload stands at a path. The directory is gone once the step returns."""
     spec_path = _spec_path(tmp_path)
     files = tmp_path / "files"
-    arguments = ms.step_arguments(kernel_exec.BINARY, spec_path, files, CONFIGS, STAMP, FLAGS)
+    arguments = ms.step_arguments(kernel_exec.BINARY, spec_path, files, CONFIGS, STAMP, THREADS)
     done = subprocess.run(arguments, capture_output=True, check=True)
     answers = {answer["config"]: answer for answer in map(json.loads, done.stdout.splitlines())}
     digests = {config: answer["digest"] for config, answer in answers.items()}
@@ -93,7 +93,7 @@ def test_a_step_reads_through_pipes_what_a_build_on_files_writes_and_leaves_only
         spec_path,
         step_dir,
         CONFIGS,
-        FLAGS,
+        THREADS,
         STAMP,
         idle_s=0,
         after_s=0,
@@ -130,7 +130,7 @@ def test_a_step_whose_payload_lost_bytes_stops_the_run(monkeypatch, tmp_path):
             _spec_path(tmp_path),
             step_dir,
             CONFIGS,
-            FLAGS,
+            THREADS,
             STAMP,
             idle_s=0,
             after_s=0,
@@ -177,7 +177,7 @@ def test_the_meter_reads_idle_then_before_the_spawn_the_end_and_after_the_wait_w
         _spec_path(tmp_path),
         tmp_path / "step",
         CONFIGS,
-        FLAGS,
+        THREADS,
         STAMP,
         idle_s=10,
         after_s=300,
@@ -204,16 +204,15 @@ def test_the_meter_reads_idle_then_before_the_spawn_the_end_and_after_the_wait_w
 
 
 def test_the_cache_lines_go_to_tables_resident_and_stats_by_configuration():
-    """A length-and-capacity line is a table with its load, a `kb` line a resident size in bytes, and any other line its fields under a name that keeps its qualifiers, so two `shared_memo_hits` lines stay apart."""
+    """A length-and-capacity line is a table with its load, a `kb` line a resident size in bytes, and any other line its fields."""
     stderr = "\n".join(
         [
             "[t] spec_parse 0.0s",
             "[c] default trace_cache len=1767 cap=2688",
             "[c] default trace_rankings len=0 cap=0",
             "[c] default resident_before_release kb=5424",
-            "[c] ss03 shared_memo_hits count=130",
-            "[c] ss03 shared_memo_hits id=0 count=130",
-            "[c] ss03 shared_verdicts hits=6 diverged=0 refused=210 misses=3",
+            "[c] ss03 walk_settles count=130 pinned=2",
+            "[c] ss03 memo_clears prospect=6 candidates=0 trace=210",
         ]
     )
     assert ms.cache_lines(stderr) == {
@@ -221,9 +220,8 @@ def test_the_cache_lines_go_to_tables_resident_and_stats_by_configuration():
         "resident": {"default": {"resident_before_release": 5424 * 1024}},
         "stats": {
             "ss03": {
-                "shared_memo_hits": {"count": 130},
-                "shared_memo_hits id=0": {"count": 130},
-                "shared_verdicts": {"hits": 6, "diverged": 0, "refused": 210, "misses": 3},
+                "walk_settles": {"count": 130, "pinned": 2},
+                "memo_clears": {"prospect": 6, "candidates": 0, "trace": 210},
             }
         },
     }
@@ -313,7 +311,7 @@ def test_a_table_run_settles_its_setups_writes_before_the_idle_reading_and_recor
         events.append("tree")
         return tree / ms.BINARY_NAME
 
-    def measure_step(binary, spec_path, step_dir, configs, flags, stamp, **rest):
+    def measure_step(binary, spec_path, step_dir, configs, threads, stamp, **rest):
         events.append(("step", spec_path.name, step_dir.name, stamp))
         return {"written": {"end": None, "after": None}}
 
@@ -369,15 +367,12 @@ def test_a_run_empties_the_record_before_it_measures_and_writes_its_line_once_me
 
 
 def test_the_series_takes_its_flags_and_refuses_figures_out_of_range():
-    """The flags reach the run as stated. A positional argument, a table width below one, a negative count of deltas from scratch, a negative wait and an interval of zero are refused."""
-    args = ms.parse_arguments(
-        ["--configs", "default", "--kernel-threads", "1", "--scratch-beside-default", "0"]
-    )
-    assert (args.configs, args.kernel_threads, args.scratch_beside_default) == ("default", 1, 0)
+    """The flags reach the run as stated. A positional argument, a table width below one, a negative wait and an interval of zero are refused."""
+    args = ms.parse_arguments(["--configs", "default", "--kernel-threads", "1"])
+    assert (args.configs, args.kernel_threads) == ("default", 1)
     for refused in (
         ["56"],
         ["--kernel-threads", "0"],
-        ["--scratch-beside-default", "-1"],
         ["--idle-seconds", "-1"],
         ["--interval", "0"],
     ):

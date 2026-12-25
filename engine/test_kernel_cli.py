@@ -282,20 +282,12 @@ class TestTheTableBuild:
             (SMALL_TRACE_CEILING,),
             (SMALL_TRACE_CEILING, "--no-trace-memo-skip"),
             (*SMALL_CEILINGS, SMALL_TRACE_CEILING, "--threads=2"),
-            ("--no-default-memo-sharing",),
-            (*SMALL_CEILINGS, "--no-default-memo-sharing", "--threads=2"),
-            ("--no-verdict-sharing", "--snapshot-cache-blocks=2"),
-            ("--scratch-beside-default=1", "--threads=2"),
-            ("--no-grouped-sweeps",),
-            ("--check-grouped-sweeps", "--no-default-memo-sharing"),
-            ("--snapshot-cache-blocks=0", "--no-snapshot-filter"),
+            (*SMALL_CEILINGS, "--threads=2"),
         ],
         ids=" ".join,
     )
-    def test_no_width_no_ceiling_and_no_sharing_flag_moves_a_byte(
-        self, spec, tables, answers, tmp_path, flags
-    ):
-        """Every flag that says how a build runs, and not what it builds, leaves the files and the answer lines alone. The kernel takes the flags for shared memos and verdicts, grouped sweeps and the snapshot cache, and does nothing for them."""
+    def test_no_width_and_no_ceiling_moves_a_byte(self, spec, tables, answers, tmp_path, flags):
+        """Every flag that says how a build runs, and not what it builds, leaves the files and the answer lines alone."""
         assert _build(spec, tmp_path / "out", *flags) == answers
         assert _files(tmp_path / "out") == _files(tables)
 
@@ -350,11 +342,11 @@ class TestTheTableBuild:
                 }
             return out
 
-        for counts in stats("plain", "--no-default-memo-sharing").values():
+        for counts in stats("plain").values():
             assert counts == {"prospect": 0, "candidates": 0, "trace": 0}
         for counts in stats("small", *SMALL_CEILINGS).values():
             assert counts["prospect"] > 0 and counts["candidates"] > 0
-        for counts in stats("trace", SMALL_TRACE_CEILING, "--no-default-memo-sharing").values():
+        for counts in stats("trace", SMALL_TRACE_CEILING).values():
             assert counts["trace"] > 0
 
     def test_a_timed_build_names_its_phases_in_order(self, spec, answers, tmp_path):
@@ -494,9 +486,14 @@ class TestTheStatuses:
                     "--previous=ss05=x:1",
                     "--previous=ss03=x",
                     "--previous=ss03=x:1 --previous=ss03=x:1",
-                    "--no-grouped-sweeps --check-grouped-sweeps",
-                    "--grouped-sweeps",
-                    "--scratch-beside-default=0",
+                    "--threads=0",
+                    "--no-default-memo-sharing",
+                    "--no-verdict-sharing",
+                    "--scratch-beside-default=1",
+                    "--snapshot-cache-blocks=2",
+                    "--no-snapshot-filter",
+                    "--no-grouped-sweeps",
+                    "--check-grouped-sweeps",
                     *(
                         f"--{memo}-memo-buckets={value}"
                         for memo in ("prospect", "candidates")
@@ -508,8 +505,6 @@ class TestTheStatuses:
                     ),
                     *(f"--trace-memo-buckets={value}" for value in ("", "0", "64", "100", "+128", "128.0")),
                     f"{SMALL_TRACE_CEILING} {SMALL_TRACE_CEILING}",
-                    *(f"--snapshot-cache-blocks={value}" for value in ("", "+2", "2.0", "-1")),
-                    "--snapshot-cache-blocks=2 --snapshot-cache-blocks=2",
                 )
             ),
             *(
@@ -518,8 +513,6 @@ class TestTheStatuses:
                     *SMALL_CEILINGS,
                     SMALL_TRACE_CEILING,
                     "--no-trace-memo-skip",
-                    "--snapshot-cache-blocks=2",
-                    "--no-snapshot-filter",
                     "--windows=default=x",
                 )
             ),

@@ -6,7 +6,7 @@ priv const HASH: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 /// A build's request that holds, with one text replaced by another.
 priv fn build_request_text(from: str, to: str) -> str {
     let key = "{\"format\": \"ams-table-reuse/1\", \"spec\": \"$HASH\", \"binary\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\", \"configs\": \"default,ss03+ss05\", \"modes\": \"\"}"
-    let text = "{\"format\": \"ams-table-build-request/1\", \"kernel\": \"./k\", \"relink_lock\": \"l\", \"spec\": \"s\", \"directory\": \"d\", \"claims\": \"c\", \"configs\": [\"default\", \"ss03+ss05\"], \"settlement_configs\": [\"default\", \"ss03+ss05\", \"ss07\"], \"inputs\": \"fp\", \"threads\": 3, \"scratch_beside_default\": 0, \"modes\": [], \"seconds\": {\"kernel\": 1.5, \"relink\": 1, \"grace\": 1e-3}, \"record\": {\"structure\": \"$HASH\", \"code\": \"c\", \"width\": 3, \"runes\": 9}, \"reuse\": {\"force\": false, \"lines\": $key}}"
+    let text = "{\"format\": \"ams-table-build-request/1\", \"kernel\": \"./k\", \"relink_lock\": \"l\", \"spec\": \"s\", \"directory\": \"d\", \"claims\": \"c\", \"configs\": [\"default\", \"ss03+ss05\"], \"settlement_configs\": [\"default\", \"ss03+ss05\", \"ss07\"], \"inputs\": \"fp\", \"threads\": 3, \"modes\": [], \"seconds\": {\"kernel\": 1.5, \"relink\": 1, \"grace\": 1e-3}, \"record\": {\"structure\": \"$HASH\", \"code\": \"c\", \"width\": 3, \"runes\": 9}, \"reuse\": {\"force\": false, \"lines\": $key}}"
     assert text.contains(from)
     text.replace(from, to)
 }
@@ -64,7 +64,7 @@ test "every field of a build's request is held to its form" {
         ("[\"default\", \"ss03+ss05\"],", "[\"a:\"],", "configs names \"a:\", which is no configuration"), ("[\"default\", \"ss03+ss05\"],", "[\"a_b-c\"],", "configs names a_b-c, which settlement_configs does not"),
         ("\"fp\"", "\"a\\\"b\"", "inputs is \"a\\\"b\", not printable ASCII"), ("\"fp\"", "\"a\\\\b\"", "inputs is \"a\\\\b\", not printable ASCII"), ("\"fp\"", "\"a\\u007f\"", "not printable ASCII"),
         ("\"threads\": 3", "\"threads\": 0", "threads is 0, not an integer from 1 to 1024"), ("\"threads\": 3", "\"threads\": 1025", "threads is 1025, not an integer from 1 to 1024"), ("\"threads\": 3", "\"threads\": -1", "threads is -1"),
-        ("\"threads\": 3", "\"threads\": 3 3", "not an ams-table-build-request/1 request: expected"), ("\"scratch_beside_default\": 0", "\"scratch_beside_default\": \"0\"", "scratch_beside_default is \"0\""),
+        ("\"threads\": 3", "\"threads\": 3 3", "not an ams-table-build-request/1 request: expected"), ("\"threads\": 3", "\"threads\": \"3\"", "threads is \"3\""),
         ("\"modes\": []", "\"modes\": [\"--timings\"]", "modes holds \"--timings\", which is no mode flag"), ("\"modes\": []", "\"modes\": 7", "modes is not a list"),
         ("\"modes\": []", "\"modes\": [\"--deep-classes-off\", \"--deep-classes-off\"]", "modes holds --deep-classes-off twice"),
         ("\"relink\": 1,", "\"relink\": 1e300,", "seconds.relink is 1e+300, not a number of seconds"), ("\"relink\": 1,", "\"relink\": -1,", "seconds.relink is -1"), ("\"relink\": 1, ", "", "seconds has no relink"), ("\"seconds\": {", "\"seconds\": {\"more\": 1, ", "seconds holds \"more\""),

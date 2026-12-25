@@ -39,7 +39,7 @@ priv fn enumeration_stats(counts: [u64]) -> Vec<str> {
     let out: Vec<str> = ["row_log bytes fragments=${counts[0]} revisited_bases=0"]
     let names = ["seen", "labels", "pending_rows", "fired", "deltas", "reads", "candidates_cache", "candidate_lists", "elimination_lists", "prospect_cache", "trace_cache", "trace_settled", "trace_notes", "trace_rankings"]
     for at in 0..names.len() { out.push("${names[at]} len=${counts[at + 1]} cap") }
-    for line in ["memo_clears prospect=0 candidates=0 trace=0", "elimination_text bytes", "shared_memo_hits count=0", "resident_before_release kb", "resident_after_release kb", "resident_after_sort kb"] { out.push(line.clone()) }
+    for line in ["memo_clears prospect=0 candidates=0 trace=0", "elimination_text bytes", "resident_before_release kb", "resident_after_release kb", "resident_after_sort kb"] { out.push(line.clone()) }
     out
 }
 

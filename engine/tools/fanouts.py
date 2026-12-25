@@ -39,25 +39,17 @@ class Fanout:
 
 FANOUTS: tuple[Fanout, ...] = (
     Fanout(
-        name="the table build's delta wave: a slot per settlement configuration in one `build-tables` process",
+        name="the table build: a slot per settlement configuration in one `build-tables` process",
         width=(
             f"{KERNEL}:kernel_threads_default",
             f"{CYCLE}:kernel_threads_budget",
             f"{TABLE_BUILD_EXEC}:table_build_threads",
             f"{KERNEL}:table_build_booking_bytes",
-            f"{KERNEL}:deltas_from_scratch",
-            f"{CYCLE}:scratch_beside_default_budget",
         ),
         constants=(
-            f"{KERNEL}:DELTA_SLOT_BYTES",
-            f"{KERNEL}:FOLD_PREPARATION_BYTES",
-            f"{KERNEL}:SCRATCH_PEAK_BYTES",
-            f"{KERNEL}:UNCAPPED_SCRATCH_PEAK_BYTES",
-            f"{KERNEL}:DEFAULT_MEMO_BYTES",
-            f"{KERNEL}:PARKED_FOLD_BYTES",
-            f"{KERNEL}:RENDEZVOUS_FOLD_BYTES",
+            f"{KERNEL}:TABLE_BUILD_BASE_BYTES",
+            f"{KERNEL}:TABLE_BUILD_SLOT_BYTES",
             f"{KERNEL}:EVERY_SET_BYTES",
-            f"{KERNEL}:BLOOD_EXTRA_BYTES",
             f"{KERNEL}:TABLE_BUILD_PEAK_BYTES",
         ),
         overrides=("AMS_KERNEL_THREADS",),

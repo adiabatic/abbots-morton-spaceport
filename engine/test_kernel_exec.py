@@ -60,8 +60,6 @@ from engine.tools import memory_budget
 SPEC = fixtures.mini_spec()
 STAMP = "kernel-pinned-stamp"
 CONFIG_COUNT = len(conform.SETTLEMENT_CONFIGS)
-# The terms' tests set `kernel_exec.BLOOD_EXTRA_BYTES` to zero, so its value is taken here.
-EXTRA_BYTES = kernel_exec.BLOOD_EXTRA_BYTES
 
 
 _INTERRUPTED_RUN = """
@@ -1281,33 +1279,11 @@ class TestTheKernelInvocation:
             every / "settlement-default.tsv"
         ).read_bytes()
 
-    def test_a_request_names_the_configurations_the_stamp_and_the_deltas_from_scratch(
-        self, monkeypatch, tmp_path
-    ):
-        """A request (`table_build_exec.request_document`) names the caller's configurations in the caller's order, the settlement set beside them, and the stamp. The count of deltas to start from scratch beside `default` is the caller's, and what `kernel_exec.deltas_from_scratch` derives at the build's width for the configurations it builds when the caller states none, as a bare run does, with nothing beside it."""
-        asked = []
-
-        def deltas_from_scratch(width, **terms):
-            asked.append((width, terms))
-            return 3
-
-        monkeypatch.setattr(kernel_exec, "deltas_from_scratch", deltas_from_scratch)
-
-        def request(**given):
-            return table_build_exec.request_document(
-                SPEC, tmp_path / "spec", tmp_path, STAMP, kernel_threads=2, **given
-            )
-
-        assert [
-            request(scratch_beside_default=chosen)["scratch_beside_default"] for chosen in (None, 0, 2)
-        ] == [
-            3,
-            0,
-            2,
-        ]
-        width = min(2, table_build_exec.usable_cores())
-        assert asked == [(width, {"configs": CONFIG_COUNT, "from_scratch": False})]
-        named = request(configs=["ss03", "default"])
+    def test_a_request_names_the_configurations_and_the_stamp(self, tmp_path):
+        """A request (`table_build_exec.request_document`) names the caller's configurations in the caller's order, the settlement set beside them, and the stamp."""
+        named = table_build_exec.request_document(
+            SPEC, tmp_path / "spec", tmp_path, STAMP, kernel_threads=2, configs=["ss03", "default"]
+        )
         assert (named["configs"], named["inputs"]) == (["ss03", "default"], STAMP)
         assert named["settlement_configs"] == list(conform.SETTLEMENT_CONFIGS)
 
@@ -1369,57 +1345,6 @@ class TestTheKernelInvocation:
         assert code() == before
         main.write_text("fn main() { exit(1) }\n", encoding="utf-8")
         assert code() != before
-
-    def test_a_configuration_delta_files_the_bytes_a_from_scratch_build_files(self, monkeypatch, tmp_path):
-        """Every schedule a caller can ask the kernel for writes each configuration's same settlement TSV, join TSV, and window enumeration, byte for byte, and returns the same digest. The kernel takes the schedule flags and enumerates each configuration by itself whatever they say. The four runs build the mini fixture narrowed to ·Tea, ·Day, ·May and ·It (`spec_load.narrowed`), whose window enumerations are a small fraction of the whole fixture's. There `ss03` allows `·May ~x~ ·Tea.half` and `ss04` allows `·Day ~b~ ·It ~b~ ·May`, so those deltas have windows to share and windows to settle themselves. The run that shares memos, the run that enumerates each configuration from scratch, the run three wide that starts two deltas from scratch beside `default`, and the run that shares none of `default`'s liveness verdicts must all match, configuration by configuration. Each run's kernel is asked for its own schedule: the sharing run passes none of the schedule flags, and each other run passes only its own."""
-        spec = spec_load.narrowed(SPEC, ("qsTea", "qsDay", "qsMay", "qsIt"))
-        kernel_exec.ensure_built()
-        run_kernel_reaped = kernel_exec._run_kernel_reaped
-        schedules = {}
-
-        def reaped(arguments, verb, **rest):
-            schedules[os.path.basename(arguments[3])] = {
-                argument
-                for argument in arguments
-                if argument.startswith(
-                    ("--no-default-memo-sharing", "--no-verdict-sharing", "--scratch-beside-default")
-                )
-            }
-            return run_kernel_reaped(arguments, verb, **rest)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        answers = {}
-        for name, default_memo_sharing, threads, beside, verdict_sharing in (
-            ("sharing", True, 2, 0, True),
-            ("scratch", False, 2, 0, True),
-            ("beside", True, 3, 2, True),
-            ("unserved", True, 2, 0, False),
-        ):
-            answers[name] = kernel_exec.build_table_files(
-                kernel_io.spec_bytes(spec),
-                tmp_path / name,
-                conform.SETTLEMENT_CONFIGS,
-                inputs=STAMP,
-                threads=threads,
-                symbols=len(conform.spec_alphabet(spec)),
-                default_memo_sharing=default_memo_sharing,
-                scratch_beside_default=beside,
-                verdict_sharing=verdict_sharing,
-            ).digests
-        assert schedules == {
-            "sharing": set(),
-            "scratch": {"--no-default-memo-sharing"},
-            "beside": {"--scratch-beside-default=2"},
-            "unserved": {"--no-verdict-sharing"},
-        }
-        assert answers["sharing"] == answers["scratch"] == answers["beside"] == answers["unserved"]
-        for config in conform.SETTLEMENT_CONFIGS:
-            for family in ("settlement", "joins", "windows"):
-                name = f"{family}-{config}.tsv"
-                for other in ("scratch", "beside", "unserved"):
-                    assert (tmp_path / "sharing" / name).read_bytes() == (
-                        tmp_path / other / name
-                    ).read_bytes(), (other, name)
 
 
 class TestTheTableReuseKey:
@@ -1733,18 +1658,13 @@ def configurations_alone(monkeypatch):
 
 @pytest.mark.usefixtures("configurations_alone")
 class TestTheMemoryDerivedThreadDefault:
-    """The default table-build width is the widest width, up to the configuration count, whose `table_build_booking_bytes` fits the machine's memory less the OS reserve: the configuration count when the whole wave fits, and otherwise the memory less `DEFAULT_MEMO_BYTES` and one `PARKED_FOLD_BYTES` per configuration, divided by `DELTA_SLOT_BYTES` and capped at the delta count. Its value depends on the machine running the suite, so these tests pass invented totals through the `total_bytes` keyword of `kernel_threads_default` and `replay_threads_default`, with the settlement set's configuration count."""
+    """The default table-build width is the widest width, up to the configuration count, whose `table_build_booking_bytes` fits the machine's memory less the OS reserve: the memory less `TABLE_BUILD_BASE_BYTES`, divided by `TABLE_BUILD_SLOT_BYTES` and capped at the configuration count. Its value depends on the machine running the suite, so these tests pass invented totals through the `total_bytes` keyword of `kernel_threads_default` and `replay_threads_default`, with the settlement set's configuration count."""
 
     @pytest.fixture(autouse=True)
     def _no_inherited_override(self, monkeypatch):
         """Clear `AMS_KERNEL_THREADS` and `AMS_REPLAY_THREADS` so a value exported in the shell cannot change these results."""
         monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
         monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
-
-    @pytest.fixture(autouse=True)
-    def _the_measured_terms_alone(self, monkeypatch):
-        """The arithmetic here is over the terms of the booking apart from `BLOOD_EXTRA_BYTES`, which `test_a_build_books_the_extra_at_every_width` puts back."""
-        monkeypatch.setattr(kernel_exec, "BLOOD_EXTRA_BYTES", 0)
 
     def test_the_shipped_default_is_a_startable_width(self):
         """The width this machine derives for the settlement set is an integer of at least one on any machine, because `how_many_fit` floors at one."""
@@ -1775,215 +1695,68 @@ class TestTheMemoryDerivedThreadDefault:
             kernel_exec.replay_threads_default(total_bytes=34_359_738_368)
 
     def test_a_build_that_makes_every_set_books_it_beside_everything_else(self, monkeypatch):
-        """The table runs on a thread of its own from the start of the build to its end, so every width's booking has it added, whichever of the wave, the start and the rendezvous binds, and a machine whose memory it takes a slot's room from runs one delta fewer."""
-        booked = kernel_exec.table_build_booking_bytes
-        ways = [
-            {},
-            {"from_scratch": True},
-            *({"scratch_beside_default": count} for count in range(CONFIG_COUNT)),
-        ]
+        """The table runs on a thread of its own from the start of the build to its end, so every width's booking has it added, and a machine whose memory it takes a slot's room from runs a narrower build."""
 
         def bookings(configs: int) -> list[int]:
             return [
-                booked(width, configs=configs, **way) for width in range(1, CONFIG_COUNT + 1) for way in ways
+                kernel_exec.table_build_booking_bytes(width, configs=configs)
+                for width in range(1, CONFIG_COUNT + 1)
             ]
 
         def width(total: int) -> int:
             return kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total)
 
         whole, fewer = bookings(CONFIG_COUNT), bookings(CONFIG_COUNT - 1)
-        beside = kernel_exec.beside_the_slots_bytes(CONFIG_COUNT)
-        without = width(18_500_000_000)
+        without = width(17_500_000_000)
         assert kernel_exec.every_set_bytes(CONFIG_COUNT) == 0
         monkeypatch.setattr(every_set, "ASKED", True)
-        added = kernel_exec.EVERY_SET_BYTES
-        assert kernel_exec.beside_the_slots_bytes(CONFIG_COUNT) == beside + added
-        assert bookings(CONFIG_COUNT) == [bytes_booked + added for bytes_booked in whole]
-        assert width(18_500_000_000) < without
+        assert bookings(CONFIG_COUNT) == [booked + kernel_exec.EVERY_SET_BYTES for booked in whole]
+        assert width(17_500_000_000) < without
         # A build of fewer configurations never makes the table.
         assert bookings(CONFIG_COUNT - 1) == fewer
 
-    def test_a_build_books_the_extra_at_every_width(self, monkeypatch):
-        """A build books `BLOOD_EXTRA_BYTES` over the other terms at every width and count from scratch, so a machine too small for both the wave and that term runs a narrower one, and a 48 GiB machine still runs every configuration at once with every delta from scratch."""
-        ways = [{}, {"from_scratch": True}, *({"scratch_beside_default": n} for n in range(CONFIG_COUNT))]
-
-        def bookings() -> list[int]:
-            return [
-                kernel_exec.table_build_booking_bytes(width, configs=CONFIG_COUNT, **way)
-                for width in range(1, CONFIG_COUNT + 1)
-                for way in ways
-            ]
-
-        def width(total: int) -> int:
-            return kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total)
-
-        terms, narrow = bookings(), width(14_000_000_000)
-        monkeypatch.setattr(kernel_exec, "BLOOD_EXTRA_BYTES", EXTRA_BYTES)
-        assert EXTRA_BYTES > 0
-        assert bookings() == [booked + EXTRA_BYTES for booked in terms]
-        assert width(14_000_000_000) < narrow
-        assert width(48 * 1024**3) == CONFIG_COUNT
-        assert (
-            kernel_exec.deltas_from_scratch(CONFIG_COUNT, configs=CONFIG_COUNT, total_bytes=48 * 1024**3)
-            == CONFIG_COUNT - 1
-        )
+    def test_the_booking_lies_above_every_reading_of_a_build(self, monkeypatch):
+        """The readings that the comment on `TABLE_BUILD_BASE_BYTES` gives, each the higher of a build's resident and footprint peaks: a build of the six configurations alone at three widths, and a whole build with the table `every-set`."""
+        for width, reading in ((1, 5_660_000_000), (2, 6_180_000_000), (6, 7_360_000_000)):
+            assert kernel_exec.table_build_booking_bytes(width, configs=6) > reading, width
+        monkeypatch.setattr(every_set, "ASKED", True)
+        assert kernel_exec.table_build_booking_bytes(6, configs=6) > 8_350_000_000
 
     @pytest.mark.parametrize(
         "total, wanted",
         [
             (4_000_000_000, 1),
-            (14_000_000_000, 2),
-            (16_000_000_000, 3),
-            (18_500_000_000, 5),
+            (14_000_000_000, 1),
+            (14_600_000_000, 2),
+            (15_500_000_000, 3),
+            (16_500_000_000, 5),
             (64_000_000_000, CONFIG_COUNT),
         ],
     )
     def test_the_width_follows_the_machine_and_never_falls_below_one(self, total, wanted):
-        """With `DEFAULT_MEMO_BYTES` (1.1 GB) and one parked product per configuration at `PARKED_FOLD_BYTES` (0.3 GB) off the machine, a 14 GB machine fits two delta slots at `DELTA_SLOT_BYTES` (1.4 GB), a 16 GB machine three and an 18.5 GB machine five, each the widest whose wave fits. A machine too small for one delta gets one, and a 64 GB machine fits the whole wave, every configuration at once, which is as wide as the width goes."""
+        """With the 8 GB reserve and `TABLE_BUILD_BASE_BYTES` (5.4 GB) off the machine, a 14.6 GB machine fits two slots at `TABLE_BUILD_SLOT_BYTES` (0.6 GB), a 15.5 GB machine three and a 16.5 GB machine five. A machine too small for one configuration gets one, and a 64 GB machine runs every configuration at once, which is as wide as the width goes."""
         assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total) == wanted
 
-    def test_the_booking_counts_every_parked_product_and_each_slot_beyond_its_own(self, monkeypatch):
-        """Each configuration keeps its prepared fold product parked until every configuration has parked, so every width books one `PARKED_FOLD_BYTES` per configuration beside `DEFAULT_MEMO_BYTES`. Each delta slot books `DELTA_SLOT_BYTES` beyond its own product, up to the delta count, and only a width above the delta count books the slot that runs `default`'s fold preparation alone, at `FOLD_PREPARATION_BYTES`. Every width starts with `default`'s own enumeration, which keeps its whole trace memo for the deltas, so no width books less than `UNCAPPED_SCRATCH_PEAK_BYTES`; with the terms as they stand the narrowest wave is above it, and with the term raised above that wave the narrowest books the start. The exchange and the finishes then read every configuration's parked product in place whatever the width, so no width books less than `RENDEZVOUS_FOLD_BYTES` per configuration either: with that term set so the rendezvous lies midway between the narrowest wave and the widest, the narrow widths, a from-scratch build's among them, book the rendezvous and the wide ones their wave. Below the whole wave, the width is the division by `DELTA_SLOT_BYTES` after the memo and the parked products come off the machine."""
-        fixed = kernel_exec.DEFAULT_MEMO_BYTES + CONFIG_COUNT * kernel_exec.PARKED_FOLD_BYTES
-        deltas = CONFIG_COUNT - 1
-        widths = range(1, CONFIG_COUNT + 2)
-
-        def wave(width):
-            return (
-                fixed
-                + min(width, deltas) * kernel_exec.DELTA_SLOT_BYTES
-                + (kernel_exec.FOLD_PREPARATION_BYTES if width > deltas else 0)
+    def test_the_width_is_the_widest_whose_booking_fits(self):
+        """The booking is the base and a slot for each configuration in flight, at most the configurations there are. Over a range of invented machines, the width is the widest one whose booking fits the memory less the reserve, and one where none does."""
+        booked = {
+            width: kernel_exec.table_build_booking_bytes(width, configs=CONFIG_COUNT)
+            for width in range(1, CONFIG_COUNT + 2)
+        }
+        for width in range(1, CONFIG_COUNT + 1):
+            assert booked[width] == (
+                kernel_exec.TABLE_BUILD_BASE_BYTES + width * kernel_exec.TABLE_BUILD_SLOT_BYTES
             )
-
-        def booked():
-            return [kernel_exec.table_build_booking_bytes(width, configs=CONFIG_COUNT) for width in widths]
-
-        start = kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES
-        rendezvous = CONFIG_COUNT * kernel_exec.RENDEZVOUS_FOLD_BYTES
-        assert booked() == [max(wave(width), start, rendezvous) for width in widths]
-        assert booked()[0] == wave(1) > max(start, rendezvous)
-        with monkeypatch.context() as raised:
-            raised.setattr(kernel_exec, "UNCAPPED_SCRATCH_PEAK_BYTES", wave(1) + 100_000_000)
-            assert booked()[0] == kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES < wave(2)
-        every = kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=18_000_000_000)
-        budget = 18_000_000_000 - memory_budget.os_reserve_bytes(total_bytes=18_000_000_000) - fixed
-        assert every == budget // kernel_exec.DELTA_SLOT_BYTES
-        monkeypatch.setattr(
-            kernel_exec, "RENDEZVOUS_FOLD_BYTES", -(-(wave(1) + wave(CONFIG_COUNT)) // (2 * CONFIG_COUNT))
-        )
-        rendezvous = CONFIG_COUNT * kernel_exec.RENDEZVOUS_FOLD_BYTES
-        assert max(wave(1), start) < rendezvous < wave(CONFIG_COUNT)
-        assert booked() == [max(wave(width), rendezvous) for width in widths]
-        assert booked()[0] == rendezvous
-        assert kernel_exec.table_build_booking_bytes(1, configs=CONFIG_COUNT, from_scratch=True) == rendezvous
-
-    def test_deltas_are_started_from_scratch_beside_default_while_their_peaks_fit(self, monkeypatch):
-        """`table_build_booking_bytes` books each delta started from scratch beside `default` at `SCRATCH_PEAK_BYTES` less its parked product in place of a delta's slot, and books such a build at no less than its start, where each of them holds a `SCRATCH_PEAK_BYTES` and `default` an `UNCAPPED_SCRATCH_PEAK_BYTES` while fewer of them start from scratch than there are deltas, since a delta then reads `default`'s whole memo, or one more `SCRATCH_PEAK_BYTES` once every delta does, and at no less than the rendezvous; the count is capped at the delta count and one less than the width, as the kernel caps it. The start is checked with the uncapped term as it stands and raised far enough above the capped one to bind, so the two terms cannot stand in for each other. `deltas_from_scratch` is the largest count up to the delta count whose booking fits the memory less the reserve and what runs beside, so over a range of invented machines it never shrinks as the memory grows and covers every count whose booking is below the booking of every larger count. The terms as they stand book a slot from scratch at a delta's slot (`SCRATCH_PEAK_BYTES` less `PARKED_FOLD_BYTES` is `DELTA_SLOT_BYTES`), so every count would book the whole wave; the test sets `DELTA_SLOT_BYTES` 0.3 GB below a slot from scratch, which leaves the wave with no delta from scratch above the rendezvous, as the test checks, so the booking climbs with the count from a wave above the rendezvous, and with the uncapped term as it stands the count covers every count from none to every delta. With the uncapped term raised, a build that starts every delta from scratch books less than one that starts some but not all of them, so the count goes from none straight to every delta, which a count that stopped at the first booking that misses would never reach. A from-scratch build starts nothing beside `default`."""
-        fixed = kernel_exec.DEFAULT_MEMO_BYTES + CONFIG_COUNT * kernel_exec.PARKED_FOLD_BYTES
-        deltas = CONFIG_COUNT - 1
-        slot = kernel_exec.SCRATCH_PEAK_BYTES - kernel_exec.PARKED_FOLD_BYTES
-        monkeypatch.setattr(kernel_exec, "DELTA_SLOT_BYTES", slot - 300_000_000)
-        rendezvous = CONFIG_COUNT * kernel_exec.RENDEZVOUS_FOLD_BYTES
-        assert kernel_exec.table_build_booking_bytes(CONFIG_COUNT, configs=CONFIG_COUNT) > rendezvous
-        for raised in (0, 20_000_000_000):
-            with monkeypatch.context() as patched:
-                patched.setattr(
-                    kernel_exec,
-                    "UNCAPPED_SCRATCH_PEAK_BYTES",
-                    kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES + raised,
-                )
-                for count in range(CONFIG_COUNT + 1):
-                    taken = min(count, deltas)
-                    wave = (
-                        fixed
-                        + taken * slot
-                        + (deltas - taken) * kernel_exec.DELTA_SLOT_BYTES
-                        + kernel_exec.FOLD_PREPARATION_BYTES
-                    )
-                    lead = (
-                        kernel_exec.SCRATCH_PEAK_BYTES
-                        if taken == deltas
-                        else kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES
-                    )
-                    assert kernel_exec.table_build_booking_bytes(
-                        CONFIG_COUNT, configs=CONFIG_COUNT, scratch_beside_default=count
-                    ) == max(wave, lead + taken * kernel_exec.SCRATCH_PEAK_BYTES, rendezvous), (
-                        raised,
-                        count,
-                    )
-                seen = []
-                for total in range(16_000_000_000, 48_000_000_000, 100_000_000):
-                    usable = total - memory_budget.os_reserve_bytes(total_bytes=total)
-                    count = kernel_exec.deltas_from_scratch(
-                        CONFIG_COUNT, configs=CONFIG_COUNT, total_bytes=total
-                    )
-                    fits = [
-                        taken
-                        for taken in range(CONFIG_COUNT)
-                        if kernel_exec.table_build_booking_bytes(
-                            CONFIG_COUNT, configs=CONFIG_COUNT, scratch_beside_default=taken
-                        )
-                        <= usable
-                    ]
-                    assert count == max(fits, default=0), (raised, total)
-                    assert not seen or count >= seen[-1], (raised, total)
-                    seen.append(count)
-                if raised:
-                    assert set(seen) == {0, deltas}
-                else:
-                    booked = [
-                        kernel_exec.table_build_booking_bytes(
-                            CONFIG_COUNT, configs=CONFIG_COUNT, scratch_beside_default=taken
-                        )
-                        for taken in range(CONFIG_COUNT)
-                    ]
-                    assert {
-                        taken
-                        for taken in range(CONFIG_COUNT)
-                        if all(booked[taken] < later for later in booked[taken + 1 :])
-                    } <= set(seen)
-        assert kernel_exec.table_build_booking_bytes(
-            1, configs=CONFIG_COUNT, scratch_beside_default=deltas
-        ) == kernel_exec.table_build_booking_bytes(1, configs=CONFIG_COUNT)
-        roomy = 1_000_000_000_000
-        whole = kernel_exec.table_build_booking_bytes(CONFIG_COUNT, configs=CONFIG_COUNT)
-        just_the_wave = next(
-            total
-            for total in range(whole, 2 * whole, 1_000_000)
-            if total - memory_budget.os_reserve_bytes(total_bytes=total) >= whole
-        )
-        assert (
-            kernel_exec.deltas_from_scratch(CONFIG_COUNT, configs=CONFIG_COUNT, total_bytes=just_the_wave)
-            == 0
-        )
-        assert kernel_exec.deltas_from_scratch(2, configs=2, total_bytes=roomy, from_scratch=True) == 0
-
-    def test_a_build_without_default_s_memo_books_each_slot_from_scratch(self, monkeypatch, tmp_path):
-        """A set without `default` enumerates every configuration from scratch, so its slots book `SCRATCH_PEAK_BYTES` less a parked product, not a delta's slot, and its width is that division, capped at the configuration count. On an invented 12.4 GB machine, with 4.4 GB beside the reserve, such a set of two runs one wide: the memo and two parked products leave 2.7 GB, and `SCRATCH_PEAK_BYTES` (1.7 GB) less a parked product (0.3 GB) is 1.4 GB a slot. A two-configuration build that shares `default`'s memo runs two wide there, since its second slot runs only `default`'s fold preparation, which books `FOLD_PREPARATION_BYTES` (1.2 GB), and its wave of 4.3 GB is above its start at `UNCAPPED_SCRATCH_PEAK_BYTES` (4.0 GB). `table_build_exec.build_tables` asks for that width exactly when `default` is not in the set it builds."""
-        fixed = kernel_exec.DEFAULT_MEMO_BYTES + 2 * kernel_exec.PARKED_FOLD_BYTES
-        slot = kernel_exec.SCRATCH_PEAK_BYTES - kernel_exec.PARKED_FOLD_BYTES
-        assert kernel_exec.table_build_booking_bytes(2, configs=2, from_scratch=True) == fixed + 2 * slot
-        total = 12_400_000_000
-        budget = total - memory_budget.os_reserve_bytes(total_bytes=total) - fixed
-        shared = fixed + kernel_exec.DELTA_SLOT_BYTES + kernel_exec.FOLD_PREPARATION_BYTES
-        assert (
-            kernel_exec.table_build_booking_bytes(2, configs=2)
-            == shared
-            > kernel_exec.UNCAPPED_SCRATCH_PEAK_BYTES
-        )
-        assert kernel_exec.kernel_threads_default(configs=2, total_bytes=total) == 2
-        assert (
-            kernel_exec.kernel_threads_default(configs=2, total_bytes=total, from_scratch=True)
-            == budget // slot
-            == 1
-        )
-        asked = []
-        monkeypatch.setattr(
-            kernel_exec, "kernel_threads_default", lambda **terms: asked.append(terms["from_scratch"]) or 1
-        )
-        for configs in (["ss03", "ss05"], ["default", "ss03"]):
-            table_build_exec.request_document(SPEC, tmp_path / "spec", tmp_path, STAMP, configs=configs)
-        assert asked == [True, False]
+        assert booked.pop(CONFIG_COUNT + 1) == booked[CONFIG_COUNT]
+        seen = set()
+        for total in range(10_000_000_000, 24_000_000_000, 100_000_000):
+            usable = total - memory_budget.os_reserve_bytes(total_bytes=total)
+            wanted = max((width for width, held in booked.items() if held <= usable), default=1)
+            assert kernel_exec.kernel_threads_default(configs=CONFIG_COUNT, total_bytes=total) == wanted
+            said = kernel_exec.describe_kernel_threads(configs=CONFIG_COUNT, total_bytes=total)
+            assert said.startswith(f"{wanted} at ")
+            seen.add(wanted)
+        assert seen == set(booked)
 
     def test_a_stated_width_outranks_a_machine_too_small_for_it(self, monkeypatch):
         """A stated `AMS_KERNEL_THREADS` is used as given even on a machine whose memory derives a narrower width."""

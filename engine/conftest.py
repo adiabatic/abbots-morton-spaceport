@@ -46,8 +46,8 @@ GREEN_RECORDS = (
 )
 
 ENGINE_DIR = Path(__file__).resolve().parent
-# Collection skips the HarfBuzz source, the built programs, the build output, and the build output that a checkout of a commit with the Rust crates leaves in their folders; `engine/test_contracts.py` pins the list. Every visited entry costs each xdist worker a `collect_ignore_glob` lookup that misses on each conftest, since none defines it, and on CPython 3.13+ a module attribute miss formats its error through getcwd() when sys.path[0] is empty, as it is in xdist's `python -c` workers, so without these entries the walk is most of a narrowed run's fixed startup cost.
-collect_ignore = ["blood-target", "harfbuzz", "out", "kernel-rs", "sweep-rs", "build-rs", "spec-rs"]
+# Collection skips the HarfBuzz source, the built programs and the build output; `engine/test_contracts.py` pins the list. Every visited entry costs each xdist worker a `collect_ignore_glob` lookup that misses on each conftest, since none defines it, and on CPython 3.13+ a module attribute miss formats its error through getcwd() when sys.path[0] is empty, as it is in xdist's `python -c` workers, so without these entries the walk is most of a narrowed run's fixed startup cost.
+collect_ignore = ["blood-target", "harfbuzz", "out"]
 # The live trees: engine/out/, all of tmp/ and var/, the fonts `engine/tools/build_fonts.py` publishes under site/ (each named `AbbotsMortonSpaceport…`), the root verdicts-* stores, and the engine gate's exempt prefixes, minus `_EXEMPT_SOURCE`. The gate exempts engine/review/jstests/ (the JS suite) and engine/contact-allow.yaml (read only by the defect gate) only because it has no reason to hash them. Those two are checked-in source, which a contracts test may read. A test that needs a scratch directory takes `tmp_path`.
 _EXEMPT_SOURCE = ("engine/review/jstests/", "engine/contact-allow.yaml")
 _FORBIDDEN = tuple(

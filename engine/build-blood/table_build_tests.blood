@@ -48,7 +48,7 @@ pub fn TableStand.request(stand: TableStand, stamp: str, force: bool) -> TableRe
 pub fn TableStand.request_text(stand: TableStand, stamp: str, force: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let root = stand.root
     let text = "{\"format\":\"ams-table-build-request/1\",\"kernel\":\"$root/kernel.sh\",\"relink_lock\":\"$root/relink.lock\",\"spec\":\"$root/spec.json\",\"directory\":\"$root/tables\",\"claims\":\"$root/claims\",\"configs\":[\"default\",\"ss03\"],\"settlement_configs\":[\"default\",\"ss03\"],\"inputs\":\"$stamp\",\"threads\":2,"
-    text.push("\"scratch_beside_default\":0,\"modes\":[],\"seconds\":{\"kernel\":20,\"relink\":10,\"grace\":10},\"record\":{\"structure\":\"${"5".repeat(64)}\",\"code\":\"c0de\",\"width\":2,\"runes\":7},\"reuse\":{\"force\":$force,\"lines\":${stand.lines()?}")
+    text.push("\"modes\":[],\"seconds\":{\"kernel\":20,\"relink\":10,\"grace\":10},\"record\":{\"structure\":\"${"5".repeat(64)}\",\"code\":\"c0de\",\"width\":2,\"runes\":7},\"reuse\":{\"force\":$force,\"lines\":${stand.lines()?}")
     text.push("}")
     text.push("}")
     text
@@ -562,12 +562,12 @@ test "the kernel starts only as the binary that the key names" {
         defer watch.release()
         for named in ["0".repeat(64), own.clone()] {
             let call = TablesCall {
-                kernel: kernel.clone(), relink_lock: "${stand.root}/relink.lock", binary: .Some(named.clone()), spec: std.bytes.of_str("a dump"), directory: stand.tables.clone(), configs: ["default", "ss03", ams_kernel.EVERY_SET], inputs: "stamp-1", threads: 1, scratch_beside_default: 7, modes: [],
+                kernel: kernel.clone(), relink_lock: "${stand.root}/relink.lock", binary: .Some(named.clone()), spec: std.bytes.of_str("a dump"), directory: stand.tables.clone(), configs: ["default", "ss03", ams_kernel.EVERY_SET], inputs: "stamp-1", threads: 1, modes: [],
                 limits: RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 20_000_000_000 }, withdrawn: [],
             }
             let ran = try run_tables_kernel(call, mut [], OutputCounts.none(), watch)
             if named == own {
-                assert ran.is_ok() && stand.has("pid") && std.sys.Fs.read_text("${stand.root}/arguments")?.contains("\n--configs=default,ss03\n--every-set\n--inputs=stamp-1\n--threads=1\n") && std.sys.Fs.read_text("${stand.root}/arguments")?.contains("\n--scratch-beside-default=7\n--timings\n")
+                assert ran.is_ok() && stand.has("pid") && std.sys.Fs.read_text("${stand.root}/arguments")?.contains("\n--configs=default,ss03\n--every-set\n--inputs=stamp-1\n--threads=1\n") && std.sys.Fs.read_text("${stand.root}/arguments")?.contains("\n--timings\n")
             } else {
                 assert ran is .Err(.Failed { message }) && message == "$kernel hashes to $own, where the build's key names the binary $named: it was built again since the key was taken" && !stand.has("pid")
             }
@@ -595,7 +595,7 @@ test "the relink lock is held from the look at the binary until the kernel is st
             let watch = RunWatch.new()
             defer watch.release()
             let call = TablesCall {
-                kernel: kernel.clone(), relink_lock: lock.clone(), binary: .Some(own.clone()), spec: std.bytes.of_str("a dump"), directory: stand.tables.clone(), configs: ["default"], inputs: "stamp-1", threads: 1, scratch_beside_default: 0, modes: [],
+                kernel: kernel.clone(), relink_lock: lock.clone(), binary: .Some(own.clone()), spec: std.bytes.of_str("a dump"), directory: stand.tables.clone(), configs: ["default"], inputs: "stamp-1", threads: 1, modes: [],
                 limits: RunLimits { kernel: 20_000_000_000, relink: 20_000_000_000, grace: 20_000_000_000 }, withdrawn: [],
             }
             scope {
