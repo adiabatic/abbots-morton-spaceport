@@ -312,12 +312,18 @@ def sources_digest() -> str:
 
 def code_digest() -> str:
     """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
+    if BLOOD:
+        return blood_build.code_digest(REPO_ROOT, PACKAGE)
     return crate_build.digest(REPO_ROOT, _source_paths(), code=True)
 
 
 def runs_other_code() -> bool:
     """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`crate_build.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds no binary."""
-    return not crate_build.same_code(BINARY, crate_build.record_path(BINARY), code_digest())
+    record = crate_build.record_path(BINARY)
+    return not (
+        crate_build.current(BINARY, record, sources_digest())
+        or crate_build.same_code(BINARY, record, code_digest())
+    )
 
 
 def cargo_build(*, capture: bool = True) -> None:

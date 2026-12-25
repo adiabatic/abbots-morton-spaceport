@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import os
 import re
 import shutil
@@ -41,6 +42,16 @@ INSTALLED = Path(".blood") / "bin" / "blood"
 INSTALL_PAGE = "https://github.com/anomalyco/blood"
 # What names a file that Blood compiles for `blood test` alone.
 TEST_SUFFIX = "_tests.blood"
+# The files that hold a manifest, which the keys read whole, comments included, as they read a crate's `Cargo.toml`.
+MANIFEST_NAMES = frozenset({"package.blood", "workspace.blood"})
+# What the reader of a Blood source stops at (`_without_comments`): a comment, the opening of a string, a character literal, or a quote that begins none, and inside a string's hole a brace as well.
+_TOKENS = r"""//[^\n]*|(?<![\w.#])r(?P<hashes>#*)"|\"{3}|"|'(?:\\.|[^'\\\n])[^'\n]*'|'"""
+_IN_CODE = re.compile(_TOKENS)
+_IN_HOLE = re.compile(rf"{_TOKENS}|[{{}}]")
+_BYTES_PREFIX = re.compile(r"(?<![\w.#])[bc]")
+_IN_BYTES = re.compile(r'\\.|"', re.DOTALL)
+_IN_STRING = re.compile(r'\\.|\$\$|\$\{|"', re.DOTALL)
+_IN_BLOCK_STRING = re.compile(r'\\.|\$\$|\$\{|"{3}', re.DOTALL)
 # The glyph-name map that the pin grammar reads, and the package's source that holds its text: a Blood program embeds no file, so the text is there by hand.
 GLYPH_NAMES = Path("postscript_glyph_names.yaml")
 GLYPH_NAMES_HOME = "sweep-blood"
@@ -117,24 +128,129 @@ def source_paths(root: Path, name: str) -> list[Path]:
     return _sources_of(root, packages) + ([root / GLYPH_NAMES] if GLYPH_NAMES_HOME in packages else [])
 
 
+def _string_end(text: str, at: int, tokens: re.Pattern[str]) -> int | None:
+    """Where the string whose content begins at `at` ends, past its closing quotes, or None when it does not. `tokens` finds what its form gives a meaning: an escape, a dollar written `$$`, a hole, the closing quotes."""
+    while found := tokens.search(text, at):
+        if found[0] == "${":
+            end = _hole_end(text, found.end())
+            if end is None:
+                return None
+            at = end
+        elif found[0].startswith('"'):
+            return found.end()
+        else:
+            at = found.end()
+    return None
+
+
+def _hole_end(text: str, at: int) -> int | None:
+    """Where the `${...}` whose expression begins at `at` ends, past its brace, or None when it does not, or holds a comment, which Blood refuses there."""
+    depth = 0
+    while found := _IN_HOLE.search(text, at):
+        if found[0] == "{":
+            depth += 1
+            at = found.end()
+        elif found[0] == "}":
+            if depth == 0:
+                return found.end()
+            depth -= 1
+            at = found.end()
+        elif found[0].startswith("//") or (end := _literal_end(text, found)) is None:
+            return None
+        else:
+            at = end
+    return None
+
+
+def _literal_end(text: str, opened: re.Match[str]) -> int | None:
+    """Where the string or character literal that `opened` begins ends, or None for one this does not read: one without an end, or a string behind a name, whose interpolator says what its text means."""
+    if opened[0].startswith("'"):
+        return opened.end() if len(opened[0]) > 1 else None
+    if opened["hashes"] is not None:
+        closing = f'"{opened["hashes"]}'
+        end = text.find(closing, opened.end())
+        return None if end < 0 else end + len(closing)
+    before = opened.start() - 1
+    if before >= 0 and (text[before].isalnum() or text[before] in "_.#"):
+        if len(opened[0]) > 1 or not _BYTES_PREFIX.match(text, before):
+            return None
+        return _string_end(text, opened.end(), _IN_BYTES)
+    return _string_end(text, opened.end(), _IN_STRING if len(opened[0]) == 1 else _IN_BLOCK_STRING)
+
+
+def _without_comments(text: str) -> str | None:
+    """A Blood source without its whole-line `//` and `///` comments, or None for one this does not read with confidence. A trailing comment stays with its line. Every form of a Blood string runs over line ends, so the source is read from its start, literal by literal, and a line inside a string stays whatever it begins with. A carriage return ends a line in Blood too, and the compiler skips a first line that starts with `#!`, so a source with either is not read. This assumes that no derive the packages name takes the text of a `///` comment, as `cli.Command` does for a program's help. Turning a `//` into a `///` where a doc comment may not stand stops a source compiling without moving the keys."""
+    if "\r" in text or text.startswith("#!"):
+        return None
+    kept: list[str] = []
+    start = at = 0
+    while found := _IN_CODE.search(text, at):
+        if not found[0].startswith("//"):
+            end = _literal_end(text, found)
+            if end is None:
+                return None
+            at = end
+            continue
+        at = min(found.end() + 1, len(text))
+        line = text.rfind("\n", 0, found.start()) + 1
+        if not text[line : found.start()].strip(" \t"):
+            kept.append(text[start:line])
+            start = at
+    return "".join((*kept, text[start:]))
+
+
+_CODE_DIGESTS: dict[str, str] = {}
+
+
+def _code_digest(path: Path) -> str:
+    """The digest of the file at `path` as the keys read it: a Blood source without its whole-line comments (`_without_comments`), and any other file, a manifest among them, by its bytes, as is a source that is not read with confidence. Kept for the process by the digest of the bytes, as `fingerprint.code_file_digest` keeps its own."""
+    if path.suffix != ".blood" or path.name in MANIFEST_NAMES:
+        return crate_build._file_digest(path)
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return "-"
+    whole = hashlib.sha256(raw).hexdigest()
+    digest = _CODE_DIGESTS.get(whole)
+    if digest is None:
+        try:
+            code = _without_comments(raw.decode())
+        except UnicodeDecodeError:
+            code = None
+        digest = whole if code is None else hashlib.sha256(code.encode()).hexdigest()
+        _CODE_DIGESTS[whole] = digest
+    return digest
+
+
+def _code_lines(root: Path, paths: Iterable[Path]) -> list[str]:
+    """The `label\\tdigest` line of each of `paths`, each digest from `_code_digest`."""
+    return [f"{path.relative_to(root).as_posix()}\t{_code_digest(path)}" for path in paths]
+
+
+def _extra_lines(root: Path, name: str) -> tuple[str, ...]:
+    return (_harfbuzz_line(root),) if PROGRAMS[name].harfbuzz else ()
+
+
 def sources_digest(root: Path, name: str) -> str:
     """The digest of what the program `name` is built from: `source_paths`, and the HarfBuzz pin where it compiles HarfBuzz."""
-    extra = (_harfbuzz_line(root),) if PROGRAMS[name].harfbuzz else ()
-    return crate_build.digest(root, source_paths(root, name), extra=extra)
+    return crate_build.digest(root, source_paths(root, name), extra=_extra_lines(root, name))
+
+
+def code_digest(root: Path, name: str) -> str:
+    """`sources_digest` without the sources' whole-line comments, which `key_lines` leaves out: what `crate_build.same_code` compares."""
+    lines = _code_lines(root, source_paths(root, name))
+    return crate_build.digest(root, (), extra=(*lines, *_extra_lines(root, name)))
 
 
 def key_lines(root: Path, *names: str) -> list[str]:
-    """The `label\\tdigest` lines that every key, stamp and green record over the programs' code carries while the Blood programs run, beside the lines it always has; none while the Rust programs run, so such a key is then the one it would be without this module. They name the language with the compiler version the workspace's lock pins, the workspace's own files, each source of the packages the programs `names` are built from by its raw bytes, and the HarfBuzz pin. Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale."""
+    """The `label\\tdigest` lines that every key, stamp and green record over the programs' code carries while the Blood programs run, beside the lines it always has; none while the Rust programs run, so such a key is then the one it would be without this module. They name the language with the compiler version the workspace's lock pins, the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments as the keys read a crate's sources (`_code_lines`), and the HarfBuzz pin. Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale."""
     if not programs.blood():
         return []
     root = Path(root)
     packages = sorted({package for name in names for package in PROGRAMS[name].packages}) or PACKAGES
     return [
         f"{programs.ENV}\t{language_version(root)}",
-        *(
-            f"{path.relative_to(root).as_posix()}\t{crate_build._file_digest(path)}"
-            for path in _sources_of(root, packages)
-        ),
+        *_code_lines(root, _sources_of(root, packages)),
         _harfbuzz_line(root),
     ]
 

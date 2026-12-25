@@ -122,6 +122,8 @@ def binary_stale() -> bool:
 
 def code_digest() -> str:
     """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
+    if BLOOD:
+        return blood_build.code_digest(REPO_ROOT, PACKAGE)
     return crate_build.digest(REPO_ROOT, _source_paths(), code=True)
 
 

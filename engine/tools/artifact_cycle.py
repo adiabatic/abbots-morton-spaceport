@@ -1061,7 +1061,7 @@ def engine_gate_closure_files(root: Path) -> list[str] | None:
 
 
 def contracts_closure(root: Path) -> tuple[str | None, dict[str, str] | None]:
-    """Return the engine suite's input closure as the key and the per-label digest map the key is computed from. One pass over the files produces both, and because the map is the key's only source, every input that can change the key is a label the per-test selection can see change. The closure covers the repo files from `engine_gate_closure_files`, which has already dropped the exempt paths, so a contact-signature bless changes nothing here. The closure contains no build artifact (the audit guard in engine/conftest.py keeps every test off the site fonts too), so an artifact-only cycle re-runs nothing here, and a rebuild, which writes only under engine/out, cannot change the key during a pass. A version bump re-runs the whole lane through pyproject.toml, which is hashed raw. The harness list is included because the suite reads those files outside engine/ and glyph_data/. The rune files get prose-insensitive hashes, because the tests that load the live spec read structure, not prose. The verdict store is not in the closure (the suite uses it only through fixtures), so a verdict leaves the suite's key as it was. None when git is unavailable, in which case the caller must run the suite."""
+    """Return the engine suite's input closure as the key and the per-label digest map the key is computed from. One pass over the files produces both, and because the map is the key's only source, every input that can change the key is a label the per-test selection can see change. The closure covers the repo files from `engine_gate_closure_files`, which has already dropped the exempt paths, so a contact-signature bless changes nothing here. The closure contains no build artifact (the audit guard in engine/conftest.py keeps every test off the site fonts too), so an artifact-only cycle re-runs nothing here, and a rebuild, which writes only under engine/out, cannot change the key during a pass. A version bump re-runs the whole lane through pyproject.toml, which is hashed raw. The harness list is included because the suite reads those files outside engine/ and glyph_data/. The rune files get prose-insensitive hashes, because the tests that load the live spec read structure, not prose. While the Blood programs run, the lines that name them follow (`blood_build.key_lines`), and a package's source among the files keeps the digest of its bytes, as a crate's does, because a test can read a comment. The verdict store is not in the closure (the suite uses it only through fixtures), so a verdict leaves the suite's key as it was. None when git is unavailable, in which case the caller must run the suite."""
 
     files = engine_gate_closure_files(root)
     if files is None:
@@ -1069,7 +1069,7 @@ def contracts_closure(root: Path) -> tuple[str | None, dict[str, str] | None]:
     labels = {rel: _closure_digest(root, rel) for rel in files}
     for line in blood_build.key_lines(root):
         label, digest = line.split("\t", 1)
-        labels[label] = digest
+        labels.setdefault(label, digest)
     return _digest_lines([f"{label}\t{digest}" for label, digest in labels.items()]), labels
 
 

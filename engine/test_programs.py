@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -250,6 +251,235 @@ def test_a_blood_key_moves_with_the_sources_the_compiler_and_the_harfbuzz_pin(bl
     assert blood_build.key_lines(tmp_path, "ams-kernel") == kernel
     (engine / "package.lock").write_text(LOCK_TEXT.replace(PIN, "0.0.8"), encoding="utf-8")
     assert blood_build.key_lines(tmp_path, "ams-kernel")[0] == f"{programs.ENV}\tblood 0.0.8"
+
+
+SOURCE = """// What the file is for.
+namespace ams_kernel
+
+/// A pair.
+@derive(Copy, Eq)
+pub struct Pair {
+    // Its first half.
+    a: u64 // trailing note
+}
+"""
+
+
+def write_kernel_source(root: Path, text: str) -> None:
+    """Write a source of the kernel's package, from which every program is compiled."""
+    (root / "engine" / "kernel-blood" / "main.blood").write_text(text, encoding="utf-8")
+
+
+def moved_digests(root: Path, edit: Callable[[], object]) -> set[str]:
+    """Which of `key_lines`, `code_digest` and `sources_digest` `edit` moves. Each is taken for every program, and must move for all of them or for none."""
+
+    def read() -> dict[str, list[object]]:
+        return {
+            digest.__name__: [digest(root, name) for name in blood_build.PROGRAMS]
+            for digest in (blood_build.key_lines, blood_build.code_digest, blood_build.sources_digest)
+        }
+
+    before = read()
+    edit()
+    after = read()
+    moved = {name: [a != b for a, b in zip(before[name], after[name], strict=True)] for name in before}
+    assert all(len(set(answers)) == 1 for answers in moved.values()), moved
+    return {name for name, answers in moved.items() if answers[0]}
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("What the file is for", "The file's purpose"),
+        ("/// A pair", "/// Two numbers"),
+        ("    // Its first half.\n", "// Its first half.\n    /// And more of it.\n"),
+        ("// What the file is for.\n", ""),
+        ("}\n", "}\n// The last line, without an end"),
+    ],
+)
+def test_an_edit_to_whole_line_comments_moves_only_what_a_build_compiles_by(old, new, checkout):
+    write_kernel_source(checkout, SOURCE)
+    assert old in SOURCE
+    edited = SOURCE.replace(old, new)
+    assert moved_digests(checkout, lambda: write_kernel_source(checkout, edited)) == {"sources_digest"}
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "edited"),
+    [
+        ("kernel-blood/main.blood", SOURCE, SOURCE.replace("a: u64", "a: u32")),
+        ("kernel-blood/main.blood", SOURCE, SOURCE.replace("trailing note", "reworded note")),
+        ("kernel-blood/package.blood", "// A package.\nPackage {}\n", "// The package.\nPackage {}\n"),
+        ("workspace.blood", "// All of them.\nWorkspace {}\n", "// The four.\nWorkspace {}\n"),
+    ],
+    ids=["code", "trailing comment", "package manifest", "workspace manifest"],
+)
+def test_an_edit_to_code_or_to_a_manifest_moves_every_digest(path, text, edited, checkout):
+    """A trailing comment counts with its line, and a manifest counts whole, as a crate's does."""
+    file = checkout / "engine" / path
+    file.write_text(text, encoding="utf-8")
+    assert moved_digests(checkout, lambda: file.write_text(edited, encoding="utf-8")) == {
+        "key_lines",
+        "code_digest",
+        "sources_digest",
+    }
+
+
+@pytest.mark.parametrize(
+    ("literal", "read"),
+    [
+        ('"a\n// ONE\n"', True),
+        ('r"\\"; let t = r"\n// ONE\n"', True),
+        ('r#"a "quoted" word\n// ONE\n"#', True),
+        ('r##"a"#\n// ONE\n"##', True),
+        ('"""\n    // ONE\n    """', True),
+        ('"""\n    a "quoted" \\""" word\n    // ONE\n    """', True),
+        ('b"a ${\n// ONE\n"', True),
+        ('c"a\n// ONE\n"', True),
+        ('"a ${f("}")} $$${x}\n// ONE\n"', True),
+        ('"a ${f("\n// ONE\n")}"', True),
+        ('\'"\'; let t = "\n// ONE\n"', True),
+        ("'\\''; let t = \"\n// ONE\n\"", True),
+        ('r#r"a \\" b\n// ONE\n \\" c"', False),
+        ('r#b"x ${ "\n// ONE\n" } y"', False),
+        ('r#c"x ${ "\n// ONE\n" } y"', False),
+    ],
+)
+def test_a_line_inside_a_string_counts_whatever_it_begins_with(literal, read, checkout):
+    """Every form of a Blood string runs over line ends. After a form the reader reads, a comment is still left out, so it finds the string's end; a name written `r#r` before a string makes the source count whole."""
+    source = f"let s = {literal}\n// comment\nlet n = 1\n"
+    write_kernel_source(checkout, source)
+    edited = source.replace("ONE", "TWO")
+    assert "key_lines" in moved_digests(checkout, lambda: write_kernel_source(checkout, edited))
+    commented = edited.replace("// comment", "// reworded")
+    moved = moved_digests(checkout, lambda: write_kernel_source(checkout, commented))
+    assert ("key_lines" not in moved) is read
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "let n = 1 // note\rlet m = 2\n// comment\n",
+        '#!/usr/bin/env "blood\nlet s = "\n// text\n" // "\n',
+        'let s = "a\n// comment\n',
+        'let s = r#"a"\n// comment\n',
+        'let s = """\n// comment\n',
+        'let s = "a ${x\n// comment\n',
+        "let c = 'a\n// comment\n",
+        'let s = sh"a"\n// comment\n',
+    ],
+)
+def test_a_source_the_reader_is_not_sure_of_counts_whole(source, tmp_path):
+    path = tmp_path / "main.blood"
+    path.write_bytes(source.encode())
+    assert blood_build._code_digest(path) == crate_build._file_digest(path)
+
+
+BLIND_DERIVE = r"(?:std\.)?(?:Copy|Eq|Hash|Ord|Show)"
+
+
+def derives_that_may_read_comments(source: str) -> list[str]:
+    """The derives in `source` that may compile a `///` comment into the program, as `cli.Command` compiles one into its help: each that names more than the derives known not to, and each spelled in any way but the plain one."""
+    return [
+        found
+        for found in re.findall(r"@(?:\s|//[^\n]*\n)*(?:r#)?deriv\w*(?:\([^()]*\))?", source)
+        if not re.fullmatch(rf"@derive\({BLIND_DERIVE}(?:, {BLIND_DERIVE})*\)", found)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "caught"),
+    [
+        ("@derive(Copy, std.Eq, Hash, Ord, Show)", False),
+        ("@derive(cli.Command)", True),
+        ("@derive(Eq, cli.Command)", True),
+        ('@derive(Eq, cli.Command(about: f("x")))', True),
+        ("@deriver(help_of)", True),
+        ("@r#derive(Eq)", True),
+        ("@ derive(Eq)", True),
+        ("@ // why\nderive(Eq)", True),
+    ],
+)
+def test_the_check_of_the_derives_catches_every_spelling(source, caught):
+    assert bool(derives_that_may_read_comments(f"{source}\npub struct Pair {{}}\n")) is caught
+
+
+def test_every_source_of_the_packages_is_read_and_compiles_no_comment_in():
+    """The reader's two assumptions about the packages: it falls back to the bytes of none of them, and leaving `///` lines out hides nothing a program holds."""
+    sources = {
+        path.relative_to(REPO_ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for path in blood_build._sources_of(REPO_ROOT, blood_build.PACKAGES)
+        if path.suffix == ".blood" and path.name not in blood_build.MANIFEST_NAMES
+    }
+    assert sources
+    assert [name for name, text in sources.items() if blood_build._without_comments(text) is None] == []
+    found = {name: derives_that_may_read_comments(text) for name, text in sources.items()}
+    assert {name: derives for name, derives in found.items() if derives} == {}
+
+
+def test_the_harfbuzz_pin_moves_the_code_of_the_programs_that_compile_it(checkout):
+    def pin(digest: str) -> dict[str, str]:
+        (checkout / "uv.lock").write_text(
+            f'[[package]]\nname = "uharfbuzz"\nversion = "1.0"\nsdist = {{ url = "https://example.invalid/x.tar.gz", hash = "sha256:{digest}" }}\n',
+            encoding="utf-8",
+        )
+        return {name: blood_build.code_digest(checkout, name) for name in blood_build.PROGRAMS}
+
+    before, after = pin("ab" * 32), pin("cd" * 32)
+    assert {name for name in before if before[name] != after[name]} == {"ams-sweep", "ams-build"}
+
+
+def test_the_engine_suites_closure_holds_a_package_source_whole(checkout):
+    """As it holds a crate's, because a test can read a comment."""
+    write_kernel_source(checkout, SOURCE)
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    key, labels = artifact_cycle.contracts_closure(checkout)
+    write_kernel_source(checkout, SOURCE.replace("A pair", "Two numbers"))
+    moved_key, moved = artifact_cycle.contracts_closure(checkout)
+    assert labels is not None and moved is not None
+    assert moved_key != key
+    assert {name for name in labels if labels[name] != moved[name]} == {"engine/kernel-blood/main.blood"}
+
+
+@pytest.mark.parametrize("module", [kernel_exec, build_exec], ids=lambda module: module.PACKAGE)
+def test_an_edit_to_comments_leaves_the_program_usable_where_nothing_builds(module, checkout):
+    """As with a crate (engine/test_crate_build.py): a caller that builds nothing goes on running the program after an edit to comments alone, and a build compiles the edit. An edit to code, or a program no build recorded, is refused."""
+    write_kernel_source(checkout, SOURCE)
+    assert module.runs_other_code()
+    module.cargo_build()
+    assert not module.runs_other_code()
+    record = crate_build.record_path(module.BINARY)
+    for old, new, same in (("A pair", "Two numbers", True), ("a: u64", "a: u32", False)):
+        write_kernel_source(checkout, SOURCE.replace(old, new))
+        assert module.runs_other_code() is not same
+        assert not crate_build.current(module.BINARY, record, module.sources_digest())
+    module.cargo_build()
+    assert len(compiles(checkout)) == 2
+    assert not module.runs_other_code()
+    module.BINARY.write_text("another program", encoding="utf-8")
+    assert module.runs_other_code()
+
+
+@pytest.mark.parametrize("built", [False, True], ids=["first build", "current program"])
+def test_an_edit_during_a_build_never_passes_for_what_was_compiled(built, checkout, monkeypatch):
+    """The edit lands between the two digests a build takes. A build that compiles does it again, and one that finds its program current leaves a record that names the code before the edit."""
+    write_kernel_source(checkout, SOURCE)
+    if built:
+        kernel_exec.cargo_build()
+    digest_sources = kernel_exec.sources_digest
+    edits = [SOURCE.replace("a: u64", "a: u32")]
+
+    def digest_then_edit() -> str:
+        digest = digest_sources()
+        if edits:
+            write_kernel_source(checkout, edits.pop())
+        return digest
+
+    with monkeypatch.context() as edited:
+        edited.setattr(kernel_exec, "sources_digest", digest_then_edit)
+        kernel_exec.cargo_build()
+    assert len(compiles(checkout)) == (1 if built else 2)
+    assert kernel_exec.runs_other_code() is built
 
 
 def test_neither_language_reruns_only_a_part_of_the_others_build(monkeypatch):
